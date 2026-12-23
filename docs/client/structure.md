@@ -135,8 +135,8 @@ what costs is kept out of the view:
   `motion::leave`, which takes neither the pointer nor the keys, hands
   no focus into it and shows no overlay, so a click lands on what's under
   it. As it's gone it says `Message::PopupGone` and the slot lets go of
-  it. Opened again as it goes, the new one grows on from where the old
-  one was (`motion::reopened`).
+  it. Opened again as it goes, or closed as it opens, it goes on from
+  where its card and its dim are (`motion::Open`).
 - What moves on its own (`widgets/live.rs`): meters are `Gauge`s that
   read the level as they're drawn and clocks (the call's length, an
   activity's time, an invite's countdown) `LiveText`s that read their

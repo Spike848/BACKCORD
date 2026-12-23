@@ -112,6 +112,15 @@ fn is_host_of(name: &str, address: &str) -> bool {
     }
 }
 
+/// Where `host` leads out on the internet, looked up as the rest of BACKCORD
+/// does (Security's encrypted DNS, when set): none of its addresses on this
+/// computer or the local network.
+pub async fn lookup(host: &str) -> std::io::Result<Vec<IpAddr>> {
+    let mut found = crate::net::resolve(host).await?;
+    found.retain(|address| public(*address));
+    Ok(found)
+}
+
 /// Looks names up as the rest of BACKCORD does, keeping only addresses on
 /// the internet, so a name that leads home reaches nothing. The connection
 /// goes to the addresses looked at: a second answer can't differ.

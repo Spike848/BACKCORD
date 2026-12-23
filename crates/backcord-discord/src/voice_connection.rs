@@ -766,7 +766,8 @@ impl Connection {
         // A resumed connection keeps its UDP socket, which reaches nobody
         // once Voice Relay's pump has stopped: the caller connects again.
         if self.relay_ended() {
-            anyhow::bail!("Voice Relay's relay ended");
+            // An I/O error, so a stream identifies again rather than ends.
+            return Err(reader_gone().into());
         }
         // Nor once its reader has stopped, as when a receive failed with
         // "host unreachable" after a Wi-Fi switch: resumed, the call kept
@@ -816,6 +817,10 @@ impl Connection {
     }
 
     pub async fn heartbeat(&mut self) -> Result<()> {
+        // Voice Relay's pump stopped: the socket reaches nobody.
+        if self.relay_ended() {
+            return Err(reader_gone().into());
+        }
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64);

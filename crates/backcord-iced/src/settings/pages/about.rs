@@ -31,21 +31,19 @@ impl<'a> Page<'a> {
         ];
         if !build.details.is_empty() {
             channel = channel.push(
-                text(format!(" · {}", build.details))
+                crate::elide::elide(format!(" · {}", build.details))
                     .size(14)
-                    .color(theme.muted)
-                    .wrapping(text::Wrapping::None),
+                    .color(theme.muted),
             );
         }
         let card = form::card(
             theme,
             form::beside(
                 column![
-                    text(build.headline.as_str())
+                    crate::elide::elide(build.headline.as_str())
                         .size(20)
                         .font(BOLD)
-                        .color(theme.text)
-                        .wrapping(text::Wrapping::None),
+                        .color(theme.text),
                     channel
                 ]
                 .spacing(4),

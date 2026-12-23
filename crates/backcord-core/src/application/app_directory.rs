@@ -31,6 +31,14 @@ impl AppDirectory {
     pub fn page(&self) -> u32 {
         self.asked.as_ref().map_or(1, |(_, _, page)| *page)
     }
+
+    /// The words the results are of, which its pages keep whatever is
+    /// typed since.
+    fn asked_words(&self) -> String {
+        self.asked
+            .as_ref()
+            .map_or_else(String::new, |(words, _, _)| words.clone())
+    }
 }
 
 /// Input of the App Directory's screen.
@@ -45,6 +53,8 @@ pub enum DirectoryInput {
     Category(Option<u64>),
     /// Show this page of the results.
     Page(u32),
+    /// Ask again for what didn't come: the open app's page, or the results.
+    Retry,
     /// Open an app's page, by id, or go back to the results.
     Open(Option<String>),
     /// Add the open app to a server, or to this account.
@@ -83,7 +93,8 @@ impl Application {
                     effects.extend(ask(DirectoryAsk::Categories));
                 }
                 if directory.asked.is_none() {
-                    effects.extend(self.directory_search(1));
+                    let words = directory.query.trim().to_owned();
+                    effects.extend(self.directory_search(words, 1));
                 }
                 effects
             }
@@ -94,10 +105,14 @@ impl Application {
                     .collect();
                 vec![]
             }
-            DirectoryInput::Search => self.directory_search(1),
+            DirectoryInput::Search => {
+                let words = directory.query.trim().to_owned();
+                self.directory_search(words, 1)
+            }
             DirectoryInput::Category(category) => {
                 directory.category = category;
-                self.directory_search(1)
+                let words = directory.query.trim().to_owned();
+                self.directory_search(words, 1)
             }
             DirectoryInput::Page(page) => {
                 let last = directory
@@ -108,8 +123,21 @@ impl Application {
                 if page == 0 || page > last {
                     return vec![];
                 }
-                self.directory_search(page)
+                let words = directory.asked_words();
+                self.directory_search(words, page)
             }
+            DirectoryInput::Retry => match &directory.app {
+                Some((id, _)) => {
+                    let id = id.clone();
+                    self.directory_input(DirectoryInput::Open(Some(id)))
+                }
+                None => {
+                    let (words, page) = (directory.asked_words(), directory.page());
+                    let mut effects = self.directory_search(words, page);
+                    effects.extend(self.directory_input(DirectoryInput::Load));
+                    effects
+                }
+            },
             DirectoryInput::Open(None) => {
                 directory.app = None;
                 vec![]
@@ -162,11 +190,10 @@ impl Application {
         }
     }
 
-    /// Asks for a page of what's typed, in the category chosen.
-    fn directory_search(&mut self, page: u32) -> Vec<Effect> {
+    /// Asks for a page of the apps `query` finds, in the category chosen.
+    fn directory_search(&mut self, query: String, page: u32) -> Vec<Effect> {
         let preview = self.state.preview;
         let directory = &mut self.state.app_directory;
-        let query = directory.query.trim().to_owned();
         let asked = (query.clone(), directory.category, page);
         directory.app = None;
         directory.asked = Some(asked);

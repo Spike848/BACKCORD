@@ -1068,8 +1068,8 @@ pub fn timed_messages() -> Option<u64> {
 /// Timed Messages: the next message this account sends in Discord's
 /// `channel` is deleted `after_ms` after it's sent.
 #[cfg(feature = "discord")]
-pub fn arm_timed(channel: &str, after_ms: u64) {
-    backcord_discord::service::arm_timed(channel, after_ms);
+pub fn arm_timed(channel: &str, after_ms: u64, held: std::time::Duration) {
+    backcord_discord::service::arm_timed(channel, after_ms, held);
 }
 
 /// Timed Messages: what was armed for `room` wasn't sent, so its next

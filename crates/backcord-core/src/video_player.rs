@@ -725,6 +725,7 @@ fn take(shared: &Shared, progress: &Progress, control: Control) {
         | Control::Blur(_)
         | Control::Sound(_)
         | Control::Limit { .. }
+        | Control::Speakers(_)
         | Control::ClipLength(_)
         | Control::ClipWith { .. }
         | Control::Clip(_) => {}

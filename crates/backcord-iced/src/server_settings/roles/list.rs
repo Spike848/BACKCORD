@@ -337,17 +337,9 @@ impl<'a> View<'a> {
             .into()
     }
 
-    /// The roles beside the editor, @everyone last, the open one lit: Back
-    /// and Create Role over them, each with its colour's dot and its lock,
-    /// and More's menu on a right click.
-    pub(super) fn role_side(
-        self,
-        page: &'a RolesPage,
-        open: &RoleDetail,
-        rules: &RoleRules,
-        ready: bool,
-        screen: &'a Screen,
-    ) -> Element<'a, Message> {
+    /// Back to the roles, over them or, with no room for them, over the
+    /// open one's editor.
+    pub(super) fn role_back(self) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let (rest, ink) = (theme.secondary, theme.text);
         let back = button(
@@ -361,13 +353,29 @@ impl<'a> View<'a> {
         .padding(0)
         .on_press(input(RoleInput::Open(None)))
         .style(controls::ink_style(rest, ink));
-        let back = key_button(
+        key_button(
             tr("Back"),
             theme.accent,
             4.0,
             Some(input(RoleInput::Open(None))),
             back,
-        );
+        )
+    }
+
+    /// The roles beside the editor, @everyone last, the open one lit: Back
+    /// and Create Role over them, each with its colour's dot and its lock,
+    /// and More's menu on a right click.
+    pub(super) fn role_side(
+        self,
+        page: &'a RolesPage,
+        open: &RoleDetail,
+        rules: &RoleRules,
+        ready: bool,
+        screen: &'a Screen,
+    ) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let ink = theme.text;
+        let back = self.role_back();
         let create = self
             .cx
             .look

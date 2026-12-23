@@ -20,6 +20,14 @@ const PLACES: usize = 6;
 #[derive(PartialEq)]
 pub struct Made {
     places: Vec<String>,
+    /// Their names as listed: one renamed is listed anew.
+    names: Vec<String>,
+    /// What the places and names came from, so they're looked for again
+    /// only as it changes: the app's lists (`App::lists_shown`), the
+    /// conversations visited, and whether any show.
+    lists: Option<u64>,
+    visited: Vec<String>,
+    shows: bool,
     language: i18n::Language,
 }
 
@@ -30,7 +38,12 @@ pub fn place(state: &AppState, id: &str) -> Option<(String, Option<String>)> {
         (room.name.clone(), None)
     } else {
         (
-            format!("#{}", room.name),
+            // A voice channel has no `#`.
+            if room.voice {
+                room.name.clone()
+            } else {
+                format!("#{}", room.name)
+            },
             state.server_of(id).map(|server| server.name.clone()),
         )
     })
@@ -59,26 +72,47 @@ pub fn sync(app: &mut App) {
     } else {
         &[]
     };
-    let places = places(state, visited, shows);
     let language = i18n::language();
-    if app
-        .shell
-        .jump
-        .as_ref()
-        .is_some_and(|made| made.places == places && made.language == language)
-    {
+    let lists = app.lists_shown;
+    if app.shell.jump.as_ref().is_some_and(|made| {
+        made.lists == lists
+            && made.shows == shows
+            && made.visited == visited
+            && made.language == language
+    }) {
         return;
     }
+    let places = places(state, visited, shows);
     let made = list(state, &places, visited.first().map(String::as_str));
-    let places = places.into_iter().map(str::to_owned).collect();
-    desktop::desktop().jump_list(made);
-    app.shell.jump = Some(Made { places, language });
+    let names: Vec<String> = made.places.iter().map(|row| row.label.clone()).collect();
+    let places: Vec<String> = places.into_iter().map(str::to_owned).collect();
+    let same = app.shell.jump.as_ref().is_some_and(|known| {
+        known.places == places && known.names == names && known.language == language
+    });
+    let visited = visited.to_vec();
+    if !same {
+        desktop::desktop().jump_list(made);
+    }
+    app.shell.jump = Some(Made {
+        places,
+        names,
+        lists,
+        visited,
+        shows,
+        language,
+    });
 }
 
-/// The conversations to list: those `visited`, the latest first, filled up
-/// with the latest DMs when it `shows` any.
+/// The conversations to list: those `visited` that are still there, the
+/// latest first, filled up with the latest DMs when it `shows` any.
 pub(crate) fn places<'a>(state: &'a AppState, visited: &'a [String], shows: bool) -> Vec<&'a str> {
-    let mut ids: Vec<&str> = visited.iter().take(PLACES).map(String::as_str).collect();
+    // One left or deleted since takes none of the few rows.
+    let mut ids: Vec<&str> = visited
+        .iter()
+        .map(String::as_str)
+        .filter(|id| state.rooms.iter().any(|room| room.id == *id))
+        .take(PLACES)
+        .collect();
     if shows {
         let latest: Vec<&str> = state
             .rooms

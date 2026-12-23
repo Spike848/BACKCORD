@@ -526,7 +526,9 @@ impl<'a> View<'a> {
                         which("Primary Color", draft.color, !secondary),
                         which("Secondary Color", second, secondary),
                     ]
-                    .spacing(8),
+                    .spacing(8)
+                    .wrap()
+                    .vertical_spacing(8),
                 );
                 parts = parts.push(if secondary {
                     self.role_colours(second, &draft.id, editable, screen, true)
@@ -911,7 +913,10 @@ impl<'a> View<'a> {
             own,
         ]
         .spacing(SWATCH_GAP)
-        .align_y(Alignment::Center);
+        .align_y(Alignment::Center)
+        // The color of one's own under the rest in a small window.
+        .wrap()
+        .vertical_spacing(SWATCH_GAP);
         column![picks, hex_field].spacing(SWATCH_GAP).into()
     }
 

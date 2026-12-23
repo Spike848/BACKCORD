@@ -22,8 +22,9 @@ impl<'a> super::View<'a> {
     /// A DM's row: the person's face with its decoration and presence, the
     /// name in its style with the server tag or OFFICIAL, what they're up
     /// to or the voice channel they're in, Wave for a DM nobody wrote in
-    /// yet, the call, pin and mentions; the nameplate behind it while it's
-    /// pointed at or selected, as Discord's client draws it only then.
+    /// yet, the call, pin and mentions; the nameplate behind it always,
+    /// playing, as in a member list (Discord's client draws it only pointed
+    /// at or selected).
     pub(super) fn dm_row(self, room: &'a Room) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         // The Terminal theme's tree: its branch, the presence's dot and the
@@ -197,7 +198,7 @@ impl<'a> super::View<'a> {
         let mut face = self.cx.person(person);
         // When the peeked message came, at the row's end.
         if let Some((_, time)) = room.peek.as_ref().filter(|_| !pointed && !room.selected) {
-            face = face.push(text(time.as_str()).size(11).color(theme.faint));
+            face = face.push(text(time.as_str()).size(11).color(theme.muted));
         }
         if let Some(user) = room.wave.as_ref().filter(|_| pointed || room.selected) {
             face = face.push(self.wave_button(user));
@@ -251,8 +252,7 @@ impl<'a> super::View<'a> {
         }
         // A click is its `Drags`' (`folders::dm_drags`), which a drag isn't.
         let select = None;
-        let Some((url, palette)) = room.nameplate.as_ref().filter(|_| pointed || room.selected)
-        else {
+        let Some((url, palette)) = &room.nameplate else {
             return self.row_face(
                 room.id.clone(),
                 face.into(),
@@ -263,7 +263,9 @@ impl<'a> super::View<'a> {
             );
         };
         // The plate fills the row to its edges and corners, so the row's
-        // inset is its face's own, and the plate lies behind all of it.
+        // inset is its face's own, and the plate lies behind all of it. Its
+        // frames are kept: a list of them would decode without end.
+        let _thrifty = self.cx.pictures.players.thrifty(crate::shop::FRAME_GAP);
         let plate = crate::members::nameplate(
             self.cx,
             url,

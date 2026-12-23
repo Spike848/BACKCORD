@@ -96,6 +96,30 @@ pub fn link_title(link: &str) -> Option<String> {
     }
 }
 
+/// The time `seconds` in full, as the tip over a message's time, "(edited)"
+/// or a notice's time says it.
+pub fn full_time(seconds: u64) -> String {
+    backcord_core::clock::timestamp(i64::try_from(seconds).unwrap_or(i64::MAX), 'F')
+}
+
+/// What a message's last line ends with, small and grey: "(edited)", or a
+/// notice's time.
+#[derive(Clone, Copy, Debug)]
+pub struct After<'a> {
+    pub words: &'a str,
+    pub size: f32,
+    /// The time its tip says in full, in seconds; zero for no tip.
+    pub at: u64,
+}
+
+/// What a body's view has besides its text.
+#[derive(Default)]
+struct Extra<'a> {
+    mark: Option<After<'a>>,
+    /// Where all of it leads: an embed's title.
+    leads: Option<String>,
+}
+
 /// Marks the words `words` found in `body`, as a search's results do:
 /// everywhere but in code blocks, custom emoji and covered spoilers.
 pub fn highlight(body: &mut Body, words: &backcord_core::search_words::Words) {
@@ -915,7 +939,9 @@ pub fn notice(message: &ChatMessage, notice: &Notice, text: u32, muted: u32) -> 
             let words = tr(&notice.text);
             let (before, after) = words.split_once("{}").unwrap_or((&words, ""));
             match kind {
-                NoticeKind::Added { user, name } | NoticeKind::Removed { user, name } => vec![
+                NoticeKind::Added { user, name }
+                | NoticeKind::Removed { user, name }
+                | NoticeKind::Report { user, name } => vec![
                     author,
                     said(&format!(" {before}")),
                     strong(name, text, Some(format!("{AUTHOR_LINK}{user}"))),
@@ -952,6 +978,23 @@ pub fn notice(message: &ChatMessage, notice: &Notice, text: u32, muted: u32) -> 
                 }
             }
             runs
+        }
+        // The card under it says how it went, and the question leads to
+        // the poll, as View Poll does.
+        NoticeKind::PollClosed(closed) => {
+            const QUESTION: char = '\u{e000}';
+            let words = tr(&format!("'s poll {QUESTION} has closed."));
+            let (before, after) = words.split_once(QUESTION).unwrap_or((&words, ""));
+            let poll = closed
+                .poll
+                .as_ref()
+                .map(|item| format!("{JUMP_LINK}{item}"));
+            vec![
+                author,
+                said(before),
+                strong(&closed.question, text, poll),
+                said(after),
+            ]
         }
         // A possessive follows the name without a space.
         _ if notice.text.starts_with('\'') => vec![author, said(&tr(&notice.text))],
@@ -1315,18 +1358,37 @@ impl<'c> crate::ctx::Ctx<'c> {
     }
 
     /// [`Self::body_view`] of a message's own text, with `mark` ("(edited)",
-    /// or a notice's time) grey and this big after its last word where that
-    /// is a line of text ([`Body::ends_inline`]). It's no part of the text:
-    /// copies leave it out.
+    /// or a notice's time) grey after its last word where that is a line of
+    /// text ([`Body::ends_inline`]), and its time in full over it under the
+    /// pointer. It's no part of the text: copies leave it out.
     pub fn marked_view(
         self,
         body: &'c Body,
         row: usize,
         look: Look,
-        mark: Option<(&'c str, f32)>,
+        mark: Option<After<'c>>,
     ) -> Element<'c, Message> {
         let item = self.lanes.row_look(row).map(|look| look.item.clone());
-        self.parts_view(body, row, FIRST_PART, look, item, mark)
+        let extra = Extra { mark, leads: None };
+        self.parts_view(body, row, FIRST_PART, look, item, extra)
+    }
+
+    /// [`Self::body_view`] of an embed's title, all of which leads to
+    /// `link` and is underlined under the pointer.
+    pub fn title_view(
+        self,
+        body: &'c Body,
+        row: usize,
+        first: crate::piece::PartNo,
+        look: Look,
+        link: String,
+    ) -> Element<'c, Message> {
+        let item = self.lanes.row_look(row).map(|look| look.item.clone());
+        let extra = Extra {
+            mark: None,
+            leads: Some(link),
+        };
+        self.parts_view(body, row, first, look, item, extra)
     }
 
     /// [`Self::body_view`] for text in no timeline, whose selection names
@@ -1340,7 +1402,7 @@ impl<'c> crate::ctx::Ctx<'c> {
         look: Look,
         item: Option<std::sync::Arc<str>>,
     ) -> Element<'c, Message> {
-        self.parts_view(body, row, first, look, item, None)
+        self.parts_view(body, row, first, look, item, Extra::default())
     }
 
     fn parts_view(
@@ -1350,10 +1412,11 @@ impl<'c> crate::ctx::Ctx<'c> {
         first: crate::piece::PartNo,
         look: Look,
         item: Option<std::sync::Arc<str>>,
-        mark: Option<(&'c str, f32)>,
+        Extra { mark, leads }: Extra<'c>,
     ) -> Element<'c, Message> {
         let theme = self.look.theme;
         let mark = mark.filter(|_| body.ends_inline());
+        let lined = leads.is_some() && backcord_iced_kit::access::underline_links();
         let mut parts = column![].width(Length::Fill);
         // Animated custom emoji play wherever a body shows, as in Discord:
         // a message's text in the timeline or the thread beside it, a
@@ -1407,13 +1470,16 @@ impl<'c> crate::ctx::Ctx<'c> {
                     })
                     .collect();
                 // Text's own spans keep their places, which pictures go by.
-                if let Some((mark, mark_size)) = mark
-                    && index + 1 == body.parts.len()
-                {
-                    spans.push(span(" ").size(mark_size));
-                    spans.push(span(mark).size(mark_size).color(theme.muted));
+                let mark = mark.filter(|_| index + 1 == body.parts.len());
+                if let Some(mark) = mark {
+                    spans.push(span(" ").size(mark.size));
+                    spans.push(span(mark.words).size(mark.size).color(theme.muted));
                 }
-                let piece = Piece::new(spans, row, number, Message::Link, Message::Select)
+                if lined {
+                    spans = spans.into_iter().map(|span| span.underline(true)).collect();
+                }
+                let marked = spans.len().saturating_sub(1);
+                let mut piece = Piece::new(spans, row, number, Message::Link, Message::Select)
                     .unlined(backcord_core::emoji::card::LINK)
                     .item(item.clone())
                     .pictures(pictures)
@@ -1432,6 +1498,12 @@ impl<'c> crate::ctx::Ctx<'c> {
                     .spot(self.link_spot)
                     .titles(link_title, theme.tooltip, theme.text)
                     .link_menu(|link| Message::Timeline(crate::timeline::Event::RowLink(link)));
+                if let Some(mark) = mark.filter(|mark| mark.at != 0) {
+                    piece = piece.dated(marked, mark.at, full_time);
+                }
+                if let Some(link) = &leads {
+                    piece = piece.leads(link.clone());
+                }
                 let shown: Element<'c, Message> = if part.shape == Shape::Code {
                     let (ground, line) = (crate::mq10::glass_card(theme, theme.panel), theme.line);
                     let block = container(piece)
@@ -2148,6 +2220,32 @@ let x;
         let relisted = said(NoticeKind::DiscoveryRelisted, "This server is back.");
         let text: String = relisted.iter().map(|(text, _)| text.as_str()).collect();
         assert_eq!(text, "This server is back.  12:01");
+    }
+
+    #[test]
+    fn a_closed_polls_question_leads_to_the_poll() {
+        use backcord_core::chat::{ChatMessage, Notice, NoticeKind, PollClosed};
+        let message = ChatMessage {
+            author: "Ann".into(),
+            timestamp: 1_000_000,
+            ..Default::default()
+        };
+        let closed = Notice {
+            kind: NoticeKind::PollClosed(std::sync::Arc::new(PollClosed {
+                poll: Some("d:1".into()),
+                question: "Lunch?".into(),
+                ..Default::default()
+            })),
+            text: "'s poll \u{201c}Lunch?\u{201d} has closed. There was no winner.".into(),
+        };
+        let body = notice(&message, &closed, 0xffffff, 0x808080);
+        assert_eq!(body.plain(), "Ann's poll Lunch? has closed.");
+        assert!(
+            body.parts[0]
+                .runs
+                .iter()
+                .any(|run| run.text == "Lunch?" && run.link.as_deref() == Some("backcord:jump/d:1"))
+        );
     }
 
     #[test]

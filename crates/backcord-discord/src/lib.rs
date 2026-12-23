@@ -55,6 +55,7 @@ pub mod insights;
 pub mod interactions;
 pub mod inventory;
 pub mod invite;
+pub mod kept_file;
 pub mod kept_secrets;
 pub mod larp;
 pub mod level;

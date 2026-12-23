@@ -179,6 +179,32 @@ impl Settings {
     }
 }
 
+/// What to say where the keys of `target`, a row or push to talk's own,
+/// are another keybind's too, by the others' names; none where they aren't,
+/// or where either isn't watched now, switched off or not in this input
+/// mode.
+pub(crate) fn same_keys_note(layout: &crate::layout::Layout, target: Target) -> Option<String> {
+    let id = match target {
+        Target::Talk => backcord_core::keybinds::TALK_SHORTCUT.to_owned(),
+        Target::Row(row) => layout.keybinds.get(row)?.shortcut_id(),
+    };
+    let watched = crate::keybinds::watched(layout);
+    let this = watched.iter().find(|bound| bound.id == id)?;
+    let others: Vec<&str> = watched
+        .iter()
+        .filter(|other| {
+            other.id != id && this.action.clashes(other.action) && this.keys.same_keys(&other.keys)
+        })
+        .map(|other| backcord_iced_kit::i18n::tr(other.action.label()))
+        .collect();
+    (!others.is_empty()).then(|| {
+        backcord_iced_kit::i18n::tf(
+            "These keys are also set for: {}. Pressing them does both.",
+            &[others.join(", ")],
+        )
+    })
+}
+
 impl<'a> Page<'a> {
     pub(super) fn keybinds_page(self) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
@@ -284,6 +310,9 @@ impl<'a> Page<'a> {
             ),
         ]
         .spacing(12);
+        if !recording && let Some(same) = same_keys_note(self.cx.layout, target) {
+            body = body.push(form::error(theme, same).width(Length::Fill));
+        }
         if let Some(given) = self.cx.keybinds.given_note(&binding.shortcut_id()) {
             body = body.push(form::note(theme, backcord_iced_kit::i18n::t(given)));
         }
@@ -401,18 +430,28 @@ fn mouse(button: iced::mouse::Button, pressed: bool) -> Option<Message> {
     })))
 }
 
-/// Keys' names as kept ("Left Ctrl + M"), with their sides in the
-/// window's language.
+/// The keys whose names are words, as they're kept.
+const NAMED_KEYS: [&str; 6] = ["Up", "Down", "Left", "Right", "Space", "Unknown key"];
+
+/// Keys' names as kept ("Left Ctrl + M"), with their sides and the keys
+/// that are words in the window's language.
 pub fn shown_keys(name: &str) -> String {
+    use backcord_iced_kit::i18n::tr;
+    let word = |key: &str| {
+        NAMED_KEYS
+            .into_iter()
+            .find(|named| *named == key)
+            .map_or_else(|| key.to_owned(), |named| tr(named).to_owned())
+    };
     name.split(" + ")
         .map(|key| {
             ["Left ", "Right ", "Numpad "]
                 .into_iter()
                 .find_map(|side| {
                     key.strip_prefix(side)
-                        .map(|rest| format!("{}{rest}", backcord_iced_kit::i18n::tr(side)))
+                        .map(|rest| format!("{}{}", tr(side), word(rest)))
                 })
-                .unwrap_or_else(|| key.to_owned())
+                .unwrap_or_else(|| word(key))
         })
         .collect::<Vec<_>>()
         .join(" + ")
@@ -436,18 +475,18 @@ fn key_name(key: &Pressed, physical: key::Physical, location: Location) -> Strin
             let named = match named {
                 key::Named::Control => "Ctrl".to_owned(),
                 key::Named::Super | key::Named::Meta => "Super".to_owned(),
-                key::Named::ArrowUp => backcord_iced_kit::i18n::tr("Up").to_owned(),
-                key::Named::ArrowDown => backcord_iced_kit::i18n::tr("Down").to_owned(),
-                key::Named::ArrowLeft => backcord_iced_kit::i18n::tr("Left").to_owned(),
-                key::Named::ArrowRight => backcord_iced_kit::i18n::tr("Right").to_owned(),
-                key::Named::Space => backcord_iced_kit::i18n::tr("Space").to_owned(),
+                key::Named::ArrowUp => "Up".to_owned(),
+                key::Named::ArrowDown => "Down".to_owned(),
+                key::Named::ArrowLeft => "Left".to_owned(),
+                key::Named::ArrowRight => "Right".to_owned(),
+                key::Named::Space => "Space".to_owned(),
                 named => format!("{named:?}"),
             };
             format!("{side}{named}")
         }
         Pressed::Unidentified => match physical {
             key::Physical::Code(code) => format!("{code:?}"),
-            key::Physical::Unidentified(_) => backcord_iced_kit::i18n::tr("Unknown key").to_owned(),
+            key::Physical::Unidentified(_) => "Unknown key".to_owned(),
         },
     }
 }
@@ -516,5 +555,27 @@ mod tests {
         assert_eq!(shown_keys("Left Ctrl + M"), "Left Ctrl + M");
         assert_eq!(shown_keys("Numpad 1"), "Numpad 1");
         assert_eq!(shown_keys(""), "");
+    }
+
+    /// A key that is a word is kept by its English name whatever the
+    /// window's language, and is among those shown translated.
+    #[test]
+    fn arrows_and_space_are_kept_in_english() {
+        use iced::keyboard::key::{Code, Named, Physical};
+        for (named, code, name) in [
+            (Named::ArrowUp, Code::ArrowUp, "Up"),
+            (Named::ArrowLeft, Code::ArrowLeft, "Left"),
+            (Named::Space, Code::Space, "Space"),
+        ] {
+            let kept = key_name(
+                &Pressed::Named(named),
+                Physical::Code(code),
+                Location::Standard,
+            );
+            assert_eq!(kept, name);
+            assert!(NAMED_KEYS.contains(&name), "{name} is shown translated");
+        }
+        assert_eq!(shown_keys("Numpad Left"), "Numpad Left");
+        assert_eq!(shown_keys("Left Ctrl + Up"), "Left Ctrl + Up");
     }
 }

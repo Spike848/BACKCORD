@@ -2,8 +2,10 @@
 //! camera not yet showing is a dark placeholder with Discord's two
 //! "wandering cubes" going round its middle ([`placeholder`]), which fades
 //! in as the grid appears; a camera's first picture fades in over it
-//! ([`VIDEO_FADE`], drawn by the window's video); and tiles slide to their
-//! new places when people join or leave ([`glide`]). The placeholder's
+//! ([`VIDEO_FADE`], drawn by the window's video); and tiles slide and grow
+//! to their new places when people join or leave or one is shown large
+//! ([`glide`]), a new one growing in ([`join`]) and one gone shrinking out
+//! under them ([`Leaving`]). The placeholder's
 //! fade and the slide take Phoenix's times only with Phoenix animations
 //! on ([`super::motion::phoenix`]); else they're there at once. The cubes
 //! and the picture's fade always move: they cost a redraw a frame only
@@ -11,10 +13,14 @@
 //!
 //! What fades does it with the alpha of each quad or picture it draws.
 
-use std::time::{Duration, Instant};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use iced::{
-    Color, Element, Length, Point, Rectangle, Size, Theme, Vector,
+    Color, Element, Length, Point, Rectangle, Size, Theme, Transformation, Vector,
     advanced::{
         Clipboard, Layout, Renderer as _, Shell, Widget, layout, renderer,
         widget::{Tree, tree},
@@ -23,6 +29,7 @@ use iced::{
 };
 
 use super::{At, Hooks, Inner, Renderer, Stateless, Wrap, motion::shown};
+use crate::renderer::{self as window_renderer, Recording, faded};
 
 /// A camera's first picture fading in over its placeholder.
 pub const VIDEO_FADE: Duration = Duration::from_millis(155);
@@ -189,12 +196,54 @@ impl<M> Widget<M, Theme, Renderer> for Placeholder {
     }
 }
 
-/// A tile moving to its place: drawn `from` its place's offset at
-/// `since`, sliding home over [`glide_time`], eased out. Where the
-/// pointer finds it is its place all along.
+/// Where a tile on its way is drawn, from its place: how far its middle is
+/// from its place's, and how large it is, as a part of its own size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Way {
+    pub shift: Vector,
+    pub scale: f32,
+}
+
+impl Way {
+    /// In its place.
+    pub const HOME: Self = Self {
+        shift: Vector::ZERO,
+        scale: 1.0,
+    };
+
+    /// The way that draws a tile placed at `place` over `from`: as large as
+    /// it, whatever its shape, about its middle.
+    pub fn between(from: Rectangle, place: Rectangle) -> Self {
+        let area = |of: Rectangle| (of.width * of.height).max(1.0);
+        Self {
+            shift: from.center() - place.center(),
+            scale: (area(from) / area(place)).sqrt(),
+        }
+    }
+
+    /// Where it draws a tile placed at `place`.
+    pub fn over(self, place: Rectangle) -> Rectangle {
+        let size = Size::new(place.width * self.scale, place.height * self.scale);
+        let middle = place.center() + self.shift;
+        Rectangle::new(
+            Point::new(middle.x - size.width / 2.0, middle.y - size.height / 2.0),
+            size,
+        )
+    }
+
+    /// The same, for what's drawn at `place`.
+    fn transformation(self, place: Rectangle) -> Transformation {
+        Transformation::translate(self.shift.x, self.shift.y)
+            * super::come::about(place, self.scale)
+    }
+}
+
+/// A tile moving to its place: drawn `from` its place's way off at
+/// `since`, sliding and growing home over [`glide_time`], eased out. Where
+/// the pointer finds it is its place all along.
 pub fn glide<'a, M: 'a>(
     tile: impl Into<Element<'a, M>>,
-    from: Vector,
+    from: Way,
     since: Instant,
 ) -> Element<'a, M> {
     Wrap::new(tile, Glide { from, since }).into()
@@ -202,12 +251,16 @@ pub fn glide<'a, M: 'a>(
 
 /// How far from its place a tile gliding `from` since `since` is drawn
 /// at `now`.
-pub fn glided(from: Vector, since: Instant, now: Instant) -> Vector {
-    from * (1.0 - shown(since, now, glide_time()))
+pub fn glided(from: Way, since: Instant, now: Instant) -> Way {
+    let left = 1.0 - shown(since, now, glide_time());
+    Way {
+        shift: from.shift * left,
+        scale: 1.0 + (from.scale - 1.0) * left,
+    }
 }
 
 struct Glide {
-    from: Vector,
+    from: Way,
     since: Instant,
 }
 
@@ -223,7 +276,7 @@ impl<M> Hooks<M> for Glide {
         child: &mut Inner<'_, '_, M>,
     ) {
         if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
-            && glided(self.from, self.since, *now) != Vector::ZERO
+            && glided(self.from, self.since, *now) != Way::HOME
         {
             shell.request_redraw();
         }
@@ -234,15 +287,268 @@ impl<M> Hooks<M> for Glide {
         &self,
         _state: &Stateless,
         renderer: &mut Renderer,
-        _at: At,
+        at: At,
         child: &mut dyn FnMut(&mut Renderer),
     ) {
-        let off = glided(self.from, self.since, Instant::now());
-        if off == Vector::ZERO {
+        let way = glided(self.from, self.since, Instant::now());
+        if way == Way::HOME {
             child(renderer);
         } else {
-            renderer.with_translation(off, |renderer| child(renderer));
+            renderer.with_transformation(way.transformation(at.child), |renderer| {
+                child(renderer);
+            });
         }
+    }
+}
+
+/// How small a tile gets as it goes.
+const LEAVES_TO: f32 = 0.85;
+/// How long after it first showed a tile's drawing is taken in every
+/// frame, as its picture comes, and how far apart after that: with a
+/// camera playing in it, not in each of its frames.
+const FRESH: Duration = Duration::from_millis(400);
+const APART: Duration = Duration::from_millis(100);
+
+/// The tiles' last drawings, by what each shows, and those gone from the
+/// stage still drawn on their way out. The stage's own, not the window's
+/// ([`super::ghost`]): tiles go so only while the stage stays, in its own
+/// scroll and cut to it.
+#[derive(Default)]
+pub struct Leaving {
+    kept: RefCell<HashMap<String, Kept>>,
+    going: RefCell<Vec<Gone>>,
+}
+
+struct Kept {
+    last: Recording,
+    bounds: Rectangle,
+    began: Instant,
+    taken: Instant,
+}
+
+/// A tile gone since `since`, from where it was drawn then.
+struct Gone {
+    last: Recording,
+    bounds: Rectangle,
+    from: Way,
+    since: Instant,
+}
+
+impl Leaving {
+    /// The tile `key`, drawn at `from` its place, is gone from the stage at
+    /// `now`.
+    pub fn go(&self, key: &str, from: Way, now: Instant) {
+        if let Some(kept) = self.kept.borrow_mut().remove(key)
+            && !glide_time().is_zero()
+        {
+            self.going.borrow_mut().push(Gone {
+                last: kept.last,
+                bounds: kept.bounds,
+                from,
+                since: now,
+            });
+        }
+    }
+
+    /// Lets go of the drawings of tiles `there` says no of.
+    pub fn retain(&self, there: impl Fn(&str) -> bool) {
+        self.kept.borrow_mut().retain(|key, _| there(key));
+    }
+
+    /// Lets go of everything: the stage no longer shows.
+    pub fn forget(&self) {
+        *self.kept.borrow_mut() = HashMap::new();
+        *self.going.borrow_mut() = Vec::new();
+    }
+
+    /// How many tiles are kept, and how many are going.
+    pub fn count(&self) -> (usize, usize) {
+        (self.kept.borrow().len(), self.going.borrow().len())
+    }
+
+    /// Whether the frame at `now` takes the tile `key`'s drawing.
+    fn due(&self, key: &str, now: Instant) -> bool {
+        self.kept
+            .borrow()
+            .get(key)
+            .is_none_or(|kept| now < kept.began + FRESH || now >= kept.taken + APART)
+    }
+
+    fn keep(&self, key: &str, last: Recording, bounds: Rectangle, now: Instant) {
+        let mut all = self.kept.borrow_mut();
+        if let Some(kept) = all.get_mut(key) {
+            (kept.last, kept.bounds, kept.taken) = (last, bounds, now);
+        } else {
+            let kept = Kept {
+                last,
+                bounds,
+                began: now,
+                taken: now,
+            };
+            all.insert(key.to_owned(), kept);
+        }
+    }
+
+    /// Lets go of what has gone by `now`; whether anything still goes.
+    fn sweep(&self, now: Instant) -> bool {
+        let mut going = self.going.borrow_mut();
+        going.retain(|gone| shown(gone.since, now, glide_time()) < 1.0);
+        !going.is_empty()
+    }
+}
+
+/// `tile`, which shows `key`, its drawing kept in `leaving` to draw it
+/// going once the stage no longer has it. It asks for no frame of its own.
+pub fn leaves<'a, M: 'a>(
+    tile: impl Into<Element<'a, M>>,
+    leaving: &'a Leaving,
+    key: String,
+) -> Element<'a, M> {
+    Wrap::new(tile, Leaves { leaving, key }).into()
+}
+
+struct Leaves<'a> {
+    leaving: &'a Leaving,
+    key: String,
+}
+
+impl<M> Hooks<M> for Leaves<'_> {
+    type State = Stateless;
+
+    fn draw(
+        &self,
+        _state: &Stateless,
+        renderer: &mut Renderer,
+        at: At,
+        child: &mut dyn FnMut(&mut Renderer),
+    ) {
+        let now = Instant::now();
+        if glide_time().is_zero() || !self.leaving.due(&self.key, now) {
+            child(renderer);
+            return;
+        }
+        let last = window_renderer::record(false, || child(renderer));
+        self.leaving.keep(&self.key, last, at.child, now);
+    }
+}
+
+/// The layer under the stage's tiles that draws those `leaving` it: each
+/// shrinks a little and fades out over [`glide_time`] where it was, as the
+/// others slide over its place. It takes no event.
+pub fn left<'a, M: 'a>(leaving: &'a Leaving) -> Element<'a, M> {
+    let room = iced::widget::Space::new()
+        .width(Length::Fill)
+        .height(Length::Fill);
+    Wrap::new(room, Left { leaving }).into()
+}
+
+struct Left<'a> {
+    leaving: &'a Leaving,
+}
+
+impl<M> Hooks<M> for Left<'_> {
+    type State = Stateless;
+
+    fn update(
+        &mut self,
+        _state: &mut Stateless,
+        event: &iced::Event,
+        _at: At,
+        shell: &mut Shell<'_, M>,
+        _child: &mut Inner<'_, '_, M>,
+    ) {
+        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
+            && self.leaving.sweep(*now)
+        {
+            shell.request_redraw();
+        }
+    }
+
+    fn draw(
+        &self,
+        _state: &Stateless,
+        renderer: &mut Renderer,
+        at: At,
+        _child: &mut dyn FnMut(&mut Renderer),
+    ) {
+        let Some(seen) = at.bounds.intersection(&at.viewport) else {
+            return;
+        };
+        let now = Instant::now();
+        for gone in self.leaving.going.borrow().iter() {
+            let t = shown(gone.since, now, glide_time());
+            if t >= 1.0 {
+                continue;
+            }
+            let way = Way {
+                scale: gone.from.scale * (1.0 - (1.0 - LEAVES_TO) * t),
+                ..gone.from
+            };
+            renderer.with_layer(seen, |renderer| {
+                renderer.with_transformation(way.transformation(gone.bounds), |renderer| {
+                    window_renderer::replay(&gone.last, renderer, 1.0 - t);
+                });
+            });
+        }
+    }
+}
+
+/// How small a tile starts as someone joins.
+const JOINS_FROM: f32 = 0.9;
+
+/// `tile`, of someone who `joined` then, if they just did: it grows the
+/// last of its way and fades in over [`glide_time`] as the others slide
+/// aside for it.
+pub fn join<'a, M: 'a>(tile: impl Into<Element<'a, M>>, joined: Option<Instant>) -> Element<'a, M> {
+    Wrap::new(tile, Join { joined }).into()
+}
+
+struct Join {
+    joined: Option<Instant>,
+}
+
+impl Join {
+    fn shown(&self, now: Instant) -> f32 {
+        self.joined
+            .map_or(1.0, |since| shown(since, now, glide_time()))
+    }
+}
+
+impl<M> Hooks<M> for Join {
+    type State = Stateless;
+
+    fn update(
+        &mut self,
+        _state: &mut Stateless,
+        event: &iced::Event,
+        _at: At,
+        shell: &mut Shell<'_, M>,
+        child: &mut Inner<'_, '_, M>,
+    ) {
+        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
+            && self.shown(*now) < 1.0
+        {
+            shell.request_redraw();
+        }
+        child.update(shell);
+    }
+
+    fn draw(
+        &self,
+        _state: &Stateless,
+        renderer: &mut Renderer,
+        at: At,
+        child: &mut dyn FnMut(&mut Renderer),
+    ) {
+        let shown = self.shown(Instant::now());
+        if shown >= 1.0 {
+            child(renderer);
+            return;
+        }
+        let grown = super::come::about(at.child, JOINS_FROM + (1.0 - JOINS_FROM) * shown);
+        faded(shown, || {
+            renderer.with_transformation(grown, |renderer| child(renderer));
+        });
     }
 }
 
@@ -364,25 +670,76 @@ mod tests {
     }
 
     #[test]
+    fn a_tile_made_large_starts_over_where_it_was() {
+        let small = Rectangle::new(Point::new(10.0, 300.0), Size::new(160.0, 90.0));
+        let large = Rectangle::new(Point::new(0.0, 0.0), Size::new(640.0, 360.0));
+        let way = Way::between(small, large);
+        assert!((way.scale - 0.25).abs() < 0.001);
+        let drawn = way.over(large);
+        assert!((drawn.x - small.x).abs() < 0.01 && (drawn.y - small.y).abs() < 0.01);
+        assert!((drawn.width - small.width).abs() < 0.01);
+        assert_eq!(Way::between(large, large), Way::HOME);
+        assert_eq!(Way::HOME.over(large), large);
+    }
+
+    #[test]
+    fn a_tile_gone_is_drawn_until_it_faded_and_then_let_go_of() {
+        super::super::motion::set_phoenix(true);
+        let (leaving, now) = (Leaving::default(), Instant::now());
+        let keep = |key: &str| {
+            let last = window_renderer::record(false, || {});
+            leaving.keep(key, last, Rectangle::with_size(Size::new(160.0, 90.0)), now);
+        };
+        keep("a");
+        keep("b");
+        assert!(leaving.due("a", now), "its picture may still come");
+        let later = now + FRESH;
+        assert!(leaving.due("a", later));
+        let last = window_renderer::record(false, || {});
+        leaving.keep("a", last, Rectangle::default(), later);
+        assert!(!leaving.due("a", later + APART / 2), "not in every frame");
+        leaving.go("a", Way::HOME, later);
+        leaving.go("nobody", Way::HOME, later);
+        assert_eq!(leaving.count(), (1, 1));
+        assert!(leaving.sweep(later + glide_time() / 2), "still going");
+        assert!(!leaving.sweep(later + glide_time()), "then it rests");
+        assert_eq!(leaving.count(), (1, 0));
+        super::super::motion::set_reduce_motion(true);
+        leaving.go("b", Way::HOME, later);
+        assert_eq!(leaving.count(), (0, 0), "Reduce Motion: gone at once");
+        super::super::motion::set_reduce_motion(false);
+        super::super::motion::set_phoenix(false);
+    }
+
+    #[test]
     fn tiles_glide_and_placeholders_fade_only_with_phoenixs_animations() {
         let since = Instant::now();
-        let from = Vector::new(100.0, 0.0);
+        let from = Way {
+            shift: Vector::new(100.0, 0.0),
+            scale: 0.5,
+        };
         super::super::motion::set_phoenix(false);
         assert_eq!(glide_time(), Duration::ZERO);
         assert_eq!(placeholder_fade(), Duration::ZERO);
-        assert_eq!(glided(from, since, since), Vector::ZERO, "at once");
+        assert_eq!(glided(from, since, since), Way::HOME, "at once");
         super::super::motion::set_phoenix(true);
         assert_eq!(glide_time(), Duration::from_millis(200));
         assert_eq!(placeholder_fade(), Duration::from_millis(60));
         assert_eq!(glided(from, since, since), from, "from where it was");
         let half = glided(from, since, since + Duration::from_millis(100));
-        assert!((half.x - 25.0).abs() < 0.01, "eased out: {half:?}");
+        assert!((half.shift.x - 25.0).abs() < 0.01, "eased out: {half:?}");
+        assert!((half.scale - 0.875).abs() < 0.001, "growing: {half:?}");
         assert_eq!(
             glided(from, since, since + Duration::from_millis(200)),
-            Vector::ZERO
+            Way::HOME
         );
+        let joins = |joined| Join { joined };
+        assert_eq!(joins(None).shown(since), 1.0, "there already");
+        assert_eq!(joins(Some(since)).shown(since), 0.0);
+        assert_eq!(joins(Some(since)).shown(since + glide_time()), 1.0);
         super::super::motion::set_reduce_motion(true);
-        assert_eq!(glided(from, since, since), Vector::ZERO, "Reduce Motion");
+        assert_eq!(joins(Some(since)).shown(since), 1.0, "Reduce Motion");
+        assert_eq!(glided(from, since, since), Way::HOME, "Reduce Motion");
         assert_eq!(placeholder_fade(), Duration::ZERO);
         super::super::motion::set_reduce_motion(false);
         super::super::motion::set_phoenix(false);

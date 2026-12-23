@@ -9,8 +9,8 @@ use backcord_core::{
 };
 use backcord_iced_kit::i18n::tr;
 use iced::{
-    Alignment, Element, Padding, Task,
-    widget::{button, container, row, text},
+    Alignment, Element, Length, Padding, Task,
+    widget::{button, container, row},
 };
 
 use crate::{
@@ -55,12 +55,12 @@ pub(super) fn chips<'a>(
         };
         face = face.push(
             container(
-                text(name)
+                crate::elide::elide(name)
                     .size(14)
                     .font(MEDIUM)
-                    .color(theme.text)
-                    .wrapping(text::Wrapping::None),
+                    .color(theme.text),
             )
+            .width(Length::Shrink)
             .max_width(NAME)
             .clip(true),
         );

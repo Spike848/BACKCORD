@@ -16,8 +16,11 @@ the top reaction or the
 forum's own, replies, how long ago, the first picture), or in a gallery
 as 260 px tiles in rows that wrap (`post_tile`), the active ones
 first and older ones a page at a time as the list nears its end, or by
-Show more where it is too short to scroll. The
-core sorts and filters them (`ForumView`'s `sort`, `gallery`, `tags` and
+Show more where it is too short to scroll or first messages failed to
+come. Only the cards near the view are built (`card_rows`); a gallery, whose
+rows depend on its width, shows as many tiles as asked for their first
+messages (`ForumView::shown`) and more as it nears its end. A search that
+failed has Try again. The core sorts and filters them (`ForumView`'s `sort`, `gallery`, `tags` and
 `match_all`), so the cards only follow `ForumPosts`. Edit Tags
 (`tags_editor_view`) shows in the list's place, as New Post does: a row
 for each tag with its emoji, which opens the emoji picker
@@ -29,7 +32,7 @@ keeps the one open there apart (`AppState::forum_tags_editor`). The custom emoji
 of the forum's tags are kept with the cards' (`forum_pictures`). A click
 opens a post beside the forum, Shift and a click in its place. New Post
 shows the form in the list's place (`new_post_view`): the title, tags from
-a menu of up to five, the forum's post guidelines folding away, and the
+a menu of up to five (a long one scrolls), the forum's post guidelines folding away, and the
 first message with files in a `thread::SideComposer`; Post makes it and
 opens it beside, and closing with something written asks first. The cards
 are built again only when what they show changed, and go as the forum
@@ -49,7 +52,9 @@ A thread opens beside its channel (`thread.rs`), 420 px wide until its
 edge is dragged (`widgets::Splitter`)
 to between 320 and 800 px, never more than leaves the chat 420 px; the
 width is kept in `layout.json` as it's let go, and a double click on the
-edge puts it back. It opens: from a
+edge puts it back. Where the conversation is under 520 px wide (a small
+window or a large zoom), it covers the whole chat instead, as search's
+results do (`conversation::side_alone`). It opens: from a
 message's thread chip (its name, how many messages, a chevron), View
 Thread in its menu, or a listed thread opened with Shift. Its head is the
 thread's icon and name, More (the thread's own menu: Leave thread, Mute
@@ -65,7 +70,8 @@ messages are the channel's timeline's rows numbered from
 reactions here), spoilers and selection work the same on either side;
 selecting stays on one side. It loads earlier messages as its top comes
 into view, tells the core which of its messages show, and its composer
-(`thread::SideComposer`) has its own draft, reply bar, files and Send.
+(`thread::SideComposer`) has its own draft, reply bar (rising in as the
+channel's does), files and Send.
 Closing it, or the core letting go of it, drops its rows.
 
 Keys nothing took (`composer::type_anywhere`) go on the end of the

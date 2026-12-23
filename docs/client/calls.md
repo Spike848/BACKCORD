@@ -46,13 +46,12 @@ The call's views and what they do are in `call/`.
   second at the foot, both darkened as Phoenix darkens them
   (`dominant_colour::tile_theme`: saturation at most 81%, lightness 2%
   plus half of it and at most 16.6%, the foot taking a tenth of the top), once a profile of theirs BACKCORD fetched has said
-  so (`AppState::profile_themes`). Joining a server's call, and as
+  so (`AppState::profile_themes`). Joining a call, a server's or a DM's, and as
   people join it, BACKCORD asks Discord for each new person's profile once
   (`DiscordCommand::CallProfiles`: one at a time, 1.5 s apart, using the
-  kept profiles, a 429 waiting and trying again up to three times), and the
-  tile takes its colours as each comes (`Event::ProfileColours`). A DM's
-  call has no server to ask in, so its tiles keep the avatar's colour
-  unless a profile card was opened. With Themes' Speaking lights in profile
+  kept profiles, the one on disk colouring the tile meanwhile, a 429 waiting and trying again up to three times), and the
+  tile takes its colours as each comes (`Event::ProfileColours`). In a DM's
+  call that's their main profile, as there is no server's own. With Themes' Speaking lights in profile
   colours on, a speaking tile's ring and glow take the same person's
   colours instead of green, lit as neon, the ring running from their
   profile theme's top colour down to its second (`call::lights`,
@@ -124,10 +123,18 @@ The call's views and what they do are in `call/`.
   large keeps its picture as it was, rather than fading it in again.
   With Phoenix animations on, the placeholder fades in over 60 ms as it
   first shows, and when people come or go or another tile is made large
-  the tiles slide from where they were drawn to their new places over
-  200 ms, eased out (`call::Glides`, kept by what each tile shows). A
-  window resized lays them out again at once, frame by frame. Off, both
-  are at once. Filming, the dock says Video connected.
+  the tiles slide and grow from where they were drawn to their new places
+  and sizes over 200 ms, eased out (`call::Glides`, kept by what each tile
+  shows, streams and this account's screen too), and
+  the tile of someone who joins, or of a stream that starts, grows from 90%
+  as it fades in over the same time. One gone shrinks to 85% and fades out
+  where it was, under the others: its last drawing, taken as it's drawn and
+  at most every 100 ms once it has settled (`tile_motion::Leaving`; a
+  video drawn by the GPU's upscaling or smoothing isn't in it, only its
+  ground). Nothing of it is kept while the stage doesn't show. A
+  window resized, or the stage going over the whole window and back, lays
+  them out again at once. Off, or with Reduce motion on, all of it
+  is at once. Filming, the dock says Video connected.
 - A video's corners are cut by drawing what's behind the tile over them
   (`video::Video::corners`), as round as the tile's own and its speaking
   ring at Themes' corner roundness, and no rounder than half its
@@ -274,8 +281,11 @@ The call's views and what they do are in `call/`.
   says `No sounds match "…".` The magnifier at the field's end turns
   into Clear once something's typed. Enter plays the first sound listed,
   the soundboard staying open; Escape empties the search first, then
-  closes the soundboard. The arrows don't step through the sounds, as
-  the expression picker's don't. Beside its volume, Upload a Sound, where
+  closes the soundboard. The arrows go among the sounds
+  (`soundboard::step`), the one chosen ringed and kept in sight: Down from
+  the search to the first, Up from the first row back to it, Left and Right
+  moving the search's caret until one is chosen; Enter then plays that one.
+  Typing or another group lets go of it. Beside its volume, Upload a Sound, where
   this account may add sounds to a server; a sound's menu has Edit Sound
   where it may change it. Both open the core's `state.call_sound` in
   `server_dialogs/call_sound.rs`. With the soundboard's volume at 0, a
@@ -766,7 +776,10 @@ read back into `State::clips_voice_allowed`; `Action::ClipsVoice`); the
 Clipping Keybind and the Screenshot Keybind (an action of Keybinds, with no
 keys until set); Enable Reminders; and the Clips Gallery, the MP4 files and
 PNG screenshots in the folder, newest first, each with Share Clip (or Share
-Screenshot), Edit Clip, Show in folder and Delete. Kept in `layout.json`
+Screenshot), Edit Clip, Show in folder (the file selected in its folder:
+Explorer's `/select`, the desktop's `FileManager1.ShowItems`, or only the
+folder where neither answers) and Delete, which asks
+first on the clip's own row. Kept in `layout.json`
 under `clips`.
 
 While clipping is on and a stream is shared or watched, the dock has Save
@@ -921,7 +934,8 @@ the core their switches at the start and after each change.
   second); a stream worker started for a share gets it as
   `BACKCORD_MR2_WEB` and serves `http://<address>:<port>/s/<key>`: a page,
   and the picture as Motion JPEG to at most three watchers, HTTP Basic
-  for the password. `Sink::frame` makes a copy at most 1280×720 only
+  for the password. A request's head has five seconds in all to come, so
+  slow ones can't hold every place. `Sink::frame` makes a copy at most 1280×720 only
   while someone watches and a picture is due; a thread of its own makes
   the JPEG, and the server stops with the share. Chat windows leave it off.
 - YouTube Ad Block: `backcord_core::mr2_youtube`. Both web views (a

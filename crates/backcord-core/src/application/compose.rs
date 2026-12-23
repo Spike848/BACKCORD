@@ -276,6 +276,7 @@ impl Application {
                 message.body.clone_from(&body);
                 message.formatted = has_markdown(&body);
                 message.edited = !edit.silent;
+                message.edited_at = crate::clock::now_ms() / 1000;
                 let own = message.own_files;
                 let mut at = 0;
                 message.attachments.retain(|_| {
@@ -391,6 +392,7 @@ impl Application {
                 message.body.clone_from(&body);
                 message.formatted = has_markdown(&body);
                 message.edited = true;
+                message.edited_at = crate::clock::now_ms() / 1000;
             });
             return vec![];
         }
@@ -1299,6 +1301,16 @@ impl Application {
     pub(super) fn stage_for(&mut self, room: String, paths: Vec<PathBuf>) {
         if self.state.selected.as_deref() == Some(room.as_str()) {
             self.stage(paths);
+            return;
+        }
+        // The thread beside is on screen too.
+        if self
+            .state
+            .aside
+            .as_ref()
+            .is_some_and(|aside| aside.room == room)
+        {
+            self.stage_aside(paths);
             return;
         }
         if self.state.preview || paths.is_empty() {

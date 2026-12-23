@@ -622,6 +622,10 @@ impl App {
             let messages = self.client.state().messages.clone();
             let old = std::mem::replace(&mut self.timeline.messages, messages);
             self.measure(&old, edge_changed);
+            if messages_changed {
+                let now = self.timeline.messages.clone();
+                tasks.push(crate::menus::close_deleted(self, &old, &now));
+            }
             if messages_changed && !switched && crate::widgets::come::arrivals() {
                 let at_end = self.timeline.at_end && !self.client.state().detached;
                 let view = self.timeline.in_view(0.0);
@@ -1349,12 +1353,7 @@ impl App {
                 }
                 want(room.decoration.as_deref());
                 want(room.tag.as_ref().and_then(|(_, badge)| badge.as_deref()));
-                let pointed = self.pointed.side.as_deref() == Some(room.id.as_str());
-                if (room.selected || pointed)
-                    && let Some((plate, _)) = &room.nameplate
-                {
-                    want(Some(plate));
-                }
+                want(room.nameplate.as_ref().map(|(plate, _)| &**plate));
                 for person in &room.people {
                     want(person.avatar.as_deref());
                     // The server tag's badge after their name, which

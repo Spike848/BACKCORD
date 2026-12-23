@@ -132,6 +132,8 @@ pub fn of(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
             let typed = typed.to_lowercase();
             match (typed.as_str(), ctrl, alt, shift) {
                 ("/", true, false, _) => Some(Shortcut::Combos),
+                // Shift+7 is `/` on Italian, German and Spanish keyboards.
+                ("7", true, false, true) => Some(Shortcut::Combos),
                 ("i", true, false, false) => Some(Shortcut::Inbox),
                 ("e", true, false, true) => Some(Shortcut::MarkTopInboxRead),
                 ("e", true, false, false) => Some(Shortcut::Emoji),

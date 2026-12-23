@@ -189,6 +189,99 @@ pub fn open_folder(folder: &std::path::Path) {
     }
 }
 
+/// Shows a file in its folder in the file manager, selected; only the
+/// folder where the file is gone or the desktop can't select one.
+pub fn show_file(file: &std::path::Path) {
+    let Some(folder) = file.parent() else {
+        return;
+    };
+    if cfg!(test) || std::env::var("BACKCORD_FRAMEWORK_ISOLATED_DISPLAY").as_deref() == Ok("1") {
+        tracing::info!("not showing a file from the test display");
+        return;
+    }
+    if !file.is_file() {
+        return open_folder(folder);
+    }
+    #[cfg(windows)]
+    let shown = {
+        use std::os::windows::process::CommandExt;
+        // Explorer reads its own command line: quotes go round the path
+        // alone, not round the whole argument as `arg` puts them.
+        std::process::Command::new(backcord_core::system_program::explorer())
+            .raw_arg(select(file))
+            .spawn()
+            .map(drop)
+    };
+    #[cfg(target_os = "macos")]
+    let shown = std::process::Command::new("open")
+        .arg("-R")
+        .arg(file)
+        .spawn()
+        .map(reap);
+    // The file managers' own D-Bus call; without one that answers, the folder.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let shown = {
+        use std::os::unix::ffi::OsStrExt;
+        let items = format!("array:string:{}", file_uri(file.as_os_str().as_bytes()));
+        let folder = folder.to_owned();
+        std::thread::Builder::new()
+            .name("show-file".into())
+            .spawn(move || {
+                use std::process::{Command, Stdio};
+                let answered = Command::new("dbus-send")
+                    .args([
+                        "--session",
+                        "--print-reply",
+                        "--reply-timeout=5000",
+                        "--dest=org.freedesktop.FileManager1",
+                        "/org/freedesktop/FileManager1",
+                        "org.freedesktop.FileManager1.ShowItems",
+                    ])
+                    .arg(items)
+                    .arg("string:")
+                    .env_remove("LD_LIBRARY_PATH")
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .is_ok_and(|status| status.success());
+                if !answered {
+                    open_folder(&folder);
+                }
+            })
+            .map(drop)
+    };
+    if let Err(error) = shown {
+        tracing::warn!(%error, "could not show a file in its folder");
+    }
+}
+
+/// Explorer's words for a folder open with `file` selected. It takes only
+/// backslashes, and no path on Windows has a quote in it.
+#[cfg(any(windows, test))]
+fn select(file: &std::path::Path) -> String {
+    format!(
+        "/select,\"{}\"",
+        file.display().to_string().replace('/', "\\")
+    )
+}
+
+/// A file's address, each byte but letters, digits, `-._~` and `/` as
+/// `%XX`: a comma too, where `dbus-send` would cut it in two.
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+fn file_uri(path: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut uri = String::from("file://");
+    for &byte in path {
+        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
+            uri.push(char::from(byte));
+        } else {
+            write!(uri, "%{byte:02X}").expect("text takes all");
+        }
+    }
+    uri
+}
+
 /// Lets a program started go on by itself. Elsewhere than on Windows a
 /// thread waits for it, or it would stay a zombie once it ended.
 fn reap(child: std::process::Child) {
@@ -230,4 +323,21 @@ fn xdg_open(page: &std::ffi::OsStr) -> std::io::Result<()> {
             Ok(_) => {}
         })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_shown_is_named_as_each_file_manager_reads_it() {
+        assert_eq!(
+            select(std::path::Path::new("C:\\My Clips/Clip 1, final.mp4")),
+            "/select,\"C:\\My Clips\\Clip 1, final.mp4\""
+        );
+        assert_eq!(
+            file_uri("/home/a b/Clip 1,è.mp4".as_bytes()),
+            "file:///home/a%20b/Clip%201%2C%C3%A8.mp4"
+        );
+    }
 }

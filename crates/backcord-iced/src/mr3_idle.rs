@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use backcord_core::backcord_discord::kept_file;
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{
     Alignment, Color, Element, Length, Point, Rectangle, Size, Theme as IcedTheme,
@@ -244,29 +245,18 @@ impl Progress {
     /// Read from `root`'s file; a new one when there's none, or when it's
     /// broken, which is set aside.
     pub fn read(root: &Path) -> Self {
-        let path = root.join(FILE);
-        let mut progress: Self = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| {
-                serde_json::from_slice(&bytes)
-                    .inspect_err(|error| {
-                        tracing::warn!(%error, "Idle Games: could not read the progress");
-                        std::fs::rename(&path, path.with_extension("json.broken")).ok();
-                    })
-                    .ok()
-            })
-            .unwrap_or_default();
+        let mut progress: Self = kept_file::read(&root.join(FILE));
         progress.plots.resize(PLOTS, None);
         seen_now(root, &progress);
         progress
     }
 
-    /// Writes it to `root`'s file.
+    /// Writes it to `root`'s file, unless that one couldn't be read.
     pub fn keep(&self, root: &Path) {
         seen_now(root, self);
         match serde_json::to_vec(self) {
             Ok(bytes) => {
-                if let Err(error) = crate::mp6::write_whole(&root.join(FILE), bytes) {
+                if let Err(error) = kept_file::write(&root.join(FILE), bytes) {
                     tracing::warn!(%error, "Idle Games: could not keep the progress");
                 }
             }
@@ -1211,6 +1201,19 @@ mod tests {
             b"not json",
             "and is set aside"
         );
+    }
+
+    #[test]
+    fn progress_that_couldnt_be_read_is_not_written_over() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join(FILE);
+        // A folder in the file's place is an error, not no file.
+        std::fs::create_dir(&file).unwrap();
+        let progress = Progress::read(folder.path());
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(&file, br#"{"coins": 5}"#).unwrap();
+        progress.keep(folder.path());
+        assert_eq!(Progress::read(folder.path()).coins, 5);
     }
 
     /// The dialog's summary reads the progress last kept, not the file

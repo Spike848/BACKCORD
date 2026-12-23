@@ -394,11 +394,10 @@ impl<'a> View<'a> {
         let free = page.sending.is_none() && page.form.is_none();
         let editable = rule.kind.limit() > 0;
         let mut name = row![
-            text(rule.name.as_str())
+            crate::elide::elide(rule.name.as_str())
                 .size(16)
                 .font(SEMIBOLD)
                 .color(theme.text)
-                .wrapping(text::Wrapping::None)
         ]
         .spacing(4);
         if let Some(count) = counted(rule) {

@@ -61,6 +61,7 @@ mod explore;
 mod export;
 mod expressions;
 mod family;
+mod for_you;
 mod gifs;
 mod henchmen;
 mod identity;

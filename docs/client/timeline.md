@@ -16,12 +16,16 @@ in full under its line, its left edge level with the line's, with its
 own line breaks, mentions and links, until Escape, a click outside or
 another room; a button is lit while what it opens shows; the core says which is open, and the
 window keeps only the rows it built while one shows. Pinned Messages lists
-the conversation's pins as found cards (`found::Found`), a click or Jump
-showing one, or says why it can't; where the core says this account may
+the conversation's pins as found cards (`found::Found`; a message with no
+text of its own says its first embed's and its cards', `found::said`), a
+click or Jump showing one, fifty at a time with Show more under them, or
+says why it can't, with Try again; where the core says this account may
 unpin (`Application::unpins`), an X beside Jump asks first in
 `dialogs::ask_view` (Unpin Message), or with Shift unpins at once. Threads lists a channel's threads as
 Discord's list does: the joined, other active and older ones under their
-headings, older ones loading as a scroll nears the end, Enter in its
+headings, only the rows near the view built (`Popovers::threads_offset`),
+older ones loading as a scroll nears the end or by Show more under a list too
+short to scroll (Try again once a page failed), Enter in its
 search finding threads by name (No results found when none match), Create starting one, and a thread clicked
 opening in its place (with Shift beside the channel). Select Friends
 picks friends to add to a DM, saying how many more the group can take,
@@ -32,14 +36,21 @@ has the header's More, its menu as the sidebar's.
 The search box (`search.rs`, `header_search`) is Discord's 244 by 32 px, in the
 dark theme's measured inks; it names where it looks, widens
 while it holds something and clears with its X; Enter searches the DM, or
-the channel's server. What it found shows beside the conversation in the
-member list's place (`search::view`), 420 px wide: how many, the newest
+the channel's server. In a narrow header the channel's name and the buttons
+come first: the box is its magnifier alone until it's pressed, then takes
+the buttons' room while it's used (`search::box_width`). What it found
+shows beside the conversation in the member list's place (`search::view`),
+420 px wide, or over the whole chat in a narrow window
+(`conversation::side_alone`): how many, the newest
 first as found cards, a server's under their channels' names, Show more
 for the next page, a click jumping to the message in its room. Tabs over
 them (All, Images, Videos, Links, Files, Pins: `search::TABS`) search the
 same words for one kind, their filter written in the box in place of
 another tab's, in the order chosen. Close,
-Escape or clearing the box ends the search and lets go of the cards.
+Escape or clearing the box ends the search and lets go of the cards. A page
+that failed, or one Discord was still indexing for, has Try again under why.
+The results show before their pictures: the page comes again with them, and
+only the cards that changed are laid out anew.
 
 Over the timeline, and under the header of a voice channel's call
 (`banners::view`), stacked from the top: the
@@ -54,8 +65,9 @@ name) within seven minutes, unless
 one replies, answers a command or is a notice. Each message's time is
 worked out as its row is made, and again at midnight (a timer set for it
 while a timeline shows), so today's become yesterday's. The pointer on a
-message's time, beside its author or in the gutter, shows the day and time
-in full over it (`F`'s form below). A new day's date and the
+message's time, beside its author, in the gutter, after a notice or on a
+reply's quote, shows the day and time in full over it (`F`'s form below),
+and on "(edited)" when it was last edited (`Piece::dated`). A new day's date and the
 "New" divider above the first unread message sit on a line across; a
 message that mentions this account (or replies to its message, while new)
 is tinted marigold with an edge. The first row holds the history's edge:
@@ -72,7 +84,9 @@ it's in view (`Timeline::anchor_row`). A conversation left while reading
 earlier messages opens there again for half an hour, if that message is
 among those loaded and nothing new came; else at its newest, or its "New"
 divider (`timeline::scroll::Places`, 50 kept, forgotten as BACKCORD
-closes). While the "New" divider is
+closes). When the message under the "New" divider is deleted, the divider
+goes above the next one that isn't this account's
+(`Application::keep_divider`). While the "New" divider is
 out of view a bar jumps to it, saying how many messages are new; a window
 of older messages has the bar back to the present, as has a view far above
 the newest of messages all loaded (`Timeline::far_up`, three views and
@@ -95,12 +109,18 @@ top asks for earlier history, and near the end of a window of older
 messages for newer, until it reaches the present; after a failure, each
 waits for its retry.
 
+What a forward carries is set in behind a bar under "Forwarded", with its
+original's place, author and time, as far as known, at its foot; a click on
+them goes to the original where this account knows its channel
+(`ForwardedFrom::link`).
+
 A message shows the line above it (the reply it quotes, or who used the
 command it answers), the author line, its text, `(edited)` (small, after
 the text's last word, or on a line of its own under a code block, a table or
 a quote: `Ctx::marked_view`; copies leave it out; beside Show more while a long
 message is folded), its pictures,
-a file's card (its name and size; a sound file sent on Discord, by its
+a file's card (its name, cut with "…" where it's too long, and size; one
+marked as a spoiler is under a cover as big until clicked; a sound file sent on Discord, by its
 extension, plays in place, with a button, a bar to move through it (a
 knob in the text's colour at the time played, as the video's) and its
 time, on the voice messages' player, and their mute and volume at its
@@ -117,7 +137,8 @@ from one to the next, and Escape closes it before the file; a line over 1000
 columns goes on under itself, so a minified file scrolls too); Collapse
 lets it go), link previews and bots' cards (a bar of
 their colour, site, author, title, description, fields, pictures,
-thumbnail and footer), stickers (its name, when the picture can't be
+thumbnail and footer; the site, author and title that lead somewhere are
+underlined under the pointer, `Piece::leads`), stickers (its name, when the picture can't be
 had), a poll, a voice message, an app's
 components, and reactions. The author line has the name (in its role
 colour, or a gradient or holographic role's colours letter by letter,
@@ -144,7 +165,9 @@ channel followed, a red one for someone removed or leaving, a red phone for a
 missed call, a pink gem for a boost, a pink star for a subscription or an
 upgrade, a pencil for a new name or icon, a shield for AutoMod and security
 actions, the Stage, microphone and hand for a Stage's notices, a shop for a
-purchase, and a cross, tick or warning for Server Discovery's. The person a
+purchase, a shield for a moderators' report, a person for a join request, and
+a cross, tick or warning for Server Discovery's. A closed poll's has a card
+under it with the winning answer and View Poll (`polls::closed_view`). The person a
 notice names besides its author opens their card, as the author does. An app's answer still to come says
 "{app} is thinking…", and "The application did not respond" once it's 15
 minutes old.
@@ -497,7 +520,8 @@ head) shows as typed. Its text isn't selected; copying the message copies
 it as typed. A web address opens the browser; a
 mention or a notice's name opens the person's card, and a role's mention
 the role's card beside it (`info_cards.rs`):
-the role in its colour, then who BACKCORD has seen with it, each opening
+the role in its colour, a gradient or holographic one's dot and name in
+all of them, then who BACKCORD has seen with it, each opening
 their card over it, or "Loading..." until Discord answers; Escape or a
 click outside closes their card first, then the role's. An emoji in a
 message's text is a link too (a shortcode sent unexpanded, such as
@@ -509,8 +533,10 @@ sticker, opens its card 4 px under it, or above it without room (worked
 out by the core's `emoji::card`): the emoji or sticker at 48 px,
 its name and what it is, and for one of a server's this account can reach
 the server it's from, whose card asks Discord how many are online there
-and what Discover says of it; a click on the server goes there. An emoji
-of a server out of reach says "Invite-Only Server" and no more. A Discord link this
+and what Discover says of it; a click on the server goes there. An
+animated emoji plays there, and a star adds the emoji to the account's
+favourites or takes it out. An emoji
+of a server out of reach says "Invite-Only Server" and no more, with no star. A Discord link this
 account can follow stays in the app, as the core's `discord_route` reads
 it: an invite opens its Join dialog (and shows a card under its message,
 `message/invite.rs`; see [invite cards](../discord/servers.md#invite-cards)),
@@ -528,6 +554,8 @@ messages](../discord/messages.md#sounds-in-messages)),
 a message link shows the linked message's card under its message
 (`message/linked.rs`, laid out once in `Timeline::linked`; see [message
 link cards](../discord/messages.md#message-link-cards)),
+a gift link shows a card with Open under its message (`message/gift.rs`, at
+most three), which asks Discord nothing until it's pressed,
 an app's authorization, a gift and
 an event their dialogs (see [dialogs](dialogs.md)), a server, channel or
 message goes

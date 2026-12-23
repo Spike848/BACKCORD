@@ -312,10 +312,11 @@ fn mask(bit: u32) -> Mask {
 }
 
 /// A popup opening or closing: its bit, when it was first drawn so (empty
-/// until then), which its `Motion` reads.
+/// until then) and how far open it was then, which its `Motion` reads.
 struct Moving {
     bit: u32,
     start: Cell<Option<Instant>>,
+    from: motion::Open,
     closing: bool,
 }
 
@@ -655,6 +656,7 @@ impl App {
             open & !opening.open & keyed != 0,
             opening.open & !open & keyed != 0,
         );
+        let now = Instant::now();
         opening.moving.retain_mut(|moving| {
             let bit = mask(moving.bit);
             if open & bit != 0 || moving.closing {
@@ -663,27 +665,29 @@ impl App {
             if leaving & bit == 0 {
                 return false;
             }
-            // Just closed, and drawn going.
-            moving.start = Cell::new(None);
+            // Just closed, and drawn going from as far open as it had got.
+            let start = moving.start.take();
+            moving.from = moving.from.at(start, now, Popup::kind(moving.bit), false);
             moving.closing = true;
             true
         });
-        let now = Instant::now();
         for bit in 0..Mask::BITS {
             if open & !opening.open & mask(bit) == 0 {
                 continue;
             }
             // One opened again as it closes grows on from there.
-            let start = match opening.moving.iter().position(|each| each.bit == bit) {
-                Some(at) => match opening.moving.remove(at).start.get() {
-                    Some(closing) => Some(motion::reopened(closing, now, Popup::kind(bit))),
-                    None => now.checked_sub(Popup::kind(bit).timing().open),
-                },
-                None => None,
+            let from = match opening.moving.iter().position(|each| each.bit == bit) {
+                Some(at) => {
+                    let going = opening.moving.remove(at);
+                    let start = going.start.get();
+                    going.from.at(start, now, Popup::kind(bit), going.closing)
+                }
+                None => motion::Open::SHUT,
             };
             opening.moving.push(Moving {
                 bit,
-                start: Cell::new(start),
+                start: Cell::new(None),
+                from,
                 closing: false,
             });
         }
@@ -810,10 +814,14 @@ impl App {
         let bit = popup.bit();
         let kind = Popup::kind(bit);
         let layer = match self.opening.moving.iter().find(|each| each.bit == bit) {
-            Some(moving) if moving.closing => {
-                motion::leave(layer, &moving.start, Message::PopupGone(popup), kind)
-            }
-            Some(moving) => motion::motion(layer, &moving.start, kind),
+            Some(moving) if moving.closing => motion::leave(
+                layer,
+                &moving.start,
+                moving.from,
+                Message::PopupGone(popup),
+                kind,
+            ),
+            Some(moving) => motion::motion(layer, &moving.start, moving.from, kind),
             None => layer,
         };
         // These two are kept, and close by themselves; the rest are gone at
@@ -938,6 +946,13 @@ impl App {
             )
         });
         if under && let Some(task) = crate::picker::step_key(self, named, modifiers) {
+            return task;
+        }
+        // The arrows the soundboard's search left go among its sounds.
+        if taker.is_none()
+            && !self.is_open(Layer::Menu)
+            && let Some(task) = crate::call::popups::soundboard::step_key(self, named, modifiers)
+        {
             return task;
         }
         if let Some(layer) = taker {

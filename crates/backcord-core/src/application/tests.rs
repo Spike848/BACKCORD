@@ -349,6 +349,8 @@ mod family;
 #[cfg(feature = "discord")]
 mod favorites;
 mod forwarding;
+#[cfg(feature = "discord")]
+mod gone;
 mod henchmen;
 #[cfg(feature = "discord")]
 mod inventory;

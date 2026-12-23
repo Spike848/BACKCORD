@@ -194,6 +194,11 @@ impl Settings {
     }
 
     pub(super) fn blend_event(&mut self, event: Event, cx: &mut Cx<'_>) {
+        // What a drag sends as it moves; the rest shows in full at once.
+        let shown = match event {
+            Event::Hsv(_) | Event::Amount(_) | Event::Angle(_) => Pref::ThemeMoves,
+            _ => Pref::Theme,
+        };
         match event {
             Event::Ready(index) => {
                 let Some(ready) = READY.get(index) else {
@@ -232,7 +237,7 @@ impl Settings {
                 cx.layout.prefs.colour_theme = Some(draft.blend.clone());
             }
         }
-        cx.request(Request::Changed(Pref::Theme));
+        cx.request(Request::Changed(shown));
     }
 
     /// Closes Customize your theme, if it's open: the window looks as it

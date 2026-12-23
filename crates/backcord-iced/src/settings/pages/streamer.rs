@@ -60,6 +60,7 @@ impl<'a> Page<'a> {
         let blackout = prefs.stream_proof_blackout.unwrap_or(false);
         let blur = prefs.stream_proof_blur.unwrap_or(true);
         let auto = prefs.stream_proof_auto.unwrap_or(true);
+        let programs = prefs.stream_proof_programs.unwrap_or(false);
         let private = prefs.stream_proof_private.unwrap_or(true);
         let quiet = prefs.stream_proof_quiet.unwrap_or(true);
         [
@@ -68,6 +69,12 @@ impl<'a> Page<'a> {
                 "Turns it on when you start streaming, and off when you stop.",
                 auto,
                 Pref::StreamProofAuto(!auto),
+            ),
+            (
+                "Turn On with OBS or XSplit",
+                "Turns it on while OBS or XSplit runs on this computer, and off when it closes.",
+                programs,
+                Pref::StreamProofPrograms(!programs),
             ),
             (
                 "Hide Personal Information",

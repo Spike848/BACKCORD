@@ -78,7 +78,18 @@ impl<'a> Page<'a> {
             .into()
         };
         let mut parts = vec![form::heading(theme, tr("HOW DISCORD USES MY DATA"))];
-        if let Some(error) = data.consents.error.as_ref().or(data.error.as_ref()) {
+        if let Some(error) = &data.consents.error {
+            // Without them the switches under it can't be used.
+            parts.push(form::beside(
+                form::error(theme, t(error.clone())),
+                action(
+                    theme,
+                    tr("Retry"),
+                    Kind::Plain,
+                    Some(message(DataInput::LoadPrivacy)),
+                ),
+            ));
+        } else if let Some(error) = &data.error {
             parts.push(form::error(theme, t(error.clone())).into());
         }
         let consents = data.consents.value;

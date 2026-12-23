@@ -56,10 +56,26 @@ const REPORT_RAID: u64 = 38;
 const REPORT_FALSE_ALARM: u64 = 39;
 const PURCHASE_NOTIFICATION: u64 = 44;
 const HD_STREAMING_UPGRADED: u64 = 55;
+const INVITE_REMINDER: u64 = 22;
+const JOIN_REQUEST_ACCEPTED: u64 = 52;
+const JOIN_REQUEST_REJECTED: u64 = 53;
+const JOIN_REQUEST_WITHDRAWN: u64 = 54;
+const REPORT_DELETED: u64 = 58;
+const REPORT_TIMED_OUT: u64 = 59;
+const REPORT_KICKED: u64 = 60;
+const REPORT_BANNED: u64 = 61;
+const REPORT_CLOSED: u64 = 62;
+const PREMIUM_GROUP_INVITE: u64 = 64;
+const VOICE_SESSION: u64 = 65;
+const FRIEND_REQUEST_ACCEPTED: u64 = 67;
+/// A gift for someone, whose link its first embed has.
+const CUSTOM_GIFT: u64 = 41;
+/// A Nitro referral.
+const PREMIUM_REFERRAL: u64 = 35;
 /// Kinds Discord's client shows as their content alone, as it does a
 /// person's message: a premium upsell, a Nitro referral, a dead chat's
-/// prompt, a gaming stats prompt, a changelog and a lobby link.
-const SHOWN_AS_CONTENT: [u64; 6] = [26, 35, 40, 42, 47, 49];
+/// prompt, a gift, a gaming stats prompt, a changelog and a lobby link.
+const SHOWN_AS_CONTENT: [u64; 7] = [26, PREMIUM_REFERRAL, 40, CUSTOM_GIFT, 42, 47, 49];
 const REPLY: u64 = 19;
 const CHAT_INPUT_COMMAND: u64 = 20;
 const THREAD_STARTER_MESSAGE: u64 = 21;
@@ -205,6 +221,9 @@ pub struct Message {
     #[serde(default)]
     pub notice: Option<Notice>,
     pub edited: bool,
+    /// When it was last edited, in Unix milliseconds, when Discord says.
+    #[serde(default)]
+    pub edited_at: Option<u64>,
     pub reply: Option<Reply>,
     /// Its files, then its embeds' pictures.
     pub attachments: Vec<Attachment>,
@@ -1106,7 +1125,10 @@ pub enum Notice {
     ThreadStarted,
     /// A call, as kept before BACKCORD knew who took part.
     Call,
+    /// A closed poll, as kept before BACKCORD read its results.
     PollResult,
+    /// A closed poll and how it went.
+    PollClosed(Box<PollClosed>),
     /// A call: who took part, by id, and how long it lasted once it ended.
     Called {
         participants: Vec<String>,
@@ -1146,6 +1168,47 @@ pub enum Notice {
     Purchased,
     /// Its author upgraded an app or their streaming for the server.
     Upgraded,
+    /// Discord's reminder to invite people to a new server.
+    InviteReminder,
+    /// The message a thread was started from is gone.
+    StarterMissing,
+    /// An application to join a server was approved, rejected or withdrawn.
+    JoinRequest,
+    /// AutoMod's word of a raid, or of its activity alerts.
+    Incident,
+    /// Its author resolved a report to the moderators by timing out,
+    /// kicking or banning someone.
+    Report(Named),
+    /// Its author resolved a report in another way.
+    ReportClosed,
+    VoiceHangout,
+    /// Its author accepted this account's friend request.
+    FriendAccepted,
+}
+
+/// How a closed poll went, from its result's embed:
+/// <https://docs.discord.food/resources/message#poll-result-notifications>.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PollClosed {
+    /// The poll's message, by id.
+    pub poll: Option<String>,
+    pub question: String,
+    /// Every vote cast.
+    pub total: u64,
+    /// None without votes, or when several answers had the most.
+    pub winner: Option<PollWinner>,
+    /// Several answers had the most votes.
+    pub tied: bool,
+}
+
+/// The answer a poll closed with the most votes for.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PollWinner {
+    pub text: String,
+    /// Its emoji's key and a custom one's id, as [`PollAnswer::emoji`].
+    pub emoji: Option<(String, Option<String>)>,
+    pub animated: bool,
+    pub votes: u64,
 }
 
 /// Someone a notice names besides its author: a user's id and name.
@@ -1160,6 +1223,50 @@ pub struct Named {
 pub const NAMED: &str = "{}";
 /// In a notice's words, where its server's name goes.
 const SERVER: &str = "{server}";
+
+/// How Discord's client greets who joined, picked by when they did.
+const JOINS: [&str; 13] = [
+    "joined the party.",
+    "is here.",
+    "Welcome, {}. We hope you brought pizza.",
+    "A wild {} appeared.",
+    "just landed.",
+    "just slid into the server.",
+    "just showed up!",
+    "Welcome {}. Say hi!",
+    "hopped into the server.",
+    "Everyone welcome {}!",
+    "Glad you're here, {}.",
+    "Good to see you, {}.",
+    "Yay you made it, {}!",
+];
+
+/// A join's words: Discord's by the millisecond it was sent, so everyone
+/// reads the same ones; plain ones without its time.
+fn joined(value: &Value) -> &'static str {
+    value["timestamp"]
+        .as_str()
+        .and_then(iso_ms)
+        .and_then(|ms| JOINS.get((ms % JOINS.len() as u64) as usize))
+        .copied()
+        .unwrap_or("joined the server.")
+}
+
+/// What AutoMod's word of an incident says, by its embed's
+/// `notification_type`, a raid without one:
+/// <https://docs.discord.food/resources/auto-moderation#automod-incident-notification>.
+fn incident(embed: &Value) -> &'static str {
+    let field = |name: &str| embed_field(embed, name);
+    match field("notification_type").unwrap_or("raid") {
+        "activity_alerts_enabled" => "Activity alerts are now on in this server.",
+        "interaction_blocked" => "AutoMod blocked an app's answer in this server.",
+        "mention_raid" => "AutoMod detected a mention raid in this server.",
+        _ if field("raid_type") == Some("MENTION_RAID") => {
+            "AutoMod detected a mention raid in this server."
+        }
+        _ => "AutoMod detected a raid in this server.",
+    }
+}
 
 /// What a notice reads, by Discord's message type, as Discord's client words
 /// it after its author's name, and what it tells of; `None` for a kind
@@ -1223,7 +1330,7 @@ fn notice_of(kind: u64, value: &Value) -> Option<(String, Notice)> {
                     .map(str::to_owned),
             ),
         ),
-        MEMBER_JOIN => ("joined the server.".to_owned(), Notice::Joined),
+        MEMBER_JOIN => (joined(value).to_owned(), Notice::Joined),
         BOOST..=BOOST_TIER_3 => {
             let boosted = match content {
                 "" => "just boosted the server!".to_owned(),
@@ -1262,16 +1369,15 @@ fn notice_of(kind: u64, value: &Value) -> Option<(String, Notice)> {
             Notice::DiscoveryWarning,
         ),
         THREAD_CREATED => (format!("started a thread: {content}."), Notice::ThreadStarted),
+        AUTO_MODERATION_ACTION
+            if value["embeds"][0]["type"] == "auto_moderation_notification" =>
+        {
+            (incident(&value["embeds"][0]).to_owned(), Notice::Incident)
+        }
         // The alert's author is who wrote what AutoMod flagged; its embed's
         // fields name the rule.
         AUTO_MODERATION_ACTION => {
-            let rule = value["embeds"][0]["fields"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|field| field["name"] == "rule_name")
-                .and_then(|field| field["value"].as_str())
-                .map(inert);
+            let rule = embed_field(&value["embeds"][0], "rule_name").map(inert);
             (
                 match rule {
                     Some(rule) => {
@@ -1344,11 +1450,51 @@ fn notice_of(kind: u64, value: &Value) -> Option<(String, Notice)> {
             Notice::Purchased,
         ),
         // Its author is the poll's.
-        POLL_RESULT => (
-            inert(&poll_result(&value["embeds"][0])),
-            Notice::PollResult,
-        ),
+        POLL_RESULT => {
+            let closed = poll_closed(value);
+            (
+                inert(&poll_result(&closed)),
+                Notice::PollClosed(Box::new(closed)),
+            )
+        }
         HD_STREAMING_UPGRADED => ("activated HD Splash Potion".to_owned(), Notice::Upgraded),
+        PREMIUM_GROUP_INVITE => (
+            "sent an invite to join a group Nitro subscription.".to_owned(),
+            Notice::Upgraded,
+        ),
+        INVITE_REMINDER => (
+            "Wondering who to invite? Start by inviting anyone who can help you build the server!".to_owned(),
+            Notice::InviteReminder,
+        ),
+        // Only when the message it was started from is gone: see `parse`.
+        THREAD_STARTER_MESSAGE => (
+            "Sorry, we couldn't load the first message in this thread".to_owned(),
+            Notice::StarterMissing,
+        ),
+        // Who applied is only in the request itself; the content names the
+        // server.
+        JOIN_REQUEST_ACCEPTED => (
+            format!("The application to {content} was approved! Welcome!"),
+            Notice::JoinRequest,
+        ),
+        JOIN_REQUEST_REJECTED => (
+            format!("The application to {content} was rejected."),
+            Notice::JoinRequest,
+        ),
+        JOIN_REQUEST_WITHDRAWN => (
+            format!("The application to {content} has been withdrawn."),
+            Notice::JoinRequest,
+        ),
+        REPORT_DELETED => ("deleted the message".to_owned(), Notice::ReportClosed),
+        REPORT_TIMED_OUT => (format!("timed out {NAMED}"), Notice::Report(named()?)),
+        REPORT_KICKED => (format!("kicked {NAMED}"), Notice::Report(named()?)),
+        REPORT_BANNED => (format!("banned {NAMED}"), Notice::Report(named()?)),
+        REPORT_CLOSED => ("resolved this flag".to_owned(), Notice::ReportClosed),
+        VOICE_SESSION => ("started a voice hangout.".to_owned(), Notice::VoiceHangout),
+        FRIEND_REQUEST_ACCEPTED => (
+            "accepted your friend request.".to_owned(),
+            Notice::FriendAccepted,
+        ),
         _ => return None,
     })
 }
@@ -1415,7 +1561,7 @@ impl Message {
     /// Who a notice names besides its author.
     pub fn named(&self) -> Option<&Named> {
         match self.notice.as_ref()? {
-            Notice::Added(named) | Notice::Removed(named) => Some(named),
+            Notice::Added(named) | Notice::Removed(named) | Notice::Report(named) => Some(named),
             _ => None,
         }
     }
@@ -1443,7 +1589,13 @@ impl Notice {
     pub fn authorless(&self) -> bool {
         matches!(
             self,
-            Self::DiscoveryRemoved | Self::DiscoveryRelisted | Self::DiscoveryWarning
+            Self::DiscoveryRemoved
+                | Self::DiscoveryRelisted
+                | Self::DiscoveryWarning
+                | Self::InviteReminder
+                | Self::StarterMissing
+                | Self::JoinRequest
+                | Self::Incident
         )
     }
 }
@@ -1453,12 +1605,9 @@ impl Notice {
 pub fn parse(value: &Value) -> Option<Message> {
     let kind = value["type"].as_u64().unwrap_or(DEFAULT);
     // A thread's first message shows the one it was started from, as
-    // Discord's client does.
-    if kind == THREAD_STARTER_MESSAGE {
-        let original = &value["referenced_message"];
-        if !original.is_object() {
-            return None;
-        }
+    // Discord's client does; with that one gone, a notice says so.
+    let original = &value["referenced_message"];
+    if kind == THREAD_STARTER_MESSAGE && original.is_object() {
         let mut message = parse(original)?;
         message.id = value["id"].as_str()?.into();
         message.channel_id = value["channel_id"].as_str().unwrap_or_default().into();
@@ -1582,6 +1731,16 @@ pub fn parse(value: &Value) -> Option<Message> {
         })
         .collect();
     let mut content = shown["content"].as_str().unwrap_or_default().to_owned();
+    // A gift's link is in its embed, and shows as if written.
+    if kind == CUSTOM_GIFT
+        && let Some(link) = shown["embeds"][0]["url"].as_str()
+        && !content.contains(link)
+    {
+        if !content.is_empty() {
+            content.push('\n');
+        }
+        content.push_str(link);
+    }
     // AutoMod's alert shows the words it flagged in a card, as Discord's
     // client does, without the rule's other fields.
     let flagged = (kind == AUTO_MODERATION_ACTION).then(|| {
@@ -1600,7 +1759,9 @@ pub fn parse(value: &Value) -> Option<Message> {
     });
     let embeds = if let Some(flagged) = &flagged {
         embed::parse(flagged)
-    } else if shown["flags"].as_u64().unwrap_or_default() & SUPPRESS_EMBEDS == 0 {
+    } else if kind != CUSTOM_GIFT
+        && shown["flags"].as_u64().unwrap_or_default() & SUPPRESS_EMBEDS == 0
+    {
         embed::parse(&shown["embeds"])
     } else {
         embed::parse(&Value::Null)
@@ -1688,6 +1849,7 @@ pub fn parse(value: &Value) -> Option<Message> {
         notice,
         system,
         edited: value["edited_timestamp"].is_string(),
+        edited_at: value["edited_timestamp"].as_str().and_then(iso_ms),
         reply,
         attachments,
         attachment_ids,
@@ -1740,8 +1902,13 @@ pub fn parse(value: &Value) -> Option<Message> {
             .iter()
             .all(|field| value[*field].is_null()),
         // Discord keeps a group's or thread's notices of who came and went,
-        // calls, and name and icon changes.
-        undeletable: (RECIPIENT_ADD..=CHANNEL_ICON_CHANGE).contains(&kind),
+        // calls, and name and icon changes, a thread's start and invites to
+        // Nitro.
+        undeletable: (RECIPIENT_ADD..=CHANNEL_ICON_CHANGE).contains(&kind)
+            || matches!(
+                kind,
+                THREAD_STARTER_MESSAGE | PREMIUM_REFERRAL | PREMIUM_GROUP_INVITE
+            ),
         invoker: invoker(&value["interaction_metadata"]),
         interaction,
         poll: Poll::of(&shown["poll"]),
@@ -1790,36 +1957,86 @@ fn invoker(interaction: &Value) -> Option<String> {
     interaction["user"]["id"].as_str().map(str::to_owned)
 }
 
-/// The notice of a closed poll, from the fields of its embed, said after
-/// its author's name as Discord's client says it: "'s poll … has closed."
-fn poll_result(embed: &Value) -> String {
+/// The value of the field `name` in an embed whose fields are a list of
+/// keys and values: AutoMod's or a poll's result.
+fn embed_field<'a>(embed: &'a Value, name: &str) -> Option<&'a str> {
+    embed["fields"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|field| field["name"] == name)
+        .and_then(|field| field["value"].as_str())
+}
+
+/// How the poll went whose result `value` tells.
+fn poll_closed(value: &Value) -> PollClosed {
     let field = |name: &str| {
-        embed["fields"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|field| field["name"] == name)
-            .and_then(|field| field["value"].as_str())
+        embed_field(&value["embeds"][0], name).filter(|value| !value.trim().is_empty())
     };
-    let question = field("poll_question_text").unwrap_or_default();
-    let total = field("total_votes").and_then(|votes| votes.parse::<u64>().ok());
-    let winner = match (field("victor_answer_text"), field("victor_answer_votes")) {
-        (Some(text), Some(votes)) => {
-            let votes: u64 = votes.parse().unwrap_or_default();
-            let emoji = field("victor_answer_emoji_name")
-                .filter(|name| !name.is_empty() && field("victor_answer_emoji_id").is_none())
-                .map(|name| format!("{name} "))
-                .unwrap_or_default();
-            let share = total
-                .filter(|total| *total > 0)
-                .map(|total| format!(" ({}%)", (votes * 100 + total / 2) / total))
+    let count = |name: &str| field(name).and_then(|votes| votes.parse::<u64>().ok());
+    let votes = count("victor_answer_votes").unwrap_or_default();
+    let emoji = match (
+        field("victor_answer_emoji_id"),
+        field("victor_answer_emoji_name"),
+    ) {
+        (Some(id), name) => Some((format!(":{}:", name.unwrap_or(id)), Some(id.to_owned()))),
+        (None, Some(name)) => Some((name.to_owned(), None)),
+        (None, None) => None,
+    };
+    // An answer may be an emoji alone.
+    let text = field("victor_answer_text").unwrap_or_default().to_owned();
+    let winner = (votes > 0 && (!text.is_empty() || emoji.is_some())).then(|| PollWinner {
+        text,
+        emoji,
+        animated: field("victor_answer_emoji_animated")
+            .is_some_and(|animated| animated.eq_ignore_ascii_case("true")),
+        votes,
+    });
+    let total = count("total_votes").unwrap_or(votes);
+    PollClosed {
+        poll: value["message_reference"]["message_id"]
+            .as_str()
+            .map(str::to_owned),
+        question: field("poll_question_text").unwrap_or_default().to_owned(),
+        total,
+        tied: winner.is_none() && total > 0,
+        winner,
+    }
+}
+
+impl PollClosed {
+    /// The winner's share of the votes, in hundredths.
+    pub fn percent(&self) -> Option<u64> {
+        let votes = self.winner.as_ref()?.votes;
+        (self.total > 0).then(|| (votes * 100 + self.total / 2) / self.total)
+    }
+}
+
+/// The notice of a closed poll in one line, said after its author's name as
+/// Discord's client says it: "'s poll … has closed."
+fn poll_result(closed: &PollClosed) -> String {
+    let question = &closed.question;
+    let winner = match &closed.winner {
+        Some(winner) => {
+            // A custom emoji is a picture, which a line of words leaves out.
+            let emoji = match &winner.emoji {
+                Some((emoji, None)) if winner.text.is_empty() => emoji.clone(),
+                Some((emoji, None)) => format!("{emoji} "),
+                Some((name, Some(_))) if winner.text.is_empty() => name.clone(),
+                _ => String::new(),
+            };
+            let share = closed
+                .percent()
+                .map(|percent| format!(" ({percent}%)"))
                 .unwrap_or_default();
             format!(
-                "Winning answer: {emoji}{text}, {}{share}.",
-                votes_text(votes)
+                "Winning answer: {emoji}{}, {}{share}.",
+                winner.text,
+                votes_text(winner.votes)
             )
         }
-        _ => "There was no winner.".to_owned(),
+        None if closed.tied => "The results were tied.".to_owned(),
+        None => "There was no winner.".to_owned(),
     };
     format!("'s poll \u{201c}{question}\u{201d} has closed. {winner}")
 }
@@ -4269,8 +4486,79 @@ mod tests {
             (changelog.system, changelog.content.as_str()),
             (None, "What's new")
         );
+        // A gift shows the link its embed has.
+        let gift = json!({"embeds": [{"type": "gift", "url": "https://discord.gift/abc"}]});
+        let gift = notice(41, gift).unwrap();
+        assert_eq!(gift.content, "https://discord.gift/abc");
+        assert!(gift.embeds.is_empty());
         // Kinds BACKCORD doesn't show stay hidden.
-        assert!(notice(22, json!({})).is_none());
+        assert!(notice(48, json!({})).is_none());
+    }
+
+    #[test]
+    fn joins_requests_and_reports_read_as_discords_client_words_them() {
+        let said = |kind: u64, extra: Value| {
+            let mut value = json!({"id": "5", "channel_id": "1", "type": kind, "content": "",
+                "author": {"id": "2", "username": "bob"}});
+            if let (Value::Object(value), Value::Object(extra)) = (&mut value, extra) {
+                value.extend(extra);
+            }
+            let time = |_| String::new();
+            let reader = Reader {
+                server: Some("Crew"),
+                me: None,
+                time: &time,
+            };
+            parse(&value)?.said("Bob", None, &reader)
+        };
+        // The Unix epoch's first milliseconds pick the first greetings.
+        let joined = |ms: u64| {
+            said(
+                7,
+                json!({"timestamp": format!("1970-01-01T00:00:00.{ms:03}000+00:00")}),
+            )
+        };
+        assert_eq!(joined(0).as_deref(), Some("Bob joined the party."));
+        assert_eq!(
+            joined(2).as_deref(),
+            Some("Welcome, Bob. We hope you brought pizza.")
+        );
+        assert_eq!(joined(12).as_deref(), Some("Yay you made it, Bob!"));
+        assert_eq!(joined(13), joined(0), "round again");
+        assert_eq!(
+            said(7, json!({})).as_deref(),
+            Some("Bob joined the server.")
+        );
+        let carol = json!({"mentions": [{"id": "3", "username": "carol", "global_name": "Carol"}]});
+        for (kind, words) in [
+            (58, "Bob deleted the message"),
+            (59, "Bob timed out Carol"),
+            (60, "Bob kicked Carol"),
+            (61, "Bob banned Carol"),
+            (62, "Bob resolved this flag"),
+            (65, "Bob started a voice hangout."),
+            (67, "Bob accepted your friend request."),
+        ] {
+            assert_eq!(said(kind, carol.clone()).as_deref(), Some(words), "{kind}");
+        }
+        // Without an author's name.
+        assert_eq!(
+            said(52, json!({"content": "Crew"})).as_deref(),
+            Some("The application to Crew was approved! Welcome!")
+        );
+        assert_eq!(
+            said(22, json!({})).as_deref(),
+            Some(
+                "Wondering who to invite? Start by inviting anyone who can help you build the server!"
+            )
+        );
+        // AutoMod's word of a raid isn't of a message flagged.
+        let raid = json!({"embeds": [{"type": "auto_moderation_notification", "fields": [
+            {"name": "raid_type", "value": "MENTION_RAID"}]}]});
+        assert_eq!(
+            said(24, raid).as_deref(),
+            Some("AutoMod detected a mention raid in this server.")
+        );
     }
 
     #[test]
@@ -4359,11 +4647,12 @@ mod tests {
         );
         assert_eq!(first.content, "Who's in?");
         assert!(first.thread.is_none() && !first.editable && first.undeletable);
-        assert!(
-            parse(&json!({"id": "502", "type": 21, "channel_id": "500",
+        // That one deleted, the thread says so, and there's nothing to delete.
+        let gone = parse(&json!({"id": "502", "type": 21, "channel_id": "500",
             "author": {"id": "2"}, "referenced_message": null}))
-            .is_none()
-        );
+        .unwrap();
+        assert_eq!(gone.notice, Some(Notice::StarterMissing));
+        assert!(gone.undeletable);
         // A forum post's first message has the post's id, and links to no
         // thread but the one it's in.
         let post = parse(&json!({"id": "800", "type": 0, "channel_id": "800",
@@ -4644,6 +4933,11 @@ mod tests {
         assert_eq!(message.author, "Captain");
         assert!(message.edited && message.editable);
         assert_eq!(
+            message.edited_at,
+            iso_ms("2026-10-06T10:00:00.000000+00:00"),
+            "when, for the tip on its mark"
+        );
+        assert_eq!(
             message.reply,
             Some(Reply::Message {
                 id: "9".into(),
@@ -4717,7 +5011,7 @@ mod tests {
         message.react("👍", "👍", false, false, true, None);
         assert_eq!(message.reactions[0].count, 2);
 
-        assert!(parse(&json!({"id": "1", "type": 22, "author": {"id": "1"}})).is_none());
+        assert!(parse(&json!({"id": "1", "type": 48, "author": {"id": "1"}})).is_none());
         let from_app = |flags: u64| {
             parse(&json!({"id": "1", "type": 0, "content": "hi",
                 "author": {"id": "5", "bot": true, "public_flags": flags}}))
@@ -5133,6 +5427,51 @@ mod tests {
                 field("total_votes", "0")
             ])),
             "'s poll \u{201c}Lunch?\u{201d} has closed. There was no winner."
+        );
+        assert_eq!(
+            notice(json!([
+                field("poll_question_text", "Lunch?"),
+                field("victor_answer_votes", "2"),
+                field("total_votes", "4")
+            ])),
+            "'s poll \u{201c}Lunch?\u{201d} has closed. The results were tied."
+        );
+    }
+
+    #[test]
+    fn a_closed_poll_keeps_its_winner_and_where_the_poll_is() {
+        let result = parse(&json!({
+            "id": "5", "type": 46, "content": "", "author": {"id": "2"},
+            "message_reference": {"message_id": "1"},
+            "embeds": [{"type": "poll_result", "fields": [
+                {"name": "poll_question_text", "value": "Lunch?"},
+                {"name": "victor_answer_votes", "value": "2"},
+                {"name": "total_votes", "value": "3"},
+                {"name": "victor_answer_text", "value": "Soup"},
+                {"name": "victor_answer_emoji_id", "value": "77"},
+                {"name": "victor_answer_emoji_name", "value": "bowl"},
+                {"name": "victor_answer_emoji_animated", "value": "true"},
+            ]}],
+        }))
+        .unwrap();
+        let Some(Notice::PollClosed(closed)) = result.notice else {
+            panic!("a closed poll");
+        };
+        assert_eq!(closed.poll.as_deref(), Some("1"));
+        assert_eq!(closed.percent(), Some(67));
+        assert_eq!(
+            closed.winner,
+            Some(PollWinner {
+                text: "Soup".into(),
+                emoji: Some((":bowl:".into(), Some("77".into()))),
+                animated: true,
+                votes: 2,
+            })
+        );
+        // Kept on disk before the results were read, it still reads.
+        assert_eq!(
+            serde_json::from_value::<Notice>(json!("PollResult")).ok(),
+            Some(Notice::PollResult)
         );
     }
 

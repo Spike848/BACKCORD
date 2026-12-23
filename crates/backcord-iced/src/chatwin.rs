@@ -28,7 +28,7 @@ use std::{
     time::Duration,
 };
 
-use backcord_core::application::Action;
+use backcord_core::{application::Action, backcord_discord::kept_file};
 use iced::{Size, Task, window};
 use serde::{Deserialize, Serialize};
 
@@ -404,17 +404,22 @@ fn chat_layout(layout: &mut Layout) {
     prefs.disable_all_sounds = true;
 }
 
-/// `chatwin.json` as it is; nothing for a missing or unreadable one.
+/// `chatwin.json` as it is; nothing for a missing or unreadable one, and a
+/// broken one is set aside.
 pub fn read_kept(root: &Path) -> Kept {
-    std::fs::read(root.join(FILE))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+    kept_file::read(&root.join(FILE))
 }
 
-/// Changes `chatwin.json`, replaced whole: several windows write it.
+/// Changes `chatwin.json`, replaced whole: several windows write it. One
+/// that can't be read now stays as it is.
 fn update_kept(root: &Path, change: impl FnOnce(&mut Kept)) {
-    let before = read_kept(root);
+    let before: Kept = match kept_file::try_read(&root.join(FILE)) {
+        Ok(kept) => kept,
+        Err(error) => {
+            tracing::warn!(%error, "could not read the chat windows kept");
+            return;
+        }
+    };
     let mut kept = before.clone();
     change(&mut kept);
     if kept == before {
@@ -973,9 +978,11 @@ mod tests {
         let kept = read_kept(root);
         assert_eq!(kept.open, ["10"]);
         assert_eq!(kept.places.get("10"), Some(&place));
-        // A file that isn't one reads as nothing, and is replaced.
+        // A file that isn't one reads as nothing, and is set aside.
         std::fs::write(root.join(FILE), b"not json").expect("written");
         assert_eq!(read_kept(root), Kept::default());
+        let aside = std::fs::read(root.join(format!("{FILE}.broken"))).expect("set aside");
+        assert_eq!(aside, b"not json");
         update_kept(root, |kept| kept.open.push("11".into()));
         assert_eq!(read_kept(root).open, ["11"]);
     }

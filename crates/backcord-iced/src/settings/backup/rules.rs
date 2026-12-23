@@ -230,7 +230,6 @@ const FAMILIES: &[Family] = &[
         on: "mp4_on",
         text: "mp4_text",
         plugins: &[
-            ("muted_mic_alert", Safe, &[("muted_alert_level", Safe)]),
             ("call_sleep_timer", Ask, &[("sleep_minutes", Ask)]),
             ("input_mode_per_channel", Ask, &[("input_mode:*", Ask)]),
             ("unmirrored_camera", Safe, &[]),
@@ -964,6 +963,7 @@ const SAFE: &[&str] = &[
     "pinned_servers",
     "folded_plugin_groups",
     "folded_settings",
+    "folded_picker",
     "unread_count_badge",
     "unread_count_muted",
     "message_peek",
@@ -1212,6 +1212,7 @@ const SAFE: &[&str] = &[
     "stream_proof_blackout",
     "stream_proof_blur",
     "stream_proof_auto",
+    "stream_proof_programs",
     "stream_proof_private",
     "stream_proof_quiet",
     "auto_jump_to_message",

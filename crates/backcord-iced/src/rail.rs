@@ -1,8 +1,7 @@
 //! The server rail down the window's left, with its Discord look: the DM
 //! home (the app's logo), a line, the DMs with unread messages, then each
-//! server and folder, then the tile that adds a server. The open one
-//! has a thin ring in the accent, those with nothing unread are a little
-//! dimmed, and each has its mentions in a red badge, a speaker when people
+//! server and folder, then the tile that adds a server. Those
+//! with nothing unread but the open one are a little dimmed, and each has its mentions in a red badge, a speaker when people
 //! are in its voice channels (green while this account is in a call there),
 //! and its name in a tooltip to the right, with who is in voice there
 //! beneath. How it all moves is the kit's `rail_motion`.
@@ -509,8 +508,6 @@ const LIST: &str = "rail-list";
 #[derive(Clone, Debug)]
 pub enum Event {
     Scrolled(Viewport),
-    /// The mentions' pill over the rail's edge: the rail scrolls here.
-    Unreads(f32),
     /// The pointer came onto a tile or left it, by its id ("" for the home,
     /// "+" for the add-a-server tile).
     Point(String, bool),
@@ -1552,8 +1549,6 @@ struct Marks<'a> {
     badge_ground: Option<Color>,
     /// Nothing unread in it: a little dimmed.
     read: bool,
-    /// Questify's marker on the Quests button: the open one's ring.
-    called: bool,
     motion: Moves,
     /// Its picture, while it's the one carried.
     picture: Option<iced::advanced::image::Handle>,
@@ -1719,19 +1714,6 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.rail.scroll = Scroll::of(viewport);
             moving_ahead(app);
             return app.ask();
-        }
-        Event::Unreads(offset) => {
-            app.rail.scroll.offset = offset;
-            return Task::batch([
-                iced::widget::operation::scroll_to(
-                    LIST,
-                    iced::widget::scrollable::AbsoluteOffset {
-                        x: None,
-                        y: Some(offset),
-                    },
-                ),
-                app.ask(),
-            ]);
         }
         Event::Point(id, entered) => {
             crate::app::point(&mut app.pointed.rail, id.clone(), entered);
@@ -2057,28 +2039,6 @@ impl<'a> View<'a> {
                 Message::Rail(Event::Boxed(area, done))
             })
             .forced(self.cx.modifiers.control());
-        // Mentions out of view, as Discord's rail calls for them. Always a
-        // stack, the list its first layer, so it keeps where it's scrolled.
-        let mut list = stack![list];
-        if self.s.drag.is_none() {
-            use crate::rail_arrows::{arrow, away};
-            let rows = self.s.items.iter().enumerate().map(|(index, item)| {
-                let mentioned = !item.selected && !item.badge.is_empty();
-                (item.height(index), mentioned)
-            });
-            let shown = Scroll {
-                offset: viewport.offset.min(top - viewport.height).max(0.0),
-                ..viewport
-            };
-            let (above, below) = away(rows, top, shown);
-            for (away, up) in [(above, true), (below, false)] {
-                let Some(offset) = away else {
-                    continue;
-                };
-                let message = Message::Rail(Event::Unreads(offset));
-                list = list.push(container(arrow(self.cx.look, up, message)).width(WIDTH));
-            }
-        }
         let line = container(bar(theme.outline, 32, 1)).center_x(WIDTH);
         // Server Labels: the names beside the tiles widen the rail.
         let across = WIDTH + crate::mp3::labels_width(&self.cx.layout.prefs);
@@ -2481,7 +2441,6 @@ impl<'a> View<'a> {
                 .then(|| crate::questify::badge_color(&self.cx.layout.prefs))
                 .flatten(),
             read: is_read(item),
-            called: item.kind == Kind::Quests && item.unread,
             motion,
             picture: item
                 .icon
@@ -2549,8 +2508,7 @@ impl<'a> View<'a> {
     }
 
     /// A tile of `side` in its cell across the rail, `above` px under the
-    /// cell's top: the tile under the pointer's watch, its ring while open,
-    /// its badge and speaker, its tooltip.
+    /// cell's top: the tile under the pointer's watch, its badge and speaker, its tooltip.
     fn tile_cell(
         self,
         id: String,
@@ -2569,7 +2527,6 @@ impl<'a> View<'a> {
                 RADIUS
             }),
             accent: theme.accent,
-            open: marks.selected || marks.called,
             bright: if marks.read { READ } else { 1.0 },
             into: marks.motion.into,
             knocked: marks.motion.kicked,

@@ -14,6 +14,7 @@ use std::{
     path::Path,
 };
 
+use backcord_core::backcord_discord::kept_file;
 use iced::{
     Alignment, Element, Length, Padding, Task,
     widget::{button, container, row, text},
@@ -120,6 +121,14 @@ pub struct Predict {
     learned_set: HashSet<String>,
 }
 
+fn write(path: &Path, kept: &Kept) {
+    if let Ok(bytes) = serde_json::to_vec(kept)
+        && let Err(error) = kept_file::write(path, bytes)
+    {
+        tracing::debug!(%error, "Word Suggestions couldn't keep its words");
+    }
+}
+
 /// Whether Word Suggestions is on.
 pub fn on(prefs: &crate::layout::Prefs) -> bool {
     prefs.word_suggestions.unwrap_or(false)
@@ -198,18 +207,8 @@ impl Predict {
             self.learn_text(phrase, 1);
         }
         let path = root.join(FILE);
-        let kept: Kept = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| {
-                serde_json::from_slice(&bytes)
-                    .inspect_err(|error| {
-                        // Set aside, not written over by the next save.
-                        tracing::warn!(%error, "Word Suggestions couldn't read its words");
-                        std::fs::rename(&path, path.with_extension("json.broken")).ok();
-                    })
-                    .ok()
-            })
-            .unwrap_or_default();
+        // One that couldn't be read isn't written over by the next save.
+        let kept: Kept = kept_file::read(&path);
         // What's kept counts the words it starts with already: it takes
         // their place, so they don't gain a count at each start.
         for (word, count) in kept.words {
@@ -354,11 +353,7 @@ impl Predict {
             let _writing = WRITING
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if let Ok(bytes) = serde_json::to_vec(&kept)
-                && let Err(error) = crate::mp6::write_whole(&path, bytes)
-            {
-                tracing::debug!(%error, "Word Suggestions couldn't keep its words");
-            }
+            write(&path, &kept);
         });
     }
 
@@ -671,6 +666,28 @@ mod tests {
         again.load(folder.path());
         assert_eq!(again.words, first.words);
         assert_eq!(again.pairs, first.pairs);
+    }
+
+    /// Words that couldn't be read, or don't read as words, aren't lost to
+    /// the next save.
+    #[test]
+    fn words_that_wont_read_are_not_written_over() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let file = folder.path().join(FILE);
+        // A folder in the file's place is an error, not no file.
+        std::fs::create_dir(&file).expect("in the way");
+        let mut predict = Predict::default();
+        predict.load(folder.path());
+        std::fs::remove_dir(&file).expect("out of the way");
+        std::fs::write(&file, b"the words learned").expect("written");
+        write(&file, &predict.kept());
+        assert_eq!(std::fs::read(&file).expect("kept"), b"the words learned");
+
+        Predict::default().load(folder.path());
+        let aside = std::fs::read(file.with_extension("json.broken")).expect("set aside");
+        assert_eq!(aside, b"the words learned");
+        write(&file, &predict.kept());
+        assert!(file.is_file(), "a new file begins");
     }
 
     #[test]

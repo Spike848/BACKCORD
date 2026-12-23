@@ -329,7 +329,7 @@ pub fn ask_view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
         body = body.push(
             text(tr("Hold shift when clearing embeds to skip this modal."))
                 .size(14)
-                .color(theme.faint),
+                .color(theme.muted),
         );
     }
     // The pin asked about, its author and how it starts, and the tip.

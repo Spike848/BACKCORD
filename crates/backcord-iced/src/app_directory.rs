@@ -39,6 +39,45 @@ fn input(input: DirectoryInput) -> Message {
     Message::AppDirectory(input)
 }
 
+/// The screen's list, for the results and an app's page.
+const PAGE: &str = "app-directory";
+
+/// The screen back at its top, as another page of it opens.
+pub fn to_top() -> iced::Task<Message> {
+    iced::widget::operation::snap_to(
+        iced::widget::Id::new(PAGE),
+        iced::widget::scrollable::RelativeOffset::START,
+    )
+}
+
+/// The screen back at the results' place, `offset` down, as Back leaves an
+/// app's page.
+pub fn back_at(offset: f32) -> iced::Task<Message> {
+    iced::widget::operation::scroll_to(
+        iced::widget::Id::new(PAGE),
+        iced::widget::scrollable::AbsoluteOffset {
+            x: None,
+            y: Some(offset),
+        },
+    )
+}
+
+/// Why it didn't come, and Try Again.
+fn failed<'a>(ctx: Ctx<'a>, error: &'a str) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    column![
+        words(t(error), 14, theme.muted),
+        controls::action(
+            theme,
+            tr("Try Again"),
+            Kind::Plain,
+            Some(input(DirectoryInput::Retry))
+        ),
+    ]
+    .spacing(12)
+    .into()
+}
+
 /// Words that wrap anywhere, so a name with no spaces stays inside.
 fn words<'a>(words: impl text::IntoFragment<'a>, size: u32, color: iced::Color) -> text::Text<'a> {
     text(words)
@@ -93,10 +132,7 @@ pub fn screen(ctx: Ctx<'_>) -> Element<'_, Message> {
     let body = match &directory.app {
         Some((_, page)) => match (&page.value, &page.error) {
             (Some(app), _) => app_page(ctx, app),
-            (None, Some(error)) => back_and(
-                ctx,
-                words(backcord_iced_kit::i18n::t(error.clone()), 14, theme.muted).into(),
-            ),
+            (None, Some(error)) => back_and(ctx, failed(ctx, error)),
             (None, None) => back_and(ctx, crate::form::coming(theme, tr("Loading..."))),
         },
         None => results(ctx),
@@ -104,9 +140,17 @@ pub fn screen(ctx: Ctx<'_>) -> Element<'_, Message> {
     column![
         head,
         line,
-        scroll_view(container(body).padding(16).width(Length::Fill))
-            .height(Length::Fill)
-            .style(scrollbar(theme))
+        crate::widgets::Settle::new(
+            scroll_view(container(body).padding(16).width(Length::Fill))
+                .id(PAGE)
+                .on_scroll(Message::AppDirectoryScrolled)
+                .height(Length::Fill)
+                .style(scrollbar(theme)),
+            |message| match message {
+                Message::AppDirectoryScrolled(viewport) => Some(viewport),
+                _ => None,
+            },
+        )
     ]
     .width(Length::Fill)
     .height(Length::Fill)
@@ -239,13 +283,7 @@ fn results(ctx: Ctx<'_>) -> Element<'_, Message> {
                 );
             }
         }
-        (None, Some(error)) => {
-            list = list.push(words(
-                backcord_iced_kit::i18n::t(error.clone()),
-                14,
-                theme.muted,
-            ));
-        }
+        (None, Some(error)) => list = list.push(failed(ctx, error)),
         (None, None) => list = list.push(crate::form::coming(theme, tr("Loading..."))),
     }
     list.into()

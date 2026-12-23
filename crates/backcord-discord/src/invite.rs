@@ -7,6 +7,11 @@ use serde_json::{Value, json};
 
 use crate::ready;
 
+/// What's said of an invite Discord doesn't know (deleted, run out or used
+/// up), and of one to a server with no room for more.
+pub const GONE: &str = "This invite is invalid or has expired.";
+pub const FULL: &str = "This server is full.";
+
 /// The hosts whose `/invite/{code}` links Discord's client takes as
 /// invites, besides discord.gg's `/{code}`.
 const INVITE_HOSTS: [&str; 5] = [

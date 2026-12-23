@@ -10,7 +10,7 @@ use backcord_core::chat::GameInvite;
 use backcord_iced_kit::i18n::tr;
 use iced::{
     Alignment, Element, Length, Padding,
-    widget::{Space, column, container, row, text},
+    widget::{Space, column, container, row},
 };
 
 use crate::{
@@ -71,11 +71,10 @@ pub(super) fn game_invite_card<'a>(
     let mut line = row![
         icon,
         column![
-            text(invite.name.as_str())
+            crate::elide::elide(invite.name.as_str())
                 .size(16)
                 .font(SEMIBOLD)
                 .color(theme.text)
-                .wrapping(text::Wrapping::None)
         ]
         .width(Length::Fill)
         .clip(true),
@@ -108,11 +107,10 @@ pub(super) fn game_invite_card<'a>(
             Space::new().width(0).height(GAME_INVITE_CARD - 32.0),
             column![
                 container(
-                    text(head.to_uppercase())
+                    crate::elide::elide(head.to_uppercase())
                         .size(12)
                         .font(BOLD)
                         .color(theme.muted)
-                        .wrapping(text::Wrapping::None)
                 )
                 .width(Length::Fill)
                 .clip(true),

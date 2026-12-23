@@ -44,8 +44,10 @@ const ARMED_FOR_MS: u64 = 120_000;
 
 /// Timed Messages: the next message this account sends in `channel` is
 /// deleted `after_ms` after it's sent, whether Auto Delete is on or not.
-pub fn arm_timed(channel: &str, after_ms: u64) {
-    let until = super::now_ms().saturating_add(ARMED_FOR_MS);
+pub fn arm_timed(channel: &str, after_ms: u64, held: std::time::Duration) {
+    let until = super::now_ms()
+        .saturating_add(held.as_millis() as u64)
+        .saturating_add(ARMED_FOR_MS);
     ARMED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -342,7 +344,11 @@ pub(super) async fn run(api: Arc<Api>) {
             }
             queue.going.retain(|going| going.message != waiting.message);
             if let Err(error) = deleted {
-                waiting.tries += 1;
+                // Only Discord refusing this message counts: no connection,
+                // a limit, an outage or a refused login says nothing of it.
+                if super::refused_here(&error) {
+                    waiting.tries += 1;
+                }
                 if waiting.tries < TRIES && (AFTER.load(Ordering::Relaxed) != 0 || waiting.timed) {
                     tracing::warn!(%error, "Auto Delete: could not delete a message; trying again later");
                     waiting.due = super::now_ms() + RETRY_MS;

@@ -37,6 +37,8 @@ const REFERENCE_WIDTH: f32 = 1280.0;
 const STEP: u64 = 100;
 /// The picture shown is at most this wide.
 const PREVIEW_WIDTH: u32 = 640;
+/// And at most this tall, as a 9:16 crop is.
+const PREVIEW_HEIGHT: f32 = 480.0;
 /// The largest picture file taken for an overlay.
 const MOST_IMAGE_BYTES: u64 = 10 << 20;
 const TEXT_FIELD: &str = "clip-editor-text";
@@ -390,7 +392,10 @@ impl Settings {
                 return Task::perform(
                     async {
                         let file = rfd::AsyncFileDialog::new()
-                            .add_filter("Image", &["png", "jpg", "jpeg", "webp"])
+                            .add_filter(
+                                backcord_iced_kit::i18n::tr("Image"),
+                                &["png", "jpg", "jpeg", "webp"],
+                            )
                             .pick_file()
                             .await?;
                         Some(
@@ -543,16 +548,19 @@ impl<'a> Page<'a> {
         // The picture the edit makes, at the start.
         if let Some(handle) = &editor.preview {
             let (width, height) = editor.preview_size;
+            // As wide as the page has room for, and a tall one no taller
+            // than the page shows at once.
+            let (width, height) = (width as f32, height.max(1) as f32);
             parts.push(
-                crate::widgets::Pic::new(
-                    handle.clone(),
-                    iced::Size::new(width as f32, height as f32),
+                iced::widget::container(
+                    iced::widget::image(handle.clone()).width(iced::Length::Fill),
                 )
+                .max_width(width * (PREVIEW_HEIGHT / height).min(1.0))
                 .into(),
             );
         }
         if let Some(why) = &editor.preview_note {
-            parts.push(form::note(theme, why.clone()));
+            parts.push(form::error(theme, backcord_iced_kit::i18n::t(why.as_str())).into());
         }
         let tenths = |ms: u64| (ms / STEP) as u32;
         let maximum = tenths(editor.length);
@@ -653,9 +661,9 @@ impl<'a> Page<'a> {
                     theme,
                     tr("Show in folder"),
                     Kind::Ghost,
-                    Some(Message::Settings(Event::Clips(
-                        super::ClipsEvent::OpenFolder,
-                    ))),
+                    Some(Message::Settings(Event::Clips(super::ClipsEvent::Show(
+                        path.clone(),
+                    )))),
                 )
                 .into(),
             );

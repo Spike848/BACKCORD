@@ -34,6 +34,7 @@ fn pinned_messages_show_under_their_button_and_a_click_jumps_and_closes_them() {
         state.pins = Some(Pins {
             room,
             messages: Some(Ok(vec![said("p0", "Pinned rules of the place")])),
+            ..Default::default()
         });
     });
     assert!(shows(&app, "Pinned Messages"));
@@ -56,6 +57,32 @@ fn pinned_messages_show_under_their_button_and_a_click_jumps_and_closes_them() {
     assert!(!shows(&app, "Pinned Messages"));
 }
 
+/// Pins past the first fifty wait behind Show more, and pins that couldn't
+/// load can be asked for again.
+#[test]
+fn pins_show_fifty_at_a_time_and_a_failed_list_can_be_tried_again() {
+    use crate::header_popovers::Event;
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        let room = state.selected.clone().expect("an open room");
+        let pinned = (0..60).map(|n| said(&format!("p{n}"), &format!("Pin number {n}")));
+        state.pins = Some(Pins {
+            room,
+            messages: Some(Ok(pinned.collect())),
+            ..Default::default()
+        });
+    });
+    assert!(super::present(&app, "Show more"));
+    let _ = app.update(Message::Popover(Event::MorePins));
+    assert!(!super::present(&app, "Show more"));
+    change(&mut app, |state| {
+        let pins = state.pins.as_mut().expect("open");
+        pins.messages = Some(Err("Discord is busy.".into()));
+    });
+    assert!(shows(&app, "Discord is busy."));
+    assert!(shows(&app, "Try again"));
+}
+
 #[test]
 fn a_pins_x_asks_before_unpinning_it_and_shift_skips_the_question() {
     use crate::header_popovers::Event;
@@ -68,6 +95,7 @@ fn a_pins_x_asks_before_unpinning_it_and_shift_skips_the_question() {
                 said("p0", "Pinned rules of the place"),
                 said("p1", "Pinned plans for Friday"),
             ])),
+            ..Default::default()
         });
     });
     assert!(app.client.app.unpins("p0"), "its card has the X");
@@ -102,6 +130,7 @@ fn no_pins_says_so_and_escape_closes_them() {
         state.pins = Some(Pins {
             room,
             messages: Some(Ok(vec![])),
+            ..Default::default()
         });
     });
     assert!(shows(
@@ -563,6 +592,7 @@ fn a_link_in_a_pinned_messages_text_opens_and_the_card_doesnt_jump() {
                 formatted: true,
                 ..said("p0", "[docs](https://elsewhere.example/page)")
             }])),
+            ..Default::default()
         });
     });
     // The text is as wide as the card: the link is at its start.
@@ -631,7 +661,31 @@ fn search_results_show_their_count_channel_pages_and_a_sort_menu() {
         !super::present(&app, "Want to filter out search results from bots?"),
         "people's results"
     );
+    // The same page again, with its pictures: only what changed reads anew.
+    let mut again: Vec<SearchHit> = (0..25).map(|n| hit(n, false)).collect();
+    again[0].message.body = "The plan, with its picture".into();
+    app.client.apply(page(SearchSort::Newest, 0, again));
+    let _ = app.sync();
+    let first = crate::search::searching_messages(&app).next();
+    assert_eq!(
+        first.map(|message| message.body.as_str()),
+        Some("The plan, with its picture")
+    );
     let _ = app.update(Message::Search(Event::Page(1)));
+    let search = app.client.state().search.clone().unwrap();
+    assert!(search.loading && search.page == 1);
+    // A page that failed is asked for again from under why.
+    app.client.apply(Core::Found {
+        place: "discord:10".into(),
+        query: "plan".into(),
+        sort: SearchSort::Newest,
+        offset: 25,
+        result: Err("Discord is busy.".into()),
+    });
+    let _ = app.sync();
+    interact(&mut app, |ui| {
+        ui.click("Try again").expect("the failed page's link");
+    });
     let search = app.client.state().search.clone().unwrap();
     assert!(search.loading && search.page == 1);
     // Most of a page from bots brings Discord's hint, which adds the filter.

@@ -181,6 +181,28 @@ pub fn role_gradient(gradient: Option<(u32, Option<u32>)>) -> Option<(u32, Optio
         .map(|(second, third)| (soft(second), third.map(soft)))
 }
 
+/// What fills a role's dot, `ink` or the gradient of a role with more
+/// colours, at `alpha`, from left to right.
+pub fn role_paint(
+    ink: Color,
+    gradient: Option<(u32, Option<u32>)>,
+    alpha: f32,
+) -> iced::Background {
+    let first = crate::style::faded(ink, alpha);
+    let Some((second, third)) = gradient else {
+        return first.into();
+    };
+    let stop = |rgb: u32| crate::style::faded(crate::style::hex(rgb), alpha);
+    let linear = iced::gradient::Linear::new(iced::Degrees(90.0)).add_stop(0.0, first);
+    let linear = match third {
+        Some(third) => linear
+            .add_stop(0.5, stop(second))
+            .add_stop(1.0, stop(third)),
+        None => linear.add_stop(1.0, stop(second)),
+    };
+    iced::Background::Gradient(linear.into())
+}
+
 /// The dot of a role's colour before a name, where they show so.
 pub fn role_dot<'a>(color: Option<u32>) -> Option<Element<'a, Message>> {
     let ink = crate::style::hex(soft(
@@ -281,6 +303,20 @@ mod tests {
         assert!(list_room() < 0.0);
         assert_eq!(notice_time(), None);
         apply(&Prefs::default());
+    }
+
+    #[test]
+    fn a_role_of_several_colours_has_a_dot_of_them_all() {
+        let plain = role_paint(Color::BLACK, None, 1.0);
+        assert_eq!(plain, iced::Background::Color(Color::BLACK));
+        let stops = |gradient| match role_paint(Color::BLACK, Some(gradient), 1.0) {
+            iced::Background::Gradient(iced::Gradient::Linear(linear)) => {
+                linear.stops.iter().flatten().count()
+            }
+            iced::Background::Color(_) => 0,
+        };
+        assert_eq!(stops((0xff_00_00, None)), 2);
+        assert_eq!(stops((0xff_00_00, Some(0x00_ff_00))), 3);
     }
 
     #[test]

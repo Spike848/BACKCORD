@@ -221,6 +221,10 @@ pub enum Pref {
     /// The theme chosen, or the one a screen previews: the window shows
     /// it again.
     Theme,
+    /// The theme as a slider or a colour pad being dragged makes it: the
+    /// grounds and inks at once, what's laid out in the old ones a moment
+    /// after the last move (`App::move_theme`).
+    ThemeMoves,
     /// Noise suppression chosen: the call's switch puts back the last one
     /// that wasn't off.
     Noise,

@@ -842,6 +842,10 @@ pub struct Prefs {
     /// Settings' sections folded shut: the column's groups (`nav/` and the
     /// group) and the pages' sections (the page and the heading).
     pub folded_settings: Vec<String>,
+    /// The expression picker's sections folded shut: `emoji/` or
+    /// `stickers/`, then `favorites`, `frequent`, the server's or pack's
+    /// id, or Unicode's category.
+    pub folded_picker: Vec<String>,
     /// Unread Count Badge: on, and counting in muted servers too.
     pub unread_count_badge: Option<bool>,
     pub unread_count_muted: Option<bool>,
@@ -1402,6 +1406,8 @@ pub struct Prefs {
     pub stream_proof_blackout: Option<bool>,
     pub stream_proof_blur: Option<bool>,
     pub stream_proof_auto: Option<bool>,
+    /// Stream Proof comes on while OBS or XSplit runs; only when chosen.
+    pub stream_proof_programs: Option<bool>,
     /// Stream Proof's personal info (email, phone, sessions, linked
     /// accounts, invite links) and notifications held back while it's on;
     /// both unless turned off.
@@ -2315,6 +2321,19 @@ impl Layout {
         let mut layout = Self::kept(root);
         let (id, _) = backcord_core::theme::chosen(layout.theme.as_deref(), &layout.custom_themes);
         layout.prefs.defaults = backcord_core::theme::defaults(id);
+        // Kept as whole paths: the data folder may have moved since.
+        for file in [&mut layout.prefs.backdrop, &mut layout.prefs.home_icon]
+            .into_iter()
+            .flatten()
+        {
+            let here = Path::new(file.as_str())
+                .file_name()
+                .map(|name| root.join(name))
+                .filter(|here| here.is_file());
+            if let Some(here) = here {
+                *file = here.to_string_lossy().into_owned();
+            }
+        }
         layout
     }
 
@@ -2736,6 +2755,29 @@ mod writing {
         assert!(layout.members_hidden);
         assert_eq!(layout.zoom, Some(1.25));
         assert_eq!(layout.theme.as_deref(), Some("sakura"), "the rest kept");
+    }
+
+    /// The data folder moved (made portable, say): the pictures kept by
+    /// their whole paths are found in it; one that isn't there stays as it
+    /// was written.
+    #[test]
+    fn pictures_are_found_in_a_data_folder_that_moved() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        let old = |name: &str| {
+            let path = root.join("before").join(name);
+            path.to_string_lossy().into_owned()
+        };
+        let layout = serde_json::json!({
+            "backdrop": old("backdrop.png"),
+            "home_icon": old("home-icon.webp"),
+        });
+        std::fs::write(root.join(LAYOUT), layout.to_string()).expect("the layout");
+        std::fs::write(root.join("backdrop.png"), b"picture").expect("the picture");
+        let prefs = Layout::read(root).prefs;
+        let here = root.join("backdrop.png").to_string_lossy().into_owned();
+        assert_eq!(prefs.backdrop, Some(here));
+        assert_eq!(prefs.home_icon, Some(old("home-icon.webp")));
     }
 
     #[test]

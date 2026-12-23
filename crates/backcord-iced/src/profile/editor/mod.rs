@@ -150,8 +150,12 @@ pub enum Event {
     CopyId,
     Status,
     Note,
+    /// Closes the editor; with changes not saved, the first try only says so.
     Close,
-    /// Another profile to edit: a server's by its id, or the main one.
+    /// The unsaved bar's shake moves on.
+    Shake(crate::form::ShakeStep),
+    /// Another profile to edit: a server's by its id, or the main one. It
+    /// waits for a second try as closing does.
     Profile(Option<String>),
     /// In the Display Name Style window.
     Style(crate::profile::name_style::Event),
@@ -246,6 +250,11 @@ pub struct Editor {
     /// Better Image Editor and Unlocked Avatar Zoom: a new picture being
     /// framed.
     crop: Option<crate::crop_step::Crop>,
+    /// Leaving was just refused for changes not saved: the next try leaves.
+    refused: bool,
+    /// How many times it was, which `shake` starts by.
+    nudges: u32,
+    shake: crate::form::Shake,
     /// The core's editor and lists changes its card was made at.
     made: (u64, u64),
 }
@@ -278,6 +287,9 @@ impl Editor {
             board: None,
             tagging: None,
             crop: None,
+            refused: false,
+            nudges: 0,
+            shake: crate::form::Shake::default(),
             made: (0, 0),
         }
     }
@@ -285,6 +297,25 @@ impl Editor {
     /// The card while an effect is being chosen, whose preview plays it.
     pub(super) fn effect_choice(&self) -> Option<&Shown> {
         (self.wardrobe == Some(backcord_core::chat::CollectibleKind::Effect)).then_some(&self.shown)
+    }
+
+    /// Refuses the first try to leave with changes not saved, which goes on
+    /// a second one; none where it may leave now.
+    fn hold(&mut self, cx: &Cx<'_>) -> Option<Task<Message>> {
+        let unsaved = cx
+            .state()
+            .profile_editor
+            .as_ref()
+            .is_some_and(|core| !core.saving && core.change().is_some());
+        if !unsaved || std::mem::replace(&mut self.refused, true) {
+            return None;
+        }
+        self.stop_editing();
+        self.nudges += 1;
+        Some(
+            self.shake
+                .start(self.nudges, |step| message(Event::Shake(step))),
+        )
     }
 
     /// Ends what's being edited or open on the card.
@@ -497,6 +528,10 @@ impl Editor {
     /// What's done in the editor.
     pub fn update(&mut self, event: Event, cx: &mut Cx<'_>) -> Task<Message> {
         let editor = self;
+        // Anything else done since a refused try starts the tries again.
+        if !matches!(event, Event::Close | Event::Profile(_) | Event::Shake(_)) {
+            editor.refused = false;
+        }
         match event {
             Event::Style(event) => return crate::profile::name_style::update(editor, event, cx),
             Event::Typing(event) => return crate::profile::typing_style::update(editor, event, cx),
@@ -830,7 +865,8 @@ impl Editor {
                     return Task::none();
                 };
                 let label = if core.name.trim().is_empty() {
-                    format!("Preset {}", cx.layout.prefs.profile_set_list.len() + 1)
+                    let number = cx.layout.prefs.profile_set_list.len() + 1;
+                    backcord_iced_kit::i18n::tf("Preset {}", &[number.to_string()])
                 } else {
                     core.name.trim().to_owned()
                 };
@@ -881,9 +917,20 @@ impl Editor {
                 });
             }
             // The slot closes as the core's editor goes.
-            Event::Close => cx.dispatch(Action::CloseProfileEditor),
+            Event::Close => {
+                if let Some(refused) = editor.hold(cx) {
+                    return refused;
+                }
+                cx.dispatch(Action::CloseProfileEditor);
+            }
+            Event::Shake(step) => {
+                return editor.shake.step(step, |step| message(Event::Shake(step)));
+            }
             Event::Profile(server) => {
                 editor.pop = None;
+                if let Some(refused) = editor.hold(cx) {
+                    return refused;
+                }
                 match server {
                     Some(server) => cx.dispatch(Action::EditServerProfile(server)),
                     None => cx.dispatch(Action::EditProfile),
@@ -1073,6 +1120,18 @@ pub(super) fn editor_pictures(ctx: crate::ctx::Ctx<'_>) -> Vec<String> {
     // It plays on the card.
     if cosmetics.moving {
         urls.extend(decoration.map(looks::animated_url));
+    }
+    // The nameplate plays on its tile.
+    if let Some(plate) = ctx
+        .state
+        .account_nameplate
+        .as_ref()
+        .filter(|_| !ctx.state.hide_nameplates)
+    {
+        urls.push(plate.picture.to_string());
+        if cosmetics.moving {
+            urls.push(looks::animated_url(&plate.picture));
+        }
     }
     let core = ctx.state.profile_editor.as_ref();
     urls.extend(crate::profile::typing_style::pictures(

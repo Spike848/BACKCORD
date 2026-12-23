@@ -53,7 +53,12 @@ pub fn init_to_file(path: &Path) {
     let Ok(file) = open_log(path) else {
         return init();
     };
-    let writer = file.try_clone().map(std::sync::Mutex::new);
+    let writer = file.try_clone().map(|file| {
+        std::sync::Mutex::new(Capped {
+            file,
+            path: path.to_owned(),
+        })
+    });
     let _ = LOG_FILE.set(file);
     let Ok(writer) = writer else {
         return init();
@@ -66,6 +71,31 @@ pub fn init_to_file(path: &Path) {
                 .with_filter(filter()),
         ),
     );
+}
+
+/// The log file, started over whenever it's past [`LOG_FILE_SIZE`], the
+/// workers' lines counted too. It's emptied through a handle of its own, as
+/// one opened to append can't be cut on Windows; those go on at its new end.
+struct Capped {
+    file: File,
+    path: std::path::PathBuf,
+}
+
+impl std::io::Write for Capped {
+    fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
+        if self
+            .file
+            .metadata()
+            .is_ok_and(|known| known.len() > LOG_FILE_SIZE)
+        {
+            let _ = File::create(&self.path);
+        }
+        self.file.write(line)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
 }
 
 /// The log file to add to, emptied first when it's past [`LOG_FILE_SIZE`].
@@ -146,6 +176,24 @@ mod tests {
         );
         assert!(!super::ours("backcord_discordx"));
         assert!(!super::ours("reqwest::connect"));
+    }
+
+    #[test]
+    fn a_log_that_fills_while_it_runs_starts_over() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("backcord.log");
+        let file = super::open_log(&path).unwrap();
+        let mut worker = file.try_clone().unwrap();
+        let mut log = super::Capped {
+            file,
+            path: path.clone(),
+        };
+        worker
+            .write_all(&vec![b'x'; super::LOG_FILE_SIZE as usize + 1])
+            .unwrap();
+        writeln!(log, "fresh").unwrap();
+        writeln!(worker, "worker").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "fresh\nworker\n");
     }
 
     #[test]

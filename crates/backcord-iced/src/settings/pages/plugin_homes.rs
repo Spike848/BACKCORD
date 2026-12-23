@@ -93,8 +93,6 @@ const VOICE: &[&str] = &[
     "Mp4(On(InputModePerChannel, ))",
     // Keep Awake in Calls
     "SysplusKeepAwake()",
-    // Muted Mic Alert
-    "Mp4(On(MutedMicAlert, ))",
     // Soundboard Log
     "Mq6(On(SoundboardLog, ))",
     // Stream Deck

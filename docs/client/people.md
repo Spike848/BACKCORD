@@ -29,8 +29,8 @@ member list, the DMs, and the lists still to come build on it.
 - A DM's row (`sidebar/dms.rs`) shows the person's face, styled name and server
   tag (OFFICIAL on Discord's own), the voice channel they're in (a click
   goes to it, in its server) or what they're up to, a group's members, and its
-  nameplate under the pointer or while open, filling the row to its edges and
-  6 px corners; a new DM offers Wave, which sends 👋.
+  nameplate, always and playing, filling the row to its edges and 6 px
+  corners; a new DM offers Wave, which sends 👋.
 - A right click on a member, a DM or a message's author opens the person's
   menu (`person_menu.rs`), built from the core's `person_choices`:
   Profile, Mention, Message, Call, Add Note,
@@ -120,7 +120,8 @@ member list, the DMs, and the lists still to come build on it.
   mutual friend it leads with the first three mutual servers' icons, 16 px
   and overlapping, then the servers' count), the bio cut to three lines,
   here and beside a DM,
-  with View full bio, the roles, and a box that messages them. Where this
+  with View full bio, the roles (a gradient or holographic one's dot in all
+  its colours), and a box that messages them. Where this
   account has Manage Roles in the open channel's server and Discord's profile
   says they're a member, a role it may take away shows an X in its dot under
   the pointer (Remove Role), and a "+" after the roles (Add Role) opens a menu
@@ -157,7 +158,8 @@ member list, the DMs, and the lists still to come build on it.
   its Member Since has no Discord logo and its mutual line is the faded
   ink. Member Since's dates wrap whole wherever it shows: where the card is
   too narrow for both, the server's goes under the account's; the header's profile button shows or
-  hides it, kept in `layout.json`. Activities' times and a song's bar
+  hides it, kept in `layout.json`, and opens the full profile where the conversation is too narrow
+  for it (`conversation::side_alone`). Activities' times and a song's bar
   move each second as they're drawn. A profile's effect (`cosmetic.rs`)
   lies over the card, the docked one and the full
   profile's left: it plays from a quarter of a second after the card opens
@@ -213,7 +215,7 @@ member list, the DMs, and the lists still to come build on it.
   note; down its left what it wears, headed by the profiles' switch (the
   card's three columns and how they give way: [editing one's main
   profile](../discord/people.md#editing-ones-main-profile)), which Hide Styles
-  folds away, with the account's nameplate on its tile (still, the avatar
+  folds away, with the account's nameplate on its tile (playing, the avatar
   and name over it), the avatar and banner tiles, the theme's two colours
   (Nitro) as handles that open their pickers (`widgets::ColourPad`:
   saturation across and brightness down a
@@ -260,7 +262,9 @@ member list, the DMs, and the lists still to come build on it.
   `Unsaved` bar offers Reset and Save Changes, which waits while a text
   changed is too long or a picture is read; one left as Discord has it,
   such as a bio longer than the limit Discord kept, doesn't count. Escape ends the editing, closes what's
-  open, then the editor.
+  open, then the editor. Leaving (Escape, the X, a click outside or another
+  profile) with changes not saved is refused once: the bar shakes red and says
+  that another try leaves without them.
 - The friends list (`friends/`, the Requests screen in `friends/requests.rs`), from Friends on the DM home: the
   header's Online, All and Pending tabs (Pending, with how many wait, goes to Requests, whose
   header has the same tabs; a narrow conversation's leaves the screen's name out), Add Friend, which

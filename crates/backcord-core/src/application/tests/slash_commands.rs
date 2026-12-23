@@ -463,6 +463,69 @@ fn a_user_option_takes_a_pasted_mention_and_asks_discord_for_names() {
     assert_eq!(run.options[0]["value"], "140000000000000099");
 }
 
+/// An option its app completes asks as it takes the composer and at each
+/// change, says when the app has nothing, and shows choices in the account's
+/// language where the app gives them.
+#[test]
+fn an_option_its_app_completes_asks_at_once_and_says_when_nothing_matches() {
+    let (mut app, room) = in_discord_channel();
+    let index = serde_json::json!({
+        "version": "1",
+        "applications": [
+            {"id": "500", "name": "Status Bot", "description": "", "icon": null, "flags": "0"}
+        ],
+        "application_commands": [
+            {"id": "505", "application_id": "500", "version": "1", "type": 1,
+             "name": "find", "description": "Finds", "default_member_permissions": null,
+             "options": [
+                {"type": 3, "name": "what", "description": "What", "required": true,
+                 "autocomplete": true},
+                {"type": 3, "name": "where", "description": "Where", "choices": [
+                    {"name": "Casa", "value": "home"},
+                    {"name": "Work", "value": "work"}
+                ]}
+             ]}
+        ]
+    });
+    app.dispatch(Action::SetDraft("/".into()));
+    app.apply(Event::CommandIndex {
+        room,
+        index: Ok(Arc::new(crate::chat::CommandIndex::parse(&index, false))),
+    });
+    let asked = |effects: Vec<Effect>| -> Option<String> {
+        effects.into_iter().find_map(|effect| match effect {
+            Effect::Backend(Command::Discord(DiscordCommand::Autocomplete(run))) => Some(run.nonce),
+            _ => None,
+        })
+    };
+    let names = |app: &Application| -> Vec<String> {
+        app.command_rows().into_iter().map(|row| row.name).collect()
+    };
+    app.dispatch(Action::SetDraft("/find".into()));
+    let nonce = asked(app.dispatch(Action::PickCommand(0))).expect("asked before any typing");
+    assert!(!app.state.no_options_match(), "not answered yet");
+    app.apply(Event::AutocompleteChoices {
+        nonce,
+        choices: serde_json::json!([]),
+    });
+    assert!(app.state.no_options_match());
+    let nonce = asked(app.dispatch(Action::SetDraft("a".into()))).expect("asked as typed");
+    assert!(!app.state.no_options_match());
+    app.apply(Event::AutocompleteChoices {
+        nonce,
+        choices: serde_json::json!([
+            {"name": "apple", "name_localized": "mela", "value": "apple"}
+        ]),
+    });
+    assert_eq!(names(&app), ["mela"]);
+    app.dispatch(Action::PickCommand(0));
+    assert_eq!(names(&app), ["Casa", "Work"]);
+    app.dispatch(Action::SetDraft("cas".into()));
+    assert_eq!(names(&app), ["Casa"]);
+    // A value chosen isn't asked about.
+    assert_eq!(asked(app.dispatch(Action::FocusCommandOption(0))), None);
+}
+
 /// What a send gives the backend, among its effects.
 fn sent(effects: Vec<Effect>) -> Option<(String, chat::SendOptions)> {
     effects.into_iter().find_map(|effect| match effect {

@@ -210,6 +210,35 @@ fn customize_your_theme_previews_and_back_restores() {
     assert!(app.theme == before);
 }
 
+/// Color Intensity dragged changes the window's colours at each step, and
+/// lays the messages' text out again only once the drag rests.
+#[test]
+fn a_dragged_color_intensity_lays_text_out_once_it_rests() {
+    use crate::settings::{ThemeEvent, appearance_event, colour_themes::Event as Blend};
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Appearance);
+    let blend = |event| appearance_event(ThemeEvent::Blend(event));
+    let settles = || Message::Shell(crate::shell::Event::ThemeSettles);
+    let _ = app.update(blend(Blend::Open));
+    let _ = app.update(blend(Blend::Hex("#00aa66".into())));
+    assert!(app.theme_moved.is_none(), "a code typed is done at once");
+    let mut last = app.theme_solid.chat;
+    for amount in [10, 40, 90] {
+        let _ = app.update(blend(Blend::Amount(amount)));
+        assert_ne!(app.theme_solid.chat, last, "{amount} at once");
+        assert!(app.theme_moved.is_some(), "the text waits");
+        last = app.theme_solid.chat;
+    }
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    let _ = app.update(settles());
+    assert!(app.theme_moved.is_none(), "at rest");
+    assert_eq!(app.theme_solid.chat, last);
+    // Back, before the drag rests, leaves nothing waiting.
+    let _ = app.update(blend(Blend::Amount(20)));
+    let _ = app.update(blend(Blend::Back));
+    assert!(app.theme_moved.is_none());
+}
+
 /// Customize your theme is down the window's right edge, its Back and Apply
 /// in sight however small the window, and what moves behind it moves.
 #[test]
@@ -1042,6 +1071,53 @@ fn keybinds_are_added_chosen_recorded_and_removed() {
     assert!(!shows(&app, "Toggle Deafen"));
     assert_eq!(stored(&folder)["keybinds"], serde_json::json!([]));
     assert!(app.keybinds.watched.is_empty());
+}
+
+/// Two keybinds with the same keys say so, each naming the other, on the
+/// Keybinds page and under push to talk's key; one switched off doesn't.
+#[test]
+fn keybinds_with_the_same_keys_say_so() {
+    use backcord_core::keybinds::{Action, Binding, Key, Shortcut};
+    let (mut app, _folder) = preview();
+    let keys = |scancode, name: &str| {
+        Shortcut::new(vec![Key {
+            scancode,
+            name: name.into(),
+            trigger: None,
+        }])
+    };
+    let row = |id, action, keys| Binding {
+        id,
+        action,
+        keys,
+        disabled: false,
+    };
+    app.layout.keybinds = vec![
+        row(1, Action::ToggleMute, keys(32, "D")),
+        row(2, Action::ToggleDeafen, keys(32, "D")),
+        row(3, Action::ToggleCamera, keys(50, "M")),
+    ];
+    app.layout.voice.push_to_talk_key = keys(47, "V");
+    open(&mut app, Section::Keybinds);
+    let same =
+        |name: &str| format!("These keys are also set for: {name}. Pressing them does both.");
+    assert!(shows(&app, &same("Toggle Deafen")));
+    assert!(shows(&app, &same("Toggle Mute")));
+    assert!(!present(&app, &same("Toggle Camera")));
+    app.layout.keybinds[1].disabled = true;
+    assert!(!present(&app, &same("Toggle Deafen")));
+    // Push to talk's own key counts only in push to talk.
+    app.layout.keybinds[2].keys = keys(47, "V");
+    let talk = |app: &crate::app::App| {
+        crate::settings::keybinds::same_keys_note(
+            &app.layout,
+            crate::settings::keybinds::Target::Talk,
+        )
+    };
+    app.layout.voice.input_mode = crate::layout::InputMode::VoiceActivity;
+    assert_eq!(talk(&app), None);
+    app.layout.voice.input_mode = crate::layout::InputMode::PushToTalk;
+    assert_eq!(talk(&app), Some(same("Toggle Camera")));
 }
 
 /// Appearance's neon glow: at its default as it starts, as dragged at once,
@@ -2546,6 +2622,33 @@ fn devices_show_this_one_apart_and_sign_out_once_confirmed() {
     assert!(shows(&app, "LINUX · BACKCORD"), "this one stays");
 }
 
+/// A list of devices that couldn't be read says why with Try again, not
+/// that it's still loading.
+#[test]
+fn devices_that_couldnt_be_read_arent_loading() {
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Devices);
+    change(&mut app, |state| {
+        state.security.devices.list = None;
+        state.security.devices.error = Some("No network".into());
+    });
+    assert!(shows(&app, "Try again"));
+    assert!(!present(&app, "Loading..."));
+}
+
+/// Data & Privacy's consents that couldn't be read are asked for again
+/// from there.
+#[test]
+fn consents_that_couldnt_be_read_have_a_retry() {
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::DataPrivacy);
+    assert!(!present(&app, "Retry"));
+    change(&mut app, |state| {
+        state.data_privacy.consents.error = Some("No network".into());
+    });
+    assert!(shows(&app, "Retry"));
+}
+
 /// Password & Security's password dialog: it opens from Change Password,
 /// says what doesn't fit as it's typed, and Escape closes it, forgetting
 /// what was typed.
@@ -2770,6 +2873,48 @@ fn streamer_mode_turns_stream_proof_on() {
     )));
     assert!(!present(&app, "Enable Streamer Mode"));
     assert!(shows(&app, "Stream Proof"));
+}
+
+/// OBS or XSplit running turns Stream Proof on only where that's chosen,
+/// and off with them; what was done by hand stays, as does what this
+/// account's own stream still needs.
+#[test]
+fn streamer_mode_follows_obs_only_where_chosen() {
+    use crate::stream_proof::Event as Proof;
+    let (mut app, folder) = preview();
+    let runs = |on| Message::StreamProof(Proof::Broadcasting(on));
+    let _ = app.update(runs(true));
+    assert!(!app.stream_proof.active, "off unless chosen");
+    assert!(crate::stream_proof::subscription(&app).is_none());
+    open(&mut app, Section::StreamerMode);
+    interact(&mut app, |ui| {
+        ui.click("Turn On with OBS or XSplit").expect("the switch");
+    });
+    assert_eq!(stored(&folder)["stream_proof_programs"], true);
+    assert!(crate::stream_proof::subscription(&app).is_some());
+    let _ = app.update(runs(true));
+    assert!(app.stream_proof.active);
+    let _ = app.update(runs(false));
+    assert!(!app.stream_proof.active, "off as it closes");
+    // Turned off by hand while it runs, it stays off.
+    let _ = app.update(runs(true));
+    let _ = app.update(Message::StreamProof(Proof::Toggle));
+    let _ = app.update(runs(true));
+    assert!(!app.stream_proof.active);
+    let _ = app.update(runs(false));
+    // Turned on by hand, it stays on.
+    let _ = app.update(Message::StreamProof(Proof::Toggle));
+    let _ = app.update(runs(true));
+    let _ = app.update(runs(false));
+    assert!(app.stream_proof.active);
+    let _ = app.update(Message::StreamProof(Proof::Toggle));
+    // The switch off takes back what it did.
+    let _ = app.update(runs(true));
+    assert!(app.stream_proof.active);
+    let _ = app.update(Message::Settings(Event::Pref(
+        crate::settings::Pref::StreamProofPrograms(false),
+    )));
+    assert!(!app.stream_proof.active);
 }
 
 /// The column's head: a name that draws nothing gives way to the username,
@@ -3781,8 +3926,20 @@ fn clips_turn_on_with_a_keybind_and_the_gallery_lists_and_deletes() {
     assert_eq!(layout["clips"]["enabled"], true);
     assert_eq!(layout["clips"]["auto"], true);
     assert_eq!(layout["clips"]["length"], 120);
+    // Delete asks first, on the clip's own row.
     interact(&mut app, |ui| {
         ui.click("Delete").expect("the clip's Delete");
+    });
+    assert!(clips.join("Clip 2026-01-01 10-00-00.mp4").exists());
+    interact(&mut app, |ui| {
+        ui.click("Cancel").expect("its way back");
+    });
+    assert!(!present(&app, "Delete it for good"));
+    interact(&mut app, |ui| {
+        ui.click("Delete").expect("the clip's Delete");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Delete it for good").expect("the answer");
     });
     assert!(!clips.join("Clip 2026-01-01 10-00-00.mp4").exists());
     assert!(shows(&app, "No clips yet."));
@@ -4471,7 +4628,6 @@ fn the_everyday_plugins_start_on_and_the_others_off() {
         "Context Menu Select Fix",
         "Keep Awake in Calls",
         "Mic Test Button",
-        "Muted Mic Alert",
         "No Nitro Upsell",
     ] {
         assert!(on(name), "{name} starts on");
@@ -4796,6 +4952,35 @@ fn accessibility_choices_show_at_once_and_are_kept() {
     let _ = app.update(set(Setting::GroupSpace(0)));
     assert!(crate::access::group_gap() < 18.0);
     crate::access::apply(&crate::layout::Prefs::default());
+}
+
+/// Enter opens a page found by its own name or another it goes by, with no
+/// setting found on it, whatever the accents and capitals.
+#[test]
+fn enter_in_the_search_opens_a_page_by_its_name() {
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Account);
+    for (query, section) in [
+        ("connections", Section::Connections),
+        ("  ACCÓUNT  statús ", Section::AccountStatus),
+        ("redeem", Section::GiftInventory),
+        // The page of that name before a setting that only mentions it.
+        ("privacy", Section::DataPrivacy),
+    ] {
+        let _ = app.update(Message::Settings(Event::Search(query.into())));
+        let _ = app.update(Message::Settings(Event::FindFirst));
+        assert_eq!(
+            app.win
+                .settings
+                .get()
+                .map(crate::settings::Settings::section),
+            Some(section),
+            "{query}"
+        );
+    }
+    let _ = app.update(Message::Settings(Event::Search("zzqx".into())));
+    let _ = app.update(Message::Settings(Event::FindFirst));
+    assert!(shows(&app, "No results"));
 }
 
 /// Settings' search lists the settings that go by the words typed under

@@ -74,6 +74,18 @@ pub(crate) struct Filming {
     /// still give pictures, which go nowhere, so the self-view released
     /// stays empty and the call gets no more frames.
     stopped: Arc<std::sync::atomic::AtomicBool>,
+    /// When the last picture came, in milliseconds since `started`.
+    pictured: Arc<std::sync::atomic::AtomicU64>,
+}
+
+/// How long an open camera gives no picture before it counts as gone: one
+/// unplugged says nothing, its pictures just stop. The slowest cameras, and
+/// the Virtual Camera, give several a second.
+const STALLED: Duration = Duration::from_secs(5);
+
+/// Whether a camera whose last picture came at `pictured` is gone by `now`.
+fn stalled(pictured: Duration, now: Duration) -> bool {
+    now.saturating_sub(pictured) >= STALLED
 }
 
 impl Filming {
@@ -86,7 +98,15 @@ impl Filming {
             quality,
             started: Instant::now(),
             stopped: Arc::default(),
+            pictured: Arc::default(),
         }
+    }
+
+    /// Whether the camera, once open, stopped giving pictures, as one
+    /// unplugged does. False while another opens.
+    pub fn stalled(&self) -> bool {
+        let pictured = self.pictured.load(std::sync::atomic::Ordering::Relaxed);
+        self.camera.is_some() && stalled(Duration::from_millis(pictured), self.started.elapsed())
     }
 
     /// Films at `quality` from now on: the call told the new size, and the
@@ -143,7 +163,7 @@ impl Filming {
     fn sink(&self) -> camera::Sink {
         let mut view = self.feed.mirrored_sink();
         let (sender, started, quality) = (self.sender.clone(), self.started, self.quality);
-        let stopped = self.stopped.clone();
+        let (stopped, pictured) = (self.stopped.clone(), self.pictured.clone());
         let mut encoder: Option<Encoder> = None;
         let mut rate = FrameRate::default();
         // The picture sent smaller while the uplink can't carry its own
@@ -164,6 +184,10 @@ impl Filming {
                 return;
             }
             let captured = Instant::now();
+            pictured.store(
+                captured.saturating_duration_since(started).as_millis() as u64,
+                std::sync::atomic::Ordering::Relaxed,
+            );
             backcord_discord::timing::time("camera: preview", || view(picture));
             // The encoder takes even sizes, and starts again at a new one.
             let filmed = (picture.width & !1, picture.height & !1);
@@ -949,6 +973,17 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A camera unplugged says nothing: its pictures stop. A slow one's
+    /// come late, and count.
+    #[test]
+    fn a_camera_giving_no_pictures_is_gone() {
+        let at = Duration::from_millis;
+        assert!(!stalled(at(1000), at(1000)));
+        assert!(!stalled(at(1000), at(3000)), "a slow one");
+        assert!(stalled(at(1000), at(6000)));
+        assert!(!stalled(at(2000), at(1000)), "one just come");
+    }
 
     /// Frames filmed 33 ms apart that the network bunched, coming up to
     /// 30 ms late, are shown evenly again after the first second, and

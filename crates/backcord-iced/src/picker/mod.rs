@@ -94,6 +94,8 @@ pub enum Event {
     Star(usize),
     /// A section on the rail, by its place.
     Jump(usize),
+    /// A section's heading, by its place: folds it shut, or opens it.
+    Fold(usize),
     /// The pointer came onto a section on the rail, or left it.
     RailHover(usize),
     RailLeft(usize),
@@ -319,6 +321,7 @@ impl Picker {
             Event::Pick(_)
                 | Event::Star(_)
                 | Event::Jump(_)
+                | Event::Fold(_)
                 | Event::Back
                 | Event::Term(_)
                 | Event::Pressed
@@ -377,6 +380,7 @@ impl Picker {
                 }
                 self.jump(index, cx)
             }
+            Event::Fold(index) => self.fold(index, cx),
             Event::RailHover(index) => {
                 self.rail_hover = Some(index);
                 Task::none()
@@ -550,8 +554,56 @@ impl Picker {
         self.sync(cx);
     }
 
+    /// The section at `index`: what it's kept folded by, and whether it is.
+    fn section_fold(&self, index: usize) -> Option<(String, bool)> {
+        match self.tab {
+            Tab::Emoji => self.emoji.as_ref()?.fold_of(index),
+            Tab::Stickers => self.stickers.as_ref()?.fold_of(index),
+            Tab::Gifs => None,
+        }
+    }
+
+    /// Folds the section at `index` to its heading, or opens it, kept for
+    /// the next time; the grid stays where it is, or at its new end.
+    fn fold(&mut self, index: usize, cx: &mut Cx<'_>) -> Task<Message> {
+        let Some((key, folded)) = self.section_fold(index) else {
+            return Task::none();
+        };
+        let kept = &mut cx.layout.prefs.folded_picker;
+        kept.retain(|one| *one != key);
+        if !folded {
+            kept.push(key);
+        }
+        let kept = kept.clone();
+        cx.keep("folded_picker", kept);
+        let height = match self.tab {
+            Tab::Emoji => {
+                self.build_emoji(cx);
+                self.emoji.as_ref().map(emoji::Emoji::height)
+            }
+            Tab::Stickers => {
+                self.build_stickers(cx);
+                self.stickers.as_ref().map(stickers::Stickers::height)
+            }
+            Tab::Gifs => None,
+        };
+        let last = (height.unwrap_or_default() - self.scroll.height).max(0.0);
+        let task = if self.scroll.top > last {
+            self.scroll_grid(last)
+        } else {
+            Task::none()
+        };
+        match self.tab {
+            Tab::Emoji => self.emoji_reach(cx),
+            Tab::Stickers => self.ask_stickers(cx),
+            Tab::Gifs => {}
+        }
+        cx.touch();
+        task
+    }
+
     /// The rail's section, by its place: the grid jumps to its top,
-    /// leaving a search first.
+    /// leaving a search first, and opening it if it's folded.
     fn jump(&mut self, index: usize, cx: &mut Cx<'_>) -> Task<Message> {
         let mut tasks = Vec::new();
         // The rail drew the searched grid's sections, so the clicked
@@ -573,6 +625,15 @@ impl Picker {
                 }
                 Tab::Gifs => {}
             }
+        }
+        let at = match (&sticker_id, &self.stickers) {
+            (Some(id), Some(tab)) if searched => tab.index_of(id),
+            _ => Some(index),
+        };
+        if let Some(at) = at
+            && self.section_fold(at).is_some_and(|(_, folded)| folded)
+        {
+            tasks.push(self.fold(at, cx));
         }
         let top = match self.tab {
             Tab::Emoji => self.emoji.as_ref().and_then(|tab| tab.section_top(index)),

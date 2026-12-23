@@ -553,6 +553,27 @@ pub fn quest_links(markdown: &str) -> Vec<String> {
     }
 }
 
+/// The most cards for gifts one message shows.
+pub const GIFT_CARDS: usize = 3;
+
+/// The codes of the gifts a message's Markdown links to, each once, in
+/// order and at most [`GIFT_CARDS`]: those whose cards show under it.
+/// Links in code don't count.
+pub fn gift_codes(markdown: &str) -> Vec<String> {
+    #[cfg(feature = "discord")]
+    {
+        linked(markdown, GIFT_CARDS, |route| match route {
+            DiscordRoute::Gift { code } => Some(code),
+            _ => None,
+        })
+    }
+    #[cfg(not(feature = "discord"))]
+    {
+        let _ = markdown;
+        Vec::new()
+    }
+}
+
 /// What `pick` takes of the Discord links a message's Markdown has, each
 /// once, in order and at most `most`, but those in code.
 #[cfg(feature = "discord")]

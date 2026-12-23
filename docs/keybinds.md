@@ -65,6 +65,11 @@ does: it's watched beside the page's (see
 [Discord's microphone](discord/voice.md#push-to-talk) for what push to talk
 sends).
 
+Where two keybinds that can run together have the same keys, both rows say
+so in red and name the other, as does push to talk's on Voice & video
+(`same_keys_note`): both still run. Those switched off, unassigned or never
+watched together (push to talk and Voice Activity Priority) say nothing.
+
 Recording takes the keys pressed together, up to four, and ends once they're
 all up again; Escape, pressed first, stops without changing anything. On
 Windows, Mouse 4 (Back) and Mouse 5 (Forward) record too. While anything

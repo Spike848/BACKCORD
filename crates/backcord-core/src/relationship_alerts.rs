@@ -347,29 +347,29 @@ pub struct Kept {
 /// What `file` keeps for `account`; nothing when it's missing or doesn't
 /// read.
 pub fn read(file: &Path, account: &str) -> Kept {
-    read_all(file).remove(account).unwrap_or_default()
+    read_all(file)
+        .unwrap_or_default()
+        .remove(account)
+        .unwrap_or_default()
 }
 
-fn read_all(file: &Path) -> BTreeMap<String, Kept> {
-    std::fs::read(file)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+/// Every account's, a broken file set aside; an error for one that's there
+/// and can't be read, or set aside, now.
+fn read_all(file: &Path) -> std::io::Result<BTreeMap<String, Kept>> {
+    backcord_discord::kept_file::try_read(file)
 }
 
 /// Keeps `kept` as `account`'s in `file`, beside the other accounts': to
 /// a file beside it, then over it, so a crash mid-write leaves the old one
 /// whole.
 pub fn write(file: &Path, account: &str, kept: &Kept) -> std::io::Result<()> {
-    let mut all = read_all(file);
+    let mut all = read_all(file)?;
     all.insert(account.to_owned(), kept.clone());
     let bytes = serde_json::to_vec(&all).map_err(std::io::Error::other)?;
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder)?;
     }
-    let beside = file.with_extension("json.tmp");
-    std::fs::write(&beside, bytes)?;
-    std::fs::rename(&beside, file)
+    backcord_discord::kept_file::write(file, bytes)
 }
 
 #[cfg(test)]
@@ -513,5 +513,29 @@ mod tests {
         assert_eq!(read(&file, "1"), first);
         assert_eq!(read(&file, "2"), second);
         assert!(!file.with_extension("json.tmp").exists());
+    }
+
+    /// A broken file is set aside whole, and one that can't be read now
+    /// stays as it is: either held every account's lists.
+    #[test]
+    fn a_file_that_wont_read_is_never_written_over() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let file = folder.path().join(FILE);
+        let kept = Kept {
+            known: Some(known(&["2"], &[])),
+            alerts: vec![],
+        };
+        std::fs::write(&file, b"{\"1\": {").expect("written");
+        write(&file, "2", &kept).expect("a new file");
+        assert_eq!(read(&file, "2"), kept);
+        let aside = std::fs::read(file.with_extension("json.broken")).expect("set aside");
+        assert_eq!(aside, b"{\"1\": {");
+
+        // A folder in the file's place is an error, not no file.
+        std::fs::remove_file(&file).expect("removed");
+        std::fs::create_dir(&file).expect("in the way");
+        assert_eq!(read(&file, "2"), Kept::default());
+        assert!(write(&file, "2", &kept).is_err());
+        assert!(file.is_dir() && !file.with_extension("json.tmp").exists());
     }
 }

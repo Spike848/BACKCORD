@@ -336,6 +336,14 @@ impl Application {
             search.indexing = false;
             search.error = Some(STOPPED.into());
         }
+        if let Some(pins) = self
+            .state
+            .pins
+            .as_mut()
+            .filter(|pins| pins.messages.is_none())
+        {
+            pins.messages = Some(Err(STOPPED.into()));
+        }
         if let Some(new_dm) = self.state.new_dm.as_mut().filter(|new_dm| new_dm.starting) {
             new_dm.starting = false;
             new_dm.error = Some(STOPPED.into());
@@ -362,6 +370,7 @@ impl Application {
         state.gifs.stopped();
         state.stickers.stopped();
         state.bookmarks.stopped();
+        state.for_you.stopped();
         state.shop.catalog.stopped();
         if state.shop.using.take().is_some() {
             state.shop.use_error = Some(STOPPED.into());
@@ -598,6 +607,10 @@ impl Application {
         let Some(room) = self.reopen.take().filter(|_| opens) else {
             return vec![];
         };
+        // The new actor knows nothing of the rows in view: the window's
+        // next report goes to it, even of the same ones.
+        self.visible_messages.clear();
+        self.aside_visible.clear();
         // The newest messages come, whatever window showed.
         self.state.detached = false;
         self.state.history_failed = false;

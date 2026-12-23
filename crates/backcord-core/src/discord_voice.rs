@@ -147,6 +147,9 @@ struct Share {
     notify: bool,
     /// The choice of sound its worker last heard ([`sound_choice`]).
     sound: (bool, u32),
+    /// Discord couldn't be asked to start it, the gateway being away: it's
+    /// asked once the gateway is back.
+    interrupted: bool,
 }
 
 /// Whether a stream shares sound, and the choice of the application it's of,
@@ -232,7 +235,31 @@ impl Share {
             preview: None,
             notify,
             sound,
+            interrupted: false,
         })
+    }
+
+    /// Asks Discord for the stream again, the screen captured meanwhile:
+    /// in a new gateway session (`renewed`) Discord has forgotten it, and
+    /// one asked for while the gateway was away never began. None when
+    /// neither holds, or before the screen is chosen.
+    fn again(
+        &mut self,
+        discord: &Discord,
+        guild: &str,
+        channel: &str,
+        me: &str,
+        renewed: bool,
+    ) -> Starting {
+        if !std::mem::take(&mut self.interrupted) && !renewed {
+            return None;
+        }
+        self.key.as_ref()?;
+        self.key = Some(stream::key(guild, channel, me));
+        let (discord, guild, channel) = (discord.clone(), guild.to_owned(), channel.to_owned());
+        Some(Box::pin(
+            async move { discord.go_live(&guild, &channel).await },
+        ))
     }
 
     /// Tells the worker when the stream's sound was turned on or off, or
@@ -580,6 +607,47 @@ async fn stream_ended(
     let _ = tokio::time::timeout_at(until, ended).await;
 }
 
+/// How long a watched stream's person may be live no more, as their voice
+/// state says, before it ends here: Discord's own word that it ended comes
+/// first, but is lost when it's said while the gateway is away.
+const STREAM_OVER: Duration = Duration::from_secs(5);
+
+/// Whether a watched stream's person went live no more, by their voice
+/// state in the call's channel.
+#[derive(Debug, Default)]
+struct Liveness {
+    /// They were live there since it was watched, so not being so means
+    /// something.
+    seen: bool,
+    /// Since when they aren't.
+    since: Option<std::time::Instant>,
+}
+
+impl Liveness {
+    /// Takes in whether they're live at `now`; returns whether they have
+    /// been no more for [`STREAM_OVER`].
+    fn over(&mut self, live: bool, now: std::time::Instant) -> bool {
+        if live {
+            *self = Self {
+                seen: true,
+                since: None,
+            };
+            return false;
+        }
+        self.seen && now.saturating_duration_since(*self.since.get_or_insert(now)) >= STREAM_OVER
+    }
+}
+
+/// Whether `user` shares their screen in `channel`.
+fn is_live(snapshot: &Snapshot, channel: &str, user: &str) -> bool {
+    snapshot
+        .voice
+        .get(channel)
+        .into_iter()
+        .flatten()
+        .any(|member| member.user_id == user && member.streaming)
+}
+
 /// Watching someone's stream: Discord's answer, then a worker showing it.
 struct Watch {
     key: String,
@@ -587,6 +655,7 @@ struct Watch {
     user: String,
     opening: Starting,
     worker: Option<(Worker, mpsc::UnboundedReceiver<Report>)>,
+    liveness: Liveness,
 }
 
 impl Watch {
@@ -613,6 +682,20 @@ impl Watch {
                     crate::volume::Kind::Stream,
                     &watching.user,
                 ))
+            {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "could not tell the stream worker"
+                );
+            }
+        }
+    }
+
+    /// Plays the streams' sound on the speakers chosen for the call.
+    fn speakers(watches: &mut [Self], speaker: Option<&str>) {
+        for watching in watches {
+            if let Some((worker, _)) = watching.worker.as_mut()
+                && let Err(error) = worker.speakers(speaker.map(str::to_owned))
             {
                 tracing::warn!(
                     error = format!("{error:#}"),
@@ -659,6 +742,49 @@ impl Watch {
                 discord.watch(&asked).await
             })),
             worker: None,
+            liveness: Liveness::default(),
+        }
+    }
+
+    /// Whether Discord is asked for the stream again with the gateway back:
+    /// always in a new session (`renewed`), which watches nothing, and
+    /// otherwise one that's neither being asked for nor shown.
+    fn asks_again(renewed: bool, asking: bool, shown: bool) -> bool {
+        renewed || !(asking || shown)
+    }
+
+    /// Asks Discord again for the streams that need it
+    /// ([`Self::asks_again`]). A worker still showing one goes on until the
+    /// new one takes its place.
+    fn again(watches: &mut [Self], discord: &Discord, renewed: bool, state: &mut State) {
+        for watch in watches {
+            if !Self::asks_again(renewed, watch.opening.is_some(), watch.worker.is_some()) {
+                continue;
+            }
+            let (discord, key) = (discord.clone(), watch.key.clone());
+            watch.opening = Some(Box::pin(async move { discord.watch(&key).await }));
+            watch.loading(state);
+        }
+    }
+
+    /// The stream's connection ended, or couldn't be asked for, while the
+    /// gateway is away: its tile waits, and [`Self::again`] asks for it.
+    fn interrupted(&mut self, state: &mut State) {
+        self.opening = None;
+        if let Some((worker, reports)) = self.worker.take() {
+            stop_worker(worker, reports);
+        }
+        self.loading(state);
+    }
+
+    /// Its tile shows it's opening, until its worker streams.
+    fn loading(&self, state: &mut State) {
+        if let Some(shown) = state
+            .watching
+            .iter_mut()
+            .find(|shown| shown.user == self.user)
+        {
+            shown.opening = true;
         }
     }
 
@@ -1071,6 +1197,12 @@ pub(crate) async fn call(
         let mut gateway_away = false;
         let gateway_lost = tokio::time::sleep(GATEWAY_GRACE);
         tokio::pin!(gateway_lost);
+        // The gateway is back, and whether its session has the call is to
+        // be seen, once the call isn't already connecting elsewhere.
+        let mut rejoin = false;
+        // It's a new session: once the call is joined again, so are its
+        // streams.
+        let mut renewing = false;
         // Since when the call lacks one of its connections.
         let mut trouble: Option<std::time::Instant> = None;
         let _required = crate::push_to_talk::Required;
@@ -1078,12 +1210,65 @@ pub(crate) async fn call(
         // gateway away it knows nobody in it, until the call is joined again.
         let mut known = discord_states.borrow().clone();
         loop {
+            if rejoin && following.is_none() && !gateway_away {
+                rejoin = false;
+                let joined = in_call(&discord_states.borrow(), &channel, &me);
+                if dropped || !joined {
+                    // Back in a new session, which isn't in the call: it
+                    // joins again without leaving, as Discord's client.
+                    tracing::info!("back on a new gateway session; asking for the call again");
+                    renewing |= !joined;
+                    following = Some(Box::pin(follow_channel(
+                        call.mover(),
+                        discord.clone(),
+                        guild.to_owned(),
+                        channel.clone(),
+                        None,
+                    )));
+                } else {
+                    // Resumed: only the streams that asked in vain meanwhile.
+                    if let Some(asked) = share
+                        .as_mut()
+                        .and_then(|going| going.again(discord, guild, &channel, &me, false))
+                    {
+                        starting = Some(asked);
+                    }
+                    Watch::again(&mut watches, discord, false, state);
+                    snapshots.send_replace(state.clone());
+                }
+            }
+            // A camera unplugged opens again, or the first one still there
+            // in its place; with none, filming stops and says so.
+            if opening.is_none()
+                && let Some(going) = filming.as_mut()
+                && going.stalled()
+            {
+                tracing::warn!("the camera stopped giving pictures; opening it again");
+                opening = Some(Box::pin(going.open(state.camera.as_deref())));
+            }
             {
                 let now = discord_states.borrow();
                 if in_call(&now, &channel, &me)
                     || (now.status == Status::Online && !gateway_away && following.is_none())
                 {
                     known = now.clone();
+                }
+            }
+            // Someone who left or stopped sharing while the gateway was
+            // away: their stream's end was never said, and its tile would
+            // load for ever.
+            if !gateway_away && !rejoin && following.is_none() {
+                let now = std::time::Instant::now();
+                let mut index = 0;
+                while index < watches.len() {
+                    let live = is_live(&known, &channel, &watches[index].user);
+                    if watches[index].liveness.over(live, now) {
+                        tracing::info!("a watched stream's person is live no more; it ends");
+                        watches.remove(index).stop(discord, state);
+                        snapshots.send_replace(state.clone());
+                    } else {
+                        index += 1;
+                    }
                 }
             }
             backcord_discord::soundpad::set_muted(
@@ -1380,6 +1565,7 @@ pub(crate) async fn call(
                             speakers_retry = None;
                             no_speakers_said = false;
                             speakers_opening = open_discord_speakers(state, &played);
+                            Watch::speakers(&mut watches, state.speaker.as_deref());
                         }
                         Some(Command::Camera(id)) => {
                             if let Some(filming) = &mut filming {
@@ -1803,17 +1989,26 @@ pub(crate) async fn call(
                             }
                             // "Notify my friends in the server": Discord tells
                             // only a server's stream.
-                            if let Some(going) = share.as_ref()
+                            if let Some(going) = share.as_mut()
                                 && going.notify
                                 && guild != PRIVATE
                                 && let Some(key) = going.key.clone()
                             {
+                                // Once, however often the stream moves.
+                                going.notify = false;
                                 let discord = discord.clone();
                                 tokio::spawn(async move {
                                     if let Err(error) = discord.notify_stream(&key).await {
                                         tracing::warn!(error = format!("{error:#}"), "could not tell friends of the stream");
                                     }
                                 });
+                            }
+                        }
+                        // Asked for again once the gateway is back.
+                        Err(error) if (gateway_away || renewing || following.is_some()) && share.is_some() => {
+                            tracing::info!(error = format!("{error:#}"), "the stream waits for the gateway");
+                            if let Some(going) = share.as_mut() {
+                                going.interrupted = true;
                             }
                         }
                         Err(error) => {
@@ -1935,8 +2130,13 @@ pub(crate) async fn call(
                         WatchEvent::Report(None) => stop = Some(None),
                     }
                     if let Some(error) = stop {
-                        watches.remove(index).stop(discord, state);
-                        state.error = error;
+                        if gateway_away || renewing || following.is_some() {
+                            tracing::info!(?error, "a watched stream waits for the gateway");
+                            watches[index].interrupted(state);
+                        } else {
+                            watches.remove(index).stop(discord, state);
+                            state.error = error;
+                        }
                     }
                     snapshots.send_replace(state.clone());
                 }
@@ -2153,15 +2353,22 @@ pub(crate) async fn call(
                             if unmute {
                                 discord.set_self(guild, &channel, state.muted, state.deafened, state.camera_phase == CameraPhase::On);
                             }
+                            // A new session knows none of the call's streams;
+                            // otherwise only those cut off meanwhile ask.
+                            let renewed = std::mem::take(&mut renewing);
+                            if let Some(asked) = share.as_mut().and_then(|going| going.again(discord, guild, &channel, &me, renewed)) {
+                                starting = Some(asked);
+                            }
+                            Watch::again(&mut watches, discord, renewed, state);
+                            snapshots.send_replace(state.clone());
                         }
                         Err(Some(why)) => bail!(why),
                         // The call ends when `lost` comes, unless Discord
                         // says meanwhile where it is.
-                        Err(None) if !dropped => {
+                        Err(None) => {
                             dropped = true;
                             lost.as_mut().reset(tokio::time::Instant::now() + MOVE_GRACE);
                         }
-                        Err(None) => {}
                     }
                 }
                 () = &mut lost, if dropped && following.is_none() && !gateway_away => {
@@ -2177,20 +2384,8 @@ pub(crate) async fn call(
                         tracing::info!("Discord's gateway is away; the call goes on meanwhile");
                         gateway_away = true;
                         gateway_lost.as_mut().reset(tokio::time::Instant::now() + GATEWAY_GRACE);
-                    } else if online && std::mem::take(&mut gateway_away)
-                        && following.is_none()
-                        && (dropped || !in_call(&discord_states.borrow(), &channel, &me))
-                    {
-                        // Back in a new session, which isn't in the call:
-                        // it joins again without leaving, as Discord's client.
-                        tracing::info!("back on a new gateway session; asking for the call again");
-                        following = Some(Box::pin(follow_channel(
-                            call.mover(),
-                            discord.clone(),
-                            guild.to_owned(),
-                            channel.clone(),
-                            None,
-                        )));
+                    } else if online && std::mem::take(&mut gateway_away) {
+                        rejoin = true;
                     }
                     // A channel made for the call may be named only now.
                     if let Some(name) = call_name(&discord_states.borrow(), guild, &channel)

@@ -357,7 +357,10 @@ loading (a grey placeholder card), the server (its icon, which joins the
 pictures on screen, name, "N Online" and "N Members" and a Join button),
 or invalid, for an invite Discord doesn't know or refused (a grey "Invalid
 Invite" card), which is also what one found earlier turns to once its `expires_at`
-passes, unless the account is in the server. A verified server's name has
+passes, unless the account is in the server, and once Discord refuses to
+join by it as unknown (`invite::GONE`). Refused as the server is full
+(`invite::FULL`), the card keeps the server's name and says "This server is
+full." in place of its counts, with Try Again (`InviteCard::Full`). A verified server's name has
 Discord's badge before it. One Discord couldn't answer for now (no connection, a 5xx, a
 429; its error starts with `chat::PASSING`) isn't kept as invalid: it's
 asked again as it shows again. Past 300 cards of either kind, those not

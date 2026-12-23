@@ -138,7 +138,9 @@ porta lì o un rinvio (redirect) porta altrove.
 
 Con un proxy o Tunnel VLESS acceso in BACKCORD le richieste dei plugin sono
 rifiutate, anche con `full_access`, perché ci passerebbero accanto:
-`http.request` dà errore e `http.get` restituisce nil.
+`http.request` dà errore e `http.get` restituisce nil. Il DNS cifrato e il
+firewall delle richieste di Sicurezza valgono anche per loro: con il DNS cifrato
+acceso, un nome che solo la rete locale conosce non si trova.
 
 ### Accesso completo (`full_access`)
 

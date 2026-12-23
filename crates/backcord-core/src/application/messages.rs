@@ -1282,6 +1282,33 @@ impl Application {
         self.mark_discord_read()
     }
 
+    /// The "New" divider's message was deleted: it goes above the next one
+    /// that isn't this account's, as Discord's client keeps it by the last
+    /// read message. It waits where it was while the timeline shows only
+    /// what's before it or after it.
+    fn keep_divider(&mut self) {
+        let Some(first) = self
+            .state
+            .first_unread
+            .as_deref()
+            .and_then(discord::item_order)
+        else {
+            return;
+        };
+        let (mut before, mut next) = (false, None);
+        for message in self.state.messages.iter() {
+            match discord::item_order(&message.item) {
+                Some(order) if order == first => return,
+                Some(order) if order < first => before = true,
+                Some(_) if next.is_none() && !message.own => next = Some(message.item.clone()),
+                _ => {}
+            }
+        }
+        if before && next.is_some() {
+            self.state.first_unread = next;
+        }
+    }
+
     /// Puts the "New" divider above the first message after the one last
     /// read when the room was opened, once the timeline has it. Discord's
     /// messages are ordered by their snowflakes, so the divider goes in even
@@ -1292,6 +1319,7 @@ impl Application {
     /// divider at its top, once.
     pub(super) fn place_unread(&mut self) -> Vec<Effect> {
         self.place_seen();
+        self.keep_divider();
         let Some((marker, asked)) = self.read_marker.take() else {
             return vec![];
         };

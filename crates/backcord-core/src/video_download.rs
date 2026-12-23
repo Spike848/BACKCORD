@@ -31,12 +31,24 @@ fn on_path(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
 /// What to say without yt-dlp.
 const MISSING: &str = "yt-dlp isn't installed: put yt-dlp.exe beside BACKCORD.exe";
 
+/// Why a video isn't downloaded, if so: with a proxy or tunnel on, yt-dlp
+/// and the ffmpeg it starts would go around it, and show the site and the
+/// network this computer's address.
+fn around_proxy(proxied: bool) -> Result<(), String> {
+    if proxied {
+        return Err("yt-dlp would go around BACKCORD's proxy or tunnel".to_owned());
+    }
+    Ok(())
+}
+
 /// The longest a download goes on: a live stream's would never end.
 const LONGEST: std::time::Duration = std::time::Duration::from_secs(2 * 60 * 60);
 
 /// Saves the video at `url` into Downloads: the file's name, or why not.
-/// yt-dlp ends with BACKCORD, or after [`LONGEST`].
+/// yt-dlp ends with BACKCORD, or after [`LONGEST`]. None while a proxy or
+/// tunnel is on.
 pub async fn download(url: String) -> Result<String, String> {
+    around_proxy(crate::discord::proxied())?;
     let folder = crate::chat_export::downloads().ok_or("there's no Downloads folder")?;
     let mut command = tokio::process::Command::new(program().ok_or(MISSING)?);
     command
@@ -94,6 +106,12 @@ pub async fn download(url: String) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_video_never_goes_around_the_proxy() {
+        assert!(around_proxy(false).is_ok());
+        assert!(around_proxy(true).is_err_and(|why| why.contains("proxy or tunnel")));
+    }
 
     #[test]
     fn yt_dlp_is_only_taken_from_whole_folders_of_the_path() {

@@ -1550,6 +1550,7 @@ fn loading(app: &App) -> bool {
 /// once, frame by frame.
 #[test]
 fn tiles_slide_when_people_come_but_not_when_the_window_resizes() {
+    use backcord_iced_kit::widgets::tile_motion::Way;
     backcord_iced_kit::widgets::motion::set_phoenix(true);
     let (mut app, _folder, _) = in_call();
     let _ = app.view();
@@ -1558,11 +1559,7 @@ fn tiles_slide_when_people_come_but_not_when_the_window_resizes() {
         let glides = app.call.glides.borrow();
         glides.at.get(&you).map(|&(_, from, _)| from)
     };
-    assert_eq!(
-        offset(&app),
-        Some(iced::Vector::ZERO),
-        "first shown in place"
-    );
+    assert_eq!(offset(&app), Some(Way::HOME), "first shown in place");
     super::change(&mut app, |state| {
         let mut bob = state.voice.participants[0].clone();
         bob.id = "preview-bob".into();
@@ -1572,10 +1569,39 @@ fn tiles_slide_when_people_come_but_not_when_the_window_resizes() {
     });
     let _ = app.view();
     let slid = offset(&app).expect("still there");
-    assert_ne!(slid, iced::Vector::ZERO, "slides from its old place");
+    assert_ne!(slid, Way::HOME, "glides from its old place and size");
+    assert_eq!(
+        app.call.glides.borrow().joined.len(),
+        1,
+        "the one who came grows in, the one there doesn't"
+    );
     app.window = Size::new(app.window.width - 120.0, app.window.height);
     let _ = app.view();
-    assert_eq!(offset(&app), Some(iced::Vector::ZERO), "resized: at once");
+    assert_eq!(offset(&app), Some(Way::HOME), "resized: at once");
+    // Another made large: they glide too.
+    crate::call::stage::focus_tile(&mut app, Some(0));
+    let _ = app.view();
+    assert_ne!(offset(&app), Some(Way::HOME), "to its place and size");
+    crate::call::stage::focus_tile(&mut app, None);
+    // Drawn, then gone: the one who left is still drawn on their way out.
+    super::drawn(&mut iced_test::Simulator::with_size(
+        iced::Settings::default(),
+        app.shell.frame,
+        app.view(),
+    ));
+    let (tiles, going) = app.call.leaving.count();
+    assert!(tiles > 1 && going == 0, "{tiles} drawn, {going} going");
+    super::change(&mut app, |state| {
+        state.voice.participants.pop();
+    });
+    let _ = app.view();
+    assert_eq!(app.call.leaving.count(), (tiles - 1, 1));
+    // Off the stage nothing is kept.
+    app.client.dispatch(Action::SelectRoom("general".into()));
+    let _ = app.sync();
+    crate::call::stage::place_videos(&mut app);
+    assert_eq!(app.call.leaving.count(), (0, 0));
+    assert!(app.call.glides.borrow().keys.is_empty());
     backcord_iced_kit::widgets::motion::set_phoenix(false);
 }
 
@@ -2933,6 +2959,47 @@ fn enter_in_the_soundboards_search_plays_the_first_match() {
     assert_eq!(first_match(app.ctx()).as_deref(), Some("4"));
     app.client.app.state.voice.deafened = true;
     assert_eq!(first_match(app.ctx()), None, "deafened, none plays");
+}
+
+/// The arrows go among the soundboard's sounds, two to a row in each group,
+/// from the search and back to it; Enter plays the one chosen, and typing
+/// lets go of it.
+#[test]
+fn the_arrows_step_through_the_soundboards_sounds() {
+    use crate::{
+        call::popups::soundboard::{board_keyed, first_match, step},
+        picker::kit::Way,
+    };
+    use iced::keyboard::{self, key};
+    // Three sounds, then two: rows of 0 1, 2, 3 4.
+    let groups = [3, 2];
+    assert_eq!(step(&groups, None, Way::Down), Some(0));
+    assert_eq!(step(&groups, None, Way::Up), None);
+    assert_eq!(step(&groups, Some(1), Way::Down), Some(2), "a short row");
+    assert_eq!(step(&groups, Some(2), Way::Down), Some(3));
+    assert_eq!(step(&groups, Some(4), Way::Down), Some(4), "the last row");
+    assert_eq!(step(&groups, Some(4), Way::Right), Some(4), "the last");
+    assert_eq!(step(&groups, Some(4), Way::Up), Some(2));
+    assert_eq!(step(&groups, Some(1), Way::Up), None, "to the search");
+    assert_eq!(
+        step(&groups, Some(99), Way::Left),
+        Some(3),
+        "a shorter list"
+    );
+    assert_eq!(step(&[], Some(0), Way::Down), None);
+    let (mut app, _folder) = soundboard_open();
+    let press = |named| {
+        crate::app::Message::Key(keyboard::Key::Named(named), keyboard::Modifiers::default())
+    };
+    let _ = app.update(press(key::Named::ArrowDown));
+    assert_eq!(first_match(app.ctx()).as_deref(), Some("1"));
+    let _ = app.update(press(key::Named::ArrowRight));
+    let _ = app.update(press(key::Named::ArrowDown));
+    assert_eq!(first_match(app.ctx()).as_deref(), Some("4"), "Toot");
+    assert!(shows(&app, "Toot"), "ringed, it still shows");
+    app.call.board_query.reset("air");
+    assert_eq!(board_keyed(&app.call), None, "typing lets go of it");
+    assert_eq!(first_match(app.ctx()).as_deref(), Some("3"));
 }
 
 /// While this account streams, the dock's share button stops the stream

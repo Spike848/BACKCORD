@@ -73,6 +73,21 @@ pub struct ShopProduct {
     pub nitro_only: bool,
     /// When it leaves the shop, in Unix milliseconds.
     pub ends: Option<u64>,
+    /// Which of its group it is, as one thing sold in several colours; none
+    /// for one sold alone.
+    pub variant: Option<ShopVariant>,
+}
+
+/// What tells a product from the others of its group, each bought by its
+/// own SKU: one card shows them all, a swatch each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShopVariant {
+    /// The group's SKU, the same for all of them.
+    pub base: String,
+    /// Its own word in the group, such as its colour's name.
+    pub label: String,
+    /// The colour of its swatch, 0xRRGGBB.
+    pub colour: Option<u32>,
 }
 
 impl ShopProduct {
@@ -167,6 +182,8 @@ pub struct ShopCategory {
     /// Sold only for Orbs.
     pub orbs_only: bool,
     pub ends: Option<u64>,
+    /// Its banner's still, drawn behind its name.
+    pub banner: Option<String>,
     pub products: Vec<ShopProduct>,
 }
 
@@ -204,6 +221,27 @@ impl ShopCatalog {
                 .find(|product| product.sku == sku)
                 .map(|product| (category, product))
         })
+    }
+
+    /// The products of `product`'s group in its category, itself among them,
+    /// in Discord's order; none for one sold alone.
+    pub fn variants(&self, product: &ShopProduct) -> Vec<&ShopProduct> {
+        let Some(variant) = &product.variant else {
+            return Vec::new();
+        };
+        let Some((category, _)) = self.product(&product.sku) else {
+            return Vec::new();
+        };
+        category
+            .products
+            .iter()
+            .filter(|other| {
+                other
+                    .variant
+                    .as_ref()
+                    .is_some_and(|other| other.base == variant.base)
+            })
+            .collect()
     }
 
     /// Whether this account owns a product: it, or all it gives.

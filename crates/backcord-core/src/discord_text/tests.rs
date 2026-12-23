@@ -968,6 +968,18 @@ fn channels_closed_long_ago_keep_fewer_messages() {
     assert!(!aged.shown.complete, "the older ones load again");
 }
 
+#[test]
+fn a_message_sent_while_older_ones_show_joins_the_newest() {
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.loaded(Load::Latest, shown(page(1000..1050)));
+    open.loaded(Load::Around(900), shown(page(875..925)));
+    assert_eq!(open.sent("7", Ok(message("1050", Some("7")))), None);
+    assert_eq!(ids(&open).last(), Some(&924));
+    open.loaded(Load::Later, shown(page(925..975)));
+    assert!(open.detached(), "975 to 999 are still to come");
+    assert!(open.latest.as_ref().unwrap().messages.contains_key(&1050));
+}
+
 /// The save's timer runs only while there's something to save.
 #[test]
 fn nothing_waits_to_be_saved_once_it_was() {
@@ -2890,6 +2902,10 @@ async fn a_server_channels_pins_and_search_show_its_members() {
     // These answer straight from the account, with no channel work; with
     // no command, the next answer comes.
     let mut run = async |command: Option<Command>| {
+        let searched = match &command {
+            Some(Command::Discord(DiscordCommand::Search { query, .. })) => Some(query.clone()),
+            _ => None,
+        };
         if let Some(command) = command {
             self::command(command, Ok(&discord), &mut channels, &done, &events);
         }
@@ -2904,6 +2920,11 @@ async fn a_server_channels_pins_and_search_show_its_members() {
                         ..
                     }
                 ) {
+                    continue;
+                }
+                // The last search's results again, with their pictures.
+                if matches!(&event, Event::Found { query, .. } if searched.as_ref() != Some(query))
+                {
                     continue;
                 }
                 if matches!(event, Event::Pins { .. } | Event::Found { .. }) {

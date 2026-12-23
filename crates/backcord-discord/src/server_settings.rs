@@ -182,6 +182,9 @@ pub struct GuildSettings {
     /// The colour its official messages show in (`official_message_color`,
     /// 0xrrggbb); none while Discord's client default applies.
     pub official_color: Option<u32>,
+    /// Age-restricted as a whole: its `owner_configured_content_level`, or
+    /// without one its `nsfw_level`, is 3.
+    pub age_restricted: bool,
 }
 
 impl GuildSettings {
@@ -239,8 +242,15 @@ pub fn parse_guild(guild: &Value) -> GuildSettings {
         official_color: field("official_message_color")
             .as_u64()
             .and_then(|color| u32::try_from(color).ok()),
+        age_restricted: field("owner_configured_content_level")
+            .as_u64()
+            .or_else(|| field("nsfw_level").as_u64())
+            == Some(AGE_RESTRICTED),
     }
 }
+
+/// Discord's content level for an age-restricted server.
+pub const AGE_RESTRICTED: u64 = 3;
 
 /// When a server's paused invites and DMs resume, in Unix seconds, from
 /// its `incidents_data`.
@@ -918,6 +928,11 @@ mod tests {
         let guild =
             parse_guild(&json!({"id": "9", "properties": {"official_message_color": 14692400}}));
         assert_eq!(guild.official_color, Some(0xe0_30_30));
+        // The owner's choice goes before what Discord works out.
+        assert!(!guild.age_restricted);
+        assert!(parse_guild(&json!({"id": "9", "nsfw_level": 3})).age_restricted);
+        let chosen = json!({"id": "9", "nsfw_level": 3, "owner_configured_content_level": 0});
+        assert!(!parse_guild(&chosen).age_restricted);
     }
 
     #[test]

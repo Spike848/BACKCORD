@@ -31,6 +31,20 @@ pub const PRECACHED_PICTURES: usize = 48;
 /// scrolled to play at once, without waiting for the network.
 pub const PRECACHED_MOVING: usize = 24;
 
+/// Whether `text` has `word`, a lowercase one, in it, whatever `text`'s
+/// case. The window asks it of every product after each message while the
+/// Shop is searched, so plain ASCII is compared where it is, not copied.
+fn says(text: &str, word: &str) -> bool {
+    if !text.is_ascii() {
+        return text.to_lowercase().contains(word);
+    }
+    word.is_empty()
+        || text
+            .as_bytes()
+            .windows(word.len())
+            .any(|part| part.eq_ignore_ascii_case(word.as_bytes()))
+}
+
 /// Which products the Shop shows, as its filters choose.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ShopFilter {
@@ -167,6 +181,9 @@ pub struct Shop {
     pub search: String,
     pub filter: ShopFilter,
     pub sort: ShopSort,
+    /// The one chosen by its swatch of each group of variants, by the
+    /// group's SKU: which its card shows.
+    pub variants: HashMap<String, String>,
     /// The product whose details are open, by its SKU.
     pub details: Option<String>,
     pub checkout: Option<Checkout>,
@@ -234,14 +251,38 @@ impl Shop {
             .value
             .iter()
             .flat_map(|catalog| &catalog.categories)
-            .flat_map(|category| &category.products)
-            .flat_map(|product| {
-                product
-                    .preview_picture()
-                    .map(str::to_owned)
-                    .into_iter()
-                    .chain(product.moving_pictures())
+            .flat_map(|category| {
+                let products = category.products.iter().flat_map(|product| {
+                    product
+                        .preview_picture()
+                        .map(str::to_owned)
+                        .into_iter()
+                        .chain(product.moving_pictures())
+                });
+                category.banner.clone().into_iter().chain(products)
             })
+    }
+
+    /// `products` with one of each group of variants, where its first was:
+    /// the one chosen by its swatch when it's among them, else that first.
+    fn one_of_each<'a>(&self, products: Vec<&'a ShopProduct>) -> Vec<&'a ShopProduct> {
+        let mut places: HashMap<&str, usize> = HashMap::new();
+        let mut kept: Vec<&ShopProduct> = Vec::with_capacity(products.len());
+        for product in products {
+            let Some(variant) = &product.variant else {
+                kept.push(product);
+                continue;
+            };
+            if let Some(place) = places.get(variant.base.as_str()) {
+                if self.variants.get(&variant.base) == Some(&product.sku) {
+                    kept[*place] = product;
+                }
+            } else {
+                places.insert(&variant.base, kept.len());
+                kept.push(product);
+            }
+        }
+        kept
     }
 
     /// The products whose previews play: the details' or the checkout's,
@@ -272,9 +313,13 @@ impl Shop {
         let found = |category: &ShopCategory, product: &ShopProduct| {
             self.filter.takes(product)
                 && words.iter().all(|word| {
-                    product.name.to_lowercase().contains(word)
-                        || category.name.to_lowercase().contains(word)
-                        || product.summary.to_lowercase().contains(word)
+                    says(&product.name, word)
+                        || says(&category.name, word)
+                        || says(&product.summary, word)
+                        || product
+                            .variant
+                            .as_ref()
+                            .is_some_and(|variant| says(&variant.label, word))
                 })
         };
         if self.sort == ShopSort::Featured {
@@ -283,17 +328,19 @@ impl Shop {
                 .iter()
                 .map(|category| ShopSection {
                     category: Some(category),
-                    products: category
-                        .products
-                        .iter()
-                        .filter(|product| found(category, product))
-                        .collect(),
+                    products: self.one_of_each(
+                        category
+                            .products
+                            .iter()
+                            .filter(|product| found(category, product))
+                            .collect(),
+                    ),
                 })
                 .filter(|section| !section.products.is_empty())
                 .collect();
         }
         let mut seen = std::collections::HashSet::new();
-        let mut products: Vec<&ShopProduct> = catalog
+        let products: Vec<&ShopProduct> = catalog
             .categories
             .iter()
             .flat_map(|category| {
@@ -304,6 +351,7 @@ impl Shop {
             })
             .filter(|product| seen.insert(product.sku.as_str()))
             .collect();
+        let mut products = self.one_of_each(products);
         let price = |product: &&ShopProduct| {
             product
                 .tier(nitro)
@@ -368,6 +416,9 @@ pub enum ShopInput {
     Sort(ShopSort),
     /// Open a product's details, or close them.
     Details(Option<String>),
+    /// A swatch: its group's card shows this product, by its SKU, and so do
+    /// the open details of one of that group. It buys nothing.
+    Variant(String),
     /// Open the checkout for a product, paying with Orbs or money, for this
     /// account or as a gift.
     Checkout {
@@ -587,6 +638,24 @@ impl Application {
                     shop.use_error = None;
                     shop.used = false;
                 }
+                vec![]
+            }
+            ShopInput::Variant(sku) => {
+                let shop = &mut self.state.shop;
+                let group = |sku: &str| {
+                    let (_, product) = shop.catalog.value.as_ref()?.product(sku)?;
+                    Some(product.variant.as_ref()?.base.clone())
+                };
+                let Some(base) = group(&sku) else {
+                    return vec![];
+                };
+                let open = shop.details.as_deref().and_then(group);
+                if shop.checkout.is_none() && open.as_ref() == Some(&base) {
+                    shop.details = Some(sku.clone());
+                    shop.use_error = None;
+                    shop.used = false;
+                }
+                shop.variants.insert(base, sku);
                 vec![]
             }
             ShopInput::Checkout { sku, pay, gift } => self.open_checkout(sku, pay, gift),
@@ -1028,6 +1097,7 @@ fn preview_catalog() -> ShopCatalog {
                 nitro: None,
                 nitro_only: false,
                 ends: None,
+                variant: None,
             }
         };
     ShopCatalog {
@@ -1038,6 +1108,7 @@ fn preview_catalog() -> ShopCatalog {
                 summary: "Spooky things".into(),
                 orbs_only: false,
                 ends: None,
+                banner: None,
                 products: vec![
                     product(
                         "11",
@@ -1062,6 +1133,7 @@ fn preview_catalog() -> ShopCatalog {
                 summary: "Shiny effects".into(),
                 orbs_only: false,
                 ends: None,
+                banner: None,
                 products: vec![
                     product(
                         "21",

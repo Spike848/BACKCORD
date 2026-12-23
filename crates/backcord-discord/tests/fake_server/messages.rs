@@ -1684,6 +1684,23 @@ async fn sends_a_voice_message() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn lists_reads_and_removes_the_inboxs_for_you() {
+    let fixture = Fixture::start("lists_reads_and_removes_the_inboxs_for_you").await;
+    let discord = &fixture.discord;
+    let items = discord.notification_items().await.unwrap();
+    assert_eq!(items[0]["type"], "friend_request_pending");
+    assert_eq!(items[0]["acked"], false);
+    let id = items[0]["id"].as_str().unwrap();
+    discord.read_notification_item(id).await.unwrap();
+    let items = discord.notification_items().await.unwrap();
+    assert_eq!(items[0]["acked"], true);
+    discord.delete_notification_item(id).await.unwrap();
+    let items = discord.notification_items().await.unwrap();
+    assert!(items.iter().all(|item| item["id"] != id));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
 async fn lists_recent_mentions_with_the_inboxs_filters() {
     let fixture = Fixture::start("lists_recent_mentions_with_the_inboxs_filters").await;
     let discord = &fixture.discord;

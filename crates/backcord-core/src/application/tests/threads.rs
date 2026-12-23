@@ -391,6 +391,16 @@ fn discord_threads_show_beside_their_channel() {
         result: Ok(()),
     });
     assert!(app.state.aside_staged().is_empty(), "sent with the message");
+    // Those made smaller for it first wait there with no notice, as it's
+    // on screen.
+    app.state.notice = None;
+    app.dispatch(Action::StageIn {
+        room: "discord:10:30".into(),
+        paths: vec![picture],
+    });
+    assert_eq!(app.state.aside_staged().len(), 1);
+    assert_eq!(app.state.notice, None);
+    app.dispatch(Action::UnstageAside(0));
 
     // Expanding it shows it in place of its channel.
     let effects = app.dispatch(Action::ExpandAside);
@@ -1007,7 +1017,7 @@ fn a_forum_shows_its_posts_as_discords_client_does() {
 
     // Older posts come with their own first messages.
     app.apply(Event::Threads {
-        room: ideas,
+        room: ideas.clone(),
         query: None,
         offset: 0,
         result: Ok((
@@ -1039,6 +1049,17 @@ fn a_forum_shows_its_posts_as_discords_client_does() {
     let mut more = posts;
     more.push(post("55", "Brand new", "55", 0, &[]));
     let effects = app.apply(snapshot(&more));
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::Posts { posts, .. })) if *posts == [room("55")]
+    )));
+    // It failed to come: Show more asks for it again, however short the list.
+    app.apply(Event::Posts {
+        room: ideas,
+        result: Err("busy".into()),
+    });
+    assert!(app.state.forum().unwrap().wants_more(0));
+    let effects = app.dispatch(Action::MorePosts);
     assert!(effects.iter().any(|effect| matches!(
         effect,
         Effect::Backend(Command::Discord(DiscordCommand::Posts { posts, .. })) if *posts == [room("55")]

@@ -1328,7 +1328,7 @@ pub(crate) fn send_gated(
         && app.client.state().sending.is_some()
     {
         for _ in 0..app.client.app.parts_going() {
-            backcord_core::extras::arm_timed(channel, *after);
+            backcord_core::extras::arm_timed(channel, *after, hold.unwrap_or_default());
         }
     }
     crate::composing::sent(app);
@@ -1560,18 +1560,21 @@ pub fn composer_look(ctx: crate::ctx::Ctx<'_>) -> Look {
     }
     .to_owned();
     // The counter, for any text: Discord's characters left near the limit
-    // and past it, the length out of the limit before; not for a command.
+    // and past it, the length out of the limit before. A command being
+    // written counts nothing but keeps its place, so the box doesn't move
+    // as one is picked.
     let count = state
         .selected
         .as_deref()
-        .filter(|_| enabled && !locked && request.is_none() && state.command_draft().is_none())
+        .filter(|_| enabled && !locked && request.is_none())
         .and_then(|room| ctx.app.message_limit(room))
-        .map(|limit| {
-            let draft = state.draft();
-            Count {
-                length: draft.chars().count(),
-                limit,
-            }
+        .map(|limit| Count {
+            length: if state.command_draft().is_some() {
+                0
+            } else {
+                state.draft().chars().count()
+            },
+            limit,
         });
     let slow = room
         .filter(|room| enabled && room.slowmode > 0)
@@ -2341,6 +2344,18 @@ pub fn reply_bar_for<'a>(
     .into()
 }
 
+/// The room over and under a notice in the composer's place.
+const STRUT_PAD: f32 = 8.0;
+
+/// Nothing, as tall as the composer: it keeps a notice in its place as tall,
+/// and lets one that wraps to more lines grow instead of being cut.
+fn strut<'a>() -> Element<'a, Message> {
+    Space::new()
+        .width(0)
+        .height(HEIGHT - 2.0 * STRUT_PAD)
+        .into()
+}
+
 /// Discord's bar in place of the composer where this account may not
 /// write.
 fn locked_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
@@ -2386,12 +2401,9 @@ fn locked_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             .small(),
         );
     }
-    container(line)
-        .padding(Padding::ZERO.left(16).right(16))
+    container(row![strut(), line].align_y(Alignment::Center))
+        .padding([STRUT_PAD, 16.0])
         .width(Length::Fill)
-        .height(HEIGHT)
-        .clip(true)
-        .align_y(Alignment::Center)
         .style(move |_| crate::style::outlined(ground, edge, 10.0))
         .into()
 }
@@ -2413,6 +2425,7 @@ fn blocked_bar<'a>(ctx: crate::ctx::Ctx<'a>, person: &str) -> Element<'a, Messag
     .small();
     container(
         row![
+            strut(),
             text(backcord_iced_kit::i18n::tr(
                 "You cannot send messages to a user you have blocked."
             ))
@@ -2424,11 +2437,8 @@ fn blocked_bar<'a>(ctx: crate::ctx::Ctx<'a>, person: &str) -> Element<'a, Messag
         .spacing(12)
         .align_y(Alignment::Center),
     )
-    .padding(Padding::ZERO.left(16).right(16))
+    .padding(Padding::from([STRUT_PAD, 16.0]).left(4))
     .width(Length::Fill)
-    .height(HEIGHT)
-    .clip(true)
-    .align_y(Alignment::Center)
     .style(move |_| crate::style::outlined(ground, edge, 10.0))
     .into()
 }

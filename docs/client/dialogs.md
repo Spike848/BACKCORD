@@ -8,6 +8,17 @@ scrolls them when the window is shorter than they are. Tab and Shift+Tab go
 among its fields and its controls, never to one behind it; Space and Enter
 press the control they're on.
 
+A dialog goes with what it's about (`application/gone.rs`): a server left, a
+channel, category or thread deleted closes those asked about it and the
+thread beside; a message deleted, or marked deleted by the message logger,
+closes its delete, publish, poll and reactions dialogs, its picture's viewer,
+its select menu, and the reply or edit begun on it, and with them its
+right-click menu and the picker of a reaction to it
+(`menus::close_deleted`). One already saving waits
+for Discord's answer. A server left takes its messages out of the inbox's
+mentions too. A stage's topic dialog goes with the call, and one
+changing a live topic with the stage.
+
 - The account's popover (`status.rs`), from the account card's picture
   or name: the account
   as Discord's own card shows it (the core's `account_profile`, asked for
@@ -36,7 +47,8 @@ press the control they're on.
   channel icon, where it is and its mentions; a Discord link pasted shows
   first the row `switcher_link` makes of it, with the link icon; Up, Down
   and Tab move to the place Enter goes to, keeping a section's heading in
-  view with its first place. Each row's name lights what the search
+  view with its first place; the light stays on its place as others found
+  meanwhile move the rows (`switcher::relit`). Each row's name lights what the search
   matched (`Found::marks`, from `name_search::marks`, drawn by
   `Elide::marks`); only the rows in view and four either side are made,
   the rest kept as space. With Voice Channel Search on (Plugins, off
@@ -86,7 +98,8 @@ press the control they're on.
   Escape or a click outside close it
   ([servers](../discord/servers.md#permissions-viewer)).
 - Mod View (`mod_view.rs`), from Open in Mod View in a member's menu:
-  the member's name, then Account, Signals, their roles as chips with an
+  the member's name in their role's colour, a gradient role's in all of
+  its own (one of Custom User Colors' first), then Account, Signals, their roles as chips with an
   X and Add Role (whose menu opens over it), Mod Permissions with All
   (Permissions Viewer, over it), and Server Activity's newest messages,
   each jumping to itself, then the Moderator Action Log with Show All in

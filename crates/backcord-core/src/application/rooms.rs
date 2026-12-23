@@ -1474,7 +1474,7 @@ impl Application {
             .as_ref()
             .is_some_and(|form| form.starting)
         {
-            self.state.new_thread = None;
+            effects.extend(self.drop_new_thread());
         }
         if self.state.preview {
             if !voice_room {
@@ -1649,6 +1649,15 @@ impl Application {
         self.visible_messages.clear();
         self.state.members = None;
         self.state.topic = None;
+        // What was open over it goes too, as when another room is selected.
+        self.state.jump = None;
+        self.state.mention_query = None;
+        self.state.mention_groups.clear();
+        self.state.found_members.clear();
+        self.state.role = None;
+        self.state.permissions = None;
+        self.state.pins = None;
+        self.state.add_people = None;
         self.state.selection_version = self.state.selection_version.wrapping_add(1);
         if !self.state.preview {
             effects.push(Effect::Backend(Command::CloseRoom));
@@ -1659,7 +1668,14 @@ impl Application {
     /// Shows the Matrix and Discord lists together, leaving a server or
     /// conversation that disappeared.
     pub(super) fn show_lists(&mut self) -> Vec<Effect> {
+        let open = self.open_about();
+        let servers = self.state.servers.len();
         let mut effects = self.show_lists_only();
+        effects.extend(self.close_gone(open));
+        if self.state.servers.len() < servers {
+            self.forget_left();
+        }
+        self.end_stage_asks();
         effects.extend(self.follow_into_voice());
         effects.extend(self.unmute_myself());
         effects.extend(self.keep_voice_status());

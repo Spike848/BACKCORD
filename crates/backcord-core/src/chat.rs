@@ -941,6 +941,8 @@ pub struct ServerRole {
     /// the server may give roles icons.
     pub icon: Option<String>,
     pub emoji: Option<String>,
+    /// A gradient role's second colour, and a holographic one's third.
+    pub gradient: Option<(u32, Option<u32>)>,
 }
 
 /// What a Discord server's roles may let this account do, as Discord names
@@ -1217,6 +1219,70 @@ pub struct Bookmark {
     pub due_at: Option<u64>,
     /// The message; none once it was deleted, or can't be seen any more.
     pub message: Option<InboxMessage>,
+}
+
+/// Something of the inbox's For You, an item of Discord's notification
+/// center: a friend request, a stream started, an event, a reaction.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ForYou {
+    pub id: String,
+    /// What it is, as Discord names it (`friend_request_pending`).
+    pub kind: String,
+    /// Discord's words for it, in the account's language.
+    pub body: String,
+    /// What the message it's about says; empty for none.
+    pub said: String,
+    /// Read, here or on another device.
+    pub read: bool,
+    /// Whom it's about, by their user id, and their name.
+    pub user: Option<String>,
+    pub name: String,
+    pub picture: Option<String>,
+    /// The message it's about, by its room and item.
+    pub message: Option<(String, String)>,
+    /// Where Discord's own client goes for it, on discord.com.
+    pub link: Option<String>,
+    /// When it came, in Unix milliseconds.
+    pub at: u64,
+}
+
+/// Where a click on something of For You goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ForYouPlace {
+    /// The friend requests and suggestions.
+    Requests,
+    Message {
+        room: String,
+        item: String,
+    },
+    Person(String),
+    Link(String),
+}
+
+impl ForYou {
+    /// Where a click on it goes, if anywhere.
+    pub fn place(&self) -> Option<ForYouPlace> {
+        let person = || self.user.clone().map(ForYouPlace::Person);
+        match self.kind.as_str() {
+            "friend_request_pending" | "friend_request_reminder" | "friend_suggestion_created" => {
+                return Some(ForYouPlace::Requests);
+            }
+            "friend_request_accepted" | "game_friend_request_accepted" | "dm_friend_nudge"
+                if self.user.is_some() =>
+            {
+                return person();
+            }
+            _ => {}
+        }
+        match (&self.message, &self.link) {
+            (Some((room, item)), _) => Some(ForYouPlace::Message {
+                room: room.clone(),
+                item: item.clone(),
+            }),
+            (None, Some(link)) => Some(ForYouPlace::Link(link.clone())),
+            (None, None) => person(),
+        }
+    }
 }
 
 /// A folder of servers on the rail, as Discord's server list keeps them.
@@ -3420,6 +3486,8 @@ pub struct ForwardedFrom {
     pub author: Option<String>,
     pub place: Option<String>,
     pub time: String,
+    /// Discord's link to it, where this account knows its channel.
+    pub link: Option<String>,
 }
 
 /// Whether a message came encrypted (Encrypted Messages), and whether its
@@ -3492,6 +3560,9 @@ pub struct ChatMessage {
     pub timestamp: u64,
     pub own: bool,
     pub edited: bool,
+    /// When it was last edited, in seconds since the Unix epoch; zero when
+    /// it wasn't, or nobody says.
+    pub edited_at: u64,
     pub deleted: bool,
     /// Message Logger: what it said before each edit, oldest first, as
     /// Markdown like `body`.
@@ -3645,6 +3716,8 @@ pub enum NoticeKind {
     /// A call this account wasn't in.
     MissedCall,
     PollResult,
+    /// A closed poll and how it went, which a card under it shows.
+    PollClosed(Arc<PollClosed>),
     /// Its author added someone, by user id and name, to the group or thread.
     Added {
         user: String,
@@ -3677,6 +3750,49 @@ pub enum NoticeKind {
     FalseAlarm,
     Purchased,
     Upgraded,
+    /// Discord's reminder to invite people to a new server.
+    InviteReminder,
+    /// The message a thread was started from is gone.
+    StarterMissing,
+    /// An application to join a server was approved, rejected or withdrawn.
+    JoinRequest,
+    /// AutoMod's word of a raid, or of its activity alerts.
+    Incident,
+    /// Its author resolved a report to the moderators by timing out,
+    /// kicking or banning someone, by user id and name.
+    Report {
+        user: String,
+        name: String,
+    },
+    /// Its author resolved a report in another way.
+    ReportClosed,
+    VoiceHangout,
+    FriendAccepted,
+}
+
+/// How a closed poll went.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PollClosed {
+    /// The poll's message, by item, which the notice leads to.
+    pub poll: Option<String>,
+    pub question: String,
+    /// Every vote cast.
+    pub total: usize,
+    /// None without votes, or when several answers had the most.
+    pub winner: Option<PollWinner>,
+    /// Several answers had the most votes.
+    pub tied: bool,
+}
+
+/// The answer a poll closed with the most votes for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PollWinner {
+    pub text: String,
+    /// Its emoji, as [`PollAnswer::emoji`].
+    pub emoji: Option<String>,
+    pub votes: usize,
+    /// Its share of the votes, in hundredths.
+    pub percent: Option<u64>,
 }
 
 impl NoticeKind {
@@ -3684,7 +3800,13 @@ impl NoticeKind {
     pub fn authorless(&self) -> bool {
         matches!(
             self,
-            Self::DiscoveryRemoved | Self::DiscoveryRelisted | Self::DiscoveryWarning
+            Self::DiscoveryRemoved
+                | Self::DiscoveryRelisted
+                | Self::DiscoveryWarning
+                | Self::InviteReminder
+                | Self::StarterMissing
+                | Self::JoinRequest
+                | Self::Incident
         )
     }
 }
@@ -4968,6 +5090,11 @@ pub enum DiscordCommand {
     DeleteRecentMention {
         message: String,
     },
+    /// Fetches the inbox's For You; [`Event::ForYou`] follows.
+    ForYou,
+    /// Marks something of For You read, or takes it away, by its id.
+    ReadForYou(String),
+    RemoveForYou(String),
     /// Fetches this account's bookmarked messages; [`Event::Bookmarks`]
     /// follows.
     Bookmarks,
@@ -5352,8 +5479,8 @@ pub enum DiscordCommand {
         status: String,
     },
     /// Rename a group DM (its members' names with none; `None` leaves its
-    /// name as it is) and, with a file, give it that icon;
-    /// [`Event::ChannelSaved`] follows.
+    /// name as it is) and, with a file, give it that icon, or with an empty
+    /// path take its icon away; [`Event::ChannelSaved`] follows.
     EditGroup {
         room: String,
         name: Option<String>,
@@ -5653,7 +5780,7 @@ pub enum DiscordCommand {
         effect: bool,
         frame: bool,
     },
-    /// Fetch the profiles of these people in a server's call, one at a time
+    /// Fetch the profiles of these people in a call, one at a time
     /// with a pause between, for the colours of their call tiles; each that
     /// comes back is an [`Event::ProfileColours`]. A 429 waits and tries
     /// again.
@@ -7019,6 +7146,9 @@ pub enum SettingsSection {
     Members,
     Roles,
     Invites,
+    /// Access: how people join, the rules they agree to first, and whether
+    /// the server is age-restricted.
+    Access,
     Safety,
     AutoMod,
     AuditLog,
@@ -7108,6 +7238,7 @@ pub enum ServerSettingsPage {
     Templates(Vec<ServerTemplate>),
     WelcomeScreen(WelcomeScreen),
     Onboarding(OnboardingSetup),
+    Access(AccessSettings),
     /// Server Insights' first tab, Overview.
     Insights(Box<Insights>),
 }
@@ -7796,9 +7927,50 @@ pub struct GuildSettings {
     /// The colour its official messages show in, 0xrrggbb, when it has
     /// chosen one.
     pub official_color: Option<u32>,
+    /// The whole server is age-restricted.
+    pub age_restricted: bool,
+}
+
+/// The feature of a server whose new members agree to its rules, or fill
+/// in its form, before they take part.
+pub const RULES_GATE: &str = "MEMBER_VERIFICATION_GATE_ENABLED";
+
+/// How people come into a Discord server.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum JoinWay {
+    /// With an invite.
+    #[default]
+    Invite,
+    /// With an application its moderators approve.
+    Apply,
+    /// Anyone, from Server Discovery.
+    Discoverable,
+}
+
+/// Access's settings, from the guild object and its member verification.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AccessSettings {
+    pub way: JoinWay,
+    /// New members agree to `rules` first.
+    pub rules_on: bool,
+    pub rules: Vec<String>,
+    /// How many questions an application asks beside the rules.
+    pub questions: usize,
+    pub age_restricted: bool,
 }
 
 impl GuildSettings {
+    /// How people join it, as its features say.
+    pub fn join_way(&self) -> JoinWay {
+        if self.has("DISCOVERABLE") {
+            JoinWay::Discoverable
+        } else if self.has("MEMBER_VERIFICATION_MANUAL_APPROVAL") {
+            JoinWay::Apply
+        } else {
+            JoinWay::Invite
+        }
+    }
+
     /// Whether Discord gives the server a feature.
     pub fn has(&self, feature: &str) -> bool {
         self.features.iter().any(|known| known == feature)
@@ -7906,6 +8078,13 @@ pub enum ServerSettingsChange {
     WelcomeScreen(WelcomeScreen),
     /// Onboarding whole, saved with `PUT /guilds/{id}/onboarding`.
     Onboarding(OnboardingSetup),
+    /// Access's: whether new members agree to the rules and the rules
+    /// whole, saved with `PATCH /guilds/{id}/member-verification`, and
+    /// whether the server is age-restricted, with `PATCH /guilds/{id}`.
+    Access {
+        rules: Option<(bool, Vec<String>)>,
+        age_restricted: Option<bool>,
+    },
     /// What Server Template does at once.
     Template(TemplateAction),
     /// Whether moderators need two-factor authentication, 1, or not, 0,
@@ -8560,6 +8739,9 @@ pub enum Event {
         filter: MentionFilter,
         result: Result<Vec<InboxMessage>, String>,
     },
+    /// [`DiscordCommand::ForYou`]'s items, the newest first, or why they
+    /// didn't come.
+    ForYou(Result<Vec<ForYou>, String>),
     /// [`DiscordCommand::Bookmarks`]'s bookmarks, the newest first, or why
     /// they didn't come.
     Bookmarks(Result<Vec<Bookmark>, String>),
@@ -9495,21 +9677,12 @@ fn decode_kept_picture(
     if crate::video::is_video(data) {
         return crate::video::decode_kept_animation(data, width, height, kept);
     }
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(data))
-        .with_guessed_format()
-        .ok()?;
-    if let Some(format) = reader.format()
+    if let Ok(format) = image::guess_format(data)
         && let Some(animation) = decode_animation(data, format, width, height, kept)
     {
         return Some(animation);
     }
-    reader.limits(crate::decode_limits::sent());
-    let decoded = reader.decode().ok()?;
-    let picture = if decoded.width() > width || decoded.height() > height {
-        shrunk(decoded, width, height)
-    } else {
-        decoded.into_rgba8()
-    };
+    let picture = crate::still::fitted(data, width, height)?;
     Some(Picture {
         width: picture.width(),
         height: picture.height(),
@@ -9522,7 +9695,7 @@ fn decode_kept_picture(
 /// with see-through parts is averaged premultiplied, as a browser shrinks
 /// it: averaged as it comes, the colour of its clear pixels (black, as a
 /// PNG's often are) would darken its edges into a rim round it.
-fn shrunk(picture: image::DynamicImage, width: u32, height: u32) -> image::RgbaImage {
+pub(crate) fn shrunk(picture: image::DynamicImage, width: u32, height: u32) -> image::RgbaImage {
     if !picture.color().has_alpha() {
         return picture.thumbnail(width, height).into_rgba8();
     }

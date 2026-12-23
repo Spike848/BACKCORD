@@ -46,5 +46,5 @@ Every cargo command runs inside the dev shell: `nix develop path:./nix --command
 
 - **Every label goes through a translation call.** Fixed text uses `backcord_iced_kit::i18n::tr("English text")`. Text built at run time uses `i18n::t(format!(...))`, with `{}` placeholders in the table entry.
 - **Add each new string to the table.** The translations live in `crates/backcord-iced-kit/src/i18n.tsv`, one `English<TAB>Italian` line per string. A string with no entry shows in English.
-- **Tests see English.** The window's tests build with the `english` feature, so they look for the English text: `shows(&app, "...")` in `crates/backcord-iced/src/tests/`.
+- **Tests see English.** The window's tests build with the `english` feature, so they look for the English text: `shows(&app, "...")` in `crates/backcord-iced/src/tests/`. To lay a screen out in Italian, keep `let _italian = i18n::italian_here();`: that test's thread alone reads the table until it's dropped (`tests/small_screens.rs`).
 - **Keep terms consistent.** Reuse the Italian an existing entry already gives for a shared word; for example, Light/Medium/Full are "Minima/Media/Massima".

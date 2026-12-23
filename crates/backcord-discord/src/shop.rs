@@ -144,6 +144,41 @@ pub struct Product {
     pub nitro_only: bool,
     /// When it leaves the shop, in Unix milliseconds.
     pub ends: Option<u64>,
+    /// Which of its group it is; none for one sold alone.
+    pub variant: Option<Variant>,
+}
+
+/// What tells a product from the others of its group: one thing sold in
+/// several colours, each bought by its own SKU.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Variant {
+    /// The group's SKU, the same for all of them.
+    pub base: String,
+    /// Its own word in the group, such as its colour's name.
+    pub label: String,
+    /// The colour Discord's Shop shows it by, 0xRRGGBB.
+    pub colour: Option<u32>,
+}
+
+impl Variant {
+    /// `product`'s, which Discord lists by itself, naming its group, or
+    /// inside its `group`.
+    fn parse(product: &Value, group: Option<&Value>) -> Option<Self> {
+        let base = text(&product["base_variant_sku_id"])
+            .or_else(|| text(&group?["sku_id"]))?
+            .to_owned();
+        Some(Self {
+            base,
+            label: text(&product["variant_label"])
+                .or_else(|| text(&product["name"]))
+                .unwrap_or_default()
+                .to_owned(),
+            colour: text(&product["variant_value"])
+                .and_then(|value| value.trim().strip_prefix('#'))
+                .filter(|hex| hex.len() == 6)
+                .and_then(|hex| u32::from_str_radix(hex, 16).ok()),
+        })
+    }
 }
 
 /// A category of the shop: a collection, with the products it sells.
@@ -155,6 +190,8 @@ pub struct Category {
     /// Sold only for Orbs.
     pub orbs_only: bool,
     pub ends: Option<u64>,
+    /// Its banner's still, as wide as the Shop.
+    pub banner: Option<String>,
     pub products: Vec<Product>,
 }
 
@@ -180,11 +217,14 @@ pub fn catalog(answer: &Value, now_ms: u64) -> Vec<Category> {
                 .flat_map(|product| {
                     // A group of variants is sold as each of them.
                     match product["variants"].as_array() {
-                        Some(variants) if !variants.is_empty() => variants.iter().collect(),
-                        _ => vec![product],
+                        Some(variants) if !variants.is_empty() => variants
+                            .iter()
+                            .map(|variant| (variant, Some(product)))
+                            .collect(),
+                        _ => vec![(product, None)],
                     }
                 })
-                .filter_map(|product| self::product(product, now_ms))
+                .filter_map(|(product, group)| self::product(product, group, now_ms))
                 .collect();
             Some(Category {
                 sku: category["sku_id"].as_str()?.to_owned(),
@@ -192,6 +232,7 @@ pub fn catalog(answer: &Value, now_ms: u64) -> Vec<Category> {
                 summary: text(&category["summary"]).unwrap_or_default().to_owned(),
                 orbs_only: category["is_orbs_exclusive"].as_bool() == Some(true),
                 ends,
+                banner: banner(category),
                 products,
             })
         })
@@ -199,7 +240,21 @@ pub fn catalog(answer: &Value, now_ms: u64) -> Vec<Category> {
         .collect()
 }
 
-fn product(product: &Value, now_ms: u64) -> Option<Product> {
+/// A category's banner: the still of the first it has that is a picture's
+/// secure address, the widest first.
+fn banner(category: &Value) -> Option<String> {
+    [
+        "wide_banner_asset",
+        "hero_banner_asset",
+        "catalog_banner_asset",
+    ]
+    .into_iter()
+    .filter_map(|asset| text(&category[asset]["static"]))
+    .find(|url| url.starts_with("https://"))
+    .map(str::to_owned)
+}
+
+fn product(product: &Value, group: Option<&Value>, now_ms: u64) -> Option<Product> {
     let sku = product["sku_id"].as_str()?.to_owned();
     let ends = ends(product);
     if ends.is_some_and(|ends| ends <= now_ms) {
@@ -239,6 +294,7 @@ fn product(product: &Value, now_ms: u64) -> Option<Product> {
             .as_u64()
             .is_some_and(|tier| tier > 0),
         ends,
+        variant: Variant::parse(product, group),
     })
 }
 
@@ -555,6 +611,55 @@ mod tests {
             "usd"
         );
         assert_eq!(bundle.standard.orbs, None);
+    }
+
+    /// Every colour of one thing was a card of its own, with nothing to say
+    /// they were one; and a category's banner wasn't read.
+    #[test]
+    fn reads_which_group_a_variant_is_of_and_a_categorys_banner() {
+        let answer = json!({"categories": [
+            {"sku_id": "1", "name": "Spooky",
+             "hero_banner_asset": {"static": "https://cdn.discordapp.com/hero.png"},
+             "wide_banner_asset": {"static": "http://plain/wide.png", "animated": null},
+             "products": [
+                {"sku_id": "10", "type": 0, "name": "Ghost (Blue)", "base_variant_sku_id": "9",
+                 "variant_label": "Blue", "variant_value": "#0A1BFF"},
+                {"sku_id": "11", "type": 0, "name": "Ghost (Odd)", "base_variant_sku_id": "9",
+                 "variant_label": "Odd", "variant_value": "striped"},
+                {"sku_id": "12", "type": 0, "name": "Alone", "base_variant_sku_id": null},
+                {"sku_id": "13", "type": 2000, "variants": [
+                    {"sku_id": "14", "type": 2, "name": "Red"}]}]},
+            {"sku_id": "2", "name": "Bare", "wide_banner_asset": null,
+             "products": [{"sku_id": "20", "type": 0, "name": "Plain"}]},
+        ]});
+        let catalog = catalog(&answer, 0);
+        assert_eq!(
+            catalog[0].banner.as_deref(),
+            Some("https://cdn.discordapp.com/hero.png"),
+            "the first that's a secure address"
+        );
+        assert_eq!(catalog[1].banner, None);
+        let variant = |base: &str, label: &str, colour| {
+            Some(Variant {
+                base: base.into(),
+                label: label.into(),
+                colour,
+            })
+        };
+        let found: Vec<_> = catalog[0]
+            .products
+            .iter()
+            .map(|product| product.variant.clone())
+            .collect();
+        assert_eq!(
+            found,
+            [
+                variant("9", "Blue", Some(0x000A_1BFF)),
+                variant("9", "Odd", None),
+                None,
+                variant("13", "Red", None),
+            ]
+        );
     }
 
     #[test]

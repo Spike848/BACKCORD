@@ -4,10 +4,10 @@
 //! "Server settings" in docs/discord/server-settings.md.
 
 use backcord_discord::{
-    mfa,
+    membership, mfa,
     server_settings::{
-        Ban as DiscordBan, GuildSettings as DiscordSettings, ServerProfile as DiscordProfile,
-        ServerTag as DiscordTag,
+        AGE_RESTRICTED, Ban as DiscordBan, GuildSettings as DiscordSettings,
+        ServerProfile as DiscordProfile, ServerTag as DiscordTag,
     },
 };
 use serde_json::{Map, Value, json};
@@ -18,9 +18,9 @@ use super::{
     *,
 };
 use crate::chat::{
-    ApplicationStatus, Ban, BansAction, GuildSettings, MfaMethod, RoleMember, ServerPicture,
-    ServerProfile, ServerSettingsChange, ServerSettingsPage, ServerTrait, SettingsSection,
-    TagChange, TagSettings,
+    AccessSettings, ApplicationStatus, Ban, BansAction, GuildSettings, MfaMethod, RULES_GATE,
+    RoleMember, ServerPicture, ServerProfile, ServerSettingsChange, ServerSettingsPage,
+    ServerTrait, SettingsSection, TagChange, TagSettings,
 };
 
 /// A server icon as Discord's client crops it, and its preview at the
@@ -135,6 +135,7 @@ pub(super) fn command(
                     | SettingsSection::Template => {
                         super::community::load(&discord, &guild, section).await
                     }
+                    SettingsSection::Access => access(&discord, &guild).await,
                     SettingsSection::Insights => discord
                         .insights(&guild, crate::chat::InsightsTab::Overview)
                         .await
@@ -325,6 +326,10 @@ pub(super) fn command(
                     ServerSettingsChange::Onboarding(setup) => {
                         super::community::save_onboarding(&discord, &guild, setup).await
                     }
+                    ServerSettingsChange::Access {
+                        rules,
+                        age_restricted,
+                    } => save_access(&discord, &guild, rules, age_restricted).await,
                     ServerSettingsChange::Template(action) => {
                         super::community::template(&discord, &guild, action).await
                     }
@@ -553,6 +558,66 @@ async fn save_vanity(
     Ok(ServerSettingsPage::Guild(settings))
 }
 
+/// Access, from the guild and its form for new members, asked while `gate`.
+fn access_page(settings: &GuildSettings, gate: bool, form: &Value) -> ServerSettingsPage {
+    let rules = membership::rules(form);
+    ServerSettingsPage::Access(AccessSettings {
+        way: settings.join_way(),
+        rules_on: gate && !rules.is_empty(),
+        questions: membership::questions(form),
+        age_restricted: settings.age_restricted,
+        rules,
+    })
+}
+
+async fn access(discord: &Discord, guild: &str) -> anyhow::Result<ServerSettingsPage> {
+    let (form, settings) = tokio::join!(discord.member_form(guild), discord.guild_settings(guild));
+    let (form, settings) = (form?, guild_settings(settings?));
+    Ok(access_page(&settings, settings.has(RULES_GATE), &form))
+}
+
+/// Saves what changed on Access: the content level, then the rules in the
+/// form as Discord has it now, whose questions stay as they are.
+async fn save_access(
+    discord: &Discord,
+    guild: &str,
+    rules: Option<(bool, Vec<String>)>,
+    age_restricted: Option<bool>,
+) -> anyhow::Result<ServerSettingsPage> {
+    let settings = match age_restricted {
+        Some(on) => {
+            let level = if on { AGE_RESTRICTED } else { 0 };
+            let body = json!({"owner_configured_content_level": level});
+            discord
+                .stepping_up(|| discord.save_guild_settings(guild, &body))
+                .await?
+        }
+        None => discord.guild_settings(guild).await?,
+    };
+    let settings = guild_settings(settings);
+    let form = discord.member_form(guild).await?;
+    let gate = settings.has(RULES_GATE);
+    let Some((on, rules)) = rules else {
+        return Ok(access_page(&settings, gate, &form));
+    };
+    // Its questions, asked of nobody while the form is off, would be asked
+    // again with the rules.
+    anyhow::ensure!(
+        !on || gate || membership::questions(&form) == 0,
+        "the server rules weren't saved: this server has an application form that's off, which they would turn on. Turn the rules on in Discord's app."
+    );
+    let body = membership::rules_body(&form, gate, on, &rules);
+    let saved = discord
+        .stepping_up(|| discord.save_member_form(guild, &body))
+        .await
+        .map_err(|error| anyhow::anyhow!("the server rules weren't saved: {error}"))?;
+    Ok(access_page(
+        &settings,
+        body["enabled"].as_bool() == Some(true),
+        &saved,
+    ))
+}
+
 /// What Discord's client sends for Server Tag, for `PATCH
 /// /guilds/{id}/profile`: the tag with its badge and colours (null for the
 /// badge's own), or a null tag to take it off.
@@ -596,6 +661,7 @@ pub(super) fn guild_settings(settings: DiscordSettings) -> GuildSettings {
         vanity_code: settings.vanity_code,
         vanity_uses: None,
         official_color: settings.official_color,
+        age_restricted: settings.age_restricted,
     }
 }
 

@@ -357,12 +357,7 @@ impl Plugin {
             if let Some(folder) = file.parent() {
                 let _ = std::fs::create_dir_all(folder);
             }
-            // Beside it, then over it: a crash or a full disk mid-write
-            // leaves the settings saved before whole.
-            let beside = file.with_extension("tmp");
-            if let Err(error) =
-                std::fs::write(&beside, state).and_then(|()| std::fs::rename(&beside, &file))
-            {
+            if let Err(error) = backcord_discord::kept_file::write(&file, state) {
                 tracing::warn!(%error, "couldn't save a VST plug-in's settings");
             }
         }
@@ -370,8 +365,14 @@ impl Plugin {
 
     /// Gives back the settings saved last.
     fn restore(&self) {
-        if let Some(state) = state_file(&self.path).and_then(|file| std::fs::read(file).ok()) {
-            self.set_state(&state);
+        let Some(file) = state_file(&self.path) else {
+            return;
+        };
+        match backcord_discord::kept_file::bytes(&file) {
+            Ok(Some(state)) => self.set_state(&state),
+            Ok(None) => {}
+            // They stay as they are: `save` doesn't write over them.
+            Err(error) => tracing::warn!(%error, "couldn't read a VST plug-in's settings"),
         }
     }
 

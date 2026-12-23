@@ -361,7 +361,10 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   them, a server's button drawing its icon as its heading draws it beside the
   server's name, Frequently Used's a clock and Favorites' a star, each heading
   in a row of its own, tighter than a row of emoji and at the grid's top as the
-  rail's buttons are, and the ones
+  rail's buttons are, which a click folds shut or opens (the stickers' too), kept
+  in `layout.json` (`folded_picker`); a search looks in the folded ones as well,
+  and the rail opens the one it jumps to. The foot says why a locked emoji is,
+  and the ones
   this account may not use where it
   is looking — another server's without Nitro, or in a channel that denies
   Use External Emojis even with it, or an animated one without Nitro — are
@@ -571,9 +574,9 @@ layout together, from 50% to 200%: 5% a step up to 150%, then 10%. Ctrl+0
 returns to 100%. The level shows
 for a moment at the top and is kept in `layout.json`. BACKCORD multiplies the
 display's scale factor by it, so the window lays out in fewer logical pixels,
-and zooming in stops before those would fall below the window's 1000×600
-minimum (narrower, the timeline breaks a line at each word; shorter, the
-full profile and the profile editor have no room for a frame's top), which would make it grow. On Windows that scale is the one of the
+and zooming in stops before those would fall below 800×560, the least every
+screen is laid out for (narrower, the timeline breaks a line at each word; shorter, the
+full profile and the profile editor have no room for a frame's top). On Windows that scale is the one of the
 monitor the window is on, taken again when a move or resize settles: the
 HIGHDPIAWARE compatibility setting holds the window's own scale to the
 primary display's and sends no change on the others. Elsewhere it is the
@@ -596,7 +599,9 @@ buttons. A place is a conversation, a screen of the direct messages (Friends,
 or the requests) or a server's Browse Channels, as in Discord's client; the
 settings open over the window and are not one. A thread beside a channel isn't
 one either. Help opens Discord's support site.
-Inbox opens a popout with Discord's tabs: Unreads, the channels and
+Inbox opens a popout with Discord's tabs: For You, friend requests, events
+and other news for this account, a dot on those not read
+([For You](discord/messages.md#for-you)), Unreads, which it opens on, the channels and
 conversations with unread messages, muted ones only for a mention,
 Mentions, those that mention this account, each with its count (Discord's own
 Mentions tab lists the messages themselves), Bookmarks, the messages
@@ -618,7 +623,9 @@ read (`window_bar::Event::InboxMarkTopRead`, for a keybind) marks the
 Unreads' first channel read, or takes the Mentions' newest message off
 the list and off Discord's recent mentions. Unreads lists at most 20
 (`chat::INBOX_ROOMS`), a Discord one with its newest unread messages, up to
-five: the newest page of the channel, less what was read. A message shows
+five: the newest page of the channel, less what was read. A click on a
+message goes to that message, one on the card's head to its channel, and a
+mention's X takes it off the list. Another tab opens at its top. A message shows
 its mentions and times as the timeline does, its custom emoji by name, and
 one without text says "Sticker" or "Poll". A row opens
 its conversation, and

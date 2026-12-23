@@ -143,10 +143,14 @@ pub(super) fn editor_middle<'a>(
             saving: core.saving,
             may_reset: ready,
             may_save,
-            shake: form::Shake::default(),
+            shake: editor.shake,
             undo: message(Event::Undo),
             save: message(Event::Save),
-            hint: None,
+            hint: editor.refused.then(|| {
+                backcord_iced_kit::i18n::tr(
+                    "You have unsaved changes. Save them, or try again to leave without them.",
+                )
+            }),
         }
         .view(theme);
         middle = middle.push(container(bar).padding(if main { 8 } else { 0 }));
@@ -565,7 +569,11 @@ pub(super) fn editor_names<'a>(
             }
         };
         line = line.push(hover_edit(
-            text(words).size(14).font(font).color(ink),
+            text(words)
+                .size(14)
+                .font(font)
+                .color(ink)
+                .wrapping(text::Wrapping::WordOrGlyph),
             ready,
             message(Event::Edit(Some(Text::Pronouns))),
             inks.ink,

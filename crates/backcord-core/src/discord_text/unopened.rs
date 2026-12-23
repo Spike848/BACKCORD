@@ -126,7 +126,9 @@ pub(super) fn send(
             }
             // With Send Queue, a message Discord held back goes again
             // after the wait Discord asked for, as in an open channel.
-            let Some(wait) = open_channel::queue_wait(queue, tries, asked) else {
+            let Some(wait) = open_channel::queue_wait(queue, tries, asked)
+                .filter(|wait| offline.held(*wait))
+            else {
                 break error;
             };
             tries += 1;

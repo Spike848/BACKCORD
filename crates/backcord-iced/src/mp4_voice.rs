@@ -1,7 +1,5 @@
 //! What the voice plug-ins of settings/pages/mp4_plugins.rs do, on a clock
-//! of their own while a call is on: Muted Mic Alert listens to the
-//! microphone while it's muted and plays the mute sound when it hears
-//! speech; Call Sleep Timer leaves the call when its time is up, a notice
+//! of their own while a call is on: Call Sleep Timer leaves the call when its time is up, a notice
 //! a minute before; Input Mode per Channel puts calls in push to talk or
 //! voice activity by the rule of the call's channel or server.
 
@@ -10,7 +8,6 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use backcord_core::application::{Action, AppState};
-use backcord_core::meter::InputMeter;
 use backcord_core::sounds::Sound;
 use backcord_core::voice::Command;
 use backcord_iced_kit::i18n::tr;
@@ -24,10 +21,6 @@ use crate::settings::mp4_plugins::{self as page, Mp4};
 const EVERY: Duration = Duration::from_millis(500);
 /// How long before the end Call Sleep Timer says so.
 const WARNS: Duration = Duration::from_secs(60);
-/// Muted Mic Alert: how long after muting it starts to listen, and the
-/// least between two of its sounds.
-const SETTLES: Duration = Duration::from_secs(2);
-const APART: Duration = Duration::from_secs(4);
 
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -88,60 +81,7 @@ impl Timer {
     }
 }
 
-/// Muted Mic Alert's ear.
-struct Ear {
-    meter: Option<InputMeter>,
-    microphone: Option<String>,
-    since: Option<Instant>,
-    /// Looks in a row that heard speech.
-    loud: u8,
-    played: Option<Instant>,
-}
-
-impl Ear {
-    const fn new() -> Self {
-        Self {
-            meter: None,
-            microphone: None,
-            since: None,
-            loud: 0,
-            played: None,
-        }
-    }
-
-    /// Whether the sound plays at now, the microphone at level since it
-    /// was muted at since: after two loud looks in a row, and not too soon
-    /// after the last.
-    fn hears(&mut self, level: f32, threshold: f32, since: Instant, now: Instant) -> bool {
-        if level < threshold || now.saturating_duration_since(since) < SETTLES {
-            self.loud = 0;
-            return false;
-        }
-        self.loud = self.loud.saturating_add(1);
-        if self.loud < 2
-            || self
-                .played
-                .is_some_and(|played| now.saturating_duration_since(played) < APART)
-        {
-            return false;
-        }
-        self.loud = 0;
-        self.played = Some(now);
-        true
-    }
-}
-
-/// The level, 0 to 1 over the meter's 60 dB, speech must reach.
-fn threshold(level: usize) -> f32 {
-    match level {
-        0 => 0.75,
-        1 => 0.6,
-        _ => 0.45,
-    }
-}
-
 static TIMER: Mutex<Timer> = Mutex::new(Timer::new());
-static EAR: Mutex<Ear> = Mutex::new(Ear::new());
 /// Input Mode per Channel's rule for the call: 0 none, 1 voice activity,
 /// 2 push to talk.
 static MODE: AtomicU8 = AtomicU8::new(0);
@@ -245,13 +185,9 @@ pub fn synced(app: &App) {
 /// something to end.
 pub fn subscription(app: &App) -> Option<Subscription<Message>> {
     let prefs = &app.layout.prefs;
-    let on = [
-        Mp4::MutedMicAlert,
-        Mp4::SleepTimer,
-        Mp4::InputModePerChannel,
-    ]
-    .into_iter()
-    .any(|mp4| page::is_on(prefs, mp4));
+    let on = [Mp4::SleepTimer, Mp4::InputModePerChannel]
+        .into_iter()
+        .any(|mp4| page::is_on(prefs, mp4));
     let needed = (on && app.client.state().voice.active()) || BUSY.load(Ordering::Relaxed);
     needed.then(|| iced::time::every(EVERY).map(|_| Message::Mp4Voice(Event::Tick)))
 }
@@ -276,38 +212,10 @@ fn tick(app: &mut App) -> Task<Message> {
         timer.step(timed, lasts, now)
     };
 
-    let listens = page::is_on(prefs, Mp4::MutedMicAlert)
-        && active
-        && voice.muted
-        && !voice.deafened
-        && crate::call::voice_ready(voice)
-        && backcord_core::hardening::mic_refusal(active).is_none();
-    let heard = {
-        let mut ear = lock(&EAR);
-        if listens {
-            if ear.meter.is_none() || ear.microphone != voice.microphone {
-                ear.meter = Some(InputMeter::start(voice.microphone.as_deref()));
-                ear.microphone.clone_from(&voice.microphone);
-                ear.since = Some(now);
-                ear.loud = 0;
-            }
-            let level = ear.meter.as_ref().map_or(0.0, InputMeter::level);
-            let since = ear.since.unwrap_or(now);
-            ear.hears(level, threshold(page::alert_level(prefs)), since, now)
-        } else {
-            // Lets go of the microphone.
-            ear.meter = None;
-            ear.since = None;
-            false
-        }
-    };
-    let busy = lock(&TIMER).room.is_some() || lock(&EAR).meter.is_some();
+    let busy = lock(&TIMER).room.is_some();
     BUSY.store(busy || MODE.load(Ordering::Relaxed) != 0, Ordering::Relaxed);
 
     let mut tasks = vec![crate::keybinds::watch_keybinds(app)];
-    if heard {
-        crate::call::play(app, Sound::Mute);
-    }
     match due {
         Due::Nothing => {}
         Due::Warn => {
@@ -353,27 +261,5 @@ mod tests {
         // Moving to another channel starts it again too.
         assert_eq!(timer.step(Some("c"), lasts, at(18 * 60)), Due::Nothing);
         assert_eq!(timer.ends, Some(at(18 * 60) + lasts));
-    }
-
-    #[test]
-    fn the_ear_wants_two_loud_looks_and_keeps_its_sounds_apart() {
-        let mut ear = Ear::new();
-        let muted = Instant::now();
-        let at = |millis: u64| muted + Duration::from_millis(millis);
-        // Just muted: the end of a word doesn't count.
-        assert!(!ear.hears(0.9, 0.6, muted, at(500)));
-        assert!(!ear.hears(0.9, 0.6, muted, at(2_000)));
-        assert!(ear.hears(0.9, 0.6, muted, at(2_500)));
-        // Still talking: not again at once.
-        assert!(!ear.hears(0.9, 0.6, muted, at(3_000)));
-        assert!(!ear.hears(0.9, 0.6, muted, at(3_500)));
-        assert!(ear.hears(0.9, 0.6, muted, at(7_000)));
-        // A quiet look between two loud ones starts the count again.
-        let mut ear = Ear::new();
-        assert!(!ear.hears(0.9, 0.6, muted, at(3_000)));
-        assert!(!ear.hears(0.1, 0.6, muted, at(3_500)));
-        assert!(!ear.hears(0.9, 0.6, muted, at(4_000)));
-        assert!(ear.hears(0.9, 0.6, muted, at(4_500)));
-        assert!(threshold(0) > threshold(1) && threshold(1) > threshold(2));
     }
 }

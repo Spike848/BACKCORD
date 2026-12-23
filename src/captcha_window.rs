@@ -18,7 +18,7 @@ use windows_sys::{
         UI::WindowsAndMessaging::{
             CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect,
             PostMessageW, RegisterClassExW, SW_SHOW, SetForegroundWindow, ShowWindow, WM_APP,
-            WM_CLOSE, WM_SIZE, WNDCLASSEXW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
+            WM_CLOSE, WM_SETFOCUS, WM_SIZE, WNDCLASSEXW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
         },
     },
     w,
@@ -39,6 +39,7 @@ struct Open {
     view: WebView,
     /// After the web view, which goes first.
     window: OwnWindow,
+    url: String,
     _context: WebContext,
     /// How it connects, through the proxy if any, while it lives.
     _way: WebWay,
@@ -75,6 +76,7 @@ impl HasWindowHandle for Window {
 /// Opens the captcha's page at `url` in a window of its own, closing any
 /// other: whether it opened. Links in it elsewhere open in `browse`.
 pub fn open(url: &str, folder: PathBuf, browse: fn(&str)) -> bool {
+    dismissed();
     close();
     let way = match backcord_core::backcord_discord::net::web_way() {
         Ok(way) => way,
@@ -139,6 +141,7 @@ pub fn open(url: &str, folder: PathBuf, browse: fn(&str)) -> bool {
     OPEN.set(Some(Open {
         view,
         window: OwnWindow(window),
+        url: url.to_owned(),
         _context: context,
         _way: way,
     }));
@@ -148,6 +151,15 @@ pub fn open(url: &str, folder: PathBuf, browse: fn(&str)) -> bool {
         SetForegroundWindow(window);
     }
     true
+}
+
+/// Tells who waits for the captcha shown that its window goes unsolved.
+fn dismissed() {
+    OPEN.with_borrow(|open| {
+        if let Some(open) = open {
+            backcord_core::backcord_discord::captcha::closed(&open.url);
+        }
+    });
 }
 
 /// Closes the captcha's window, if one is open.
@@ -233,10 +245,22 @@ unsafe extern "system" fn procedure(
             }
             0
         }
+        // The keys go to the page, not to the window around it.
+        WM_SETFOCUS => {
+            OPEN.with_borrow(|open| {
+                if let Some(open) = open.as_ref().filter(|open| open.window.0 == window) {
+                    let _ = open.view.focus();
+                }
+            });
+            0
+        }
         WM_CLOSE | GO => {
             let ours =
                 OPEN.with_borrow(|open| open.as_ref().is_some_and(|open| open.window.0 == window));
             if ours {
+                if message == WM_CLOSE {
+                    dismissed();
+                }
                 close();
             } else {
                 // SAFETY: a window of this class nothing holds any more.

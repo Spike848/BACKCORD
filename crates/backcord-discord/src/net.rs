@@ -219,6 +219,19 @@ pub fn https_client() -> reqwest::ClientBuilder {
     configure(reqwest::Client::builder()).https_only(true)
 }
 
+/// A client's builder for a plug-in's own requests, with what [`configure`]
+/// sets. With `listed`, for a plug-in kept to the sites it lists, never
+/// through the system's proxy, which would look their names up itself.
+pub fn plugin_client(listed: bool) -> reqwest::ClientBuilder {
+    // A plug-in can ask before any other request has chosen rustls' provider.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    if listed {
+        configure(reqwest::Client::builder().no_proxy())
+    } else {
+        configure(reqwest::Client::builder())
+    }
+}
+
 /// How a web view connects ([`web_way`]); kept for as long as the view lives.
 pub struct WebWay {
     /// What to add to the browser's arguments, with a space before it: none
@@ -1024,15 +1037,11 @@ mod tests {
     /// or tunnel; the others are named here with why.
     #[test]
     fn no_http_client_goes_around_the_proxy() {
-        const OTHERS: [(&str, &str); 7] = [
+        const OTHERS: [(&str, &str); 6] = [
             ("backcord-discord/src/net.rs", "this module"),
             (
                 "backcord-discord/src/translate.rs",
                 "a translation server on this computer",
-            ),
-            (
-                "backcord-core/src/plugins.rs",
-                "refused while a proxy or tunnel is on",
             ),
             ("backcord-core/src/experiment.rs", "Matrix's"),
             ("backcord-core/src/matrix_", "Matrix's"),
@@ -1080,6 +1089,8 @@ mod tests {
                 "ClientBuilder::new()",
                 "reqwest::Client::new()",
                 "reqwest::get(",
+                // The system's DNS, around the encrypted one.
+                "tokio::net::lookup_host(",
             ] {
                 for (at, _) in code.match_indices(made) {
                     let before = code[..at].trim_end_matches("reqwest::");
@@ -1092,7 +1103,8 @@ mod tests {
         }
         assert!(
             around.is_empty(),
-            "make these with net::configure or net::https_client: {around:#?}"
+            "make these with net::configure or net::https_client, and look names up with \
+             net::resolve: {around:#?}"
         );
     }
 

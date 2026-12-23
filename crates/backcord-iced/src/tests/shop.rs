@@ -575,6 +575,59 @@ fn only_the_cards_in_view_are_built_and_play() {
     assert_eq!(app.client.state().shop.in_view[0], "m0", "from the top");
 }
 
+/// A group of variants has one card, whose swatches change it without
+/// opening it; a category's banner is asked for with the cards near it, and
+/// its words stay inside it.
+#[test]
+fn a_groups_card_has_swatches_and_a_category_its_banner() {
+    use backcord_core::chat::ShopVariant;
+    const BANNER: &str = "https://cdn.discordapp.com/app-assets/banner.png";
+    let (mut app, _folder) = shop();
+    change(&mut app, |state| {
+        let catalog = state.shop.catalog.value.as_mut().expect("the preview's");
+        let category = &mut catalog.categories[0];
+        category.banner = Some(BANNER.into());
+        let made = category.products[0].clone();
+        category.products = (0..6)
+            .map(|index| {
+                let mut product = made.clone();
+                product.sku = format!("v{index}");
+                product.name = format!("Ghost {index}");
+                product.variant = Some(ShopVariant {
+                    base: "v".into(),
+                    label: format!("Colour {index}"),
+                    colour: Some(0x0033_66FF),
+                });
+                product
+            })
+            .collect();
+    });
+    assert!(shows(&app, "Ghost 0") && !shows(&app, "Ghost 1"));
+    assert!(shows(&app, "+3"), "three swatches, then how many more");
+    assert!(shows(&app, "Ghostly") && shows(&app, "Spooky things"));
+    let asked = app
+        .client
+        .state()
+        .shop
+        .pictures(true)
+        .any(|it| it == BANNER);
+    assert!(asked, "the banner's picture is asked for");
+    // The second swatch: 14 px each, 4 apart, before the "+3".
+    let more = bounds(&app, "+3");
+    let second = iced::Point::new(more.x - 4.0 - 14.0 - 4.0 - 7.0, more.center_y());
+    interact(&mut app, |ui| {
+        ui.point_at(second);
+        ui.simulate(iced_test::simulator::click());
+    });
+    assert!(shows(&app, "Ghost 1") && !shows(&app, "Ghost 0"));
+    assert_eq!(app.client.state().shop.details, None, "the card stays shut");
+    // Chosen past those shown, it takes the last one's place.
+    app.client
+        .dispatch(Action::Shop(ShopInput::Variant("v5".into())));
+    let _ = app.sync();
+    assert!(shows(&app, "Ghost 5") && shows(&app, "+3"));
+}
+
 /// A name with no spaces and long Italian-length words, for the screens
 /// whose texts must stay inside.
 const LONG_NAME: &str = "DiceyTheMostExtraordinarilyLongApplicationNameWithoutAnySpaces_1234567890";
@@ -647,6 +700,28 @@ fn the_app_directorys_words_stay_inside_a_narrow_column() {
         );
         assert!(spilt.is_empty(), "{room}: {spilt:#?}");
     }
+}
+
+/// Back from an app's page returns to where the results were left; another
+/// page of them, category or search starts at the top.
+#[test]
+fn back_from_an_app_returns_to_its_place_in_the_directory() {
+    use backcord_core::application::DirectoryInput;
+    let (mut app, _folder) = preview();
+    app.client
+        .dispatch(Action::Navigate(Navigation::DirectMessages));
+    app.client.dispatch(Action::OpenDmScreen(DmScreen::Apps));
+    let _ = app.sync();
+    app.app_directory_at = 480.0;
+    let _ = app.update(Message::AppDirectory(DirectoryInput::Open(Some(
+        "1450000000000000001".into(),
+    ))));
+    assert!(app.client.state().app_directory.app.is_some());
+    let _ = app.update(Message::AppDirectory(DirectoryInput::Open(None)));
+    assert!(app.client.state().app_directory.app.is_none());
+    assert_eq!(app.app_directory_at, 480.0);
+    let _ = app.update(Message::AppDirectory(DirectoryInput::Category(None)));
+    assert_eq!(app.app_directory_at, 0.0);
 }
 
 /// Whether the view has `words` anywhere, in view or not.

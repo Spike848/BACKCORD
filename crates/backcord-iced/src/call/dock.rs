@@ -494,7 +494,11 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
             text(backcord_iced_kit::i18n::t(warning))
                 .size(14)
                 .line_height(text::LineHeight::Absolute(17.0.into()))
-                .color(theme.accent)
+                .color(crate::theme::legible(
+                    theme.accent,
+                    theme.sidebar,
+                    theme.text,
+                ))
                 .into(),
         ));
     }
@@ -630,12 +634,11 @@ fn sharing_line<'a>(
             .align_x(Alignment::Start)
             .align_y(Alignment::Center),
         column![
-            text(backcord_iced_kit::i18n::tr("Your screen"))
+            crate::elide::elide(backcord_iced_kit::i18n::tr("Your screen"))
                 .size(14)
-                .line_height(text::LineHeight::Absolute(18.0.into()))
+                .line_height(18.0)
                 .font(BOLD)
-                .color(theme.text)
-                .wrapping(text::Wrapping::None),
+                .color(theme.text),
             watchers_tip(ctx, voice, sharing, words),
         ]
         .width(Length::Fill)

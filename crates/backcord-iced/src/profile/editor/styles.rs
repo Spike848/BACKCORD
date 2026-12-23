@@ -50,11 +50,11 @@ pub(super) fn customize<'a>(
             .size(12)
             .color(theme.muted)
     };
-    // The account's nameplate fills its tile, still and as strong as
+    // The account's nameplate fills its tile, playing and as strong as
     // under the pointer, with the avatar and name over it, as the
     // account card composes it; without one, the empty row and add.
     let nameplate_face: Element<'a, Message> =
-        match crate::members::account_plate(ctx, 42.0, true, false) {
+        match crate::members::account_plate(ctx, 42.0, true, true) {
             Some((plate, palette)) => PlateRow::new(
                 row![
                     ctx.avatar(profile.avatar.as_deref(), &profile.name, 35.0, 17.5, 1.0),
@@ -98,13 +98,29 @@ pub(super) fn customize<'a>(
         None,
         choose(CollectibleKind::Nameplate),
     );
-    let avatar = cell(
-        ctx,
-        ctx.avatar(profile.avatar.as_deref(), &profile.name, 72.0, 36.0, 1.0),
-        100.0,
-        None,
-        avatar_enabled.then(|| message(Event::Pick(ProfilePicture::Avatar))),
-    );
+    // The picture's moving version, on its tile, where it has one.
+    let playing = |url: Option<&str>, side: f32| {
+        let size = Size::new(side, side);
+        url.and_then(backcord_core::chat::moving_banner)
+            .and_then(|url| ctx.moving(&url, size, iced::Rectangle::with_size(size), true))
+    };
+    let avatar =
+        cell(
+            ctx,
+            match playing(profile.avatar.as_deref(), 72.0) {
+                Some(moving) => moving
+                    .forever()
+                    .still(profile.avatar.as_deref().and_then(|url| {
+                        crate::profile::profile_picture(ctx, shown, url, 72, 72, true)
+                    }))
+                    .radius(36.0)
+                    .into(),
+                None => ctx.avatar(profile.avatar.as_deref(), &profile.name, 72.0, 36.0, 1.0),
+            },
+            100.0,
+            None,
+            avatar_enabled.then(|| message(Event::Pick(ProfilePicture::Avatar))),
+        );
     let decoration = cell(
         ctx,
         if profile.decoration.is_some() {
@@ -112,7 +128,7 @@ pub(super) fn customize<'a>(
                 ctx,
                 shown,
                 64.0,
-                false,
+                true,
                 Color::TRANSPARENT,
                 Mode::Card,
             )
@@ -182,13 +198,15 @@ pub(super) fn customize<'a>(
         .banner
         .as_deref()
         .and_then(|url| crate::profile::profile_picture(ctx, shown, url, 100, 100, true));
-    let banner_face: Element<'a, Message> = match banner_still {
-        Some(still) => Pic::new(still, Size::new(100.0, 100.0)).radius(6.0).into(),
-        None if accent.is_none() => text(backcord_iced_kit::i18n::tr("No banner"))
+    let banner_moving = playing(profile.banner.as_deref(), 100.0);
+    let banner_face: Element<'a, Message> = match (banner_moving, banner_still) {
+        (Some(moving), still) => moving.forever().still(still).radius(6.0).into(),
+        (None, Some(still)) => Pic::new(still, Size::new(100.0, 100.0)).radius(6.0).into(),
+        (None, None) if accent.is_none() => text(backcord_iced_kit::i18n::tr("No banner"))
             .size(14)
             .color(theme.muted)
             .into(),
-        None => Space::new().into(),
+        (None, None) => Space::new().into(),
     };
     let banner = cell(
         ctx,
@@ -213,9 +231,10 @@ pub(super) fn customize<'a>(
         None,
         choose(CollectibleKind::Frame),
     );
-    // The badges the profile shows, which open their window.
+    // The badges the profile shows, as many as the tile has room for,
+    // which open their window.
     let mut badge_row = row![].spacing(6).align_y(Alignment::Center);
-    for badge in profile.badges.iter().take(10) {
+    for badge in profile.badges.iter().take(7) {
         if let Some(picture) =
             crate::profile::profile_picture(ctx, shown, &badge.icon, 20, 20, false)
         {

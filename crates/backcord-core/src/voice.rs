@@ -1317,10 +1317,7 @@ pub(crate) struct Chosen {
 
 impl Chosen {
     pub(crate) fn read(path: &Path) -> Self {
-        std::fs::read(path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+        backcord_discord::kept_file::read(path)
     }
 
     pub(crate) fn write(path: Option<&Path>, state: &State) {
@@ -1335,11 +1332,9 @@ impl Chosen {
         // Written beside it, then over it, so a crash or a power cut
         // mid-write leaves the old choices whole: written in place, a short
         // file read as none, and every device went back to the default.
-        let beside = path.with_extension("json.tmp");
         let result = serde_json::to_vec_pretty(&chosen)
             .map_err(std::io::Error::other)
-            .and_then(|bytes| std::fs::write(&beside, bytes))
-            .and_then(|()| std::fs::rename(&beside, path));
+            .and_then(|bytes| backcord_discord::kept_file::write(path, bytes));
         if let Err(error) = result {
             tracing::warn!(%error, "could not remember the chosen devices and stream quality");
         }
@@ -1396,7 +1391,30 @@ pub(crate) fn collect_devices(audio: &PlatformAudio, state: &mut State) {
             name: device.name,
         })
         .collect();
+    let (microphone, speakers) = crate::audio_io::default_names();
+    default_first(&mut state.microphones, microphone);
+    default_first(&mut state.speakers, speakers);
 }
+
+/// Lists the system's default, now the device `name`, first, as PulseAudio
+/// lists it itself: choosing it follows the default as it changes.
+fn default_first(devices: &mut Vec<Device>, name: Option<String>) {
+    if let Some(name) = name
+        && !devices.is_empty()
+    {
+        let name = format!("{DEFAULT}{name}");
+        devices.insert(
+            0,
+            Device {
+                id: device_id("", &name),
+                name,
+            },
+        );
+    }
+}
+
+/// What the system's default is listed with before its name.
+pub(crate) const DEFAULT: &str = "default: ";
 
 /// WebRTC's PulseAudio devices have no GUID, and LiveKit selects only by GUID,
 /// which would always pick the first device. Those devices go by name instead,
@@ -1484,6 +1502,24 @@ mod tests {
         assert!(CameraQuality::bitrate(1920, 1080, 60) > CameraQuality::bitrate(1920, 1080, 30));
         assert_eq!(CameraQuality::bitrate(256, 144, 15), 158);
         assert_eq!(CameraQuality::bitrate(16, 16, 15), 150);
+    }
+
+    #[test]
+    fn the_systems_default_is_listed_first_where_the_system_names_it() {
+        let headset = Device {
+            id: "{0.0.1}".into(),
+            name: "Headset".into(),
+        };
+        let mut devices = vec![headset.clone()];
+        default_first(&mut devices, None);
+        assert_eq!(devices, std::slice::from_ref(&headset));
+        default_first(&mut devices, Some("Speakers".into()));
+        assert_eq!(devices[0].id, "name:default: Speakers");
+        assert_eq!(devices[0].name, "default: Speakers");
+        assert_eq!(devices[1..], [headset]);
+        let mut none = vec![];
+        default_first(&mut none, Some("Speakers".into()));
+        assert!(none.is_empty(), "nothing to choose from");
     }
 
     #[test]

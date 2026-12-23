@@ -133,6 +133,9 @@ Settings › Voice & Video chooses the camera, beside the microphone and
 speakers, and remembers it in `devices.json`. "Test video" films with it in a
 preview there until stopped, or until settings close. An unplugged camera
 gives way to the first one listed until it returns, as audio devices do.
+In a Discord call, a camera that gives no picture for 5 s counts as unplugged
+(`Filming::stalled`): it's opened again, or the first one listed in its place,
+and with none the camera turns off and the call says why.
 `--audio-devices` lists cameras too.
 
 BACKCORD films through libwebrtc's own capture module, which its libwebrtc
@@ -385,7 +388,11 @@ chosen one is tried again 30 s on, twice as long after each failure, up to
 sink's or source's name with its index, which a device gets anew each time
 it comes back, so even a short gap brings the stream back. On Windows it's
 the endpoint id, the default's while the chosen device is gone, so the
-default also follows Windows when it changes. While nothing opens, the
+default also follows Windows when it changes. Windows lists only real
+devices, so BACKCORD puts "Default (…)", with the default's name now, first
+in its lists (`voice::default_first`); choosing it goes back to following
+the default. Speakers chosen in a call play the watched streams' sound too,
+at once. While nothing opens, the
 stream keeps time with silence and tries again every half second. Settings
 show a chosen device that isn't connected last in its list, as "(not
 connected)", by the name it was last listed with; the call plays on the

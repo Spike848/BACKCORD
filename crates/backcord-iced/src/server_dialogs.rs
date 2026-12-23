@@ -165,6 +165,8 @@ pub enum Event {
     /// A group's Change icon: the system's dialog, then the file chosen.
     GroupIcon,
     GroupIconPicked(Option<String>),
+    /// Remove Icon: the group's goes as the dialog is saved.
+    GroupIconRemove,
     SaveChannel,
     CloseChannel,
     Leave,
@@ -710,6 +712,7 @@ impl Dialogs {
                 });
             }
             Event::GroupIconPicked(None) => return Task::none(),
+            Event::GroupIconRemove => Action::GroupIcon(Some(String::new())),
             Event::GroupIconPicked(Some(path)) => Action::GroupIcon(Some(path)),
             Event::SaveChannel => {
                 // The core ignores a save while one is under way.
@@ -1920,8 +1923,22 @@ impl<'a> View<'a> {
         let (avatar, name) = group.map_or((None, ""), |group| {
             (group.avatar.as_deref(), group.name.as_str())
         });
-        let face = self.cx.avatar(avatar, name, 64.0, 32.0, 1.0);
+        let removed = chosen == Some("");
+        let removable = !removed && (avatar.is_some() || chosen.is_some());
+        let avatar = avatar.filter(|_| !removed);
+        // The file chosen as it will show, cut round; the icon there is for
+        // one that doesn't read.
+        let picked = chosen
+            .filter(|path| !path.is_empty())
+            .and_then(new_server::chosen_icon);
+        let face: Element<'a, Message> = match picked {
+            Some(picture) => crate::widgets::Pic::square(picture, 64.0)
+                .radius(32.0)
+                .into(),
+            None => self.cx.avatar(avatar, name, 64.0, 32.0, 1.0),
+        };
         let said = match chosen {
+            Some("") => backcord_iced_kit::i18n::tr("The icon goes when you save.").to_owned(),
             Some(path) => std::path::Path::new(path)
                 .file_name()
                 .map(|file| file.to_string_lossy().into_owned())
@@ -1931,12 +1948,20 @@ impl<'a> View<'a> {
         row![
             face,
             column![
-                action(
+                row![action(
                     theme,
                     backcord_iced_kit::i18n::tr("Change Icon"),
                     Kind::Primary,
                     Some(message(Event::GroupIcon)),
-                ),
+                ),]
+                .push(removable.then(|| action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Remove Icon"),
+                    Kind::Plain,
+                    Some(message(Event::GroupIconRemove)),
+                )))
+                .spacing(8)
+                .wrap(),
                 text(said).size(12).color(theme.muted),
             ]
             .spacing(6)
@@ -2512,6 +2537,21 @@ mod tests {
         });
         assert_eq!(open(&state), Some(Which::Guide));
         assert!(is_open(&state), "Escape closes it, not the channel");
+    }
+
+    /// The icon chosen for a group shows before it's saved; a file that
+    /// isn't a picture leaves the one there.
+    #[test]
+    fn a_chosen_icon_is_read_and_a_file_that_is_no_picture_is_not() {
+        let folder = tempfile::tempdir().unwrap();
+        let picture = folder.path().join("icon.png");
+        image::RgbaImage::from_pixel(40, 20, image::Rgba([255, 0, 0, 255]))
+            .save(&picture)
+            .unwrap();
+        assert!(new_server::chosen_icon(&picture.to_string_lossy()).is_some());
+        let words = folder.path().join("words.png");
+        std::fs::write(&words, "not a picture").unwrap();
+        assert!(new_server::chosen_icon(&words.to_string_lossy()).is_none());
     }
 
     #[test]

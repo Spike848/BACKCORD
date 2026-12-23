@@ -95,7 +95,7 @@ pub fn heading<'a, M: Clone + 'a>(
         .size(12)
         .font(BOLD)
         .color(theme.muted)
-        .wrapping(text::Wrapping::None)
+        .wrapping(text::Wrapping::WordOrGlyph)
         .into()
 }
 
@@ -169,15 +169,13 @@ pub fn buttons<'a, M: Clone + 'a>(
         .into()
 }
 
-/// Something beside a thing that stretches: a label and its button.
+/// Something beside a thing that stretches: a label and its button, the
+/// button under the label where the label would have no room beside it.
 pub fn beside<'a, M: Clone + 'a>(
     stretched: impl Into<Element<'a, M>>,
     end: impl Into<Element<'a, M>>,
 ) -> Element<'a, M> {
-    row![container(stretched).width(Length::Fill), end.into()]
-        .spacing(12)
-        .align_y(Alignment::Center)
-        .into()
+    crate::widgets::beside::beside(container(stretched).width(Length::Fill), end).into()
 }
 
 /// Two columns that take half the width each, whatever is in them, as
@@ -292,8 +290,9 @@ impl<'a, M: Clone + 'a> Switch<'a, M> {
                 iced::widget::tooltip::Position::Top,
             ));
         }
+        // What follows a label that takes the whole row goes under it.
         let line = row![
-            container(label).width(Length::Fill),
+            container(label.wrap()).width(Length::Fill),
             toggle_of(theme, self.on, self.message.clone(), key)
         ]
         .spacing(12)
@@ -427,7 +426,7 @@ pub fn tri_line<'a, M: Clone + 'a>(
     }
     column![
         row![
-            container(label).width(Length::Fill),
+            container(label.wrap()).width(Length::Fill),
             tri_state(look, state, on.filter(|_| usable))
         ]
         .spacing(12)
@@ -687,14 +686,9 @@ impl<'a, M: Clone + 'a> Dropdown<'a, M> {
         let face = row![]
             .push(mark)
             .push(
-                container(
-                    text(shown)
-                        .size(16)
-                        .color(ink)
-                        .wrapping(text::Wrapping::None),
-                )
-                .width(Length::Fill)
-                .clip(true),
+                container(crate::elide::elide(shown).size(16).color(ink))
+                    .width(Length::Fill)
+                    .clip(true),
             )
             .push(look.glyph(
                 if self.open {
@@ -759,10 +753,9 @@ impl<'a, M: Clone + 'a> Dropdown<'a, M> {
                     .get(index)
                     .and_then(Option::as_ref)
                     .map(|mark| mark.view(look, true));
-                let words = text(option.clone())
+                let words = crate::elide::elide(option.clone())
                     .size(16)
-                    .color(theme.text)
-                    .wrapping(text::Wrapping::None);
+                    .color(theme.text);
                 let line = row![]
                     .push(mark)
                     .push(container(words).width(Length::Fill).clip(true))
@@ -935,26 +928,21 @@ pub fn readout<'a, M: Clone + 'a>(
         (value, theme.text, SEMIBOLD)
     };
     let (sunken, accent) = (theme.sunken, theme.accent);
-    container(
-        text(shown)
-            .size(14)
-            .font(font)
-            .color(ink)
-            .wrapping(text::Wrapping::None),
-    )
-    .padding([0, 12])
-    .height(BOX)
-    .align_y(Alignment::Center)
-    .clip(true)
-    .style(move |_| container::Style {
-        background: Some(sunken.into()),
-        border: Border {
-            color: accent,
-            width: if ring { 2.0 } else { 0.0 },
-            radius: 8.0.into(),
-        },
-        ..Default::default()
-    })
+    container(crate::elide::elide(shown).size(14).font(font).color(ink))
+        .width(Length::Shrink)
+        .padding([0, 12])
+        .height(BOX)
+        .align_y(Alignment::Center)
+        .clip(true)
+        .style(move |_| container::Style {
+            background: Some(sunken.into()),
+            border: Border {
+                color: accent,
+                width: if ring { 2.0 } else { 0.0 },
+                radius: 8.0.into(),
+            },
+            ..Default::default()
+        })
 }
 
 /// A keybind's keys in their box, `width` wide: while recording
@@ -1065,12 +1053,7 @@ pub fn colour_row<'a, M: Clone + 'a>(
             .gap(6.0)
             .outside(close)
             .into();
-    let mut words = column![
-        text(name)
-            .size(14)
-            .color(theme.text)
-            .wrapping(text::Wrapping::None)
-    ];
+    let mut words = column![crate::elide::elide(name).size(14).color(theme.text)];
     if wrong {
         words = words.push(
             text(crate::i18n::tr("Not a colour"))
@@ -1326,6 +1309,8 @@ pub fn area<'a, M: Clone + 'a>(
     .enabled(enabled)
     // Enter has nothing to send here: it breaks the line.
     .breaks()
+    // Tab and Shift+Tab go among the form's fields.
+    .passes(|key, _, _| *key == iced::keyboard::Key::Named(iced::keyboard::key::Named::Tab))
     .size(14.0)
     .line_height(AREA_LINE)
     .lines(AREA_LINES)

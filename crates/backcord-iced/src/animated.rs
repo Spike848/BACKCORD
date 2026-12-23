@@ -183,7 +183,8 @@ impl Players {
         }
         self.balanced.set(Some((now, spent)));
         // Microseconds over milliseconds: milliseconds a second.
-        let decoding = spent.saturating_sub(before) / (took.as_millis() as u64).max(1);
+        let decoding =
+            spent.saturating_sub(before) / (took.as_millis() as u64).max(1) / budget::share();
         let mut playing = self.playing.borrow_mut();
         let bytes: usize = playing
             .values()

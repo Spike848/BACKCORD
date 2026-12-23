@@ -691,7 +691,15 @@ impl<'a> View<'a> {
                 ]
                 .spacing(2)
                 .width(Length::Fill),
-                text(tr("Change")).size(14).font(MEDIUM).color(theme.accent)
+                text(tr("Change"))
+                    .size(14)
+                    .font(MEDIUM)
+                    // The accent, or as near it as reads on the card.
+                    .color(crate::theme::legible(
+                        theme.accent,
+                        theme.raised,
+                        theme.text
+                    ))
             ]
             .spacing(12)
             .align_y(Alignment::Center),
@@ -1067,19 +1075,17 @@ impl<'a> View<'a> {
     fn ban_row(self, user: &'a RoleMember) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let mut names = column![
-            text(user.name.as_str())
+            crate::elide::elide(user.name.as_str())
                 .size(16)
                 .font(SEMIBOLD)
                 .color(theme.text)
-                .wrapping(text::Wrapping::None)
         ]
         .spacing(2);
         if let Some(username) = &user.username {
             names = names.push(
-                text(username.as_str())
+                crate::elide::elide(username.as_str())
                     .size(14)
-                    .color(theme.secondary)
-                    .wrapping(text::Wrapping::None),
+                    .color(theme.secondary),
             );
         }
         let row = button(
@@ -1131,11 +1137,10 @@ impl<'a> View<'a> {
         // Discord's title is the username alone.
         let name = user.username.as_deref().unwrap_or(&user.name);
         let mut body = column![
-            text(name)
+            crate::elide::elide(name)
                 .size(20)
                 .font(BOLD)
-                .color(theme.text)
-                .wrapping(text::Wrapping::None),
+                .color(theme.text),
             column![
                 text(backcord_iced_kit::i18n::tr("Ban Reason"))
                     .size(14)
@@ -1409,14 +1414,9 @@ impl<'a> View<'a> {
             (theme.faint, theme.faint)
         };
         let name = |name: &'a str, ink: Color| {
-            container(
-                text(name)
-                    .size(16)
-                    .color(ink)
-                    .wrapping(text::Wrapping::None),
-            )
-            .width(Length::Fill)
-            .clip(true)
+            container(crate::elide::elide(name).size(16).color(ink))
+                .width(Length::Fill)
+                .clip(true)
         };
         let shown = row![
             chosen.mark,

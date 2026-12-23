@@ -8,10 +8,10 @@
 
 use backcord_core::{
     application::Action,
-    chat::{ChatMessage, Poll},
+    chat::{ChatMessage, Poll, PollClosed},
 };
 use iced::{
-    Alignment, Border, Element, Length, Padding, Task,
+    Alignment, Border, Element, Length, Padding, Point, Task,
     widget::{Space, button, column, container, row, text},
 };
 
@@ -169,6 +169,89 @@ pub fn estimate(poll: &Poll) -> f32 {
     16.0 * 2.0 + 24.0 + 20.0 + poll.answers.len() as f32 * (ANSWER + 8.0) + 40.0
 }
 
+/// A closed poll's card's height, for estimates.
+pub const CLOSED: f32 = 68.0;
+
+/// The card under a closed poll's notice, as Discord's client draws it: the
+/// winning answer with its share and votes, or that nobody won, and View
+/// Poll, which goes to the poll; `interactive` in the timeline alone, as a
+/// click on a found message goes to it.
+pub fn closed_view<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    message: &'a ChatMessage,
+    closed: &'a PollClosed,
+    interactive: bool,
+) -> Element<'a, Message> {
+    use backcord_iced_kit::i18n::{t, tr};
+    let theme = ctx.look.theme;
+    let mut line = row![].spacing(10).align_y(Alignment::Center);
+    let (title, under) = if let Some(winner) = &closed.winner {
+        if let Some(emoji) = poll_emoji(ctx, message, winner.emoji.as_deref()) {
+            line = line.push(emoji);
+        }
+        let won = match winner.percent {
+            Some(percent) => t(format!("Winning answer \u{2022} {percent}%")),
+            None => tr("Winning answer").to_owned(),
+        };
+        let votes = t(votes_text(winner.votes));
+        (winner.text.as_str(), format!("{won} \u{2022} {votes}"))
+    } else {
+        let why = if closed.tied {
+            tr("The results were tied")
+        } else {
+            tr("There was no winner")
+        };
+        (why, t(votes_text(closed.total)))
+    };
+    let mut name = row![].spacing(6).align_y(Alignment::Center);
+    // An answer may be its emoji alone.
+    if !title.is_empty() {
+        name = name.push(
+            text(title)
+                .size(16)
+                .font(SEMIBOLD)
+                .color(theme.text)
+                .wrapping(text::Wrapping::WordOrGlyph),
+        );
+    }
+    if closed.winner.is_some() {
+        name = name.push(ctx.look.glyph(Icon::Check, 16, theme.accent));
+    }
+    line = line.push(
+        column![
+            name,
+            text(under)
+                .size(14)
+                .color(theme.secondary)
+                .wrapping(text::Wrapping::WordOrGlyph),
+        ]
+        .spacing(2)
+        .width(Length::Fill),
+    );
+    if let Some(poll) = closed.poll.as_ref().filter(|_| interactive) {
+        let link = format!("{}{poll}", crate::links::JUMP_LINK);
+        line = line.push(
+            action(
+                theme,
+                tr("View Poll"),
+                Kind::Plain,
+                Some(Message::Link(link, Point::ORIGIN)),
+            )
+            .small(),
+        );
+    }
+    let (ground, edge) = (crate::mq10::glass_card(theme, theme.sidebar), theme.line);
+    container(
+        container(line)
+            .padding([10, 12])
+            .width(Length::Fill)
+            .max_width(WIDTH)
+            .style(move |_| crate::style::outlined(ground, edge, 8.0)),
+    )
+    .padding(Padding::ZERO.top(4))
+    .into()
+}
+
 /// A message's poll's card.
 pub fn view<'a>(
     ctx: crate::ctx::Ctx<'a>,
@@ -215,6 +298,7 @@ fn card<'a>(
             .size(18)
             .font(BOLD)
             .color(theme.text)
+            .wrapping(text::Wrapping::WordOrGlyph)
     ]
     .spacing(8);
     let prompt = match (closed, poll.multiselect) {
@@ -248,6 +332,7 @@ fn card<'a>(
                 .size(16)
                 .font(SEMIBOLD)
                 .color(theme.text)
+                .wrapping(text::Wrapping::WordOrGlyph)
                 .width(Length::Fill),
         );
         if results {

@@ -217,23 +217,25 @@ impl<'a> View<'a> {
     pub(super) fn member_names(self, member: &'a RoleMember) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let mut names = row![
-            text(member.name.as_str())
+            crate::elide::elide(member.name.as_str())
                 .size(14)
                 .font(SEMIBOLD)
                 .color(theme.text)
-                .wrapping(text::Wrapping::None)
         ]
+        .width(Length::Shrink)
         .spacing(6)
         .align_y(Alignment::Center);
         if let Some(username) = &member.username {
             names = names.push(
-                text(username.as_str())
+                crate::elide::elide(username.as_str())
                     .size(14)
-                    .color(theme.muted)
-                    .wrapping(text::Wrapping::None),
+                    .color(theme.muted),
             );
         }
-        container(names).width(Length::Fill).clip(true).into()
+        container(names.width(Length::Shrink))
+            .width(Length::Fill)
+            .clip(true)
+            .into()
     }
 
     /// Add members: a search of the server's members, each with a box to

@@ -394,8 +394,10 @@ impl Application {
             };
             section.push(thread.clone());
         }
+        // Looked up, not searched for: a forum has thousands of both.
+        let listed: HashSet<&str> = known.iter().map(|thread| thread.room.as_str()).collect();
         for thread in &list.archived {
-            if !known.iter().any(|known| known.room == thread.room) {
+            if !listed.contains(thread.room.as_str()) {
                 sections.older.push(thread.clone());
             }
         }
@@ -619,6 +621,24 @@ impl Application {
                 location: form.location,
             },
         ))]
+    }
+
+    /// Lets go of the form as something else shows: its first message,
+    /// which had left the channel's draft, is that draft again.
+    pub(super) fn drop_new_thread(&mut self) -> Vec<Effect> {
+        let Some(form) = self.state.new_thread.take() else {
+            return vec![];
+        };
+        if form.body.trim().is_empty() {
+            return vec![];
+        }
+        let (room, body) = (form.room, form.body);
+        let body = match self.state.drafts.get(&room) {
+            Some(written) if !written.trim().is_empty() => format!("{body}\n{written}"),
+            _ => body,
+        };
+        self.state.drafts.insert(room.clone(), body.clone());
+        vec![Effect::Backend(Command::SaveDraft { room, body })]
     }
 
     /// Closes the form, as its close button does, asking first when

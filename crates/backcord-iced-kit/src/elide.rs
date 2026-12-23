@@ -210,19 +210,187 @@ struct State {
     /// ⊹) moves the whole line off the baseline the rest of the window's
     /// text has.
     lift: f32,
-    /// The whole text's width, and where a line of "A" sits, as last
-    /// shaped: a new room the whole text still fits in, as a window or a
-    /// panel resizes, needs no shaping at all.
+    /// The whole text's width as last shaped: a new room the whole text
+    /// still fits in, as a window or a panel resizes, needs no shaping at
+    /// all.
     natural: f32,
-    plain_baseline: f32,
-    /// The ellipsis' width, shaped once per text.
-    tail: Option<f32>,
+    /// The text in its gradient's colours as they stand still, each letter
+    /// in its own, so it's drawn once rather than once for each letter.
+    tinted: Option<Tinted>,
     /// When its gradient began to flow, and how far through a run it is.
     began: Option<Instant>,
     phase: f32,
 }
 
+/// A gradient's text, its letters' colours in its spans.
+struct Tinted {
+    stops: Vec<Color>,
+    alpha: f32,
+    shown: Paragraph,
+    /// What it's drawn in: opaque, as the letters have their own alpha,
+    /// and never seen. The CPU's renderer tells one drawing from the last
+    /// by this colour, not by the spans', so it follows from the stops.
+    ink: Color,
+}
+
+impl Tinted {
+    fn suits(&self, stops: &[Color], alpha: f32) -> bool {
+        self.stops == stops && self.alpha == alpha
+    }
+}
+
+/// What every line in one font at one size is set by: where a line of "A"
+/// sits, and how wide the ellipsis is.
+#[derive(Clone, Copy)]
+struct Plain {
+    size: f32,
+    line_height: LineHeight,
+    font: Font,
+    version: iced::advanced::graphics::text::Version,
+    baseline: f32,
+    tail: f32,
+}
+
+thread_local! {
+    /// Those worked out, a few for each font: a list's rows share them, so
+    /// a row that comes into view shapes its own words alone. A font
+    /// loaded since makes them again.
+    static PLAINS: std::cell::RefCell<Vec<Plain>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many texts were shaped on this thread.
+    static SHAPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Shapes `text` on one line.
+fn shape(text: text::Text<&str, Font>) -> Paragraph {
+    #[cfg(test)]
+    SHAPED.set(SHAPED.get() + 1);
+    Paragraph::with_text(text)
+}
+
+/// Where `paragraph`'s first line sits.
+fn baseline(paragraph: &Paragraph) -> f32 {
+    paragraph
+        .buffer()
+        .layout_runs()
+        .next()
+        .map_or(0.0, |run| run.line_y)
+}
+
 impl State {
+    /// What lines in its font at its size share.
+    fn plain(&self) -> Plain {
+        let known = PLAINS.with_borrow(|plains| {
+            plains
+                .iter()
+                .find(|plain| {
+                    plain.size == self.size
+                        && plain.line_height == self.line_height
+                        && plain.font == self.font
+                        && plain.version == self.version
+                })
+                .copied()
+        });
+        if let Some(known) = known {
+            return known;
+        }
+        let unbounded = Size::new(f32::INFINITY, f32::INFINITY);
+        let made = Plain {
+            size: self.size,
+            line_height: self.line_height,
+            font: self.font,
+            version: self.version,
+            baseline: baseline(&shape(self.text("A", unbounded, self.line_height))),
+            tail: shape(self.text(ELLIPSIS, unbounded, self.line_height)).min_width(),
+        };
+        PLAINS.with_borrow_mut(|plains| {
+            plains.retain(|plain| plain.version == made.version);
+            // More sizes than a window shows, as a slider drags one.
+            if plains.len() >= 64 {
+                plains.clear();
+            }
+            plains.push(made);
+        });
+        made
+    }
+
+    /// Keeps `content`, as shown, in the colours of `stops` at `alpha`.
+    /// Its letters stay the ones shaped: only their colours differ.
+    fn tint(&mut self, content: &str, stops: &[Color], alpha: f32) {
+        if stops.len() < 2 {
+            self.tinted = None;
+            return;
+        }
+        if self
+            .tinted
+            .as_ref()
+            .is_some_and(|tinted| tinted.suits(stops, alpha))
+        {
+            return;
+        }
+        self.tinted = None;
+        // Letters count from their own line's start.
+        if self.shown.buffer().lines.len() != 1 {
+            return;
+        }
+        let content = self.cut.as_deref().unwrap_or(content);
+        let width = self.width.max(1.0);
+        let mut letters: Vec<(usize, Color)> = Vec::new();
+        for run in self.shown.buffer().layout_runs() {
+            for glyph in run.glyphs {
+                let along = ((glyph.x + glyph.w / 2.0) / width).clamp(0.0, 1.0);
+                let ink = Color {
+                    a: alpha,
+                    ..along_stops(stops, along)
+                };
+                letters.push((glyph.start, ink));
+            }
+        }
+        letters.sort_by_key(|(start, _)| *start);
+        letters.dedup_by_key(|(start, _)| *start);
+        let mut spans: Vec<text::Span<'_, (), Font>> = Vec::with_capacity(letters.len());
+        for (place, (start, ink)) in letters.iter().enumerate() {
+            let from = if place == 0 { 0 } else { *start };
+            let to = letters
+                .get(place + 1)
+                .map_or(content.len(), |(next, _)| *next);
+            let Some(letter) = content.get(from..to) else {
+                return;
+            };
+            spans.push(text::Span::new(letter).color(*ink));
+        }
+        if spans.is_empty() {
+            return;
+        }
+        #[cfg(test)]
+        SHAPED.set(SHAPED.get() + 1);
+        let shown = Paragraph::with_spans(text::Text {
+            content: spans.as_slice(),
+            bounds: Size::new(f32::INFINITY, f32::INFINITY),
+            size: Pixels(self.size),
+            line_height: self.line_height,
+            font: self.font,
+            align_x: text::Alignment::Default,
+            align_y: iced::alignment::Vertical::Top,
+            shaping: Shaping::Advanced,
+            wrapping: Wrapping::None,
+        });
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for stop in stops {
+            std::hash::Hash::hash(&stop.into_rgba8(), &mut hasher);
+        }
+        let [red, green, blue, ..] = std::hash::Hasher::finish(&hasher).to_le_bytes();
+        self.tinted = Some(Tinted {
+            stops: stops.to_vec(),
+            alpha,
+            shown,
+            ink: Color::from_rgb8(red, green, blue),
+        });
+    }
+
     fn text<'t>(
         &self,
         content: &'t str,
@@ -308,8 +476,7 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
             width: 0.0,
             lift: 0.0,
             natural: 0.0,
-            plain_baseline: 0.0,
-            tail: None,
+            tinted: None,
             began: None,
             phase: 0.0,
         })
@@ -354,41 +521,30 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
                 state.version = version;
             }
             state.room = room;
+            state.tinted = None;
+            let plain = state.plain();
             let unbounded = Size::new(f32::INFINITY, f32::INFINITY);
-            let whole = Paragraph::with_text(state.text(&self.content, unbounded, line_height));
+            let whole = shape(state.text(&self.content, unbounded, line_height));
             let natural = whole.min_width();
             state.natural = natural;
             state.cut = None;
             state.shown = if natural <= room + 0.5 {
                 whole
             } else {
-                let tail = match state.tail.filter(|_| !changed) {
-                    Some(tail) => tail,
-                    None => Paragraph::with_text(state.text(ELLIPSIS, unbounded, line_height))
-                        .min_width(),
-                };
-                state.tail = Some(tail);
-                let end = self.content.floor_char_boundary(cut_at(&whole, room, tail));
+                let end = self
+                    .content
+                    .floor_char_boundary(cut_at(&whole, room, plain.tail));
                 let kept = self.content[..end].trim_end();
                 let cut = format!("{kept}{ELLIPSIS}");
-                let shown = Paragraph::with_text(state.text(&cut, unbounded, line_height));
+                let shown = shape(state.text(&cut, unbounded, line_height));
                 state.cut = Some(cut);
                 shown
             };
             state.width = state.shown.min_width().min(room);
-            let baseline = |paragraph: &Paragraph| {
-                paragraph
-                    .buffer()
-                    .layout_runs()
-                    .next()
-                    .map_or(0.0, |run| run.line_y)
-            };
-            if changed || state.plain_baseline == 0.0 {
-                let plain = Paragraph::with_text(state.text("A", unbounded, line_height));
-                state.plain_baseline = baseline(&plain);
-            }
-            state.lift = state.plain_baseline - baseline(&state.shown);
+            state.lift = plain.baseline - baseline(&state.shown);
         }
+        // The same words may have come in other colours.
+        state.tint(&self.content, &self.stops, self.color.a);
         let height = state.shown.min_bounds().height;
         let width = if self.centred {
             limits.max().width
@@ -488,6 +644,15 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
                 self.color
             };
             renderer.fill_paragraph(&state.shown, iced::Point::new(x, y), ink, clip);
+        } else if let Some(tinted) = state.tinted.as_ref().filter(|tinted| {
+            // As its colours flow each frame has others, and while it fades,
+            // or is kept to fade once it's gone, the GPU's renderer takes
+            // the fade of a text's one colour alone.
+            state.phase == 0.0
+                && tinted.suits(&self.stops, self.color.a)
+                && crate::renderer::plain()
+        }) {
+            renderer.fill_paragraph(&tinted.shown, iced::Point::new(x, y), tinted.ink, clip);
         } else {
             // Each glyph in the colour where its middle falls, the text drawn
             // again clipped across to it.
@@ -589,6 +754,114 @@ mod tests {
             }
             assert!((last - along).abs() < 1e-3, "a run ends where it began");
         }
+    }
+
+    /// A list's row that comes into view shapes its own words: where its
+    /// font's lines sit and how wide the ellipsis is are known from the
+    /// rows before.
+    #[test]
+    fn a_row_shapes_its_own_words_alone() {
+        crate::testing::install_fonts();
+        const ROWS: usize = 10;
+        let shaped = |room: f32| {
+            let before = super::SHAPED.get();
+            let rows = (0..ROWS).map(|row| {
+                let words = format!("Someone with a long name {row}");
+                container(elide(words).size(13.5)).width(room).into()
+            });
+            let list: iced::Element<'_, Message> = iced::widget::column(rows).into();
+            drop(Simulator::with_size(
+                Settings::default(),
+                Size::new(400.0, 400.0),
+                list,
+            ));
+            super::SHAPED.get() - before
+        };
+        // A font another test loads meanwhile makes what's shared again:
+        // the fewest of a few tries is the rows' own.
+        let fewest = |room| (0..5).map(|_| shaped(room)).min().expect("a try");
+        assert!(fewest(300.0) <= ROWS + 2, "each once, whole");
+        assert!(
+            fewest(60.0) <= 2 * ROWS + 2,
+            "each whole to see where it's cut, then cut"
+        );
+    }
+
+    /// A gradient role's name is drawn once, each letter in its colour, in
+    /// the places the plain text has them; the letters' colours follow the
+    /// stops, and one still name shapes nothing as it's laid out again.
+    #[test]
+    fn a_gradients_letters_keep_their_places_and_take_their_colours() {
+        use iced::{
+            Color, Font, Pixels,
+            advanced::{Widget, layout::Limits, renderer::Headless as _, widget::Tree},
+        };
+        type Line = dyn Widget<Message, iced::Theme, iced::Renderer>;
+        crate::testing::install_fonts();
+        let renderer = iced_test::futures::futures::executor::block_on(iced::Renderer::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            None,
+        ))
+        .expect("a headless renderer");
+        let red = Color::from_rgb(1.0, 0.0, 0.0);
+        let blue = Color::from_rgb(0.0, 0.0, 1.0);
+        let green = Color::from_rgb(0.0, 1.0, 0.0);
+        let name = |stops: Vec<Color>| elide("Zoë of the ferry").size(16).gradient(stops);
+        let limits = Limits::new(Size::ZERO, Size::new(300.0, 40.0));
+        let lay = |tree: &mut Tree, mut line: super::Elide<'static>| {
+            let line: &mut Line = &mut line;
+            line.layout(tree, &renderer, &limits);
+        };
+        let first = name(vec![red, blue]);
+        let line: &Line = &first;
+        let mut tree = Tree {
+            tag: line.tag(),
+            state: line.state(),
+            children: Vec::new(),
+        };
+        lay(&mut tree, first);
+        let letters = |paragraph: &super::Paragraph| -> Vec<(usize, f32, Option<[u8; 4]>)> {
+            paragraph
+                .buffer()
+                .layout_runs()
+                .flat_map(|run| run.glyphs.iter())
+                .map(|glyph| {
+                    (
+                        glyph.start,
+                        glyph.x,
+                        glyph.color_opt.map(|color| color.as_rgba()),
+                    )
+                })
+                .collect()
+        };
+        let state = tree.state.downcast_ref::<super::State>();
+        let tinted = state.tinted.as_ref().expect("its letters' colours");
+        let (plain, coloured) = (letters(&state.shown), letters(&tinted.shown));
+        assert_eq!(plain.len(), coloured.len());
+        for (plain, coloured) in plain.iter().zip(&coloured) {
+            assert_eq!((plain.0, plain.1), (coloured.0, coloured.1));
+            assert!(coloured.2.is_some(), "every letter has its colour");
+        }
+        let first = coloured[0].2.expect("a colour");
+        let last = coloured[coloured.len() - 1].2.expect("a colour");
+        assert!(first[0] > first[2] && last[2] > last[0], "red to blue");
+        let ink = tinted.ink;
+        // Laid out again the same, as after every message.
+        let before = super::SHAPED.get();
+        let version = tree.state.downcast_ref::<super::State>().version;
+        lay(&mut tree, name(vec![red, blue]));
+        let state = tree.state.downcast_ref::<super::State>();
+        if state.version == version {
+            assert_eq!(super::SHAPED.get(), before);
+        }
+        // Another gradient: the CPU's renderer sees another drawing.
+        lay(&mut tree, name(vec![red, green]));
+        let state = tree.state.downcast_ref::<super::State>();
+        assert_ne!(state.tinted.as_ref().expect("tinted").ink, ink);
+        // None: nothing kept.
+        lay(&mut tree, name(Vec::new()));
+        assert!(tree.state.downcast_ref::<super::State>().tinted.is_none());
     }
 
     #[test]

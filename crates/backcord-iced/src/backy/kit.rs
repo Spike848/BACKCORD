@@ -571,7 +571,8 @@ pub fn tabs<'a>(
             .style(lit_style(None, wash, 4.0))
             .into()
     }))
-    .spacing(4);
+    .spacing(4)
+    .wrap();
     column![tabs, controls::bar(line, Length::Fill, 1)].into()
 }
 

@@ -11,7 +11,7 @@
 //! read as it's drawn; it closes on Escape, its X or a click outside.
 
 use backcord_core::application::{
-    Action, AuditRow, Fetched, MenuChoice, ModView, PermissionsOf, network_id,
+    Action, AuditRow, Fetched, MenuChoice, ModView, PermissionsOf, RoleChoice, network_id,
 };
 use backcord_core::chat::{MemberChange, ModViewMessage, ModViewMessages, SettingsSection};
 use backcord_iced_kit::i18n::{t, tr};
@@ -200,16 +200,30 @@ pub fn view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
     let username = listed
         .and_then(|member| member.person.username.clone())
         .or_else(|| person.as_ref().and_then(|person| person.username.clone()));
-    let color = person.as_ref().and_then(|person| person.color);
-    let mut whose = row![
-        // A long name is cut before the username and the X.
-        crate::elide::elide(name)
-            .size(16)
-            .font(SEMIBOLD)
-            .color(crate::access::role(color).map_or(theme.text, crate::style::hex)),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
+    let choices = cx.app.role_choices(&shown.place, &shown.user);
+    let role = name_role(&choices);
+    let color = role
+        .map(|(color, _)| color)
+        .or_else(|| person.as_ref().and_then(|person| person.color));
+    // As in the member list: a colour of your own for them comes first, then
+    // their role's, its whole gradient for one that has more.
+    let own_color = crate::user_colors::of(&cx.layout.prefs, &shown.user);
+    let ink = own_color
+        .or(crate::access::role(color))
+        .map_or(theme.text, crate::style::hex);
+    // A long name is cut before the username and the X.
+    let mut name = crate::elide::elide(name).size(16).font(SEMIBOLD).color(ink);
+    if own_color.is_none()
+        && let Some(gradient) =
+            crate::access::role_gradient(role.and_then(|(_, gradient)| gradient))
+    {
+        name = name.gradient(crate::people::role_stops(ink, gradient));
+    }
+    let mut whose = row![]
+        .push(crate::access::role_dot(color))
+        .push(name)
+        .spacing(8)
+        .align_y(Alignment::Center);
     if let Some(username) = username {
         whose = whose.push(
             text(username)
@@ -239,7 +253,7 @@ pub fn view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
     let body = column![
         head,
         bar(theme.line, Length::Fill, 1),
-        scroll_view(sections(shown, cx))
+        scroll_view(sections(shown, &choices, cx))
             .width(Length::Fill)
             .height(Length::Fill)
             .style(scrollbar(theme)),
@@ -258,6 +272,21 @@ pub fn view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
         width,
         Message::ModView(Event::Close),
     ))
+}
+
+/// A gradient's second colour, and its third if it has one.
+type GradientRest = Option<(u32, Option<u32>)>;
+
+/// The role that colours their name, the highest coloured one of `choices`
+/// they hold: its colour, and a gradient's others.
+fn name_role(choices: &[RoleChoice]) -> Option<(u32, GradientRest)> {
+    choices
+        .iter()
+        .filter(|choice| choice.held)
+        .find_map(|choice| {
+            let color = choice.role.color.filter(|color| *color != 0)?;
+            Some((color, choice.role.gradient))
+        })
 }
 
 /// A role's name on its chip, a long one cut to fit the window.
@@ -310,7 +339,7 @@ fn day_ago(ms: u64, now: u64, account: bool) -> String {
 
 /// Account, Signals, Roles, Mod Permissions, Server Activity and the
 /// Moderator Action Log.
-fn sections<'a>(shown: &'a ModView, cx: Ctx<'a>) -> Element<'a, Message> {
+fn sections<'a>(shown: &'a ModView, choices: &[RoleChoice], cx: Ctx<'a>) -> Element<'a, Message> {
     let theme = cx.look.theme;
     let now = backcord_core::clock::now_ms();
     let listed = shown.member.found().and_then(Option::as_ref);
@@ -443,7 +472,6 @@ fn sections<'a>(shown: &'a ModView, cx: Ctx<'a>) -> Element<'a, Message> {
     }
 
     // Roles.
-    let choices = cx.app.role_choices(&shown.place, &shown.user);
     let held: Vec<_> = choices.iter().filter(|choice| choice.held).collect();
     let count = held.len();
     list = list.push(heading(
@@ -464,11 +492,15 @@ fn sections<'a>(shown: &'a ModView, cx: Ctx<'a>) -> Element<'a, Message> {
             .color
             .filter(|colour| *colour != 0)
             .map_or(theme.muted, crate::style::hex);
+        let paint = crate::access::role_paint(ink, choice.role.gradient, 1.0);
         let mut chip = row![
             container(Space::new())
                 .width(DOT)
                 .height(DOT)
-                .style(move |_| rounded(ink, DOT / 2.0)),
+                .style(move |_| container::Style {
+                    background: Some(paint),
+                    ..rounded(ink, DOT / 2.0)
+                }),
             text(chip_name(&choice.role.name))
                 .size(12)
                 .font(SEMIBOLD)
@@ -703,16 +735,17 @@ fn activity<'a>(shown: &'a ModView, cx: Ctx<'a>) -> Element<'a, Message> {
         }
         let line = column![
             row![
-                text(channel).size(12).font(SEMIBOLD).color(theme.secondary),
+                crate::elide::elide(channel)
+                    .size(12)
+                    .font(SEMIBOLD)
+                    .color(theme.secondary)
+                    .reserve(170.0),
                 text(sent(message, cx.layout.prefs.twelve_hour_clock))
                     .size(12)
                     .color(theme.muted),
             ]
             .spacing(8),
-            text(words)
-                .size(14)
-                .color(theme.text)
-                .wrapping(text::Wrapping::None),
+            crate::elide::elide(words).size(14).color(theme.text),
         ]
         .spacing(2);
         part = part.push(
@@ -776,6 +809,38 @@ fn actions(cx: Ctx<'_>) -> Element<'_, Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Their name is in the colours of the highest coloured role they hold,
+    /// not of one they don't, nor of one with no colour above it.
+    #[test]
+    fn a_name_takes_the_highest_coloured_role_held() {
+        let choice = |color, gradient, held| RoleChoice {
+            role: backcord_core::chat::ServerRole {
+                id: "1".into(),
+                name: "Role".into(),
+                position: 1,
+                color,
+                managed: false,
+                icon: None,
+                emoji: None,
+                gradient,
+            },
+            held,
+            grantable: false,
+        };
+        let choices = [
+            choice(Some(0x00ff_0000), None, false),
+            choice(Some(0), None, true),
+            choice(None, None, true),
+            choice(Some(0x0000_00ff), Some((0x0000_ff00, None)), true),
+            choice(Some(0x0012_3456), None, true),
+        ];
+        assert_eq!(
+            name_role(&choices),
+            Some((0x0000_00ff, Some((0x0000_ff00, None))))
+        );
+        assert_eq!(name_role(&choices[..3]), None);
+    }
 
     /// Discord takes role names of 100 characters, wider than the window.
     #[test]

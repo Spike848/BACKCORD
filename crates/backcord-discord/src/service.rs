@@ -2724,8 +2724,20 @@ impl Discord {
     /// A channel's pinned messages, the latest pinned first: a server's
     /// channel, or with [`PRIVATE`] a DM.
     pub async fn pins(&self, guild: &str, channel: &str) -> Result<Vec<Message>> {
-        let values = self.api.pins(channel).await?;
-        Ok(self.learn_authors(guild, &values).await)
+        Ok(self.pins_page(guild, channel, None).await?.0)
+    }
+
+    /// A page of a channel's pinned messages, as [`Self::pins`] gives the
+    /// first: those pinned before `before`, and where the next page starts,
+    /// when there is one.
+    pub async fn pins_page(
+        &self,
+        guild: &str,
+        channel: &str,
+        before: Option<&str>,
+    ) -> Result<(Vec<Message>, Option<String>)> {
+        let (values, next) = self.api.pins(channel, before).await?;
+        Ok((self.learn_authors(guild, &values).await, next))
     }
 
     /// A page of the messages a search finds, in `sort`'s order, from the
@@ -3554,9 +3566,22 @@ impl Discord {
         silent: bool,
     ) -> Result<()> {
         let nonce = crate::message::nonce();
+        self.forward_as((guild, channel, id), (target_guild, target), silent, &nonce)
+            .await
+    }
+
+    /// [`Self::forward`] with the caller's nonce: the same one when it goes
+    /// again, so Discord doesn't post it twice.
+    pub async fn forward_as(
+        &self,
+        (guild, channel, id): (&str, &str, &str),
+        (target_guild, target): (&str, &str),
+        silent: bool,
+        nonce: &str,
+    ) -> Result<()> {
         let sent = self
             .api
-            .forward(server(guild), channel, id, target, &nonce, silent)
+            .forward(server(guild), channel, id, target, nonce, silent)
             .await?;
         self.write_names()
             .learn_message(server(target_guild), &sent);
@@ -5921,7 +5946,7 @@ impl Discord {
             .unwrap_or_else(|_| crate::shop::checkout_id());
         let body = crate::shop::purchase_body(source, amount, currency, gift_to, &token, load_id);
         let (api, body) = (&self.api, &body);
-        let answer = crate::captcha::solving(
+        let answer = crate::captcha::solving_while_open(
             |solved| async move {
                 let solved = solved
                     .as_ref()
@@ -5943,7 +5968,7 @@ impl Discord {
         captcha: impl FnMut(&str),
     ) -> crate::shop::Outcome {
         let api = &self.api;
-        let answer = crate::captcha::solving(
+        let answer = crate::captcha::solving_while_open(
             |solved| async move {
                 let solved = solved
                     .as_ref()
@@ -6086,6 +6111,21 @@ impl Discord {
     /// Takes a message off the recent mentions.
     pub async fn delete_recent_mention(&self, message: &str) -> Result<()> {
         self.api.delete_recent_mention(message).await
+    }
+
+    /// The notification center's newest items, the inbox's For You.
+    pub async fn notification_items(&self) -> Result<Vec<Value>> {
+        self.api.notification_items().await
+    }
+
+    /// Marks an item of the notification center read.
+    pub async fn read_notification_item(&self, item: &str) -> Result<()> {
+        self.api.read_notification_item(item).await
+    }
+
+    /// Takes an item out of the notification center.
+    pub async fn delete_notification_item(&self, item: &str) -> Result<()> {
+        self.api.delete_notification_item(item).await
     }
 
     /// A page of a channel's messages after `after`, or its newest
@@ -8337,7 +8377,9 @@ fn purchase_outcome(answer: Result<Value>) -> crate::shop::Outcome {
         Ok(answer) => crate::shop::outcome(Ok(&answer)),
         Err(error) => match error.downcast_ref::<crate::shop::Refusal>() {
             Some(refusal) => crate::shop::outcome(Err(refusal)),
-            None if crate::api::slow_down(&error).is_some() => {
+            None if crate::api::slow_down(&error).is_some()
+                || error.is::<crate::captcha::Closed>() =>
+            {
                 crate::shop::Outcome::Refused(error.to_string())
             }
             None => crate::shop::Outcome::Unsure(format!("{error:#}")),

@@ -85,6 +85,25 @@ fn the_editor_shows_the_profile_and_the_bar_once_something_changed() {
     assert!(!shows(&app, "Member Since"));
 }
 
+/// Closing with changes not saved asks once, in the bar: something done
+/// since asks again, and a second try in a row leaves without them.
+#[test]
+fn leaving_with_changes_not_saved_waits_for_a_second_try() {
+    const AGAIN: &str = "You have unsaved changes. Save them, or try again to leave without them.";
+    let mut app = open();
+    let write = |name: &str| edit(EditorEvent::Write(ProfileText::Name, name.into()));
+    let is_open = |app: &App| app.client.state().profile_editor.is_some();
+    let _ = app.update(write("Alicia"));
+    let _ = app.update(edit(EditorEvent::Close));
+    assert!(is_open(&app) && shows(&app, AGAIN));
+    let _ = app.update(write("Alicja"));
+    assert!(shows(&app, BAR), "the plain warning again");
+    let _ = app.update(edit(EditorEvent::Close));
+    assert!(is_open(&app));
+    let _ = app.update(edit(EditorEvent::Close));
+    assert!(!is_open(&app));
+}
+
 /// The editor's chips hold their faces in their middles: the profile
 /// edited over its top left corner, and the server tag worn.
 #[test]
@@ -393,6 +412,9 @@ fn the_name_style_tile_opens_its_window_which_applies_the_style_chosen() {
         Some((["2dafa7".to_owned(), "0000ff".to_owned()], false))
     );
     let _ = app.update(edit(EditorEvent::Style(Style::Close)));
+    // With the style not saved, the first try to leave only says so.
+    escape(&mut app);
+    assert!(app.client.state().profile_editor.is_some());
     escape(&mut app);
     assert!(app.client.state().profile_editor.is_none());
 }

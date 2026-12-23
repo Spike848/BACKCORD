@@ -274,8 +274,12 @@ impl Drop for Capture {
 /// dropped, on the speakers the call uses.
 pub struct Player {
     stop: Arc<AtomicBool>,
+    moving: Moving,
     thread: Option<JoinHandle<()>>,
 }
+
+/// The speakers chosen since the player last looked, none for the default.
+type Moving = Arc<std::sync::Mutex<Option<Option<String>>>>;
 
 /// How loud a watched stream plays, which BACKCORD can change while it does.
 #[derive(Debug)]
@@ -332,11 +336,27 @@ impl Player {
         clips: Option<Arc<crate::clips::Recorder>>,
     ) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
-        let thread = play(sounds, speakers, volume, clips, stop.clone())?;
+        let moving = Moving::default();
+        let thread = play(
+            sounds,
+            speakers,
+            volume,
+            clips,
+            (stop.clone(), moving.clone()),
+        )?;
         Ok(Self {
             stop,
+            moving,
             thread: Some(thread),
         })
+    }
+
+    /// Plays on `speakers` from the next sound on, or the default output.
+    pub fn move_to(&self, speakers: Option<String>) {
+        *self
+            .moving
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(speakers);
     }
 }
 
@@ -354,7 +374,7 @@ fn play(
     speakers: Option<String>,
     volume: Arc<Volume>,
     clips: Option<Arc<crate::clips::Recorder>>,
-    stop: Arc<AtomicBool>,
+    (stop, moving): (Arc<AtomicBool>, Moving),
 ) -> Result<JoinHandle<()>> {
     use std::sync::mpsc;
     let (ready, started) = mpsc::sync_channel(1);
@@ -399,6 +419,13 @@ fn play(
                     Err(mpsc::RecvTimeoutError::Timeout) => continue,
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 };
+                let moved = moving
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take();
+                if let Some(speakers) = moved {
+                    output.switch(speakers);
+                }
                 if let Some(clips) = &clips {
                     clips.sound(&opus);
                 }

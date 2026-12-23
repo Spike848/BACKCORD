@@ -192,6 +192,20 @@ pub fn set(user: &str, clients: Clients) {
     }
 }
 
+/// A new session's presences name only who's online: anyone else known
+/// before, who may have gone offline meanwhile, is forgotten but for
+/// `me`, whose own sessions READY gave already.
+pub(crate) fn start_over(me: &str) {
+    keep_only(
+        &mut KNOWN.write().unwrap_or_else(PoisonError::into_inner),
+        me,
+    );
+}
+
+fn keep_only(known: &mut HashMap<Box<str>, Clients>, me: &str) {
+    known.retain(|user, _| **user == *me);
+}
+
 /// Where `user` is, as last learned.
 pub fn of(user: &str) -> Clients {
     KNOWN
@@ -235,6 +249,15 @@ mod tests {
         assert_eq!(clients.status(Platform::Web), Some(Status::Invisible));
         assert_eq!(clients.status(Platform::Mobile), Some(Status::Online));
         assert_eq!(clients.status(Platform::Desktop), None);
+    }
+
+    /// On a map of its own: the process's is every test's.
+    #[test]
+    fn a_new_session_forgets_where_everyone_else_was() {
+        let web = Clients::parse(&json!({"web": "online"}));
+        let mut known = HashMap::from([(Box::from("1"), web), (Box::from("2"), web)]);
+        keep_only(&mut known, "1");
+        assert_eq!(known.keys().map(|user| &**user).collect::<Vec<_>>(), ["1"]);
     }
 
     #[test]

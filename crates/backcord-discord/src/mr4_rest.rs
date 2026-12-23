@@ -58,7 +58,15 @@ impl Api {
         }
         let mut uploads: Vec<Upload> = Vec::new();
         for (name, data) in files {
-            uploads.push(self.upload(channel, &name, data, None).await?);
+            match self.upload(channel, &name, data, None).await {
+                Ok(upload) => uploads.push(upload),
+                Err(error) => {
+                    for upload in &uploads {
+                        let _ = self.discard(upload).await;
+                    }
+                    return Err(error);
+                }
+            }
         }
         let mut parts = split(content, MESSAGE_LIMIT);
         if parts.is_empty() {
@@ -80,7 +88,23 @@ impl Api {
                 progress: None,
             };
             let files: &[Upload] = if index == last { &uploads } else { &[] };
-            sent.push(self.send(None, channel, part, sending, files).await?);
+            match self.send(None, channel, part, sending, files).await {
+                Ok(message) => sent.push(message),
+                Err(error) => {
+                    for upload in &uploads {
+                        let _ = self.discard(upload).await;
+                    }
+                    if sent.is_empty() {
+                        return Err(error);
+                    }
+                    let said = format!(
+                        "only the first {} of {} parts were sent",
+                        sent.len(),
+                        parts.len()
+                    );
+                    return Err(error.context(said));
+                }
+            }
         }
         Ok(sent)
     }

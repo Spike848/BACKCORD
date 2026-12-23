@@ -86,6 +86,8 @@ pub struct Laid {
     pub events: Vec<backcord_core::discord::EventLink>,
     /// The ids of the quests its text links to, whose cards show under it.
     pub quests: Vec<String>,
+    /// The codes of the gifts its text links to, whose cards show under it.
+    pub gifts: Vec<String>,
     /// The Discord messages its text links to, whose cards show under it.
     pub linked: Vec<backcord_core::discord::MessageLink>,
 }
@@ -405,15 +407,16 @@ pub fn body_of(
         .as_ref()
         .map(|reply| reply.body.split_whitespace().collect::<Vec<_>>().join(" "))
         .unwrap_or_default();
-    let (invites, events, quests, linked) = if message.notice.is_none() {
+    let (invites, events, quests, gifts, linked) = if message.notice.is_none() {
         (
             backcord_core::discord::invite_codes(&message.body),
             backcord_core::discord::event_links(&message.body),
             backcord_core::discord::quest_links(&message.body),
+            backcord_core::discord::gift_codes(&message.body),
             backcord_core::discord::message_links(&message.body),
         )
     } else {
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
     };
     Laid {
         body,
@@ -423,6 +426,7 @@ pub fn body_of(
         invites,
         events,
         quests,
+        gifts,
         linked,
     }
 }
@@ -444,6 +448,9 @@ fn count_spoilers_from(body: &mut Body, from: usize) {
         }
     }
 }
+
+/// "Forwarded" over what a forward carries, and its original's place under.
+const FORWARD_LINES: f32 = 40.0;
 
 /// Show more's height under a folded text, at the messages' own size.
 const SHOW_MORE: f32 = 17.0;
@@ -567,7 +574,13 @@ pub fn row_height(
     edge: f32,
     folds: bool,
 ) -> f32 {
-    let text_width = (width - GUTTER - END_PAD).max(100.0);
+    // A forward's content is set in beside its bar, under "Forwarded".
+    let inset = if message.forwarded {
+        crate::message::FORWARD_INSET
+    } else {
+        0.0
+    };
+    let text_width = (width - GUTTER - END_PAD - inset).max(100.0);
     let per_line = (text_width / CHAR).floor().max(1.0) as usize;
     let text = look.body.plain();
     let lines: usize = if text.is_empty() {
@@ -584,6 +597,9 @@ pub fn row_height(
     let (long, cut, gap) = crate::message::FOLD;
     if folds && content > long {
         content = cut + gap + SHOW_MORE;
+    }
+    if message.forwarded {
+        content += FORWARD_LINES;
     }
     let header = message.reply.is_some() || message.used.is_some();
     if header {
@@ -611,6 +627,13 @@ pub fn row_height(
     if let Some(poll) = &message.poll {
         content += crate::polls::estimate(poll);
     }
+    if message
+        .notice
+        .as_ref()
+        .is_some_and(|notice| matches!(notice.kind, chat::NoticeKind::PollClosed(_)))
+    {
+        content += crate::polls::CLOSED;
+    }
     if message.activity.is_some() {
         content += crate::message::ACTIVITY_CARD + 7.0;
     }
@@ -623,7 +646,7 @@ pub fn row_height(
     content += message
         .cards
         .iter()
-        .map(crate::components::estimate)
+        .map(|card| crate::components::estimate(card, text_width))
         .sum::<f32>();
     for (place, laid) in look.body.embeds.iter().enumerate() {
         content += crate::message::embed_estimate(message, place, laid, text_width);
@@ -635,6 +658,7 @@ pub fn row_height(
     content += look.body.invites.len() as f32 * (crate::message::INVITE_CARD + 7.0);
     content += look.body.events.len() as f32 * (crate::message::EVENT_CARD + 7.0);
     content += look.body.quests.len() as f32 * (crate::message::QUEST_CARD + 7.0);
+    content += look.body.gifts.len() as f32 * (crate::message::GIFT_CARD + 7.0);
     content += look.body.linked.len() as f32 * (crate::message::LINKED_CARD + 7.0);
     if message.thread.is_some() {
         content += THREAD_CHIP;
@@ -750,6 +774,61 @@ mod tests {
         let line = height("One line");
         assert_eq!(height("One line\nand another") - line, 18.0);
         assert!(height(&"many words ".repeat(100)) > line + 150.0);
+    }
+
+    /// A bot's card of twenty lines was placed as one of two, so the
+    /// scrollbar and every jump past it were off until it was drawn.
+    #[test]
+    fn an_apps_card_is_estimated_by_how_much_it_says() {
+        let height = |lines: usize, across: f32| {
+            let card = chat::Card {
+                framed: true,
+                rows: vec![chat::CardRow::Text {
+                    text: vec!["line"; lines].join("\n"),
+                    mentions: Vec::new(),
+                    beside: None,
+                }],
+                ..chat::Card::default()
+            };
+            crate::components::estimate(&card, across)
+        };
+        assert_eq!(height(20, 600.0) - height(1, 600.0), 19.0 * LINE_HEIGHT);
+        assert_eq!(height(1, 40.0), 4.0 * LINE_HEIGHT + 36.0, "a letter a line");
+    }
+
+    /// A bot's card, pinned or linked, showed as an empty one.
+    #[test]
+    fn a_found_message_without_text_says_its_cards() {
+        let text = |text: &str| chat::CardRow::Text {
+            text: text.into(),
+            mentions: Vec::new(),
+            beside: None,
+        };
+        let card = |words: &str, spoiler| chat::Card {
+            rows: vec![text(words)],
+            spoiler,
+            ..chat::Card::default()
+        };
+        let mut found = ChatMessage {
+            formatted: true,
+            embeds: vec![chat::Embed {
+                title: "Build passed".into(),
+                description: "In two minutes".into(),
+                ..chat::Embed::default()
+            }],
+            cards: vec![card("Open", false), card("Secret", true)],
+            ..message("bot", 1_000_000)
+        };
+        let said = |message: &ChatMessage| -> Vec<String> {
+            let laid = body_of(message, 0, 0, 0, |_| false);
+            crate::found::said(message, &laid)
+                .into_iter()
+                .map(Body::plain)
+                .collect()
+        };
+        assert_eq!(said(&found), ["Build passed", "In two minutes", "Open"]);
+        found.body = "Its own".into();
+        assert_eq!(said(&found), ["Its own"]);
     }
 
     #[test]

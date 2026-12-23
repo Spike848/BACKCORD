@@ -4,8 +4,13 @@
 //! daily goal with its own run of days. Kept on this PC in
 //! `message-stats.json`; nothing is sent.
 
-use std::{collections::BTreeMap, path::PathBuf, sync::Mutex, sync::OnceLock};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
+};
 
+use backcord_discord::kept_file;
 use chrono::{Datelike, Duration, Local, NaiveDate};
 
 static PATH: OnceLock<PathBuf> = OnceLock::new();
@@ -19,9 +24,17 @@ pub fn keep_in(path: PathBuf) {
 
 fn read() -> BTreeMap<String, u32> {
     PATH.get()
-        .and_then(|path| std::fs::read(path).ok())
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .map(|path| kept_file::read(path))
         .unwrap_or_default()
+}
+
+/// Writes the counts, unless the file is there and couldn't be read.
+fn write(path: &Path, kept: &BTreeMap<String, u32>) {
+    if let Ok(bytes) = serde_json::to_vec(kept)
+        && let Err(error) = kept_file::write(path, bytes)
+    {
+        tracing::warn!(%error, "could not keep Message Statistics");
+    }
 }
 
 fn with<T>(change: impl FnOnce(&mut BTreeMap<String, u32>) -> T) -> T {
@@ -42,17 +55,8 @@ pub fn sent() {
     let day = day_key(today());
     with(|kept| {
         *kept.entry(day).or_default() += 1;
-        // Beside it, then over it: a crash or a full disk mid-write leaves
-        // the counts so far whole.
-        if let Some(path) = PATH.get()
-            && let Ok(bytes) = serde_json::to_vec(kept)
-        {
-            let beside = path.with_extension("json.tmp");
-            if let Err(error) =
-                std::fs::write(&beside, bytes).and_then(|()| std::fs::rename(&beside, path))
-            {
-                tracing::warn!(%error, "could not keep Message Statistics");
-            }
+        if let Some(path) = PATH.get() {
+            write(path, kept);
         }
     });
 }
@@ -60,8 +64,10 @@ pub fn sent() {
 /// Forgets every count, in memory and in the file.
 pub fn clear() {
     with(BTreeMap::clear);
-    if let Some(path) = PATH.get() {
-        let _ = std::fs::remove_file(path);
+    if let Some(path) = PATH.get()
+        && let Err(error) = kept_file::forget(path)
+    {
+        tracing::warn!(%error, "could not delete Message Statistics");
     }
 }
 
@@ -136,6 +142,28 @@ fn summarize(kept: &BTreeMap<String, u32>, today: NaiveDate, goal: u32) -> Summa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Counts that couldn't be read, or don't read as counts, aren't lost to
+    /// the next message.
+    #[test]
+    fn counts_that_wont_read_are_not_written_over() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("message-stats.json");
+        let today = BTreeMap::from([("2026-12-09".to_owned(), 1)]);
+        // A folder in the file's place is an error, not no file.
+        std::fs::create_dir(&file).unwrap();
+        assert!(kept_file::read::<BTreeMap<String, u32>>(&file).is_empty());
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(&file, b"{\"2026-12").unwrap();
+        write(&file, &today);
+        assert_eq!(std::fs::read(&file).unwrap(), b"{\"2026-12");
+
+        assert!(kept_file::read::<BTreeMap<String, u32>>(&file).is_empty());
+        let aside = std::fs::read(file.with_extension("json.broken")).unwrap();
+        assert_eq!(aside, b"{\"2026-12");
+        write(&file, &today);
+        assert_eq!(kept_file::read::<BTreeMap<String, u32>>(&file), today);
+    }
 
     #[test]
     fn sums_the_week_the_month_and_the_runs() {

@@ -7,7 +7,8 @@
 //! six seconds, or as long as chosen, which a thin line at its foot counts
 //! down; under the pointer none goes, and their time stands still. One goes
 //! too once its conversation is in front, however it was opened. A new one slides in from the window's edge, and one let go of
-//! slides back out (`widgets::motion::arrive`). Settings → Notifications
+//! slides back out (`widgets::motion::arrive`), those over it sliding to
+//! their new places (`motion::follow`). Settings → Notifications
 //! turns them off, and Focus Mode and Do Not Disturb hold them back as they
 //! do the desktop's.
 
@@ -65,6 +66,8 @@ struct Card {
     left: Option<std::time::Instant>,
     /// When its time is up, and how long it had; none until it's closed.
     ends: Option<(Instant, Duration)>,
+    /// Where it's drawn, to slide from as those under it come and go.
+    placed: std::cell::Cell<backcord_iced_kit::widgets::motion::Placed>,
 }
 
 #[derive(Clone, Debug)]
@@ -107,6 +110,7 @@ impl Notices {
             left: None,
             // Come while the rest are held, it has all its time once let go.
             ends: lasts.map(|lasts| (self.held.unwrap_or(now) + lasts, lasts)),
+            placed: std::cell::Cell::default(),
         });
         if self.cards.len() > MOST {
             // One on its way out first, else the oldest.
@@ -273,7 +277,7 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
     let (ground, hover, ink, soft) = (theme.tooltip, theme.hover, theme.text, theme.secondary);
     let mut stack = column![].spacing(8).width(WIDTH);
     for card in cards {
-        let (since, left) = (card.since, card.left);
+        let (since, left, placed) = (card.since, card.left, &card.placed);
         let words = column![
             crate::elide::elide(card.title.as_str())
                 .size(14)
@@ -338,12 +342,13 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
                 }
             })
             .on_press(message(Event::Open(card.id)));
-        stack = stack.push(backcord_iced_kit::widgets::motion::arrive(
+        let card = backcord_iced_kit::widgets::motion::arrive(
             crate::web_video::cover(card),
             since,
             left,
             WIDTH + 16.0,
-        ));
+        );
+        stack = stack.push(backcord_iced_kit::widgets::motion::follow(card, placed));
     }
     Some(
         column![

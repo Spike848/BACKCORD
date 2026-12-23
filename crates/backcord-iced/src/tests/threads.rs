@@ -128,6 +128,29 @@ fn escape_from_anywhere_cancels_the_channels_reply_then_the_threads() {
     assert_eq!(replies(&app), (false, false));
 }
 
+/// The reply's bar shows over the thread's composer, and what was being
+/// written there stays and goes on.
+#[test]
+fn a_reply_in_the_thread_shows_its_bar_and_keeps_what_is_written() {
+    let (mut app, _folder) = thread_beside();
+    let write = |app: &mut crate::app::App, text: &str| {
+        interact(app, |ui| {
+            ui.click(Id::new(COMPOSER)).expect("the thread's composer");
+            ui.typewrite(text);
+        });
+    };
+    write(&mut app, "see");
+    let bar = |app: &crate::app::App| shows(app, "@ On") || shows(app, "@ Off");
+    assert!(!bar(&app));
+    app.client
+        .dispatch(backcord_core::application::Action::Reply("t0".into()));
+    let _ = app.sync();
+    assert!(bar(&app));
+    assert_eq!(app.client.state().aside_draft(), "see");
+    write(&mut app, " you");
+    assert_eq!(app.client.state().aside_draft(), "see you");
+}
+
 #[test]
 fn typing_with_nothing_focused_goes_to_the_composer_used_last() {
     use crate::app::Message;
@@ -813,6 +836,40 @@ fn a_forums_header_sorts_filters_lays_out_and_edits_its_tags() {
         .and_then(|forum| forum.editor.as_ref())
         .and_then(|editor| editor.tags[0].emoji_name.clone());
     assert_eq!(emoji.as_deref(), Some("🎉"));
+}
+
+/// Of a long list of threads only those near the view are built, wherever
+/// it's scrolled.
+#[test]
+fn a_long_list_of_threads_builds_only_those_in_view() {
+    use crate::{app::Message, header_popovers::Event};
+    use backcord_core::chat::ListedThread;
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        state.discord_online = true;
+        let channel = state.selected.clone().expect("an open channel");
+        let room = state.rooms.iter_mut().find(|room| room.id == channel);
+        Arc::make_mut(room.expect("its room")).capabilities.threads = true;
+        state.threads = Some(Default::default());
+        let list = state.threads.as_mut().expect("the list");
+        list.room = channel;
+        list.search = Some(Default::default());
+        let search = list.search.as_mut().expect("the search");
+        search.query = "topic".into();
+        let found = (0..500).map(|n| ListedThread {
+            room: format!("t{n}"),
+            name: format!("Topic {n}"),
+            ..Default::default()
+        });
+        search.found = Some(Ok(found.collect()));
+    });
+    assert!(super::present(&app, "Topic 0"));
+    assert!(!super::present(&app, "Topic 400"));
+    let _ = app.update(Message::Popover(Event::ThreadsScrolled(
+        32_000.0, 600.0, 40_016.0,
+    )));
+    assert!(super::present(&app, "Topic 400"));
+    assert!(!super::present(&app, "Topic 0"));
 }
 
 #[test]

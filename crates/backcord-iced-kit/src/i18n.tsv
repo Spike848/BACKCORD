@@ -9113,16 +9113,12 @@ GIF Roulette	Roulette delle GIF
 Write /gifroulette (or /roulette) alone and press Enter: one of your favourite GIFs, picked at random, is sent in its place.	Scrivi /gifroulette (o /roulette) da solo e premi Invio: al suo posto viene inviata una delle tue GIF preferite, scelta a caso.
 Audio Scope	Oscilloscopio audio
 While a voice message or a sound file plays, an oscilloscope of its sound moves over its bar.	Mentre un messaggio vocale o un file audio viene riprodotto, un oscilloscopio del suo suono si muove sopra la sua barra.
-Muted Mic Alert	Avviso microfono muto
-Plays the mute sound when you talk in a call while your microphone is muted.	Riproduce il suono del muto quando parli in chiamata con il microfono muto.
 Call Sleep Timer	Timer di spegnimento chiamata
 Leaves each call after the time you choose, from 15 to 120 minutes, and tells you a minute before.	Esce da ogni chiamata dopo il tempo che scegli, da 15 a 120 minuti, e ti avvisa un minuto prima.
 Input Mode per Channel	Modalità di ingresso per canale
 Switches between push to talk and voice activity by itself as you join a voice channel, by the rule you gave that channel or its server.	Passa da solo tra push to talk e attivazione vocale quando entri in un canale vocale, secondo la regola che hai dato a quel canale o al suo server.
 Unmirrored Camera	Camera non specchiata
 Shows your own camera as others see it, rather than flipped as a mirror would.	Mostra la tua videocamera come la vedono gli altri, invece che ribaltata come in uno specchio.
-SENSITIVITY	SENSIBILITÀ
-How loud the microphone must hear you before the sound plays. Nothing plays while you're deafened.	Quanto forte il microfono deve sentirti prima che parta il suono. Non suona nulla mentre hai l'audio disattivato.
 LEAVE THE CALL AFTER	ESCI DALLA CHIAMATA DOPO
 This call ends in {} min.	Questa chiamata termina tra {} min.
 The timer starts as you join a call, and again when you change its length.	Il timer parte quando entri in una chiamata, e riparte quando ne cambi la durata.
@@ -10366,7 +10362,7 @@ Block request	Blocca la richiesta
 Allow request	Consenti la richiesta
 Clear logs	Cancella i log
 MICROPHONE AND MEDIA	MICROFONO E MEDIA
-Lock the microphone while muted: BACKCORD already does. Muted, the microphone is closed and nothing is sent; Muted Mic Alert listens apart from the call and sends nothing.	Blocca il microfono quando sei muto: BACKCORD lo fa già. Da muto il microfono è chiuso e non si invia nulla; Avviso microfono muto ascolta separatamente dalla chiamata e non invia nulla.
+Lock the microphone while muted: BACKCORD already does. Muted, the microphone is closed and nothing is sent.	Blocca il microfono quando sei muto: BACKCORD lo fa già. Da muto il microfono è chiuso e non si invia nulla.
 Block the microphone outside calls	Blocca il microfono fuori dalle chiamate
 Voice messages, the mic test and dictation don't open the microphone unless you're in a call.	Messaggi vocali, test del microfono e dettatura non aprono il microfono se non sei in una chiamata.
 Release the microphone on disconnect: BACKCORD always closes the microphone as it leaves a call.	Rilascia il microfono alla disconnessione: BACKCORD chiude sempre il microfono quando lascia una chiamata.
@@ -11972,7 +11968,6 @@ Discord's light look: white cards, pale grey lists, dark text.	L'aspetto chiaro 
 Discord's softer dark: mid greys that are easy on the eyes.	Lo scuro più morbido di Discord: grigi medi che riposano gli occhi.
 Discord's darkest: true black lists, made for OLED screens.	Il più scuro di Discord: elenchi nero puro, per schermi OLED.
 Match Windows' light or dark	Segui il tema chiaro o scuro di Windows
-New Mentions	Nuove menzioni
 This channel is marked as a spoiler. Do you wish to see it?	Questo canale è contrassegnato come spoiler. Vuoi vederlo?
 Pick the emoji posts offer to react with.	Scegli l'emoji con cui i post invitano a reagire.
 Pick an emoji for the tag.	Scegli un'emoji per il tag.
@@ -12578,3 +12573,96 @@ This plan can only be changed on Discord.	Questo piano si può cambiare solo su 
 Discord didn't say when it would renew.	Discord non ha indicato quando si rinnova.
 This subscription has ended.	Questo abbonamento è terminato.
 This account already has a subscription of this kind.	Questo account ha già un abbonamento di questo tipo.
+BACKCORD couldn't be made portable. Check that the disk has room, then try again.	Non è stato possibile rendere BACKCORD portatile. Controlla che ci sia spazio sul disco, poi riprova.
+yt-dlp would go around BACKCORD's proxy or tunnel	yt-dlp non passerebbe dal proxy o tunnel di BACKCORD
+Can't reach Discord. Check the internet connection.	Impossibile raggiungere Discord. Controlla la connessione a Internet.
+Discord didn't answer. The message may have been posted: look before sending it again.	Discord non ha risposto. Il messaggio potrebbe essere stato pubblicato: controlla prima di inviarlo di nuovo.
+Couldn't delete the clip: {}	Impossibile eliminare la clip: {}
+For You	Per te
+Friend requests, events and other news meant for you show up here.	Qui compaiono richieste di amicizia, eventi e altre novità per te.
+The icon goes when you save.	L'icona verrà rimossa quando salvi.
+Access	Accesso
+Server Rules	Regole del server
+New members read your rules and agree to them before they can talk, react or join a voice channel.	I nuovi membri leggono e accettano le regole prima di poter scrivere, reagire o entrare in un canale vocale.
+Age-Restricted Server	Server con limite di età
+Everyone confirms they're of legal age before they see any channel of this server.	Tutti confermano di essere maggiorenni prima di vedere i canali di questo server.
+Invite Only	Solo su invito
+People join this server with an invite.	Si entra in questo server con un invito.
+Apply to Join	Candidatura per entrare
+People send an application, and a moderator approves it.	Si invia una candidatura e un moderatore la approva.
+Discoverable	Pubblico
+Anyone can find this server and join it.	Chiunque può trovare questo server ed entrare.
+Its application asks 1 question, which stays as it is.	La candidatura ha 1 domanda, che resta com'è.
+Its application asks {} questions, which stay as they are.	La candidatura ha {} domande, che restano come sono.
+How people join your server, and what they agree to first.	Come si entra nel tuo server e cosa si accetta prima.
+Changing how people join takes Discord's own app for now.	Per cambiare come si entra serve per ora l'app di Discord.
+Write a rule	Scrivi una regola
+{} of {} rules	{} regole su {}
+Add a Rule	Aggiungi una regola
+Examples to start from	Esempi da cui partire
+Treat everyone with respect. Insults and harassment aren't welcome here.	Tratta tutti con rispetto. Insulti e molestie non sono benvenuti.
+No spam or advertising, in the channels or in members' direct messages.	Niente spam o pubblicità, nei canali o nei messaggi diretti dei membri.
+Nothing violent or explicit: no such words, pictures or links.	Niente di violento o esplicito: né parole, né immagini, né link.
+If something here makes you feel unsafe, tell a moderator.	Se qualcosa qui ti fa sentire a disagio, dillo a un moderatore.
+Write at least one rule, or turn Server Rules off.	Scrivi almeno una regola o disattiva Regole del server.
+the server rules weren't saved: {}	le regole del server non sono state salvate: {}
+Text layers prepared:	Livelli di testo preparati:
+Your username is now {}, but the profile didn't change: {}	Il tuo nome utente ora è {}, ma il profilo non è cambiato: {}
+Opening it doesn't redeem it.	Aprirlo non lo riscatta.
+This channel doesn't allow other servers' emoji.	Questo canale non consente le emoji di altri server.
+Animated emoji need Nitro.	Le emoji animate richiedono Nitro.
+Other servers' emoji need Nitro.	Le emoji di altri server richiedono Nitro.
+'s poll {} has closed.	 ha chiuso il sondaggio {}.
+The results were tied.	Il risultato è un pareggio.
+The results were tied	Il risultato è un pareggio
+There was no winner	Non c'è stato nessun vincitore
+Winning answer	Risposta vincente
+Winning answer • {}%	Risposta vincente • {}%
+View Poll	Vedi il sondaggio
+joined the party.	si è unito alla festa.
+is here.	è qui.
+Welcome, {}. We hope you brought pizza.	Benvenuto, {}. Speriamo che tu abbia portato la pizza.
+A wild {} appeared.	È apparso un {} selvatico.
+just landed.	è appena atterrato.
+just slid into the server.	è appena scivolato nel server.
+just showed up!	si è appena fatto vivo!
+Welcome {}. Say hi!	Benvenuto {}. Saluta!
+hopped into the server.	è saltato nel server.
+Everyone welcome {}!	Date tutti il benvenuto a {}!
+Glad you're here, {}.	Felici che tu sia qui, {}.
+Good to see you, {}.	È bello vederti, {}.
+Yay you made it, {}!	Evviva, ce l'hai fatta, {}!
+{} joined the party.	{} si è unito alla festa.
+{} just landed.	{} è appena atterrato.
+{} just slid into the server.	{} è appena scivolato nel server.
+{} just showed up!	{} si è appena fatto vivo!
+{} hopped into the server.	{} è saltato nel server.
+Wondering who to invite? Start by inviting anyone who can help you build the server!	Non sai chi invitare? Inizia da chi può aiutarti a costruire il server!
+Sorry, we couldn't load the first message in this thread	Non è stato possibile caricare il primo messaggio di questo thread
+The application to {} was approved! Welcome!	La richiesta per {} è stata approvata! Benvenuto!
+The application to {} was rejected.	La richiesta per {} è stata rifiutata.
+The application to {} has been withdrawn.	La richiesta per {} è stata ritirata.
+AutoMod detected a raid in this server.	AutoMod ha rilevato un raid in questo server.
+AutoMod detected a mention raid in this server.	AutoMod ha rilevato un raid di menzioni in questo server.
+AutoMod blocked an app's answer in this server.	AutoMod ha bloccato la risposta di un'app in questo server.
+Activity alerts are now on in this server.	Gli avvisi di attività sono ora attivi in questo server.
+deleted the message	ha eliminato il messaggio
+timed out {}	ha messo in timeout {}
+kicked {}	ha espulso {}
+banned {}	ha bannato {}
+resolved this flag	ha risolto questa segnalazione
+{} deleted the message	{} ha eliminato il messaggio
+{} resolved this flag	{} ha risolto questa segnalazione
+started a voice hangout.	ha avviato un ritrovo vocale.
+{} started a voice hangout.	{} ha avviato un ritrovo vocale.
+accepted your friend request.	ha accettato la tua richiesta di amicizia.
+{} accepted your friend request.	{} ha accettato la tua richiesta di amicizia.
+sent an invite to join a group Nitro subscription.	ha inviato un invito a un abbonamento Nitro di gruppo.
+{} sent an invite to join a group Nitro subscription.	{} ha inviato un invito a un abbonamento Nitro di gruppo.
+Turn On with OBS or XSplit	Attiva con OBS o XSplit
+Turns it on while OBS or XSplit runs on this computer, and off when it closes.	La attiva mentre OBS o XSplit è aperto su questo computer e la disattiva quando si chiude.
+These keys are also set for: {}. Pressing them does both.	Questi tasti sono impostati anche per: {}. Premendoli si attivano entrambe le azioni.
+Preset {}	Preset {}
+The captcha was closed. Try again.	Il captcha è stato chiuso. Riprova.
+No options match your search	Nessuna opzione corrisponde alla ricerca
+the server rules weren't saved: this server has an application form that's off, which they would turn on. Turn the rules on in Discord's app.	le regole del server non sono state salvate: questo server ha un modulo di candidatura disattivato, che le regole riattiverebbero. Attiva le regole dall'app di Discord.

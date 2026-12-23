@@ -739,6 +739,7 @@ mod shell;
 mod shop;
 mod shortcuts;
 mod signin;
+mod small_screens;
 mod sysplus_system;
 mod threads;
 mod timeline;

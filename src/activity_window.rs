@@ -25,7 +25,7 @@ use windows_sys::{
         UI::WindowsAndMessaging::{
             CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect,
             PostMessageW, RegisterClassExW, SW_SHOW, SetForegroundWindow, ShowWindow, WM_APP,
-            WM_CLOSE, WM_SIZE, WNDCLASSEXW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
+            WM_CLOSE, WM_SETFOCUS, WM_SIZE, WNDCLASSEXW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
         },
     },
     w,
@@ -275,6 +275,15 @@ unsafe extern "system" fn procedure(
                     }
                 });
             }
+            0
+        }
+        // The keys go to the page, not to the window around it.
+        WM_SETFOCUS => {
+            OPEN.with_borrow(|open| {
+                if let Some(open) = open.as_ref().filter(|open| open.window.0 == window) {
+                    let _ = open.view.focus();
+                }
+            });
             0
         }
         ANSWERS => {

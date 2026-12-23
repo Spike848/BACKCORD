@@ -31,15 +31,13 @@ pub struct JoinDialog {
 /// The card under a message for an invite it links to, by the invite's
 /// code in [`AppState::invite_cards`], as Discord shows one.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "a few invites show at once, so the found one's size doesn't matter"
-)]
 pub enum InviteCard {
     /// Asked of Discord, which hasn't answered yet.
     Loading,
     /// The server it invites to.
     Found(InvitePreview),
+    /// The same, whose server had no room as this account tried to join.
+    Full(InvitePreview),
     /// Discord knows no such invite: it was deleted, or it ran out.
     Invalid,
 }
@@ -226,6 +224,9 @@ impl Application {
         code: String,
         result: Result<JoinedServer, String>,
     ) -> Vec<Effect> {
+        if let Err(error) = &result {
+            self.refused_card(&code, error);
+        }
         let Some(join) = self
             .state
             .join
@@ -258,11 +259,30 @@ impl Application {
         effects
     }
 
+    /// Discord refused to join by an invite: its card under a message says
+    /// so when it ran out since it was looked up, or its server is full.
+    fn refused_card(&mut self, code: &str, error: &str) {
+        #[cfg(feature = "discord")]
+        if let Some(card) = self.state.invite_cards.get_mut(code) {
+            if error.ends_with(backcord_discord::invite::GONE) {
+                *card = InviteCard::Invalid;
+            } else if error.ends_with(backcord_discord::invite::FULL)
+                && let InviteCard::Found(preview) = &*card
+            {
+                *card = InviteCard::Full(preview.clone());
+            }
+        }
+        #[cfg(not(feature = "discord"))]
+        let _ = (code, error);
+    }
+
     /// The button on a message's invite card: joins the server, showing
     /// how it goes (and any captcha Discord asks for) in Join a Server, or
     /// opens it for a member.
     pub(super) fn join_from_card(&mut self, code: String) -> Vec<Effect> {
-        let Some(InviteCard::Found(preview)) = self.state.invite_cards.get(&code).cloned() else {
+        let Some(InviteCard::Found(preview) | InviteCard::Full(preview)) =
+            self.state.invite_cards.get(&code).cloned()
+        else {
             return vec![];
         };
         if self

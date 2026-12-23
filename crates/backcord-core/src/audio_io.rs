@@ -430,6 +430,16 @@ pub fn system_mute(microphone: Option<&str>) -> Option<SystemMute> {
     }
 }
 
+/// The names of the default microphone and speakers now, on Windows, whose
+/// device lists don't say which they are; none elsewhere, and in tests.
+pub(crate) fn default_names() -> (Option<String>, Option<String>) {
+    #[cfg(target_os = "windows")]
+    if devices() {
+        return platform::default_names();
+    }
+    (None, None)
+}
+
 /// Whether this system has sound here.
 pub const AVAILABLE: bool = cfg!(any(target_os = "linux", target_os = "windows"));
 

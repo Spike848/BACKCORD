@@ -920,10 +920,23 @@ fn be32(data: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?))
 }
 
-/// A track's samples: where each starts, how big it is, how long it lasts.
-fn sample_table(stbl: &[u8]) -> Option<(Placed, Vec<u32>)> {
+/// The most samples read from one clip, all its tracks together: hours of
+/// pictures and of everyone's sound. A forged file can claim billions in a
+/// few bytes.
+const MOST_SAMPLES: usize = 8_000_000;
+/// The longest clip read, in seconds.
+const LONGEST: u64 = 24 * 60 * 60;
+
+/// A track's samples: where each starts, how big it is, how long it lasts,
+/// in a file of `length` bytes. Its samples come out of `left`; none with
+/// more than those, or than the file can hold.
+fn sample_table(stbl: &[u8], length: usize, left: &mut usize) -> Option<(Placed, Vec<u32>)> {
     let stsz = child(stbl, b"stsz")?;
     let (constant, count) = (be32(stsz, 4)?, be32(stsz, 8)? as usize);
+    *left = left.checked_sub(count)?;
+    if count as u64 * u64::from(constant) > length as u64 {
+        return None;
+    }
     let sizes: Vec<u32> = (0..count)
         .map(|index| {
             if constant != 0 {
@@ -962,7 +975,7 @@ fn sample_table(stbl: &[u8]) -> Option<(Placed, Vec<u32>)> {
         for _ in 0..per_chunk {
             let Some(&size) = sizes.get(next) else { break };
             placed.push((usize::try_from(at).ok()?, size));
-            at += u64::from(size);
+            at = at.checked_add(u64::from(size))?;
             next += 1;
         }
     }
@@ -973,7 +986,11 @@ fn sample_table(stbl: &[u8]) -> Option<(Placed, Vec<u32>)> {
     let mut durations = Vec::with_capacity(sizes.len());
     for run in 0..be32(stts, 4)? as usize {
         let (many, each) = (be32(stts, 8 + run * 8)?, be32(stts, 12 + run * 8)?);
-        durations.extend(std::iter::repeat_n(each, many as usize));
+        let many = (many as usize).min(sizes.len() - durations.len());
+        durations.extend(std::iter::repeat_n(each, many));
+        if durations.len() == sizes.len() {
+            break;
+        }
     }
     durations.resize(sizes.len(), durations.last().copied().unwrap_or(0));
     Some((placed, durations))
@@ -993,6 +1010,7 @@ pub(super) fn read(bytes: Vec<u8>) -> Result<Movie> {
     };
     let mut picture: Option<(Shape, Vec<u8>, Vec<Sample>)> = None;
     let mut audio = vec![];
+    let mut left = MOST_SAMPLES;
     for trak in &tracks {
         let mdia = child(trak, b"mdia").ok_or_else(unreadable)?;
         let hdlr = child(mdia, b"hdlr").ok_or_else(unreadable)?;
@@ -1003,13 +1021,13 @@ pub(super) fn read(bytes: Vec<u8>) -> Result<Movie> {
         let Some((entry_kind, entry_body)) = children(entry).into_iter().next() else {
             return Err(unreadable());
         };
-        let Some((placed, durations)) = sample_table(stbl) else {
+        let Some((placed, durations)) = sample_table(stbl, bytes.len(), &mut left) else {
             return Err(unreadable());
         };
-        if placed
-            .iter()
-            .any(|&(at, size)| at + size as usize > bytes.len())
-        {
+        if placed.iter().any(|&(at, size)| {
+            at.checked_add(size as usize)
+                .is_none_or(|end| end > bytes.len())
+        }) {
             return Err(unreadable());
         }
         match hdlr.get(8..12) {
@@ -1030,6 +1048,13 @@ pub(super) fn read(bytes: Vec<u8>) -> Result<Movie> {
                     size(24).ok_or_else(unreadable)?,
                     size(26).ok_or_else(unreadable)?,
                 );
+                // The editor makes a picture of this size.
+                if [width, height]
+                    .iter()
+                    .any(|side| !(1..=crate::decode_limits::SIDE).contains(side))
+                {
+                    return Err(unreadable());
+                }
                 // The configuration box follows the visual sample entry's 78 bytes.
                 let config_box = entry_body.get(78..).ok_or_else(unreadable)?;
                 let (config_kind, config_body) = children(config_box)
@@ -1083,7 +1108,9 @@ pub(super) fn read(bytes: Vec<u8>) -> Result<Movie> {
         }
     }
     let (shape, config, samples) = picture.ok_or_else(unreadable)?;
-    if samples.first().is_none_or(|sample| !sample.keyframe) {
+    if samples.first().is_none_or(|sample| !sample.keyframe)
+        || ticks(&samples) > LONGEST * u64::from(VIDEO_SCALE)
+    {
         return Err(unreadable());
     }
     Ok(Movie {
@@ -1235,5 +1262,70 @@ mod tests {
             })
             .collect();
         assert_eq!(av1_fields(&bytes), Some([0x81, 8, 0x0c, 0]));
+    }
+
+    /// A clip of one track: its `side`, its samples' one size and how many
+    /// it says there are, where they start, and how many last how long.
+    fn forged(side: u16, sizes: (u32, u32), start: u32, times: (u32, u32)) -> Result<Movie> {
+        let stbl = boxed(b"stbl", |b| {
+            b.extend(full(b"stsd", 0, 0, |b| {
+                u32_be(b, 1);
+                b.extend(boxed(b"avc1", |b| {
+                    b.extend([0; 24]);
+                    u16_be(b, side);
+                    u16_be(b, side);
+                    b.extend([0; 50]);
+                    b.extend(boxed(b"avcC", |b| b.push(1)));
+                }));
+            }));
+            b.extend(full(b"stsz", 0, 0, |b| {
+                u32_be(b, sizes.0);
+                u32_be(b, sizes.1);
+            }));
+            b.extend(full(b"stsc", 0, 0, |b| {
+                for value in [1, 1, u32::MAX, 1] {
+                    u32_be(b, value);
+                }
+            }));
+            b.extend(full(b"stco", 0, 0, |b| {
+                u32_be(b, 1);
+                u32_be(b, start);
+            }));
+            b.extend(full(b"stts", 0, 0, |b| {
+                u32_be(b, 1);
+                u32_be(b, times.0);
+                u32_be(b, times.1);
+            }));
+        });
+        read(boxed(b"moov", |b| {
+            b.extend(boxed(b"trak", |b| {
+                b.extend(boxed(b"mdia", |b| {
+                    b.extend(full(b"hdlr", 0, 0, |b| {
+                        u32_be(b, 0);
+                        b.extend_from_slice(b"vide");
+                    }));
+                    b.extend(boxed(b"minf", |b| b.extend(stbl)));
+                }));
+            }));
+        }))
+    }
+
+    /// Numbers a forged file claims are checked before anything is made of
+    /// their size.
+    #[test]
+    fn a_forged_clip_is_refused_before_it_takes_memory() {
+        let movie = forged(64, (8, 2), 0, (2, 3000)).expect("a sound one reads");
+        assert_eq!((movie.samples.len(), movie.samples[1].at), (2, 8));
+        // Billions of samples, of a byte or of none.
+        assert!(forged(64, (1, u32::MAX), 0, (1, 3000)).is_err());
+        assert!(forged(64, (0, u32::MAX), 0, (1, 3000)).is_err());
+        // More durations than samples: only the samples' are read.
+        let movie = forged(64, (8, 2), 0, (u32::MAX, 3000)).expect("it reads");
+        assert_eq!(movie.samples.len(), 2);
+        // Outside the file, too large a picture or none, and days long.
+        assert!(forged(64, (8, 2), u32::MAX, (2, 3000)).is_err());
+        assert!(forged(u16::MAX, (8, 2), 0, (2, 3000)).is_err());
+        assert!(forged(0, (8, 2), 0, (2, 3000)).is_err());
+        assert!(forged(64, (8, 2), 0, (2, u32::MAX)).is_err());
     }
 }

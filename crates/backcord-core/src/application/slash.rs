@@ -185,6 +185,14 @@ pub struct CommandDraft {
     choices_dismissed: bool,
 }
 
+impl CommandDraft {
+    /// Option `changed` took another value: what the app answered for the
+    /// others may go by it, so they're asked again.
+    fn forget_answers(&mut self, changed: usize) {
+        self.answered.retain(|(option, ..)| *option == changed);
+    }
+}
+
 /// An option of the command being written.
 pub struct OptionDraft {
     /// The option as the index gives it.
@@ -263,6 +271,19 @@ fn text<'a>(value: &'a Value, field: &str) -> &'a str {
     value.get(field).and_then(Value::as_str).unwrap_or_default()
 }
 
+/// A choice's name, in the account's language where the app gives it.
+fn choice_name(choice: &Value) -> &str {
+    choice
+        .get("name_localized")
+        .and_then(Value::as_str)
+        .unwrap_or(text(choice, "name"))
+}
+
+/// Whether the app itself suggests what `option` may take.
+fn autocompletes(option: &OptionDraft) -> bool {
+    option.spec.get("autocomplete") == Some(&Value::Bool(true))
+}
+
 fn list<'a>(value: &'a Value, field: &str) -> &'a [Value] {
     value
         .get(field)
@@ -324,6 +345,27 @@ impl AppState {
         }
     }
 
+    /// The app answered that nothing fits what the focused option holds,
+    /// where the app suggests its values: the list says so.
+    pub fn no_options_match(&self) -> bool {
+        let Some(command) = self.command_draft() else {
+            return false;
+        };
+        let Some(option) = command.options.get(command.focused) else {
+            return false;
+        };
+        let chosen = option
+            .chosen
+            .as_ref()
+            .is_some_and(|(text, _)| *text == option.text);
+        autocompletes(option)
+            && !command.choices_dismissed
+            && !chosen
+            && command.answered.iter().any(|(at, typed, answer)| {
+                *at == command.focused && *typed == option.text && answer.is_empty()
+            })
+    }
+
     /// The values the focused option may take, matching what was typed.
     fn option_suggestions(&self) -> Vec<Suggestion> {
         self.option_suggestions_among(&OnceCell::new())
@@ -351,16 +393,16 @@ impl AppState {
         if !choices.is_empty() {
             return choices
                 .iter()
-                .filter(|choice| text(choice, "name").to_lowercase().contains(&typed))
+                .filter(|choice| choice_name(choice).to_lowercase().contains(&typed))
                 .map(|choice| Suggestion {
-                    name: text(choice, "name").to_owned(),
+                    name: choice_name(choice).to_owned(),
                     detail: String::new(),
                     picture: None,
                     value: choice.get("value").cloned().unwrap_or(Value::Null),
                 })
                 .collect();
         }
-        if option.spec.get("autocomplete") == Some(&Value::Bool(true)) {
+        if autocompletes(option) {
             return command.suggested.clone();
         }
         match option.kind {
@@ -427,7 +469,10 @@ impl AppState {
         if !choices.is_empty() {
             return choices
                 .iter()
-                .find(|choice| text(choice, "name").eq_ignore_ascii_case(typed))
+                .find(|choice| {
+                    choice_name(choice).eq_ignore_ascii_case(typed)
+                        || text(choice, "name").eq_ignore_ascii_case(typed)
+                })
                 .and_then(|choice| choice.get("value").cloned())
                 .map(Some)
                 .ok_or_else(|| "Pick one of the choices".into());
@@ -868,11 +913,7 @@ impl Application {
             .into_iter()
             .flatten()
             .map(|choice| Suggestion {
-                name: choice
-                    .get("name_localized")
-                    .and_then(Value::as_str)
-                    .unwrap_or(text(choice, "name"))
-                    .to_owned(),
+                name: choice_name(choice).to_owned(),
                 detail: String::new(),
                 picture: None,
                 value: choice.get("value").cloned().unwrap_or(Value::Null),
@@ -903,6 +944,7 @@ impl Application {
             };
             option.text.clone_from(&suggestion.name);
             option.chosen = Some((suggestion.name, suggestion.value));
+            command.forget_answers(focused);
             let next = (focused + 1).min(command.options.len() - 1);
             return self.focus_option(next);
         }
@@ -1007,7 +1049,7 @@ impl Application {
         self.state.slash.dismissed = false;
         self.state.drafts.insert(room.clone(), String::new());
         // The `/word` typed to find it is not a draft to keep.
-        vec![
+        let mut effects = vec![
             Effect::Backend(Command::Typing {
                 room: room.clone(),
                 typing: false,
@@ -1016,7 +1058,9 @@ impl Application {
                 room,
                 body: String::new(),
             }),
-        ]
+        ];
+        effects.extend(self.ask_autocomplete());
+        effects
     }
 
     /// [`Action::FocusCommandOption`]: the composer writes that option.
@@ -1034,7 +1078,7 @@ impl Application {
         command.choices_dismissed = false;
         let room = command.room.clone();
         self.state.drafts.insert(room, text);
-        vec![]
+        self.ask_autocomplete()
     }
 
     /// The composer's text changed with a command being written: it's the
@@ -1053,17 +1097,41 @@ impl Application {
             }
             body.clone_into(&mut option.text);
             command.choices_dismissed = false;
-            if matches!(option.kind, USER | MENTIONABLE) {
+            let people = matches!(option.kind, USER | MENTIONABLE);
+            command.forget_answers(command.focused);
+            if people {
                 return self.search_option_members(room, body);
             }
-            if option.spec.get("autocomplete") != Some(&Value::Bool(true)) || self.state.preview {
-                return vec![];
-            }
+        }
+        self.ask_autocomplete()
+    }
+
+    /// Asks the app what the focused option may take, for what it holds, as
+    /// the option takes the composer and at each change after: nothing for
+    /// one the app doesn't suggest for, nor for a value already chosen.
+    fn ask_autocomplete(&mut self) -> Vec<Effect> {
+        if self.state.preview {
+            return vec![];
         }
         let Some(command) = self.state.slash.command.as_mut() else {
             return vec![];
         };
-        let (focused, typed) = (command.focused, body.to_owned());
+        let focused = command.focused;
+        let Some(option) = command
+            .options
+            .get(focused)
+            .filter(|option| autocompletes(option))
+        else {
+            return vec![];
+        };
+        if option
+            .chosen
+            .as_ref()
+            .is_some_and(|(text, _)| *text == option.text)
+        {
+            return vec![];
+        }
+        let typed = option.text.clone();
         if let Some((.., answer)) = command
             .answered
             .iter()
@@ -1094,7 +1162,7 @@ impl Application {
         let nonce = command_nonce();
         let run = CommandRun {
             nonce: nonce.clone(),
-            room: room.to_owned(),
+            room: command.room.clone(),
             application: command.application.clone(),
             command: command.command.clone(),
             options: nest(&command.path, options),
@@ -1148,6 +1216,7 @@ impl Application {
         }
         option.text.clone_from(&value);
         option.chosen = None;
+        command.forget_answers(index);
         if command.focused == index {
             let room = command.room.clone();
             self.state.drafts.insert(room, value);
@@ -1168,7 +1237,8 @@ impl Application {
             }
             return vec![];
         }
-        let shows_choices = !self.state.option_suggestions().is_empty();
+        let shows_choices =
+            !self.state.option_suggestions().is_empty() || self.state.no_options_match();
         if !back
             && shows_choices
             && let Some(command) = self.state.slash.command.as_mut()

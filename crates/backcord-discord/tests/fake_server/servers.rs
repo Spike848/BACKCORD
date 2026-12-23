@@ -1049,6 +1049,30 @@ async fn changes_server_settings_as_discords_client_does() {
         ),
         (5, 0, Some(lounge), 900)
     );
+    // Access: the rules new members agree to, none at first, then off with
+    // the rules kept; and whether the server is age-restricted.
+    use backcord_discord::membership;
+    let form = discord.member_form(guild).await.unwrap();
+    assert!(form.is_null());
+    let rules = ["Be kind".to_owned()];
+    let body = membership::rules_body(&form, false, true, &rules);
+    let form = discord.save_member_form(guild, &body).await.unwrap();
+    assert_eq!(membership::rules(&form), rules);
+    let gated = discord.guild_settings(guild).await.unwrap();
+    let gate = "MEMBER_VERIFICATION_GATE_ENABLED";
+    assert!(gated.features.iter().any(|feature| feature == gate));
+    let body = membership::rules_body(&form, true, false, &rules);
+    discord.save_member_form(guild, &body).await.unwrap();
+    let form = discord.member_form(guild).await.unwrap();
+    assert_eq!(membership::rules(&form), rules);
+    assert!(!settings.age_restricted);
+    for (level, restricted) in [(3, true), (0, false)] {
+        let saved = discord
+            .save_guild_settings(guild, &json!({"owner_configured_content_level": level}))
+            .await
+            .unwrap();
+        assert_eq!(saved.age_restricted, restricted);
+    }
     // Official Messages: the colour, 0 to 0xffffff, or null for the default.
     assert_eq!(settings.official_color, None);
     let saved = discord

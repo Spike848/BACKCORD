@@ -7,6 +7,7 @@ use crate::application::{CheckoutStage, ShopFilter, ShopInput, ShopPay, ShopSort
 use crate::chat::{
     Collectible, CollectibleKind, PaymentMethod, ShopAnswer, ShopAsk, ShopCatalog, ShopCategory,
     ShopInvoice, ShopKind, ShopOutcome, ShopPrice, ShopProduct, ShopPurchase, ShopTier,
+    ShopVariant,
 };
 
 fn input(app: &mut Application, input: ShopInput) -> Vec<Effect> {
@@ -57,6 +58,7 @@ fn product(sku: &str, kind: ShopKind, name: &str, euros: u64, orbs: Option<u64>)
         nitro: None,
         nitro_only: false,
         ends: None,
+        variant: None,
     }
 }
 
@@ -67,6 +69,7 @@ fn catalog() -> ShopCatalog {
         summary: String::new(),
         orbs_only: false,
         ends: None,
+        banner: None,
         products,
     };
     let method = |id: &str, invalid: bool| PaymentMethod {
@@ -120,6 +123,53 @@ fn invoice(total: i64) -> ShopInvoice {
         currency: "eur".into(),
         tax_inclusive: false,
     }
+}
+
+/// Every colour of one thing had a card of its own: a group shows one, the
+/// first, else the one chosen by its swatch, which the details follow; a
+/// swatch never touches a checkout, nor buys.
+#[test]
+fn a_group_of_variants_shows_one_card_and_its_swatch_changes_it() {
+    let mut app = shop();
+    let groups = |app: &Application| -> Vec<Vec<String>> {
+        let sections = app.state.shop.sections(false);
+        sections
+            .iter()
+            .map(|section| section.products.iter().map(|it| it.sku.clone()).collect())
+            .collect()
+    };
+    let found = app.state.shop.catalog.value.as_mut().unwrap();
+    for (sku, label) in [("31", "Red"), ("32", "Blue")] {
+        found.categories[0].products.push(ShopProduct {
+            variant: Some(ShopVariant {
+                base: "30".into(),
+                label: label.into(),
+                colour: Some(0x00FF_0000),
+            }),
+            ..product(sku, ShopKind::Decoration, "Bat", 199, None)
+        });
+    }
+    assert_eq!(groups(&app)[0], ["11", "12", "31"]);
+    let catalog = app.state.shop.catalog.value.as_ref().unwrap();
+    let (_, red) = catalog.product("31").unwrap();
+    assert_eq!(catalog.variants(red).len(), 2);
+    let (_, alone) = catalog.product("11").unwrap();
+    assert!(catalog.variants(alone).is_empty());
+    input(&mut app, ShopInput::Details(Some("31".into())));
+    let effects = input(&mut app, ShopInput::Variant("32".into()));
+    assert_eq!(asked(&effects), None);
+    assert_eq!(groups(&app)[0], ["11", "12", "32"], "in the same place");
+    assert_eq!(app.state.shop.details.as_deref(), Some("32"));
+    // By price they're one as well, and a search finds one by its word.
+    input(&mut app, ShopInput::Sort(ShopSort::PriceLow));
+    assert_eq!(groups(&app)[0][0], "32");
+    input(&mut app, ShopInput::Search("red".into()));
+    assert_eq!(groups(&app), [["31"]]);
+    // With a checkout open, what it sells stays what it was opened for.
+    previewed(&mut app, "32", false, 199);
+    input(&mut app, ShopInput::Variant("31".into()));
+    assert_eq!(app.state.shop.checkout.as_ref().unwrap().sku, "32");
+    assert_eq!(app.state.shop.details, None, "the checkout took its place");
 }
 
 #[test]
@@ -225,6 +275,9 @@ fn search_filter_and_sort_choose_what_shows() {
     input(&mut app, ShopInput::Filter(ShopFilter::All));
     input(&mut app, ShopInput::Search("BON".into()));
     assert_eq!(names(&app), [vec!["Bonsai"]], "by name or category");
+    // A search in letters no ASCII name has finds none of them.
+    input(&mut app, ShopInput::Search("bonsaï".into()));
+    assert!(names(&app).is_empty());
     input(&mut app, ShopInput::Search("sparkles".into()));
     assert_eq!(names(&app), [vec!["Glitter", "Wisp"]]);
     input(&mut app, ShopInput::Search(String::new()));

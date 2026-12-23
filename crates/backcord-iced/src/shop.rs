@@ -33,6 +33,7 @@ use crate::{
     dialog::dialog,
     elide::elide,
     fonts::{BOLD, MEDIUM, SEMIBOLD},
+    media::Shot,
     pictures::{Face, Icon},
     style::{outlined, rounded, scrollbar},
     sync::{MARGIN, Scroll},
@@ -50,6 +51,17 @@ const CARD_HEIGHT: f32 = 214.0;
 /// A category's heading, with and without what Discord says of it.
 const HEADING: f32 = 38.0;
 const HEADING_SUMMARY: f32 = 60.0;
+/// A category's heading over its banner, and the banner's own height in it.
+const HEADING_BANNER: f32 = 132.0;
+const BANNER: f32 = 120.0;
+/// A swatch of a group's variants on its card and in the details, the room
+/// between two, and the most a card shows.
+const SWATCH: f32 = 14.0;
+const LARGE_SWATCH: f32 = 26.0;
+const SWATCH_GAP: f32 = 4.0;
+const SWATCHES: usize = 4;
+/// How far down a card its kind's line is, which its swatches are on.
+const KIND_LINE: f32 = 167.0;
 /// The room between cards, and round the list.
 const GAP: f32 = 12.0;
 const PAD: f32 = 16.0;
@@ -281,14 +293,16 @@ pub fn follow(app: &mut App) -> Task<Message> {
         let end = scroll.offset + scroll.height;
         let mut later = Vec::new();
         for line in &lines {
-            let Line::Cards(products) = &line.line else {
-                continue;
+            let (products, banner): (&[&ShopProduct], Option<String>) = match &line.line {
+                Line::Heading(category) => (&[], category.banner.clone()),
+                Line::Cards(products) => (products, None),
             };
             let bottom = line.top + line.height;
             let stills = products
                 .iter()
                 .filter_map(|product| product.preview_picture())
-                .map(str::to_owned);
+                .map(str::to_owned)
+                .chain(banner);
             if bottom > scroll.offset && line.top < end {
                 cards.extend(products.iter().map(|product| product.sku.clone()));
                 near.extend(stills);
@@ -1060,8 +1074,68 @@ fn catalog_view<'a>(ctx: Ctx<'a>, catalog: &'a ShopCatalog) -> Element<'a, Messa
     column![head, list].height(Length::Fill).into()
 }
 
-/// A category's name and what Discord says of it, each on one line.
+/// A category's name and what Discord says of it over its banner, cut to
+/// the cards' width: in white on a dark ground whatever the theme, so they
+/// read before it comes, and if it never does.
+fn banner_heading<'a>(
+    ctx: Ctx<'a>,
+    category: &'a ShopCategory,
+    banner: &'a str,
+) -> Element<'a, Message> {
+    let (count, width) = columns(ctx);
+    let size = Size::new(count as f32 * (width + GAP) - GAP, BANNER);
+    let art = ctx.shot(
+        Shot::new(ctx.state.pictures.get(banner), size)
+            .radius(12.0)
+            .bare(),
+    );
+    let mut words = column![
+        elide(category.name.as_str())
+            .size(20)
+            .font(BOLD)
+            .color(iced::Color::WHITE)
+    ]
+    .spacing(2);
+    if !category.summary.is_empty() {
+        words = words.push(
+            elide(category.summary.as_str())
+                .size(14)
+                .color(iced::Color::from_rgb8(0xDD, 0xDD, 0xE2)),
+        );
+    }
+    let shade = iced::gradient::Linear::new(iced::Radians(std::f32::consts::PI))
+        .add_stop(0.0, iced::Color::from_rgba8(0, 0, 0, 0.1))
+        .add_stop(1.0, iced::Color::from_rgba8(0, 0, 0, 0.8));
+    let words = container(words)
+        .padding([12, 16])
+        .width(size.width)
+        .height(size.height)
+        .align_y(Alignment::End)
+        .style(move |_| iced::widget::container::Style {
+            background: Some(iced::Background::Gradient(shade.into())),
+            border: iced::Border::default().rounded(12),
+            ..Default::default()
+        });
+    container(
+        container(stack![art, words])
+            .width(size.width)
+            .height(size.height)
+            .style(|_| rounded(iced::Color::from_rgb8(0x1C, 0x1C, 0x20), 12)),
+    )
+    .padding(Padding {
+        top: HEADING_BANNER - BANNER,
+        left: PAD,
+        ..Padding::ZERO
+    })
+    .into()
+}
+
+/// A category's name and what Discord says of it, each on one line; over
+/// its banner when it has one.
 fn heading<'a>(ctx: Ctx<'a>, category: &'a ShopCategory) -> Element<'a, Message> {
+    if let Some(banner) = &category.banner {
+        return banner_heading(ctx, category, banner);
+    }
     let theme = ctx.look.theme;
     let mut words = column![
         elide(category.name.as_str())
@@ -1119,7 +1193,9 @@ fn lines(ctx: Ctx<'_>) -> (Vec<Placed<'_>>, f32) {
     let mut top = 0.0;
     for section in ctx.state.shop.sections(nitro(ctx)) {
         if let Some(category) = section.category {
-            let height = if category.summary.is_empty() {
+            let height = if category.banner.is_some() {
+                HEADING_BANNER
+            } else if category.summary.is_empty() {
                 HEADING
             } else {
                 HEADING_SUMMARY
@@ -1155,7 +1231,84 @@ fn list_place(ctx: Ctx<'_>, total: f32) -> Scroll {
     scroll
 }
 
-/// A product's card: its preview, its name, and its price or Owned.
+/// The swatches of `product`'s group, at most `most` and then how many more,
+/// its own ringed and always among them, each `side` across with its word as
+/// its tooltip; and how wide they are in all. A press shows that one, and
+/// buys nothing. None for a product sold alone.
+fn swatches<'a>(
+    ctx: Ctx<'a>,
+    catalog: &'a ShopCatalog,
+    product: &'a ShopProduct,
+    side: f32,
+    most: usize,
+) -> Option<(Vec<Element<'a, Message>>, f32)> {
+    const MORE: f32 = 22.0;
+    let theme = ctx.look.theme;
+    let variants = catalog.variants(product);
+    if variants.len() < 2 {
+        return None;
+    }
+    let mut shown = variants.clone();
+    let more = if variants.len() > most {
+        shown.truncate(most.saturating_sub(1).max(1));
+        if !shown.iter().any(|one| one.sku == product.sku)
+            && let Some(last) = shown.last_mut()
+        {
+            *last = product;
+        }
+        variants.len() - shown.len()
+    } else {
+        0
+    };
+    let mut width = shown.len() as f32 * (side + SWATCH_GAP) - SWATCH_GAP;
+    let mut row: Vec<Element<'a, Message>> = Vec::with_capacity(shown.len() + 1);
+    for one in shown {
+        let Some(variant) = &one.variant else {
+            continue;
+        };
+        let chosen = one.sku == product.sku;
+        let fill = variant.colour.map_or(theme.faint, crate::style::hex);
+        let edge = if chosen { theme.text } else { theme.wash(0.25) };
+        let swatch = button(Space::new())
+            .padding(0)
+            .width(side)
+            .height(side)
+            .on_press(input(ShopInput::Variant(one.sku.clone())))
+            .style(move |_, status| {
+                let lit = chosen || controls::lights(status);
+                button::Style {
+                    background: Some(fill.into()),
+                    border: iced::Border {
+                        color: edge,
+                        width: if lit { 2.0 } else { 1.0 },
+                        radius: (side / 2.0).into(),
+                    },
+                    ..button::Style::default()
+                }
+            });
+        row.push(
+            iced::widget::tooltip(
+                swatch,
+                controls::tip(theme, variant.label.as_str()),
+                iced::widget::tooltip::Position::Top,
+            )
+            .gap(6)
+            .into(),
+        );
+    }
+    if more > 0 {
+        width += SWATCH_GAP + MORE;
+        row.push(
+            container(text(format!("+{more}")).size(11).color(theme.muted))
+                .width(MORE)
+                .into(),
+        );
+    }
+    Some((row, width))
+}
+
+/// A product's card: its preview, its name, and its price or Owned; a group
+/// of variants has one card, its swatches beside its kind.
 fn card<'a>(
     ctx: Ctx<'a>,
     catalog: &'a ShopCatalog,
@@ -1172,6 +1325,8 @@ fn card<'a>(
     if product.standard.orbs.is_some() && product.standard.money.is_none() {
         tags = tags.push(tag(ctx, tr("Orbs Exclusive")));
     }
+    let swatches = swatches(ctx, catalog, product, SWATCH, SWATCHES);
+    let beside = swatches.as_ref().map_or(0.0, |(_, width)| width + 6.0);
     // Its preview plays while it's in view (`Animated` rests out of it).
     let face = column![
         stack![
@@ -1181,13 +1336,14 @@ fn card<'a>(
                 .center(Length::Fill)
                 .clip(true)
                 .style(move |_| rounded(backdrop, 8)),
-            container(tags).padding(6),
+            container(tags.wrap().vertical_spacing(4)).padding(6),
         ],
         elide(product.name.as_str())
             .size(14)
             .font(SEMIBOLD)
             .color(theme.text),
-        elide(kind_words(product.kind)).size(12).color(theme.muted),
+        container(elide(kind_words(product.kind)).size(12).color(theme.muted))
+            .padding(Padding::ZERO.right(beside)),
         elide(price_words(catalog, product, nitro))
             .size(14)
             .font(if owned { MEDIUM } else { SEMIBOLD })
@@ -1196,7 +1352,7 @@ fn card<'a>(
     .spacing(4)
     .padding(8);
     let (ground, hover) = (theme.raised, theme.hover);
-    button(face)
+    let card = button(face)
         .width(Length::Fill)
         .height(CARD_HEIGHT)
         .padding(0)
@@ -1213,8 +1369,17 @@ fn card<'a>(
                 ..Default::default()
             };
             style
-        })
-        .into()
+        });
+    let Some((swatches, _)) = swatches else {
+        return card.into();
+    };
+    // Over the card, not in it: a press on one isn't the card's.
+    let swatches = container(row(swatches).spacing(SWATCH_GAP).align_y(Alignment::Center))
+        .height(CARD_HEIGHT)
+        .width(Length::Fill)
+        .align_x(Alignment::End)
+        .padding(Padding::ZERO.top(KIND_LINE).right(8.0));
+    stack![card, swatches].into()
 }
 
 fn tag<'a>(ctx: Ctx<'a>, words: &'a str) -> Element<'a, Message> {
@@ -1302,6 +1467,9 @@ fn details_view<'a>(
     ]
     .spacing(12)
     .padding(20);
+    if let Some((swatches, _)) = swatches(ctx, catalog, product, LARGE_SWATCH, usize::MAX) {
+        part = part.push(row(swatches).spacing(8).wrap().vertical_spacing(8));
+    }
     if !product.summary.is_empty() {
         part = part.push(paragraph(product.summary.clone(), 14, theme.text));
     }

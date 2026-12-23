@@ -384,8 +384,9 @@ sharing in another channel joins it first, once asked, and watches once the
 call is connected; Discord drops a watch sent before. The stream's sound, Opus
 on the streamer's audio SSRC, is DAVE-decrypted as audio and played by the
 worker through `audio_io.rs` on the call's speakers (`stream_audio::Player`),
-about 100 ms queued; being deafened silences it, which BACKCORD tells the worker
-with a `hear` control. BACKCORD's workers play as "BACKCORD", which sharing
+about 100 ms queued. It moves with them when others are chosen in the call
+(`Control::Speakers`). Being deafened doesn't silence it: only its own volume
+and mute do. BACKCORD's workers play as "BACKCORD", which sharing
 leaves out, so a stream you watch never reaches one you share. Watching a
 stream from Discord's own client works: H264 with DAVE. Discord's client shows
 BACKCORD's stream at 1080p with its sound, without the call's.

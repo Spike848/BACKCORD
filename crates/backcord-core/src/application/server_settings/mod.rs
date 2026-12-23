@@ -15,6 +15,7 @@ use crate::{
     },
 };
 
+mod access;
 mod applications;
 mod audit_log;
 mod automod;
@@ -39,6 +40,7 @@ mod server_tag;
 mod soundboard;
 mod webhooks;
 
+pub use access::{AccessPage, RULE_LIMIT, RULES_MOST, ServerAccessInput};
 pub use applications::{ApplicationInput, ApplicationsPage};
 use audit_log::Known;
 pub use audit_log::{
@@ -121,7 +123,8 @@ pub const LEAVE_TRIES: u8 = 2;
 
 /// What a page without the bar says as leaving it is held back for its
 /// draft, once.
-const UNSAVED: &str = "You have unsaved changes. Save them, or try again to leave without them.";
+pub(super) const UNSAVED: &str =
+    "You have unsaved changes. Save them, or try again to leave without them.";
 
 /// A page of the settings, holding what Discord has and the draft.
 #[derive(Clone, Debug)]
@@ -135,6 +138,7 @@ pub enum Page {
     Members(Box<MembersPage>),
     Roles(Box<RolesPage>),
     Invites(Box<InvitesPage>),
+    Access(AccessPage),
     Safety(SafetyPage),
     AutoMod(Box<AutomodPage>),
     AuditLog(Box<AuditLogPage>),
@@ -229,6 +233,7 @@ impl ServerSettings {
             Page::Community(page) => page.change(),
             Page::WelcomeScreen(page) => page.change(),
             Page::Onboarding(page) => page.change(),
+            Page::Access(page) => page.change(),
             // Saved as they're made, as in Discord's client.
             Page::Template(_)
             | Page::Emoji(_)
@@ -437,6 +442,7 @@ impl ServerSettings {
             Page::Roles(page) => page.problem(),
             Page::WelcomeScreen(page) => page.problem(),
             Page::Onboarding(page) => page.problem(),
+            Page::Access(page) => page.problem(),
             Page::Community(_)
             | Page::Template(_)
             | Page::Engagement(_)
@@ -508,7 +514,7 @@ impl Application {
             sections.push(SettingsSection::Roles);
         }
         if manage {
-            sections.push(SettingsSection::Invites);
+            sections.extend([SettingsSection::Invites, SettingsSection::Access]);
         }
         // Discord's Apps: Integrations, its Webhooks.
         if self.may(server, Permission::ManageWebhooks) {
@@ -1490,6 +1496,7 @@ impl Application {
             Some(Page::Community(page)) => **page = CommunityPage::new(page.original.clone()),
             Some(Page::WelcomeScreen(page)) => **page = WelcomePage::new(page.original.clone()),
             Some(Page::Onboarding(page)) => **page = OnboardingPage::new(page.original.clone()),
+            Some(Page::Access(page)) => *page = AccessPage::new(page.original.clone()),
             Some(
                 Page::Emoji(_)
                 | Page::Stickers(_)
@@ -1624,6 +1631,7 @@ impl Application {
             Some(Page::Community(page)) => page.follow(changed),
             Some(Page::ServerTag(page)) => page.follow(&changed.features),
             Some(Page::Official(page)) => page.follow(changed.official_color),
+            Some(Page::Access(page)) => page.follow(&changed),
             Some(
                 Page::Profile(_)
                 | Page::Members(_)
@@ -1828,6 +1836,9 @@ impl Page {
             (SettingsSection::Onboarding, ServerSettingsPage::Onboarding(setup)) => {
                 Self::Onboarding(Box::new(OnboardingPage::new(setup)))
             }
+            (SettingsSection::Access, ServerSettingsPage::Access(access)) => {
+                Self::Access(AccessPage::new(access))
+            }
             (SettingsSection::Template, ServerSettingsPage::Templates(templates)) => {
                 Self::Template(Box::new(TemplatePage::new(templates)))
             }
@@ -1903,6 +1914,13 @@ impl Application {
         }
         let _ = server;
         false
+    }
+
+    /// Something done on Access, whose draft the bar saves.
+    pub(super) fn access_input(&mut self, input: ServerAccessInput) {
+        if let Some(Page::Access(page)) = self.editable_page() {
+            page.input(input);
+        }
     }
 
     /// Something done on a Community page or Server Template: the draft

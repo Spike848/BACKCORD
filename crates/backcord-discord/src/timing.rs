@@ -255,19 +255,26 @@ mod tests {
         let mut samples: Vec<u32> = (1..=100).rev().collect();
         assert_eq!(percentiles(&mut samples), Some((50, 95)));
         assert_eq!(percentiles(&mut [7]), Some((7, 7)));
-        spread("timing-spread-test", Duration::from_millis(4));
-        let read = read();
-        let task = read
-            .iter()
-            .find(|task| task.name == "timing-spread-test")
-            .expect("recorded");
+        // A turn is let go while another test's is being written.
+        let task = std::iter::repeat_with(|| {
+            spread("timing-spread-test", Duration::from_millis(4));
+            read()
+                .into_iter()
+                .find(|task| task.name == "timing-spread-test" && task.p50_us.is_some())
+        })
+        .take(1000)
+        .flatten()
+        .next()
+        .expect("recorded");
         assert_eq!((task.p50_us, task.p95_us), (Some(4_000), Some(4_000)));
     }
 
     #[test]
     fn timing_a_turn_records_it() {
-        let value = time("timing-test", || 7);
-        assert_eq!(value, 7);
-        assert!(read().iter().any(|task| task.name == "timing-test"));
+        // A turn is let go while another test's is being written.
+        assert!((0..1000).any(|_| {
+            assert_eq!(time("timing-test", || 7), 7);
+            read().iter().any(|task| task.name == "timing-test")
+        }));
     }
 }

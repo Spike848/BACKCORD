@@ -101,7 +101,7 @@ fn discord_server_as(
 
 /// The server's menu, as its name in the sidebar opens it, and Server
 /// settings chosen from it.
-fn open_settings(app: &mut App) {
+pub(super) fn open_settings(app: &mut App) {
     let _ = crate::place_menus::open_place_menu(app, SERVER, Point::new(80.0, 44.0), true);
     interact(app, |ui| {
         ui.click("Server settings").expect("Server settings");
@@ -110,7 +110,7 @@ fn open_settings(app: &mut App) {
 }
 
 /// `page` loaded for `section`, as Discord's answer arrives.
-fn load(app: &mut App, section: SettingsSection, page: ServerSettingsPage) {
+pub(super) fn load(app: &mut App, section: SettingsSection, page: ServerSettingsPage) {
     app.client.apply(Event::ServerSettingsLoaded {
         server: SERVER.into(),
         section,
@@ -2342,6 +2342,40 @@ fn command_permissions_open_from_an_app_and_list_who_may_use_its_commands() {
     assert!(!shows(&app, "All Channels") && shows(&app, "Modify Command Permissions"));
     escape(&mut app);
     assert!(!shows(&app, "Modify Command Permissions"));
+}
+
+#[test]
+fn access_shows_how_people_join_and_writes_the_rules_in_a_narrow_window() {
+    use backcord_core::chat::{AccessSettings, JoinWay};
+    let (mut app, _folder) = discord_server(permission::MANAGE_GUILD, |_, _| {});
+    app.shell.frame = iced::Size::new(620.0, 1600.0);
+    crate::window_bar::fit_window(&mut app);
+    open_settings(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("Access").expect("Access");
+    });
+    load(
+        &mut app,
+        SettingsSection::Access,
+        ServerSettingsPage::Access(AccessSettings {
+            way: JoinWay::Apply,
+            questions: 2,
+            ..Default::default()
+        }),
+    );
+    for words in ["Apply to Join", "Server Rules", "Age-Restricted Server"] {
+        assert!(shows(&app, words), "{words}");
+    }
+    assert!(!shows(&app, "Add a Rule"), "while they're off");
+    interact(&mut app, |ui| {
+        ui.click("Server Rules").expect("Server Rules");
+    });
+    assert!(shows(&app, "Add a Rule") && shows(&app, "1 of 16 rules"));
+    assert!(shows(&app, "Examples to start from"));
+    let SettingsPage::Access(access) = page(&app) else {
+        panic!("Access");
+    };
+    assert_eq!(access.draft.rules, [""]);
 }
 
 #[test]

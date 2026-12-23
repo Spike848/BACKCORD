@@ -51,10 +51,11 @@ fn seals(name: &str, text: &str) -> bool {
     if text.is_empty() || text.starts_with(PREFIX) {
         return false;
     }
-    // A bot's folder and environment, with its token; a proxy's login.
+    // A bot's folder and environment, with its token; a proxy's login, and
+    // that of Voice Relay's server.
     match name {
         "bots" => return true,
-        "proxy" => return text.contains('@'),
+        "proxy" | "relay_server" => return text.contains('@'),
         // Its hash, which taking out of the file by hand takes the lock away.
         "app_lock_password_hash" => return false,
         _ => {}
@@ -252,6 +253,24 @@ mod tests {
         // What reads them can tell.
         assert!(is_sealed(other["deepl_key"].as_str().unwrap()));
         assert!(!is_sealed(opened["deepl_key"].as_str().unwrap()));
+    }
+
+    #[test]
+    fn a_voice_relays_login_is_sealed_with_a_scheme_or_without() {
+        for server in [
+            "socks5://me:PLACEHOLDER@relay.example:1080",
+            "me:PLACEHOLDER@relay.example:1080",
+        ] {
+            let plain = json!({"mr1_text": {"relay_server": server}});
+            let mut layout = plain.clone();
+            seal_all(&[3; 32], &mut layout);
+            assert!(!layout.to_string().contains("PLACEHOLDER"));
+            open_all(&[3; 32], &mut layout);
+            assert_eq!(layout, plain);
+        }
+        assert!(!has_plain(
+            &json!({"mr1_text": {"relay_server": "relay.example:1080"}})
+        ));
     }
 
     #[test]

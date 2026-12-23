@@ -150,7 +150,7 @@ fn loaded() {
     *kept = Some(read);
 }
 
-fn touched() {
+pub(crate) fn touched() {
     VERSION.fetch_add(1, Ordering::Relaxed);
     CHANGED.notify_one();
 }

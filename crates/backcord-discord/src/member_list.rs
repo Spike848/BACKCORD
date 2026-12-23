@@ -227,7 +227,9 @@ impl MemberList {
         }
         // None past the list's end, as its groups' sizes tell it.
         if !self.counts.is_empty() {
-            let rows = self.counts.values().sum::<u64>() as usize + self.counts.len();
+            let rows = self.counts.values().fold(self.counts.len(), |rows, count| {
+                rows.saturating_add(*count as usize)
+            });
             let last = rows.saturating_sub(1) / RANGE;
             at = at.min(last.saturating_sub(1));
             if at < 2 {
@@ -290,8 +292,7 @@ impl MemberList {
                 self.counts
                     .iter()
                     .filter(|(id, _)| id.as_str() != "offline")
-                    .map(|(_, count)| count)
-                    .sum()
+                    .fold(0, |online: u64, (_, count)| online.saturating_add(*count))
             })
         })
     }
@@ -396,7 +397,8 @@ impl MemberList {
                 ))
             });
             match (op["op"].as_str(), index, range) {
-                (Some("SYNC"), _, Some((start, end))) => {
+                // Rows past those BACKCORD asks for would only take memory.
+                (Some("SYNC"), _, Some((start, end))) if start < MOST_ROWS => {
                     let items: Vec<Row> = op["items"]
                         .as_array()
                         .into_iter()
@@ -689,6 +691,28 @@ mod tests {
             &mut names,
         );
         assert_eq!(shown(&list, &names), ["2", "3"]);
+    }
+
+    /// A range far past the rows asked for makes no rows up to it.
+    #[test]
+    fn rows_past_the_most_are_left_out() {
+        let mut names = Names::default();
+        let mut list = MemberList::new("10".into(), "11".into(), "everyone".into());
+        for start in [0, MOST_ROWS as u64, u64::MAX] {
+            list.apply(
+                &json!({
+                    "guild_id": "10", "id": "everyone",
+                    "ops": [{
+                        "op": "SYNC",
+                        "range": [start, u64::MAX],
+                        "items": [member(&start.to_string(), "bob")],
+                    }],
+                }),
+                &mut names,
+            );
+            assert_eq!(list.rows.len(), 1);
+        }
+        assert!(list.lists("0"));
     }
 
     #[test]

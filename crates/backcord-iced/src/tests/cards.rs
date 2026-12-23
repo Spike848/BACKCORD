@@ -341,6 +341,40 @@ fn an_emoji_in_a_messages_text_opens_its_card_until_escape() {
     assert!(!shows(&app, "This emoji is from"));
 }
 
+/// An emoji's card stars it by the name the account keeps its favourites
+/// by, and one that's a favourite offers to take it out; one of a server
+/// out of reach has no star.
+#[test]
+fn an_emojis_card_adds_it_to_the_favourites() {
+    use backcord_core::emoji::card::{custom_link, unicode_link};
+    let (mut app, _folder) = preview();
+    let at = Point::new(400.0, 300.0);
+    let starred = |app: &crate::app::App| {
+        let pressed: Vec<Message> = {
+            let mut ui = iced_test::Simulator::with_size(
+                iced::Settings::default(),
+                app.shell.frame,
+                app.view(),
+            );
+            // The star is at the card's top right, level with the name.
+            let name = ui.find(":sob:").expect("its name").bounds();
+            ui.point_at(Point::new(name.x + 198.0, name.y + 9.0));
+            ui.simulate(iced_test::simulator::click());
+            ui.into_messages().collect()
+        };
+        pressed.into_iter().find_map(|message| match message {
+            Message::Info(Event::Favorite(name)) => Some(name),
+            _ => None,
+        })
+    };
+    let _ = crate::links::follow_link(&mut app, &unicode_link("😭"), at);
+    assert_eq!(starred(&app).as_deref(), Some("sob"));
+    let _ = crate::links::follow_link(&mut app, &custom_link("42"), at);
+    assert!(shows(&app, "Invite-Only Server"));
+    let _ = app.update(Message::Info(Event::Favorite("42".into())));
+    assert!(app.cards.expression.is_some(), "the card stays open");
+}
+
 #[test]
 fn a_stickers_card_names_the_server_it_is_from_which_opens() {
     use backcord_core::{

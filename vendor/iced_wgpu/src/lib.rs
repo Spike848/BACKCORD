@@ -56,6 +56,8 @@ pub use ahead::{start_ahead, wait_for_card};
 
 mod memory;
 pub use memory::gpu_memory;
+// BACKCORD port: how much text the frames prepared, and how much they kept.
+pub use text::text_layers;
 // BACKCORD port: Appearance's corner roundness.
 mod corners;
 pub use corners::{set_corner_scale, set_round_scale};

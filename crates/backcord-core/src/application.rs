@@ -46,6 +46,7 @@ mod event_calendar;
 mod explore;
 mod family;
 mod favorites;
+mod for_you;
 mod forum;
 mod game_invites;
 mod game_status;
@@ -53,6 +54,7 @@ pub use game_status::STATUSES_WHILE_PLAYING;
 mod badge_farm;
 mod gifs;
 mod gift;
+mod gone;
 mod header;
 mod henchmen;
 mod identity;
@@ -158,6 +160,7 @@ pub use event_calendar::{
 pub use explore::{Explore, ExploreJoin, ExploreSort};
 pub use family::{Family, FamilyInput};
 pub use favorites::{FAVORITE_CATEGORY, FAVORITE_CATEGORY_NAME, FAVORITES, FavoriteChange};
+pub use for_you::ForYouInput;
 pub use forum::{
     FORUM_TAG_NAME, FORUM_TAGS, ForumInfo, ForumPost, ForumPosts, ForumSort, ForumTagsEditor,
     ForumTagsInput, ForumView, ForumViewChange,
@@ -166,6 +169,7 @@ pub use gifs::{
     AskedPicture, GifPicker, GifPicture, GifView, favorite_gifs_file, read_favorite_gifs_file,
 };
 pub use gift::GiftDialog;
+pub use gone::deleted_since;
 pub use henchmen::{HenchInput, ProfileField};
 pub use identity::IdentityInput;
 pub use interactions::{InteractionModal, Interactions, ModalField, SelectChoice, SelectMenu};
@@ -256,6 +260,7 @@ pub use server_settings::{
     StickersPage, TransferAsk, WEBHOOK_NAME_LIMIT, WEBHOOK_NAMES, WELCOME, WELCOME_STICKER,
     WebhookDraft, WebhookInput, WebhooksPage, elevated_permissions, emoji_name, list_entries,
 };
+pub use server_settings::{AccessPage, RULE_LIMIT, RULES_MOST, ServerAccessInput};
 pub use server_settings::{
     COMMAND_OVERRIDE_LIMIT, CommandContext, CommandEdit, CommandInput, CommandLock, CommandPerms,
     DenyLock, OVERWRITE_CHANNEL, OVERWRITE_ROLE, OVERWRITE_USER, Picker, PickerRow, SelfDeny,
@@ -563,6 +568,8 @@ pub struct Pins {
     pub room: String,
     /// The latest pinned first; `None` while they're on their way.
     pub messages: Option<Result<Vec<ChatMessage>, String>>,
+    /// The items unpinned since: an answer still on its way lists them.
+    pub unpinned: Vec<String>,
 }
 
 /// A search, while its results show: of a DM, or of a whole Discord server,
@@ -856,6 +863,8 @@ pub struct AppState {
     pub pending_server_voice: Vec<(String, String, crate::chat::MemberChange)>,
     /// The inbox's messages, for its tab, as Discord last gave them.
     pub inbox: Inbox,
+    /// The inbox's For You, the newest first, as Discord last gave it.
+    pub for_you: Loaded<Vec<crate::chat::ForYou>>,
     /// The account's bookmarked messages, as the inbox's Bookmarks lists them.
     pub bookmarks: Bookmarks,
     /// Relationship Notifier's alerts, the newest first, as the inbox's
@@ -3425,6 +3434,8 @@ pub enum Action {
     /// The inbox's Mentions marks a message, by its Discord id, read: it
     /// leaves the list, here and on Discord.
     MarkMentionRead(String),
+    /// Something of the inbox's For You.
+    ForYou(ForYouInput),
     /// Empty the inbox's Friend Alerts.
     ClearRelationshipAlerts,
     /// Empty the inbox's Keywords, Keyword Notify's messages.
@@ -3557,6 +3568,8 @@ pub enum Action {
     /// Something done on a Community page or Server Template in a
     /// server's settings.
     Community(CommunityInput),
+    /// Something done on Access in a server's settings.
+    ServerAccess(ServerAccessInput),
     /// Something done on Soundboard in a server's settings.
     Sounds(SoundInput),
     /// Something done in the call soundboard's Upload a Sound or Edit Sound.
@@ -4257,6 +4270,9 @@ pub struct Application {
     /// The profile cards' own large pictures in `AppState::pictures`: their
     /// effects', frames' and moving banners'.
     effect_pictures: Vec<String>,
+    /// The pictures the window said it shows ([`Self::window_shows`]), which
+    /// stay when those off screen go.
+    window_pictures: HashSet<String>,
     /// The Shop was shown when pictures were last asked for: its pictures
     /// are let go of once it isn't ([`Application::let_go_of_shop_pictures`]).
     shop_pictured: bool,
@@ -4581,7 +4597,8 @@ fn pictures_on_screen<'a>(
                 .selected_room()
                 .and_then(|room| room.avatar.as_deref()),
         )
-        // A DM's row shows its nameplate only selected or under the pointer.
+        // The other DMs' nameplates are the rows' in view, which the window
+        // names.
         .chain(
             state
                 .selected_room()
@@ -4680,6 +4697,7 @@ fn pictures_on_screen<'a>(
                     | server_settings::Page::Members(_)
                     | server_settings::Page::Roles(_)
                     | server_settings::Page::Invites(_)
+                    | server_settings::Page::Access(_)
                     | server_settings::Page::Safety(_)
                     | server_settings::Page::AutoMod(_)
                     | server_settings::Page::AuditLog(_)
@@ -4892,7 +4910,9 @@ fn pictures_on_screen<'a>(
                         .filter(|message| message.notice.is_none())
                         .flat_map(|message| discord::invite_codes(&message.body))
                         .filter_map(move |code| match state.invite_cards.get(&code)? {
-                            InviteCard::Found(preview) => preview.icon.as_deref(),
+                            InviteCard::Found(preview) | InviteCard::Full(preview) => {
+                                preview.icon.as_deref()
+                            }
                             InviteCard::Loading | InviteCard::Invalid => None,
                         }),
                 )
@@ -5006,6 +5026,22 @@ impl Application {
     /// since is asked for again as it shows.
     pub fn picture_requested(&self, url: &str) -> bool {
         self.requested_pictures.contains(url)
+    }
+
+    /// Whether, with `coming` more, the pictures kept are so many that those
+    /// off screen go: a window then says first what it shows
+    /// ([`Self::window_shows`]).
+    pub fn pictures_crowded(&self, coming: usize) -> bool {
+        self.state.pictures.len() - self.emoji_pictures + coming
+            > KEPT_PICTURES.max(2 * self.pictures_kept)
+    }
+
+    /// The window shows `pictures`, whatever the state says of them: its
+    /// dialogs, pickers and pages know theirs best. Let go of while on
+    /// screen, a picture was asked for again: it blinked, and a moving one
+    /// started over.
+    pub fn window_shows(&mut self, pictures: Vec<String>) {
+        self.window_pictures = pictures.into_iter().collect();
     }
 
     pub fn dispatch(&mut self, action: Action) -> Vec<Effect> {
@@ -5569,8 +5605,10 @@ impl Application {
         // A card's or the open server's large pictures go with them; see
         // [`Application::let_go_of_effect_pictures`].
         let large = &self.effect_pictures;
+        let window = &self.window_pictures;
         let kept = |url: &String| {
             shown.contains(url)
+                || window.contains(url)
                 || is_custom_emoji(url)
                 || large.contains(url)
                 || still_of(url).is_some_and(|still| shown.contains(&still))
@@ -6395,6 +6433,7 @@ impl Application {
                 all_servers,
             } => self.load_inbox(mentions, everyone, roles, all_servers),
             Action::MarkMentionRead(message) => self.mark_mention_read(message),
+            Action::ForYou(input) => self.for_you_input(input),
             Action::ClearRelationshipAlerts => self.clear_relationship_alerts(),
             Action::ClearKeywordHits => {
                 self.state.keyword_hits.clear();
@@ -6532,6 +6571,10 @@ impl Application {
             Action::Invites(input) => self.invite_input(input),
             Action::Webhooks(input) => self.webhook_input(input),
             Action::Community(input) => self.community_input(input),
+            Action::ServerAccess(input) => {
+                self.access_input(input);
+                vec![]
+            }
             Action::Sounds(input) => self.sound_input(input),
             Action::CallSound(input) => self.call_sound_input(input),
             Action::Applications(input) => self.application_input(input),
@@ -7703,6 +7746,7 @@ impl Application {
                     self.state.pending_camera = None;
                 }
                 self.state.voice = state;
+                self.end_stage_asks();
                 // BadgeFarmer's blank stream: forgotten as soon as it ends,
                 // so a share started after it is never taken for it.
                 self.blank_still_live();
@@ -7945,7 +7989,11 @@ impl Application {
                     }
                     self.state.room_ready = true;
                     self.time_opening(&room, messages.len());
+                    let before = self.state.messages.clone();
                     self.state.messages = self.without_blocked(Arc::new(messages));
+                    let now = self.state.messages.clone();
+                    self.end_deleted(&room, &before, &now);
+                    drop((before, now));
                     self.show_sent_commands();
                     let mut effects = self.place_unread();
                     effects.extend(self.seek());
@@ -8505,6 +8553,7 @@ impl Application {
                 }
                 self.state.notice = failed;
             }
+            Event::ForYou(result) => self.for_you_came(result),
             event @ (Event::Bookmarks(_)
             | Event::Bookmarked { .. }
             | Event::SavedMessage { .. }) => {
@@ -8595,9 +8644,11 @@ impl Application {
                 }
             }
             Event::SoundboardVolumeSet(Err(error)) => {
+                self.settings_refused();
                 self.state.notice = Some(format!("Couldn't change the soundboard volume: {error}"));
             }
             Event::JoinSoundSet(Err(error)) => {
+                self.settings_refused();
                 self.state.notice = Some(format!("Couldn't change your entrance sound: {error}"));
             }
             Event::SoundSaved { name, result } => {
@@ -8607,11 +8658,13 @@ impl Application {
                 });
             }
             Event::StreamPreviewsSet(Err(error)) => {
+                self.settings_refused();
                 self.state.notice = Some(format!(
                     "Couldn't change whether your stream previews show: {error}"
                 ));
             }
             Event::ClipsVoiceSet(Err(error)) => {
+                self.settings_refused();
                 self.state.notice = Some(format!(
                     "Couldn't change whether your voice can be in Clips: {error}"
                 ));

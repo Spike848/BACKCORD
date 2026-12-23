@@ -155,8 +155,7 @@ impl<'a> View<'a> {
                     backcord_iced_kit::i18n::t(format!("Maximum {FORWARD_LIMIT} places at once."))
                 })
                 .size(14)
-                .color(theme.secondary)
-                .wrapping(text::Wrapping::None),
+                .color(theme.secondary),
             ]
             .spacing(2)
             .width(Length::Fill),
@@ -217,10 +216,9 @@ impl<'a> View<'a> {
                 .width(3)
                 .height(20)
                 .style(move |_| rounded(line, 1.5)),
-            text(forwarding.quote.clone())
+            crate::elide::elide(forwarding.quote.clone())
                 .size(16)
-                .color(theme.secondary)
-                .wrapping(text::Wrapping::None),
+                .color(theme.secondary),
         ]
         .spacing(10)
         .align_y(Alignment::Center);
@@ -363,15 +361,11 @@ impl<'a> View<'a> {
         let line = row![
             face,
             column![
-                text(name.to_owned())
+                crate::elide::elide(name.to_owned())
                     .size(16)
                     .font(MEDIUM)
-                    .color(if refused { theme.muted } else { theme.text })
-                    .wrapping(text::Wrapping::None),
-                text(place)
-                    .size(14)
-                    .color(theme.muted)
-                    .wrapping(text::Wrapping::None),
+                    .color(if refused { theme.muted } else { theme.text }),
+                crate::elide::elide(place).size(14).color(theme.muted),
             ]
             .width(Length::Fill)
             .clip(true),

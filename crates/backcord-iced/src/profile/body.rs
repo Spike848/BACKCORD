@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use backcord_core::chat::{self, Presence};
+use backcord_core::chat;
 use iced::{
     Alignment, Border, Color, Element, Length, Padding, Point, Rectangle, Size,
     advanced::graphics::text::font_system,
@@ -25,7 +25,7 @@ use crate::{
     fonts::{BOLD, MEDIUM, REGULAR, SEMIBOLD},
     looks::{self, Chip},
     markdown, paint,
-    pictures::{Icon, Mark},
+    pictures::Icon,
     style::{corners, faded, hex, rounded},
     theme::rgb,
     widgets::{
@@ -758,7 +758,8 @@ fn voice_card<'a>(
                     room.id.clone(),
                 ))),
             )
-            .wide(32.0),
+            // Tall enough for its words' two lines.
+            .wide(48.0),
         );
     }
     Some(call_box(card, inks, theme.raised))
@@ -1018,22 +1019,16 @@ pub(super) fn profile_avatar<'a>(
             avatar = avatar.push(Pic::new(still, ring_size).at(at));
         }
     }
-    if let Some(presence) = shown.look.presence
-        && let Some(dot) = ctx.mark(Mark::Dot(presence, rgb(ground)))
-    {
-        // The phone stands 5 px taller than the dot.
-        let tall = if presence == Presence::Mobile {
-            5.0
-        } else {
-            0.0
-        };
-        let inset = if mode.large() { 14.0 } else { 10.0 } + 16.0;
-        let at = Rectangle::new(
-            Point::new(ring - inset, ring - inset - tall),
-            Size::new(16.0, 16.0 + tall),
-        );
-        avatar = avatar.push(Pic::new(dot, ring_size).at(at));
-    }
+    let inset = if mode.large() { 14.0 } else { 10.0 } + 16.0;
+    let dot = shown.look.presence.map(|presence| {
+        (
+            presence,
+            rgb(ground),
+            Point::new(ring - inset, ring - inset),
+        )
+    });
+    let who = crate::widgets::motion::key(&profile.id);
+    avatar = avatar.push(ctx.presence_dot(who, dot, ring_size));
     avatar.width(ring).height(ring).into()
 }
 
@@ -2055,12 +2050,26 @@ fn role_chips<'a>(
     for chip in crate::mq8b::role_chips(ctx, shown.look.own, ink) {
         chips = chips.push(chip);
     }
+    let place = shown
+        .look
+        .view
+        .room
+        .as_deref()
+        .or(ctx.state.selected.as_deref());
     for role in profile.roles.iter().take(shown_roles) {
         let dot = role.color.map_or(faint, hex);
+        // A gradient or holographic role's dot in all its colours.
+        let gradient = place
+            .filter(|_| role.color.is_some() && !role.id.is_empty())
+            .and_then(|place| ctx.app.role_gradient(place, std::slice::from_ref(&role.id)));
+        let paint = crate::access::role_paint(dot, gradient, 1.0);
         let dot_face = container(Space::new())
             .width(12)
             .height(12)
-            .style(move |_| rounded(dot, 6));
+            .style(move |_| container::Style {
+                background: Some(paint),
+                ..rounded(dot, 6)
+            });
         let dot_face: Element<'a, Message> = match role.color.filter(|_| copies_colour) {
             Some(color) => tooltip(
                 key_button(
@@ -2123,7 +2132,7 @@ fn role_chips<'a>(
         let removable =
             !role.id.is_empty() && managing.is_some_and(|place| ctx.app.may_grant(place, &role.id));
         chips = chips.push(if removable {
-            let remove = remove_role(ctx, dot, &profile.id, &role.id);
+            let remove = remove_role(ctx, (dot, paint), &profile.id, &role.id);
             iced::widget::hover(
                 chip,
                 container(remove)
@@ -2201,10 +2210,11 @@ fn role_chips<'a>(
     chips.wrap().vertical_spacing(4).into()
 }
 
-/// A role's X, in its dot: it takes the role away.
+/// A role's X, in its dot (its first colour, and what fills it): it takes
+/// the role away.
 fn remove_role<'a>(
     ctx: crate::ctx::Ctx<'a>,
-    dot: Color,
+    (dot, paint): (Color, iced::Background),
     user: &str,
     role: &str,
 ) -> Element<'a, Message> {
@@ -2216,7 +2226,10 @@ fn remove_role<'a>(
         .height(12)
         .align_x(Alignment::Center)
         .align_y(Alignment::Center)
-        .style(move |_| rounded(dot, 6));
+        .style(move |_| container::Style {
+            background: Some(paint),
+            ..rounded(dot, 6)
+        });
     let remove = Message::Profile(Event::RemoveRole(user.to_owned(), role.to_owned()));
     tooltip(
         key_button(

@@ -15,7 +15,7 @@ use backcord_core::{
 };
 use iced::{
     Alignment, Element, Length, Padding, Task,
-    widget::{Space, button, column, container, operation, row, stack, text},
+    widget::{Space, button, column, container, operation, row, scrollable, stack, text},
 };
 
 use crate::{
@@ -41,6 +41,9 @@ const GAP: f32 = 6.0;
 const MARGIN: f32 = 8.0;
 const PINS_WIDTH: f32 = 420.0;
 const PINS_MOST: f32 = 560.0;
+/// How many pins show at first, and how many more each Show more adds: a
+/// page of Discord's.
+const PINS_SHOWN: usize = 50;
 const PEOPLE_WIDTH: f32 = 440.0;
 const PEOPLE_MOST: f32 = 520.0;
 const TOPIC_WIDTH: f32 = 440.0;
@@ -51,6 +54,17 @@ const TOPIC_LINE: f32 = 20.0;
 /// A thread's card in its slot, and a section's heading over its first.
 const THREAD_SLOT: f32 = 80.0;
 const THREAD_CARD: f32 = 72.0;
+/// The threads' list, which a search scrolls to its top.
+const THREADS_LIST: &str = "threads-list";
+/// The room above a section's heading, less over the list's first, and the
+/// heading's own.
+const HEADING_GAP: f32 = 40.0;
+const FIRST_GAP: f32 = 8.0;
+const HEADING: f32 = 24.0;
+/// The room over the first thread without a heading, and that Show more
+/// takes under the last.
+const TOP: f32 = 16.0;
+const MORE: f32 = 48.0;
 /// How near the end a scroll asks for older threads.
 const NEAR_END: f32 = 200.0;
 const PERSON_ROW: f32 = 44.0;
@@ -64,7 +78,12 @@ pub struct Popovers {
     /// The right edge of the button the open one came from.
     pub right: f32,
     pins: Vec<Found>,
+    /// How many pins show past the first [`PINS_SHOWN`], as Show more adds.
+    pins_more: usize,
     threads: Vec<ThreadRow>,
+    /// How far down the threads are scrolled: only those near the view are
+    /// built.
+    threads_offset: f32,
     threads_shown: Option<u64>,
     pub threads_query: String,
     people: Vec<PickRow>,
@@ -99,15 +118,21 @@ impl Popovers {
             (state.thread_list().is_some(), popovers.is_open(state))
         };
         let before = shown(self, cx.state());
+        // Another list of threads shows from its first.
+        let mut to_top = false;
         match event {
             Event::Pins => {
                 let open = pins_open(cx.state());
                 self.close(cx);
                 if !open {
                     self.right = right;
+                    self.pins_more = 0;
                     cx.dispatch(Action::ShowPins(true));
                 }
             }
+            // The list that failed is asked for again in its place.
+            Event::PinsAgain => cx.dispatch(Action::ShowPins(true)),
+            Event::MorePins => self.pins_more += PINS_SHOWN,
             Event::Threads => {
                 let open = cx.state().thread_list().is_some();
                 self.close(cx);
@@ -178,14 +203,18 @@ impl Popovers {
                 let cleared = query.is_empty() && !self.threads_query.is_empty();
                 self.threads_query = query;
                 if cleared {
+                    to_top = true;
                     cx.dispatch(Action::SearchThreads(String::new()));
                 }
             }
             Event::SearchThreads => {
                 let query = self.threads_query.clone();
+                to_top = true;
                 cx.dispatch(Action::SearchThreads(query));
             }
+            Event::MoreThreads => cx.dispatch(Action::MoreThreads),
             Event::ThreadsScrolled(top, seen, whole) => {
+                self.threads_offset = top;
                 let more = cx.state().thread_list().is_some_and(|list| {
                     list.wants_more() && list.search.is_none() && !list.loading
                 });
@@ -224,6 +253,16 @@ impl Popovers {
         if shown(self, cx.state()) != before {
             cx.request(Request::Focus(Focus::Default));
         }
+        if to_top {
+            self.threads_offset = 0.0;
+            return operation::scroll_to(
+                THREADS_LIST,
+                scrollable::AbsoluteOffset {
+                    x: None,
+                    y: Some(0.0),
+                },
+            );
+        }
         Task::none()
     }
 
@@ -257,6 +296,7 @@ impl Popovers {
             if self.threads_shown.take().is_some() {
                 self.threads = Vec::new();
             }
+            self.threads_offset = 0.0;
             return;
         };
         let sections = app.thread_sections().unwrap_or_default();
@@ -401,11 +441,17 @@ pub enum Event {
     Jump(String),
     /// A pin's X: unpin it, asking first unless Shift is held.
     Unpin(String),
+    /// Try again, on pins that didn't come; and Show more under those that
+    /// did.
+    PinsAgain,
+    MorePins,
     /// A listed thread: in its place, or with Shift beside the channel.
     OpenThread(String),
     ThreadsQuery(String),
     SearchThreads,
     ThreadsScrolled(f32, f32, f32),
+    /// Show more under the threads, or Try again on a page that failed.
+    MoreThreads,
     CreateThread,
     PeopleQuery(String),
     Choose(String),
@@ -649,6 +695,32 @@ impl<'a> View<'a> {
             .into()
     }
 
+    /// A small button at a list's foot, in the middle: Show more, Try again.
+    fn foot(self, words: &'static str, message: Event) -> Element<'a, Message> {
+        container(
+            controls::action(
+                self.cx.look.theme,
+                words,
+                Kind::Plain,
+                Some(Message::Popover(message)),
+            )
+            .small(),
+        )
+        .padding(8)
+        .center_x(Length::Fill)
+        .into()
+    }
+
+    /// Why a list didn't come, and Try again, which sends `again`.
+    fn failed(self, icon: Option<Icon>, note: String, again: Event) -> Element<'a, Message> {
+        column![
+            self.note(icon, note),
+            container(self.foot(backcord_iced_kit::i18n::tr("Try again"), again))
+                .padding(Padding::ZERO.bottom(16)),
+        ]
+        .into()
+    }
+
     /// A note in a popover's place: while it loads, why it failed.
     fn note(self, icon: Option<Icon>, note: String) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
@@ -749,9 +821,11 @@ impl<'a> View<'a> {
         let body = match note {
             Some(note) if matches!(pins, Some(None)) => self.coming(note),
             Some(note) if none => self.no_pins(note),
-            Some(note) => self.note(Some(Icon::Pin), note),
+            Some(note) => self.failed(Some(Icon::Pin), note, Event::PinsAgain),
             None => {
-                let cards = self.s.pins.iter().map(|found| {
+                // A page at a time: a channel may have 250.
+                let most = PINS_SHOWN + self.s.pins_more;
+                let cards = self.s.pins.iter().take(most).map(|found| {
                     let item = &found.message.item;
                     crate::found::found_card(
                         self.cx,
@@ -763,7 +837,12 @@ impl<'a> View<'a> {
                             .then(|| Message::Popover(Event::Unpin(item.clone()))),
                     )
                 });
-                scroll_view(column(cards).spacing(8).padding(12))
+                let mut list = column(cards).spacing(8).padding(12);
+                if self.s.pins.len() > most {
+                    list = list
+                        .push(self.foot(backcord_iced_kit::i18n::tr("Show more"), Event::MorePins));
+                }
+                scroll_view(list)
                     .style(scrollbar(self.cx.look.theme))
                     .into()
             }
@@ -875,10 +954,11 @@ impl<'a> View<'a> {
             None => None,
         };
         let body: Element<'a, Message> = if let Some(note) = note {
-            if found.is_none() && list.loading {
-                self.coming(note)
-            } else {
-                self.note(None, note)
+            match found {
+                None if list.loading => self.coming(note),
+                None => self.failed(None, note, Event::MoreThreads),
+                Some(Some(Err(_))) => self.failed(None, note, Event::SearchThreads),
+                Some(_) => self.note(None, note),
             }
         } else if sections_empty {
             let mut empty = column![
@@ -909,26 +989,7 @@ impl<'a> View<'a> {
             }
             container(empty).padding(32).center_x(Length::Fill).into()
         } else {
-            let mut rows = column![];
-            for (index, entry) in self.s.threads.iter().enumerate() {
-                if let Some(heading) = &entry.heading {
-                    let above = if index == 0 { 8.0 } else { 40.0 };
-                    rows = rows.push(
-                        container(
-                            elide(heading.as_str())
-                                .size(12)
-                                .font(BOLD)
-                                .color(theme.muted),
-                        )
-                        .padding(Padding::ZERO.top(above).left(16).right(16))
-                        .height(above + 24.0)
-                        .align_y(Alignment::End),
-                    );
-                } else if index == 0 {
-                    rows = rows.push(Space::new().height(16));
-                }
-                rows = rows.push(self.thread_card(entry));
-            }
+            let mut rows = column![self.thread_rows()];
             if list.loading {
                 rows = rows.push(
                     container(
@@ -939,8 +1000,19 @@ impl<'a> View<'a> {
                     .padding(8)
                     .center_x(Length::Fill),
                 );
+            } else if list.wants_more() && list.search.is_none() {
+                // For a list too short to scroll, or a page that failed.
+                rows = rows.push(self.foot(
+                    if list.error.is_some() {
+                        backcord_iced_kit::i18n::tr("Try again")
+                    } else {
+                        backcord_iced_kit::i18n::tr("Show more")
+                    },
+                    Event::MoreThreads,
+                ));
             }
             scroll_view(rows)
+                .id(THREADS_LIST)
                 .on_scroll(|viewport| {
                     Message::Popover(Event::ThreadsScrolled(
                         viewport.absolute_offset().y,
@@ -954,21 +1026,59 @@ impl<'a> View<'a> {
         self.frame(true, Icon::Thread, heading.into(), None, create, body)
     }
 
+    /// The threads and their sections' headings, only those near the view
+    /// built: a busy channel has thousands.
+    fn thread_rows(self) -> crate::widgets::Rows<'a, Message> {
+        let theme = self.cx.look.theme;
+        let entries = &self.s.threads;
+        let tops = thread_tops(entries);
+        let total = tops.last().map_or(0.0, |top| top + THREAD_SLOT);
+        // The view is no taller than the window.
+        let tall = self.cx.look.window.height;
+        let offset = self.s.threads_offset.min((total - tall).max(0.0));
+        let (from, to) = (offset - NEAR_END, offset + tall + NEAR_END);
+        let first = tops.partition_point(|top| top + THREAD_SLOT < from);
+        let mut rows = crate::widgets::Rows::new(total);
+        for (index, (entry, top)) in entries.iter().zip(tops).enumerate().skip(first) {
+            if top > to {
+                break;
+            }
+            if let Some(heading) = &entry.heading {
+                rows.push(
+                    u64::MAX - index as u64,
+                    top - HEADING,
+                    HEADING,
+                    container(
+                        elide(heading.as_str())
+                            .size(12)
+                            .font(BOLD)
+                            .color(theme.muted),
+                    )
+                    .padding(Padding::ZERO.left(16).right(16))
+                    .align_y(Alignment::End),
+                );
+            }
+            rows.push(index as u64, top, THREAD_SLOT, self.thread_card(entry));
+        }
+        rows
+    }
+
     /// The threads list's height, as Discord's: as tall as its rows, from
     /// 400 px to 80% of the window.
     fn threads_height(self) -> f32 {
-        let rows = &self.s.threads;
-        let headings = rows.iter().filter(|row| row.heading.is_some()).count();
-        let loading = self.cx.state.thread_list().is_some_and(|list| list.loading);
-        let fit = HEAD
-            + 1.0
-            + if headings > 0 {
-                32.0 + (headings - 1) as f32 * 64.0
+        let rows = thread_tops(&self.s.threads)
+            .last()
+            .map_or(TOP, |top| top + THREAD_SLOT);
+        let under = self.cx.state.thread_list().map_or(0.0, |list| {
+            if list.loading {
+                34.0
+            } else if list.wants_more() && list.search.is_none() {
+                MORE
             } else {
-                16.0
+                0.0
             }
-            + rows.len() as f32 * THREAD_SLOT
-            + if loading { 34.0 } else { 0.0 };
+        });
+        let fit = HEAD + 1.0 + rows + under;
         fit.max(400.0).min(self.cx.look.window.height * 0.8)
     }
 
@@ -1323,6 +1433,27 @@ impl<'a> View<'a> {
     }
 }
 
+/// Where each thread's card starts in the list, its section's heading over
+/// it.
+fn thread_tops(threads: &[ThreadRow]) -> Vec<f32> {
+    let mut next = 0.0;
+    threads
+        .iter()
+        .enumerate()
+        .map(|(index, thread)| {
+            let top = next
+                + match (&thread.heading, index) {
+                    (Some(_), 0) => FIRST_GAP + HEADING,
+                    (Some(_), _) => HEADING_GAP + HEADING,
+                    (None, 0) => TOP,
+                    (None, _) => 0.0,
+                };
+            next = top + THREAD_SLOT;
+            top
+        })
+        .collect()
+}
+
 /// A section of a list of threads: its heading over the first.
 fn section(rows: &mut Vec<ThreadRow>, threads: &[ListedThread], heading: String, now: u64) {
     for (index, thread) in threads.iter().enumerate() {
@@ -1393,7 +1524,28 @@ pub fn ago(at_ms: u64, now_ms: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::ago;
+    use super::{ThreadRow, ago, thread_tops};
+
+    #[test]
+    fn threads_start_under_their_sections_headings() {
+        let row = |heading: Option<&str>| ThreadRow {
+            room: String::new(),
+            heading: heading.map(str::to_owned),
+            name: String::new(),
+            private: false,
+            archived: false,
+            person: None,
+            lead: "",
+            text: String::new(),
+            emoji: Vec::new(),
+            time: String::new(),
+            members: 0,
+            avatars: Vec::new(),
+        };
+        let sections = [row(Some("1 JOINED")), row(None), row(Some("OLDER"))];
+        assert_eq!(thread_tops(&sections), [32.0, 112.0, 256.0]);
+        assert_eq!(thread_tops(&[row(None), row(None)]), [16.0, 96.0]);
+    }
 
     #[test]
     fn a_threads_time_reads_as_discords() {

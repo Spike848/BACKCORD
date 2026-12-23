@@ -691,6 +691,22 @@ fn enumerator() -> Result<IMMDeviceEnumerator> {
         .context("no audio device service")
 }
 
+/// The names of the default microphone and speakers. A thread of its own
+/// asks: the caller's may be a window's, whose COM apartment is another kind.
+pub fn default_names() -> (Option<String>, Option<String>) {
+    let name = |flow| {
+        device(None, flow)
+            .ok()
+            .and_then(|device| friendly_name(&device))
+    };
+    std::thread::Builder::new()
+        .name("backcord-default-devices".into())
+        .spawn(move || (name(eCapture), name(eRender)))
+        .ok()
+        .and_then(|asked| asked.join().ok())
+        .unwrap_or_default()
+}
+
 /// The connected microphones and speakers, by their endpoint ids.
 pub fn list_endpoints() -> Result<super::Endpoints> {
     let enumerator = enumerator()?;

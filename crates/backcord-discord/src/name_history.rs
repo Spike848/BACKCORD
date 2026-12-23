@@ -43,6 +43,21 @@ static WRITTEN: Mutex<u64> = Mutex::new(0);
 const EVERY: Duration = Duration::from_secs(60);
 /// The most names kept for one person.
 const MOST: usize = 50;
+/// The most people kept; past it, a quarter of those seen by one name only
+/// go, the first seen first. Whoever changed names stays.
+const MOST_PEOPLE: usize = 20_000;
+
+fn forget(names: &mut HashMap<u64, Vec<Seen>>) {
+    let mut single: Vec<(u64, u64)> = names
+        .iter()
+        .filter(|(_, seen)| seen.len() < 2)
+        .map(|(user, seen)| (seen.first().map_or(0, |seen| seen.2), *user))
+        .collect();
+    single.sort_unstable();
+    for (_, user) in single.iter().take(single.len().div_ceil(4)) {
+        names.remove(user);
+    }
+}
 
 fn file() -> Option<std::path::PathBuf> {
     Some(crate::cache::file()?.with_file_name("name-history.json"))
@@ -91,6 +106,9 @@ pub(crate) fn saw(user: u64, name: Option<&str>, username: Option<&str>) {
     }
     let mut book = BOOK.lock().unwrap_or_else(PoisonError::into_inner);
     load(&mut book);
+    if book.names.len() >= MOST_PEOPLE && !book.names.contains_key(&user) {
+        forget(&mut book.names);
+    }
     let seen = book.names.entry(user).or_default();
     let last = seen.last().cloned();
     // A partial user object may leave one out: the last one stands.

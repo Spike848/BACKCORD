@@ -14,7 +14,7 @@
 //! started while it's set hears it through [`ENV`].
 
 use std::{
-    io::{BufRead, BufReader, Read, Write},
+    io::{Read, Write},
     net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket},
     sync::{
         Arc, Condvar, Mutex,
@@ -41,6 +41,8 @@ const QUALITY: u8 = 70;
 /// The longest a request's head may be, and may take.
 const HEAD: usize = 8 * 1024;
 const HEAD_TIME: Duration = Duration::from_secs(5);
+/// The longest a client may leave what it's sent untaken.
+const SEND_TIME: Duration = Duration::from_secs(10);
 
 /// What the server serves on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -386,27 +388,48 @@ fn page(config: &Config) -> String {
     )
 }
 
-fn answer(stream: TcpStream, shared: &Shared) {
-    // On Windows it comes as non-blocking as the listener is, and a picture
-    // too large for its buffer would end the connection.
-    if stream.set_nonblocking(false).is_err() {
-        return;
-    }
-    let _ = stream.set_read_timeout(Some(HEAD_TIME));
-    let _ = stream.set_nodelay(true);
-    let Ok(mut writer) = stream.try_clone() else {
-        return;
-    };
-    let mut reader = BufReader::new(stream).take(HEAD as u64);
-    let mut head = String::new();
+/// A request's head, up to its empty line; none when it's longer than
+/// [`HEAD`] or isn't whole `within` that time. The time is the whole head's:
+/// one a client sends a byte at a time would hold its thread for hours, and
+/// [`CLIENTS`] of them everyone else's place.
+fn read_head(mut stream: &TcpStream, within: Duration) -> Option<String> {
+    let until = Instant::now() + within;
+    let mut head = Vec::new();
+    let mut part = [0; 1024];
     loop {
-        let mut line = String::new();
-        match reader.read_line(&mut line) {
-            Ok(0) | Err(_) => return,
-            Ok(_) if line == "\r\n" || line == "\n" => break,
-            Ok(_) => head.push_str(&line),
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() || head.len() >= HEAD {
+            return None;
+        }
+        stream.set_read_timeout(Some(left)).ok()?;
+        let room = part.len().min(HEAD - head.len());
+        let count = stream.read(&mut part[..room]).ok()?;
+        if count == 0 {
+            return None;
+        }
+        // The empty line can have begun in the part before.
+        let from = head.len().saturating_sub(2);
+        head.extend_from_slice(&part[..count]);
+        let new = &head[from..];
+        if new.windows(2).any(|pair| pair == b"\n\n")
+            || new.windows(3).any(|three| three == b"\n\r\n")
+        {
+            return Some(String::from_utf8_lossy(&head).into_owned());
         }
     }
+}
+
+fn answer(mut writer: TcpStream, shared: &Shared) {
+    // On Windows it comes as non-blocking as the listener is, and a picture
+    // too large for its buffer would end the connection.
+    if writer.set_nonblocking(false).is_err() {
+        return;
+    }
+    let _ = writer.set_write_timeout(Some(SEND_TIME));
+    let _ = writer.set_nodelay(true);
+    let Some(head) = read_head(&writer, HEAD_TIME) else {
+        return;
+    };
     let config = &shared.config;
     let _ = match asked(&head, config) {
         Asked::Nothing => writer
@@ -476,7 +499,6 @@ fn stream_to(writer: &mut TcpStream, shared: &Shared) {
         return;
     }
     let _counted = Watching(&shared.watching);
-    let _ = writer.set_write_timeout(Some(Duration::from_secs(10)));
     if writer
         .write_all(
             b"HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=backcordframe\r\n\
@@ -712,6 +734,41 @@ mod tests {
         );
         watchers.clear();
         drop(server);
+    }
+
+    #[test]
+    fn a_head_sent_a_byte_at_a_time_is_cut_off() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut slow = TcpStream::connect(address).unwrap();
+        let (taken, _) = listener.accept().unwrap();
+        let sending = std::thread::spawn(move || {
+            for _ in 0..250 {
+                if slow.write_all(b"a").is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let started = Instant::now();
+        assert_eq!(read_head(&taken, Duration::from_millis(300)), None);
+        assert!(started.elapsed() < Duration::from_secs(3));
+        drop(taken);
+        sending.join().unwrap();
+        // One that comes in parts, its empty line split, is whole.
+        let mut parts = TcpStream::connect(address).unwrap();
+        let (taken, _) = listener.accept().unwrap();
+        let sending = std::thread::spawn(move || {
+            for part in ["GET / HTTP/1.1\r\nHost: x\r", "\n\r", "\n"] {
+                parts.write_all(part.as_bytes()).unwrap();
+                std::thread::sleep(Duration::from_millis(30));
+            }
+        });
+        assert_eq!(
+            read_head(&taken, Duration::from_secs(5)).as_deref(),
+            Some("GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+        );
+        sending.join().unwrap();
     }
 
     #[test]

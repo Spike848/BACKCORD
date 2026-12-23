@@ -123,6 +123,7 @@ fn server_settings_open_only_with_a_page_she_may_change() {
             SettingsSection::Applications,
             SettingsSection::Roles,
             SettingsSection::Invites,
+            SettingsSection::Access,
             SettingsSection::Safety,
             SettingsSection::AutoMod,
             SettingsSection::Template

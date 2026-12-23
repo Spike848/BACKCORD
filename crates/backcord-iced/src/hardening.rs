@@ -1433,7 +1433,7 @@ fn media_part<'a>(page: &'a Page, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
     }
     parts.push(form::note(
         theme,
-        tr("Lock the microphone while muted: BACKCORD already does. Muted, the microphone is closed and nothing is sent; Muted Mic Alert listens apart from the call and sends nothing."),
+        tr("Lock the microphone while muted: BACKCORD already does. Muted, the microphone is closed and nothing is sent."),
     ));
     parts.push(flip(
         cx,

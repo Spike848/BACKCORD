@@ -30,7 +30,9 @@ and the app uses them with its one `Message`, so nothing is mapped:
 - `controls::action`: the button of dialogs and forms, by kind: primary,
   plain, ghost, danger. Its ground fades to the lit one under the pointer
   and a press shows (`widgets::motion::lit`); a strong colour its words
-  wouldn't read on is deepened (`theme::faces`).
+  wouldn't read on is deepened (`theme::faces`). A label too long for its
+  room ends in "…"; so do a menu row's, a dropdown's and a choice's, and a
+  row of choices breaks into the lines its column has room for.
 - `controls::field`: the single-line field, by any id;
   `controls::field_style` its look on a ground of the caller's (a colour
   code's field gone red, a name that shows its ground only when lit).
@@ -149,6 +151,11 @@ and the app uses them with its one `Message`, so nothing is mapped:
   centres a line on its tallest glyph, so a glyph from a fallback font
   with a taller or deeper box (a decorated name's ꧁ or ⊹) would move the
   whole line; `Elide` draws it back by the difference from a plain line's.
+  A plain line's place and the ellipsis' width are worked out once for
+  each font and size, so a row that comes into view shapes only its own
+  words. A gradient role's name is one text whose letters have their own
+  colours, drawn at once; only while its colours flow, or while what it's
+  in fades, is it drawn again for each letter.
   `shade` draws a dark copy a pixel down and right under it, as the call
   tiles' names have; `glow` faint copies round it in its colour, as the
   call's status has with Themes' Neon icons and text.
@@ -190,7 +197,9 @@ and the app uses them with its one `Message`, so nothing is mapped:
 - `Ctx::avatar` and `Ctx::face`: an avatar, with its decoration and
   presence dot (`paint::status_dot`, offline's and invisible's a faint
   dot with a hole; lists that leave it off for offline people leave it
-  out themselves).
+  out themselves). As someone's presence changes the new dot fades in over
+  the last in 180 ms, with Phoenix animations on and Reduce motion off
+  (`Ctx::presence_dot`, `widgets::blend`).
 - `people::Person` and `Ctx::person`: a person's row, their face, then
   their name over its line; `Ctx::person_name` draws a name in its style
   (`NameInk`), `Ctx::voice_spot` the voice channel someone is in, and
@@ -314,7 +323,13 @@ and the app uses them with its one `Message`, so nothing is mapped:
   ring), `stretch` (a folder's ground) and `bounce` (a badge);
   `marquee::edge_scroll` scrolls a list something is carried over.
 - `widgets::motion::arrive`: a card that slides in from the right, and back
-  out once let go of, as in-app notifications do.
+  out once let go of, as in-app notifications do; `motion::follow` slides
+  one of a stack to its new place as those under it come and go.
+- `widgets::motion::tick`: a checkbox's box filling as it's ticked, its tick
+  growing, only after a press (a list searched shows its rows as they are);
+  `motion::underline` a tab's line growing from its middle, and
+  `motion::ground` a chosen tab's ground fading. Turned back halfway, each
+  goes back from where it is.
 - `widgets::come`: how things come in with Phoenix animations: `Arrivals`
   a card's parts one after the other, `reveal` a picture over its
   placeholder, `enters` and `appear` something new, `tint` a card's ground
@@ -365,7 +380,8 @@ and the app uses them with its one `Message`, so nothing is mapped:
 - `form.rs`, the form kit Settings is built of and the editors to come
   will be: `title` (a page's), `heading` (a group's), `note` (what a
   control does, under it), `rule`, `group` and `page` (the spacing of
-  each), `buttons`, `beside` (a stretched thing and one at its end) and
+  each), `buttons`, `beside` (a stretched thing and one at its end, or under it where it would
+  leave the first no room: `widgets::beside`) and
   `halves` (two equal columns); `Switch` (a label, what it does, the
   `toggle` at the row's end, its knob sliding over as it's turned, the
   whole row a click; without a message

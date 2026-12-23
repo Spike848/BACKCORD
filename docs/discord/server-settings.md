@@ -41,6 +41,9 @@ permission:
   People: the server's applications to join.
 - [Invites](#invites), with Manage Server, under People: the server's
   invites, and pausing invites and DMs.
+- [Access](#access), with Manage Server, under People: how people join,
+  the rules new members agree to, and whether the server is
+  age-restricted.
 - [Safety Setup](#safety-setup), with Manage Server, under Moderation: the
   verification level, whether moderators need two-factor authentication,
   and the sensitive content filter.
@@ -68,8 +71,7 @@ permission:
 
 A heading with no page under it doesn't show, so someone who may only
 manage roles sees People, and Apps with App Directory, which leaves the
-settings for BACKCORD's App Directory. Discord's Access page isn't there:
-BACKCORD has no calls that change how members join.
+settings for BACKCORD's App Directory.
 
 Discord's other pages, such as Discovery, are left out on
 purpose; the plan is kept outside the repository. Server Insights is a page
@@ -529,8 +531,8 @@ id) and Server Join Date, each a date and how long ago, and Join Method as
 Members words it, "Hidden" without Manage Server, or "User is no longer
 a member of this server." when the search doesn't find them; Signals,
 those Discord gives (timed out with the time left, Unusual DM Activity,
-suspected spam, a quarantined name); their roles, "No Roles" for none,
-each with an X taking it away and Add Role opening a menu of those to
+suspected spam, a quarantined name); their roles, "No Roles" for none, a
+gradient or holographic one's dot in its colours, as in Members, each with an X taking it away and Add Role opening a menu of those to
 give, where this account may (the same calls as their menu's Roles);
 Mod Permissions, the elevated permissions their roles give them in the
 server (those Discord's two-factor rule covers), "No Mod Permissions"
@@ -608,6 +610,30 @@ paused" and "DMs paused" with the time left. Invites are paused
 while the server's `incidents_data` says so, or it has `INVITES_DISABLED`;
 their rows dim. GUILD_UPDATE keeps it current. The questions Discord's
 client asks after resuming go only to its analytics, and are left out.
+
+## Access
+
+Access, under People with Manage Server
+(`application/server_settings/access.rs`,
+`crates/backcord-iced/src/server_settings/access.rs`), says how people join
+the server, from its features: Discoverable (`DISCOVERABLE`), Apply to Join
+(`MEMBER_VERIFICATION_MANUAL_APPROVAL`), or else Invite Only. That is only
+shown: no documented call changes it, and the page says it takes Discord's
+own app.
+
+Server Rules are the `TERMS` field of `GET /guilds/{id}/member-verification`
+(error 10068 is a server without a form), on while the server has
+`MEMBER_VERIFICATION_GATE_ENABLED`. Up to 16 rules of up to 300 characters
+are written, dragged into order and removed, or added from BACKCORD's own
+examples; empty ones aren't sent. Saving reads the form again and sends
+`PATCH /guilds/{id}/member-verification` with `enabled` and `form_fields`,
+an application's questions as Discord sent them. Turned off, the rules stay
+in a form without questions; one with questions loses the rules and stays
+on if it was.
+
+Age-Restricted Server is `owner_configured_content_level` 3, or 0 when off,
+with `PATCH /guilds/{id}`; it is sent before the rules, so if the rules are
+then refused it is already changed.
 
 ## Safety Setup
 
@@ -1147,7 +1173,10 @@ its own: Overview with Manage Channels, Permissions with Manage
 Permissions. Delete Channel (or Delete Category), the sidebar's last row,
 for whoever the menu offers it to, closes the settings and asks as the
 menu's Delete channel does. Leaving a page or the settings with unsaved
-changes shakes the bar, and the settings close once this account may
+changes shakes the bar, and the third try in a row to close the settings
+leaves without them, as in a server's; a changed webhook on Integrations is
+held back once. A page Discord didn't send says why, with Try Again. The
+settings close once this account may
 change neither, or the channel is gone.
 
 Overview is the name, and for a text channel, in Discord's order, its

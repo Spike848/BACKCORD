@@ -330,7 +330,11 @@ impl Recovery {
         let now = Instant::now();
         let fresh = match (self.since, self.back) {
             (None, _) => true,
-            (Some(_), Some(back)) => now - back >= STEADY,
+            // Past the first drop's time, one that held a while gets its own.
+            (Some(since), Some(back)) => {
+                let held = now - back;
+                held >= STEADY || (now - since >= RECOVER_FOR && held >= LONGEST_WAIT)
+            }
             (Some(_), None) => false,
         };
         if fresh {
@@ -913,8 +917,13 @@ async fn sending(
     *lock(&shared.link) = Link::Connected;
 
     // Discord's choice, or the first offered while it hasn't said.
-    let offered = lock(&shared.offers).clone();
+    let mut offered = lock(&shared.offers).clone();
     let chosen = connection.codec.unwrap_or(offered[0]);
+    // Withdrawn while the connection opened: Discord chose from the codecs
+    // told before, and is told again with the next frame.
+    if !offered.contains(&chosen) && shared.offers_changed.load(Ordering::Relaxed) {
+        offered.push(chosen);
+    }
     if !offered.contains(&chosen) {
         bail!("Discord asked for {chosen:?} video, and BACKCORD offered {offered:?}");
     }

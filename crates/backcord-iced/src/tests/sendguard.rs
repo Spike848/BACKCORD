@@ -211,7 +211,15 @@ fn what_didnt_go_elsewhere_shows_over_the_composer() {
             report: None,
         }])));
     let _ = app.sync();
-    assert!(shows(&app, "left behind") && shows(&app, "Retry"));
+    // Its server was left: it can't go any more, only be let go.
+    assert!(shows(&app, "left behind") && shows(&app, "Cancel"));
+    assert!(!shows(&app, "Retry") && !shows(&app, "Go to"));
+    // In a server still there, a thread that isn't listed included.
+    super::change(&mut app, |state| {
+        let server = std::sync::Arc::make_mut(&mut state.servers[0]);
+        server.id = backcord_core::discord::server_id("10");
+    });
+    assert!(shows(&app, "Retry") && !shows(&app, "Go to"));
 }
 
 #[test]

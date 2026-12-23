@@ -19,7 +19,8 @@ not for every member (`Tracker::in_private`). Someone with none shows the
 grey offline ring. These follow PRESENCE_UPDATE live. The header of an open
 one-to-one DM shows the same dot on their avatar, and their custom status or
 what they're doing in a bubble beside the name. A group DM
-shows how many are in it. A group DM lists its members by name, with their
+shows how many are in it; Edit Group shows an icon chosen for it before
+it's saved. A group DM lists its members by name, with their
 presence, and a crown on whoever made it (the channel's `owner_id`), named
 "Group Owner", as a server's member list crowns its owner. BACKCORD downloads the pictures of the first
 150 DMs listed; the rest keep their initials.
@@ -380,7 +381,9 @@ threads](servers.md#a-channels-list-of-threads).
 
 - Pinned messages open under the pin, the latest pinned first, from `GET
   /channels/{id}/messages/pins`, whose `items` carry each `message`. BACKCORD asks
-  each time they open, and for the first 50. In a DM, or a channel where the
+  each time they open, 50 a page (the most `limit` takes): while `has_more`
+  is set it asks for the page `before` the last one's `pinned_at`, up to five
+  pages. In a DM, or a channel where the
   account has Pin Messages, a pin's card has an X beside Jump under the
   pointer: Discord's Unpin Message asks "You sure you want to remove this
   pinned message?" with the message and the tip that Shift skips it, and
@@ -403,7 +406,8 @@ threads](servers.md#a-channels-list-of-threads).
   from the box starts with, `timestamp`/`asc` for Oldest, `relevance`/`desc`
   for Most Relevant. They take the member list's or the profile's place,
   under "N Results" ("No Results", "1 Result", "Searching…" while the first
-  page comes, its count kept while the same search runs again) and the
+  page comes, "Search" where it failed, its count kept while the same search
+  runs again) and the
   Sort menu, which searches again from the first page and does nothing
   while one is on its way; a search from the box starts at Newest. Pages
   are numbered under the results as Discord's are (25 a page, `offset`,
@@ -531,7 +535,10 @@ which console, is in no one's presence. `platforms.rs` keeps them by user
 id wherever presences are read (friends' and DMs' in the tracker, a member
 list's rows and updates), and this account's own from SESSIONS_REPLACE,
 whose sessions name their client; a status change on one platform alone
-changes the row it shows in. Someone offline everywhere leaves it.
+changes the row it shows in. Someone offline everywhere leaves it, and a
+new gateway session starts it over, since Discord then names only who's
+online. An ended friendship with no server in common forgets the
+person's presence, which Discord says no more of.
 
 Emulate Platforms has the gateway's identify (`client::identify_properties`)
 say another platform's properties, from docs.discord.food's examples of

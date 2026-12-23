@@ -151,6 +151,14 @@ impl<'a> NameInk<'a> {
     }
 }
 
+/// A name's colours through a gradient role's: `first`, whole, then its
+/// second and a holographic one's third.
+pub fn role_stops(first: Color, (second, third): (u32, Option<u32>)) -> Vec<Color> {
+    std::iter::once(Color { a: 1.0, ..first })
+        .chain([second].into_iter().chain(third).map(crate::style::hex))
+        .collect()
+}
+
 /// Where each person in a voice channel of the account's servers is, by
 /// their id: the channel's room id, its name, and its server's name, as the
 /// DMs and friends mark them.
@@ -273,14 +281,9 @@ impl<'a> crate::ctx::Ctx<'a> {
             .gradient
             .filter(|_| ink.style.is_none_or(|style| style.colors.is_empty()))
         {
-            let first = Color {
-                a: 1.0,
-                ..ink.color
-            };
-            let stops = std::iter::once(first)
-                .chain([second].into_iter().chain(third).map(crate::style::hex))
-                .collect();
-            line = line.gradient(stops).flowing(ink.flows && self.plays);
+            line = line
+                .gradient(role_stops(ink.color, (second, third)))
+                .flowing(ink.flows && self.plays);
         }
         line.color(color).into()
     }

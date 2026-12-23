@@ -130,6 +130,11 @@ pub fn phoenix() -> bool {
 }
 
 impl Kind {
+    /// Whether it opens on a spring rather than eased out.
+    fn springs(self) -> bool {
+        self == Kind::Profile && phoenix()
+    }
+
     /// How it moves now: BACKCORD's own, or Phoenix's with its animations
     /// on ([`phoenix`]).
     pub fn timing(self) -> Timing {
@@ -236,15 +241,55 @@ pub fn shown(start: Instant, now: Instant, duration: Duration) -> f32 {
     1.0 - (1.0 - t) * (1.0 - t)
 }
 
-/// For a layer of `kind` closing since `start`, when it would have
-/// started opening to be as far open at `now` as it is: a popup opened
-/// again as it closes grows on from there.
-pub fn reopened(start: Instant, now: Instant, kind: Kind) -> Instant {
-    let timing = kind.timing();
-    let open = 1.0 - shown(start, now, timing.close);
-    // `shown` backwards: the time at which it's `open`.
-    let t = 1.0 - (1.0 - open).sqrt();
-    now - timing.open.mul_f32(t)
+/// How far open a layer is, its card and its dim, from 0 to 1: where one
+/// turned back halfway goes on from, whichever way it goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Open {
+    card: f32,
+    dim: f32,
+}
+
+impl Open {
+    /// Not there yet.
+    pub const SHUT: Self = Self {
+        card: 0.0,
+        dim: 0.0,
+    };
+
+    /// How far open a layer of `kind` is at `now` that started so at
+    /// `start` (none before it's first drawn), `closing` or opening.
+    pub fn at(self, start: Option<Instant>, now: Instant, kind: Kind, closing: bool) -> Self {
+        start.map_or(self, |start| {
+            self.moved(start, now, kind.timing(), kind.springs(), closing)
+        })
+    }
+
+    fn moved(
+        self,
+        start: Instant,
+        now: Instant,
+        timing: Timing,
+        springs: bool,
+        closing: bool,
+    ) -> Self {
+        if closing {
+            return Self {
+                card: self.card * (1.0 - shown(start, now, timing.close)),
+                dim: self.dim * (1.0 - shown(start, now, timing.dim_close)),
+            };
+        }
+        let card = if springs && !timing.open.is_zero() {
+            let gone = now.saturating_duration_since(start).as_secs_f32();
+            super::come::spring(gone / timing.open.as_secs_f32())
+        } else {
+            shown(start, now, timing.open)
+        };
+        let dim = shown(start, now, timing.dim_open);
+        Self {
+            card: self.card + (1.0 - self.card) * card,
+            dim: self.dim + (1.0 - self.dim) * dim,
+        }
+    }
 }
 
 /// A layer opening or closing: `start` is when it was first drawn so,
@@ -252,6 +297,8 @@ pub fn reopened(start: Instant, now: Instant, kind: Kind) -> Instant {
 /// would go with a layer opened or closed under it.
 pub struct Motion<'a, M> {
     start: &'a Cell<Option<Instant>>,
+    /// How far open it was then.
+    from: Open,
     timing: Timing,
     /// It opens on a spring rather than eased out.
     springs: bool,
@@ -265,20 +312,8 @@ impl<M> Motion<'_, M> {
         let start = *self.start.get().get_or_insert(now);
         self.start.set(Some(start));
         let timing = self.timing;
-        let (card, dim) = if self.closed.is_some() {
-            (
-                1.0 - shown(start, now, timing.close),
-                1.0 - shown(start, now, timing.dim_close),
-            )
-        } else {
-            let card = if self.springs && !timing.open.is_zero() {
-                let gone = now.saturating_duration_since(start).as_secs_f32();
-                super::come::spring(gone / timing.open.as_secs_f32())
-            } else {
-                shown(start, now, timing.open)
-            };
-            (card, shown(start, now, timing.dim_open))
-        };
+        let closing = self.closed.is_some();
+        let Open { card, dim } = self.from.moved(start, now, timing, self.springs, closing);
         Drawn {
             card,
             dim,
@@ -288,18 +323,20 @@ impl<M> Motion<'_, M> {
 }
 
 /// `layer`, opening as a `kind` does since it was first drawn (`start`,
-/// empty until then).
+/// empty until then), `from` how far open it already was.
 pub fn motion<'a, M: Clone + 'a>(
     layer: impl Into<Element<'a, M>>,
     start: &'a Cell<Option<Instant>>,
+    from: Open,
     kind: Kind,
 ) -> Element<'a, M> {
     Wrap::new(
         layer,
         Motion {
             start,
+            from,
             timing: kind.timing(),
-            springs: kind == Kind::Profile && phoenix(),
+            springs: kind.springs(),
             closed: None,
         },
     )
@@ -307,10 +344,12 @@ pub fn motion<'a, M: Clone + 'a>(
 }
 
 /// `layer`, closed and closing as a `kind` does since it was first drawn
-/// so (`start`): drawn, it takes nothing, and says `closed` as it's gone.
+/// so (`start`), `from` how far open it had got: drawn, it takes nothing,
+/// and says `closed` as it's gone.
 pub fn leave<'a, M: Clone + 'a>(
     layer: impl Into<Element<'a, M>>,
     start: &'a Cell<Option<Instant>>,
+    from: Open,
     closed: M,
     kind: Kind,
 ) -> Element<'a, M> {
@@ -318,6 +357,7 @@ pub fn leave<'a, M: Clone + 'a>(
         layer,
         Motion {
             start,
+            from,
             timing: kind.timing(),
             springs: false,
             closed: Some(closed),
@@ -647,13 +687,13 @@ struct Slide {
     step: u32,
 }
 
-/// The step it was last drawn on, and since when it slides, and from
-/// which side.
+/// The step it was last drawn on, and since when it slides, and from how
+/// far to the right, in parts of its width (less than none for the left).
 #[derive(Default)]
 struct SlideState {
     step: Option<u32>,
     since: Option<Instant>,
-    from_right: bool,
+    from: f32,
 }
 
 impl SlideState {
@@ -661,6 +701,18 @@ impl SlideState {
     fn shown(&self, now: Instant) -> f32 {
         self.since
             .map_or(1.0, |since| shown(since, now, Kind::Step.timing().open))
+    }
+
+    /// Takes in the step it's on at `now`. Another comes in from its own
+    /// side; back to the one just left, it comes from where that had got.
+    fn take(&mut self, step: u32, now: Instant) {
+        if let Some(was) = self.step.filter(|was| *was != step) {
+            let side = if step > was { 1.0 } else { -1.0 };
+            let left = self.from * (1.0 - self.shown(now));
+            self.from = (side + left).clamp(-1.0, 1.0);
+            self.since = (!Kind::Step.timing().open.is_zero()).then_some(now);
+        }
+        self.step = Some(step);
     }
 }
 
@@ -676,11 +728,7 @@ impl<M> Hooks<M> for Slide {
         child: &mut Inner<'_, '_, M>,
     ) {
         if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
-            if let Some(was) = state.step.filter(|was| *was != self.step) {
-                state.from_right = self.step > was;
-                state.since = (!Kind::Step.timing().open.is_zero()).then_some(*now);
-            }
-            state.step = Some(self.step);
+            state.take(self.step, *now);
             if let Some(since) = state.since {
                 if now.saturating_duration_since(since) < Kind::Step.timing().open {
                     shell.request_redraw();
@@ -704,8 +752,7 @@ impl<M> Hooks<M> for Slide {
             child(renderer);
             return;
         }
-        let side = if state.from_right { 1.0 } else { -1.0 };
-        let shift = side * at.bounds.width * (1.0 - shown);
+        let shift = state.from * at.bounds.width * (1.0 - shown);
         let Some(within) = at.bounds.intersection(&at.viewport) else {
             return;
         };
@@ -739,7 +786,8 @@ pub fn pop<'a, M: 'a>(
     Wrap::new(menu, Coming { key, how }).into()
 }
 
-/// `page`, rising the last few pixels into its place over
+/// `page`, rising the last few pixels into its place (fading in with it
+/// where things come in, [`super::come::arrivals`]) over
 /// [`Kind::Page`]'s time when it comes in place of another, by `key`. The
 /// first one shows as it is: the window it's in opens by itself.
 pub fn enter<'a, M: 'a>(page: impl Into<Element<'a, M>>, key: u64) -> Element<'a, M> {
@@ -855,6 +903,8 @@ impl<M> Hooks<M> for Coming {
         if matches!(self.how, Come::Grow(_)) && super::come::arrivals() {
             // Never bare: it's read from the start.
             crate::renderer::faded(0.4 + 0.6 * shown, moved);
+        } else if super::come::arrivals() {
+            crate::renderer::faded(0.3 + 0.7 * shown, moved);
         } else {
             moved();
         }
@@ -884,20 +934,23 @@ impl Arrive {
     /// How far right of its place it is at `now`.
     fn away(&self, now: Instant) -> f32 {
         let timing = Kind::Popup.timing();
-        let gone = 1.0 - shown(self.since, now, timing.open);
+        let coming = |at| 1.0 - shown(self.since, at, timing.open);
         let gone = match self.left {
-            Some(left) => gone.max(shown(left, now, timing.close)),
-            None => gone,
+            // From where it had got, never further in first.
+            Some(left) => {
+                let from = coming(left);
+                from + (1.0 - from) * shown(left, now, timing.close)
+            }
+            None => coming(now),
         };
         self.from * gone
     }
 
     /// Whether it's still moving at `now`.
     fn moves(&self, now: Instant) -> bool {
-        let away = self.away(now);
         match self.left {
-            Some(_) => away < self.from,
-            None => away > 0.0,
+            Some(left) => now.saturating_duration_since(left) < Kind::Popup.timing().close,
+            None => self.away(now) > 0.0,
         }
     }
 }
@@ -1126,6 +1179,8 @@ struct ToggleState {
     from: f32,
     since: Option<Instant>,
     held: bool,
+    /// While its knob stretches or goes back: how far it was, since when.
+    squeeze: Option<(f32, Instant)>,
 }
 
 /// How much longer a switch's knob is while it's held down.
@@ -1141,6 +1196,20 @@ impl ToggleState {
             }
             None => to,
         }
+    }
+
+    /// How far stretched its knob is at `now`, from 0 to 1.
+    fn stretched(&self, now: Instant) -> f32 {
+        let to = f32::from(u8::from(self.held));
+        self.squeeze.map_or(to, |(from, since)| {
+            from + (to - from) * shown(since, now, Kind::Switch.timing().open)
+        })
+    }
+
+    /// Held down at `now`, or let go of.
+    fn hold(&mut self, held: bool, now: Instant) {
+        self.squeeze = Some((self.stretched(now), now));
+        self.held = held;
     }
 
     /// Takes in what it shows now, starting to turn when that changed.
@@ -1178,15 +1247,22 @@ impl<M> Hooks<M> for Toggle {
                         state.since = None;
                     }
                 }
+                if let Some((_, since)) = state.squeeze {
+                    if now.saturating_duration_since(since) < Kind::Switch.timing().open {
+                        shell.request_redraw();
+                    } else {
+                        state.squeeze = None;
+                    }
+                }
             }
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
                 if self.enabled && at.cursor.is_over(at.child) =>
             {
-                state.held = true;
+                state.hold(true, Instant::now());
                 shell.request_redraw();
             }
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.held => {
-                state.held = false;
+                state.hold(false, Instant::now());
                 shell.request_redraw();
             }
             _ => {}
@@ -1207,7 +1283,8 @@ impl<M> Hooks<M> for Toggle {
             Some((key, on)) if key == self.key => on,
             _ => self.on,
         };
-        let along = state.along(on, Instant::now());
+        let now = Instant::now();
+        let along = state.along(on, now);
         let lit = usize::from(at.cursor.is_over(at.child));
         let [off, over] = self.tracks;
         let bounds = at.child;
@@ -1224,7 +1301,7 @@ impl<M> Hooks<M> for Toggle {
         );
         let side = off.knob;
         let gap = (bounds.height - side) / 2.0;
-        let width = if state.held { side + STRETCH } else { side };
+        let width = side + STRETCH * state.stretched(now);
         renderer.fill_quad(
             renderer::Quad {
                 bounds: Rectangle {
@@ -1239,6 +1316,293 @@ impl<M> Hooks<M> for Toggle {
             between(off.ink, over.ink, along),
         );
         child(renderer);
+    }
+}
+
+/// Something on or off on its way from one to the other: which it showed
+/// last, how far on it was as that changed, and since when (none once it's
+/// there).
+#[derive(Default)]
+struct Swing {
+    shows: Option<bool>,
+    from: f32,
+    since: Option<Instant>,
+}
+
+impl Swing {
+    /// How far on it is at `now`, from 0 to 1; as `own` before it's first
+    /// drawn.
+    fn along(&self, own: bool, now: Instant) -> f32 {
+        let to = f32::from(u8::from(self.shows.unwrap_or(own)));
+        self.since.map_or(to, |since| {
+            self.from + (to - self.from) * shown(since, now, Kind::Switch.timing().open)
+        })
+    }
+
+    /// Takes in whether it's `on` at `now`, there at once unless it
+    /// `moves`: whether it's still on its way.
+    fn take(&mut self, on: bool, moves: bool, now: Instant) -> bool {
+        if self.shows != Some(on) {
+            self.from = self.along(on, now);
+            self.since = (moves && self.shows.is_some()).then_some(now);
+            self.shows = Some(on);
+        }
+        let length = Kind::Switch.timing().open;
+        self.since = self
+            .since
+            .filter(|since| now.saturating_duration_since(*since) < length);
+        self.since.is_some()
+    }
+}
+
+/// How long after a press a checkbox that changes is one that was pressed.
+const TICKED_BY: Duration = Duration::from_secs(1);
+
+/// `mark`, a checkbox's tick or nothing in its box's room, on its box:
+/// filled with `accent` while `ticked`, else an outline of `edge`. Pressed,
+/// it goes from one to the other over [`Kind::Switch`]'s time; another
+/// row's coming in its place, as a list is searched, shows as it is.
+pub fn tick<'a, M: 'a>(
+    mark: impl Into<Element<'a, M>>,
+    ticked: bool,
+    accent: Color,
+    edge: Color,
+) -> Element<'a, M> {
+    let tick = Tick {
+        ticked,
+        accent,
+        edge,
+    };
+    Wrap::new(mark, tick).into()
+}
+
+struct Tick {
+    ticked: bool,
+    accent: Color,
+    edge: Color,
+}
+
+#[derive(Default)]
+struct TickState {
+    swing: Swing,
+    /// The last press let go of anywhere, or key that presses.
+    pressed: Option<Instant>,
+}
+
+/// Whether `event` ends a press, or is a key that makes one.
+fn chooses(event: &iced::Event) -> bool {
+    use iced::keyboard::{self, Key, key::Named};
+    matches!(
+        event,
+        iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            | iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                key: Key::Named(Named::Space | Named::Enter),
+                ..
+            })
+    )
+}
+
+impl<M> Hooks<M> for Tick {
+    type State = TickState;
+
+    fn update(
+        &mut self,
+        state: &mut TickState,
+        event: &iced::Event,
+        _at: At,
+        shell: &mut Shell<'_, M>,
+        child: &mut Inner<'_, '_, M>,
+    ) {
+        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
+            let pressed = state
+                .pressed
+                .is_some_and(|at| now.saturating_duration_since(at) < TICKED_BY);
+            if state.swing.take(self.ticked, pressed, *now) {
+                shell.request_redraw();
+            }
+        } else if chooses(event) {
+            state.pressed = Some(Instant::now());
+        }
+        child.update(shell);
+    }
+
+    fn draw(
+        &self,
+        state: &TickState,
+        renderer: &mut Renderer,
+        at: At,
+        child: &mut dyn FnMut(&mut Renderer),
+    ) {
+        let along = state.swing.along(self.ticked, Instant::now());
+        let part = |color: Color, part: f32| Color {
+            a: color.a * part,
+            ..color
+        };
+        renderer.fill_quad(
+            renderer::Quad {
+                bounds: at.child,
+                border: iced::Border {
+                    color: part(self.edge, 1.0 - along),
+                    width: if along < 1.0 { 1.5 } else { 0.0 },
+                    radius: 4.0.into(),
+                },
+                ..Default::default()
+            },
+            part(self.accent, along),
+        );
+        if self.ticked && along < 1.0 {
+            let grown = super::come::about(at.child, 0.6 + 0.4 * along);
+            renderer.with_transformation(grown, |renderer| child(renderer));
+        } else {
+            child(renderer);
+        }
+    }
+}
+
+/// `room`, a line's under a tab, with the line of `color` in it while the
+/// tab is `chosen`: it grows from its middle as it's chosen, and shrinks
+/// back as another is, over [`Kind::Switch`]'s time.
+pub fn underline<'a, M: 'a>(
+    room: impl Into<Element<'a, M>>,
+    chosen: bool,
+    color: Color,
+) -> Element<'a, M> {
+    Wrap::new(room, Underline { chosen, color }).into()
+}
+
+struct Underline {
+    chosen: bool,
+    color: Color,
+}
+
+impl<M> Hooks<M> for Underline {
+    type State = Swing;
+
+    fn update(
+        &mut self,
+        state: &mut Swing,
+        event: &iced::Event,
+        _at: At,
+        shell: &mut Shell<'_, M>,
+        child: &mut Inner<'_, '_, M>,
+    ) {
+        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
+            && state.take(self.chosen, true, *now)
+        {
+            shell.request_redraw();
+        }
+        child.update(shell);
+    }
+
+    fn draw(
+        &self,
+        state: &Swing,
+        renderer: &mut Renderer,
+        at: At,
+        child: &mut dyn FnMut(&mut Renderer),
+    ) {
+        let along = state.along(self.chosen, Instant::now());
+        if along > 0.0 {
+            let width = at.child.width * along;
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: Rectangle {
+                        x: at.child.x + (at.child.width - width) / 2.0,
+                        width,
+                        ..at.child
+                    },
+                    border: iced::Border::default().rounded(1.0),
+                    ..Default::default()
+                },
+                self.color,
+            );
+        }
+        child(renderer);
+    }
+}
+
+/// Where something stacked up from the window's foot was last drawn, and
+/// the way it still has: kept with what it shows ([`follow`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Placed {
+    /// How far its top was over the foot.
+    foot: Option<f32>,
+    from: Option<(f32, Instant)>,
+}
+
+impl Placed {
+    /// How far below its place it's drawn at `now`.
+    fn off(self, now: Instant) -> f32 {
+        self.from.map_or(0.0, |(from, since)| {
+            from * (1.0 - shown(since, now, Kind::Popup.timing().open))
+        })
+    }
+
+    /// Its place's top is `foot` over the window's foot at `now`.
+    fn take(self, foot: f32, now: Instant) -> Self {
+        let length = Kind::Popup.timing().open;
+        let from = match self.foot {
+            Some(was) if (was - foot).abs() > 0.5 => Some((foot - was + self.off(now), now)),
+            _ => self.from,
+        };
+        Self {
+            foot: Some(foot),
+            from: from.filter(|(_, since)| now.saturating_duration_since(*since) < length),
+        }
+    }
+}
+
+/// `child`, one of a stack at the window's foot, sliding over
+/// [`Kind::Popup`]'s time to its new place as those under it come and go;
+/// a window resized takes it along at once. `placed` keeps where it is.
+pub fn follow<'a, M: 'a>(
+    child: impl Into<Element<'a, M>>,
+    placed: &'a Cell<Placed>,
+) -> Element<'a, M> {
+    Wrap::new(child, Follow { placed }).into()
+}
+
+struct Follow<'a> {
+    placed: &'a Cell<Placed>,
+}
+
+impl<M> Hooks<M> for Follow<'_> {
+    type State = Stateless;
+
+    fn update(
+        &mut self,
+        _state: &mut Stateless,
+        event: &iced::Event,
+        at: At,
+        shell: &mut Shell<'_, M>,
+        child: &mut Inner<'_, '_, M>,
+    ) {
+        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
+            let foot = at.viewport.y + at.viewport.height - at.bounds.y;
+            let placed = self.placed.get().take(foot, *now);
+            self.placed.set(placed);
+            if placed.from.is_some() {
+                shell.request_redraw();
+            }
+        }
+        child.update(shell);
+    }
+
+    fn draw(
+        &self,
+        _state: &Stateless,
+        renderer: &mut Renderer,
+        _at: At,
+        child: &mut dyn FnMut(&mut Renderer),
+    ) {
+        let off = self.placed.get().off(Instant::now());
+        if off == 0.0 {
+            child(renderer);
+            return;
+        }
+        renderer.with_transformation(Transformation::translate(0.0, off), |renderer| {
+            child(renderer);
+        });
     }
 }
 
@@ -1482,14 +1846,102 @@ mod tests {
 
     #[test]
     fn a_popup_opened_again_as_it_closes_grows_on_from_where_it_was() {
-        let closing = Instant::now();
-        let now = closing + DURATION / 4;
-        let open = 1.0 - shown(closing, now, DURATION);
-        let again = reopened(closing, now, Kind::Popup);
-        assert!((shown(again, now, DURATION) - open).abs() < 1e-3);
+        turned_back_halfway(Kind::Popup);
+        let start = Instant::now();
+        let full = Open {
+            card: 1.0,
+            dim: 1.0,
+        };
         // Closed all the way, it opens from the start.
-        let gone = closing + DURATION;
-        assert!(shown(reopened(closing, gone, Kind::Popup), gone, DURATION) < 1e-3);
+        let gone = full.at(Some(start), start + DURATION, Kind::Popup, true);
+        assert_eq!(gone, Open::SHUT);
+        assert_eq!(
+            full.at(None, start, Kind::Popup, true),
+            full,
+            "not drawn yet"
+        );
+    }
+
+    /// A layer of `kind` closed as it opens, and opened again as it closes,
+    /// goes on from where its card and its dim are, all the way.
+    fn turned_back_halfway(kind: Kind) {
+        let timing = kind.timing();
+        let start = Instant::now();
+        let turn = start + timing.open / 3;
+        let half = Open::SHUT.at(Some(start), turn, kind, false);
+        assert!(half.card > 0.1 && half.card < 1.0, "{half:?}");
+        assert_eq!(half.at(Some(turn), turn, kind, true), half);
+        let again = turn + timing.close / 3;
+        let less = half.at(Some(turn), again, kind, true);
+        assert!(less.card < half.card && less.dim < half.dim);
+        assert_eq!(less.at(Some(again), again, kind, false), less);
+        let there = less.at(Some(again), again + timing.open, kind, false);
+        assert!((there.card - 1.0).abs() < 1e-3 && (there.dim - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_dialogs_step_turned_back_comes_from_where_it_had_got() {
+        set_phoenix(true);
+        let length = Kind::Step.timing().open;
+        let start = Instant::now();
+        let mut state = SlideState::default();
+        state.take(1, start);
+        assert_eq!(state.shown(start), 1.0, "the first as it is");
+        state.take(2, start);
+        assert_eq!(state.from, 1.0, "from the right");
+        let half = start + length / 2;
+        let left = 1.0 - state.shown(half);
+        state.take(1, half);
+        assert!((state.from - (left - 1.0)).abs() < 1e-3, "{}", state.from);
+        set_phoenix(false);
+    }
+
+    #[test]
+    fn a_checkbox_and_a_tabs_line_turn_back_from_where_they_are() {
+        let length = Kind::Switch.timing().open;
+        let start = Instant::now();
+        let mut swing = Swing::default();
+        assert!(!swing.take(false, true, start), "first seen, at rest");
+        assert!(swing.take(true, true, start));
+        let half = start + length / 2;
+        let along = swing.along(true, half);
+        assert!(along > 0.0 && along < 1.0);
+        assert!(swing.take(false, true, half));
+        assert!((swing.along(false, half) - along).abs() < 1e-3);
+        assert!(!swing.take(false, true, half + length), "and rests");
+        // Another row's in its place, nothing pressed.
+        assert!(!swing.take(true, false, half + length));
+        assert_eq!(swing.along(true, half + length), 1.0);
+    }
+
+    #[test]
+    fn a_held_switch_stretches_and_goes_back_without_a_jump() {
+        let start = Instant::now();
+        let length = Kind::Switch.timing().open;
+        let mut state = ToggleState::default();
+        state.hold(true, start);
+        assert_eq!(state.stretched(start), 0.0);
+        let half = state.stretched(start + length / 2);
+        state.hold(false, start + length / 2);
+        assert!((state.stretched(start + length / 2) - half).abs() < 1e-3);
+        assert_eq!(state.stretched(start + length * 2), 0.0);
+    }
+
+    #[test]
+    fn a_stacked_card_slides_as_those_under_it_come_and_go() {
+        let start = Instant::now();
+        let length = Kind::Popup.timing().open;
+        let placed = Placed::default().take(100.0, start);
+        assert_eq!(placed.off(start), 0.0, "first shown in place");
+        // One came under it: it starts lower, where it was.
+        let up = placed.take(180.0, start);
+        assert_eq!(up.off(start), 80.0);
+        let half = start + length / 2;
+        let off = up.off(half);
+        let down = up.take(100.0, half);
+        assert!((down.off(half) - (off - 80.0)).abs() < 1e-3, "no jump");
+        let rest = down.take(100.0, half + length);
+        assert!(rest.from.is_none() && rest.off(half + length) == 0.0);
     }
 
     #[test]
@@ -1506,7 +1958,7 @@ mod tests {
         let sliding = SlideState {
             step: Some(1),
             since: Some(start),
-            from_right: true,
+            from: 1.0,
         };
         assert_eq!(sliding.shown(start), 0.0);
         assert_eq!(sliding.shown(start + Duration::from_millis(190)), 1.0);
@@ -1567,6 +2019,13 @@ mod tests {
         assert_eq!(card.away(start), 300.0);
         let there = start + timing.open;
         assert!(card.away(there) == 0.0 && !card.moves(there), "at rest");
+        // Let go of on its way in, it turns back from there.
+        let half = start + timing.open / 2;
+        let away = card.away(half);
+        card.left = Some(half);
+        assert!((card.away(half) - away).abs() < 1e-3);
+        assert!(card.away(half + timing.close / 8) > away, "straight out");
+        assert!(!card.moves(half + timing.close));
         card.left = Some(there);
         assert!(card.away(there) == 0.0 && card.moves(there));
         let gone = there + timing.close;
@@ -1648,12 +2107,9 @@ mod tests {
     #[test]
     fn phoenix_reopens_on_its_own_times() {
         set_phoenix(true);
-        let timing = Kind::Popup.timing();
-        let closing = Instant::now();
-        let now = closing + timing.close / 3;
-        let open = 1.0 - shown(closing, now, timing.close);
-        let again = reopened(closing, now, Kind::Popup);
-        assert!((shown(again, now, timing.open) - open).abs() < 1e-3);
+        for kind in [Kind::Popup, Kind::Profile, Kind::Screen] {
+            turned_back_halfway(kind);
+        }
         set_phoenix(false);
     }
 

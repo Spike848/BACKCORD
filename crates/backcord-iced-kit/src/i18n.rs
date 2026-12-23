@@ -70,7 +70,7 @@ pub fn set_language(language: Language) {
 }
 
 /// The language the interface shows: always English with the `english`
-/// feature.
+/// feature, but where a test asked for Italian (`italian_here`).
 pub fn language() -> Language {
     if english() {
         Language::English
@@ -79,8 +79,41 @@ pub fn language() -> Language {
     }
 }
 
+#[cfg(not(feature = "english"))]
 fn english() -> bool {
-    cfg!(feature = "english") || ENGLISH.load(Ordering::Relaxed)
+    ENGLISH.load(Ordering::Relaxed)
+}
+
+#[cfg(feature = "english")]
+fn english() -> bool {
+    !ITALIAN_HERE.get()
+}
+
+#[cfg(feature = "english")]
+thread_local! {
+    /// This thread's test reads in Italian; see [`italian_here`].
+    static ITALIAN_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Italian on this thread until it's dropped.
+#[cfg(feature = "english")]
+#[must_use = "English comes back once it's dropped"]
+pub struct ItalianHere(());
+
+/// For a test, which the `english` feature shows English: the table's
+/// Italian on its own thread alone while what this gives is kept, so the
+/// tests beside it still read English.
+#[cfg(feature = "english")]
+pub fn italian_here() -> ItalianHere {
+    ITALIAN_HERE.set(true);
+    ItalianHere(())
+}
+
+#[cfg(feature = "english")]
+impl Drop for ItalianHere {
+    fn drop(&mut self) {
+        ITALIAN_HERE.set(false);
+    }
 }
 
 const TABLE: &str = include_str!("i18n.tsv");

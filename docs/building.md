@@ -135,7 +135,9 @@ dependency in Cargo.toml:
   until the window closed; each picture the image worker uploads in a
   texture of its own shape, where stock made a square of its longer side; the device's errors logged, not a panic,
   and its loss told to the client, which makes its windows again; and WARP,
-  which draws on the processor, never taken for a GPU.
+  which draws on the processor, never taken for a GPU; and a layer's text
+  drawn again as prepared while nothing of it changes, where stock prepared
+  all the window's text each frame.
 - `cosmic-text`: cosmic-text 0.15.0, the text shaper, telling
   the client which characters no loaded font has, so it can load a system
   font that covers them.

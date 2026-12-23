@@ -380,6 +380,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.client.dispatch(Action::Jump(item));
             app.sync()
         }
+        // Over the whole chat, its edge has nowhere to go.
+        Event::Resize(_) | Event::Resized
+            if crate::conversation::side_alone(app.window.width, &app.layout) =>
+        {
+            app.aside_drag = None;
+            Task::none()
+        }
         Event::Resize(by) => {
             let from = *app.aside_drag.get_or_insert(aside_width(app));
             app.layout.aside_width = Some(aside_room(app, from - by));
@@ -479,7 +486,8 @@ pub fn thread_sync(app: &mut App) -> Task<Message> {
             aside.report_due = true;
             tasks.push(crate::after(REPORT_EVERY, Message::Thread(Event::Report)));
         }
-        let old = std::mem::replace(&mut aside.messages, messages);
+        let old = std::mem::replace(&mut aside.messages, messages.clone());
+        tasks.push(crate::menus::close_deleted(app, &old, &messages));
         app.seen_aside = seen;
         measure_aside(app, &old, edge_changed);
         tasks.push(keep_aside(app, reading));
@@ -715,8 +723,12 @@ pub fn aside_shown(app: &App) -> bool {
         && !crate::search::search_shown(app)
 }
 
-/// The panel's width, as dragged and kept.
+/// The panel's width, as dragged and kept, or the chat's whole column
+/// where it lies over it ([`crate::conversation::side_alone`]).
 pub fn aside_width(app: &App) -> f32 {
+    if crate::conversation::side_alone(app.window.width, &app.layout) {
+        return crate::conversation::column_width(app.window.width, &app.layout);
+    }
     aside_room(app, app.layout.aside_width.unwrap_or(WIDTH))
 }
 
@@ -857,12 +869,15 @@ impl<'a> SideComposer<'a> {
         } else {
             10.0.into()
         };
-        let mut inside = column![];
-        if let Some(tray) = self.tray {
-            inside = inside.push(tray);
+        // The tray and the reply's bar come and go in columns of their own:
+        // the field stays the same child, and keeps the keys.
+        let mut tray = column![];
+        if let Some(files) = self.tray {
+            tray = tray.push(files);
         }
         let ground = theme.field;
-        let frame = container(inside.push(container(line).padding(Padding::ZERO.left(8).right(8))))
+        let line = container(line).padding(Padding::ZERO.left(8).right(8));
+        let frame = container(column![tray, line])
             .width(Length::Fill)
             .style(move |_| rounded(ground, radius));
         let frame = Popover::new(
@@ -870,16 +885,20 @@ impl<'a> SideComposer<'a> {
             crate::suggest::suggestions_view(cx, self.which),
             Side::Above,
         );
-        let mut compose = column![];
+        let mut over = column![];
         if let Some(reply) = self.reply {
-            compose = compose.push(crate::composer::reply_bar_for(
-                cx,
-                reply,
-                Message::Thread(Event::TogglePing),
-                Message::Thread(Event::CancelReply),
+            // Rising in as the channel's composer's does.
+            over = over.push(crate::widgets::come::appear(
+                crate::composer::reply_bar_for(
+                    cx,
+                    reply,
+                    Message::Thread(Event::TogglePing),
+                    Message::Thread(Event::CancelReply),
+                ),
+                crate::widgets::come::How::Rise(6.0),
             ));
         }
-        container(compose.push(frame))
+        container(column![over, frame])
             .padding(Padding {
                 top: 0.0,
                 right: 12.0,
@@ -1129,14 +1148,13 @@ fn aside_composer<'a>(ctx: crate::ctx::Ctx<'a>, aside: &'a Aside) -> Element<'a,
         crate::sendguard::bar(ctx, &aside.room),
         crate::composer::thread_notice(ctx, &aside.room),
     ];
-    if over.iter().all(Option::is_none) {
-        return composer.view(ctx);
-    }
-    let mut stack = column![];
+    // Always in a column of their own, so the field keeps the keys as they
+    // come and go.
+    let mut bars = column![];
     for bar in over.into_iter().flatten() {
-        stack = stack.push(container(bar).padding(Padding::ZERO.left(12).right(12)));
+        bars = bars.push(container(bar).padding(Padding::ZERO.left(12).right(12)));
     }
-    stack.push(composer.view(ctx)).into()
+    column![bars, composer.view(ctx)].into()
 }
 
 /// Discord's New Thread form, beside the channel.

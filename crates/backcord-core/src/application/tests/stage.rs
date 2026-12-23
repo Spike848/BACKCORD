@@ -247,6 +247,24 @@ fn a_moderator_tells_everyone_and_lets_them_ask_to_speak() {
     );
 }
 
+/// The dialog and the last error stayed for the next call's stage.
+#[test]
+fn the_topics_dialog_goes_with_the_stage_and_the_call() {
+    let mut app = on_stage(Some("News"), true, false, false);
+    stage(&mut app, StageInput::EditTopic(true));
+    assert!(app.state.stage.editor.is_some());
+    change_server(&mut app, |server| server.stages.clear());
+    assert!(app.state.stage.editor.is_none(), "someone else ended it");
+
+    let mut app = on_stage(None, true, false, false);
+    stage(&mut app, StageInput::EditTopic(true));
+    app.state.stage.error = Some("no".into());
+    change_server(&mut app, |_| {});
+    assert!(app.state.stage.editor.is_some(), "still starting one");
+    app.apply(Event::Voice(voice::State::default()));
+    assert!(app.state.stage.editor.is_none() && app.state.stage.error.is_none());
+}
+
 #[test]
 fn a_guest_on_the_stage_is_a_visitor() {
     let mut app = on_stage(Some("News"), true, false, false);

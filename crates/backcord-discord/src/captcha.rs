@@ -85,8 +85,24 @@ pub const TRIES: usize = 3;
 /// the first try, and `shown` hears the address of each captcha's page,
 /// which waits until it's solved.
 pub async fn solving<T, Sent: Future<Output = Result<T>>>(
+    send: impl FnMut(Option<(Captcha, String)>) -> Sent,
+    shown: impl FnMut(&str),
+) -> Result<T> {
+    solve(send, shown, false).await
+}
+
+/// As [`solving`], but closing the captcha's window ends it ([`Closed`]).
+pub async fn solving_while_open<T, Sent: Future<Output = Result<T>>>(
+    send: impl FnMut(Option<(Captcha, String)>) -> Sent,
+    shown: impl FnMut(&str),
+) -> Result<T> {
+    solve(send, shown, true).await
+}
+
+async fn solve<T, Sent: Future<Output = Result<T>>>(
     mut send: impl FnMut(Option<(Captcha, String)>) -> Sent,
     mut shown: impl FnMut(&str),
+    ends: bool,
 ) -> Result<T> {
     let mut solved: Option<(Captcha, String)> = None;
     for tries in 0..=TRIES {
@@ -102,9 +118,39 @@ pub async fn solving<T, Sent: Future<Output = Result<T>>>(
         }
         let page = Page::serve(&captcha).await?;
         shown(&page.url);
-        solved = Some((captcha, page.solution().await?));
+        let solution = tokio::select! {
+            biased;
+            solution = page.solution() => solution?,
+            () = was_closed(&page.url), if ends => return Err(Closed.into()),
+        };
+        solved = Some((captcha, solution));
     }
     unreachable!("the last captcha returns")
+}
+
+/// The person closed the captcha's window without solving it.
+#[derive(Debug)]
+pub struct Closed;
+
+impl fmt::Display for Closed {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("The captcha was closed. Try again.")
+    }
+}
+
+impl std::error::Error for Closed {}
+
+/// The address of the page whose window closed last.
+static CLOSED: std::sync::LazyLock<tokio::sync::watch::Sender<String>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::channel(String::new()).0);
+
+/// The window showing the page at `url` was closed.
+pub fn closed(url: &str) {
+    CLOSED.send_replace(url.to_owned());
+}
+
+async fn was_closed(url: &str) {
+    let _ = CLOSED.subscribe().wait_for(|closed| closed == url).await;
 }
 
 /// The page with a captcha, served until it's solved.

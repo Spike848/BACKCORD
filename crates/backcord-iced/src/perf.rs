@@ -88,6 +88,8 @@ fn note(phase: impl FnOnce(&mut Stats) -> &mut Phase, took: Duration) {
         }
         let seconds = elapsed.as_secs_f64();
         let late = NOT_READY.swap(0, Ordering::Relaxed);
+        // The GPU renderer's alone: none when the CPU draws.
+        let (prepared, kept) = iced_wgpu::text_layers();
         LAST.with(|last| {
             *last.borrow_mut() = vec![
                 (
@@ -101,9 +103,15 @@ fn note(phase: impl FnOnce(&mut Stats) -> &mut Phase, took: Duration) {
                 ("Pictures fitted:", stats.fit.said()),
                 ("Frames late:", late.to_string()),
             ];
+            if prepared + kept > 0 {
+                last.borrow_mut().push((
+                    "Text layers prepared:",
+                    format!("{prepared} / {}", prepared + kept),
+                ));
+            }
         });
         tracing::debug!(
-            "perf: {:.0} redraws/s | view {} | layout {} | update {} | draw {} | fits in view {} | frames late {}",
+            "perf: {:.0} redraws/s | view {} | layout {} | update {} | draw {} | fits in view {} | frames late {} | text layers {prepared} prepared, {kept} kept",
             f64::from(stats.draw.count) / seconds,
             stats.view.said(),
             stats.layout.said(),

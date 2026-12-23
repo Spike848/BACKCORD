@@ -381,7 +381,12 @@ ends it: the voices have a connection of their own, so the call goes on for up
 to a minute (`GATEWAY_GRACE`), keeping its people on screen. When the gateway
 resumes, nothing changes; when it's back in a new session, which Discord
 doesn't count in the call, BACKCORD asks for the channel again and moves the
-call to the voice server it names.
+call to the voice server it names. The new session knows none of the call's
+streams either, so once the call is joined BACKCORD goes live again, with the
+screen captured all along, and asks again for each stream it watches
+(`Share::again`, `Watch::again`), whose tile and pop-out stay meanwhile. A
+stream cut off while the gateway is away waits for it too, and is the only
+one asked for again when the session resumes.
 
 ### Playing what others say
 
@@ -570,7 +575,11 @@ stream at rid "100", at most 1280×720 and 30 frames a second. Discord's
 clients offer a second layer at quality 50; BACKCORD sends one, as its Go Live
 does. Someone else's camera is forgotten as they leave the call (op 13), with
 or without an op 12 that says it stopped, and one announced that sends nothing
-for 8 s shows only if their voice state says they film. Turning it off sends
+for 8 s shows only if their voice state says they film: who films is told to
+the call's tiles at each op 12 and 13 and once a second. Their sound and their
+Priority Speaker go with op 13 too. A stream watched whose person's voice
+state said they were live, and has said for 5 s that they aren't, ends here
+even if Discord's STREAM_DELETE was missed while the gateway was away. Turning it off sends
 op 12 again with a video SSRC of 0 and no streams, and the camera closes on a blocking thread rather than the call's
 loop (`Camera::close`), its last pictures going nowhere. One camera opens or
 closes at a time (`camera::OPENING`): one chosen while another is still

@@ -6,7 +6,7 @@
 use crate::widgets::scroll_view;
 use backcord_core::chat::{BOARD_TAGS, BoardList, Presence};
 use iced::{
-    Alignment, Color, Element, Length, Padding, Size,
+    Alignment, Color, Element, Length, Padding, Point, Size,
     widget::{Column, Space, button, column, container, mouse_area, row, stack, text},
 };
 
@@ -16,9 +16,9 @@ use super::{
 };
 use crate::{
     app::Message,
-    controls::{Kind, action, lit_style, placed},
+    controls::{Kind, action, lit_style},
     fonts::{BOLD, MEDIUM, SEMIBOLD},
-    pictures::{Icon, Mark, initials},
+    pictures::{Icon, initials},
     style::{faded, rounded, scrollbar},
     theme::rgb,
     widgets::{Pic, press::key_button},
@@ -752,14 +752,16 @@ fn list_face<'a>(
     inks: &Inks,
 ) -> Element<'a, Message> {
     let face = ctx.avatar(url, name, 32.0, if person { 16.0 } else { 10.0 }, 1.0);
-    let Some(dot) = presence
-        .filter(|presence| *presence != Presence::Offline)
-        .and_then(|presence| ctx.mark(Mark::Dot(presence, rgb(inks.ground))))
-    else {
+    let Some(presence) = presence.filter(|presence| *presence != Presence::Offline) else {
         return face;
     };
-    stack![face, placed(Pic::square(dot, 16.0), 20.0, 20.0)]
-        .width(36)
-        .height(36)
-        .into()
+    let dot = (presence, rgb(inks.ground), Point::new(20.0, 20.0));
+    let who = crate::widgets::motion::key(&(url, name));
+    stack![
+        face,
+        ctx.presence_dot(who, Some(dot), Size::new(36.0, 36.0))
+    ]
+    .width(36)
+    .height(36)
+    .into()
 }

@@ -42,10 +42,12 @@ struct Turn {
     alpha: f32,
 }
 
-/// Which way it pointed last, and since when it's been turning.
+/// Which way it pointed last, and since when it's been turning, from how
+/// far round.
 #[derive(Default)]
 struct Turning {
     open: Option<bool>,
+    from: f32,
     since: Option<Instant>,
     now: Option<Instant>,
 }
@@ -53,7 +55,11 @@ struct Turning {
 impl Turning {
     /// A frame at `now` with it `open` or not; whether it's turning.
     fn frame(&mut self, open: bool, lively: bool, now: Instant) -> bool {
-        if self.open.replace(open).is_some_and(|was| was != open) && lively {
+        if let Some(was) = self.open.replace(open)
+            && was != open
+            && lively
+        {
+            self.from = self.at(was, now);
             self.since = Some(now);
         }
         self.now = Some(now);
@@ -68,8 +74,16 @@ impl Turning {
 
     /// How far it's turned from pointing right, in quarters, while it is.
     fn turned(&self) -> Option<f32> {
-        let along = motion::shown(self.since?, self.now?, TURN);
-        Some(if self.open? { along } else { 1.0 - along })
+        self.since?;
+        Some(self.at(self.open?, self.now?))
+    }
+
+    /// The same at `now`, on its way to `open` or there.
+    fn at(&self, open: bool, now: Instant) -> f32 {
+        let to = f32::from(u8::from(open));
+        self.since.map_or(to, |since| {
+            self.from + (to - self.from) * motion::shown(since, now, TURN)
+        })
     }
 }
 
@@ -134,5 +148,18 @@ mod tests {
         assert!(!turning.frame(false, true, start + TURN), "and rests");
         assert_eq!(turning.turned(), None);
         assert!(!turning.frame(true, false, start + TURN), "at once");
+    }
+
+    #[test]
+    fn a_chevron_turned_back_goes_on_from_where_it_is() {
+        let start = Instant::now();
+        let mut turning = Turning::default();
+        turning.frame(false, true, start);
+        turning.frame(true, true, start);
+        turning.frame(true, true, start + TURN / 3);
+        let turned = turning.turned().expect("on its way");
+        assert!(turning.frame(false, true, start + TURN / 3));
+        let back = turning.turned().expect("on its way back");
+        assert!((back - turned).abs() < 1e-3, "{turned} then {back}");
     }
 }

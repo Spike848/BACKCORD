@@ -672,6 +672,7 @@ pub enum Pref {
     StreamProofQuiet(bool),
     StreamProofBlur(bool),
     StreamProofAuto(bool),
+    StreamProofPrograms(bool),
     /// Keep Awake in Calls, and whether the display stays on too.
     SysplusKeepAwake(bool),
     SysplusAwakeDisplay(bool),
@@ -1179,15 +1180,26 @@ impl Settings {
                 if done {
                     cx.keep("glass_opacity", percent);
                 }
-                cx.request(Request::Changed(Shown::Theme));
+                cx.request(Request::Changed(if done {
+                    Shown::Theme
+                } else {
+                    Shown::ThemeMoves
+                }));
             }
             Pref::GlassBlur(value, done) => {
                 let level = value.min(100) as u8;
+                // The desktop is asked for another backdrop only as the blur
+                // comes or goes, not at each step of the drag.
+                let turned = (crate::mq10::glass_blur(prefs) > 0) != (level > 0);
                 prefs.glass_blur = Some(level);
                 if done {
                     cx.keep("glass_blur", level);
                 }
-                cx.request(Request::Changed(Shown::Glass));
+                cx.request(Request::Changed(if done || turned {
+                    Shown::Glass
+                } else {
+                    Shown::ThemeMoves
+                }));
             }
             Pref::Corners(value, done) => {
                 let percent = value.min(200) as u8;
@@ -1311,6 +1323,11 @@ impl Settings {
             Pref::StreamProofAuto(on) => {
                 prefs.stream_proof_auto = Some(on);
                 cx.keep("stream_proof_auto", on);
+            }
+            Pref::StreamProofPrograms(on) => {
+                prefs.stream_proof_programs = Some(on);
+                cx.keep("stream_proof_programs", on);
+                cx.request(Request::StreamProof);
             }
             Pref::ViewIcons(on) => {
                 prefs.view_icons = Some(on);
@@ -1535,15 +1552,24 @@ impl Settings {
                 cx.request(Request::Changed(Shown::Rows));
                 cx.request(Request::Changed(Shown::Roster));
             }
-            Pref::MakePortable => match backcord_core::make_portable(cx.client.root()) {
-                Ok(folder) => {
-                    tracing::info!(folder = %folder.display(), "BACKCORD is portable from its next start");
+            Pref::MakePortable => {
+                crate::layout::flush(cx.client.root());
+                match backcord_core::make_portable(cx.client.root()) {
+                    Ok(folder) => {
+                        tracing::info!(folder = %folder.display(), "BACKCORD is portable from its next start");
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            error = format!("{error:#}"),
+                            "could not make BACKCORD portable"
+                        );
+                        cx.dispatch(Action::Notice(
+                        backcord_iced_kit::i18n::tr("BACKCORD couldn't be made portable. Check that the disk has room, then try again.")
+                            .to_owned(),
+                    ));
+                    }
                 }
-                Err(error) => tracing::warn!(
-                    error = format!("{error:#}"),
-                    "could not make BACKCORD portable"
-                ),
-            },
+            }
             Pref::AccountWindows(on) => {
                 prefs.account_windows = Some(on);
                 backcord_core::extras::set_account_windows(on);

@@ -152,6 +152,7 @@ pub mod dearrow;
 #[cfg(feature = "discord")]
 pub mod friend_link;
 pub mod henchmen;
+mod icc;
 pub mod identity;
 pub mod local_media;
 pub mod localedit_status;
@@ -229,6 +230,7 @@ pub mod sounds;
 pub mod spelling;
 pub mod split;
 pub mod spoiler;
+pub mod still;
 #[cfg(feature = "discord")]
 pub mod stream_audio;
 #[cfg(feature = "discord")]
@@ -312,8 +314,8 @@ pub struct Reset {
 }
 
 /// Empties `root` when [`ask_reset`] asked, before anything opens a file in
-/// it, and forgets the linked Discord login on this computer (Discord isn't
-/// told: nothing signs out there). The folder itself stays, so a portable
+/// it, and forgets the linked Discord login and every saved account's on this
+/// computer (Discord isn't told: nothing signs out there). The folder itself stays, so a portable
 /// BACKCORD stays portable. None when no reset was asked. Called before
 /// logging starts, so it returns what it did for the log.
 pub fn reset_if_asked(root: &std::path::Path) -> Option<Reset> {
@@ -355,7 +357,12 @@ pub fn reset_if_asked(root: &std::path::Path) -> Option<Reset> {
     // Never in tests: the credential store is this computer's own.
     #[cfg(all(feature = "discord", not(test)))]
     if backcord_discord::client::test_server().is_none() {
-        let _ = backcord_discord::token::forget();
+        use backcord_discord::token;
+        // An account's own window empties its own folder alone.
+        if std::env::var_os(token::WINDOW_ACCOUNT).is_none_or(|id| id.is_empty()) {
+            let _ = token::forget();
+            token::forget_all_saved();
+        }
     }
     Some(reset)
 }
@@ -374,13 +381,33 @@ pub fn portable_directory() -> Option<std::path::PathBuf> {
 /// credential store.
 pub fn make_portable(root: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
     let program = std::env::current_exe().context("could not find BACKCORD's program")?;
-    let folder = program
+    let beside = program
         .parent()
-        .context("BACKCORD's program is in no folder")?
-        .join(PORTABLE_FOLDER);
-    std::fs::create_dir_all(&folder).context("could not make the portable folder")?;
-    if folder != root {
-        copy_kept(root, &folder)?;
+        .context("BACKCORD's program is in no folder")?;
+    portable_in(root, beside)
+}
+
+/// [`make_portable`] for a program in the folder `beside`.
+fn portable_in(
+    root: &std::path::Path,
+    beside: &std::path::Path,
+) -> anyhow::Result<std::path::PathBuf> {
+    let folder = beside.join(PORTABLE_FOLDER);
+    if folder.is_dir() {
+        return Ok(folder);
+    }
+    // Filled under another name first: the folder's being there is what
+    // makes the next start portable, so one half copied must not be.
+    let part = folder.with_file_name("BACKCORD-data.part");
+    if part.exists() {
+        std::fs::remove_dir_all(&part).context("could not clear an earlier try")?;
+    }
+    let made = copy_kept(root, &part).and_then(|()| {
+        std::fs::rename(&part, &folder).context("could not make the portable folder")
+    });
+    if let Err(error) = made {
+        let _ = std::fs::remove_dir_all(&part);
+        return Err(error);
     }
     Ok(folder)
 }
@@ -398,7 +425,10 @@ fn copy_kept(from: &std::path::Path, to: &std::path::Path) -> anyhow::Result<()>
         let kind = entry.file_type()?;
         let path = entry.path();
         if kind.is_dir() {
-            let cache = matches!(&*name, "cache" | "discord-media" | "discord-pictures");
+            let cache = matches!(
+                &*name,
+                "cache" | "discord-media" | "discord-pictures" | "discord-videos"
+            );
             if !cache && path != to {
                 copy_kept(&path, &to.join(entry.file_name()))?;
             }
@@ -406,7 +436,7 @@ fn copy_kept(from: &std::path::Path, to: &std::path::Path) -> anyhow::Result<()>
             let skipped = name.starts_with("instance.")
                 || name.starts_with("crash-")
                 || name.ends_with(".log")
-                || name == "session.lock";
+                || name.ends_with(".lock");
             if !skipped {
                 std::fs::copy(&path, to.join(entry.file_name()))
                     .with_context(|| format!("could not copy {name}"))?;
@@ -540,6 +570,38 @@ mod portable_tests {
         assert!(to.path().join("settings.json").is_file());
         assert!(!to.path().join("cache").exists());
         assert!(!to.path().join("instance.lock").exists());
+    }
+
+    /// The folder takes its name only once whole: a try cut short is begun
+    /// again, one that fails leaves nothing, and one there stays as it is.
+    #[test]
+    fn a_portable_folder_is_there_only_once_whole() {
+        let data = tempfile::tempdir().unwrap();
+        let program = tempfile::tempdir().unwrap();
+        let root = data.path();
+        let folder = program.path().join(super::PORTABLE_FOLDER);
+        let part = program.path().join("BACKCORD-data.part");
+        assert!(super::portable_in(&root.join("none"), program.path()).is_err());
+        assert!(!folder.exists() && !part.exists());
+
+        std::fs::create_dir_all(root.join("discord-videos")).unwrap();
+        for name in ["layout.json", "backcord.log", "store.lock"] {
+            std::fs::write(root.join(name), "new").unwrap();
+        }
+        std::fs::create_dir_all(&part).unwrap();
+        std::fs::write(part.join("half"), "old").unwrap();
+        assert_eq!(super::portable_in(root, program.path()).unwrap(), folder);
+        let names: Vec<_> = std::fs::read_dir(&folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["layout.json"]);
+        assert!(!part.exists());
+
+        std::fs::write(folder.join("layout.json"), "its own").unwrap();
+        super::portable_in(root, program.path()).unwrap();
+        let kept = std::fs::read_to_string(folder.join("layout.json")).unwrap();
+        assert_eq!(kept, "its own");
     }
 
     /// "Can't log in? Reset everything" empties the folder on the next

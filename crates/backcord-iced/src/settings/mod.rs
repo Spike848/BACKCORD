@@ -118,6 +118,7 @@ use backcord_core::application::{
     Action, AppState, BillingInput, BoostQuestion, DataInput, FamilyInput, InventoryInput,
     LinkedInput, SecurityInput,
 };
+use backcord_core::name_search::fold;
 use backcord_core::new_tags::{self, Page as NewPage};
 use iced::{
     Alignment, Color, Element, Length, Task,
@@ -181,12 +182,29 @@ pub fn appearance_event(event: ThemeEvent) -> Message {
     Message::Settings(Event::Theme(event))
 }
 
-/// How far the card sits in from the window's edges, and the sections'
-/// column's width.
+/// How far the card sits in from the window's edges, less in a window with
+/// no room to spare ([`margin`]), and the sections' column's width.
 const MARGIN: f32 = 72.0;
+const LEAST_MARGIN: f32 = 12.0;
+/// The card's height up to which a short window's margin gives way.
+const TALL: f32 = 616.0;
 const NAV: f32 = 266.0;
 /// The narrowest window a page has its whole width in.
 const BESIDE: f32 = NAV + form::COLUMN + 2.0 * form::PAGE_SIDE;
+
+/// How far the card sits in from the edges of `window`: a small or a
+/// zoomed one gives the page its room first.
+pub(crate) fn margin(window: iced::Size) -> f32 {
+    let across = (window.width - BESIDE) / 2.0;
+    let down = (window.height - TALL) / 2.0;
+    across.min(down).clamp(LEAST_MARGIN, MARGIN)
+}
+
+/// Whether a page has less than its whole width in `window`.
+pub(crate) fn narrow(window: iced::Size) -> bool {
+    window.width - 2.0 * margin(window) < BESIDE - 0.5
+}
+
 /// A section's row in the column, a folded group's page's, the page's
 /// header over it.
 const NAV_ROW: f32 = 40.0;
@@ -489,21 +507,26 @@ impl Section {
         }
     }
 
-    /// Whether a search for `query`, lowercase, finds it: by its title,
-    /// by a setting named apart from it, or by Activities & Authorizations,
-    /// the name Connections and Authorized Apps go by together.
+    /// Whether a search for `query`, folded (`name_search::fold`: whatever
+    /// the accents and capitals), finds it: by its title, by a setting
+    /// named apart from it, or by Activities & Authorizations, the name
+    /// Connections and Authorized Apps go by together.
     fn found(self, query: &str) -> bool {
+        let holds = |name: &str| fold(name).contains(query);
         query.is_empty()
-            || self.title().to_lowercase().contains(query)
-            || self.terms().iter().any(|term| {
-                backcord_iced_kit::i18n::tr(term)
-                    .to_lowercase()
-                    .contains(query)
-            })
-            || (LINKED_PAGES.contains(&self)
-                && backcord_iced_kit::i18n::tr(LINKED)
-                    .to_lowercase()
-                    .contains(query))
+            || holds(self.title())
+            || self
+                .terms()
+                .iter()
+                .any(|term| holds(backcord_iced_kit::i18n::tr(term)))
+            || (LINKED_PAGES.contains(&self) && holds(backcord_iced_kit::i18n::tr(LINKED)))
+    }
+
+    /// Whether a word of its title starts with `query`, folded: what's
+    /// typed is the page's own name.
+    fn named(self, query: &str) -> bool {
+        let title = fold(self.title());
+        title.starts_with(query) || title.contains(&format!(" {query}"))
     }
 }
 
@@ -668,8 +691,10 @@ pub struct Settings {
     pub clip_list: Vec<backcord_core::clips::Saved>,
     /// The clip being edited, in place of the Clips page's list.
     pub clip_editor: Option<pages::ClipEditor>,
-    /// Why the last clip chosen to edit couldn't be opened.
+    /// Why the last clip chosen couldn't be opened to edit, or deleted.
     pub clip_note: Option<String>,
+    /// The clip whose Delete is being asked about.
+    pub clip_asking: Option<std::path::PathBuf>,
     /// Why the last file chosen for a sound wasn't taken.
     pub sound_note: Option<String>,
     /// The keybind being recorded, and the keys pressed so far.
@@ -1226,6 +1251,7 @@ impl Settings {
         }
         if section == Section::Clips {
             self.clip_list = pages::clips_list(cx);
+            self.clip_asking = None;
         }
         if crate::backy::is_page(section) {
             self.backy.read(section);
@@ -1296,14 +1322,32 @@ impl Settings {
             }
             Event::Find(section, label) => return self.go_to(section, label, cx),
             Event::FindFirst => {
+                let query = fold(&self.query);
+                if query.is_empty() {
+                    return Task::none();
+                }
                 let state = cx.state();
+                let page = |finds: fn(Section, &str) -> bool| {
+                    GROUPS
+                        .iter()
+                        .flat_map(|(_, sections)| sections.iter().copied())
+                        .find(|&section| listed(section, state) && finds(section, &query))
+                };
+                // A page's own name opens it; else the first setting found,
+                // then the first page the column lists for it.
+                let named = page(Section::named);
                 let first = self
                     .found
                     .iter()
                     .find(|entry| listed(entry.section, state))
                     .map(|entry| (entry.section, entry.label));
-                if let Some((section, label)) = first {
-                    return self.go_to(section, label, cx);
+                let other = page(Section::found);
+                match (named, first, other) {
+                    (Some(section), _, _) | (None, None, Some(section)) => {
+                        return self.show(section, cx);
+                    }
+                    (None, Some((section, label)), _) => return self.go_to(section, label, cx),
+                    (None, None, None) => {}
                 }
             }
             Event::Landed(spot) => {
@@ -2403,7 +2447,7 @@ impl<'a> Page<'a> {
         self.beside_blend(crate::sheet::backdrop(
             theme,
             card,
-            MARGIN,
+            margin(self.cx.look.window),
             Message::Settings(Event::Close),
         ))
     }
@@ -2519,7 +2563,7 @@ impl<'a> Page<'a> {
         )
         .padding([0, 16]);
         // As the page's own search reads it: spaces around it count for none.
-        let query = settings.query.trim().to_lowercase();
+        let query = fold(&settings.query);
         let mut entries = column![];
         let mut found = 0;
         let folded_groups = &self.cx.layout.prefs.folded_settings;
@@ -2680,16 +2724,11 @@ impl<'a> Page<'a> {
     fn account_found(self, query: &str) -> Vec<Section> {
         let discord = self.linked() || self.cx.state.preview;
         let account = backcord_iced_kit::i18n::tr("Account");
-        let named = !query.is_empty() && account.to_lowercase().contains(query);
+        let named = !query.is_empty() && fold(account).contains(query);
         ACCOUNT_PAGES
             .into_iter()
             .filter(|page| discord || *page == Section::Account)
-            .filter(|page| {
-                query.is_empty()
-                    || named
-                    || page.title().to_lowercase().contains(query)
-                    || self.has_found(*page)
-            })
+            .filter(|page| query.is_empty() || named || page.found(query) || self.has_found(*page))
             .collect()
     }
 

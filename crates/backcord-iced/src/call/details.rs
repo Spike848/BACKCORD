@@ -937,7 +937,13 @@ fn local_sections(ctx: crate::ctx::Ctx<'_>) -> Vec<Section> {
         chosen
             .as_ref()
             .and_then(|id| devices.iter().find(|device| &device.id == id))
-            .map_or_else(|| "Default".to_owned(), |device| device.name.clone())
+            .map_or_else(
+                || "Default".to_owned(),
+                |device| match device.name.strip_prefix("default: ") {
+                    Some(name) => format!("Default ({name})"),
+                    None => device.name.clone(),
+                },
+            )
     };
     let noise = match backcord_core::noise::chosen() {
         backcord_core::noise::Suppressor::DeepFilterNet => "DeepFilterNet",

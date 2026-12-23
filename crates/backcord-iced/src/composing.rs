@@ -549,12 +549,14 @@ pub fn added_chips<'a>(ctx: Ctx<'a>) -> impl Iterator<Item = Element<'a, Message
             iced::widget::container(
                 row![
                     ctx.look.glyph(Icon::Add, 14, theme.accent),
-                    text(file.name.as_str())
+                    crate::elide::elide(file.name.as_str())
                         .size(12)
                         .color(theme.text)
-                        .wrapping(text::Wrapping::None),
+                        // The room of the button after it.
+                        .reserve(18.0),
                     remove
                 ]
+                .width(iced::Length::Shrink)
                 .spacing(6)
                 .align_y(Alignment::Center),
             )

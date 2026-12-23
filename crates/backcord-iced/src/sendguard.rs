@@ -605,10 +605,9 @@ pub fn bar<'a>(ctx: Ctx<'a>, room: &str) -> Option<Element<'a, Message>> {
             t(format!("Sending in {secs}…"))
         };
         let mut what = row![
-            text(held.text.as_str())
+            crate::elide::elide(held.text.as_str())
                 .size(14)
                 .color(theme.muted)
-                .wrapping(text::Wrapping::None)
         ]
         .spacing(6);
         if held.files > 0 {

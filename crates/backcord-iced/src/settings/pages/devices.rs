@@ -95,7 +95,10 @@ impl<'a> Page<'a> {
             ));
         }
         let Some(list) = devices.list.as_deref() else {
-            parts.push(form::coming(theme, tr("Loading...")));
+            // A read that failed isn't loading: Try again is over this.
+            if devices.error.is_none() {
+                parts.push(form::coming(theme, tr("Loading...")));
+            }
             return parts;
         };
         let now = backcord_core::clock::now_ms();

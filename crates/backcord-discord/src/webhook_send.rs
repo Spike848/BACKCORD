@@ -193,7 +193,14 @@ pub async fn send(address: String, post: Post) -> Result<(), String> {
         .body(post.json().to_string())
         .send()
         .await
-        .map_err(|error| error.without_url().to_string())?;
+        .map_err(|error| {
+            if error.is_connect() {
+                "Can't reach Discord. Check the internet connection.".to_owned()
+            } else {
+                "Discord didn't answer. The message may have been posted: look before sending it again."
+                    .to_owned()
+            }
+        })?;
     let status = answer.status();
     if status.is_success() {
         return Ok(());

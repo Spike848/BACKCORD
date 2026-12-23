@@ -1,13 +1,13 @@
 //! A message found: a pinned message, a search's result, or the message a
 //! thread starts from. Its author's avatar, name in their role colour and
-//! when it was sent, its text (eight lines at most), its first pictures
-//! smaller, its poll's card (not to be voted in) and its other files'
-//! names. A click on it, or on Jump under the pointer, shows the message;
+//! when it was sent, its text (eight lines at most; a bot's card's, for one
+//! with none of its own), its first pictures smaller, its poll's card (not
+//! to be voted in) and its other files' names. A click on it, or on Jump under the pointer, shows the message;
 //! a pin's card has the X beside Jump that unpins it.
 
 use std::sync::Arc;
 
-use backcord_core::chat::{ChatMessage, FOUND_PICTURES, Placement};
+use backcord_core::chat::{ChatMessage, FOUND_PICTURES, NoticeKind, Placement};
 use iced::{
     Alignment, Element, Length, Padding,
     widget::{Space, button, column, container, row, stack},
@@ -18,7 +18,7 @@ use crate::{
     controls::{self, Kind},
     elide::elide,
     fonts::SEMIBOLD,
-    markdown::{FIRST_PART, Look},
+    markdown::{Body, FIRST_PART, Look},
     media::{Gallery, Shot},
     pictures::{Face, Icon},
     style::hex,
@@ -83,6 +83,38 @@ pub fn found_marked(
     }
 }
 
+/// What a found message's card says, one text under another: its own, or,
+/// for one with none, its first embed's and its apps' cards' text, without
+/// which a bot's card pinned or linked showed as an empty card. A card
+/// hidden as a spoiler stays unsaid.
+pub fn said<'a>(message: &ChatMessage, laid: &'a Laid) -> Vec<&'a Body> {
+    if !message.body.trim().is_empty() {
+        return vec![&laid.body];
+    }
+    let embed = laid.embeds.first().into_iter().flat_map(|embed| {
+        let fields = embed.fields.iter().flat_map(|(name, value)| [name, value]);
+        embed
+            .title
+            .iter()
+            .chain(std::iter::once(&embed.description))
+            .chain(fields)
+    });
+    let cards = message
+        .cards
+        .iter()
+        .zip(&laid.cards)
+        .filter(|(card, _)| !card.spoiler)
+        .flat_map(|(_, texts)| texts);
+    embed
+        .chain(cards)
+        .filter(|body| !body.plain().trim().is_empty())
+        .take(MOST_SAID)
+        .collect()
+}
+
+/// The most texts of its embed and cards a found message's card says.
+const MOST_SAID: usize = 6;
+
 /// A found message's card; a click on it sends `jump`.
 pub fn found_view<'a>(
     ctx: crate::ctx::Ctx<'a>,
@@ -144,17 +176,21 @@ fn found_card_with<'a>(
     ]
     .spacing(2)
     .width(Length::Fill);
-    if !message.body.trim().is_empty() {
-        let body = ctx.body_view(
-            &found.body.body,
-            NO_ROW,
-            FIRST_PART,
-            Look {
-                size: 16.0,
-                line_height: LINE_HEIGHT,
-                ink: theme.text,
-            },
-        );
+    let texts = said(message, &found.body);
+    if !texts.is_empty() {
+        let mut body = column![].width(Length::Fill);
+        for text in texts {
+            body = body.push(ctx.body_view(
+                text,
+                NO_ROW,
+                FIRST_PART,
+                Look {
+                    size: 16.0,
+                    line_height: LINE_HEIGHT,
+                    ink: theme.text,
+                },
+            ));
+        }
         words = words.push(container(body).max_height(LINE_HEIGHT * LINES).clip(true));
     }
     let gallery = Gallery::of(
@@ -194,6 +230,10 @@ fn found_card_with<'a>(
     // Nothing is done in it: a click on it goes to the card.
     if let Some(poll) = &message.poll {
         words = words.push(crate::polls::found_view(ctx, message, poll));
+    }
+    if let Some(NoticeKind::PollClosed(closed)) = message.notice.as_ref().map(|notice| &notice.kind)
+    {
+        words = words.push(crate::polls::closed_view(ctx, message, closed, false));
     }
     let files: Vec<&str> = message
         .attachments

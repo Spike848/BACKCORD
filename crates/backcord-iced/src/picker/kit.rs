@@ -63,6 +63,12 @@ fn passes_arrows(key: &Key, modifiers: Modifiers, _: bool) -> bool {
     modifiers.is_empty() && matches!(key, Key::Named(named) if Way::of(*named).is_some())
 }
 
+/// The arrows a search leaves to what it lists, given whether they have
+/// chosen one of it.
+pub fn passes(chosen: bool) -> field::Passes {
+    if chosen { passes_arrows } else { passes_rows }
+}
+
 /// How far the grid is scrolled and how tall it shows.
 #[derive(Clone, Copy, Debug)]
 pub struct Scroll {
@@ -93,6 +99,10 @@ pub struct Section<S> {
     pub end: f32,
     pub mark: S,
     pub name: String,
+    /// What it's kept folded by (`folded_picker`), and whether it is: its
+    /// heading stands alone.
+    pub key: String,
+    pub folded: bool,
 }
 
 /// The tiles a tab laid out, its sections, and the grid's height.
@@ -248,29 +258,31 @@ impl<T, S> Grid<T, S> {
 
 /// The tabs over the composer's picker.
 pub fn tabs<'a>(theme: &Theme, chosen: Tab) -> Element<'a, Message> {
-    let tab = |label: &'static str, tab: Tab| {
+    let tab = |label: &'static str, tab: Tab| -> Element<'a, Message> {
         let on = tab == chosen;
         let (rest, lit) = (theme.secondary, theme.text);
         let (active, hover) = (theme.active, theme.hover);
         // A button lays its content at its top: the name sits in a box as
         // tall as the tab, centred both ways.
-        button(container(text(label).size(14).font(SEMIBOLD)).center(Length::Fill))
+        let face = button(container(text(label).size(14).font(SEMIBOLD)).center(Length::Fill))
             .padding([0, 12])
             .height(30)
             .on_press(Message::Picker(Event::Tab(tab)))
             .style(move |_, status| {
                 let lights = crate::controls::lights(status);
                 button::Style {
-                    background: if on {
-                        Some(active.into())
-                    } else {
-                        lights.then(|| hover.into())
-                    },
+                    // The open one's ground is under it, fading.
+                    background: (lights && !on).then(|| hover.into()),
                     text_color: if on || lights { lit } else { rest },
                     border: crate::style::round(6),
                     ..Default::default()
                 }
-            })
+            });
+        let ground = iced::Color {
+            a: if on { active.a } else { 0.0 },
+            ..active
+        };
+        crate::widgets::motion::ground(face, ground, 6.0)
     };
     container(
         row![
@@ -308,7 +320,7 @@ pub fn search_field<'a>(
     search_input(draft, FIELD, placeholder, theme, |event| {
         Message::Picker(Event::Field(event))
     })
-    .passes(if chosen { passes_arrows } else { passes_rows })
+    .passes(passes(chosen))
     .into()
 }
 
@@ -379,29 +391,64 @@ pub fn rail<'a>(
         .into()
 }
 
-/// A section's heading over its tiles: its mark, if it has one, and its
-/// name.
+/// The sections folded shut, as part of what a grid was built for; 0 for
+/// none.
+pub fn folds(folded: &[String]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    if folded.is_empty() {
+        return 0;
+    }
+    let mut hasher = std::hash::DefaultHasher::new();
+    folded.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// A section's heading over its tiles: its mark, if it has one, its name,
+/// and at its end the arrow that says whether `fold`, the section's place
+/// and whether it's folded, is open; a click folds it or opens it.
 pub fn heading<'a>(
+    look: crate::look::Look<'_>,
     mark: Option<Element<'a, Message>>,
     name: &str,
-    theme: &Theme,
+    fold: Option<(usize, bool)>,
 ) -> Element<'a, Message> {
+    let theme = look.theme;
     let mut line = row![].spacing(6).align_y(Alignment::Center);
     if let Some(mark) = mark {
         line = line.push(mark);
     }
     line = line.push(
-        crate::elide::elide(name.to_owned())
-            .size(14)
-            .font(BOLD)
-            .color(theme.secondary),
+        container(
+            crate::elide::elide(name.to_owned())
+                .size(14)
+                .font(BOLD)
+                .color(theme.secondary),
+        )
+        .width(Length::Fill),
     );
-    container(line)
+    if let Some((_, folded)) = fold {
+        let arrow = if folded {
+            Icon::ChevronRight
+        } else {
+            Icon::ChevronDown
+        };
+        line = line.push(look.glyph(arrow, 14, theme.secondary));
+    }
+    let line = container(line)
         .padding(Padding::ZERO.left(10).bottom(2).right(8))
         .height(Length::Fill)
         .width(Length::Fill)
         .clip(true)
-        .align_y(Alignment::End)
+        .align_y(Alignment::End);
+    let Some((section, _)) = fold else {
+        return line.into();
+    };
+    button(line)
+        .padding(0)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .on_press(Message::Picker(Event::Fold(section)))
+        .style(lit_style(None, theme.wash(0.06), 6.0))
         .into()
 }
 

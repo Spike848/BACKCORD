@@ -425,6 +425,9 @@ pub enum Control {
     },
     /// Play a watched stream's or a video's sound this loud.
     Volume(f32),
+    /// Play a watched stream's sound on these speakers from now on, or on
+    /// the default ones.
+    Speakers(Option<String>),
     /// Play the video, from the start once it has ended.
     Play,
     Pause,
@@ -1527,7 +1530,7 @@ fn watch(
     report: &mut dyn FnMut(Report),
 ) -> Result<()> {
     let mut receiver = StreamReceiver::start(server, crate::decode::DECODES.to_vec())?;
-    let _player = receiver.take_sounds().and_then(|sounds| {
+    let player = receiver.take_sounds().and_then(|sounds| {
         stream_audio::Player::start(
             sounds,
             sound.speakers.clone(),
@@ -1545,6 +1548,8 @@ fn watch(
     let mut held: std::collections::VecDeque<(Instant, stream_connection::ReceivedFrame)> =
         std::collections::VecDeque::new();
     let mut told_quality = None;
+    // Since when its connection is gone.
+    let mut ended: Option<Instant> = None;
     // The limit shown within (`Control::Limit`), and when a frame was
     // last shown.
     let (mut limit_height, mut limit_fps) = (0u32, 0u32);
@@ -1566,6 +1571,11 @@ fn watch(
         while let Ok(control) = sound.controls.try_recv() {
             match control {
                 Control::Volume(volume) => sound.volume.set(volume),
+                Control::Speakers(speakers) => {
+                    if let Some(player) = &player {
+                        player.move_to(speakers);
+                    }
+                }
                 Control::Limit { height, fps } => {
                     (limit_height, limit_fps) = (height, fps);
                 }
@@ -1581,8 +1591,14 @@ fn watch(
         for outcome in sound.clips.results() {
             report(Report::clipped(outcome));
         }
+        // Discord ends the connection when it moves the stream to another
+        // server; a new worker then takes this one's place.
         if let Link::Ended(reason) = receiver.link() {
-            bail!("Lost the stream: {reason}");
+            if ended.get_or_insert_with(Instant::now).elapsed() >= MOVE_GRACE {
+                bail!("Lost the stream: {reason}");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
         }
         // Waits for the next frame to come, or the one held to fall due.
         let wait = held.front().map_or(Duration::from_millis(100), |(due, _)| {
@@ -3114,6 +3130,11 @@ impl Worker {
         self.control(&Control::Volume(volume))
     }
 
+    /// Tells a watching worker which speakers to play the stream's sound on.
+    pub fn speakers(&mut self, speakers: Option<String>) -> Result<()> {
+        self.control(&Control::Speakers(speakers))
+    }
+
     /// Hands the worker the server Discord started the stream on.
     pub fn send(&mut self, server: &StreamServer) -> Result<()> {
         self.control(&Control::Send(server.with_key()))
@@ -4003,6 +4024,17 @@ mod tests {
         });
         let line = serde_json::to_string(&muted).unwrap();
         assert_eq!(serde_json::from_str::<Control>(&line).unwrap(), muted);
+    }
+
+    /// Speakers chosen in the call reach a watching worker, the default
+    /// ones as well.
+    #[test]
+    fn the_speakers_chosen_go_to_the_worker() {
+        for speakers in [Some("{0.0.0}.{1}".to_owned()), None] {
+            let chosen = Control::Speakers(speakers);
+            let line = serde_json::to_string(&chosen).unwrap();
+            assert_eq!(serde_json::from_str::<Control>(&line).unwrap(), chosen);
+        }
     }
 
     #[test]

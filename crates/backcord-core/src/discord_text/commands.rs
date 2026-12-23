@@ -254,6 +254,9 @@ pub fn command(
     let Some(command) = super::bookmarks::command(command, discord, events) else {
         return;
     };
+    let Some(command) = super::for_you::command(command, discord, events) else {
+        return;
+    };
     let Some(command) = super::reaction_notices::command(command, discord, events) else {
         return;
     };
@@ -1463,9 +1466,11 @@ fn forward(
             if index > 0 {
                 tokio::time::sleep(pace.wait()).await;
             }
+            // One nonce for every try, so a lost answer doesn't post it twice.
+            let nonce = backcord_discord::message::nonce();
             let went = super::paced::attempt(&pace, &|| false, || async {
                 discord
-                    .forward((guild, channel, id), (target_guild, target), silent)
+                    .forward_as((guild, channel, id), (target_guild, target), silent, &nonce)
                     .await
                     .map_err(|error| super::paced::classify(&error))
             })

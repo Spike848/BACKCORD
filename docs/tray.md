@@ -28,7 +28,8 @@ On Windows a right click on BACKCORD's taskbar button lists up to six
 conversations under Recent, those opened last and then the latest DMs, and
 under them Mute or unmute, Deafen or undeafen, and the four statuses
 (`jump_list.rs` makes the list, `src/jump_list.rs` hands it to Windows, on
-a thread of its own, once the conversations changed). Windows keeps the
+a thread of its own, once the conversations or their names changed). One
+left or deleted since takes no row. Windows keeps the
 list in a file and shows it whoever sits there, so it names no conversation
 while App Lock is on or Stream Proof hides them, or with Settings →
 Notifications → "Recent conversations in the taskbar's menu"

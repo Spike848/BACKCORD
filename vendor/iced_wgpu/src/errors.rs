@@ -14,6 +14,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 static REPORT: OnceLock<fn(&str)> = OnceLock::new();
 static COUNT: AtomicU32 = AtomicU32::new(0);
+/// The errors that may have spoiled a frame: all but a device's loss.
+static SPOILED: AtomicU32 = AtomicU32::new(0);
 /// The windows' device is lost, and no new one is made yet.
 static LOST: AtomicBool = AtomicBool::new(false);
 static ON_LOST: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
@@ -98,6 +100,12 @@ pub fn set_error_report(report: fn(&str)) {
     let _ = REPORT.set(report);
 }
 
+/// How many errors there were, a device's loss apart: what an earlier frame uploaded may not be
+/// there once this grows.
+pub(crate) fn count() -> u32 {
+    SPOILED.load(Ordering::Relaxed)
+}
+
 /// Whether the `count`th error (from 0) is told: the first ten, then one
 /// in a thousand, so an error each frame doesn't fill the log.
 fn told(count: u32) -> bool {
@@ -123,6 +131,7 @@ fn watch_with(
     lost: impl Fn() + Send + Sync + 'static,
 ) {
     device.on_uncaptured_error(std::sync::Arc::new(|error: wgpu::Error| {
+        let _ = SPOILED.fetch_add(1, Ordering::Relaxed);
         if matches!(error, wgpu::Error::OutOfMemory { .. }) {
             OUT_OF_MEMORY.store(true, Ordering::Relaxed);
         }

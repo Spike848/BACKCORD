@@ -397,15 +397,16 @@ impl Change {
         let mut fields = Map::new();
         match self {
             Self::Mute { muted, seconds } => {
-                let config = muted.then(|| match seconds {
-                    Some(seconds) => {
-                        let end = chrono::Utc::now()
-                            + chrono::Duration::seconds(i64::try_from(seconds).unwrap_or(i64::MAX));
-                        json!({
-                            "selected_time_window": seconds,
-                            "end_time": end.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                        })
-                    }
+                // A time past the calendar's end is no end.
+                let end = seconds.and_then(|seconds| {
+                    let long = chrono::Duration::try_seconds(i64::try_from(seconds).ok()?)?;
+                    Some((seconds, chrono::Utc::now().checked_add_signed(long)?))
+                });
+                let config = muted.then(|| match end {
+                    Some((seconds, end)) => json!({
+                        "selected_time_window": seconds,
+                        "end_time": end.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                    }),
                     // Discord's client gives -1 for a mute without an end.
                     None => json!({"selected_time_window": -1, "end_time": null}),
                 });
@@ -641,6 +642,17 @@ mod tests {
         .unwrap();
         assert_eq!(timed["mute_config"]["selected_time_window"], 900);
         assert!(timed["mute_config"]["end_time"].as_str().is_some());
+        // Too long for a date: without an end, not a crash.
+        for seconds in [u64::MAX, i64::MAX as u64, i64::MAX as u64 / 1000] {
+            let endless = Change::Mute {
+                muted: true,
+                seconds: Some(seconds),
+            };
+            assert_eq!(
+                endless.body(None).unwrap()["mute_config"],
+                json!({"selected_time_window": -1, "end_time": null})
+            );
+        }
         assert_eq!(
             Change::HideMutedChannels(true).body(None),
             Some(json!({"hide_muted_channels": true}))

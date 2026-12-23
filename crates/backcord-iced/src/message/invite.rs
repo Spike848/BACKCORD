@@ -58,11 +58,10 @@ pub(super) fn invite_card<'a>(
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let heading = |words: &str| {
-        text(words.to_uppercase())
+        elide(words.to_uppercase())
             .size(12)
             .font(BOLD)
             .color(theme.muted)
-            .wrapping(text::Wrapping::None)
     };
     let name = |words: String, ink| {
         // A long one is cut to the card, on its one line.
@@ -79,11 +78,14 @@ pub(super) fn invite_card<'a>(
         Element<'a, Message>,
         Option<Element<'a, Message>>,
     ) = match ctx.state.invite_cards.get(code) {
-        Some(InviteCard::Found(preview))
+        Some(InviteCard::Found(preview) | InviteCard::Full(preview))
             if member(&preview.server)
                 || !ran_out(preview.expires, backcord_core::clock::now_ms()) =>
         {
             let member = member(&preview.server);
+            // Discord had no room there for this account; it may by now.
+            let full =
+                !member && matches!(ctx.state.invite_cards.get(code), Some(InviteCard::Full(_)));
             let joining = ctx
                 .state
                 .join
@@ -98,6 +100,10 @@ pub(super) fn invite_card<'a>(
                     .wrapping(text::Wrapping::None)
             };
             let counts: Element<'a, Message> = match (preview.online, preview.members) {
+                _ if full => elide(tr("This server is full."))
+                    .size(14)
+                    .color(theme.danger_text)
+                    .into(),
                 (Some(online), Some(members)) => {
                     let (online, members) = counted(online, members);
                     row![
@@ -118,6 +124,8 @@ pub(super) fn invite_card<'a>(
                 (tr("Joined"), Kind::Plain)
             } else if joining {
                 (tr("Joining..."), Kind::Success)
+            } else if full {
+                (tr("Try Again"), Kind::Plain)
             } else {
                 (tr("Join"), Kind::Success)
             };
@@ -152,7 +160,7 @@ pub(super) fn invite_card<'a>(
                 Some(action(theme, label, kind, press).into()),
             )
         }
-        Some(InviteCard::Invalid | InviteCard::Found(_)) => (
+        Some(InviteCard::Invalid | InviteCard::Found(_) | InviteCard::Full(_)) => (
             if message.own {
                 tr("You sent an invite, but...")
             } else {
@@ -168,14 +176,13 @@ pub(super) fn invite_card<'a>(
                 .into(),
             column![
                 name(tr("Invalid Invite").to_owned(), theme.muted),
-                text(if message.own {
+                crate::elide::elide(if message.own {
                     tr("Try sending a new invite!")
                 } else {
                     tr("Ask for a new invite!")
                 })
                 .size(14)
-                .color(theme.muted)
-                .wrapping(text::Wrapping::None),
+                .color(theme.muted),
             ]
             .spacing(2)
             .width(Length::Fill)
@@ -196,11 +203,13 @@ pub(super) fn invite_card<'a>(
     };
     // Better Invites: who made it and when it runs out, after the heading.
     let note = match ctx.state.invite_cards.get(code) {
-        Some(InviteCard::Found(preview)) => crate::server_plugins::invite_note(
-            &ctx.layout.prefs,
-            preview,
-            backcord_core::clock::now_ms(),
-        ),
+        Some(InviteCard::Found(preview) | InviteCard::Full(preview)) => {
+            crate::server_plugins::invite_note(
+                &ctx.layout.prefs,
+                preview,
+                backcord_core::clock::now_ms(),
+            )
+        }
         _ => None,
     };
     let mut line = row![picture, words]

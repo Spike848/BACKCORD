@@ -65,6 +65,9 @@ const SEARCH_ICON: f32 = 40.0;
 /// The roles beside the editor: their column, a row of it with its dot, and
 /// what's between it and the editor.
 const SIDE: f32 = 192.0;
+/// The page's least width with them there: less leaves the open role too
+/// little to read. A window 1000 wide still has both.
+const EDITOR_ROOM: f32 = 560.0;
 const SIDE_ROW: f32 = 34.0;
 const SIDE_DOT: f32 = 12.0;
 const SIDE_GAP: f32 = 16.0;
@@ -533,6 +536,22 @@ impl<'a> View<'a> {
     ) -> (Element<'a, Message>, bool) {
         let rules = self.cx.app.role_rules(&core.server);
         match (&page.open, page.open_role()) {
+            // No room for the roles beside the open one: it alone, under
+            // the way back to them.
+            (Some(_), Some(role))
+                if crate::sheet::page_width(self.cx.look.window.width, false) < EDITOR_ROOM =>
+            {
+                (
+                    column![
+                        self.role_back(),
+                        self.role_editor(core, page, role, &rules, screen)
+                    ]
+                    .spacing(form::GAP)
+                    .height(Length::Fill)
+                    .into(),
+                    true,
+                )
+            }
             (Some(_), Some(role)) => (
                 row![
                     self.role_side(page, role, &rules, !core.saving, screen),

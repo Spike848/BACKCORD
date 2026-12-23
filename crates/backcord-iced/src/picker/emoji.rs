@@ -223,6 +223,17 @@ impl Emoji {
         self.grid.sections.get(index).map(|section| section.top)
     }
 
+    /// How tall the grid is.
+    pub fn height(&self) -> f32 {
+        self.grid.height
+    }
+
+    /// What the section at `index` is kept folded by, and whether it is.
+    pub fn fold_of(&self, index: usize) -> Option<(String, bool)> {
+        let section = self.grid.sections.get(index)?;
+        Some((section.key.clone(), section.folded))
+    }
+
     /// Where an arrow key goes from `from`, and how far the grid scrolls
     /// to show it.
     pub(super) fn step(
@@ -383,11 +394,15 @@ impl Picker {
         let skin = cx.layout.prefs.skin_tone;
         let tone = move |key: &'static str| names::toned(key, skin).unwrap_or(key);
         let rules = crate::mp1::PickerRules::of(&cx.layout.prefs);
-        let signature = lists.signature() ^ u64::from(skin).rotate_right(8) ^ {
-            let mut hasher = std::hash::DefaultHasher::new();
-            rules.hash(&mut hasher);
-            hasher.finish().rotate_left(17) * u64::from(!rules.none())
-        };
+        let folded = &cx.layout.prefs.folded_picker;
+        let signature = lists.signature()
+            ^ kit::folds(folded).rotate_left(31)
+            ^ u64::from(skin).rotate_right(8)
+            ^ {
+                let mut hasher = std::hash::DefaultHasher::new();
+                rules.hash(&mut hasher);
+                hasher.finish().rotate_left(17) * u64::from(!rules.none())
+            };
         let picker = &mut *self;
         if picker.built == signature {
             return;
@@ -425,7 +440,7 @@ impl Picker {
         let mut headings = HashMap::new();
         let mut top = 0.0;
         let mut section = |grid: &mut Grid<Item, Mark>,
-                           heading: Option<(String, Mark)>,
+                           heading: Option<(String, String, Mark)>,
                            mut cells: Vec<(Face, bool)>| {
             if !rules.none() {
                 cells.retain(|(face, usable)| face.kept(&rules, *usable));
@@ -434,7 +449,9 @@ impl Picker {
                 return;
             }
             let start = top;
-            if let Some((name, mark)) = heading {
+            if let Some((key, name, mark)) = heading {
+                let key = format!("emoji/{key}");
+                let shut = folded.contains(&key);
                 headings.insert(grid.tiles.len(), grid.sections.len());
                 let heading = name.to_uppercase();
                 grid.sections.push(kit::Section {
@@ -442,12 +459,17 @@ impl Picker {
                     end: start,
                     mark,
                     name,
+                    key,
+                    folded: shut,
                 });
                 grid.place(
                     Rectangle::new(iced::Point::new(0.0, top), Size::new(width, HEADING)),
                     Item::Heading(heading),
                 );
                 top += HEADING;
+                if shut {
+                    cells.clear();
+                }
             }
             for (index, (face, usable)) in cells.into_iter().enumerate() {
                 let (column, line) = (index % columns, index / columns);
@@ -512,12 +534,17 @@ impl Picker {
             };
             section(
                 &mut grid,
-                Some((backcord_iced_kit::i18n::tr("Favorites").into(), Mark::Star)),
+                Some((
+                    "favorites".into(),
+                    backcord_iced_kit::i18n::tr("Favorites").into(),
+                    Mark::Star,
+                )),
                 listed(&favorites),
             );
             section(
                 &mut grid,
                 Some((
+                    "frequent".into(),
                     backcord_iced_kit::i18n::tr("Frequently Used").into(),
                     Mark::Clock,
                 )),
@@ -533,7 +560,7 @@ impl Picker {
                 };
                 section(
                     &mut grid,
-                    Some((set.server.clone(), mark)),
+                    Some((set.id.clone(), set.server.clone(), mark)),
                     set.emoji
                         .iter()
                         .map(|emoji| (Face::Custom(emoji.clone()), emoji.usable))
@@ -544,6 +571,7 @@ impl Picker {
                 section(
                     &mut grid,
                     Some((
+                        category.name.into(),
                         category.name.into(),
                         Mark::Face(Face::Unicode(category.icon)),
                     )),
@@ -813,6 +841,25 @@ impl<'a> View<'a> {
         }
     }
 
+    /// Why a custom emoji is locked here, for the foot: what `usable` goes
+    /// by. None with No Nitro Upsell on, where it's Nitro.
+    fn why_locked(self, face: &Face) -> Option<&'static str> {
+        use backcord_iced_kit::i18n::tr;
+        let Face::Custom(emoji) = face else {
+            return None;
+        };
+        if self.cx.app.discord_nitro() {
+            return Some(tr("This channel doesn't allow other servers' emoji."));
+        }
+        (!backcord_core::tweaks::Tweak::NoNitroUpsell.on()).then(|| {
+            if emoji.animated {
+                tr("Animated emoji need Nitro.")
+            } else {
+                tr("Other servers' emoji need Nitro.")
+            }
+        })
+    }
+
     pub(super) fn emoji_view(self, picker: &'a Picker) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let Some(tab) = &picker.emoji else {
@@ -842,12 +889,12 @@ impl<'a> View<'a> {
             .grid
             .rows(picker.scroll, picker.built, |index, item, _| match item {
                 Item::Heading(name) => {
-                    let mark = tab
-                        .headings
-                        .get(&index)
-                        .and_then(|section| tab.grid.sections.get(*section))
-                        .map(|section| self.section_mark(tab, &section.mark, 16.0, 16));
-                    kit::heading(mark, name, theme)
+                    let place = tab.headings.get(&index).copied();
+                    let section = place.and_then(|place| tab.grid.sections.get(place));
+                    let mark =
+                        section.map(|section| self.section_mark(tab, &section.mark, 16.0, 16));
+                    let fold = place.zip(section.map(|section| section.folded));
+                    kit::heading(self.cx.look, mark, name, fold)
                 }
                 Item::Cell {
                     face,
@@ -935,7 +982,7 @@ impl<'a> View<'a> {
         let pointed = picker
             .pointed()
             .and_then(|index| match &tab.grid.tiles.get(index)?.item {
-                Item::Cell { face, .. } => Some(face),
+                Item::Cell { face, usable, .. } => Some((face, *usable)),
                 Item::Heading(_) => None,
             });
         // Else the rail's section under the pointer, by its mark and name.
@@ -943,18 +990,25 @@ impl<'a> View<'a> {
             .rail_hover
             .and_then(|index| tab.grid.sections.get(index));
         let foot: Element<'a, Message> = match (pointed, section) {
-            (Some(face), _) => row![
-                self.foot_face(tab, face),
-                kit::foot_words(
+            (Some((face, usable)), _) => {
+                let mut words = column![kit::foot_words(
                     crate::emojiplus::title(&face.key())
                         .unwrap_or_else(|| names::title(&face.key())),
                     true,
                     theme
-                )
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center)
-            .into(),
+                )];
+                if !usable && let Some(why) = self.why_locked(face) {
+                    words = words.push(
+                        crate::elide::elide(why.to_owned())
+                            .size(12)
+                            .color(theme.muted),
+                    );
+                }
+                row![self.foot_face(tab, face), words]
+                    .spacing(10)
+                    .align_y(Alignment::Center)
+                    .into()
+            }
             (None, Some(section)) => row![
                 self.section_mark(tab, &section.mark, 30.0, 26),
                 kit::foot_words(section.name.clone(), true, theme)

@@ -2830,6 +2830,35 @@ pub(crate) fn forget_aside(login: &str) {
     }
 }
 
+/// Deletes the data folder of the account `id`'s own window, unless that
+/// window is open.
+pub(crate) fn forget_window(id: &str) {
+    if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return;
+    }
+    let Some(folder) = file()
+        .and_then(|file| Some(file.parent()?.join("windows").join(id)))
+        .filter(|folder| folder.is_dir())
+    else {
+        return;
+    };
+    if let Err(error) = delete_unless_open(&folder) {
+        tracing::warn!(%error, "could not delete an account window's files");
+    }
+}
+
+/// Deletes `folder`, a data folder, unless a BACKCORD holds its lock.
+fn delete_unless_open(folder: &Path) -> std::io::Result<()> {
+    let open = std::fs::File::options()
+        .write(true)
+        .open(folder.join("instance.lock"))
+        .is_ok_and(|lock| lock.try_lock().is_err());
+    if open {
+        return Ok(());
+    }
+    std::fs::remove_dir_all(folder)
+}
+
 /// What tells the files of `token`'s login from others': its hash.
 pub(crate) fn login_of(token: &str) -> String {
     hash(token)
@@ -3984,7 +4013,36 @@ mod tests {
             sticker_packs().is_none(),
             "unlinking deletes the sticker packs"
         );
+
+        // Forgetting every saved account, as a reset does, takes their own
+        // windows' folders; a name that isn't an id takes nothing.
+        let windows = directory.join("windows");
+        for id in ["3", "other"] {
+            std::fs::create_dir_all(windows.join(id)).unwrap();
+        }
+        forget_window("other");
+        forget_window("../windows");
+        assert!(windows.join("3").exists());
+        assert!(!crate::token::saved().is_empty());
+        crate::token::forget_all_saved();
+        assert!(crate::token::saved().is_empty() && crate::token::signed_out().is_empty());
+        assert!(!windows.join("3").exists());
+        assert!(windows.join("other").exists());
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_window_that_is_open_keeps_its_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("7");
+        std::fs::create_dir_all(folder.join("cache")).unwrap();
+        let held = std::fs::File::create(folder.join("instance.lock")).unwrap();
+        held.lock().unwrap();
+        delete_unless_open(&folder).unwrap();
+        assert!(folder.join("cache").exists());
+        drop(held);
+        delete_unless_open(&folder).unwrap();
+        assert!(!folder.exists());
     }
 
     #[test]

@@ -631,6 +631,51 @@ pub(super) fn stickers<'a>(
     any.then(|| stickers.wrap().vertical_spacing(8).into())
 }
 
+/// A message's file `at` as its card, or, marked as a spoiler and not yet
+/// uncovered, a cover as big that a click takes off.
+pub fn covered_file<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    message: &'a ChatMessage,
+    at: usize,
+    attachment: &'a Attachment,
+) -> Element<'a, Message> {
+    let hidden = attachment.spoiler
+        && !ctx.spoilers_shown()
+        && !crate::components::shown_with_card(ctx, message, attachment.placement)
+        && !ctx
+            .lanes
+            .timeline
+            .revealed
+            .contains(&reveal_key(&message.item, at));
+    if !hidden {
+        return file_card(ctx, &message.item, at, attachment);
+    }
+    let theme = ctx.look.theme;
+    let (ground, edge) = (theme.sidebar, theme.edge);
+    let word = text(backcord_iced_kit::i18n::tr("SPOILER"))
+        .size(15)
+        .font(BOLD)
+        .color(theme.text);
+    mouse_area(
+        container(word)
+            .width(Length::Fill)
+            .max_width(FILE_CARD_WIDTH)
+            .height(FILE_COVER)
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .style(move |_| crate::style::outlined(ground, edge, 8.0)),
+    )
+    .on_press(Message::Timeline(crate::timeline::Event::Reveal(
+        std::sync::Arc::from(message.item.as_str()),
+        at,
+    )))
+    .interaction(iced::mouse::Interaction::Pointer)
+    .into()
+}
+
+/// A covered file's height, about its card's.
+const FILE_COVER: f32 = 58.0;
+
 /// A file's card: its icon in the accent, its name and size (and why a
 /// picture shows no preview), and Save, which asks where.
 pub fn file_card<'a>(
@@ -654,13 +699,15 @@ pub fn file_card<'a>(
     let warning = backcord_core::security::file_warnings()
         .then(|| backcord_core::security::file_warning(&attachment.name))
         .flatten();
-    let name = text(backcord_core::security::shown_name(&attachment.name))
-        .font(MEDIUM)
-        .color(match warning {
-            Some(_) => theme.danger_text,
-            None => theme.text,
-        })
-        .wrapping(text::Wrapping::None);
+    // One too long for the card ends in "…".
+    let name =
+        backcord_iced_kit::elide::elide(backcord_core::security::shown_name(&attachment.name))
+            .size(16)
+            .font(MEDIUM)
+            .color(match warning {
+                Some(_) => theme.danger_text,
+                None => theme.text,
+            });
     let mut words = column![name];
     if let Some(warning) = warning {
         use backcord_core::security::FileWarning;

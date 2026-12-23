@@ -364,6 +364,21 @@ fn refuse(request: Request, shared: &mut Shared) {
             shared.viewing = channel.clone().map(|channel| (guild.clone(), channel));
             shared.lists.view_offline(&shared.snapshots, guild, channel);
         }
+        // Discord is told now, and the next READY says it.
+        Request::MarkUnread {
+            channel,
+            last,
+            mentions,
+            sync: true,
+        } => {
+            let api = shared.api.clone();
+            tokio::spawn(async move {
+                let last = last.to_string();
+                if let Err(error) = api.ack_manual(&channel, &last, mentions).await {
+                    tracing::warn!(%error, "could not mark a Discord channel unread");
+                }
+            });
+        }
         // Pointed at again once connected.
         Request::Peek { .. } => {}
         Request::Beside { guild, thread } => {
@@ -418,6 +433,8 @@ async fn connected_session(
         Err(error) => return Ended::Failed(error),
     };
     crate::startup::servers(merged.partial, merged.servers);
+    // Whoever went offline while this was disconnected isn't told of.
+    crate::platforms::start_over(&tracker.me);
     crate::dave_keys::signed_in(&tracker.me, ready["static_client_session_id"].as_str());
     shared
         .spotify
@@ -1684,10 +1701,12 @@ impl Session<'_> {
     }
 }
 
-/// How long until `at`, in Unix milliseconds; long when there's no `at`.
+/// How long until `at`, in Unix milliseconds; long when there's no `at`, or
+/// when it's later still: a timer's clock ends before Discord's numbers do.
 fn until(at: Option<u64>) -> Duration {
-    at.map_or(Duration::from_secs(86_400 * 365), |at| {
-        Duration::from_millis(at.saturating_sub(now_ms()))
+    const LONG: Duration = Duration::from_secs(86_400 * 365);
+    at.map_or(LONG, |at| {
+        Duration::from_millis(at.saturating_sub(now_ms())).min(LONG)
     })
 }
 

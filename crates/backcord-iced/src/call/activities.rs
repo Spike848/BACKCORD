@@ -44,6 +44,8 @@ pub struct Activities {
     pub error: Option<String>,
     /// What's typed in its search.
     pub query: String,
+    /// The room whose call the Activity open belongs to.
+    pub open_in: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -147,6 +149,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             match found(app, &application, &name, since) {
                 Some(launch) => {
                     app.call.activities.starting = None;
+                    app.call.activities.open_in = app.client.state().voice.room.clone();
                     if app.call.popup == Some(crate::call::Popup::Activities) {
                         crate::call::popups::close_popup(app);
                     }

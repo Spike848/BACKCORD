@@ -367,7 +367,12 @@ impl Application {
                 .as_ref()
                 .is_ok_and(|people| people.len() < REACTOR_PAGE as usize);
         }
-        if limit == TIP_PEOPLE
+        if limit == TIP_PEOPLE && after.is_none() && result.is_err() {
+            // Asked again as it's next hovered.
+            self.state
+                .reaction_tips
+                .retain(|tip| tip.item != item || tip.key != key);
+        } else if limit == TIP_PEOPLE
             && after.is_none()
             && let Some(tip) = self
                 .state

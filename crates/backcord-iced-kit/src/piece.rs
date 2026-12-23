@@ -153,7 +153,16 @@ pub struct Piece<'a, M> {
     /// What shows over a link under the pointer, if anything (a
     /// timestamp's full date), on a tooltip's ground in its ink.
     titles: Option<Titles>,
+    /// A span that's no link and has a title: its place, a time in seconds,
+    /// and what says that time, asked only under the pointer.
+    dated: Option<Dated>,
+    /// Where a press on any of its text without a link of its own goes, as
+    /// an embed's title does, underlined whole under the pointer.
+    leads: Option<String>,
 }
+
+/// A span with a title: its place, its time and what says that time.
+type Dated = (usize, u64, fn(u64) -> String);
 
 /// What a link's title is, and the ground and ink it shows in.
 type Titles = (fn(&str) -> Option<String>, Color, Color);
@@ -198,7 +207,23 @@ impl<'a, M> Piece<'a, M> {
             spot: None,
             unlined: None,
             titles: None,
+            dated: None,
+            leads: None,
         }
+    }
+
+    /// Shows what `says` makes of the time `at` over the span at `index`
+    /// while the pointer is on it, as [`Self::titles`] shows a link's,
+    /// which this needs for its ground and ink.
+    pub fn dated(mut self, index: usize, at: u64, says: fn(u64) -> String) -> Self {
+        self.dated = Some((index, at, says));
+        self
+    }
+
+    /// Makes one link to `link` of all its text but its own links.
+    pub fn leads(mut self, link: String) -> Self {
+        self.leads = Some(link);
+        self
     }
 
     /// Shows what `title` says of a link over it while the pointer is on
@@ -296,9 +321,12 @@ impl<'a, M> Piece<'a, M> {
     }
 
     /// The link under `at`, from the piece's top left.
-    fn link_at(&self, paragraph: &Paragraph, at: iced::Vector) -> Option<&'a str> {
+    fn link_at(&self, paragraph: &Paragraph, at: iced::Vector) -> Option<&str> {
         let index = paragraph.hit_span(Point::new(at.x, at.y))?;
-        self.spans.get(index)?.link
+        match self.spans.get(index)?.link {
+            Some(link) => Some(link),
+            None => self.leads.as_deref(),
+        }
     }
 
     fn mark(&self, paragraph: &Paragraph, at: Point, bounds: Rectangle) -> Mark {
@@ -573,6 +601,9 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
                     let index = state
                         .paragraph
                         .hit_span(Point::ORIGIN + (at - bounds.position()))?;
+                    if let Some((_, at, says)) = self.dated.filter(|(dated, ..)| *dated == index) {
+                        return Some((index, says(at)));
+                    }
                     let link = self.spans.get(index)?.link?;
                     Some((index, title(link)?))
                 });
@@ -679,19 +710,24 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
         // Inline code's and spoilers' grounds, struck text's line, and the
         // line under underlined text (Discord's `__text__`) and under the
         // link the pointer is on, as iced's rich text draws them.
-        let hovered = cursor
+        let over = cursor
             .position_in(bounds)
-            .and_then(|at| state.paragraph.hit_span(at))
-            .filter(|&index| {
-                self.spans.get(index).is_some_and(|span| {
-                    span.link.is_some_and(|link| {
-                        self.unlined.is_none_or(|prefix| !link.starts_with(prefix))
-                    })
-                })
-            });
+            .and_then(|at| state.paragraph.hit_span(at));
+        let linked = |index: usize| {
+            self.spans
+                .get(index)
+                .is_some_and(|span| span.link.is_some())
+        };
+        let led = self.leads.is_some() && over.is_some_and(|index| !linked(index));
+        let hovered = over.filter(|&index| {
+            self.spans.get(index).is_some_and(|span| {
+                span.link
+                    .is_some_and(|link| self.unlined.is_none_or(|prefix| !link.starts_with(prefix)))
+            })
+        });
         let translation = bounds.position() - Point::ORIGIN;
         for (index, span) in self.spans.iter().enumerate() {
-            let under = hovered == Some(index);
+            let under = hovered == Some(index) || (led && span.link.is_none());
             if span.highlight.is_none() && !span.strikethrough && !span.underline && !under {
                 continue;
             }

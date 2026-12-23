@@ -69,13 +69,8 @@ fn copy_secret(text: &str) -> anyhow::Result<()> {
 }
 
 fn copy(file: &[u8]) -> anyhow::Result<()> {
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(file)).with_guessed_format()?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
-    limits.max_alloc = Some(256 * 1024 * 1024);
-    reader.limits(limits);
-    let picture = reader.decode()?.into_rgba8();
+    // Upright and in the screen's colours, as it was shown.
+    let picture = backcord_core::still::whole(file)?;
     let image = arboard::ImageData {
         width: picture.width() as usize,
         height: picture.height() as usize,

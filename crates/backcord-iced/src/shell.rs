@@ -219,6 +219,8 @@ pub enum Event {
     /// The window was minimized a while ago, as it took its size of this
     /// count: if it still is, its renderer gives back its pictures.
     LongMinimized(u32),
+    /// A moment after a drag that changes the theme ([`App::settle_theme`]).
+    ThemeSettles,
 }
 
 /// The windows that were open as the GPU was lost.
@@ -636,6 +638,7 @@ impl App {
             }
             Event::CloseLost => self.close_lost(),
             Event::OpenLost => self.open_lost(),
+            Event::ThemeSettles => self.settle_theme(),
             Event::LongMinimized(sized) => match self.shell.window {
                 // Its picture asked for while it has no pixels, which the
                 // vendored renderer takes for giving back what it holds.
@@ -1205,7 +1208,8 @@ impl App {
         };
         self.shell.back = None;
         // Maximized, the next takes the size this one would go back to.
-        if !self.shell.maximized && !self.shell.full_screen {
+        // Minimized, its frame is nothing: the size it had stays.
+        if !self.shell.maximized && !self.shell.full_screen && !self.shell.minimized {
             self.shell.size = Some(self.shell.frame);
         }
         let forgot = self.forget_window(keep);

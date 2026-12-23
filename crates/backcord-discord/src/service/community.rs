@@ -9,6 +9,9 @@ use serde_json::{Value, json};
 
 use super::Discord;
 
+/// Discord's code for a server without a form for new members.
+const NO_MEMBER_FORM: u64 = 10068;
+
 impl Discord {
     /// A server's widget settings, `{enabled, channel_id}`.
     pub async fn guild_widget(&self, guild: &str) -> Result<Value> {
@@ -72,6 +75,19 @@ impl Discord {
 
     pub async fn save_welcome_screen(&self, guild: &str, body: &Value) -> Result<Value> {
         self.api.modify_welcome_screen(guild, body).await
+    }
+
+    /// A server's form for new members as its settings edit it, `null` when
+    /// it has none.
+    pub async fn member_form(&self, guild: &str) -> Result<Value> {
+        match self.api.member_verification(guild).await {
+            Err(error) if crate::api::code(&error) == Some(NO_MEMBER_FORM) => Ok(Value::Null),
+            answer => answer,
+        }
+    }
+
+    pub async fn save_member_form(&self, guild: &str, body: &Value) -> Result<Value> {
+        self.api.modify_member_verification(guild, body).await
     }
 
     /// A server's onboarding as its settings edit it.

@@ -1001,6 +1001,25 @@ fn edit_group_renames_a_group_and_gives_it_the_icon_chosen() {
         ))]
     ));
     app.apply(Event::ChannelSaved(Ok(None)));
+    // Remove Icon takes it away with an empty path.
+    app.dispatch(Action::AskChannel(ChannelAsk::Group(
+        "discord:@me:31".into(),
+    )));
+    app.dispatch(Action::GroupIcon(Some(String::new())));
+    let saved = app.dispatch(Action::SaveChannel {
+        kind: crate::chat::ChannelKind::Text,
+        settings: crate::chat::ChannelSettings {
+            name: "Hikers".into(),
+            ..Default::default()
+        },
+    });
+    assert!(matches!(
+        saved.as_slice(),
+        [Effect::Backend(Command::Discord(
+            DiscordCommand::EditGroup { name: None, icon: Some(icon), .. }
+        ))] if icon.is_empty()
+    ));
+    app.apply(Event::ChannelSaved(Ok(None)));
     // A one-to-one DM has none.
     assert!(
         app.dispatch(Action::AskChannel(ChannelAsk::Group(
@@ -1042,12 +1061,28 @@ fn a_dms_pins_load_when_shown_and_close_with_the_conversation() {
     });
     let pinned = app.state.pins.as_ref().unwrap().messages.clone();
     assert_eq!(pinned.unwrap().unwrap()[0].item, "d:9");
+    // One unpinned meanwhile doesn't come back with the pages after.
+    app.state.pins.as_mut().unwrap().unpinned = vec!["d:9".into()];
+    app.apply(Event::Pins {
+        room: "discord:@me:30".into(),
+        result: Ok(vec![message("d:9", false), message("d:8", false)]),
+    });
+    let pinned = app.state.pins.as_ref().unwrap().messages.clone();
+    let pinned = pinned.unwrap().unwrap();
+    assert_eq!((pinned.len(), pinned[0].item.as_str()), (1, "d:8"));
 
     app.dispatch(Action::ShowPins(false));
     assert!(app.state.pins.is_none());
     app.dispatch(Action::ShowPins(true));
     app.dispatch(Action::SelectRoom("discord:@me:31".into()));
     assert!(app.state.pins.is_none(), "another conversation closes them");
+    // Once no answer can come, they say so rather than load for good.
+    app.dispatch(Action::ShowPins(true));
+    app.stopped();
+    assert_eq!(
+        app.state.pins.as_ref().unwrap().messages,
+        Some(Err(STOPPED.into()))
+    );
 }
 
 #[test]
@@ -1134,6 +1169,17 @@ fn a_dm_search_loads_its_results_a_page_at_a_time() {
     assert_eq!(search.error.as_deref(), Some("Discord is busy."));
     app.dispatch(Action::SearchPage(1));
     app.apply(found("trip", 25, Ok((30, page(25, 5)))));
+    // The page comes again with its pictures; an answer nobody waits for
+    // changes nothing.
+    let mut again = page(25, 5);
+    again[0].message.body = "with its picture".into();
+    app.apply(found("trip", 25, Ok((30, again))));
+    app.apply(found("trip", 25, Ok((30, page(5, 5)))));
+    app.apply(found("trip", 25, Err("late".into())));
+    assert_eq!(
+        app.state.search.as_ref().unwrap().results[0].message.body,
+        "with its picture"
+    );
     let search = app.state.search.as_ref().unwrap();
     assert_eq!((search.page, search.results.len()), (1, 5));
     assert!(search.error.is_none());

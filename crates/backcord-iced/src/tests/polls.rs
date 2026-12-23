@@ -80,6 +80,7 @@ fn pinned_poll(app: &mut crate::app::App, poll: Poll) {
                 poll: Some(poll),
                 ..Default::default()
             }])),
+            ..Default::default()
         });
     });
 }

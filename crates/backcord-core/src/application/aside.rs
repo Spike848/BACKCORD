@@ -204,7 +204,7 @@ impl Application {
     }
 
     pub(super) fn show_aside(&mut self, room: String) -> Vec<Effect> {
-        self.state.new_thread = None;
+        let kept = self.drop_new_thread();
         // Undo Send: what it holds for the thread shown until now goes
         // before this one takes its place, as when it closes.
         let old = self.state.aside.as_ref().map(|aside| aside.room.clone());
@@ -226,6 +226,7 @@ impl Application {
             ..Default::default()
         });
         self.aside_visible.clear();
+        effects.extend(kept);
         effects.push(Effect::Backend(Command::Aside(Some(room))));
         effects
     }
@@ -304,8 +305,10 @@ impl Application {
         if aside.seen.is_none() {
             aside.seen = messages.last().map(|newest| newest.item.clone());
         }
-        aside.messages = messages;
+        let before = std::mem::replace(&mut aside.messages, messages.clone());
         let room = aside.room.clone();
+        self.end_deleted(&room, &before, &messages);
+        drop((before, messages));
         let mut effects = self.mark_aside_read();
         // A thread just started gets the first message its form held.
         if self.first_message.take_if(|first| *first == room).is_some() {

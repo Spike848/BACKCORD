@@ -225,7 +225,7 @@ fn quick_index(name: &str) -> Option<usize> {
 /// Sets the chosen theme's colour `index` and keeps it: a custom theme
 /// changes; a built-in one is copied first as the person's own, named
 /// after it, and that copy is chosen.
-fn set_quick(cx: &mut Cx<'_>, index: usize, colour: palette::Colour) {
+fn set_quick(cx: &mut Cx<'_>, index: usize, colour: palette::Colour, shown: Shown) {
     let (id, theme) = palette::chosen(cx.themes.chosen.as_deref(), &cx.themes.custom);
     let id = id.to_owned();
     if theme.colour(index) == Some(colour) {
@@ -257,7 +257,7 @@ fn set_quick(cx: &mut Cx<'_>, index: usize, colour: palette::Colour) {
         *slot = colour;
     }
     cx.keep("custom_themes", &cx.themes.custom);
-    choose(cx, &target);
+    choose_as(cx, &target, shown);
 }
 
 /// Appearance's profile switches.
@@ -583,7 +583,7 @@ impl Settings {
                     let alpha = chosen.colour(index).map_or(0xff, |colour| colour.alpha());
                     let colour = palette::Colour::rgba((hsv_rgb(hsv) << 8) | u32::from(alpha));
                     *code = palette::hex(colour);
-                    set_quick(cx, index, colour);
+                    set_quick(cx, index, colour, Shown::ThemeMoves);
                 }
             }
             Event::QuickCode(text) => {
@@ -592,7 +592,7 @@ impl Settings {
                     *code = text;
                     if let Some(colour) = palette::parse(code) {
                         *pad = rgb_hsv(colour.rgb_part());
-                        set_quick(cx, index, colour);
+                        set_quick(cx, index, colour, Shown::Theme);
                     }
                 }
             }
@@ -621,7 +621,7 @@ impl Settings {
                     editor.edit(index, palette::hex(colour))
                 });
                 if changed {
-                    self.show_edited(cx);
+                    self.show_edited_as(cx, Shown::ThemeMoves);
                 }
             }
             Event::Dark(dark) => {
@@ -718,12 +718,17 @@ impl Settings {
 
     /// The window in the theme as edited, without keeping it.
     fn show_edited(&mut self, cx: &mut Cx<'_>) {
+        self.show_edited_as(cx, Shown::Theme);
+    }
+
+    /// [`Self::show_edited`], as `shown`: a pad's drag, or a change done.
+    fn show_edited_as(&mut self, cx: &mut Cx<'_>, shown: Shown) {
         let Some(editor) = &self.editor else {
             return;
         };
         let id = editor.editing.as_deref().unwrap_or("editing");
         self.preview = Some(crate::themes::theme(id, &editor.theme));
-        cx.request(Request::Changed(Shown::Theme));
+        cx.request(Request::Changed(shown));
     }
 
     /// Closes the editor: the window shows the theme chosen again.
@@ -907,13 +912,18 @@ fn choose_plain(cx: &mut Cx<'_>, id: &str) {
 /// Chooses the theme `id` and keeps the choice, if there's such a theme:
 /// the window shows it.
 fn choose(cx: &mut Cx<'_>, id: &str) {
+    choose_as(cx, id, Shown::Theme);
+}
+
+/// [`choose`], shown as `shown`: a pad's drag, or a change done.
+fn choose_as(cx: &mut Cx<'_>, id: &str, shown: Shown) {
     let Some(theme) = cx.themes.find(id) else {
         return;
     };
     cx.themes.choose(cx.client.root(), &theme.id);
     // At once, for what's put back after it.
     cx.layout.prefs.take_theme(cx.themes.chosen_id());
-    cx.request(Request::Changed(Shown::Theme));
+    cx.request(Request::Changed(shown));
 }
 
 /// Keeps what `had`, the look of the theme left, showed for the settings
@@ -1121,7 +1131,7 @@ impl<'a> Page<'a> {
             ]
             .spacing(8);
             let tr = backcord_iced_kit::i18n::tr;
-            let mut chooser = vec![theme_buttons.into(), tiles];
+            let mut chooser = vec![theme_buttons.wrap().into(), tiles];
             if crate::system_theme::offered() {
                 let on = prefs.theme_system == Some(true);
                 chooser.push(

@@ -68,6 +68,44 @@ fn shift_and_a_click_on_the_menus_delete_deletes_without_asking() {
     assert!(!shows(&app, text), "the message went");
 }
 
+/// A message's menu goes as the message is deleted, and stays as another
+/// one is.
+#[test]
+fn a_messages_menu_goes_as_the_message_is_deleted() {
+    let (mut app, _folder) = preview();
+    let text = "Nice, let's get a game going.";
+    let delete = |app: &mut crate::app::App, own: bool| {
+        change(app, |state| {
+            let messages = Arc::make_mut(&mut state.messages);
+            let message = messages
+                .iter_mut()
+                .find(|message| !message.deleted && (message.body == text) == own)
+                .expect("a message");
+            // As the message logger keeps it.
+            Arc::make_mut(message).deleted = true;
+        });
+    };
+    interact(&mut app, |ui| right_click(ui, text));
+    let item = app
+        .win
+        .menu
+        .as_ref()
+        .and_then(|menu| menu.item.clone())
+        .expect("the message's menu");
+    delete(&mut app, false);
+    assert!(app.win.menu.is_some(), "another message was deleted");
+    delete(&mut app, true);
+    assert!(app.win.menu.is_none());
+    // The menu of one already deleted, kept by the logger, stays.
+    let _ = app.update(Message::Timeline(crate::timeline::Event::RowMenu(
+        Arc::from(item.as_str()),
+        iced::Point::new(200.0, 200.0),
+    )));
+    assert!(app.win.menu.is_some());
+    delete(&mut app, false);
+    assert!(app.win.menu.is_some());
+}
+
 /// Ctrl and a click picks messages; a right click on one of them opens the
 /// menu of them all, whose Delete asks once and deletes each.
 #[test]
@@ -721,6 +759,52 @@ fn a_link_preview_and_a_file_show_in_their_cards() {
     }
 }
 
+/// A gift's link showed as bare text: a card under its message offers to
+/// open it, asking Discord nothing until then.
+#[test]
+fn a_gift_link_shows_a_card_that_opens_it() {
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        let mut message = (**state.messages.last().expect("a message")).clone();
+        message.id = "gift".into();
+        message.item = "gift".into();
+        message.own = false;
+        message.body = "For you https://discord.gift/abcdefghijklmnop".into();
+        message.reply = None;
+        message.reactions = Vec::new();
+        message.embeds = Vec::new();
+        message.attachments = Vec::new();
+        let mut messages = (*state.messages).clone();
+        messages.push(Arc::new(message));
+        state.messages = Arc::new(messages);
+    });
+    assert!(shows(&app, "You've been sent a gift"));
+    assert!(shows(&app, "Opening it doesn't redeem it."));
+    let row = app
+        .timeline
+        .looks
+        .iter()
+        .find(|look| &*look.item == "gift")
+        .expect("the row");
+    assert_eq!(row.body.gifts, ["abcdefghijklmnop"]);
+    let pressed: Vec<Message> = {
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        // The newest message's, under any other "Open".
+        let at = super::last(&mut ui, "Open");
+        ui.point_at(at);
+        ui.simulate(iced_test::simulator::click());
+        ui.into_messages().collect()
+    };
+    assert!(
+        pressed.iter().any(|message| matches!(
+            message,
+            Message::Link(link, _) if link == "https://discord.gift/abcdefghijklmnop"
+        )),
+        "the gift's own address"
+    );
+}
+
 #[test]
 fn an_invite_link_shows_its_servers_card_under_the_message() {
     use backcord_core::{application::InviteCard, chat::InvitePreview};
@@ -792,6 +876,20 @@ fn an_invite_link_shows_its_servers_card_under_the_message() {
     ] {
         assert!(shows(&app, words), "{words:?} shows");
     }
+    // Refused as its server is full, a card says so; it can be tried again.
+    let full = invite("builders", "discord:20", "Builders");
+    change(&mut app, |state| {
+        state
+            .invite_cards
+            .insert("builders".into(), InviteCard::Full(full.clone()));
+    });
+    assert!(shows(&app, "This server is full.") && shows(&app, "Try Again"));
+    assert!(!shows(&app, "Join"));
+    change(&mut app, |state| {
+        state
+            .invite_cards
+            .insert("builders".into(), InviteCard::Found(full));
+    });
     // Three cards at most for a message, one for each invite.
     let row = app
         .timeline
@@ -1484,6 +1582,44 @@ fn a_custom_typing_indicators_animated_emoji_plays() {
     assert!(!plays(&app));
 }
 
+/// A file marked as a spoiler showed its name at once, as no picture does.
+#[test]
+fn a_spoiler_file_is_covered_until_clicked() {
+    let (mut app, _folder) = preview();
+    let text = "Yep. I should be free after dinner.";
+    alter(&mut app, text, |message| {
+        message.attachments = vec![backcord_core::chat::Attachment {
+            name: "ending.txt".into(),
+            size: Some(2048),
+            placement: backcord_core::chat::Placement::Message,
+            spoiler: true,
+            ..Default::default()
+        }];
+    });
+    assert!(!shows(&app, "ending.txt"));
+    interact(&mut app, |ui| {
+        ui.click("SPOILER").expect("its cover");
+    });
+    assert!(shows(&app, "ending.txt"));
+}
+
+#[test]
+fn a_forward_says_where_its_original_is_under_what_it_carries() {
+    let (mut app, _folder) = preview();
+    let text = "Yep. I should be free after dinner.";
+    alter(&mut app, text, |message| {
+        message.forwarded = true;
+        message.forwarded_from = Some(backcord_core::chat::ForwardedFrom {
+            place: Some("#plans · Trip".into()),
+            time: "12:01".into(),
+            ..Default::default()
+        });
+    });
+    for shown in ["Forwarded", text, "#plans · Trip · 12:01"] {
+        assert!(shows(&app, shown), "{shown:?} shows");
+    }
+}
+
 #[test]
 fn a_right_click_on_a_link_adds_its_address_to_the_messages_menu() {
     let (mut app, _folder) = preview();
@@ -2157,6 +2293,112 @@ fn the_authors_name_is_underlined_under_the_pointer() {
         iced::Size::new(name.width, name.height * 0.3 + 2.0),
     );
     assert!(super::hover_draws(&mut ui, name.center(), under));
+}
+
+#[test]
+fn an_embeds_title_is_a_link_underlined_whole_under_the_pointer() {
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        state.messages = Arc::new(vec![Arc::new(backcord_core::chat::ChatMessage {
+            item: "card".into(),
+            author: "Sam".into(),
+            body: "Look".into(),
+            timestamp: 1_700_000_000,
+            embeds: vec![backcord_core::chat::Embed {
+                title: "Trip notes".into(),
+                url: "https://example.com/notes".into(),
+                description: "A much longer line than the title over it".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        })]);
+    });
+    let mut ui =
+        iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    let title = ui.find("Trip notes").expect("the title").bounds();
+    // Its first letters, as its line runs on past them.
+    let at = iced::Point::new(title.x + 8.0, title.center_y());
+    let under = iced::Rectangle::new(
+        iced::Point::new(title.x, title.y + title.height * 0.6),
+        iced::Size::new(40.0, title.height * 0.4),
+    );
+    assert!(super::hover_draws(&mut ui, at, under));
+    ui.point_at(at);
+    ui.simulate(iced_test::simulator::click());
+    assert!(
+        ui.into_messages()
+            .any(|message| matches!(message, Message::Link(link, _) if link.ends_with("https://example.com/notes"))),
+        "a press on it opens its page"
+    );
+}
+
+#[test]
+fn the_edited_mark_says_when_under_the_pointer() {
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        state.messages = Arc::new(vec![Arc::new(backcord_core::chat::ChatMessage {
+            item: "edited".into(),
+            author: "Sam".into(),
+            body: "hi".into(),
+            timestamp: 1_700_000_000,
+            edited: true,
+            edited_at: 1_700_000_600,
+            ..Default::default()
+        })]);
+    });
+    let mut ui =
+        iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    let line = ui.find("hi (edited)").expect("the text").bounds();
+    // Past "hi " at the messages' size, on the mark; its tip shows over it.
+    let at = iced::Point::new(line.x + 32.0, line.center_y());
+    let over = iced::Rectangle::new(
+        iced::Point::new(line.x + 20.0, line.y - 30.0),
+        iced::Size::new(40.0, 20.0),
+    );
+    assert!(super::hover_draws(&mut ui, at, over));
+}
+
+#[test]
+fn a_closed_polls_notice_shows_the_winner_and_leads_to_the_poll() {
+    use backcord_core::chat::{Notice, NoticeKind, PollClosed, PollWinner};
+    let (mut app, _folder) = preview();
+    let closed = |winner: Option<PollWinner>, tied: bool| {
+        Arc::new(vec![Arc::new(backcord_core::chat::ChatMessage {
+            item: "d:5".into(),
+            author: "Sam".into(),
+            timestamp: 1_700_000_000,
+            notice: Some(Notice {
+                kind: NoticeKind::PollClosed(Arc::new(PollClosed {
+                    poll: Some("d:1".into()),
+                    question: "Lunch?".into(),
+                    total: 4,
+                    winner,
+                    tied,
+                })),
+                text: "'s poll has closed.".into(),
+            }),
+            ..Default::default()
+        })])
+    };
+    let won = PollWinner {
+        text: "Pizza".into(),
+        votes: 3,
+        percent: Some(75),
+        ..Default::default()
+    };
+    change(&mut app, |state| state.messages = closed(Some(won), false));
+    assert!(shows(&app, "Pizza"));
+    assert!(shows(&app, "Winning answer \u{2022} 75% \u{2022} 3 votes"));
+    let mut ui =
+        iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    ui.click("View Poll").expect("the way to the poll");
+    assert!(
+        ui.into_messages().any(
+            |message| matches!(message, Message::Link(link, _) if link == "backcord:jump/d:1")
+        )
+    );
+    change(&mut app, |state| state.messages = closed(None, true));
+    assert!(shows(&app, "The results were tied"));
 }
 
 #[test]

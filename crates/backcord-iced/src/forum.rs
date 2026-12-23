@@ -61,6 +61,8 @@ const NEAR_END: f32 = 200.0;
 /// The posts' list, which another order or filter shows from its top.
 const POSTS: &str = "forum-posts";
 const TAGS_MENU: f32 = 320.0;
+/// The most of its tags' height that shows at once: eight and a half.
+const TAGS_MOST: f32 = 306.0;
 /// Sort & View's menu, and a gallery's tile and its picture.
 const SORT_MENU: f32 = 240.0;
 const TILE: f32 = 260.0;
@@ -93,6 +95,8 @@ pub struct Post {
     note: Option<String>,
     empty: bool,
     searched: bool,
+    /// The search failed: it can be tried again.
+    failed: bool,
     /// The cards show as a gallery's tiles, and only those with the tags
     /// chosen show.
     pub(crate) gallery: bool,
@@ -430,6 +434,9 @@ pub fn forum_sync(app: &mut App) -> Task<Message> {
             app.forum_post.cards = Vec::new();
             app.forum_post.query.clear();
             app.forum_post.sort_menu = false;
+            // Opened again, it shows from its first post.
+            app.forum_post.room.clear();
+            app.forum_post.scrolled = 0.0;
         }
         return Task::none();
     };
@@ -483,6 +490,15 @@ pub fn forum_sync(app: &mut App) -> Task<Message> {
     app.forum_post.note = note;
     app.forum_post.empty = empty;
     app.forum_post.searched = posts.found.is_some();
+    app.forum_post.failed = matches!(posts.found, Some(Some(Err(_))));
+    // Something else in the list's place: the list comes back at its top.
+    if app.forum_post.note.is_some()
+        || empty
+        || forum.editor.is_some()
+        || state.new_post().is_some()
+    {
+        app.forum_post.scrolled = 0.0;
+    }
     app.forum_post.gallery = posts.gallery;
     app.forum_post.filtered = posts.filtered;
     app.forum_post.by_creation = posts.by_creation;
@@ -917,6 +933,21 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 .padding(24)
                 .center(Length::Fill),
         );
+        if ctx.forum_post.failed {
+            page = page.push(
+                container(
+                    controls::action(
+                        theme,
+                        backcord_iced_kit::i18n::tr("Try again"),
+                        Kind::Plain,
+                        Some(Message::Forum(Event::Search)),
+                    )
+                    .small(),
+                )
+                .padding(8)
+                .center_x(Length::Fill),
+            );
+        }
         if let Some(more) = more {
             page = page.push(more);
         }
@@ -965,7 +996,14 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         // starting a row of its own.
         let mut tiles = row![].spacing(8);
         let mut any_tiles = false;
-        for (index, card) in ctx.forum_post.cards.iter().enumerate() {
+        // As many tiles as asked for their first messages, and more as the
+        // list nears its end; a search's all at once.
+        let most = match (ctx.forum_post.gallery, ctx.forum_post.searched) {
+            (false, _) => 0,
+            (true, true) => usize::MAX,
+            (true, false) => forum.shown(),
+        };
+        for (index, card) in ctx.forum_post.cards.iter().enumerate().take(most) {
             if let Some(heading) = card.heading {
                 if any_tiles {
                     let shown = std::mem::replace(&mut tiles, row![].spacing(8));
@@ -973,7 +1011,6 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                         container(shown.wrap().vertical_spacing(8))
                             .padding(Padding::ZERO.left(16).right(16)),
                     );
-                    any_tiles = false;
                 }
                 let above = heading_gap(index);
                 list = list.push(
@@ -983,18 +1020,17 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                         .align_y(Alignment::End),
                 );
             }
-            if ctx.forum_post.gallery {
-                tiles = tiles.push(post_tile(ctx, card));
-                any_tiles = true;
-            } else {
-                list = list.push(post_card(ctx, card));
-            }
+            tiles = tiles.push(post_tile(ctx, card));
+            any_tiles = true;
         }
         if any_tiles {
             list = list.push(
                 container(tiles.wrap().vertical_spacing(8))
                     .padding(Padding::ZERO.left(16).right(16)),
             );
+        }
+        if !ctx.forum_post.gallery {
+            list = list.push(card_rows(ctx));
         }
         if forum.loading() {
             list = list.push(
@@ -1025,6 +1061,44 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         );
     }
     Some(page.width(Length::Fill).height(Length::Fill).into())
+}
+
+/// The posts' cards and their headings, only those near the view built: a
+/// forum has thousands.
+fn card_rows<'a>(ctx: crate::ctx::Ctx<'a>) -> crate::widgets::Rows<'a, Message> {
+    let theme = ctx.look.theme;
+    let cards = &ctx.forum_post.cards;
+    let tops = card_tops(cards);
+    let total = match (tops.last(), cards.last()) {
+        (Some(top), Some(card)) => top + card_pitch(card),
+        _ => 0.0,
+    };
+    // The view is no taller than the window.
+    let tall = ctx.look.window.height;
+    let offset = ctx.forum_post.scrolled.min((total - tall).max(0.0));
+    let (from, to) = (offset - NEAR_END, offset + tall + NEAR_END);
+    let first = tops.partition_point(|top| top + CARD_GAP + CARD_TAGS < from);
+    let mut rows = crate::widgets::Rows::new(total);
+    for (index, (card, top)) in cards.iter().zip(tops).enumerate().skip(first) {
+        if top > to {
+            break;
+        }
+        if let Some(heading) = card.heading {
+            rows.push(
+                u64::MAX - index as u64,
+                top - HEADING,
+                HEADING,
+                container(elide(heading).size(12).font(BOLD).color(theme.muted))
+                    .padding(Padding::ZERO.left(16).right(16))
+                    .align_y(Alignment::End),
+            );
+        }
+        // By its post: a card keeps its state as others come over it.
+        let mut hasher = std::hash::DefaultHasher::new();
+        card.room.hash(&mut hasher);
+        rows.push(hasher.finish(), top, card_pitch(card), post_card(ctx, card));
+    }
+    rows
 }
 
 /// Under the search, as Discord's forum header has it: Sort & View, which
@@ -1882,17 +1956,16 @@ fn tags_menu<'a>(
     more: bool,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
-    let mut list = column![
-        container(
-            text(backcord_iced_kit::i18n::tr("Select up to 5 tags"))
-                .size(12)
-                .font(BOLD)
-                .color(theme.muted)
-        )
-        .padding(Padding::ZERO.left(8))
-        .height(28)
-        .align_y(Alignment::Center)
-    ];
+    let head = container(
+        text(backcord_iced_kit::i18n::tr("Select up to 5 tags"))
+            .size(12)
+            .font(BOLD)
+            .color(theme.muted),
+    )
+    .padding(Padding::ZERO.left(8))
+    .height(28)
+    .align_y(Alignment::Center);
+    let mut list = column![];
     for tag in choices {
         let ticked = chosen.contains(&tag.id);
         let enabled = ticked || more;
@@ -1917,7 +1990,9 @@ fn tags_menu<'a>(
             .style(controls::lit_style(None, theme.hover, 4.0)),
         );
     }
-    container(list.padding(6))
+    // A forum has up to 20 tags: past a few they scroll, within the window.
+    let list = container(scroll_view(list).style(scrollbar(theme))).max_height(TAGS_MOST);
+    container(column![head, list].padding(6))
         .style(controls::menu_panel(theme))
         .into()
 }
@@ -1971,6 +2046,26 @@ mod tests {
         let (first, rest) = fresh_first(&active, &older, true);
         assert_eq!(names(first), ["replied", "new"]);
         assert_eq!(names(rest), ["old replied"]);
+    }
+
+    #[test]
+    fn cards_start_where_those_over_them_end() {
+        let info = ForumInfo::default();
+        let made = |pinned, heading| {
+            let mut post = ForumPost::default();
+            post.thread.pinned = pinned;
+            let mut card = card(&post, &info, 0);
+            card.heading = heading;
+            card
+        };
+        let cards = [
+            made(true, None),
+            made(false, None),
+            made(false, Some("OLDER")),
+        ];
+        let second = CARD_TAGS + CARD_GAP;
+        let third = second + CARD + CARD_GAP + 32.0 + HEADING;
+        assert_eq!(card_tops(&cards), [0.0, second, third]);
     }
 
     #[test]

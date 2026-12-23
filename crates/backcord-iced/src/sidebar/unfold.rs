@@ -2,13 +2,19 @@
 //! or goes: those that stay slide to their new places, those that come are
 //! uncovered between them and those that go covered. [`Sidebar::take`]
 //! works each one's way out once, as the rows change; the list
-//! ([`crate::widgets::Rows`]) then moves by redraws alone.
+//! ([`crate::widgets::Rows`]) then moves by redraws alone. The people
+//! under a voice channel do the same among themselves as they join and
+//! leave ([`People`]), in step with the rows under them.
 
-use std::{collections::HashMap, time::Instant};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    time::Instant,
+};
 
-use backcord_core::application::Navigation;
+use backcord_core::{application::Navigation, chat::VoicePerson};
 
-use super::{SideRow, Sidebar};
+use super::{PERSON, Room, SideRow, Sidebar};
 use crate::{
     app::key,
     sync::{MARGIN, Scroll},
@@ -21,13 +27,72 @@ pub struct Unfold {
     place: Option<Navigation>,
     filter: String,
     moves: Option<Moves>,
+    /// The people under each voice channel as the view last drew them, by
+    /// the channel's key: the call's order is only known there.
+    drawn: RefCell<HashMap<u64, Vec<Drawn>>>,
+}
+
+/// Someone under a voice channel as last drawn: their key, their place's
+/// top among them, and how far off it they started, while they moved.
+#[derive(Clone, Copy)]
+struct Drawn {
+    key: u64,
+    top: f32,
+    shift: f32,
 }
 
 /// Rows on their way, by key, and those leaving, each with where it ends.
 pub(super) struct Moves {
     pub(super) start: Instant,
-    glides: HashMap<u64, Glide>,
+    glides: Ways,
     pub(super) leaving: Vec<(SideRow, f32, Glide)>,
+    people: HashMap<u64, People>,
+}
+
+/// The people of a voice channel someone joined or left: where each was,
+/// and those who left.
+pub(super) struct People {
+    was: Vec<Spot>,
+    left: Vec<VoicePerson>,
+}
+
+/// The ways of rows, by key.
+type Ways = HashMap<u64, Glide>;
+
+/// The most people drawn leaving one channel at once.
+const MOST_LEAVING: usize = 32;
+
+impl People {
+    /// The way of each of those in it now, by key, for `keys` in the order
+    /// they show, and those who left, each with where they end.
+    pub(super) fn ways(&self, keys: &[u64]) -> (Ways, Vec<(&VoicePerson, f32, Glide)>) {
+        let is: Vec<Spot> = keys
+            .iter()
+            .enumerate()
+            .map(|(index, key)| Spot {
+                key: *key,
+                top: index as f32 * PERSON,
+                height: PERSON,
+            })
+            .collect();
+        let ends = |spots: &[Spot]| spots.len() as f32 * PERSON;
+        let (glides, going) = ways(
+            (&self.was, ends(&self.was)),
+            (&is, ends(&is)),
+            0.0,
+            f32::INFINITY,
+        );
+        let leaving = going
+            .into_iter()
+            .filter_map(|(index, top, glide)| {
+                let gone = self.was.get(index)?.key;
+                let person = self.left.iter().find(|person| key(&person.id) == gone)?;
+                Some((person, top, glide))
+            })
+            .take(MOST_LEAVING)
+            .collect();
+        (glides, leaving)
+    }
 }
 
 impl Unfold {
@@ -36,6 +101,35 @@ impl Unfold {
         self.moves
             .as_ref()
             .filter(|moves| moves.start.elapsed() < GLIDE)
+    }
+
+    /// The people under the voice channel `room`, by key in the order they
+    /// show, are drawn with `glides`: where they go from when it changes.
+    pub(super) fn drew(&self, room: &str, keys: &[u64], glides: Option<&Ways>) {
+        if !rail_motion::lively() {
+            return;
+        }
+        let mut drawn = self.drawn.borrow_mut();
+        let people = drawn.entry(key(room)).or_default();
+        people.clear();
+        people.extend(keys.iter().enumerate().map(|(index, key)| {
+            Drawn {
+                key: *key,
+                top: index as f32 * PERSON,
+                shift: glides
+                    .and_then(|glides| glides.get(key))
+                    .map_or(0.0, |glide| glide.shift),
+            }
+        }));
+    }
+
+    /// Who last left the voice channel `room`, by id.
+    #[cfg(test)]
+    pub(crate) fn left(&self, room: &str) -> Vec<String> {
+        let people = self.moves.as_ref().and_then(|moves| moves.people(room));
+        people.map_or_else(Vec::new, |people| {
+            people.left.iter().map(|person| person.id.clone()).collect()
+        })
     }
 
     /// The keys of the rows last sent on their way out.
@@ -51,6 +145,11 @@ impl Moves {
     pub(super) fn glide(&self, key: u64) -> Option<Glide> {
         self.glides.get(&key).copied()
     }
+
+    /// The people of the voice channel `room`, while they move.
+    pub(super) fn people(&self, room: &str) -> Option<&People> {
+        self.people.get(&key(room))
+    }
 }
 
 impl Sidebar {
@@ -63,6 +162,7 @@ impl Sidebar {
         if !same {
             self.unfold.place = Some(place.clone());
             self.unfold.filter.clone_from(&self.filter);
+            self.unfold.drawn.get_mut().clear();
         }
         let listed = |rows: &[SideRow]| rows.iter().any(|row| matches!(row, SideRow::Room(_)));
         let glides = glides
@@ -78,14 +178,11 @@ impl Sidebar {
         } else if !same_places(&old, &self.rows) {
             let view = self.viewport();
             let before = self.unfold.playing();
-            self.unfold.moves = Some(moves(
-                old,
-                &self.rows,
-                before,
-                view,
-                view.offset - scrolled,
-                Instant::now(),
-            ));
+            let now = Instant::now();
+            let people = people(&old, &self.rows, before, &self.unfold.drawn.borrow(), now);
+            let mut next = moves(old, &self.rows, before, view, view.offset - scrolled, now);
+            next.people = people;
+            self.unfold.moves = Some(next);
         }
     }
 }
@@ -97,10 +194,90 @@ fn same_places(old: &[SideRow], new: &[SideRow]) -> bool {
         && old.iter().zip(new).all(|(old, new)| {
             old.height() == new.height()
                 && match (old, new) {
-                    (SideRow::Room(old), SideRow::Room(new)) => old.id == new.id,
+                    (SideRow::Room(old), SideRow::Room(new)) => {
+                        old.id == new.id && same_people(old, new)
+                    }
                     _ => old.key() == new.key(),
                 }
         })
+}
+
+/// Whether the same people are listed under both, in the same order.
+fn same_people(old: &Room, new: &Room) -> bool {
+    old.people.len() == new.people.len()
+        && old
+            .people
+            .iter()
+            .zip(&new.people)
+            .all(|(old, new)| old.id == new.id)
+}
+
+/// The channel a row shows, if it's one's.
+fn room_of(row: &SideRow) -> Option<&Room> {
+    match row {
+        SideRow::Room(room) => Some(room),
+        _ => None,
+    }
+}
+
+/// How much of `before`'s way is left at `now`.
+fn left_of(before: Option<&Moves>, now: Instant) -> f32 {
+    before.map_or(0.0, |moves| 1.0 - shown(moves.start, now, GLIDE))
+}
+
+/// The people of each voice channel of `new` who joined or left since
+/// `old`, or still moved as `before` has them, from where they were
+/// `drawn`.
+fn people(
+    old: &[SideRow],
+    new: &[SideRow],
+    before: Option<&Moves>,
+    drawn: &HashMap<u64, Vec<Drawn>>,
+    now: Instant,
+) -> HashMap<u64, People> {
+    let were: HashMap<&str, &Room> = old
+        .iter()
+        .filter_map(room_of)
+        .map(|room| (room.id.as_str(), room))
+        .collect();
+    let left = left_of(before, now);
+    let mut moving = HashMap::new();
+    for room in new.iter().filter_map(room_of) {
+        let Some(were) = were.get(room.id.as_str()) else {
+            continue;
+        };
+        let still = before.is_some_and(|moves| moves.people(&room.id).is_some());
+        if !still && same_people(were, room) {
+            continue;
+        }
+        let at = key(&room.id);
+        let was: Vec<Spot> = match drawn.get(&at) {
+            _ if were.people.is_empty() => Vec::new(),
+            Some(drawn) if drawn.len() == were.people.len() => drawn
+                .iter()
+                .map(|drawn| Spot {
+                    key: drawn.key,
+                    top: drawn.top + drawn.shift * left,
+                    height: PERSON,
+                })
+                .collect(),
+            // Never drawn: out of view.
+            _ => continue,
+        };
+        let here: HashSet<&str> = room
+            .people
+            .iter()
+            .map(|person| person.id.as_str())
+            .collect();
+        let gone = were
+            .people
+            .iter()
+            .filter(|person| !here.contains(person.id.as_str()))
+            .cloned()
+            .collect();
+        moving.insert(at, People { was, left: gone });
+    }
+    moving
 }
 
 /// A row's place in its list.
@@ -142,18 +319,46 @@ fn moves(
     let (mut was, was_end) = spots(&old);
     let (is, is_end) = spots(new);
     // From where they're drawn now, when they were still on their way.
-    let left = before.map_or(0.0, |moves| 1.0 - shown(moves.start, now, GLIDE));
+    let left = left_of(before, now);
     for spot in &mut was {
         let shift = before
             .and_then(|moves| moves.glide(spot.key))
             .map_or(0.0, |glide| glide.shift * left);
         spot.top += shift + scrolled;
     }
-    let old_at: HashMap<u64, Spot> = was.iter().map(|spot| (spot.key, *spot)).collect();
-    let new_at: HashMap<u64, Spot> = is.iter().map(|spot| (spot.key, *spot)).collect();
     // No further than the view is tall: a long category's rows needn't all
     // be built to go by.
     let far = view.height.max(0.0) + MARGIN;
+    let (glides, going) = ways((&was, was_end), (&is, is_end), scrolled, far);
+    let mut going = going.into_iter().peekable();
+    let mut leaving = Vec::new();
+    for (index, row) in old.into_iter().enumerate() {
+        if let Some((_, top, glide)) = going.next_if(|(gone, ..)| *gone == index)
+            && near(view, glide.reach(top, row.height()))
+        {
+            leaving.push((row, top, glide));
+        }
+    }
+    Moves {
+        start: now,
+        glides,
+        leaving,
+        people: HashMap::new(),
+    }
+}
+
+/// The ways of the rows drawn at `was` to those at `is`, each list with its
+/// end, once it scrolled by `scrolled`, none further than `far`: of those in
+/// `is`, by key, and of those gone from it, by their place in `was`, in
+/// order, each with where it ends.
+fn ways(
+    (was, was_end): (&[Spot], f32),
+    (is, is_end): (&[Spot], f32),
+    scrolled: f32,
+    far: f32,
+) -> (Ways, Vec<(usize, f32, Glide)>) {
+    let old_at: HashMap<u64, Spot> = was.iter().map(|spot| (spot.key, *spot)).collect();
+    let new_at: HashMap<u64, Spot> = is.iter().map(|spot| (spot.key, *spot)).collect();
     let shift = |from: f32, to: f32| (from - to).clamp(-far, far);
     let end_shift = shift(was_end + scrolled, is_end);
     let mut glides = HashMap::new();
@@ -201,10 +406,10 @@ fn moves(
     }
 
     // Those that go, between the ones that stay around them.
-    let mut leaving = Vec::new();
+    let mut going = Vec::new();
     let mut edges = (shift(scrolled, 0.0), 0.0);
     let mut run: Option<(f32, Glide)> = None;
-    for (index, (row, spot)) in old.into_iter().zip(&was).enumerate() {
+    for (index, spot) in was.iter().enumerate() {
         if let Some(to) = new_at.get(&spot.key) {
             let start = to.top + shift(spot.top, to.top);
             edges = (start + spot.height, to.top + to.height);
@@ -227,16 +432,9 @@ fn moves(
             };
             (spot.top, glide)
         });
-        let top = edges.1 + spot.top - first;
-        if near(view, glide.reach(top, spot.height)) {
-            leaving.push((row, top, glide));
-        }
+        going.push((index, edges.1 + spot.top - first, glide));
     }
-    Moves {
-        start: now,
-        glides,
-        leaving,
-    }
+    (glides, going)
 }
 
 /// Whether what goes from `top` to `bottom` comes near the view.
@@ -332,6 +530,40 @@ mod tests {
         );
         assert_eq!(of(&moves, "d").expect("slides").shift, 600.0 + MARGIN);
         assert!(moves.leaving.len() < 100, "{}", moves.leaving.len());
+    }
+
+    fn keys(names: &[&str]) -> Vec<u64> {
+        names.iter().map(|name| key(name)).collect()
+    }
+
+    /// Someone leaves from between two and someone else joins last: the one
+    /// under slides up as they fade where they were, the new one fades in.
+    #[test]
+    fn who_leaves_a_voice_channel_fades_as_those_under_close_the_gap() {
+        let was = keys(&["ann", "bob", "cid"]);
+        let was = was.into_iter().enumerate().map(|(index, key)| Spot {
+            key,
+            top: index as f32 * PERSON,
+            height: PERSON,
+        });
+        let bob = VoicePerson {
+            id: "bob".into(),
+            ..Default::default()
+        };
+        let people = People {
+            was: was.collect(),
+            left: vec![bob],
+        };
+        let (glides, leaving) = people.ways(&keys(&["ann", "cid", "dee"]));
+        assert_eq!(glides.get(&key("ann")), None, "over them, still");
+        let cid = glides[&key("cid")];
+        assert_eq!((cid.shift, cid.passing), (PERSON, Passing::Stays));
+        assert_eq!(glides[&key("dee")].passing, Passing::Comes);
+        let [(person, top, glide)] = leaving[..] else {
+            panic!("one leaves");
+        };
+        assert_eq!((person.id.as_str(), top), ("bob", PERSON));
+        assert_eq!((glide.shift, glide.passing), (0.0, Passing::Leaves));
     }
 
     #[test]

@@ -432,6 +432,31 @@ fn views_of_channels_closed_long_ago_keep_fewer_messages() {
 }
 
 #[test]
+fn what_the_window_says_it_shows_stays() {
+    let mut app = connected();
+    let picture = |url: &str| Event::Picture {
+        url: url.into(),
+        picture: Arc::new(Picture::default()),
+    };
+    assert!(!app.pictures_crowded(KEPT_PICTURES));
+    assert!(app.pictures_crowded(KEPT_PICTURES + 1));
+    app.window_shows(vec!["decoration.png".into()]);
+    for url in ["decoration.png".to_owned(), "gone.png".to_owned()]
+        .into_iter()
+        .chain((0..KEPT_PICTURES).map(|index| format!("{index}.png")))
+    {
+        app.requested_pictures.insert(url.clone());
+        app.apply(picture(&url));
+    }
+    assert!(app.state.pictures.contains_key("decoration.png"));
+    assert!(
+        app.picture_requested("decoration.png"),
+        "not asked for again"
+    );
+    assert!(!app.state.pictures.contains_key("gone.png"));
+}
+
+#[test]
 fn the_selected_dms_nameplate_stays_and_the_others_go() {
     let mut app = connected();
     let selected = app.state.selected.clone().unwrap();

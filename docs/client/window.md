@@ -122,6 +122,11 @@ Each start keeps a copy of `layout.json` as it read it
 as `layout.json.unread` and that copy put back, or, without one, BACKCORD
 starts with the defaults (`layout::recover`); a banner says which, until
 dismissed (`banners::settings_banner`). A missing file is a fresh start.
+The smaller files kept for single features (Word Suggestions, Idle Games,
+Message Statistics, the friend alerts, the plug-ins', the chat windows', the
+call devices, Share Permissions) go through `backcord_discord::kept_file`: a
+broken one is set aside as `<name>.broken`, and one that couldn't be read is
+never written over.
 
 The next start (not the preview) tells of the newest report no start has
 told of yet (`crash::unseen`, which notes its name in `crash-told`): a
@@ -297,7 +302,8 @@ own, which a stream hands to the event loop as messages; nothing polls.
   (its first three lines), as Discord's do
   (up to three, a newer one from the same conversation taking its card's
   place, each sliding in from the window's edge and back out after six
-  seconds or as long as chosen, at its × or once clicked); a click opens the
+  seconds or as long as chosen, at its × or once clicked, those over it
+  sliding to their new places); a click opens the
   conversation as a notification's does, and one whose conversation comes in
   front some other way goes by itself. A thin line at a card's foot counts
   its time down, but with Reduce motion; while the pointer is over the cards

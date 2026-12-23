@@ -82,14 +82,20 @@ impl Sendguard {
             .any(|(held, _, since)| held.room == room && since.elapsed() < ANSWER_WITHIN)
     }
 
-    fn went(&mut self, held: HeldSend, parts: usize) {
+    fn went(&mut self, held: HeldSend, parts: usize, not_before: Option<SystemTime>) {
+        #[cfg(feature = "discord")]
+        let wait = not_before
+            .and_then(|at| at.duration_since(SystemTime::now()).ok())
+            .unwrap_or_default();
+        #[cfg(not(feature = "discord"))]
+        let _ = not_before;
         // Armed however it goes: its time, Send Now, another room or Quit.
         #[cfg(feature = "discord")]
         if let Some(after) = held.timed
             && let Some((_, channel)) = crate::discord::parse_room(&held.room)
         {
             for _ in 0..parts {
-                crate::extras::arm_timed(channel, after);
+                crate::extras::arm_timed(channel, after, wait);
             }
         }
         self.sent
@@ -483,7 +489,7 @@ impl Application {
         effects.extend(sends);
         // On its way, it's the backend's to keep.
         effects.push(self.sendguard_let_go(&room));
-        self.sendguard.went(held, parts);
+        self.sendguard.went(held, parts, not_before);
         effects
     }
 
@@ -533,7 +539,7 @@ impl Application {
             let parts = sends.len();
             effects.extend(sends);
             effects.push(self.sendguard_let_go(&held.room));
-            self.sendguard.went(held, parts);
+            self.sendguard.went(held, parts, None);
         }
         effects
     }

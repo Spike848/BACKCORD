@@ -32,6 +32,8 @@ const SHOWN: usize = 8;
 const LIST: &str = "command-list";
 /// A pill's height.
 const PILL: f32 = 26.0;
+/// The widest a value shows in its pill: the composer has it whole.
+const VALUE_MOST: f32 = 240.0;
 
 /// Enter with a command being written: a file option without its file
 /// asks for one; otherwise the core runs it (`Action::Send`).
@@ -237,7 +239,7 @@ fn command_row<'a>(
         );
     }
     let mut words = column![
-        text(format!(
+        crate::elide::elide(format!(
             "{}{}",
             if commands { "/" } else { "" },
             choice.name
@@ -245,7 +247,6 @@ fn command_row<'a>(
         .size(14)
         .font(SEMIBOLD)
         .color(theme.text)
-        .wrapping(text::Wrapping::None)
     ];
     if !choice.description.is_empty() {
         // A built-in command's is Discord's, in the window's language.
@@ -254,12 +255,7 @@ fn command_row<'a>(
         } else {
             choice.description.clone()
         };
-        words = words.push(
-            text(description)
-                .size(12)
-                .color(theme.muted)
-                .wrapping(text::Wrapping::None),
-        );
+        words = words.push(crate::elide::elide(description).size(12).color(theme.muted));
     }
     face = face.push(container(words).width(Length::Fill).clip(true));
     // Where it comes from: its app, or Discord's "Built-In".
@@ -271,12 +267,12 @@ fn command_row<'a>(
     if !source.is_empty() {
         face = face.push(
             container(
-                text(source)
+                crate::elide::elide(source)
                     .size(12)
                     .font(SEMIBOLD)
-                    .color(theme.muted)
-                    .wrapping(text::Wrapping::None),
+                    .color(theme.muted),
             )
+            .width(Length::Shrink)
             .max_width(160)
             .clip(true),
         );
@@ -299,6 +295,12 @@ fn command_row<'a>(
 /// `/` picker (perhaps none, with why), or the focused option's values.
 pub fn command_list(ctx: crate::ctx::Ctx<'_>) -> Option<(Vec<CommandRow>, String)> {
     let rows = ctx.app.command_rows();
+    // The app was asked and has nothing for what's typed: said, rather than
+    // a list that silently isn't there.
+    if rows.is_empty() && ctx.state.no_options_match() {
+        let said = backcord_iced_kit::i18n::tr("No options match your search");
+        return Some((rows, said.to_owned()));
+    }
     let heading = ctx.app.command_heading(&rows);
     let open = if ctx.state.command_draft().is_some() {
         !rows.is_empty()
@@ -347,7 +349,35 @@ pub fn command_pills<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                 .color(theme.muted),
         );
         if !value.is_empty() {
-            face = face.push(text(value.clone()).size(14).color(theme.text));
+            // On one line, cut short: a long text ran past the composer.
+            let line: String = value
+                .chars()
+                .take(200)
+                .map(|letter| if letter.is_whitespace() { ' ' } else { letter })
+                .collect();
+            let long = line
+                .chars()
+                .map(|letter| if letter.is_ascii() { 7.0 } else { 14.0 })
+                .sum::<f32>()
+                > VALUE_MOST;
+            let line = crate::elide::elide(line).size(14).color(theme.text);
+            face = face.push(if long {
+                container(line).width(VALUE_MOST)
+            } else {
+                container(line.shrink())
+            });
+        }
+        // A file chosen by mistake goes with its X.
+        if option.is_attachment() && option.file.is_some() {
+            face = face.push(
+                button(ctx.look.glyph(Icon::X, 12, theme.muted))
+                    .padding(2)
+                    .on_press(Message::Write(Event::CommandFileChosen(
+                        index,
+                        String::new(),
+                    )))
+                    .style(lit_style(None, theme.hover, 4.0)),
+            );
         }
         if let Some(error) = &error {
             face = face.push(

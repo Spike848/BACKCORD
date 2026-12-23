@@ -73,11 +73,26 @@ pub enum Recording {
 /// Records what `draw` draws, as it draws it. One inside another is in
 /// that one too, unless it's `apart`.
 pub fn record(apart: bool, draw: impl FnOnce()) -> Recording {
-    if gpu() {
+    RECORDING.set(RECORDING.get() + 1);
+    let recorded = if gpu() {
         Recording::Gpu(iced_wgpu::ghost::record(apart, draw))
     } else {
         Recording::Cpu(iced_tiny_skia::ghost::record(apart, draw))
-    }
+    };
+    RECORDING.set(RECORDING.get() - 1);
+    recorded
+}
+
+thread_local! {
+    /// How many recordings are being made, one in another ([`record`]).
+    static RECORDING: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether what's drawn now is drawn as it is and only now: neither faded
+/// ([`faded`]) nor recorded to fade later ([`record`]). Words whose spans
+/// have colours of their own don't fade on the GPU (its `fade.rs`).
+pub fn plain() -> bool {
+    FADE.get() >= 1.0 && RECORDING.get() == 0
 }
 
 /// Draws `recording` again, at `alpha` of what it had.
@@ -118,5 +133,15 @@ mod tests {
         let now = || FADE.get();
         let (inner, after) = faded(0.5, || (faded(0.5, now), now()));
         assert_eq!((inner, after, now()), (0.25, 0.5, 1.0));
+    }
+
+    #[test]
+    fn a_fade_and_a_recording_arent_plain_drawing_and_what_follows_is() {
+        assert!(plain());
+        assert!(!faded(0.5, plain));
+        let inside = std::cell::Cell::new(true);
+        let _ = record(false, || inside.set(plain()));
+        assert!(!inside.get());
+        assert!(plain());
     }
 }

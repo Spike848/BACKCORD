@@ -3,8 +3,8 @@
 
 use backcord_core::chat::{self, ChatMessage, Placement};
 use iced::{
-    Color, Element, Font, Length, Padding, Point, Size,
-    widget::{button, column, container, row, text},
+    Color, Element, Font, Length, Padding, Size,
+    widget::{column, container, row, span, text},
 };
 
 use crate::{
@@ -296,15 +296,31 @@ pub fn estimate(message: &ChatMessage, place: usize, laid: &EmbedText, across: f
     parts.iter().sum::<f32>() + parts.len().saturating_sub(1) as f32 * GAP + 26.0 + 4.0
 }
 
-/// `line`, which opens `url` when it has one.
-fn leads<'a>(line: impl Into<Element<'a, Message>>, url: String) -> Element<'a, Message> {
-    let line: Element<'a, Message> = line.into();
+/// `words` in `font` and `ink`, `size` big, which open `url` when it has
+/// one, underlined under the pointer. A word longer than the card breaks
+/// rather than running past it.
+fn leads<'a>(
+    words: std::borrow::Cow<'a, str>,
+    (size, font, ink): (f32, Font, Color),
+    url: String,
+) -> Element<'a, Message> {
     if url.is_empty() {
-        return line;
+        return text(words)
+            .size(size)
+            .font(font)
+            .color(ink)
+            .wrapping(text::Wrapping::WordOrGlyph)
+            .into();
     }
-    iced::widget::mouse_area(line)
-        .interaction(iced::mouse::Interaction::Pointer)
-        .on_press(Message::Link(url, Point::ORIGIN))
+    let words = span(words)
+        .font(font)
+        .underline(backcord_iced_kit::access::underline_links());
+    crate::piece::Piece::new(vec![words], usize::MAX, 0, Message::Link, Message::Select)
+        .size(size, (size * 1.3).round())
+        .color(ink)
+        .fill()
+        .starts(false)
+        .leads(url)
         .into()
 }
 
@@ -404,19 +420,22 @@ pub(super) fn embed<'a>(
     };
     let mut words: Vec<Element<'a, Message>> = Vec::new();
     if !embed.provider.is_empty() {
-        let provider = text(embed.provider.as_str()).size(12).color(theme.text);
-        words.push(leads(provider, goes(&embed.provider, &embed.provider_url)));
+        words.push(leads(
+            embed.provider.as_str().into(),
+            (12.0, REGULAR, theme.text),
+            goes(&embed.provider, &embed.provider_url),
+        ));
     }
     if !embed.author.is_empty() {
-        let author = text(crate::markdown::shortcodes(&embed.author).into_owned())
-            .size(14)
-            .font(SEMIBOLD)
-            .color(theme.text);
         words.push(with_icon(
             ctx,
             embed.author_icon.as_deref(),
             AUTHOR_ICON,
-            leads(author, goes(&embed.author, &embed.author_url)),
+            leads(
+                crate::markdown::shortcodes(&embed.author),
+                (14.0, SEMIBOLD, theme.text),
+                goes(&embed.author, &embed.author_url),
+            ),
         ));
     }
     // DeArrow: a YouTube video's title as its community wrote it.
@@ -430,24 +449,24 @@ pub(super) fn embed<'a>(
         } else {
             theme.link
         };
-        let title = ctx.body_view(title, index, numbered(title), small(16.0, ink));
-        words.push(leads(title, goes(&embed.title, &embed.url)));
-    } else if !embed.title.is_empty() {
-        let shown = dearrowed;
-        let title = text(
-            crate::markdown::shortcodes(shown.as_deref().unwrap_or(&embed.title)).into_owned(),
-        )
-        .size(16)
-        .font(SEMIBOLD);
+        let (part, look) = (numbered(title), small(16.0, ink));
         words.push(if embed.url.is_empty() {
-            title.color(theme.text).into()
+            ctx.body_view(title, index, part, look)
         } else {
-            button(title.color(theme.link))
-                .padding(0)
-                .on_press(Message::Link(goes(&embed.title, &embed.url), Point::ORIGIN))
-                .style(|_, _| button::Style::default())
-                .into()
+            let link = goes(&embed.title, &embed.url);
+            ctx.title_view(title, index, part, look, link)
         });
+    } else if let Some(shown) = dearrowed {
+        let ink = if embed.url.is_empty() {
+            theme.text
+        } else {
+            theme.link
+        };
+        words.push(leads(
+            crate::markdown::shortcodes(&shown).into_owned().into(),
+            (16.0, SEMIBOLD, ink),
+            goes(&embed.title, &embed.url),
+        ));
     }
     if !laid.description.parts.is_empty() && !embed.description.is_empty() {
         words.push(ctx.body_view(
@@ -501,7 +520,11 @@ pub(super) fn embed<'a>(
         );
     }
     if !footer.is_empty() {
-        let footer = text(footer).size(12).font(MEDIUM).color(theme.text);
+        let footer = text(footer)
+            .size(12)
+            .font(MEDIUM)
+            .color(theme.text)
+            .wrapping(text::Wrapping::WordOrGlyph);
         card = card.push(with_icon(
             ctx,
             embed.footer_icon.as_deref(),

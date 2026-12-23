@@ -554,20 +554,20 @@ struct Lit {
     bounds: iced::Rectangle,
     radius: f32,
     ring: (Color, Color),
-    from: iced::Vector,
+    from: crate::widgets::tile_motion::Way,
     since: std::time::Instant,
 }
 
 impl Glows {
     /// The glow of the tile at `bounds` (from the layer's top left), its
     /// corners `radius` round, ringed in `ring` (top and foot), gliding
-    /// `from` an offset `since` as the tile does.
+    /// `from` its way off `since` as the tile does.
     pub fn push(
         &mut self,
         bounds: iced::Rectangle,
         radius: f32,
         ring: (Color, Color),
-        from: iced::Vector,
+        from: crate::widgets::tile_motion::Way,
         since: std::time::Instant,
     ) {
         self.lit.push(Lit {
@@ -615,8 +615,8 @@ impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Glows {
             if reach <= 0.0 {
                 continue;
             }
-            let off = crate::widgets::tile_motion::glided(lit.from, lit.since, now);
-            let bounds = lit.bounds + (origin - iced::Point::ORIGIN) + off;
+            let way = crate::widgets::tile_motion::glided(lit.from, lit.since, now);
+            let bounds = way.over(lit.bounds) + (origin - iced::Point::ORIGIN);
             let iced::Rectangle {
                 x,
                 y,
@@ -640,7 +640,7 @@ impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Glows {
             for band in bands {
                 if let Some(band) = band.intersection(viewport) {
                     renderer.with_layer(band, |renderer| {
-                        shadows(renderer, bounds, lit.radius, &glows);
+                        shadows(renderer, bounds, lit.radius * way.scale, &glows);
                     });
                 }
             }

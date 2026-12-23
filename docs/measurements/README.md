@@ -201,6 +201,22 @@ moving pictures, a speaker's glow) redraw their own widgets with
 `request_redraw_at` and build nothing; the tree is built again only after
 a message.
 
+Drawing on the window itself: run a `measure` build with
+`BACKCORD_LOG=debug` and read the CPU renderer's frame trace
+(`frames.rs`), or with the GPU's `scripts/measure-windows.ps1 -Seconds
+20` while a wheel scrolls the member list of a server whose names have
+gradient roles, then a channel in a language whose letters haven't shown
+yet: the main thread's share is the list's words drawn and the glyphs made.
+Do it with BACKCORD in front and with another window in front.
+
+With the GPU renderer, the `perf:` line and DevTools' Performance also say
+how many layers' texts were prepared and how many were drawn again as they
+were (`iced_wgpu::text_layers`). With a moving avatar on screen and nothing
+else changing, nearly all are kept: each trim of the glyph atlas, at most
+every 120 frames that prepared some text, has them all prepared once.
+`cargo test -p iced_wgpu -- --ignored kept_text` compares the pixels on the
+graphics card.
+
 ## The GPU renderer's share on Windows
 
 On Windows most of what Task Manager shows for BACKCORD is the GPU

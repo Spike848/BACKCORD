@@ -460,6 +460,26 @@ impl Tracker {
             })
             .map(|channel| channel.id.as_str())
             .chain(tracker.private.iter().map(|private| private.id.as_str()))
+            // A server in an outage has no channels until it's back.
+            .chain(
+                earlier
+                    .iter()
+                    .filter(|known| {
+                        tracker
+                            .servers
+                            .iter()
+                            .any(|server| server.id == known.id && server.unavailable)
+                    })
+                    .flat_map(|known| {
+                        known
+                            .server
+                            .text_channels
+                            .iter()
+                            .chain(&known.server.voice_channels)
+                            .chain(&known.server.threads)
+                    })
+                    .map(|channel| channel.id.as_str()),
+            )
             .collect();
         let channels: HashSet<String> = channels.into_iter().map(str::to_owned).collect();
         tracker
@@ -689,6 +709,14 @@ impl Tracker {
 
     /// Applies one dispatched event; returns whether anything visible changed.
     pub(super) fn apply(&mut self, event: &Event, data: &Value) -> bool {
+        if *event == Event::MessageCreate {
+            let author = data["author"]["id"].as_str().unwrap_or_default();
+            self.unreads.hushed = self
+                .blocked
+                .iter()
+                .chain(&self.ignored)
+                .any(|user| user == author);
+        }
         let unreads = self.unreads.apply(event, data, &self.me, &self.my_roles);
         if unreads {
             match (event, data["guild_id"].as_str()) {
@@ -899,7 +927,9 @@ impl Tracker {
             }
             Event::RelationshipRemove => {
                 let id = data["id"].as_str().or_else(|| data["user_id"].as_str());
+                let known = self.friends.len();
                 self.friends.retain(|friend| Some(friend.as_str()) != id);
+                let unfriended = self.friends.len() != known;
                 self.people_sets = std::sync::OnceLock::new();
                 self.people_generation += 1;
                 self.blocked.retain(|blocked| Some(blocked.as_str()) != id);
@@ -908,6 +938,9 @@ impl Tracker {
                     self.requests.remove(id);
                     self.nicknames.remove(id);
                     self.friends_since.remove(id);
+                    if unfriended {
+                        self.forget_unheard_presence(id);
+                    }
                 }
                 true
             }
@@ -1185,7 +1218,16 @@ impl Tracker {
                     .map(|private| private.recipients.clone());
                 self.private.retain(|private| private.id != id);
                 self.people_sets = std::sync::OnceLock::new();
-                if *event != Event::ChannelDelete {
+                // A group left during its call hears no more of the call,
+                // CALL_DELETE included.
+                if *event == Event::ChannelDelete {
+                    if self.calls.remove(id).is_some() {
+                        self.voice_mut()
+                            .retain(|(guild, _), entry| guild != PRIVATE || entry.channel != id);
+                    }
+                    self.previews.remove(id);
+                    self.previews_asked.remove(id);
+                } else {
                     self.put_private(data);
                     if let Some(people) = people
                         && let Some(private) =
@@ -1288,8 +1330,13 @@ impl Tracker {
                 };
                 if *event == Event::ChannelDelete {
                     server.remove_channel(id);
+                    server.stages.retain(|stage| stage.channel != id);
                     self.voice_start(id, None);
                     self.voice_status_set(id, None);
+                    // An Activity there gets no last update either.
+                    if self.voice_activities.contains_key(id) {
+                        Arc::make_mut(&mut self.voice_activities).remove(id);
+                    }
                     // Those still in it, whose leaving may come after, go
                     // with it rather than show in voice somewhere unlisted.
                     self.voice_mut().retain(|_, entry| entry.channel != id);
@@ -2175,6 +2222,21 @@ impl Tracker {
         true
     }
 
+    /// Someone no longer a friend, in no server this account shares with
+    /// them as far as it knows: Discord says nothing more of whether
+    /// they're around, and their DM would show them online for good.
+    fn forget_unheard_presence(&mut self, user: &str) {
+        let heard = {
+            let names = self.read_names();
+            self.servers
+                .iter()
+                .any(|server| names.knows_member(&server.id, user))
+        };
+        if !heard && self.presences.remove(user).is_some() {
+            crate::platforms::set(user, crate::platforms::Clients::default());
+        }
+    }
+
     /// Learns someone's presence; returns whether it changed.
     fn presence(&mut self, user: Option<&str>, data: &Value) -> bool {
         let Some(user) = user else {
@@ -2272,7 +2334,11 @@ impl Tracker {
         let channel = message["channel_id"].as_str().unwrap_or_default();
         let guild = message["guild_id"].as_str();
         let author = message["author"]["id"].as_str().unwrap_or_default();
-        let unwanted = self.blocked.iter().any(|blocked| blocked == author)
+        let unwanted = self
+            .blocked
+            .iter()
+            .chain(&self.ignored)
+            .any(|hushed| hushed == author)
             || self
                 .private
                 .iter()
@@ -2354,7 +2420,11 @@ impl Tracker {
             && self.status != DO_NOT_DISTURB
             && reaction["message_author_id"].as_str() == Some(self.me.as_str())
             && user != self.me
-            && !self.blocked.iter().any(|blocked| blocked == user)
+            && !self
+                .blocked
+                .iter()
+                .chain(&self.ignored)
+                .any(|hushed| hushed == user)
             && !self
                 .private
                 .iter()
@@ -2629,7 +2699,10 @@ impl Tracker {
                     self.friends_since.insert(id.to_owned(), since);
                 }
             }
-            BLOCKED => self.blocked.push(id.to_owned()),
+            BLOCKED => {
+                self.blocked.push(id.to_owned());
+                self.forget_unheard_presence(id);
+            }
             INCOMING_REQUEST | OUTGOING_REQUEST => {
                 let spam = relationship["is_spam_request"].as_bool().unwrap_or(false);
                 let since = relationship["since"]
@@ -3163,7 +3236,7 @@ impl Tracker {
         published.reserve(self.servers.len());
         let mut servers = Vec::with_capacity(self.servers.len());
         let now = now_ms();
-        let edits = crate::localedit::version();
+        let edits = crate::localedit::version() * 2 + u64::from(ready::god_mode());
         for server in &self.servers {
             let roles = self.my_roles.get(&server.id).map_or(&[][..], Vec::as_slice);
             let timeout = names
@@ -3580,6 +3653,81 @@ mod tests {
         // Nobody left in it, it has ended.
         assert!(tracker.apply(&Event::EmbeddedActivityUpdateV2, &instance(&[])));
         assert_eq!(activities(&mut tracker), None);
+        // Its channel deleted, no last update comes: it goes with it.
+        assert!(tracker.apply(&Event::EmbeddedActivityUpdateV2, &instance(&["2"])));
+        assert_eq!(activities(&mut tracker), Some(vec![1]));
+        tracker.apply(
+            &Event::ChannelDelete,
+            &json!({"id": "11", "guild_id": "10", "type": 2}),
+        );
+        assert_eq!(activities(&mut tracker), None);
+    }
+
+    /// A stage's channel deleted while it's live takes the stage along.
+    #[test]
+    fn a_stage_goes_with_its_channel() {
+        let ready = json!({
+            "user": {"id": "1"},
+            "guilds": [{"id": "10", "properties": {"name": "Test"}, "channels": [
+                {"id": "11", "name": "Hall", "type": 13, "position": 0},
+            ]}],
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let stage = json!({"id": "90", "guild_id": "10", "channel_id": "11", "topic": "News"});
+        assert!(tracker.apply(&Event::StageInstanceCreate, &stage));
+        assert_eq!(tracker.servers[0].stages.len(), 1);
+        tracker.apply(
+            &Event::ChannelDelete,
+            &json!({"id": "11", "guild_id": "10", "type": 13}),
+        );
+        assert!(tracker.servers[0].stages.is_empty());
+    }
+
+    /// Leaving a group while its call goes on: no CALL_DELETE comes, and
+    /// its people used to stay in voice for good.
+    #[test]
+    fn a_group_left_takes_its_call_along() {
+        let ready = json!({
+            "user": {"id": "1", "username": "me"},
+            "users": [{"id": "2", "username": "ann"}],
+            "private_channels": [{"id": "20", "type": 3, "recipient_ids": ["2"]}],
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        tracker.apply(
+            &Event::CallCreate,
+            &json!({"channel_id": "20", "ringing": ["1"], "voice_states": [
+                {"user_id": "2", "channel_id": "20", "session_id": "s"},
+            ]}),
+        );
+        assert_eq!(tracker.snapshot().voice["20"].len(), 1);
+        tracker.apply(&Event::ChannelDelete, &json!({"id": "20", "type": 3}));
+        assert!(tracker.snapshot().voice.is_empty());
+        assert!(tracker.calls.is_empty());
+    }
+
+    /// Someone unfriended is told of no more: their DM showed them as they
+    /// were then, for good.
+    #[test]
+    fn a_friend_removed_shows_no_presence_left_behind() {
+        let ready = json!({
+            "user": {"id": "1", "username": "me"},
+            "users": [{"id": "970003", "username": "ann"}],
+            "relationships": [{"id": "970003", "type": 1}],
+            "private_channels": [{"id": "20", "type": 1, "recipient_ids": ["970003"]}],
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        tracker.apply(
+            &Event::PresenceUpdate,
+            &json!({"user": {"id": "970003"}, "status": "online",
+                    "client_status": {"web": "online"}}),
+        );
+        assert!(tracker.snapshot().conversations[0].presence.is_some());
+        tracker.apply(
+            &Event::RelationshipRemove,
+            &json!({"id": "970003", "type": 1}),
+        );
+        assert_eq!(tracker.snapshot().conversations[0].presence, None);
+        assert!(crate::platforms::of("970003").is_empty());
     }
 
     #[test]

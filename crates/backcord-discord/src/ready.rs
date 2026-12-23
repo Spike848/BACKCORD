@@ -1777,7 +1777,15 @@ static FREE_WILL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 
 /// Turns Better God Mode on or off.
 pub fn set_god_mode(on: bool) {
-    GOD_MODE.store(on, std::sync::atomic::Ordering::Relaxed);
+    if GOD_MODE.swap(on, std::sync::atomic::Ordering::Relaxed) != on {
+        // The session publishes again, with the new access.
+        crate::localedit::touched();
+    }
+}
+
+/// Whether Better God Mode is on.
+pub(crate) fn god_mode() -> bool {
+    GOD_MODE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Turns Permission Free Will on or off.

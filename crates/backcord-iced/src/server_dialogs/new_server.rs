@@ -34,8 +34,8 @@ const CHANNELS_HEIGHT: f32 = 240.0;
 const ICON: f32 = 72.0;
 
 /// The picture chosen for the icon, cut square: read once for each file
-/// chosen; none for one that doesn't read.
-fn chosen_icon(path: &str) -> Option<iced::advanced::image::Handle> {
+/// chosen; none for one that doesn't read. Edit Group shows its own so too.
+pub(super) fn chosen_icon(path: &str) -> Option<iced::advanced::image::Handle> {
     use std::cell::RefCell;
     type Made = Option<(String, Option<iced::advanced::image::Handle>)>;
     thread_local! {

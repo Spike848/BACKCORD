@@ -76,6 +76,24 @@ Changes, marked `BACKCORD port` in the source:
   read in the next frame when the app asks.
 - `src/image/cache.rs`: the image worker's thread has a name,
   `backcord-gpu-images`.
+- `src/text.rs` `State`: one scaler context (`swash`) for every glyph drawn,
+  so its fonts and hinting instances stay between texts and frames, as
+  iced_tiny_skia's patch 16. Stock made one for each layer's text each frame.
+- `src/text.rs` `Slot`, `Upkeep`, `same`, `src/errors.rs` `count`: a group's
+  text is drawn again as it was prepared while its words (by identity, not
+  `==`), places, colours, clip, transformation, scale and window size stay.
+  Preparing marks its glyphs in use in the atlas the windows share, and only
+  `TextAtlas::trim` takes the marks away, so a kept text's glyphs can't be
+  evicted before one; a trim is a new version, after which every window
+  prepares all its text once. It comes after a frame that prepared some text,
+  when four frames' worth of words changed, after 120 such frames, or when
+  the atlas is full. Growing moves no glyph. An error of the device's has
+  everything prepared again. `text_layers` counts the groups prepared and
+  kept. Stock prepared every text each frame, for a spinner's turn too, and
+  trimmed after each; and a text that found no room shifted those after it
+  onto each other's layers. The pixels are compared with a new renderer's by
+  `kept_text_looks_as_text_prepared_anew`, ignored as it starts the graphics
+  card.
 - `src/fade.rs` (new), the `draw_*` methods in `src/layer.rs`: `set_fade`,
   a part of its alpha that every quad, text and picture drawn keeps, for a
   group fading in.

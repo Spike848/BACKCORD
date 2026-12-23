@@ -1,5 +1,5 @@
-//! The plug-ins of the "mp4" batch, each off unless turned on: Muted Mic
-//! Alert, Call Sleep Timer, Input Mode per Channel and Unmirrored Camera.
+//! The plug-ins of the "mp4" batch, each off unless turned on:
+//! Call Sleep Timer, Input Mode per Channel and Unmirrored Camera.
 //! Kept in layout.json as mp4_on and mp4_text, by key; what the voice ones
 //! do is the window's (crate::mp4_voice).
 
@@ -15,7 +15,6 @@ use crate::{app::Message, ctx::Cx, form, layout::Prefs};
 /// One of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mp4 {
-    MutedMicAlert,
     SleepTimer,
     InputModePerChannel,
     UnmirroredCamera,
@@ -31,15 +30,12 @@ pub enum Mp4 {
 pub const SLEEP_MINUTES: &str = "sleep_minutes";
 pub const SLEEP_CHOICES: [u64; 6] = [15, 30, 45, 60, 90, 120];
 pub const SLEEP_DEFAULT: u64 = 60;
-/// Muted Mic Alert's sensitivity: 0 low, 1 medium, 2 high.
-pub const ALERT_LEVEL: &str = "muted_alert_level";
 /// What an input mode rule is kept under, before the id of its voice
 /// channel, DM or server: "ptt" or "voice".
 pub const INPUT_MODE: &str = "input_mode:";
 
 impl Mp4 {
-    pub const ALL: [Mp4; 10] = [
-        Mp4::MutedMicAlert,
+    pub const ALL: [Mp4; 9] = [
         Mp4::SleepTimer,
         Mp4::InputModePerChannel,
         Mp4::UnmirroredCamera,
@@ -54,7 +50,6 @@ impl Mp4 {
     /// Its key in mp4_on.
     pub fn key(self) -> &'static str {
         match self {
-            Mp4::MutedMicAlert => "muted_mic_alert",
             Mp4::SleepTimer => "call_sleep_timer",
             Mp4::InputModePerChannel => "input_mode_per_channel",
             Mp4::UnmirroredCamera => "unmirrored_camera",
@@ -69,7 +64,6 @@ impl Mp4 {
 
     pub fn name(self) -> &'static str {
         match self {
-            Mp4::MutedMicAlert => "Muted Mic Alert",
             Mp4::SleepTimer => "Call Sleep Timer",
             Mp4::InputModePerChannel => "Input Mode per Channel",
             Mp4::UnmirroredCamera => "Unmirrored Camera",
@@ -84,9 +78,6 @@ impl Mp4 {
 
     pub fn about(self) -> &'static str {
         match self {
-            Mp4::MutedMicAlert => {
-                "Plays the mute sound when you talk in a call while your microphone is muted."
-            }
             Mp4::SleepTimer => {
                 "Leaves each call after the time you choose, from 15 to 120 minutes, and tells you a minute before."
             }
@@ -119,7 +110,7 @@ impl Mp4 {
 
     pub fn group(self) -> PluginGroup {
         match self {
-            Mp4::MutedMicAlert | Mp4::SleepTimer | Mp4::InputModePerChannel => PluginGroup::Voice,
+            Mp4::SleepTimer | Mp4::InputModePerChannel => PluginGroup::Voice,
             Mp4::UnmirroredCamera => PluginGroup::Streams,
             Mp4::SortFriendsByDate => PluginGroup::People,
             Mp4::ForumNewFirst | Mp4::AutomodContext => PluginGroup::Servers,
@@ -138,12 +129,7 @@ impl Mp4 {
 
 /// Whether mp4 is on.
 pub fn is_on(prefs: &Prefs, mp4: Mp4) -> bool {
-    prefs
-        .mp4_on
-        .get(mp4.key())
-        .copied()
-        // On until turned off.
-        .unwrap_or(mp4 == Mp4::MutedMicAlert)
+    prefs.mp4_on.get(mp4.key()).copied().unwrap_or(false)
 }
 
 /// A setting as written.
@@ -158,13 +144,6 @@ pub fn sleep_minutes(prefs: &Prefs) -> u64 {
         .ok()
         .filter(|minutes| SLEEP_CHOICES.contains(minutes))
         .unwrap_or(SLEEP_DEFAULT)
-}
-
-/// Muted Mic Alert's sensitivity, 0 to 2; medium unless set.
-pub fn alert_level(prefs: &Prefs) -> usize {
-    text(prefs, ALERT_LEVEL)
-        .parse()
-        .map_or(1, |level: usize| level.min(2))
 }
 
 /// The input mode rule of id, a voice channel's, a DM's or a server's:
@@ -386,19 +365,6 @@ impl<'a> Page<'a> {
             |key: &str, text: String| pref(Pref::Mp4(Setting::Text(key.to_owned(), text)));
         let mut options: Vec<Element<'a, Message>> = Vec::new();
         match mp4 {
-            Mp4::MutedMicAlert => {
-                options.push(form::heading(theme, tr("SENSITIVITY")));
-                options.push(choices(
-                    theme,
-                    &["Low", "Medium", "High"].map(tr),
-                    alert_level(prefs),
-                    |index| set_text(ALERT_LEVEL, index.to_string()),
-                ));
-                options.push(form::note(
-                    theme,
-                    tr("How loud the microphone must hear you before the sound plays. Nothing plays while you're deafened."),
-                ));
-            }
             Mp4::SleepTimer => {
                 options.push(form::heading(theme, tr("LEAVE THE CALL AFTER")));
                 let minutes = sleep_minutes(prefs);
@@ -645,11 +611,7 @@ mod tests {
         let mut prefs = Prefs::default();
         let mut keys = Vec::new();
         for mp4 in Mp4::ALL {
-            assert_eq!(
-                is_on(&prefs, mp4),
-                mp4 == Mp4::MutedMicAlert,
-                "{mp4:?} starts off, but Muted Mic Alert"
-            );
+            assert!(!is_on(&prefs, mp4), "{mp4:?} starts off");
             assert!(!mp4.name().is_empty() && mp4.about().ends_with('.'));
             keys.push(mp4.key());
         }
@@ -696,11 +658,8 @@ mod tests {
     fn settings_read_as_written_or_their_defaults() {
         let mut prefs = Prefs::default();
         assert_eq!(sleep_minutes(&prefs), 60);
-        assert_eq!(alert_level(&prefs), 1);
         prefs.mp4_text.insert(SLEEP_MINUTES.into(), "15".into());
-        prefs.mp4_text.insert(ALERT_LEVEL.into(), "9".into());
         assert_eq!(sleep_minutes(&prefs), 15);
-        assert_eq!(alert_level(&prefs), 2);
         prefs.mp4_text.insert(SLEEP_MINUTES.into(), "7".into());
         assert_eq!(sleep_minutes(&prefs), 60, "not one of the choices");
         assert_eq!(input_rule(&prefs, "room"), None);

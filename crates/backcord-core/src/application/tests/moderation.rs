@@ -89,6 +89,7 @@ fn moderation_lists_safety_setup_with_manage_server_the_log_with_its_permission_
             SettingsSection::BoostPerks,
             SettingsSection::Members,
             SettingsSection::Invites,
+            SettingsSection::Access,
             SettingsSection::Safety,
             SettingsSection::AutoMod,
             SettingsSection::Template
@@ -479,6 +480,7 @@ fn a_pinned_message_unpins_from_the_pins_once_asked_with_pin_messages() {
         app.state.pins = Some(Pins {
             room: room.into(),
             messages: Some(Ok(vec![message("d:7", false), message("d:8", false)])),
+            ..Default::default()
         });
     };
     let ask = |app: &mut Application, item: &str| {

@@ -250,7 +250,7 @@ fn unescape(text: &str) -> Cow<'_, str> {
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         let after = &rest[at..];
-        let Some(end) = after.find(';').filter(|end| *end <= 10) else {
+        let Some(end) = after.bytes().take(11).position(|byte| byte == b';') else {
             out.push('&');
             rest = &after[1..];
             continue;

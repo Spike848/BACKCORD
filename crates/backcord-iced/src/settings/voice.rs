@@ -1214,7 +1214,7 @@ impl<'a> Page<'a> {
             let (left, right) = (form::page(microphone_side), form::group(speaker_side));
             // The two columns' rows of choices need the page's whole width:
             // in a smaller window, or a zoomed one, one goes under the other.
-            parts.push(if self.cx.look.window.width < super::BESIDE {
+            parts.push(if super::narrow(self.cx.look.window) {
                 form::page([left, right])
             } else {
                 form::halves(left, right)
@@ -1295,7 +1295,9 @@ impl<'a> Page<'a> {
                         backcord_iced_kit::i18n::tr("Test video")
                     },
                     Kind::Plain,
-                    (!state.cameras.is_empty()).then(|| voice_message(Event::TestCamera)),
+                    // One unplugged while it films can still be stopped.
+                    (settings.voice.filming() || !state.cameras.is_empty())
+                        .then(|| voice_message(Event::TestCamera)),
                 )
                 .small()
                 .into()]),
@@ -1945,7 +1947,7 @@ impl<'a> Page<'a> {
                 Board {
                     title: backcord_iced_kit::i18n::tr("Choose an entrance sound"),
                     groups: matching(groups, ""),
-                    loading: groups.is_empty(),
+                    loading: catalog.is_none(),
                     note: None,
                     extras: false,
                     search: None,
@@ -2039,12 +2041,19 @@ impl<'a> Page<'a> {
         } else {
             format!("{delay} ms")
         };
+        let mut keybind = vec![
+            form::heading(theme, backcord_iced_kit::i18n::tr("PUSH TO TALK KEYBIND")),
+            form::buttons([form::capture(theme, key, recorded, 200.0), button]),
+            form::note(theme, backcord_iced_kit::i18n::t(note)),
+        ];
+        if !recording
+            && let Some(same) =
+                super::keybinds::same_keys_note(self.cx.layout, super::keybinds::Target::Talk)
+        {
+            keybind.push(form::error(theme, same).into());
+        }
         vec![
-            form::group([
-                form::heading(theme, backcord_iced_kit::i18n::tr("PUSH TO TALK KEYBIND")),
-                form::buttons([form::capture(theme, key, recorded, 200.0), button]),
-                form::note(theme, backcord_iced_kit::i18n::t(note)),
-            ]),
+            form::group(keybind),
             form::group([
                 form::heading(
                     theme,

@@ -37,6 +37,8 @@ use crate::{
 
 /// The popout's width, the gap over it, and a row's height.
 const WIDTH: f32 = 420.0;
+/// The most a filter's hint takes of its row, so its name keeps its own.
+const HINT: f32 = 250.0;
 const GAP: f32 = 6.0;
 const ROW: f32 = 34.0;
 /// Its list, which the keys scroll: the room between its lines, a
@@ -935,14 +937,18 @@ fn row_view<'a>(ctx: Ctx<'a>, row: &Row, index: usize, lit: bool) -> Element<'a,
             container(label((*name).to_owned()))
                 .width(Length::Fill)
                 .clip(true),
-            rich_text::<Message, _, _, _>(vec![
-                iced::widget::span(*key)
-                    .font(SEMIBOLD)
-                    .color(theme.secondary),
-                iced::widget::span(format!(" {hint}")).color(theme.muted),
-            ])
-            .size(14)
-            .wrapping(text::Wrapping::None),
+            container(
+                rich_text::<Message, _, _, _>(vec![
+                    iced::widget::span(*key)
+                        .font(SEMIBOLD)
+                        .color(theme.secondary),
+                    iced::widget::span(format!(" {hint}")).color(theme.muted),
+                ])
+                .size(14)
+                .wrapping(text::Wrapping::None)
+            )
+            .max_width(HINT)
+            .clip(true),
         ]
         .spacing(8)
         .align_y(Alignment::Center)
@@ -958,10 +964,13 @@ fn row_view<'a>(ctx: Ctx<'a>, row: &Row, index: usize, lit: bool) -> Element<'a,
             ))
             .width(Length::Fill)
             .clip(true),
-            text(backcord_iced_kit::i18n::tr("dates, author type, and more"))
-                .size(14)
-                .color(theme.muted)
-                .wrapping(text::Wrapping::None),
+            container(
+                crate::elide::elide(backcord_iced_kit::i18n::tr("dates, author type, and more"))
+                    .size(14)
+                    .color(theme.muted),
+            )
+            .width(Length::Shrink)
+            .max_width(HINT),
         ]
         .spacing(8)
         .align_y(Alignment::Center)

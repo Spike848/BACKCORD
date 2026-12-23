@@ -251,13 +251,6 @@ impl Application {
                 if kind == MassKind::LeaveServers {
                     dialog.picked.clear();
                 }
-                let rooms = dialog.dms.clone();
-                if kind == MassKind::CloseDms {
-                    // Closed, they aren't pinned or in folders either.
-                    self.state.pinned.retain(|id| !rooms.contains(id));
-                    self.state.leave_dm_folders(&rooms);
-                    self.state.people_changed();
-                }
                 if self.state.preview {
                     let done = steps.len();
                     self.mass_done(done, 0);

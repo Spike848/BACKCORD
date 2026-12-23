@@ -78,7 +78,8 @@ nothing. A page or list Discord didn't send says why with Try Again
   locked, with Discord's words why under its lock; the others move by
   dragging their handle, which shows under the pointer, or from More. A row is 61 px with a line under it,
   its mark the role's icon, or a shield in the role's colour. Edit opens the
-  editor beside every role (Back and Create Role over them, each with its
+  editor beside every role, or alone under Back where the page is under
+  560 px wide (Back and Create Role over them, each with its
   colour's dot and its lock, @everyone last), the two scrolling apart: the
   role's name, a notice for a locked or managed role, and the Display
   (name, Role Style's Solid, Gradient and Holographic tiles, each a small
@@ -125,6 +126,9 @@ nothing. A page or list Discord didn't send says why with Try Again
   list, with those Discord refused still selected, and a list with none its drawing and Discord's words. The footer:
   the page size, how many in all, and the pages by number, seven at most,
   those past what Discord sent waiting their turn.
+- Access (`server_settings/access.rs`): how people join, to read; Server
+  Rules, a switch over rows with a field each, dragged by their dots
+  (`Reorder`), Add a Rule and examples; and Age-Restricted Server.
 - Invites: Pause or Enable Invites (Security Actions: how long, invites,
   DMs, Save once changed), Create Invite Link (the invite dialog), chips
   for paused invites and DMs with the time left, and
@@ -207,7 +211,9 @@ nothing. A page or list Discord didn't send says why with Try Again
   card for each, under the channel it posts in, with its avatar, its name
   and when and by whom it was made; a click opens it with its avatar (a
   press chooses a picture, Remove takes it away) beside its name and its
-  channel's dropdown, Copy Webhook URL (as a secret, `copy_secret`), Delete Webhook and Save Changes; with none, Create
+  channel's dropdown, Copy Webhook URL (as a secret, `copy_secret`), Delete Webhook and Save Changes (in a
+  page under 480 px wide one under another, the buttons on as many lines
+  as they take); with none, Create
   Webhook in the middle. Delete asks
   Discord's question first. Channels Followed: the same cards, each with
   its channel and server, opening to its name, where it posts and
@@ -298,7 +304,8 @@ Delete as they were while Discord was last online (the core names no page
 while it's away, and the sidebar stays as it was), takes the keys from the
 composer as it opens and gives them back when it closes. The form kit's
 `Unsaved` bar saves the page's draft, and leaving the page or the
-settings with changes shakes it. Escape closes an open list, then Add,
+settings with changes shakes it; after two tries it says the next closes
+the settings without them. Escape closes an open list, then Add,
 then the question, then the settings.
 
 - Overview: the name, and for a text channel the topic as an `area`,
@@ -317,9 +324,12 @@ then the question, then the settings.
   the chosen one's permissions in Discord's groups, each a `tri_line`
   (denied, left to the roles, or allowed; locked with Discord's words
   where this account lacks it), then Remove for any but @everyone.
+- In a window under 640 px high Permissions scrolls whole, its lists at
+  their full height. A member's overwrite shows their avatar.
 - Invites (a channel's, with Manage Channels): Discord's note, then the
   server Invites page's headings and rows, each revoked by its X;
-  Loading... until they come.
+  Loading... until they come, or why they didn't, with Try Again
+  (`server_settings::unsent`), as Overview and Integrations have it.
 - Integrations (a text channel's, with Manage Webhooks): the server
   settings' Webhooks page (`server_settings/webhooks.rs`'s `Hooks`) for
   the channel's own webhooks, with its delete question over the page;

@@ -1188,6 +1188,37 @@ fn apps_row(app: &App) -> Option<MenuRow> {
     })
 }
 
+/// A message's menu, or the picker of a reaction to it, goes as the message
+/// is deleted between `old` and `now`, its timeline's lists: nothing in
+/// either would do anything any more. Nothing is looked for while neither
+/// is open.
+pub fn close_deleted(
+    app: &mut App,
+    old: &crate::app::Messages,
+    now: &crate::app::Messages,
+) -> Task<Message> {
+    use backcord_core::application::deleted_since;
+    let reacting = app.win.picker.get().is_some_and(|picker| {
+        matches!(&picker.target, crate::picker::Target::React(item, _)
+            if deleted_since(old, now, item))
+    });
+    if reacting {
+        let mut cx = crate::ctx::cx!(app);
+        app.win.picker.close(&mut cx, crate::slot::Why::User);
+    }
+    let gone = app
+        .win
+        .menu
+        .as_ref()
+        .and_then(|menu| menu.item.as_deref())
+        .is_some_and(|item| deleted_since(old, now, item));
+    if !gone {
+        return Task::none();
+    }
+    app.win.menu = None;
+    crate::composer::refocus(app)
+}
+
 /// A message's menu opened before its room's apps' commands came: its
 /// Apps row goes in where it would have been, once they have, and the
 /// rest of the menu (a picture's rows, the light, an open submenu)

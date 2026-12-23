@@ -16,7 +16,7 @@ use crate::{
     controls::{self, placed},
     fonts::{BOLD, ITALIC, MEDIUM, SEMIBOLD, shown_name, style_font},
     looks::{self, Chip},
-    markdown::Look,
+    markdown::{After, Look},
     media::Gallery,
     pictures::{Face, Icon},
     piece::Piece,
@@ -32,6 +32,7 @@ pub mod attachments;
 mod embed;
 mod event;
 mod game_invite;
+mod gift;
 pub mod glow;
 pub mod hover_bar;
 mod invite;
@@ -47,6 +48,7 @@ pub use attachments::files;
 pub use embed::estimate as embed_estimate;
 pub use event::EVENT_CARD;
 pub use game_invite::GAME_INVITE_CARD;
+pub use gift::GIFT_CARD;
 pub use invite::INVITE_CARD;
 pub use linked::LINKED_CARD;
 pub use quest::QUEST_CARD;
@@ -78,6 +80,10 @@ const REACTION_EMOJI: u32 = 18;
 pub const PICTURE_RADIUS: f32 = 8.0;
 /// A message's sticker, as Discord draws it whatever size its picture is.
 pub const STICKER: f32 = 160.0;
+/// The bar beside what a forward carries, and the room it takes with the
+/// space after it.
+const FORWARD_BAR: f32 = 4.0;
+pub const FORWARD_INSET: f32 = 16.0;
 /// The play mark over a video's poster.
 const PLAY_BADGE: f32 = 48.0;
 /// The reply spine's square.
@@ -300,35 +306,27 @@ pub fn message_content<'a>(
             );
         }
     }
-    if message.forwarded {
-        // Who wrote the original and where, as far as known, after the
-        // word, as Discord's client shows the place.
-        let mut said = backcord_iced_kit::i18n::tr("Forwarded").to_owned();
-        if let Some(from) = &message.forwarded_from {
-            if let Some(author) = &from.author {
-                said.push_str(" · ");
-                said.push_str(
-                    &backcord_iced_kit::i18n::tr("from {name}").replace("{name}", author),
-                );
-            }
-            if let Some(place) = &from.place {
-                said.push_str(" · ");
-                said.push_str(place);
-            }
-            if !from.time.is_empty() {
-                said.push_str(" · ");
-                said.push_str(&from.time);
-            }
-        }
+    // What a forward carries goes behind a bar, as in Discord: what's over
+    // it waits here meanwhile.
+    let above_forward = if message.forwarded {
         content = content.push(
             row![
                 ctx.look.glyph(Icon::Forward, 16, theme.muted),
-                text(said).size(14).font(ITALIC).color(theme.muted)
+                text(backcord_iced_kit::i18n::tr("Forwarded"))
+                    .size(14)
+                    .font(ITALIC)
+                    .color(theme.muted)
             ]
             .spacing(4)
             .align_y(Alignment::Center),
         );
-    }
+        Some(std::mem::replace(
+            &mut content,
+            column![].width(Length::Fill),
+        ))
+    } else {
+        None
+    };
     // Message Logger's versions before each edit, oldest first.
     for before in &message.history {
         content = content.push(
@@ -374,9 +372,17 @@ pub fn message_content<'a>(
         && !ctx.layout.prefs.no_edited.unwrap_or(false))
     .then(|| backcord_iced_kit::i18n::tr("(edited)"));
     // A notice's own time follows its words, as Discord's does.
-    let mark: Option<(&'a str, f32)> = match edited {
-        Some(words) => Some((words, 10.0)),
-        None if message.notice.is_some() && message.timestamp != 0 => Some((&*look.time, 12.0)),
+    let mark: Option<After<'a>> = match edited {
+        Some(words) => Some(After {
+            words,
+            size: 10.0,
+            at: message.edited_at,
+        }),
+        None if message.notice.is_some() && message.timestamp != 0 => Some(After {
+            words: &look.time,
+            size: 12.0,
+            at: message.timestamp,
+        }),
         None => None,
     };
     if editing {
@@ -395,7 +401,9 @@ pub fn message_content<'a>(
         content = content.push(if ctx.layout.collapse_long {
             // Folded, the text's end is cut off, and the mark with it: it
             // goes beside Show more then.
-            let cut_off = edited.filter(|_| look.body.ends_inline());
+            let cut_off = edited
+                .filter(|_| look.body.ends_inline())
+                .map(|words| (words, message.edited_at));
             folding(ctx, index, body, cut_off)
         } else {
             body
@@ -418,7 +426,8 @@ pub fn message_content<'a>(
         && (look.body.is_blank() || !look.body.ends_inline())
     {
         // After the text's last word otherwise.
-        content = content.push(text(edited).size(10).color(theme.muted));
+        let mark = text(edited).size(10).color(theme.muted);
+        content = content.push(dated(ctx, message.edited_at, mark));
     }
     // Encrypted Messages: a small lock under one its password opened.
     if message.sealed == chat::Sealed::Opened {
@@ -514,17 +523,18 @@ pub fn message_content<'a>(
             continue;
         }
         content = content.push(
-            container(crate::message::attachments::file_card(
-                ctx,
-                &message.item,
-                index,
-                attachment,
+            container(crate::message::attachments::covered_file(
+                ctx, message, index, attachment,
             ))
             .padding(Padding::ZERO.top(4)),
         );
     }
     if let Some(poll) = &message.poll {
         content = content.push(crate::polls::view(ctx, message, poll));
+    }
+    if let Some(NoticeKind::PollClosed(closed)) = message.notice.as_ref().map(|notice| &notice.kind)
+    {
+        content = content.push(crate::polls::closed_view(ctx, message, closed, true));
     }
     if let Some(instance) = &message.activity {
         content = content.push(activity::activity_card(ctx, instance));
@@ -546,6 +556,9 @@ pub fn message_content<'a>(
         }
         for id in &look.body.quests {
             content = content.push(quest::quest_card(ctx, id));
+        }
+        for code in &look.body.gifts {
+            content = content.push(gift::gift_card(ctx, message, code));
         }
     }
     // A card for each Discord message the text links to, unless Settings'
@@ -604,6 +617,32 @@ pub fn message_content<'a>(
     }
     if let Some(failed) = crate::components::bot_failed(ctx, message) {
         content = content.push(failed);
+    }
+    if let Some(above) = above_forward {
+        if let Some(source) = message
+            .forwarded_from
+            .as_ref()
+            .and_then(|from| forward_source(theme, from))
+        {
+            content = content.push(source);
+        }
+        let ink = iced::Color {
+            a: 0.3,
+            ..theme.text
+        };
+        content = above.push(
+            container(
+                row![
+                    controls::bar(ink, FORWARD_BAR, Length::Fill)
+                        .style(move |_| crate::style::rounded(ink, FORWARD_BAR / 2.0)),
+                    container(content)
+                        .width(Length::Fill)
+                        .padding(Padding::ZERO.left(FORWARD_INSET - FORWARD_BAR)),
+                ]
+                .height(Length::Shrink),
+            )
+            .padding(Padding::ZERO.top(2)),
+        );
     }
     if let Some(thread) = &message.thread {
         content = content.push(thread_chip(ctx, thread));
@@ -863,7 +902,11 @@ fn terminal_author<'a>(
         .find(|word| word.contains(':'))
         .unwrap_or_default();
     row![
-        words(format!("[{clock}] "), size, STAMP),
+        dated(
+            ctx,
+            message.timestamp,
+            words(format!("[{clock}] "), size, STAMP)
+        ),
         words("<", size, BRACKET),
         author_line(ctx, index, message, false),
         words(">", size, BRACKET),
@@ -953,7 +996,7 @@ fn gutter<'a>(
             NoticeKind::ThreadStarted => (Icon::Thread, theme.muted),
             NoticeKind::Call => (Icon::Phone, crate::style::good(theme)),
             NoticeKind::MissedCall => (Icon::PhoneOff, theme.danger),
-            NoticeKind::PollResult => (Icon::ChartBar, theme.muted),
+            NoticeKind::PollResult | NoticeKind::PollClosed(_) => (Icon::ChartBar, theme.muted),
             NoticeKind::Renamed | NoticeKind::IconChanged => (Icon::Pencil, theme.muted),
             NoticeKind::Boosted => (Icon::Gem, crate::style::seen(theme, crate::members::BOOST)),
             NoticeKind::Subscribed | NoticeKind::Upgraded => (
@@ -963,7 +1006,15 @@ fn gutter<'a>(
             NoticeKind::DiscoveryRemoved => (Icon::X, theme.danger),
             NoticeKind::DiscoveryRelisted => (Icon::Check, crate::style::good(theme)),
             NoticeKind::DiscoveryWarning | NoticeKind::Raid => (Icon::TriangleAlert, theme.danger),
-            NoticeKind::AutoMod | NoticeKind::Security => (Icon::Shield, theme.muted),
+            NoticeKind::AutoMod
+            | NoticeKind::Security
+            | NoticeKind::Incident
+            | NoticeKind::Report { .. }
+            | NoticeKind::ReportClosed => (Icon::Shield, theme.muted),
+            NoticeKind::InviteReminder | NoticeKind::JoinRequest => (Icon::UserPlus, theme.muted),
+            NoticeKind::FriendAccepted => (Icon::UserPlus, crate::style::good(theme)),
+            NoticeKind::StarterMissing => (Icon::Thread, theme.muted),
+            NoticeKind::VoiceHangout => (Icon::Voice, crate::style::good(theme)),
             NoticeKind::FalseAlarm => (Icon::Check, theme.muted),
             NoticeKind::Stage => (Icon::Stage, theme.muted),
             NoticeKind::Speaker => (Icon::Mic, theme.muted),
@@ -1069,17 +1120,16 @@ fn reply_line<'a>(
             && let Some(sent) = reply.item.as_deref().and_then(tc::sent_of)
         {
             let now = backcord_core::clock::now_ms() / 1000;
-            line = line.push(
-                text(backcord_iced_kit::i18n::t(backcord_core::clock::sent(
-                    sent,
-                    now,
-                    ctx.layout.prefs.twelve_hour_clock,
-                    false,
-                )))
-                .size(11)
-                .color(theme.muted)
-                .wrapping(text::Wrapping::None),
-            );
+            let when = text(backcord_iced_kit::i18n::t(backcord_core::clock::sent(
+                sent,
+                now,
+                ctx.layout.prefs.twelve_hour_clock,
+                false,
+            )))
+            .size(11)
+            .color(theme.muted)
+            .wrapping(text::Wrapping::None);
+            line = line.push(dated(ctx, sent, when));
         }
         // The tag the author wears, a little smaller than a message's.
         if let Some(tag) = ctx.state.cosmetics.tag(reply.tag.as_ref()) {
@@ -1119,9 +1169,11 @@ fn reply_line<'a>(
         .width(Length::Fill)
         .clip(true),
     );
+    // A long name stops at the row's end, in a narrow thread too.
     let line = container(line)
         .height(HEADER_LINE)
-        .align_y(Alignment::Center);
+        .align_y(Alignment::Center)
+        .clip(true);
     match &reply.item {
         Some(item) => button(line)
             .padding(0)
@@ -1494,16 +1546,22 @@ fn full_date<'a>(
     message: &ChatMessage,
     time: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    if message.timestamp == 0 {
-        return time.into();
+    dated(ctx, message.timestamp, time)
+}
+
+/// `shown` with the time `seconds` in full over it while the pointer is
+/// on it; as it is when that time isn't known.
+fn dated<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    seconds: u64,
+    shown: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    if seconds == 0 {
+        return shown.into();
     }
-    let seconds = i64::try_from(message.timestamp).unwrap_or(i64::MAX);
     iced::widget::tooltip(
-        time,
-        controls::tip(
-            ctx.look.theme,
-            backcord_core::clock::timestamp(seconds, 'F'),
-        ),
+        shown,
+        controls::tip(ctx.look.theme, crate::markdown::full_time(seconds)),
         iced::widget::tooltip::Position::Top,
     )
     .into()
@@ -1512,12 +1570,12 @@ fn full_date<'a>(
 /// A body that folds, when long messages fold: once it's a few lines past
 /// twelve, so Show more never uncovers only a line or two, it's cut to
 /// twelve with Show more under it, and `edited`, the mark cut off with the
-/// text's end.
+/// text's end and when that edit was.
 fn folding<'a>(
     ctx: crate::ctx::Ctx<'a>,
     index: usize,
     body: Element<'a, Message>,
-    edited: Option<&'a str>,
+    edited: Option<(&'a str, u64)>,
 ) -> Element<'a, Message> {
     let item = ctx.row_item(index);
     let whole = ctx.lanes.timeline.revealed.contains(&fold_key(&item));
@@ -1535,8 +1593,9 @@ fn folding<'a>(
     .on_press(Message::Timeline(crate::timeline::Event::Unfold(item)))
     .style(controls::ink_style(theme.link, theme.text));
     let mut under = row![more].spacing(6).align_y(Alignment::Center);
-    if let Some(edited) = edited.filter(|_| !whole) {
-        under = under.push(text(edited).size(10).color(theme.muted));
+    if let Some((edited, at)) = edited.filter(|_| !whole) {
+        let mark = text(edited).size(10).color(theme.muted);
+        under = under.push(dated(ctx, at, mark));
     }
     Fold::new(body, under, !whole, FOLD).into()
 }
@@ -1812,10 +1871,61 @@ fn ephemeral_line<'a>(ctx: crate::ctx::Ctx<'a>, message: &ChatMessage) -> Elemen
 }
 
 /// The room row `row`'s content has across: its timeline's width but
-/// the gutter and the room kept for its actions.
+/// the gutter and the room kept for its actions, and a forward's bar.
 pub fn content_width_of(ctx: crate::ctx::Ctx<'_>, row: usize) -> f32 {
     let (lane, _) = ctx.lane_place(row);
-    (lane.width - GUTTER - END_PAD).max(0.0)
+    let inset = if ctx
+        .row_message(row)
+        .is_some_and(|message| message.forwarded)
+    {
+        FORWARD_INSET
+    } else {
+        0.0
+    };
+    (lane.width - GUTTER - END_PAD - inset).max(0.0)
+}
+
+/// What a forward's foot says of its original: where it is, who wrote it
+/// and when, as far as known; empty with none of them.
+fn forward_words(from: &chat::ForwardedFrom) -> String {
+    let author = from
+        .author
+        .as_ref()
+        .map(|author| backcord_iced_kit::i18n::tr("from {name}").replace("{name}", author));
+    [
+        from.place.clone(),
+        author,
+        (!from.time.is_empty()).then(|| from.time.clone()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
+
+/// A forward's foot: its original's place, author and time, which a click
+/// goes to where this account knows its channel.
+fn forward_source<'a>(
+    theme: &crate::theme::Theme,
+    from: &'a chat::ForwardedFrom,
+) -> Option<Element<'a, Message>> {
+    let words = forward_words(from);
+    if words.is_empty() {
+        return None;
+    }
+    let words = text(words)
+        .size(12)
+        .font(MEDIUM)
+        .wrapping(text::Wrapping::WordOrGlyph);
+    let shown: Element<'a, Message> = match &from.link {
+        Some(link) => button(words)
+            .padding(0)
+            .on_press(Message::Link(link.clone(), Point::ORIGIN))
+            .style(controls::ink_style(theme.muted, theme.text))
+            .into(),
+        None => words.color(theme.muted).into(),
+    };
+    Some(container(shown).padding(Padding::ZERO.top(4)).into())
 }
 
 /// Link Scams' warning under a message: the listed scam domains its links
@@ -1841,6 +1951,23 @@ fn scam_warning<'a>(ctx: crate::ctx::Ctx<'a>, domains: &[String]) -> Element<'a,
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_forwards_foot_says_what_is_known_of_its_original() {
+        use backcord_core::chat::ForwardedFrom;
+        assert_eq!(super::forward_words(&ForwardedFrom::default()), "");
+        let mut from = ForwardedFrom {
+            place: Some("#plans · Trip".into()),
+            time: "12:01".into(),
+            ..ForwardedFrom::default()
+        };
+        assert_eq!(super::forward_words(&from), "#plans · Trip · 12:01");
+        from.author = Some("Ann".into());
+        assert_eq!(
+            super::forward_words(&from),
+            "#plans · Trip · from Ann · 12:01"
+        );
+    }
+
     #[test]
     fn a_gradient_name_runs_from_its_first_colour_to_its_last() {
         let letters = super::gradient_letters("abc", 0x000000, (0xff0000, None));

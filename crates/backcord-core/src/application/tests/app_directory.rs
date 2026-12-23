@@ -120,3 +120,37 @@ fn the_directory_searches_pages_and_adds_through_the_authorization_dialog() {
         .is_empty()
     );
 }
+
+#[test]
+fn a_page_keeps_the_words_searched_and_a_failed_one_is_asked_again() {
+    let mut app = discord_server();
+    app.dispatch(Action::OpenDmScreen(DmScreen::Apps));
+    app.dispatch(Action::AppDirectory(DirectoryInput::Type("dice".into())));
+    app.dispatch(Action::AppDirectory(DirectoryInput::Search));
+    app.apply(Event::AppDirectory(DirectoryAnswer::Searched {
+        query: "dice".into(),
+        category: None,
+        page: 1,
+        result: Ok(DirectoryPage {
+            apps: vec![],
+            pages: 2,
+        }),
+    }));
+    // Typed since and not sent, it isn't what the next page is of.
+    app.dispatch(Action::AppDirectory(DirectoryInput::Type("cards".into())));
+    let second = DirectoryAsk::Search {
+        query: "dice".into(),
+        category: None,
+        page: 2,
+    };
+    let effects = app.dispatch(Action::AppDirectory(DirectoryInput::Page(2)));
+    assert_eq!(asked(&effects), std::slice::from_ref(&second));
+    app.apply(Event::AppDirectory(DirectoryAnswer::Searched {
+        query: "dice".into(),
+        category: None,
+        page: 2,
+        result: Err("offline".into()),
+    }));
+    let effects = app.dispatch(Action::AppDirectory(DirectoryInput::Retry));
+    assert_eq!(asked(&effects), [second]);
+}

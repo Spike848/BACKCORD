@@ -552,8 +552,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 Task::none()
             };
             crate::app::point(&mut app.pointed.side, id, entered);
-            // A DM's nameplate and moving decoration come as it's
-            // pointed at.
+            // What only a DM pointed at shows comes now.
             return Task::batch([app.ask(), preview]);
         }
         Event::Select(id) => {

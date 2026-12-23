@@ -397,7 +397,7 @@ impl App {
                 self.dirty = true;
             }
             Pref::Keybinds => task = crate::keybinds::watch_keybinds(self),
-            Pref::Theme | Pref::Glass => {
+            Pref::Theme | Pref::ThemeMoves | Pref::Glass => {
                 let shown = self
                     .win
                     .settings
@@ -405,10 +405,14 @@ impl App {
                     .and_then(Settings::preview)
                     .cloned()
                     .unwrap_or_else(|| crate::look_plugins::themed(self));
-                self.show_theme(shown);
-                // The window's backdrop and blur set again with it, as the
-                // theme or Glass blur changed.
-                task = crate::mq10::material_task(self);
+                if pref == Pref::ThemeMoves {
+                    task = self.move_theme(shown);
+                } else {
+                    self.show_theme(shown);
+                    // The window's backdrop and blur set again with it, as
+                    // the theme or Glass blur changed.
+                    task = crate::mq10::material_task(self);
+                }
             }
             Pref::Noise => {
                 let suppressor = self.layout.voice.noise_suppression;

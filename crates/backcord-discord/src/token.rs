@@ -284,6 +284,7 @@ fn drop_kept(id: &str) -> Result<()> {
         for login in entry.waiting("") {
             crate::cache::forget_aside(&login);
         }
+        crate::cache::forget_window(id);
     }
     write(&format!("{SIGN_IN_NAME}{id}"), None)?;
     write(&format!("{DAVE_KEY}{id}"), None)
@@ -622,6 +623,16 @@ pub fn forget_saved(id: &str) -> Result<()> {
     drop_kept(id)?;
     list.retain(|kept| kept != id);
     save_list(&list)
+}
+
+/// Forgets every saved account and its login, those Discord signed out too.
+/// One that can't be forgotten doesn't keep the others.
+pub fn forget_all_saved() {
+    for id in ids() {
+        if let Err(error) = forget_saved(&id) {
+            tracing::warn!(%error, "could not forget a saved Discord account");
+        }
+    }
 }
 
 /// The linked login and what it kept, but not the saved accounts nor what

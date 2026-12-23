@@ -123,7 +123,7 @@ fn messages_shown(app: &App) -> bool {
         && crate::browse_channels::view(app.ctx()).is_none()
         && crate::look_more::lock_view(app).is_none()
         && !crate::age_gate::up(app.ctx())
-        && crate::forum::view(app.ctx()).is_none()
+        && app.client.state().forum().is_none()
 }
 
 /// One of the window's lists shows, with rows for the keys to be on: Focus

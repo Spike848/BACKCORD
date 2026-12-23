@@ -69,11 +69,15 @@ pub fn save_edit_gated(app: &mut App, passed: crate::sendguard::Passed) -> Task<
     }
     app.client
         .dispatch(Action::SetEditText(app.composer.edit.text()));
+    // The core saves nothing while another is on its way: the edit stays.
+    let waits = app.client.state().sending.is_some();
     app.client.dispatch(Action::SaveEdit);
     app.composer.suggest.clear(&mut app.client);
     let focus = if app.client.state().confirm_delete.is_some() {
         app.confirm_focus = true;
         operation::focus(NOBODY)
+    } else if waits {
+        operation::focus(EDIT)
     } else {
         operation::focus(crate::composer::COMPOSER)
     };
@@ -227,11 +231,12 @@ fn edit_files<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         .enumerate()
         .map(|(at, file)| {
             let taken = edit.removed.contains(&at);
-            let name = text(file.name.as_str())
+            let name = crate::elide::elide(file.name.as_str())
                 .size(12)
                 .font(MEDIUM)
                 .color(if taken { theme.muted } else { theme.text })
-                .wrapping(text::Wrapping::None);
+                // The room of the button after it.
+                .reserve(18.0);
             let (icon, tip, tint) = if taken {
                 (
                     Icon::Restore,
@@ -260,6 +265,7 @@ fn edit_files<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                     name,
                     toggle
                 ]
+                .width(Length::Shrink)
                 .spacing(6)
                 .align_y(Alignment::Center),
             )

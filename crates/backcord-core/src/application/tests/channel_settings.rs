@@ -39,6 +39,114 @@ fn bit(flag: u64) -> u32 {
     flag.trailing_zeros()
 }
 
+/// #news's settings, for one who may manage the channel and its webhooks.
+fn managed() -> Application {
+    let mut app = discord_server();
+    change_server(&mut app, |server| {
+        let roles = Arc::make_mut(&mut server.roles);
+        *roles.get_mut("20").unwrap() |= permission::MANAGE_CHANNELS | permission::MANAGE_WEBHOOKS;
+    });
+    app.dispatch(Action::OpenChannelSettings(NEWS.into()));
+    app
+}
+
+fn hook(id: &str) -> crate::chat::Webhook {
+    crate::chat::Webhook {
+        id: id.into(),
+        name: format!("Hook {id}"),
+        channel: "12".into(),
+        kind: 1,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_list_discord_didnt_send_isnt_an_empty_one_and_is_asked_for_again() {
+    let mut app = managed();
+    input(&mut app, ChannelInput::Section(ChannelSection::Invites));
+    // Overview's failure, come late, isn't this page's.
+    app.apply(Event::ChannelLoaded {
+        room: NEWS.into(),
+        result: Err("late".into()),
+    });
+    assert!(screen(&app).error.is_none());
+    app.apply(Event::ChannelInvitesLoaded {
+        room: NEWS.into(),
+        result: Err("Discord is busy".into()),
+    });
+    assert!(screen(&app).invites.is_none() && screen(&app).unsent());
+    assert_eq!(screen(&app).error.as_deref(), Some("Discord is busy"));
+    let again = input(&mut app, ChannelInput::Section(ChannelSection::Invites));
+    assert_eq!(again.len(), 1, "Try Again asks again");
+    assert!(screen(&app).error.is_none());
+
+    input(
+        &mut app,
+        ChannelInput::Section(ChannelSection::Integrations),
+    );
+    app.apply(Event::ChannelWebhooksLoaded {
+        room: NEWS.into(),
+        result: Err("Discord is busy".into()),
+    });
+    assert!(screen(&app).webhooks.is_none() && screen(&app).error.is_some());
+    let again = input(
+        &mut app,
+        ChannelInput::Section(ChannelSection::Integrations),
+    );
+    assert_eq!(again.len(), 1);
+    // The connection goes while it loads: it says so instead of waiting on.
+    app.state.channel_settings.as_mut().unwrap().stopped();
+    assert!(screen(&app).unsent() && screen(&app).error.is_some());
+}
+
+#[test]
+fn a_channels_webhooks_open_closed_and_hold_back_a_changed_one_once() {
+    let mut app = managed();
+    let webhook = |app: &mut Application, done| input(app, ChannelInput::Webhook(done));
+    input(
+        &mut app,
+        ChannelInput::Section(ChannelSection::Integrations),
+    );
+    app.apply(Event::ChannelWebhooksLoaded {
+        room: NEWS.into(),
+        result: Ok(vec![hook("1"), hook("2")]),
+    });
+    let page = |app: &Application| screen(app).webhooks.clone().expect("its webhooks");
+    assert!(page(&app).open.is_none(), "none opens by itself");
+    webhook(&mut app, WebhookInput::Open("1".into()));
+    webhook(&mut app, WebhookInput::Name("Deploys".into()));
+    // Another webhook, then another page: each waits once, saying why.
+    webhook(&mut app, WebhookInput::Open("2".into()));
+    assert!(page(&app).error.is_some());
+    assert_eq!(page(&app).open.expect("still open").name, "Deploys");
+    webhook(&mut app, WebhookInput::Name("Deploys!".into()));
+    assert!(page(&app).error.is_none(), "written on: asked again later");
+    input(&mut app, ChannelInput::Section(ChannelSection::Permissions));
+    assert_eq!(screen(&app).section, ChannelSection::Integrations);
+    input(&mut app, ChannelInput::Section(ChannelSection::Permissions));
+    assert_eq!(screen(&app).section, ChannelSection::Permissions);
+}
+
+#[test]
+fn channel_settings_close_on_the_third_try_with_changes() {
+    let mut app = managed();
+    input(&mut app, ChannelInput::Section(ChannelSection::Permissions));
+    let send = bit(permission::SEND_MESSAGES);
+    input(&mut app, ChannelInput::Set(send, OverwriteState::Neutral));
+    for tries in 1..=LEAVE_TRIES {
+        input(&mut app, ChannelInput::Close);
+        assert_eq!(screen(&app).refused, tries);
+    }
+    // Anything else done here starts the count again.
+    input(&mut app, ChannelInput::Select("10".into()));
+    assert_eq!(screen(&app).refused, 0);
+    for _ in 0..LEAVE_TRIES {
+        input(&mut app, ChannelInput::Close);
+    }
+    input(&mut app, ChannelInput::Close);
+    assert!(app.state.channel_settings.is_none());
+}
+
 #[test]
 fn manage_roles_alone_opens_a_channels_permissions_and_not_its_overview() {
     let mut app = discord_server();
@@ -247,6 +355,16 @@ fn private_and_sync_work_as_discords_do() {
         change(&input(&mut app, ChannelInput::Confirm)),
         Some(&OverwriteChange::Sync(vec![overwrite("10", 0, 0)]))
     );
+
+    // A channel whose category went asks for nothing.
+    app.apply(Event::OverwritesChanged {
+        room: NEWS.into(),
+        result: Err("no".into()),
+    });
+    input(&mut app, ChannelInput::Sync);
+    assert!(screen(&app).permissions.confirm.is_some());
+    change_server(&mut app, |server| server.categories = Arc::default());
+    assert!(change(&input(&mut app, ChannelInput::Confirm)).is_none());
 }
 
 #[test]

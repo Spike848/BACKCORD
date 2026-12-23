@@ -166,6 +166,57 @@ pub fn filled(answer: &Value, answers: &[Answer]) -> Value {
     json!({"version": answer["version"], "form_fields": fields})
 }
 
+/// Whether a form's field is one of its rules'.
+fn terms(field: &Value) -> bool {
+    field["field_type"].as_str() == Some("TERMS")
+}
+
+/// The rules a server's form has new members agree to.
+pub fn rules(answer: &Value) -> Vec<String> {
+    answer["form_fields"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|field| terms(field))
+        .map(|field| strings(&field["values"]))
+        .unwrap_or_default()
+}
+
+/// How many questions a server's form asks beside its rules.
+pub fn questions(answer: &Value) -> usize {
+    answer["form_fields"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|field| !terms(field) && field["field_type"].as_str() != Some("VERIFICATION"))
+        .count()
+}
+
+/// The body of `PATCH /guilds/{guild}/member-verification` that gives a
+/// server's form these rules, asked `on` or not, its questions as Discord
+/// sent them. The rules stay in a form without questions while they're off,
+/// for another time; one with questions stays on if it was (`gate`).
+pub fn rules_body(answer: &Value, gate: bool, on: bool, rules: &[String]) -> Value {
+    let asks = questions(answer) > 0;
+    let sent = answer["form_fields"].as_array().into_iter().flatten();
+    let was = sent.clone().find(|field| terms(field));
+    let mut fields: Vec<Value> = sent.filter(|field| !terms(field)).cloned().collect();
+    if !rules.is_empty() && (on || !asks) {
+        let mut field = was.cloned().unwrap_or_else(|| {
+            json!({
+                "field_type": "TERMS",
+                "label": "Read and agree to the server rules",
+                "description": null,
+                "automations": null,
+                "required": true,
+            })
+        });
+        field["values"] = json!(rules);
+        fields.insert(0, field);
+    }
+    json!({"enabled": on || (gate && asks), "form_fields": fields})
+}
+
 /// Whether a join request Discord answered with lets the member in now:
 /// a form of rules alone is approved as it's sent; others wait for the
 /// server's moderators.
@@ -283,6 +334,42 @@ mod tests {
                 {"field_type": "VERIFICATION", "label": "", "required": true}
             ]
         })
+    }
+
+    #[test]
+    fn new_rules_leave_a_forms_questions_as_they_were() {
+        let sent = verification();
+        assert_eq!(rules(&sent), ["No spam", "Be kind"]);
+        assert_eq!((questions(&sent), questions(&Value::Null)), (2, 0));
+        let new = ["Be kind".to_owned()];
+        let body = rules_body(&sent, true, true, &new);
+        assert_eq!(body["enabled"], true);
+        assert_eq!(rules(&body), new);
+        assert_eq!(
+            body["form_fields"][0]["label"],
+            sent["form_fields"][0]["label"]
+        );
+        for at in 1..4 {
+            assert_eq!(body["form_fields"][at], sent["form_fields"][at]);
+        }
+        // Without its rules it still asks its questions.
+        let body = rules_body(&sent, true, false, &new);
+        assert_eq!(
+            (body["enabled"].as_bool(), questions(&body)),
+            (Some(true), 2)
+        );
+        assert!(rules(&body).is_empty());
+        // A server without a form gets one, and keeps its rules once off.
+        let body = rules_body(&Value::Null, false, true, &new);
+        assert_eq!(
+            (body["enabled"].as_bool(), rules(&body)),
+            (Some(true), new.to_vec())
+        );
+        let body = rules_body(&body, true, false, &new);
+        assert_eq!(
+            (body["enabled"].as_bool(), rules(&body)),
+            (Some(false), new.to_vec())
+        );
     }
 
     #[test]

@@ -106,12 +106,10 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
         .style(crate::controls::lit_style(None, theme.active, 4.0))
         .on_press(Message::Notes(Event::Close));
     let head = row![
-        text(title)
+        crate::elide::elide(title)
             .size(14)
             .font(crate::fonts::BOLD)
-            .color(theme.text)
-            .width(Length::Fill)
-            .wrapping(text::Wrapping::None),
+            .color(theme.text),
         close
     ]
     .align_y(Alignment::Center);

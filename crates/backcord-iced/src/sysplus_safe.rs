@@ -385,9 +385,24 @@ pub fn banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     ]
     .spacing(12)
     .align_y(Alignment::Center);
-    for button in buttons {
-        line = line.push(button);
-    }
+    // More than two go under the words, which they'd leave no room, nor the
+    // last ones any.
+    let line: Element<'_, Message> = if buttons.len() > 2 {
+        iced::widget::column![
+            line,
+            iced::widget::Row::with_children(buttons)
+                .spacing(8)
+                .wrap()
+                .vertical_spacing(8),
+        ]
+        .spacing(6)
+        .into()
+    } else {
+        for button in buttons {
+            line = line.push(button);
+        }
+        line.into()
+    };
     Some(
         container(line)
             .padding(iced::Padding {

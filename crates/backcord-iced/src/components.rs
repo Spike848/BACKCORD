@@ -53,13 +53,34 @@ pub fn laid(
         .collect()
 }
 
-/// A card's height, for estimates.
-pub fn estimate(card: &Card) -> f32 {
+/// A text row's height in `room` across: its lines by character count, and
+/// no less than what a section has beside it.
+fn text_estimate(text: &str, beside: Option<&Beside>, room: f32) -> f32 {
+    let (taken, least) = match beside {
+        Some(Beside::Thumbnail(_)) => (THUMBNAIL + 12.0, THUMBNAIL),
+        Some(Beside::Button(_)) => (100.0, 28.0),
+        None => (0.0, 0.0),
+    };
+    let per_line = ((room - taken) / crate::timeline::CHAR).floor().max(1.0) as usize;
+    let lines: usize = text
+        .split('\n')
+        .map(|line| line.chars().count().div_ceil(per_line).max(1))
+        .sum();
+    (lines as f32 * crate::timeline::LINE_HEIGHT).max(least)
+}
+
+/// A card's height in a row whose content is `across` wide, for estimates.
+pub fn estimate(card: &Card, across: f32) -> f32 {
+    let room = if card.framed {
+        across.min(WIDTH) - 32.0
+    } else {
+        across
+    };
     let rows: f32 = card
         .rows
         .iter()
         .map(|row| match row {
-            CardRow::Text { .. } => 40.0,
+            CardRow::Text { text, beside, .. } => text_estimate(text, beside.as_ref(), room),
             CardRow::Media(_) => 280.0,
             CardRow::Separator { large, .. } => {
                 if *large {
@@ -124,6 +145,7 @@ fn card_cover<'a>(
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let (ground, edge) = (theme.sidebar, theme.edge);
+    let across = crate::message::content_width_of(ctx, index);
     let word = container(
         text(backcord_iced_kit::i18n::tr("SPOILER"))
             .size(15)
@@ -135,7 +157,7 @@ fn card_cover<'a>(
         container(word)
             .width(Length::Fill)
             .max_width(WIDTH)
-            .height(estimate(card).max(56.0))
+            .height(estimate(card, across).max(56.0))
             .align_x(Alignment::Center)
             .align_y(Alignment::Center)
             .style(move |_| crate::style::outlined(ground, edge, 8.0)),
@@ -367,6 +389,34 @@ fn checkpoint_card<'a>(
     card.into()
 }
 
+/// A framed card's corners, and the bar of its colour down its left side.
+const CORNER: f32 = 8.0;
+const BAR: f32 = 4.0;
+
+/// The bar of a card's colour, 4 px wide, inside the card's round corners:
+/// a strip wide enough to be rounded as the card is, coloured only as far
+/// as the bar goes. A bar of its own width kept its corners out of the
+/// card's.
+fn side_bar<'a>(ink: iced::Color) -> Element<'a, Message> {
+    let share = BAR / (2.0 * CORNER);
+    container(Space::new())
+        .width(2.0 * CORNER)
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(iced::Background::Gradient(
+                iced::gradient::Linear::new(std::f32::consts::FRAC_PI_2)
+                    .add_stop(0.0, ink)
+                    .add_stop(share, ink)
+                    .add_stop(share + 0.001, iced::Color::TRANSPARENT)
+                    .add_stop(1.0, iced::Color::TRANSPARENT)
+                    .into(),
+            )),
+            border: crate::style::round(crate::style::corners([CORNER, 0.0, 0.0, CORNER])),
+            ..container::Style::default()
+        })
+        .into()
+}
+
 /// A message's card at `place`, its text laid out in `bodies`.
 pub fn app_card<'a>(
     ctx: crate::ctx::Ctx<'a>,
@@ -443,11 +493,8 @@ pub fn app_card<'a>(
                     ));
                 }
                 for (at, attachment) in files(message, placement) {
-                    media = media.push(crate::message::attachments::file_card(
-                        ctx,
-                        &message.item,
-                        at,
-                        attachment,
+                    media = media.push(crate::message::attachments::covered_file(
+                        ctx, message, at, attachment,
                     ));
                 }
                 media.into()
@@ -525,17 +572,13 @@ pub fn app_card<'a>(
         let (ground, edge) = (theme.sidebar, theme.edge);
         let inner = container(rows).padding(16).width(Length::Fill);
         let inner: Element<'a, Message> = match card.color {
-            Some(color) => iced::widget::stack![
-                inner,
-                controls::bar(crate::style::hex(color), 4, Length::Fill)
-            ]
-            .into(),
+            Some(color) => iced::widget::stack![inner, side_bar(crate::style::hex(color))].into(),
             None => inner.into(),
         };
         container(inner)
             .max_width(WIDTH)
             .clip(true)
-            .style(move |_| crate::style::outlined(ground, edge, 8.0))
+            .style(move |_| crate::style::outlined(ground, edge, CORNER))
             .into()
     } else {
         rows.into()

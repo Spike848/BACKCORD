@@ -13,9 +13,9 @@ pub const LEVELS: [f32; 26] = [
     1.35, 1.4, 1.45, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0,
 ];
 
-/// The least logical size BACKCORD's window lays out in, the window's
-/// `MIN_SIZE` (`crates/backcord-iced/src/shell.rs`). Zooming in stops before
-/// the window would have to grow to fit it.
+/// The least logical size a zoomed window lays out in: under the window's
+/// own `MIN_SIZE` (`crates/backcord-iced/src/shell.rs`), so its smallest
+/// can still zoom in a little. Every screen has to fit it.
 const MIN_WIDTH: f32 = 800.;
 const MIN_HEIGHT: f32 = 560.;
 

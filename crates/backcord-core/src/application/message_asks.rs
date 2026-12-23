@@ -265,6 +265,7 @@ impl Application {
         if let Some(Ok(pinned)) = pins.messages.as_mut() {
             pinned.retain(|message| message.item != item);
         }
+        pins.unpinned.push(item.clone());
         let room = pins.room.clone();
         if self.state.preview {
             self.update_sample(&room, &item, |message| message.pinned = false);

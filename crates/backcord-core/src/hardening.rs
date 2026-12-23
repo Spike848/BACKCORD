@@ -287,11 +287,11 @@ pub fn set_mic_outside_calls(blocked: bool) {
     with(|permissions| permissions.mic_outside_calls = blocked);
 }
 
-/// Allows `device` for `minutes` from now.
+/// Allows `device` for `minutes` from now, a year at most.
 pub fn grant(device: Device, minutes: u64) {
+    let minutes = minutes.min(365 * 24 * 60);
     with(|permissions| {
-        permissions.until[device.at()] =
-            Some(Instant::now() + Duration::from_secs(minutes.saturating_mul(60)));
+        permissions.until[device.at()] = Some(Instant::now() + Duration::from_secs(minutes * 60));
     });
 }
 

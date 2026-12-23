@@ -86,13 +86,6 @@ pub(super) fn banner_colour<'a>(
     ]
     .spacing(10)
     .align_y(Alignment::Center);
-    if wrong {
-        head = head.push(
-            text(backcord_iced_kit::i18n::tr("Not a colour"))
-                .size(14)
-                .color(theme.danger_text),
-        );
-    }
     head = head.push(Space::new().width(Length::Fill));
     if !core.colour.is_empty() {
         head = head.push(
@@ -134,7 +127,16 @@ pub(super) fn banner_colour<'a>(
         );
     }
     let sunken = theme.sunken;
-    container(column![head, swatches].spacing(10))
+    let mut rows = column![head].spacing(10);
+    if wrong {
+        // Under them: beside them it left Default no room.
+        rows = rows.push(
+            text(backcord_iced_kit::i18n::tr("Not a colour"))
+                .size(14)
+                .color(theme.danger_text),
+        );
+    }
+    container(rows.push(swatches))
         .padding(10)
         .style(move |_| rounded(sunken, 8))
         .into()

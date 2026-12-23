@@ -740,6 +740,51 @@ const ENTRIES: &[Entry] = &[
         "folder save path cartella salvataggio",
     ),
     entry(
+        Section::Clips,
+        "Clip Quality",
+        "bitrate size sharp dimensione qualità nitidezza",
+    ),
+    entry(
+        Section::Clips,
+        "Screenshot Keybind",
+        "capture picture shortcut hotkey cattura schermata scorciatoia",
+    ),
+    entry(
+        Section::StreamerMode,
+        "Auto Stream Proof",
+        "automatic go live streaming automatico diretta",
+    ),
+    entry(
+        Section::StreamerMode,
+        "Turn On with OBS or XSplit",
+        "automatic broadcast program automatico trasmissione programma",
+    ),
+    entry(
+        Section::StreamerMode,
+        "Local Blur",
+        "hide messages my screen nascondi messaggi schermo",
+    ),
+    entry(
+        Section::StreamerMode,
+        "Blackout Stream",
+        "hide window capture black screenshot nascondi finestra cattura nero",
+    ),
+    entry(
+        Section::Connections,
+        "ADD CONNECTION",
+        "link spotify steam twitch youtube github account collega",
+    ),
+    entry(
+        Section::Messages,
+        "SPELLCHECK LANGUAGES",
+        "dictionary spelling dizionario ortografia lingue",
+    ),
+    entry(
+        Section::Advanced,
+        "PORTABLE MODE",
+        "usb folder portable chiavetta portatile",
+    ),
+    entry(
         Section::Overlay,
         "Enable Overlay",
         "in game hud fullscreen in gioco",

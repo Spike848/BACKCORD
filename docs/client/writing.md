@@ -81,7 +81,10 @@ shows Discord's card, "Upload to #general", and a drop that can't go whole
 says why until Got It. With Shift held as they're let go, and nothing written
 or waiting there nor a command being filled in, they're sent at once as Enter would send them (the platform's
 pointer says whether it's held, as another app's drag has the keys; on Wayland
-only what the window last heard). They wait over the text as
+only what the window last heard). With
+Plugins' Compress Large Files or Split Large Files on, those larger than the
+room takes are made smaller or cut in parts first, in the thread beside as in
+the channel (`uploads::split_first`). They wait over the text as
 tiles: a picture's preview (made off the window's thread at 240 px and
 let go with its file) or a file's icon, either under the SPOILER cover
 once marked, the name and size, the pencil, the spoiler button where the
@@ -255,7 +258,9 @@ app's icon and name, eight rows in view and the rest a wheel away (only
 the rows near the view are built; Up and Down scroll it to keep the lit
 one in view); one taken, or its whole name and a space typed, shows
 its options as pills over the text, which writes the focused one, and the
-list offers that option's values. Tab and Shift+Tab move between the
+list offers that option's values, or says that none match where the app
+suggests them and has none. A long value is cut short in its pill, and a
+file's pill has an X that takes the file off. Tab and Shift+Tab move between the
 pills, a click takes one (a file's opens the file dialog), Enter runs the
 command (or asks for a file option's file), Escape closes the list and
 then the command (at once where no list shows, emptying the composer),
@@ -463,7 +468,8 @@ composer holds it; app commands aren't held. The countdown is the window's
 (`Composer::slow_until`) and starts only for the channel's own composer.
 
 The composer's foot counts what's written at its right, as `12/2000`, its
-place kept while nothing is, so the box doesn't move. From 200 characters
+place kept while nothing is, or an app's command is written, which counts
+nothing, so the box doesn't move. From 200 characters
 before the limit it's Discord's counter: the characters left, and past the limit how many too
 many, in red when the feature is off (its tooltip says "Message is too
 long"). Past the limit the + menu offers "Upload your message as a file".

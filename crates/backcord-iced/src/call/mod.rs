@@ -64,6 +64,7 @@ pub use popups::{Listing, ShareEvent};
 pub use stage::{Focus, speaking};
 
 use crate::app::{App, Message};
+use crate::widgets::tile_motion::{Leaving, Way};
 
 /// Someone's muted and deafened marks, in a voice channel's list and on
 /// their call tile, as Phoenix's: the crossed-out microphone, then the
@@ -106,14 +107,17 @@ pub(crate) fn voice_marks(
     .map(|(_, icon, server, label)| (icon, server, label))
 }
 
-/// The stage's tiles as last placed: how many, which was large, and each
-/// one's place by what it shows, with the offset it slides home from and
-/// since when.
+/// The stage's tiles as last placed: what each showed, in order, which was
+/// large, whether over the whole window, and each one's place by what it
+/// shows, with the way off it glides home from and since when.
 #[derive(Default)]
 pub struct Glides {
-    pub count: usize,
+    pub keys: Vec<String>,
     pub focused: Option<usize>,
-    pub at: std::collections::HashMap<String, (iced::Point, iced::Vector, std::time::Instant)>,
+    pub full: bool,
+    pub at: std::collections::HashMap<String, (iced::Rectangle, Way, std::time::Instant)>,
+    /// When those who came while it showed did, by the same.
+    pub joined: std::collections::HashMap<String, std::time::Instant>,
 }
 
 /// The call's own state in the window: what the stage shows large, its
@@ -137,6 +141,9 @@ pub struct Call {
     /// Where each stage tile was last placed, to slide from when people
     /// come or go.
     pub glides: std::cell::RefCell<Glides>,
+    /// The stage's tiles' last drawings, and those gone still drawn on
+    /// their way out.
+    pub leaving: Leaving,
     /// Whose streams were watched as the window last looked, so the one
     /// Watch Stream asked for starts large.
     pub watched: Vec<String>,
@@ -169,6 +176,9 @@ pub struct Call {
     /// slider while it's dragged.
     pub board_query: crate::field::Draft,
     pub board_group: Option<String>,
+    /// The sound the arrows chose: what was typed then, and its place among
+    /// those listed.
+    pub board_keyed: Option<(String, usize)>,
     pub board_volume_open: bool,
     pub board_volume: Option<u32>,
     /// The volume last moved in someone's menu and not kept yet: whether
@@ -923,6 +933,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::BoardGroup(group) => {
             app.call.board_group = group;
+            app.call.board_keyed = None;
             return Task::none();
         }
         Event::BoardField(event) => {
@@ -930,6 +941,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::BoardClear => {
             app.call.board_query.reset("");
+            app.call.board_keyed = None;
             return iced::widget::operation::focus(crate::call::popups::soundboard::BOARD_FIELD);
         }
         Event::BoardVolumeOpen(open) => {
@@ -1222,6 +1234,13 @@ pub fn call_sync(app: &mut App) {
         }
     }
     app.call.ready = ready;
+    // An Activity goes with the call it was started in.
+    if app.call.activities.open_in.is_some()
+        && app.call.activities.open_in != app.client.state().voice.room
+    {
+        app.call.activities.open_in = None;
+        crate::desktop::desktop().close_activity();
+    }
     // The signal goes as the call stops measuring, its touch telling
     // nothing of the pointer leaving it.
     if !crate::call::details::link_measured(app.ctx()) {

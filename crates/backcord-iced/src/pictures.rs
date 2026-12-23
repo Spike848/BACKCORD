@@ -35,7 +35,7 @@ use crate::{
     looks,
     paint::{self, fitted},
     style::{faded, hex, rounded},
-    widgets::Pic,
+    widgets::{Pic, blend::Blend},
 };
 
 /// A picture's pixels as tiny-skia draws them, premultiplied BGRA.
@@ -949,6 +949,8 @@ pub struct Face<'a> {
     pub play: bool,
     /// The presence dot, the ring's colour, and where the dot goes.
     pub dot: Option<(Presence, u32, Point)>,
+    /// It may have a dot, if none now: one that comes or goes fades.
+    pub dotted: bool,
     /// Round whatever the roundness of avatars says.
     pub round: bool,
     /// The speaking ring, top and foot colours: over the picture's edge
@@ -969,6 +971,7 @@ impl<'a> Face<'a> {
             decoration: None,
             play: true,
             dot: None,
+            dotted: false,
             round: false,
             ring: None,
         }
@@ -1003,7 +1006,11 @@ impl<'a> Face<'a> {
     }
 
     pub fn dot(self, dot: Option<(Presence, u32, Point)>) -> Self {
-        Self { dot, ..self }
+        Self {
+            dot,
+            dotted: true,
+            ..self
+        }
     }
 }
 
@@ -1645,6 +1652,7 @@ impl<'a> crate::ctx::Ctx<'a> {
             decoration,
             play,
             dot,
+            dotted,
             round,
             ring,
         } = face;
@@ -1698,9 +1706,19 @@ impl<'a> crate::ctx::Ctx<'a> {
                 layers = layers.push(Pic::new(still, square).at(at).opacity(opacity));
             }
         }
-        if let Some((presence, ring, at)) = dot
-            && let Some(dot) = self.mark(Mark::Dot(presence, ring))
-        {
+        if dotted || dot.is_some() {
+            let who = backcord_iced_kit::widgets::motion::key(&(url, key, name));
+            layers = layers.push(self.presence_dot(who, dot, square));
+        }
+        layers.width(size).height(size).into()
+    }
+
+    /// `who`'s presence dot ringed in a colour at a place, over something
+    /// `size` large, or none: when their presence changes, its colour and
+    /// shape fade into the new one's (`widgets::blend`).
+    pub fn presence_dot(self, who: u64, dot: Option<(Presence, u32, Point)>, size: Size) -> Blend {
+        let shown = dot.and_then(|(presence, ring, at)| {
+            let picture = self.mark(Mark::Dot(presence, ring))?;
             // The phone stands 5 px taller than the dot.
             let tall = if presence == Presence::Mobile {
                 5.0
@@ -1708,9 +1726,13 @@ impl<'a> crate::ctx::Ctx<'a> {
                 0.0
             };
             let at = Rectangle::new(Point::new(at.x, at.y - tall), Size::new(16.0, 16.0 + tall));
-            layers = layers.push(Pic::new(dot, square).at(at));
-        }
-        layers.width(size).height(size).into()
+            Some((
+                backcord_iced_kit::widgets::motion::key(&presence),
+                picture,
+                at,
+            ))
+        });
+        Blend::new(who, shown, size)
     }
 }
 

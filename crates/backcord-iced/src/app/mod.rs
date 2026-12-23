@@ -280,6 +280,9 @@ pub struct App {
     /// External Upload, while it sends: the conversation whose draft its
     /// link goes in.
     pub file_host_uploading: Option<String>,
+    /// How far down the App Directory's results are, where Back from an
+    /// app's page returns.
+    pub app_directory_at: f32,
     /// Link Check's dialog, while it's open.
     pub link_check: Option<crate::link_check::Shown>,
     /// The look plug-ins' state (`look_plugins.rs`).
@@ -328,6 +331,8 @@ pub struct App {
     /// The theme what opens over the window draws with: the solid one,
     /// its grounds as see-through as Appearance's menu opacity says.
     pub theme_over: Theme,
+    /// The theme's drag under way, if a slider or a pad moves it.
+    pub theme_moved: Option<view::ThemeMoved>,
     pub themes: Themes,
     /// The sign-in screen's fields; the listeners of the backend's events
     /// and of linking's progress, which stop when dropped.
@@ -661,6 +666,7 @@ impl App {
             lock: Default::default(),
             anonli_uploading: None,
             file_host_uploading: None,
+            app_directory_at: 0.0,
             link_check: None,
             look: Default::default(),
             mp3: Default::default(),
@@ -683,6 +689,7 @@ impl App {
             theme_solid: theme.clone(),
             solid_look: Default::default(),
             theme_over: theme.clone(),
+            theme_moved: None,
             theme,
             themes,
             sign_in: SignIn::default(),
@@ -777,6 +784,14 @@ impl App {
         use backcord_core::chat::Event;
         if generation != self.backend_generation {
             return;
+        }
+        let coming = events
+            .iter()
+            .filter(|event| matches!(event, Event::Picture { .. }))
+            .count();
+        if coming > 0 && self.client.app.pictures_crowded(coming) {
+            let shown = self.pictures_shown(false);
+            self.client.app.window_shows(shown);
         }
         for event in events {
             // Why it ended, and the logins this device keeps, are nobody's.
@@ -1156,9 +1171,37 @@ impl App {
                 self.sync()
             }
             Message::AppDirectory(input) => {
+                use backcord_core::application::DirectoryInput;
+                // Another page of it starts at its top, not where the last
+                // one was scrolled.
+                let other = matches!(
+                    input,
+                    DirectoryInput::Page(_) | DirectoryInput::Category(_) | DirectoryInput::Search
+                );
+                let opened = matches!(input, DirectoryInput::Open(Some(_)));
+                // Back from an app's page is where the results were left.
+                let back = matches!(input, DirectoryInput::Open(None));
+                if other {
+                    self.app_directory_at = 0.0;
+                }
+                let left_at = self.app_directory_at;
                 self.client
                     .dispatch(backcord_core::application::Action::AppDirectory(input));
-                self.sync()
+                let synced = self.sync();
+                if opened || other {
+                    Task::batch([synced, crate::app_directory::to_top()])
+                } else if back {
+                    Task::batch([synced, crate::app_directory::back_at(left_at)])
+                } else {
+                    synced
+                }
+            }
+            Message::AppDirectoryScrolled(viewport) => {
+                // An app's page over them scrolls by itself.
+                if self.client.state().app_directory.app.is_none() {
+                    self.app_directory_at = viewport.absolute_offset().y;
+                }
+                Task::none()
             }
             Message::Frames(clip_time) => crate::call::stage::frames_found(self, clip_time),
             Message::Call(event) => crate::call::update(self, event),

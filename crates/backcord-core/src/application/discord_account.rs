@@ -1411,6 +1411,9 @@ impl Application {
         self.state.linked = Linked::default();
         self.state.family = Family::default();
         self.state.bookmarks = Bookmarks::default();
+        // The next account's inbox would open on the old one's mentions.
+        self.state.inbox = Inbox::default();
+        self.state.for_you = Loaded::default();
         self.state.friends.clear();
         self.state.friend_requests.clear();
         self.state.people_changed();
@@ -1569,6 +1572,28 @@ impl Application {
         }
         #[cfg(not(feature = "discord"))]
         match change {}
+    }
+
+    /// Discord refused a sound, stream or Clips setting: they show as
+    /// Discord last sent them.
+    pub(super) fn settings_refused(&mut self) {
+        #[cfg(feature = "discord")]
+        if let Some(snapshot) = self.discord.as_deref() {
+            self.state.soundboard_volume = snapshot
+                .soundboard_volume
+                .unwrap_or(backcord_discord::soundboard::DEFAULT_VOLUME);
+            self.state.stream_previews_hidden = snapshot.stream_previews_hidden;
+            self.state.clips_voice_allowed = snapshot.clips_voice_allowed;
+            self.state.join_sounds = snapshot
+                .join_sounds
+                .iter()
+                .map(|join| JoinSound {
+                    server: join.server.clone(),
+                    sound: join.sound.clone(),
+                    guild: join.guild.clone(),
+                })
+                .collect();
+        }
     }
 
     /// Discord refused a change: the settings show as Discord last sent

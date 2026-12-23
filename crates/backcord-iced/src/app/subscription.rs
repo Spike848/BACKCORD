@@ -187,6 +187,10 @@ impl App {
         if let Some(tick) = crate::status_plugins::subscription(self) {
             subscriptions.push(tick);
         }
+        // Streamer Mode's look for OBS and XSplit, where asked for.
+        if let Some(looks) = crate::stream_proof::subscription(self) {
+            subscriptions.push(looks);
+        }
         // The voice plug-ins' clock, while a call needs it.
         if let Some(tick) = crate::mp4_voice::subscription(self) {
             subscriptions.push(tick);

@@ -230,7 +230,11 @@ impl<'a> Page<'a> {
                     ]
                     .spacing(8)
                     .align_y(Alignment::Center),
-                    text(executable.as_str()).size(12).color(theme.muted)
+                    // A path has no space to wrap at.
+                    text(executable.as_str())
+                        .size(12)
+                        .color(theme.muted)
+                        .wrapping(text::Wrapping::WordOrGlyph)
                 ]
                 .spacing(4)
                 .into(),

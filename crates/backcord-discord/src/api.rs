@@ -2548,6 +2548,34 @@ impl Api {
         self.empty(self.request(Method::DELETE, &path)).await
     }
 
+    /// The newest items of Discord's notification center, its inbox's For
+    /// You: friend requests and suggestions, streams, events, reactions
+    /// and the like. Mentions are left to [`Self::recent_mentions`].
+    pub async fn notification_items(&self) -> Result<Vec<Value>> {
+        let path = "/users/@me/notification-center/items?limit=50&with_mentions=false";
+        let mut answer = self.json(self.request(Method::GET, path)).await?;
+        match answer["items"].take() {
+            Value::Array(items) => Ok(items),
+            _ => bail!("could not understand Discord's answer"),
+        }
+    }
+
+    /// Marks an item of the notification center read, on every device.
+    pub async fn read_notification_item(&self, item: &str) -> Result<()> {
+        let path = format!("/users/@me/notification-center/items/{}/ack", encode(item));
+        self.empty(self.request(Method::POST, &path)).await
+    }
+
+    /// Takes an item, other than a mention, out of the notification center.
+    pub async fn delete_notification_item(&self, item: &str) -> Result<()> {
+        let path = format!("/users/@me/notification-center/items/{}", encode(item));
+        self.empty(with_json(
+            self.request(Method::DELETE, &path),
+            &json!({ "item_type": "regular" }),
+        ))
+        .await
+    }
+
     /// Up to [`page`] messages of a channel, newest first, as [`Span`] says.
     pub async fn messages(&self, channel: &str, span: Span<'_>) -> Result<Vec<Value>> {
         let mut path = format!("/channels/{channel}/messages?limit={}", page());
@@ -2806,6 +2834,14 @@ impl Api {
     pub async fn member_verification(&self, guild: &str) -> Result<Value> {
         let path = format!("/guilds/{guild}/member-verification?with_guild=false");
         self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// Changes a server's form for new members: `enabled` and
+    /// `form_fields`, whole; takes Manage Server.
+    pub async fn modify_member_verification(&self, guild: &str, body: &Value) -> Result<Value> {
+        let path = format!("/guilds/{guild}/member-verification");
+        self.json(with_json(self.request(Method::PATCH, &path), body))
+            .await
     }
 
     /// Sends this account's filled-in form to a server.
@@ -3553,15 +3589,33 @@ impl Api {
             .map(drop)
     }
 
-    /// A channel's pinned messages, the latest pinned first: up to [`PAGE`].
-    pub async fn pins(&self, channel: &str) -> Result<Vec<Value>> {
-        let path = format!("/channels/{channel}/messages/pins?limit={PAGE}");
+    /// A page of a channel's pinned messages, the latest pinned first, up to
+    /// [`PAGE`]: those pinned before `before` when it's given; and where the
+    /// next page starts, when there is one.
+    pub async fn pins(
+        &self,
+        channel: &str,
+        before: Option<&str>,
+    ) -> Result<(Vec<Value>, Option<String>)> {
+        let mut path = format!("/channels/{channel}/messages/pins?limit={PAGE}");
+        if let Some(before) = before {
+            let _ = write!(path, "&before={}", encode(before));
+        }
         let mut answer = self.json(self.request(Method::GET, &path)).await?;
+        let more = answer["has_more"].as_bool().unwrap_or_default();
         match answer["items"].take() {
-            Value::Array(items) => Ok(items
-                .into_iter()
-                .map(|mut item| item["message"].take())
-                .collect()),
+            Value::Array(items) => {
+                let next = items
+                    .last()
+                    .filter(|_| more)
+                    .and_then(|item| item["pinned_at"].as_str())
+                    .map(str::to_owned);
+                let messages = items
+                    .into_iter()
+                    .map(|mut item| item["message"].take())
+                    .collect();
+                Ok((messages, next))
+            }
             _ => bail!("could not understand Discord's answer"),
         }
     }
@@ -6076,6 +6130,19 @@ impl Api {
             let body = body(response).await;
             self.limits.limited(&route, &headers, &body);
             let Some(next) = again else {
+                // A 429 without Discord's JSON says the wait in its header.
+                let mut body = body;
+                if body["retry_after"].as_f64().is_none()
+                    && let Some(asked) = headers
+                        .get(reqwest::header::RETRY_AFTER)
+                        .and_then(|value| value.to_str().ok())
+                        .and_then(|value| value.trim().parse::<f64>().ok())
+                {
+                    if !body.is_object() {
+                        body = json!({});
+                    }
+                    body["retry_after"] = json!(asked);
+                }
                 return Err(refusal(status, &body));
             };
             tracing::warn!(
@@ -6240,9 +6307,7 @@ fn refusal(status: StatusCode, body: &Value) -> anyhow::Error {
         }
         (_, Some(ALREADY_FRIENDS)) => anyhow!("You're already friends."),
         (_, Some(UNKNOWN_APPLICATION)) => anyhow!("Discord doesn't know that application."),
-        (_, Some(UNKNOWN_INVITE | INVALID_INVITE)) => {
-            anyhow!("This invite is invalid or has expired.")
-        }
+        (_, Some(UNKNOWN_INVITE | INVALID_INVITE)) => anyhow!(crate::invite::GONE),
         (StatusCode::NOT_FOUND, Some(INVALID_REMOTE_AUTH_TICKET)) => {
             anyhow!("Discord rejected the QR sign-in ticket. Try again with a new code.")
         }
@@ -6256,7 +6321,7 @@ fn refusal(status: StatusCode, body: &Value) -> anyhow::Error {
         (_, Some(TOO_MANY_PINS)) => {
             anyhow!("This channel has as many pinned messages as Discord allows. Unpin one first.")
         }
-        (_, Some(SERVER_FULL)) => anyhow!("This server is full."),
+        (_, Some(SERVER_FULL)) => anyhow!(crate::invite::FULL),
         (_, Some(INVITES_PAUSED)) => anyhow!("This server has paused invites."),
         (_, Some(UNKNOWN_GIFT)) => anyhow!("This gift code is invalid or has expired."),
         (_, Some(GIFT_EXHAUSTED)) => anyhow!("This gift has already been redeemed."),

@@ -214,7 +214,10 @@ impl RoleDraft {
         );
         take(&mut self.hoist, &was.hoist, &now.hoist);
         take(&mut self.mentionable, &was.mentionable, &now.mentionable);
-        take(&mut self.permissions, &was.permissions, &now.permissions);
+        // Each permission on its own: a save would otherwise bring back one
+        // taken off elsewhere meanwhile.
+        let changed = self.permissions ^ was.permissions;
+        self.permissions = (self.permissions & changed) | (now.permissions & !changed);
         // A picture chosen takes the emoji's place, whatever came since.
         if !matches!(self.icon, PictureEdit::New(_)) {
             take(&mut self.emoji, &was.unicode_emoji, &now.unicode_emoji);

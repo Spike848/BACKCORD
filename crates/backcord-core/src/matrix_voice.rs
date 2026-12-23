@@ -30,8 +30,8 @@ use crate::{
     matrix_video::{Filming, Watching},
     session::SessionLease,
     voice::{
-        CameraPhase, Chosen, Command, Participant, Phase, State, audio, collect_devices, device_id,
-        devices,
+        CameraPhase, Chosen, Command, DEFAULT, NAMED, Participant, Phase, State, audio,
+        collect_devices, device_id, devices,
     },
 };
 
@@ -255,11 +255,24 @@ fn call_options(room: &Room) -> Result<CallOptions> {
     })
 }
 
+/// Whether `id` is the system's default, as the lists have it.
+fn is_default(id: &str) -> bool {
+    id.strip_prefix(NAMED)
+        .is_some_and(|name| name.starts_with(DEFAULT))
+}
+
 /// Chooses a microphone by BACKCORD's device id, reopening capture if it was running.
 fn use_microphone(audio: &PlatformAudio, id: &str) -> Result<()> {
+    // Windows' default goes by the name of the device it is now.
+    let default = is_default(id)
+        .then(|| crate::audio_io::default_names().0)
+        .flatten();
     let index = audio
         .recording_devices()
-        .find(|device| device_id(device.id.as_str(), &device.name) == id)
+        .find(|device| {
+            device_id(device.id.as_str(), &device.name) == id
+                || default.as_ref() == Some(&device.name)
+        })
         .and_then(|device| u16::try_from(device.index).ok())
         .context("Selected microphone is unavailable. Choose another device.")?;
     let runtime = LkRuntime::instance();
@@ -276,9 +289,15 @@ fn use_microphone(audio: &PlatformAudio, id: &str) -> Result<()> {
 
 /// Chooses speakers by BACKCORD's device id, reopening playout if it was running.
 fn use_speakers(audio: &PlatformAudio, id: &str) -> Result<()> {
+    let default = is_default(id)
+        .then(|| crate::audio_io::default_names().1)
+        .flatten();
     let index = audio
         .playout_devices()
-        .find(|device| device_id(device.id.as_str(), &device.name) == id)
+        .find(|device| {
+            device_id(device.id.as_str(), &device.name) == id
+                || default.as_ref() == Some(&device.name)
+        })
         .and_then(|device| u16::try_from(device.index).ok())
         .context("Selected speakers are unavailable. Choose another device.")?;
     let runtime = LkRuntime::instance();

@@ -12,6 +12,7 @@
 //! the pages' pictures, when the settings close. Each page's view and
 //! controls are in its module.
 
+mod access;
 mod applications;
 mod automod;
 mod command_permissions;
@@ -35,8 +36,8 @@ use backcord_core::{
     application::{
         Action, AppState, ApplicationInput, AuditInput, AutomodInput, BanInput, CommandInput,
         CommunityInput, DmScreen, EmojiInput, InviteInput, MemberInput, OwnershipInput, RoleInput,
-        ServerSettings, SettingsChoice, SettingsPage, SettingsText, SettingsToggle, SoundInput,
-        StickerInput, WebhookInput,
+        ServerAccessInput, ServerSettings, SettingsChoice, SettingsPage, SettingsText,
+        SettingsToggle, SoundInput, StickerInput, WebhookInput,
     },
     chat::{ServerPicture, SettingsSection},
 };
@@ -235,6 +236,8 @@ pub enum Event {
     /// Something done on a Community page or Server Template.
     Community(CommunityInput),
     CommunityLocal(community::Event),
+    /// Something done on Access.
+    Access(ServerAccessInput),
     /// App Directory, from the column: it opens where the settings were.
     AppDirectory,
     /// Bans' Copy List: the bans loaded, written out only on the click.
@@ -603,6 +606,7 @@ impl Screen {
                 return Task::none();
             }
             Event::CommunityLocal(event) => return self.community_local(event, cx),
+            Event::Access(input) => return access::update(input, cx),
             Event::AppDirectory => {
                 cx.dispatch(Action::CloseServerSettings);
                 // Unsaved changes keep the settings open.
@@ -848,6 +852,7 @@ impl<'a> View<'a> {
                 SettingsPage::Community(page) => (self.community_page(core, page), false),
                 SettingsPage::WelcomeScreen(page) => (self.welcome_page(core, page), false),
                 SettingsPage::Onboarding(page) => (self.onboarding_page(core, page), false),
+                SettingsPage::Access(page) => (self.access_page(core, page), false),
                 SettingsPage::Template(page) => (self.template_page(core, page), false),
                 SettingsPage::Insights(page) => (self.insights_page(page), false),
             };
@@ -913,23 +918,7 @@ impl<'a> View<'a> {
     /// Why Discord didn't send what a page or a list shows, over Try Again,
     /// which sends `retry`.
     pub(crate) fn unsent(self, why: &str, retry: Message) -> Element<'a, Message> {
-        let look = self.cx.look;
-        let theme = look.theme;
-        container(
-            column![
-                look.glyph(Icon::TriangleAlert, 24, theme.danger_text),
-                text(backcord_iced_kit::i18n::t(why))
-                    .size(14)
-                    .color(theme.text)
-                    .align_x(Alignment::Center),
-                action(theme, tr("Try Again"), Kind::Plain, Some(retry)).small(),
-            ]
-            .spacing(12)
-            .align_x(Alignment::Center),
-        )
-        .padding(40)
-        .center_x(Length::Fill)
-        .into()
+        unsent(self.cx, why, retry)
     }
 
     /// What a click beside a form does: `close`, unless it holds something
@@ -1078,6 +1067,27 @@ impl<'a> View<'a> {
     }
 }
 
+/// [`View::unsent`], for a channel's settings too.
+pub(crate) fn unsent<'a>(cx: Ctx<'a>, why: &str, retry: Message) -> Element<'a, Message> {
+    let look = cx.look;
+    let theme = look.theme;
+    container(
+        column![
+            look.glyph(Icon::TriangleAlert, 24, theme.danger_text),
+            text(backcord_iced_kit::i18n::t(why))
+                .size(14)
+                .color(theme.text)
+                .align_x(Alignment::Center),
+            action(theme, tr("Try Again"), Kind::Plain, Some(retry)).small(),
+        ]
+        .spacing(12)
+        .align_x(Alignment::Center),
+    )
+    .padding(40)
+    .center_x(Length::Fill)
+    .into()
+}
+
 /// Starts `group` of the column, under its line and heading, unless it's the
 /// `last` one, and gives it back.
 fn group_starts(
@@ -1117,7 +1127,7 @@ fn section_group(section: SettingsSection) -> (u8, &'static str) {
     match section {
         S::Profile | S::ServerTag | S::Engagement | S::BoostPerks => (0, ""),
         S::Emoji | S::Stickers | S::Soundboard | S::Official => (1, "Expression"),
-        S::Members | S::Applications | S::Roles | S::Invites => (2, "People"),
+        S::Members | S::Applications | S::Roles | S::Invites | S::Access => (2, "People"),
         S::Webhooks => (APPS, "Apps"),
         S::Safety | S::AuditLog | S::Bans | S::AutoMod => (4, "Moderation"),
         S::Community | S::Onboarding | S::Insights | S::WelcomeScreen => (5, ""),
@@ -1141,6 +1151,7 @@ fn section_look(section: SettingsSection) -> (&'static str, Icon) {
         S::Applications => ("Member Applications", Icon::UserCheck),
         S::Roles => ("Roles", Icon::Id),
         S::Invites => ("Invites", Icon::UserPlus),
+        S::Access => ("Access", Icon::Lock),
         S::Webhooks => ("Integrations", Icon::Puzzle),
         S::Safety => ("Safety Setup", Icon::ShieldUser),
         S::AuditLog => ("Audit Log", Icon::ClipboardList),

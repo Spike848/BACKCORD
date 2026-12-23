@@ -5,7 +5,12 @@
 use crate::widgets::scroll_view;
 use backcord_core::voice::{self};
 use iced::{
-    Alignment, Color, Element, Length, Padding, Task,
+    Alignment, Color, Element, Length, Padding, Rectangle, Task, Vector,
+    advanced::widget::{
+        Id, Operation,
+        operation::{self, Outcome, scrollable::AbsoluteOffset},
+    },
+    keyboard::key::Named,
     widget::{Space, button, column, container, mouse_area, row, text},
 };
 
@@ -15,6 +20,7 @@ use crate::{
     controls::{self},
     field,
     fonts::BOLD,
+    picker::kit::Way,
     pictures::Icon,
     widgets::{Hover, Pic},
 };
@@ -30,6 +36,10 @@ pub(super) const SOUNDBOARD_TALLEST: f32 = 440.0;
 
 /// The soundboard's search field, for the focus.
 pub(crate) const BOARD_FIELD: &str = "soundboard-search";
+/// The board's list of sounds, and the one the arrows chose, to keep it in
+/// sight.
+const BOARD_LIST: &str = "soundboard-list";
+const BOARD_KEYED: &str = "soundboard-keyed";
 /// The room the search takes under the title.
 const SEARCH_ROOM: f32 = 44.0;
 
@@ -137,6 +147,9 @@ pub(crate) fn sound_board<'a>(
     let mut rows = column![].padding([0, 10]);
     let mut count = 0;
     let mut listed_rows = 0.0;
+    // Only the call's has extras, and the arrows' choice.
+    let keyed = if extras { board_keyed(ctx.call) } else { None };
+    let mut place = 0;
     if let Some(none) = nothing.filter(|_| !loading && groups.is_empty()) {
         rows = rows.push(
             container(
@@ -176,7 +189,19 @@ pub(crate) fn sound_board<'a>(
                 .unwrap_or(1);
             for &sound in chunk {
                 let press = note.is_none().then(|| chosen(sound));
-                line = line.push(sound_button(ctx, sound, cell, press, extras));
+                let face = sound_button(ctx, sound, cell, press, extras);
+                let face: Element<'a, Message> = if keyed == Some(place) {
+                    container(iced::widget::stack![
+                        face,
+                        crate::picker::kit::ring(8.0, theme)
+                    ])
+                    .id(iced::widget::Id::new(BOARD_KEYED))
+                    .into()
+                } else {
+                    face
+                };
+                line = line.push(face);
+                place += 1;
             }
             rows = rows.push(container(line).padding([3, 0]));
             listed_rows += lines as f32 * 18.0 + 18.0 + 6.0;
@@ -188,11 +213,14 @@ pub(crate) fn sound_board<'a>(
     column![
         top,
         // It scrolls with no bar showing.
-        scroll_view(rows).barless().height(if listed > room {
-            Length::Fixed(room)
-        } else {
-            Length::Shrink
-        })
+        scroll_view(rows)
+            .id(iced::widget::Id::new(BOARD_LIST))
+            .barless()
+            .height(if listed > room {
+                Length::Fixed(room)
+            } else {
+                Length::Shrink
+            })
     ]
     .width(SOUNDBOARD_WIDTH)
     .padding(Padding {
@@ -780,20 +808,179 @@ fn board_query(call: &crate::call::Call) -> String {
     voice::search_fold(call.board_query.text().trim())
 }
 
-/// The first sound the soundboard's search lists, which Enter plays; none
-/// with nothing typed, or while none may play.
+/// The place, among the sounds the soundboard lists, of the one the arrows
+/// chose; none once something else is typed.
+pub(crate) fn board_keyed(call: &crate::call::Call) -> Option<usize> {
+    call.board_keyed
+        .as_ref()
+        .filter(|(typed, _)| *typed == call.board_query.text())
+        .map(|(_, place)| *place)
+}
+
+/// Where an arrow goes from `from` among sounds two to a row, `groups`
+/// being how many each group lists: Down from the search to the first, Up
+/// from the first row back to the search (none), Down on the last row and
+/// the ends staying where they are.
+pub(crate) fn step(groups: &[usize], from: Option<usize>, way: Way) -> Option<usize> {
+    // Each row's first sound and how many it has.
+    let mut rows = Vec::new();
+    let mut total = 0;
+    for &sounds in groups {
+        for at in (0..sounds).step_by(2) {
+            rows.push((total + at, (sounds - at).min(2)));
+        }
+        total += sounds;
+    }
+    let last = total.checked_sub(1)?;
+    let Some(from) = from.map(|from| from.min(last)) else {
+        return (way == Way::Down).then_some(0);
+    };
+    let row = rows.iter().rposition(|(first, _)| *first <= from)?;
+    let column = from - rows[row].0;
+    let beside = |row: usize| {
+        let (first, sounds) = rows[row];
+        first + column.min(sounds - 1)
+    };
+    match way {
+        Way::Left => Some(from.saturating_sub(1)),
+        Way::Right => Some((from + 1).min(last)),
+        Way::Up => row.checked_sub(1).map(beside),
+        Way::Down if row + 1 < rows.len() => Some(beside(row + 1)),
+        Way::Down => Some(from),
+    }
+}
+
+/// A key the soundboard's search left, or pressed with no field focused:
+/// the arrows go among its sounds and Enter plays the one they chose. None
+/// for any other key, or with the soundboard closed.
+pub(crate) fn step_key(
+    app: &mut App,
+    named: Option<Named>,
+    modifiers: iced::keyboard::Modifiers,
+) -> Option<Task<Message>> {
+    if app.call.popup != Some(Popup::Soundboard) || !modifiers.is_empty() {
+        return None;
+    }
+    let from = board_keyed(&app.call);
+    if named == Some(Named::Enter) && from.is_some() {
+        return Some(field_event(app, field::Event::Send));
+    }
+    let way = Way::of(named?)?;
+    let to = {
+        let ctx = app.ctx();
+        let shown = shown(ctx, &board_query(ctx.call));
+        let groups: Vec<usize> = shown
+            .groups
+            .iter()
+            .map(|listed| listed.sounds.len())
+            .collect();
+        step(&groups, from, way)
+    };
+    let typed = app.call.board_query.text();
+    app.call.board_keyed = to.map(|place| (typed, place));
+    Some(
+        iced::advanced::widget::operate(InSight {
+            view: None,
+            to: None,
+        })
+        .discard(),
+    )
+}
+
+/// Finds the sound the arrows chose, and scrolls the board as little as
+/// brings it whole into sight.
+struct InSight {
+    /// The list's box and how far it is scrolled, once met.
+    view: Option<(Rectangle, f32)>,
+    to: Option<f32>,
+}
+
+impl Operation<()> for InSight {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<()>)) {
+        operate(self);
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        _: Rectangle,
+        translation: Vector,
+        _: &mut dyn operation::Scrollable,
+    ) {
+        if id == Some(&Id::new(BOARD_LIST)) {
+            self.view = Some((bounds, translation.y));
+        }
+    }
+
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        if id == Some(&Id::new(BOARD_KEYED))
+            && let Some((view, scrolled)) = self.view
+        {
+            let top = bounds.y - view.y;
+            // With the group's name over a first row.
+            let above = (top - SOUND_ROW).max(0.0);
+            let below = top + bounds.height + 6.0 - view.height;
+            self.to = if above < scrolled {
+                Some(above)
+            } else {
+                (below > scrolled).then_some(below)
+            };
+        }
+    }
+
+    fn finish(&self) -> Outcome<()> {
+        match self.to {
+            Some(to) => Outcome::Chain(Box::new(ScrollBoard(to))),
+            None => Outcome::None,
+        }
+    }
+}
+
+/// Scrolls the board's list to there.
+struct ScrollBoard(f32);
+
+impl Operation<()> for ScrollBoard {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<()>)) {
+        operate(self);
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        _: Rectangle,
+        _: Rectangle,
+        _: Vector,
+        state: &mut dyn operation::Scrollable,
+    ) {
+        if id == Some(&Id::new(BOARD_LIST)) {
+            state.scroll_to(AbsoluteOffset {
+                x: None,
+                y: Some(self.0),
+            });
+        }
+    }
+}
+
+/// The sound Enter plays: the one the arrows chose, else the first the
+/// search lists; none with neither, or while none may play.
 pub(crate) fn first_match(ctx: crate::ctx::Ctx<'_>) -> Option<String> {
     let query = board_query(ctx.call);
-    if query.is_empty() || why_not(&ctx.state.voice).is_some() {
+    let keyed = board_keyed(ctx.call);
+    if (query.is_empty() && keyed.is_none()) || why_not(&ctx.state.voice).is_some() {
         return None;
     }
     let shown = shown(ctx, &query);
+    if let Some(keyed) = keyed {
+        let mut sounds = shown.groups.iter().flat_map(|listed| &listed.sounds);
+        return sounds.nth(keyed).map(|sound| sound.id.clone());
+    }
     let first = shown.groups.first()?.sounds.first()?;
     Some(first.id.clone())
 }
 
-/// In the soundboard's search: Enter plays the first sound it lists, and
-/// Escape clears it, then closes the soundboard.
+/// In the soundboard's search: Enter plays the sound the arrows chose, or
+/// the first it lists, and Escape clears it, then closes the soundboard.
 pub(crate) fn field_event(app: &mut App, event: field::Event) -> Task<Message> {
     match event {
         field::Event::Escape => escape(app),
@@ -828,6 +1015,7 @@ fn search_field<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         theme,
         |event| Message::Call(Event::BoardField(event)),
     )
+    .passes(crate::picker::kit::passes(board_keyed(ctx.call).is_some()))
     // Room at its end for the magnifier or Clear, clear of its corners
     // however round they're drawn.
     .padding(Padding::from([5, 10]).right(38));

@@ -9,14 +9,13 @@ mentions; a click opens them, a right click offers Create Category; see
 [Favorites](../discord/servers.md#favorites)), the servers and
 folders, then the "Add a server" tile after the last of them, which opens Create Your Server (a plus
 cut from a disc on a raised ground, a step toward the rail's at rest; it has no menu and is
-there while Discord is connected or in the preview). A server or folder
-with mentions scrolled out of view is called for by a red pill with an
-arrow over the rail's top or bottom, which scrolls to the nearest on a click
-(`rail_arrows.rs`). Right under it, Quests
+there while Discord is connected or in the preview). Nothing floats over
+the rail for mentions scrolled out of view (the user's choice). Right under
+the servers, Quests
 (Discord's glyph, as Explore servers' tile is drawn) opens the
 [Quests page](../discord/quests.md), lit while it's open. The open tile has
-a thin soft ring in the accent; a server or closed folder with nothing
-unread is slightly dimmed (`rail::READ`), so an unread one shows by its
+no ring round it (the user's choice); a server or closed folder with nothing
+unread that isn't open is slightly dimmed (`rail::READ`), so an unread one shows by its
 full brightness, as does any under the pointer. Each tile has its mentions
 in a red badge, a speaker at its top right, and its name in a tooltip;
 a server out of reach in a Discord outage shows faded, its tooltip "Name
@@ -109,8 +108,9 @@ The sidebar's right edge and the member list's left are each a kit
 `Splitter` laid over the panel's edge (`app/view.rs`, `members.rs`): a drag
 sets `sidebar_width` or `members_width` in the layout, within the panel's
 limits and what leaves the conversation 420 px, and letting go writes it;
-a double click unsets it. Everything that places itself by either panel
-reads `sidebar::width`, `members::width` or `conversation::navigation`,
+a double click unsets it. In a small window the member list shows narrower
+than it's kept, so the chat keeps 200 px (`members::fitted`). Everything that
+places itself by either panel reads `sidebar::width`, `members::fitted` or `conversation::navigation`,
 never the panels' own widths.
 
 The sidebar (`sidebar/`: its rows' model in `rows.rs`, the top, channels,
@@ -140,7 +140,9 @@ Reduce motion off its chevron turns, and over 160 ms its channels are covered or
 rows under them slide (`sidebar/unfold.rs` works each row's way out as the
 rows change, `widgets::Rows` draws it), which a channel made, deleted or moved and
 someone joining a voice channel play too; a fold turned back midway goes
-on from where the rows are. Its menu's Collapse All Categories folds every
+on from where the rows are. Among the people under a voice channel, one who
+joins fades in, one who leaves fades out where they were, taking no clicks,
+and the others slide (`unfold::People`). Its menu's Collapse All Categories folds every
 category of the server at once; under the pointer its heading offers a "+" that makes a
 channel in it, where this account may. A channel's row shows its kind's
 icon, its unread mark at the sidebar's edge, its mentions, and muted or

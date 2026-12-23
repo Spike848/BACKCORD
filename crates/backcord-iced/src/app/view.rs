@@ -3,8 +3,10 @@
 //! menu, the modal), each with a backdrop that takes a click outside; and
 //! the theme it's drawn in.
 
+use std::time::{Duration, Instant};
+
 use iced::{
-    Element, Length, Point,
+    Element, Length, Point, Task,
     widget::{Space, column, container, row, stack},
 };
 
@@ -23,6 +25,22 @@ use super::{
 
 /// The zoom level's note, this far below the window's top or its bar.
 const ZOOM_NOTE_TOP: f32 = 12.0;
+
+/// How long after the last move of a slider that changes the theme what's
+/// laid out in the old one is made again.
+const THEME_SETTLES: Duration = Duration::from_millis(120);
+
+/// A theme being dragged ([`App::move_theme`]).
+pub struct ThemeMoved {
+    /// The theme what's laid out is in: the one before the first move.
+    from: Theme,
+    last: Instant,
+    steps: u32,
+}
+
+fn settles_in(left: Duration) -> Task<Message> {
+    crate::after(left, Message::Shell(crate::shell::Event::ThemeSettles))
+}
 
 impl App {
     pub fn view(&self) -> Element<'_, Message> {
@@ -807,6 +825,64 @@ impl App {
     /// Shows the window in `theme` without keeping it, as the theme
     /// editor shows what's edited.
     pub fn show_theme(&mut self, theme: Theme) {
+        let old = self.wear(theme);
+        // What a drag put off is done with it, from the theme before that.
+        if let Some(old) = self.theme_moved.take().map(|moved| moved.from).or(old) {
+            self.draw_again(&old);
+        }
+    }
+
+    /// As [`Self::show_theme`] while a slider or a pad is dragged: every
+    /// ground and ink is the new one at once, and what was laid out or
+    /// drawn in the old ones (the messages, the member list) is made again
+    /// once, a moment after the last move.
+    pub fn move_theme(&mut self, theme: Theme) -> Task<Message> {
+        let Some(old) = self.wear(theme) else {
+            return Task::none();
+        };
+        if old.id != self.theme.id {
+            self.take_look();
+        }
+        let now = Instant::now();
+        if let Some(moved) = &mut self.theme_moved {
+            moved.last = now;
+            moved.steps = moved.steps.wrapping_add(1);
+            // Icons are kept by their colour: a long drag through many
+            // lets go of those it left.
+            if moved.steps.is_multiple_of(32) {
+                self.win.icons.forget();
+            }
+            return Task::none();
+        }
+        self.theme_moved = Some(ThemeMoved {
+            from: old,
+            last: now,
+            steps: 0,
+        });
+        settles_in(THEME_SETTLES)
+    }
+
+    /// The moment after the drag's first move, or its last as then known:
+    /// still moving, it's looked at again later.
+    pub fn settle_theme(&mut self) -> Task<Message> {
+        let Some(moved) = &self.theme_moved else {
+            return Task::none();
+        };
+        let left = THEME_SETTLES.saturating_sub(moved.last.elapsed());
+        if !left.is_zero() {
+            return settles_in(left);
+        }
+        if let Some(moved) = self.theme_moved.take() {
+            self.draw_again(&moved.from);
+            // What the sync takes in lays out in the new inks.
+            self.dirty = true;
+        }
+        Task::none()
+    }
+
+    /// Takes `theme`, as the window's settings dress it, for every part to
+    /// paint with; the one before, unless it's the same.
+    fn wear(&mut self, theme: Theme) -> Option<Theme> {
         crate::backdrop::follow_theme(self);
         let theme = crate::mq10::restyle(self, theme);
         let theme = crate::colour_theme::restyle(self, theme);
@@ -820,16 +896,20 @@ impl App {
         let theme = crate::theme_kits::see_through(self, theme);
         let theme = crate::colour_theme::see_through(self, theme);
         if theme == self.theme {
-            return;
+            return None;
         }
-        let old = std::mem::replace(&mut self.theme, theme);
+        Some(std::mem::replace(&mut self.theme, theme))
+    }
+
+    /// What was drawn or laid out in `old`'s colours is made again.
+    fn draw_again(&mut self, old: &Theme) {
         self.win.pictures.marks.borrow_mut().clear();
         self.win.icons.forget();
         self.take_look();
         self.show_roster(false);
         // Text laid out in the old theme's inks: the rows' again now, the
         // rest as each is next taken in.
-        crate::timeline::recolour(self, &old);
+        crate::timeline::recolour(self, old);
         self.header.topic = None;
         self.popovers.forget_laid();
         crate::search::forget_found(self);

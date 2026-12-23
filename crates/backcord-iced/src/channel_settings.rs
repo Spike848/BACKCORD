@@ -19,9 +19,9 @@ use crate::widgets::scroll_view;
 use backcord_core::{
     application::{
         ARCHIVE_AFTER, Action, BITRATE_FLOOR, ChannelInput, ChannelSection, ChannelSettingsScreen,
-        DEFAULT_ARCHIVE_AFTER, ForumSort, ForumTagsInput, OverwriteConfirm, OverwriteState,
-        Overwrites, REQUIRE_TAG, SLOWMODES, SPOILER_CHANNEL, USER_LIMIT_MOST, WebhookInput,
-        WebhooksPage, channel_groups, channel_permission,
+        DEFAULT_ARCHIVE_AFTER, ForumSort, ForumTagsInput, LEAVE_TRIES, OverwriteConfirm,
+        OverwriteState, Overwrites, REQUIRE_TAG, SLOWMODES, SPOILER_CHANNEL, USER_LIMIT_MOST,
+        WebhookInput, WebhooksPage, channel_groups, channel_permission,
     },
     chat::{ChannelKind, ChannelOverwrite, ChannelSettings, ForumDefaults, RoleMember, ServerRole},
 };
@@ -88,6 +88,9 @@ const OVERWRITES: f32 = 180.0;
 const OVERWRITE_HEAD: f32 = 28.0;
 const OVERWRITE_ROW: f32 = 32.0;
 const OVERWRITE_DOT: f32 = 10.0;
+const OVERWRITE_MARK: f32 = 18.0;
+/// A window lower than this scrolls Permissions whole.
+const LOW: f32 = 640.0;
 const ADD_BUTTON: f32 = 28.0;
 const ADD_GLYPH: u32 = 16;
 /// The dialogs: the question's width, and Add's size and its rows.
@@ -327,8 +330,8 @@ pub fn follow(slot: &mut Slot<Screen>, cx: &mut Cx<'_>) -> Task<Message> {
     }
 }
 
-/// The avatars Add's members and the channel's webhooks show, and a
-/// forum's custom default reaction.
+/// The avatars Permissions' and Add's members and the channel's webhooks
+/// show, and a forum's custom default reaction.
 pub fn pictures(state: &backcord_core::application::AppState) -> impl Iterator<Item = String> + '_ {
     let core = state.channel_settings.as_ref();
     let webhooks = core
@@ -344,10 +347,16 @@ pub fn pictures(state: &backcord_core::application::AppState) -> impl Iterator<I
     let reaction = core
         .and_then(|core| core.overview.as_ref()?.1.forum.as_ref()?.reaction.as_ref())
         .and_then(|emoji| emoji.shown.picture.clone());
+    let named = core
+        .filter(|core| core.section == ChannelSection::Permissions)
+        .into_iter()
+        .flat_map(|core| &core.permissions.names)
+        .map(|member| member.avatar.clone());
     core.and_then(|core| core.permissions.adding.as_ref())
         .into_iter()
         .flat_map(|adding| &adding.found)
         .map(|member| member.avatar.clone())
+        .chain(named)
         .chain(webhooks)
         .chain(reaction)
         .chain(tags)
@@ -378,6 +387,12 @@ impl<'a> View<'a> {
         }
     }
 
+    /// Whether the window is too low for Permissions' lists to scroll on
+    /// their own under what's over them: the page scrolls whole.
+    fn low(self) -> bool {
+        self.cx.look.window.height < LOW
+    }
+
     /// The settings over the dimmed window, with what's open over them.
     fn view(self, core: &'a ChannelSettingsScreen) -> Element<'a, Message> {
         let screen = self.s;
@@ -391,9 +406,9 @@ impl<'a> View<'a> {
                 ChannelSection::Permissions => {
                     (backcord_iced_kit::i18n::tr("Permissions"), Icon::Shield)
                 }
-                ChannelSection::Invites => (backcord_iced_kit::i18n::tr("Invites"), Icon::Chain),
+                ChannelSection::Invites => (backcord_iced_kit::i18n::tr("Invites"), Icon::UserPlus),
                 ChannelSection::Integrations => {
-                    (backcord_iced_kit::i18n::tr("Integrations"), Icon::Chain)
+                    (backcord_iced_kit::i18n::tr("Integrations"), Icon::Puzzle)
                 }
             };
             nav.push(Nav::Page {
@@ -428,8 +443,14 @@ impl<'a> View<'a> {
             core.section,
             ChannelSection::Invites | ChannelSection::Integrations
         );
+        // What Discord didn't send, which isn't an empty list.
+        let unsent = core.error.as_ref().filter(|_| core.unsent());
+        let low = self.low();
         let mut page = column![].spacing(form::GAP).width(Length::Fill);
-        if loading {
+        if let Some(why) = unsent {
+            let again = input(ChannelInput::Section(core.section));
+            page = page.push(crate::server_settings::unsent(self.cx, why, again));
+        } else if loading {
             page = page.push(form::coming(
                 theme,
                 backcord_iced_kit::i18n::tr("Loading..."),
@@ -446,16 +467,8 @@ impl<'a> View<'a> {
         if let Some(problem) = core.problem() {
             page = page.push(form::error(theme, backcord_iced_kit::i18n::t(problem)));
         }
-        if let Some(error) = &core.error {
+        if let Some(error) = core.error.as_ref().filter(|_| unsent.is_none()) {
             page = page.push(form::error(theme, backcord_iced_kit::i18n::t(error)));
-            if core.section == ChannelSection::Overview && core.overview.is_none() {
-                page = page.push(row![action(
-                    theme,
-                    backcord_iced_kit::i18n::tr("Try Again"),
-                    Kind::Plain,
-                    Some(input(ChannelInput::Section(ChannelSection::Overview))),
-                )]);
-            }
         }
         let bar = (core.changed() || core.saving).then(|| {
             form::Unsaved {
@@ -467,7 +480,12 @@ impl<'a> View<'a> {
                 shake: screen.shake,
                 undo: input(ChannelInput::Undo),
                 save: input(ChannelInput::Save),
-                hint: None,
+                // The next try leaves without the changes.
+                hint: (core.refused >= LEAVE_TRIES).then(|| {
+                    backcord_iced_kit::i18n::tr(
+                        "Press Esc again to leave without saving the changes.",
+                    )
+                }),
             }
             .view(theme)
         });
@@ -478,7 +496,7 @@ impl<'a> View<'a> {
             backcord_iced_kit::i18n::tr("Channel settings"),
         )
         .bar(bar)
-        .fill(permissions || listing)
+        .fill((permissions && !low) || listing)
         .view(self.cx.look);
         let mut layers = iced::widget::stack![frame];
         if let Some(dialog) = core
@@ -1069,6 +1087,8 @@ impl<'a> View<'a> {
             .channel_sections(room)
             .contains(&ChannelSection::Permissions);
         let ready = may_edit && !core.saving;
+        let low = self.low();
+        let fill = if low { Length::Shrink } else { Length::Fill };
         let mut parts = column![
             form::headline(
                 theme,
@@ -1092,7 +1112,7 @@ impl<'a> View<'a> {
             ),
         ]
         .spacing(form::GAP)
-        .height(Length::Fill);
+        .height(fill);
         if !category && let Some((_, name)) = app.sync_category(room) {
             let synced = app.synced(room);
             let mut notice = row![
@@ -1209,13 +1229,15 @@ impl<'a> View<'a> {
                 );
             }
         }
-        let mut right = column![
+        let list: Element<'a, Message> = if low {
+            list.into()
+        } else {
             scroll_view(list)
                 .style(scrollbar(theme))
                 .height(Length::Fill)
-        ]
-        .spacing(form::TIGHT)
-        .width(Length::Fill);
+                .into()
+        };
+        let mut right = column![list].spacing(form::TIGHT).width(Length::Fill);
         if !everyone {
             right = right.push(action(
                 theme,
@@ -1228,7 +1250,7 @@ impl<'a> View<'a> {
             .push(
                 row![self.overwrite_list(core, ready).width(OVERWRITES), right]
                     .spacing(form::GAP)
-                    .height(Length::Fill),
+                    .height(fill),
             )
             .into()
     }
@@ -1269,31 +1291,50 @@ impl<'a> View<'a> {
             } else {
                 role_of(&roles, &overwrite.id).and_then(|role| role.color)
             };
-            self.overwrite_row(&overwrite, name, colour, overwrite.id == page.selected)
+            let person = page.names.iter().find(|known| known.id == overwrite.id);
+            self.overwrite_row(
+                &overwrite,
+                name,
+                colour,
+                person,
+                overwrite.id == page.selected,
+            )
         }));
-        column![
-            head,
+        let rows: Element<'a, Message> = if self.low() {
+            rows.into()
+        } else {
             scroll_view(rows)
                 .style(scrollbar(theme))
                 .height(Length::Fill)
-        ]
-        .spacing(4)
+                .into()
+        };
+        column![head, rows].spacing(4)
     }
 
-    /// A role's or member's row: its colour's dot or a person, its name.
+    /// A role's or member's row: its colour's dot or the member's avatar,
+    /// its name.
     fn overwrite_row(
         self,
         overwrite: &ChannelOverwrite,
         name: String,
         colour: Option<u32>,
+        person: Option<&'a RoleMember>,
         selected: bool,
     ) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
-        let mark: Element<'a, Message> = if overwrite.member {
-            self.cx.look.glyph(Icon::User, 14, theme.muted).into()
-        } else {
-            dot(role_colour(colour.unwrap_or(0)))
+        let mark: Element<'a, Message> = match person.filter(|_| overwrite.member) {
+            Some(person) => self.cx.avatar(
+                Some(person.avatar.as_str()).filter(|url| !url.is_empty()),
+                &person.name,
+                OVERWRITE_MARK,
+                OVERWRITE_MARK / 2.0,
+                1.0,
+            ),
+            // Until Discord names them.
+            None if overwrite.member => self.cx.look.glyph(Icon::User, 14, theme.muted).into(),
+            None => dot(role_colour(colour.unwrap_or(0))),
         };
+        let mark = container(mark).center(OVERWRITE_MARK);
         let (active, hover) = (theme.active, theme.hover);
         button(
             container(
@@ -1481,20 +1522,20 @@ impl<'a> View<'a> {
         }
         for member in members {
             let mut names = row![
-                text(member.name.as_str())
+                crate::elide::elide(member.name.as_str())
                     .size(16)
                     .font(SEMIBOLD)
                     .color(theme.text)
-                    .wrapping(text::Wrapping::None)
             ]
+            // The name first, the username in what it leaves.
+            .width(Length::Shrink)
             .spacing(6)
             .align_y(Alignment::Center);
             if let Some(username) = &member.username {
                 names = names.push(
-                    text(username.as_str())
+                    crate::elide::elide(username.as_str())
                         .size(14)
-                        .color(theme.muted)
-                        .wrapping(text::Wrapping::None),
+                        .color(theme.muted),
                 );
             }
             list = list.push(
@@ -1507,7 +1548,9 @@ impl<'a> View<'a> {
                             MEMBER_AVATAR / 2.0,
                             1.0,
                         ),
-                        container(names).width(Length::Fill).clip(true)
+                        container(names.width(Length::Shrink))
+                            .width(Length::Fill)
+                            .clip(true)
                     ]
                     .spacing(10)
                     .align_y(Alignment::Center)

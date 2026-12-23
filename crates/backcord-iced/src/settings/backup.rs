@@ -231,9 +231,12 @@ pub(crate) fn names_a_place(words: &str) -> bool {
         let link = piece
             .get(..5)
             .is_some_and(|start| start.eq_ignore_ascii_case("file:"));
+        // Windows takes either slash, mixed too, for a share's two.
         drive
             || link
-            || ["\\\\", "//", "/home/", "/Users/", "/root/", "~/"]
+            || matches!(bytes, [b'\\' | b'/', b'\\' | b'/', ..])
+            || piece.starts_with("\\??\\")
+            || ["/home/", "/Users/", "/root/", "~/"]
                 .iter()
                 .any(|start| piece.starts_with(start))
     })
@@ -766,9 +769,8 @@ pub fn apply(root: &Path, restore: &Restore, chosen: &BTreeSet<usize>) -> Result
     for (key, name, given) in &restore.pictures {
         match given {
             Some((extension, bytes)) => {
-                let target = backdrop::clear_as(root, name, extension);
-                std::fs::write(&target, bytes).map_err(|error| error.to_string())?;
-                layout::store(root, key, target.to_string_lossy());
+                let target = backdrop::put_as(root, name, extension, bytes)?;
+                layout::store(root, key, target);
             }
             None => layout::forget(root, key),
         }
@@ -1324,6 +1326,9 @@ mod tests {
             "d:/x",
             "\\\\host\\share",
             "//host/share",
+            "\\/host\\share",
+            "/\\host\\share",
+            "\\??\\UNC\\host\\share",
             "10 C:\\x.dll",
             "a\n01 \\\\host\\x.dll",
             "one | /home/me/x.png",

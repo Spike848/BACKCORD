@@ -171,6 +171,40 @@ fn the_emoji_picker_asks_for_what_shows_first_and_lets_go_as_it_scrolls_and_clos
     assert!(held(&app, &picked), "the one picked for the status");
 }
 
+/// A click on a section's heading folds it to that heading, kept for the
+/// next time, and the rail opens it again.
+#[test]
+fn a_pickers_section_folds_on_its_heading_and_the_rail_opens_it() {
+    let (mut app, _folder, _) = server_with_emoji(60);
+    let _ = app.update(Message::OpenPicker(Target::Composer, Tab::Emoji));
+    let height = |app: &App| {
+        let picker = app.win.picker.get().expect("open");
+        picker.emoji_tab().expect("the emoji").height()
+    };
+    let fold = |app: &App, index| {
+        let picker = app.win.picker.get().expect("open");
+        picker.emoji_tab().expect("the emoji").fold_of(index)
+    };
+    // The server's section is the first: nothing is a favourite here.
+    let (open, (key, folded)) = (height(&app), fold(&app, 0).expect("a section"));
+    assert!(key.starts_with("emoji/") && !folded, "{key}");
+    app.requests.clear();
+    let _ = app.update(Message::Picker(Event::Fold(0)));
+    assert_eq!(app.layout.prefs.folded_picker, std::slice::from_ref(&key));
+    assert_eq!(fold(&app, 0), Some((key.clone(), true)));
+    let shut = height(&app);
+    assert!(shut < open, "{shut} is under {open}");
+    // Closed and opened again, it's still folded.
+    let _ = crate::picker::close_picker(&mut app);
+    let _ = app.update(Message::OpenPicker(Target::Composer, Tab::Emoji));
+    assert_eq!(height(&app), shut);
+    // The rail opens it.
+    let _ = app.update(Message::Picker(Event::Jump(0)));
+    assert_eq!(fold(&app, 0), Some((key, false)));
+    assert_eq!(height(&app), open);
+    assert!(app.layout.prefs.folded_picker.is_empty());
+}
+
 #[test]
 fn ctrl_g_closes_the_gif_picker_its_search_passing_it_on() {
     let (mut app, _folder) = super::server::discord_server(0, |_, _| {});

@@ -208,9 +208,16 @@ impl ForumView {
     }
 
     /// Scrolling further wants more: of `cards`, some beyond those that
-    /// have asked for their first messages, or older posts still to load.
+    /// have asked for their first messages, first messages that failed to
+    /// come, or older posts still to load.
     pub fn wants_more(&self, cards: usize) -> bool {
-        self.list.search.is_none() && (self.list.wants_more() || cards > self.shown)
+        self.list.search.is_none() && (self.stalled || self.list.wants_more() || cards > self.shown)
+    }
+
+    /// How many cards, from the top, asked for their first messages: a
+    /// gallery shows as many, and more as it scrolls near its end.
+    pub fn shown(&self) -> usize {
+        self.shown
     }
 }
 

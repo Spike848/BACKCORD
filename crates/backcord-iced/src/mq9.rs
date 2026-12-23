@@ -216,6 +216,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                             && let Some(settings) = value.get_mut("settings")
                         {
                             without_paths(settings);
+                            let mine = crate::settings::backup::export(&root);
+                            without_private(settings, mine.get("settings"));
                             bytes = value.to_string().into_bytes();
                         }
                         crate::settings::backup::read(&root, &bytes).map(Arc::new)
@@ -413,6 +415,67 @@ fn without_paths(value: &mut serde_json::Value) {
     }
 }
 
+/// What is the person's own and no one else's setup: notes, a calendar and
+/// lists of people. Each by its map in the settings (empty: none) and key.
+const PRIVATE: &[(&str, &str)] = &[
+    ("", "notes_by_room"),
+    ("tools_text", "calendar_events"),
+    ("tools_text", "watch_people"),
+    ("tools_text", "watch_servers"),
+    ("", "stalking_targets"),
+    ("", "client_blocked"),
+    ("", "silenced_people"),
+    ("", "notify_people"),
+    ("", "solo_people"),
+    ("", "ignored_callers"),
+    ("", "status_alert_people"),
+    ("", "voice_alert_people"),
+    ("", "typing_alert_names"),
+    ("", "auto_translate_people"),
+    ("", "muted_people"),
+    ("", "volumes"),
+    ("", "pitches"),
+    ("", "hidden_servers"),
+    ("", "dm_folders"),
+    ("", "friends_list"),
+    ("", "learned_words"),
+];
+
+/// `settings` without [`PRIVATE`], or with this computer's own (`mine`) in
+/// its place, so that a friend's setup leaves it as it is.
+fn without_private(settings: &mut serde_json::Value, mine: Option<&serde_json::Value>) {
+    let Some(top) = settings.as_object_mut() else {
+        return;
+    };
+    for (map, key) in PRIVATE {
+        let own = mine
+            .and_then(|mine| {
+                if map.is_empty() {
+                    mine.get(key)
+                } else {
+                    mine.get(map)?.get(key)
+                }
+            })
+            .cloned();
+        let keys = if map.is_empty() {
+            Some(&mut *top)
+        } else if own.is_none() && !top.contains_key(*map) {
+            None
+        } else {
+            top.entry(*map)
+                .or_insert_with(|| serde_json::json!({}))
+                .as_object_mut()
+        };
+        let Some(keys) = keys else {
+            continue;
+        };
+        keys.remove(*key);
+        if let Some(own) = own {
+            keys.insert((*key).to_owned(), own);
+        }
+    }
+}
+
 /// The setup to share, as Settings Backup writes it, without webhooks, the
 /// paths on this computer and, unless `pictures`, without the picture and sound files.
 pub fn share_value(root: &Path, pictures: bool) -> serde_json::Value {
@@ -424,6 +487,7 @@ pub fn share_value(root: &Path, pictures: bool) -> serde_json::Value {
     without_webhooks(&mut value);
     if let Some(settings) = value.get_mut("settings") {
         without_paths(settings);
+        without_private(settings, None);
     }
     value
 }

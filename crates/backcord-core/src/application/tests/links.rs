@@ -434,6 +434,38 @@ fn the_invites_messages_on_screen_link_to_are_looked_up_once_for_their_cards() {
         join.preview.map(|preview| preview.server),
         Some("discord:30".into())
     );
+
+    // Discord refuses: the server is full, which its card says too, and it
+    // can be tried again.
+    app.apply(Event::ServerJoined {
+        code: "new".into(),
+        result: Err("Couldn't join the server: This server is full.".into()),
+    });
+    assert!(matches!(
+        app.state.invite_cards.get("new"),
+        Some(InviteCard::Full(preview)) if preview.code == "new"
+    ));
+    assert!(
+        app.state
+            .join
+            .as_ref()
+            .is_some_and(|join| join.error.is_some())
+    );
+    app.state.join = None;
+    assert!(
+        !app.dispatch(Action::JoinFromInviteCard("new".into()))
+            .is_empty()
+    );
+    // By then it ran out, though the dialog was closed meanwhile.
+    app.state.join = None;
+    app.apply(Event::ServerJoined {
+        code: "new".into(),
+        result: Err("Couldn't join the server: This invite is invalid or has expired.".into()),
+    });
+    assert_eq!(
+        app.state.invite_cards.get("new"),
+        Some(&InviteCard::Invalid)
+    );
 }
 
 #[test]

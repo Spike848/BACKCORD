@@ -373,15 +373,16 @@ impl Application {
         }
     }
 
-    /// The people in a server's call whose profiles haven't been asked for
+    /// The people in a call, a server's or a DM's, whose profiles haven't been asked for
     /// yet: asked for now, for their tiles' colours, as Phoenix's tiles
     /// show them. Each is asked once while BACKCORD runs.
     pub(super) fn ask_call_profiles(&mut self) -> Vec<Effect> {
         let Some(room) = self.state.voice.room.clone() else {
             return Vec::new();
         };
-        // A server's call: a DM's has no server to ask for profiles in.
-        if !matches!(crate::discord::parse_room(&room), Some((guild, _)) if guild != "@me") {
+        // A Discord call. In a DM's their main profile is asked for, as its
+        // card does, with no server's own.
+        if crate::discord::parse_room(&room).is_none() {
             return Vec::new();
         }
         let users: Vec<String> = self

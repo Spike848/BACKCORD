@@ -123,7 +123,8 @@ pub struct ChannelDialog {
     pub settings: Option<ChannelSettings>,
     pub saving: bool,
     pub error: Option<String>,
-    /// A group's new icon, as the file chosen for it.
+    /// A group's new icon, as the file chosen for it, or an empty path to
+    /// take away the one it has.
     pub icon: Option<String>,
     /// Who sees one being made.
     pub access: ChannelAccess,

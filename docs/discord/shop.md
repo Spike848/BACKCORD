@@ -33,7 +33,11 @@ As the Shop opens (again only after five minutes, or with its Refresh):
 - `GET /collectibles-categories/v2?include_bundles=true&variants_return_style=1`:
   the categories in Discord's order, each with its products. A product's
   `type` says its kind (0 decoration, 1 effect, 2 nameplate, 3 frame,
-  1000 bundle; 2000, a group of variants, is shown as each of them). Its
+  1000 bundle; 2000, a group of variants, is read as each of them). One of
+  a group names it (`base_variant_sku_id`, else the group it's inside), its
+  own word (`variant_label`) and its colour (`variant_value`, a hex). A
+  category's banner is the `static` of its `wide_banner_asset`, else its
+  `hero_banner_asset` or `catalog_banner_asset`. A product's
   `prices` are keyed by premium type, `"0"` without Nitro, each with
   `country_prices.prices` (`amount` in the currency's smallest unit with its
   `exponent`) and `payment_source_prices` for prices a payment method has of
@@ -60,6 +64,17 @@ in Orbs, or Owned. A card opens its details: the larger preview, what a
 bundle holds, the price, the Nitro price, the Orbs price and balance, how
 long it's sold, and Buy, Claim with Orbs, Buy Gift, or Use Now for one
 owned; what's only for Nitro is bought or claimed for oneself only with it.
+
+A group of variants has one card, a swatch for each beside its kind (four
+at most, or three and how many more), the one shown ringed: a press on one
+shows that one, on the card and in the open details, whose swatches are
+larger and all there (`ShopInput::Variant`, `Shop::variants`). Each is still
+bought by its own SKU: a swatch buys nothing and never changes an open
+checkout. A search finds a variant by its word too.
+
+A category with a banner has its name over it, in white on a shade whatever
+the theme, on a dark ground until the picture comes; it's a still, asked for
+only within a screen of the view, as the cards' are.
 
 Wishlist, at the top, opens this account's own full profile on its
 [wishlist](people.md#the-full-profiles-tabs), whose items, as anyone's, open
@@ -243,8 +258,7 @@ previews at `/_control/shop-previews`.
 
 - Nitro-only items for an account without Nitro are shown but can't be
   bought here.
-- The variants of a group on one card, as swatches: each has its own. The
-  Shop's marketing banners (`hero_banner_asset`, `wide_banner_asset`).
+- The banners' moving versions.
 - Verifying the purchase token by email, which Discord's message
   explains.
 - Checked against the fake Discord only; real Discord's purchase answers

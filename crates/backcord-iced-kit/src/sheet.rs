@@ -49,8 +49,9 @@ const NAV_ROW: f32 = 36.0;
 const NAV_GAP: f32 = 4.0;
 /// The page's part of the window before there's room to share.
 const REGION: f32 = 800.0;
-/// Up to this wide, the window is split 30 to 70 instead.
-const NARROW: f32 = 780.0;
+/// Up to this wide, where 30% is the pages' own width, the window is split
+/// 30 to 70 instead, so a small one's page keeps the more.
+const NARROW: f32 = 880.0;
 /// The page: at most this wide, so far in from its part's edges.
 const COLUMN: f32 = 660.0;
 /// A page with a preview beside it, as Server Profile.
@@ -591,6 +592,7 @@ mod tests {
         assert_eq!(split(1064.0), (264.0, 800.0));
         assert_eq!(split(1920.0), (692.0, 1228.0));
         assert_eq!(split(940.0), (264.0, 676.0));
+        assert_eq!(split(880.0).0.round(), 264.0, "the two meet");
         let (nav, page) = split(700.0);
         assert!((nav - 210.0).abs() < 0.01 && (page - 490.0).abs() < 0.01);
     }

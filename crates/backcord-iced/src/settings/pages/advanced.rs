@@ -73,7 +73,7 @@ impl<'a> Page<'a> {
             crate::settings::backup::view(theme, &self.s.backup),
             text(backcord_iced_kit::i18n::tr("Icons from Solar by 480 Design (CC BY 4.0), many of them adapted, and from Lucide (ISC)."))
                 .size(12)
-                .color(theme.faint)
+                .color(theme.muted)
                 .into(),
         ]);
         if self.linked() {

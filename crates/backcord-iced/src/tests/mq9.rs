@@ -144,3 +144,12 @@ fn a_shared_setup_goes_into_the_message_box() {
         Some("Your setup is in the message box: send it.")
     );
 }
+
+#[test]
+fn a_shared_setup_has_no_private_notes() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let layout = serde_json::json!({ "notes_by_room": { "discord:1:2": "SECRET" } });
+    std::fs::write(folder.path().join("layout.json"), layout.to_string()).expect("written");
+    let shared = crate::mq9::share_value(folder.path(), false).to_string();
+    assert!(!shared.contains("SECRET"), "{shared}");
+}

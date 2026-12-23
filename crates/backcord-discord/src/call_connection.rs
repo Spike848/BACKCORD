@@ -582,6 +582,11 @@ struct Media {
     /// of them came on.
     receipts: crate::transport_cc::Receipts,
     receipts_media: u32,
+    /// Whether the microphone waits longer than the 100 ms from before the
+    /// voice gate opened needs.
+    mic_surplus: Surplus,
+    /// When the last tick ran, for the time a reconnection takes.
+    ticked: Option<std::time::Instant>,
 }
 
 /// What the connection and the microphone did since joining: RTCP packets
@@ -740,6 +745,8 @@ impl Media {
             tally: Tally::default(),
             receipts: crate::transport_cc::Receipts::default(),
             receipts_media: 0,
+            mic_surplus: Surplus::with_cushion(7),
+            ticked: None,
         })
     }
 
@@ -766,6 +773,13 @@ impl Media {
         sending: &Mutex<Option<Sending>>,
         orders: &mut mpsc::UnboundedReceiver<Order>,
     ) -> Ended {
+        // The time without a connection passes in the timestamp too.
+        if let Some(at) = self.ticked {
+            let missed = (at.elapsed().as_millis() / 20) as u32;
+            self.timestamp = self
+                .timestamp
+                .wrapping_add(missed.wrapping_mul(FRAME as u32));
+        }
         for (op, data) in std::mem::take(&mut connection.early) {
             self.learn(op, &data);
             self.watching.learn(op, &data);
@@ -775,6 +789,9 @@ impl Media {
         // measures this often.
         let interval = connection.interval.min(PING_EVERY);
         let mut heartbeat = tokio::time::interval_at(Instant::now() + interval, interval);
+        // Those missed asleep don't all come at once.
+        heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut unanswered = 0;
         let mut ticks = tokio::time::interval(Duration::from_millis(20));
         // Windows wakes timers on its 15.6 ms clock unless the process asks
         // for a finer one, as BACKCORD does during calls, so a 20 ms tick
@@ -843,6 +860,7 @@ impl Media {
                         let turn = std::time::Instant::now();
                         crate::timing::late("20 ms audio tick", due.elapsed());
                         self.diagnostics.tick(due.elapsed());
+                        self.ticked = Some(turn);
                         if due.elapsed() > STALLED {
                             // The ticks a stall skips pass in the timestamp
                             // all the same.
@@ -891,6 +909,10 @@ impl Media {
                     }
                     due = heartbeat.tick() => {
                         crate::timing::late("heartbeat", due.elapsed());
+                        if unanswered >= 3 {
+                            anyhow::bail!("the voice server stopped answering");
+                        }
+                        unanswered += 1;
                         connection.heartbeat().await?;
                         self.secure(connection);
                     }
@@ -910,6 +932,9 @@ impl Media {
                         // DAVE's messages change the group, and its code.
                         self.secure(connection);
                         if let Some((op, data)) = handled {
+                            if op == 6 {
+                                unanswered = 0;
+                            }
                             if op == 6 && let Some(round_trip) = Connection::acked(&data) {
                                 self.stats.ping(round_trip);
                                 self.watching.round_trip(round_trip);
@@ -1096,6 +1121,14 @@ impl Media {
                     let mut buffer = lock(&sending.buffer);
                     let dropped = sending.dropped.swap(0, Ordering::Relaxed);
                     self.diagnostics.microphone(buffer.len(), dropped);
+                    self.mic_surplus.note(buffer.len() / FRAME);
+                    if self.mic_surplus.skips(|| {
+                        let next = buffer.iter().take(FRAME);
+                        next.map(|sample| sample * sample).sum::<f32>() / (FRAME as f32) < QUIET
+                    }) {
+                        let gone = FRAME.min(buffer.len());
+                        buffer.drain(..gone);
+                    }
                     Some(fill_frame(
                         &mut self.pcm,
                         &mut self.speech,
@@ -1592,7 +1625,12 @@ impl Speaker {
         let next = match self.next {
             Some(next) => next,
             // As many wait as the cushion keeps, and the one to play.
-            None if self.queued() > self.surplus.cushion() => self.waiting.front()?.0,
+            // Or nothing more has come for 100 ms: what waits is all there is.
+            None if self.queued() > self.surplus.cushion()
+                || (self.queued() > 0 && self.heard.elapsed() >= Duration::from_millis(100)) =>
+            {
+                self.waiting.front()?.0
+            }
             None => return None,
         };
         let mut next = next;
@@ -2106,6 +2144,26 @@ mod tests {
             &json!({"user_id": "9", "audio_ssrc": 0, "video_ssrc": 0}),
         );
         assert_eq!(media.users, HashMap::from([(100, 7), (200, 8)]));
+    }
+
+    /// Someone who leaves while they speak with priority kept the others
+    /// turned down, and their sound's place, for the rest of the call.
+    #[test]
+    fn who_leaves_takes_their_sound_and_priority_along() {
+        let (video, _) = call_video::video(1);
+        let mut media = Media::new(video, Arc::default()).unwrap();
+        // Ids no other test gives priority, which is process-wide.
+        media.learn(5, &json!({"user_id": "970001", "ssrc": 100, "speaking": 5}));
+        media.learn(5, &json!({"user_id": "970002", "ssrc": 200, "speaking": 1}));
+        media.speakers.insert(100, Speaker::new(970_001).unwrap());
+        media.speakers.insert(200, Speaker::new(970_002).unwrap());
+        media.dropped.insert(100, ("sealed".into(), 1));
+        assert!(crate::priority::is_priority(970_001));
+        media.learn(13, &json!({"user_id": "970001"}));
+        assert!(!crate::priority::is_priority(970_001));
+        assert_eq!(media.users, HashMap::from([(200, 970_002)]));
+        assert_eq!(media.speakers.keys().collect::<Vec<_>>(), [&200]);
+        assert!(media.dropped.is_empty());
     }
 
     /// Plays `seconds` of someone talking without a pause, their packets

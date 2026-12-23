@@ -172,10 +172,10 @@ fn follow_drop(app: &mut App) {
     }
 }
 
-/// Split Large Files: the files larger than the open room takes, cut in
-/// parts off the window's thread, then chosen as the others are; none
-/// when nothing needs it.
-fn split_first(app: &mut App, files: &[std::path::PathBuf]) -> Option<Task<Message>> {
+/// Split Large Files: the files larger than the open room takes (the thread
+/// beside it, with `aside`), cut in parts off the window's thread, then
+/// chosen as the others are; none when nothing needs it.
+fn split_first(app: &mut App, files: &[std::path::PathBuf], aside: bool) -> Option<Task<Message>> {
     // Compress Large Files, in Plugins: pictures and videos made smaller
     // first; what still doesn't fit is split, when that's on too.
     let shrink = app.layout.prefs.shrink_files.unwrap_or(true);
@@ -185,7 +185,11 @@ fn split_first(app: &mut App, files: &[std::path::PathBuf]) -> Option<Task<Messa
     }
     let state = app.client.state();
     // They go where they were chosen, though another room shows by then.
-    let room = state.selected.clone()?;
+    let room = if aside {
+        state.aside.as_ref()?.room.clone()
+    } else {
+        state.selected.clone()?
+    };
     let limit = state
         .rooms
         .iter()
@@ -251,6 +255,10 @@ pub(crate) fn tidy_all() {
             "backcord-split",
             "backcord-compressed",
             "backcord-gif-converter",
+            "backcord-voice-messages",
+            "backcord-encrypted-zips",
+            "backcord-speech",
+            "backcord-quote",
             crate::mq1_markup::FOLDER,
         ] {
             tidy(&std::env::temp_dir().join(folder));
@@ -270,7 +278,11 @@ pub(crate) fn tidy(folder: &std::path::Path) {
             .and_then(|meta| meta.modified())
             .is_ok_and(|at| at.elapsed().is_ok_and(|since| since > COPIES_KEPT));
         if old {
-            std::fs::remove_dir_all(entry.path()).ok();
+            let path = entry.path();
+            // Some are files, not folders.
+            if std::fs::remove_dir_all(&path).is_err() {
+                std::fs::remove_file(&path).ok();
+            }
         }
     }
 }
@@ -317,8 +329,16 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Attach => attach(app),
         Event::Split(room, Ok(files)) => {
             app.client.app.state.notice = None;
-            let here = app.client.state().selected.as_deref() == Some(room.as_str());
+            let state = app.client.state();
+            let here = state.selected.as_deref() == Some(room.as_str());
+            let beside = !here && state.aside.as_ref().is_some_and(|aside| aside.room == room);
             app.client.dispatch(Action::StageIn { room, paths: files });
+            if beside {
+                return Task::batch([
+                    app.sync(),
+                    iced::widget::operation::focus(crate::thread::COMPOSER),
+                ]);
+            }
             if !here {
                 return app.sync();
             }
@@ -329,7 +349,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.sync()
         }
         Event::Chosen(files) => {
-            if let Some(task) = split_first(app, &files) {
+            if let Some(task) = split_first(app, &files, false) {
                 return task;
             }
             app.client.dispatch(Action::Stage(files));
@@ -352,7 +372,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.sync()
         }
         Event::Clipboard(Some(files)) => {
-            if let Some(task) = split_first(app, &files) {
+            if let Some(task) = split_first(app, &files, false) {
                 return task;
             }
             app.client.dispatch(Action::Stage(files));
@@ -361,6 +381,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Clipboard(None) => iced::clipboard::read()
             .map(|text| Message::Write(Write::Pasted(composer::Writing::Draft, text, false))),
         Event::ChosenAside(files) | Event::ClipboardAside(Some(files)) => {
+            if let Some(task) = split_first(app, &files, true) {
+                return task;
+            }
             if !files.is_empty() {
                 app.client.dispatch(Action::StageAside(files));
             }
@@ -473,7 +496,7 @@ fn dropped(app: &mut App) -> Task<Message> {
         app.client.dispatch(stage(paths));
         return app.sync();
     }
-    if !aside && let Some(task) = split_first(app, &paths) {
+    if let Some(task) = split_first(app, &paths, aside) {
         return task;
     }
     if let Some(refusal) = refusal {
@@ -694,11 +717,10 @@ fn staged_tile<'a>(
         }
     };
     let words = column![
-        text(file.name.clone())
+        crate::elide::elide(file.name.clone())
             .size(14)
             .font(MEDIUM)
-            .color(theme.text)
-            .wrapping(text::Wrapping::None),
+            .color(theme.text),
         text(chat::file_size(file.size))
             .size(12)
             .color(theme.muted)
@@ -845,7 +867,7 @@ pub fn drop_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                     text(backcord_iced_kit::i18n::tr("Upload to "))
                         .size(20)
                         .color(ink),
-                    text(if aside {
+                    crate::elide::elide(if aside {
                         state
                             .aside_room()
                             .map(|room| state.destination(room))
@@ -855,8 +877,7 @@ pub fn drop_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                     })
                     .size(20)
                     .font(BOLD)
-                    .color(ink)
-                    .wrapping(text::Wrapping::None),
+                    .color(ink),
                 ]
                 .width(Length::Shrink),
             )
@@ -931,6 +952,26 @@ pub fn drop_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
 
 #[cfg(test)]
 mod tests {
+    /// The copies made to upload go after two days, not before.
+    #[test]
+    fn only_old_copies_are_tidied_away() {
+        let folder = tempfile::tempdir().unwrap();
+        let days_ago = |name: &str, days: u64| {
+            let path = folder.path().join(name);
+            let file = std::fs::File::create(&path).unwrap();
+            let ago = std::time::Duration::from_secs(days * 24 * 60 * 60);
+            file.set_modified(std::time::SystemTime::now() - ago)
+                .unwrap();
+            path
+        };
+        let (old, new) = (days_ago("old.png", 3), days_ago("new.png", 1));
+        let made = folder.path().join("made");
+        std::fs::create_dir(&made).unwrap();
+        super::tidy(folder.path());
+        assert!(!old.exists() && new.exists() && made.exists());
+        super::tidy(&folder.path().join("none"));
+    }
+
     /// Compress Large Files: a picture too large comes back as a JPEG that
     /// fits, by its name; anything else isn't touched.
     #[test]

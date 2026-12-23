@@ -205,9 +205,23 @@ impl<'a, M: Clone + 'a> From<Action<'a, M>> for Element<'a, M> {
         let face = button(
             container({
                 let bare = action.label.is_empty();
-                let label = text(action.label)
-                    .size(if action.small { 14 } else { 15 })
-                    .font(BOLD);
+                let size: f32 = if action.small { 14.0 } else { 15.0 };
+                // On its one line, ended in "…" where its row leaves it
+                // less room: wrapped, a second line would run out of the
+                // button. One tall enough for two lines wraps.
+                let label: Element<'a, M> = if action.height < 2.0 * size * 1.3 + 4.0 {
+                    crate::elide::elide(action.label)
+                        .size(size)
+                        .font(BOLD)
+                        .inherit()
+                        .into()
+                } else {
+                    text(action.label)
+                        .size(size)
+                        .font(BOLD)
+                        .align_x(Alignment::Center)
+                        .into()
+                };
                 let side = if action.small { 16.0 } else { 18.0 };
                 let lead = action.lead.or_else(|| {
                     action
@@ -216,10 +230,13 @@ impl<'a, M: Clone + 'a> From<Action<'a, M>> for Element<'a, M> {
                 });
                 match lead {
                     Some(lead) if bare => lead,
-                    Some(lead) => {
-                        Element::from(row![lead, label].spacing(8).align_y(Alignment::Center))
-                    }
-                    None => label.into(),
+                    // As wide as the two, so they stay in the middle.
+                    Some(lead) => row![lead, label]
+                        .width(Length::Shrink)
+                        .spacing(8)
+                        .align_y(Alignment::Center)
+                        .into(),
+                    None => label,
                 }
             })
             .height(Length::Fill)
@@ -738,7 +755,11 @@ impl crate::look::Look<'_> {
             container(self.glyph(icon, 36, theme.secondary))
                 .center(80)
                 .style(move |_| rounded(raised, 40)),
-            text(heading).size(20).font(BOLD).color(theme.text),
+            text(heading)
+                .size(20)
+                .font(BOLD)
+                .color(theme.text)
+                .align_x(Alignment::Center),
             text(words)
                 .size(14)
                 .color(theme.secondary)
@@ -834,17 +855,17 @@ impl crate::look::Look<'_> {
             None if item.slot => face = face.push(Space::new().width(slot).height(slot)),
             None => {}
         }
-        let label = text(item.label)
+        // One too long for the menu ends in "…" rather than mid-letter.
+        let label = crate::elide::elide(item.label)
             .size(14)
             .font(if current { BOLD } else { MEDIUM })
-            .wrapping(text::Wrapping::None);
+            .inherit();
         let words: Element<'a, M> = match item.subtitle {
             Some(subtitle) => column![
                 label,
-                text(subtitle)
+                crate::elide::elide(subtitle)
                     .size(12)
                     .color(crate::style::faded(theme.muted, fade))
-                    .wrapping(text::Wrapping::None)
             ]
             .spacing(3)
             .into(),
@@ -905,18 +926,7 @@ impl crate::look::Look<'_> {
         } else {
             Space::new().into()
         };
-        container(tick)
-            .center(18)
-            .style(move |_| container::Style {
-                background: ticked.then(|| accent.into()),
-                border: Border {
-                    color: if ticked { Color::TRANSPARENT } else { edge },
-                    width: if ticked { 0.0 } else { 1.5 },
-                    radius: 4.0.into(),
-                },
-                ..Default::default()
-            })
-            .into()
+        crate::widgets::motion::tick(container(tick).center(18), ticked, accent, edge)
     }
 }
 
@@ -1639,7 +1649,8 @@ fn wide_button<'a, M: Clone + 'a>(
 
 /// A row of choices, one chosen: on the sunken ground, the chosen one
 /// raised in the active colour, which slides to another as it's chosen
-/// (`widgets::motion::thumb`), and bold.
+/// (`widgets::motion::thumb`), and bold. In a column narrower than the row
+/// it goes on more lines, as its words need.
 pub fn choices<'a, M: Clone + 'a>(
     theme: &Theme,
     options: &[&'a str],
@@ -1666,6 +1677,45 @@ fn choice_row<'a, M: Clone + 'a>(
     current: usize,
     widest: f32,
     on_choose: impl Fn(usize) -> M,
+) -> Element<'a, M> {
+    let inks = ChoiceInks {
+        text: theme.text,
+        secondary: theme.secondary,
+        hover: theme.hover,
+        sunken: theme.sunken,
+        active: theme.active,
+        accent: theme.accent,
+    };
+    let options = options.to_vec();
+    let picks: Vec<M> = (0..options.len()).map(on_choose).collect();
+    // Laid out in the room its column has, which a small or a zoomed window
+    // makes narrower than `widest`.
+    iced::widget::responsive(move |room| {
+        choice_lines(inks, &options, current, widest.min(room.width), &picks)
+    })
+    .height(Length::Shrink)
+    .into()
+}
+
+/// The theme's colours a row of choices draws with.
+#[derive(Clone, Copy)]
+struct ChoiceInks {
+    text: Color,
+    secondary: Color,
+    hover: Color,
+    sunken: Color,
+    active: Color,
+    accent: Color,
+}
+
+/// [`choice_row`]'s lines in `widest`, each of `options` sending its own
+/// of `picks`.
+fn choice_lines<'a, M: Clone + 'a>(
+    inks: ChoiceInks,
+    options: &[&'a str],
+    current: usize,
+    widest: f32,
+    picks: &[M],
 ) -> Element<'a, M> {
     // Words that wouldn't fit `widest` at 14 px (a language with longer
     // ones) come a little smaller, down to 12 px; past that the choices
@@ -1726,28 +1776,38 @@ fn choice_row<'a, M: Clone + 'a>(
         for index in line {
             let option = &options[index];
             let chosen = index == current;
-            let hover = theme.hover;
+            let hover = inks.hover;
             let (ink, lit_ink) = if chosen {
-                (theme.text, theme.text)
+                (inks.text, inks.text)
             } else {
-                (theme.secondary, theme.text)
+                (inks.secondary, inks.text)
+            };
+            let font = if chosen { BOLD } else { MEDIUM };
+            // Alone on its line and longer than it: its start and "…".
+            let words: Element<'a, M> = if wide(option) > widest {
+                crate::elide::elide(*option)
+                    .size(size)
+                    .font(font)
+                    .inherit()
+                    .into()
+            } else {
+                text(*option)
+                    .size(size)
+                    .font(font)
+                    .wrapping(text::Wrapping::None)
+                    .into()
             };
             row = row.push(
                 button(
-                    container(
-                        text(*option)
-                            .size(size)
-                            .font(if chosen { BOLD } else { MEDIUM })
-                            .wrapping(text::Wrapping::None),
-                    )
-                    .center_x(Length::Fill)
-                    .height(Length::Fill)
-                    .align_y(Alignment::Center),
+                    container(words)
+                        .center_x(Length::Fill)
+                        .height(Length::Fill)
+                        .align_y(Alignment::Center),
                 )
                 .padding([0, 4])
                 .width(Length::FillPortion(part(index)))
                 .height(Length::Fill)
-                .on_press(on_choose(index))
+                .on_press_maybe(picks.get(index).cloned())
                 .style(move |_, status| {
                     let lit = lights(status);
                     button::Style {
@@ -1762,7 +1822,7 @@ fn choice_row<'a, M: Clone + 'a>(
         }
         rows = rows.push(row);
     }
-    let sunken = theme.sunken;
+    let sunken = inks.sunken;
     let rows: Element<'a, M> = match place {
         Some((line, before, gaps, skipped, own, all)) => crate::widgets::motion::thumb(
             rows,
@@ -1776,7 +1836,7 @@ fn choice_row<'a, M: Clone + 'a>(
                 }
             },
             current,
-            theme.active,
+            inks.active,
             6.0,
             key,
         ),
@@ -1789,15 +1849,15 @@ fn choice_row<'a, M: Clone + 'a>(
     // One place for the keys, in which the arrows choose.
     let chosen = options.get(current).copied().unwrap_or_default();
     let role = Role::Choice {
-        at: current + 1,
+        at: current.saturating_add(1),
         of: options.len(),
     };
     let before = current
         .checked_sub(1)
-        .filter(|before| *before < options.len())
-        .map(&on_choose);
-    let after = (current + 1 < options.len()).then(|| on_choose(current + 1));
-    press(chosen, role, theme.accent, None)
+        .and_then(|before| picks.get(before))
+        .cloned();
+    let after = picks.get(current.saturating_add(1)).cloned();
+    press(chosen, role, inks.accent, None)
         .choices(before, after)
         .round(8.0, 1.0)
         .wrap(face)
@@ -1835,14 +1895,11 @@ pub fn tab<'a, M: Clone + 'a>(tab: Tab<'a>, message: M) -> Element<'a, M> {
     let face = button(
         column![
             container(words).height(height).align_y(Alignment::Center),
-            container(Space::new())
-                .width(Length::Fill)
-                .height(2)
-                .style(move |_| if chosen {
-                    rounded(bar, 1)
-                } else {
-                    container::Style::default()
-                }),
+            crate::widgets::motion::underline::<M>(
+                Space::new().width(Length::Fill).height(2),
+                chosen,
+                bar,
+            ),
         ]
         .width(Length::Shrink),
     )

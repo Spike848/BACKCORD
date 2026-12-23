@@ -153,17 +153,21 @@ fn found_card<'a>(
     ]
     .spacing(4)
     .width(Length::Fill);
-    if !message.body.trim().is_empty() {
-        let body = ctx.body_view(
-            &laid.body.body,
-            NO_ROW,
-            FIRST_PART,
-            Look {
-                size: 14.0,
-                line_height: LINE,
-                ink: theme.text,
-            },
-        );
+    let texts = crate::found::said(message, &laid.body);
+    if !texts.is_empty() {
+        let mut body = column![].width(Length::Fill);
+        for text in texts {
+            body = body.push(ctx.body_view(
+                text,
+                NO_ROW,
+                FIRST_PART,
+                Look {
+                    size: 14.0,
+                    line_height: LINE,
+                    ink: theme.text,
+                },
+            ));
+        }
         words = words.push(container(body).max_height(LINE * LINES).clip(true));
     }
     // Its first picture, or video's poster.
@@ -218,7 +222,7 @@ fn unavailable<'a>(ctx: crate::ctx::Ctx<'a>, link: &MessageLink) -> Element<'a, 
     .spacing(4)
     .width(Length::Fill);
     if let Some(place) = place_name(ctx.state, link) {
-        words = words.push(elide(place).size(12).color(theme.faint));
+        words = words.push(elide(place).size(12).color(theme.muted));
     }
     let ground = crate::mq10::glass_card(theme, theme.sidebar);
     container(words)

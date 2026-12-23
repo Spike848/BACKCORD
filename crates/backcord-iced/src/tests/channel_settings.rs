@@ -22,7 +22,7 @@ const GENERAL: &str = "discord:10:11";
 
 /// The channel's menu, as a right click on its row opens it, and Edit
 /// channel chosen from it.
-fn open(app: &mut App) {
+pub(super) fn open(app: &mut App) {
     let _ = crate::place_menus::open_place_menu(app, GENERAL, Point::new(120.0, 100.0), false);
     crate::menu_folds::unfold_all(app);
     interact(app, |ui| {
@@ -336,6 +336,26 @@ fn a_channels_invites_and_webhooks_have_tabs_of_their_own() {
     });
     let _ = app.sync();
     assert!(shows(&app, "Create Webhook") && shows(&app, "You have no webhooks!"));
+}
+
+#[test]
+fn invites_that_didnt_load_offer_try_again_not_an_empty_list() {
+    let (mut app, _folder) = discord_server(permission::MANAGE_CHANNELS, |_, _| {});
+    open(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("Invites").expect("Invites");
+    });
+    app.client.apply(Event::ChannelInvitesLoaded {
+        room: GENERAL.into(),
+        result: Err("Discord is busy".into()),
+    });
+    let _ = app.sync();
+    assert!(shows(&app, "Discord is busy") && shows(&app, "Try Again"));
+    assert!(!shows(&app, "NO ACTIVE INVITE LINKS"));
+    interact(&mut app, |ui| {
+        ui.click("Try Again").expect("Try Again");
+    });
+    assert!(shows(&app, "Loading..."));
 }
 
 #[test]

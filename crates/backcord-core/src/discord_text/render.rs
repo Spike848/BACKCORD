@@ -248,6 +248,7 @@ pub(super) fn found(
         time: crate::clock::time(timestamp),
         timestamp,
         edited: message.edited,
+        edited_at: message.edited_at.map_or(0, |ms| ms / 1000),
         attachments: message
             .attachments
             .iter()
@@ -389,6 +390,9 @@ pub(super) fn notice(
         Notice::Called { .. } if message.missed_call(me) => NoticeKind::MissedCall,
         Notice::Call | Notice::Called { .. } => NoticeKind::Call,
         Notice::PollResult => NoticeKind::PollResult,
+        Notice::PollClosed(closed) => {
+            NoticeKind::PollClosed(Arc::new(poll_closed(closed, &custom_emoji(message))))
+        }
         Notice::Added(_) => {
             let (user, name) = person();
             NoticeKind::Added { user, name }
@@ -415,9 +419,47 @@ pub(super) fn notice(
         Notice::FalseAlarm => NoticeKind::FalseAlarm,
         Notice::Purchased => NoticeKind::Purchased,
         Notice::Upgraded => NoticeKind::Upgraded,
+        Notice::InviteReminder => NoticeKind::InviteReminder,
+        Notice::StarterMissing => NoticeKind::StarterMissing,
+        Notice::JoinRequest => NoticeKind::JoinRequest,
+        Notice::Incident => NoticeKind::Incident,
+        Notice::Report(_) => {
+            let (user, name) = person();
+            NoticeKind::Report { user, name }
+        }
+        Notice::ReportClosed => NoticeKind::ReportClosed,
+        Notice::VoiceHangout => NoticeKind::VoiceHangout,
+        Notice::FriendAccepted => NoticeKind::FriendAccepted,
     };
     let text = message.notice_words(&reader)?;
     Some((line, crate::chat::Notice { kind, text }))
+}
+
+/// How a closed poll went, for its notice's card; `emoji` are its
+/// message's, which its winner's goes by.
+fn poll_closed(
+    closed: &backcord_discord::message::PollClosed,
+    emoji: &[CustomEmoji],
+) -> crate::chat::PollClosed {
+    let count = |votes: u64| usize::try_from(votes).unwrap_or(usize::MAX);
+    crate::chat::PollClosed {
+        poll: closed.poll.as_ref().map(|id| format!("d:{id}")),
+        question: closed.question.clone(),
+        total: count(closed.total),
+        winner: closed
+            .winner
+            .as_ref()
+            .map(|winner| crate::chat::PollWinner {
+                text: winner.text.clone(),
+                emoji: winner
+                    .emoji
+                    .as_ref()
+                    .map(|(key, id)| shown_as(emoji, key, id.as_deref())),
+                votes: count(winner.votes),
+                percent: closed.percent(),
+            }),
+        tied: closed.tied,
+    }
 }
 
 /// A Discord poll as a message shows it; `own` is this account's, which
@@ -887,7 +929,16 @@ pub(super) fn custom_emoji(message: &Message) -> Vec<CustomEmoji> {
             let (key, id) = answer.emoji.as_ref()?;
             Some((key, id.as_deref()?, answer.animated))
         });
-    for (key, id, animated) in reactions.chain(answers) {
+    // A closed poll's result has its winner's alone.
+    let won = match &message.notice {
+        Some(backcord_discord::message::Notice::PollClosed(closed)) => closed.winner.as_ref(),
+        _ => None,
+    };
+    let won = won.and_then(|winner| {
+        let (key, id) = winner.emoji.as_ref()?;
+        Some((key, id.as_deref()?, winner.animated))
+    });
+    for (key, id, animated) in reactions.chain(answers).chain(won) {
         match found.iter_mut().find(|known| known.id == id) {
             // Seen in the text as a still, though Discord says it moves.
             Some(known) => {

@@ -611,8 +611,14 @@ impl Receipts {
     /// arrived since the last, or none when nothing did.
     pub fn feedback(&mut self, sender: u32, media: u32) -> Option<Vec<u8>> {
         let next = self.next?;
-        let (&first, &first_at) = self.arrived.range(next..).next()?;
-        // From the first packet arrived on, those missing between as lost.
+        let (&arrived, &first_at) = self.arrived.range(next..).next()?;
+        // From the first not told of yet on, those missing as lost, unless
+        // too many are for one message.
+        let first = if arrived - next < FEEDBACK_MOST as i64 {
+            next
+        } else {
+            arrived
+        };
         let reference = first_at.div_euclid(64_000);
         let mut time = reference * 64_000;
         let mut symbols: Vec<u8> = vec![];

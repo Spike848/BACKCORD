@@ -155,7 +155,7 @@ impl WebhooksPage {
     }
 
     /// Whether the open webhook's draft differs from what Discord has.
-    pub(super) fn edited(&self) -> bool {
+    pub(in crate::application) fn edited(&self) -> bool {
         self.open
             .as_ref()
             .zip(self.opened())

@@ -37,6 +37,25 @@ pub fn hides_card(layout: &crate::layout::Layout) -> bool {
             && layout.prefs.collapse_card.unwrap_or(false)
 }
 
+/// The least the chat keeps beside a panel, and the least a search's
+/// results, a thread or a profile read in.
+pub const CHAT_LEAST: f32 = 200.0;
+const SIDE_LEAST: f32 = 320.0;
+
+/// The conversation column's width in a window `window` wide: what the
+/// navigation leaves, at either side.
+pub fn column_width(window: f32, layout: &crate::layout::Layout) -> f32 {
+    window - crate::free_layout::left_width(layout) - crate::free_layout::right_width(layout)
+}
+
+/// The column is too narrow for the chat and a panel side by side (a small
+/// window, or a large zoom): the search's results and a thread take the
+/// chat's place while they're open, and the profile opens on its own. The
+/// Terminal theme's boxes stay side by side.
+pub fn side_alone(window: f32, layout: &crate::layout::Layout) -> bool {
+    !crate::terminal::active() && column_width(window, layout) < SIDE_LEAST + CHAT_LEAST
+}
+
 /// The conversation column: the header, the timeline and the composer,
 /// with a server's member list beside them; or a voice channel's call.
 pub fn conversation(app: &App) -> Element<'_, Message> {
@@ -130,19 +149,33 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
             composer,
         );
     }
-    let mut body = row![chat];
+    // In a narrow column the results or the thread lie over the whole chat,
+    // which keeps its state under them; the members stay beside it.
+    let alone = side_alone(app.window.width, &app.layout)
+        && (crate::search::search_shown(app) || crate::thread::aside_shown(app));
+    let covered = alone && side.is_some();
+    let mut body = row![backcord_iced_kit::widgets::hide::Hide::new(chat, covered)];
+    let mut over = None;
     if let Some(side) = side {
         // It slides in as one opens; another in its place is there at once.
         // Closed, it slides back out over the chat, already as wide.
         let side = crate::widgets::come::appear(side, crate::widgets::come::How::Slide(24.0));
         let side = crate::backdrop::panel_frost(app, side);
         let slides = crate::widgets::ghost::Leave::Slide(24.0);
-        body = body.push(crate::widgets::ghost::leaves(side, "side", 0, 0, slides));
+        let side = crate::widgets::ghost::leaves(side, "side", 0, 0, slides);
+        if covered {
+            over = Some(iced::widget::opaque(side));
+        } else {
+            body = body.push(side);
+        }
     }
     column![
         crate::header::view(app.ctx()),
         line,
-        body.height(Length::Fill)
+        iced::widget::stack![body.width(Length::Fill).height(Length::Fill)]
+            .extend(over)
+            .width(Length::Fill)
+            .height(Length::Fill)
     ]
     .width(Length::Fill)
     .height(Length::Fill)
@@ -178,14 +211,24 @@ pub fn chat_right(app: &App) -> f32 {
 }
 
 /// How wide the panel beside the conversation is: search's results, a
-/// thread or form, the members or the profile; 0 with none.
+/// thread or form, the members or the profile; 0 with none, and with one
+/// that lies over the whole chat ([`side_alone`]), whose own width stays.
 pub fn side_width(app: &App) -> f32 {
+    let alone = side_alone(app.window.width, &app.layout);
     if crate::search::search_shown(app) {
-        crate::search::WIDTH
+        if alone {
+            0.0
+        } else {
+            crate::search::width(app.window.width, &app.layout)
+        }
     } else if crate::thread::aside_shown(app) {
-        crate::thread::aside_width(app)
+        if alone {
+            0.0
+        } else {
+            crate::thread::aside_width(app)
+        }
     } else if crate::header::members_shown(app) {
-        crate::members::width(&app.layout)
+        crate::members::fitted(app.window.width, &app.layout)
     } else if crate::profile::panel_shown(app) {
         crate::profile::PANEL_WIDTH
     } else {

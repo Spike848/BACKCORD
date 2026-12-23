@@ -1011,9 +1011,14 @@ impl Connection {
                 },
                 message = self.receive() => {
                     let message = message?;
-                    // Whatever comes says the connection still works.
-                    probe = None;
-                    if let Some(dispatch) = self.handle(message).await? {
+                    let dispatch = self.handle(message).await?;
+                    // Answered, the connection works. Anything else may have
+                    // waited here since before the computer slept: it only
+                    // gives the answer a while longer.
+                    probe = probe
+                        .filter(|_| !self.acked)
+                        .map(|_| Instant::now() + PROBE);
+                    if let Some(dispatch) = dispatch {
                         let _ = events.send(Ok(dispatch));
                     }
                 }

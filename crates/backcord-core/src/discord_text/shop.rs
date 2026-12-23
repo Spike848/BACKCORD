@@ -7,7 +7,7 @@ use backcord_discord::shop;
 use super::*;
 use crate::chat::{
     PaymentMethod, ShopAnswer, ShopAsk, ShopCatalog, ShopCategory, ShopInvoice, ShopKind,
-    ShopOutcome, ShopPrice, ShopProduct, ShopPurchase, ShopTier,
+    ShopOutcome, ShopPrice, ShopProduct, ShopPurchase, ShopTier, ShopVariant,
 };
 
 /// Carries out a command of the Shop, or gives back any other.
@@ -231,6 +231,7 @@ fn catalog(found: shop::Shop) -> ShopCatalog {
                 summary: category.summary,
                 orbs_only: category.orbs_only,
                 ends: category.ends,
+                banner: category.banner,
                 products: category.products.into_iter().map(product).collect(),
             })
             .collect(),
@@ -282,6 +283,7 @@ pub(super) fn wished(item: backcord_discord::wishlist::Item) -> ShopProduct {
         nitro: None,
         nitro_only: false,
         ends: None,
+        variant: None,
     }
 }
 
@@ -302,6 +304,11 @@ fn product(product: shop::Product) -> ShopProduct {
         nitro: product.nitro.map(tier),
         nitro_only: product.nitro_only,
         ends: product.ends,
+        variant: product.variant.map(|variant| ShopVariant {
+            base: variant.base,
+            label: variant.label,
+            colour: variant.colour,
+        }),
     }
 }
 

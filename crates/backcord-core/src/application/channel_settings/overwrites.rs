@@ -263,10 +263,22 @@ impl Overwrites {
         if overwrites == self.seen {
             return;
         }
-        self.seen = overwrites.clone();
-        self.original = overwrites;
+        self.seen.clone_from(&overwrites);
+        let was = std::mem::replace(&mut self.original, overwrites);
         let edits = std::mem::take(&mut self.edits);
-        for edit in edits {
+        for mut edit in edits {
+            let find = |list: &[ChannelOverwrite]| {
+                list.iter()
+                    .find(|known| known.id == edit.id)
+                    .map(|known| (known.allow, known.deny))
+            };
+            // Each permission on its own: those the draft left alone follow,
+            // or a save would undo what changed elsewhere.
+            if let (Some(was), Some(now)) = (find(&was), find(&self.original)) {
+                let changed = (edit.allow ^ was.0) | (edit.deny ^ was.1);
+                edit.allow = (edit.allow & changed) | (now.0 & !changed);
+                edit.deny = (edit.deny & changed) | (now.1 & !changed);
+            }
             self.edit(edit);
         }
         if !self.has(&self.selected) && self.pending.is_none() {

@@ -11,8 +11,19 @@ pub const SMALL: u32 = 96;
 /// The most frames left out for one shown is one less than this.
 pub const MOST: usize = 4;
 /// The most time a second, in milliseconds, all moving pictures together
-/// take to decode before the small ones show fewer frames.
+/// take to decode before the small ones show fewer frames, on a processor
+/// of up to 15 cores; a larger one has room for more ([`share`]).
 const DECODE_MS: u64 = 500;
+
+/// How many times [`DECODE_MS`] this processor has room for: once for each
+/// eight of its cores, up to three.
+pub fn share() -> u64 {
+    static SHARE: std::sync::LazyLock<u64> = std::sync::LazyLock::new(|| {
+        let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+        (cores as u64 / 8).clamp(1, 3)
+    });
+    *SHARE
+}
 
 /// One frame in how many the small pictures show so that their whole
 /// passes, `bytes` in all, take no more than `room`.

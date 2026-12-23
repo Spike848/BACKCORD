@@ -187,6 +187,9 @@ struct Bucket {
     reset: Instant,
 }
 
+/// How long the others wait for the first answer after a bucket refilled.
+const PROBE: Duration = Duration::from_millis(300);
+
 impl Limits {
     /// Waits until a request on `route` may go, and counts it against its
     /// bucket. Errors when that would take longer than [`MAX_WAIT`].
@@ -221,7 +224,9 @@ impl Limits {
         };
         if bucket.reset <= now {
             // The bucket refilled; Discord's next answer says by how much.
-            inner.buckets.remove(&key);
+            // One goes to learn it, and the rest wait a moment for that.
+            bucket.remaining = 0;
+            bucket.reset = now + PROBE;
             return Duration::ZERO;
         }
         if bucket.remaining == 0 {
@@ -283,6 +288,13 @@ impl Limits {
                         reset: now + reset,
                     },
                 );
+            } else if inner
+                .buckets
+                .get(&key)
+                .is_some_and(|bucket| bucket.reset <= now + PROBE)
+            {
+                // Its answers name no limit: nothing more waits for one.
+                inner.buckets.remove(&key);
             }
             if text("x-ratelimit-bucket").is_some() {
                 inner.buckets_by_route.insert(route.to_owned(), key);

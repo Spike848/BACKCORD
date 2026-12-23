@@ -524,10 +524,7 @@ static SHARE_FILE: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 /// Keeps the uses of Share Permissions' grants in `file`, and takes up those
 /// it has.
 pub fn keep_share_uses(file: std::path::PathBuf) {
-    let done = std::fs::read(&file)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
+    let done = crate::kept_file::read(&file);
     *SHARE_FILE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(file);
@@ -545,11 +542,9 @@ fn write_share_uses(done: &HashMap<String, u32>) {
     let Some(file) = &*file else {
         return;
     };
-    let beside = file.with_extension("new");
     let written = serde_json::to_vec(done)
         .map_err(std::io::Error::other)
-        .and_then(|bytes| std::fs::write(&beside, bytes))
-        .and_then(|()| std::fs::rename(&beside, file));
+        .and_then(|bytes| crate::kept_file::write(file, bytes));
     if let Err(error) = written {
         tracing::warn!(%error, "Share Permissions: could not keep the uses done");
     }
@@ -1911,7 +1906,15 @@ async fn perform(api: &Api, act: &Act) -> anyhow::Result<()> {
             }
             result.map(drop)
         }
-        Act::Nick { guild, nick } => api.set_member_nick(guild, None, nick).await,
+        Act::Nick { guild, nick } => {
+            // BACKCORD's own change: Anti Nickname Change leaves it.
+            super::keep_nick::expect(guild, Some(nick));
+            let set = api.set_member_nick(guild, None, nick).await;
+            if set.is_err() {
+                super::keep_nick::forget(guild);
+            }
+            set
+        }
         Act::Unfriend { user } => api.remove_relationship(user, "Friends").await,
         Act::LeaveServer { guild } => api.leave_guild(guild).await,
         Act::Delete { channel, message } => api.delete(channel, message).await,
@@ -2180,7 +2183,12 @@ async fn direct(api: Arc<Api>) {
         match (fetches(&step), result.is_ok()) {
             (false, true) => progress.done += 1,
             (false, false) => progress.failed += 1,
-            (true, _) => {}
+            (true, true) => {}
+            // The rest was never found: told as a step refused.
+            (true, false) => {
+                progress.total += 1;
+                progress.failed += 1;
+            }
         }
     }
 }

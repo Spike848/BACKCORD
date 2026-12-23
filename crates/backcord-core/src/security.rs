@@ -262,6 +262,7 @@ pub fn encrypted_zip(
     // A fresh folder each time, so two archives of one name don't meet.
     let folder = folder.join(format!("{:x}", crate::clock::now_ms()));
     std::fs::create_dir_all(&folder).map_err(failed)?;
+    let stem = crate::saved_files::safe_name(stem, "files");
     let archive = folder.join(format!("{stem}.zip"));
     let output = std::fs::File::create(&archive).map_err(failed)?;
     let mut zip = zip::ZipWriter::new(output);
@@ -1014,6 +1015,25 @@ mod tests {
             ..Message::default()
         };
         assert_eq!(opened_message(&plain, channel).1, Sealed::No);
+    }
+
+    /// The archive's name comes from the file's, which can be anything.
+    #[test]
+    fn an_encrypted_zip_stays_in_its_folder_whatever_the_name() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("a");
+        std::fs::write(&file, b"meet at nine").unwrap();
+        let zips = folder.path().join("zips");
+        for (name, archive) in [
+            ("../../what?.txt", "what_.zip"),
+            ("CON.txt", "_CON.zip"),
+            ("two\nlines.txt", "twolines.zip"),
+            ("..", "files.zip"),
+        ] {
+            let made = encrypted_zip(&file, name, "a long password", &zips).unwrap();
+            assert_eq!(made.file_name().and_then(|n| n.to_str()), Some(archive));
+            assert_eq!(made.parent().and_then(|own| own.parent()), Some(&*zips));
+        }
     }
 
     #[test]

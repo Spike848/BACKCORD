@@ -1526,7 +1526,7 @@ fn anti_group_call_leaves_the_call_this_account_is_in_first() {
 }
 
 #[test]
-fn a_servers_call_asks_each_new_persons_profile_once_for_their_tiles_colours() {
+fn a_call_asks_each_new_persons_profile_once_for_their_tiles_colours() {
     let asked = |effects: &[Effect]| -> Vec<Vec<String>> {
         effects
             .iter()
@@ -1577,14 +1577,14 @@ fn a_servers_call_asks_each_new_persons_profile_once_for_their_tiles_colours() {
     assert_eq!(app.state.profile_themes.get("2"), Some(&[0x11, 0x22]));
     assert_eq!(app.state.profile_accents.get("2"), None);
     assert_eq!(app.state.profile_accents.get("3"), Some(&0x44));
-    // A DM's call has no server to ask in.
+    // A DM's call asks too.
     let mut app = connected();
     let effects = app.apply(call(
         Phase::Connected,
         "discord:@me:30",
         vec![in_call("4", false, false)],
     ));
-    assert!(asked(&effects).is_empty());
+    assert_eq!(asked(&effects), vec![vec!["4".to_owned()]]);
 }
 
 /// A video call refused for a full channel doesn't turn the camera on at

@@ -687,6 +687,11 @@ mod windows {
                 return;
             }
         };
+        // A call's toast stays until it's taken away: one a crash left goes.
+        if let Ok(history) = ToastNotificationManager::History() {
+            let _ = history
+                .RemoveGroupWithId(&HSTRING::from(CALLS), &HSTRING::from(crate::icon::APP_ID));
+        }
         // The toasts that can still be clicked. Each keeps its author's picture in a
         // file of its own, which the next toast in its place writes over.
         let mut shown = VecDeque::with_capacity(KEPT);

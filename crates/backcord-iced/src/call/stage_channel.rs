@@ -229,7 +229,8 @@ fn welcome_panel(app: &App) -> Element<'_, Message> {
         ]
         .spacing(6)
     };
-    container(
+    // Longer words, or a narrow call, scroll in the audience's place.
+    let page = crate::widgets::scroll_view(
         column![
             text(tr("Welcome to Stages!"))
                 .size(16)
@@ -245,13 +246,17 @@ fn welcome_panel(app: &App) -> Element<'_, Message> {
                 Some(stage(StageEvent::Welcomed)),
             ),
         ]
+        .width(Length::Fill)
+        .padding([8, 16])
         .spacing(6),
     )
-    .padding([8, 16])
-    .height(AUDIENCE)
-    .width(Length::Fill)
-    .clip(true)
-    .into()
+    .style(crate::style::scrollbar(theme))
+    .height(Length::Fill);
+    container(page)
+        .height(AUDIENCE)
+        .width(Length::Fill)
+        .clip(true)
+        .into()
 }
 
 /// The bar over the tiles: the topic and what this account may do.
@@ -580,12 +585,17 @@ pub fn audience_row(app: &App) -> Option<Element<'_, Message>> {
             );
         }
         if shown.moderator && !person.local {
-            face = face.push(action(
-                theme,
-                tr("Invite to Speak"),
-                Kind::Plain,
-                Some(stage(StageEvent::Invite(person.id.clone()))),
-            ));
+            face = face.push(
+                action(
+                    theme,
+                    tr("Invite to Speak"),
+                    Kind::Plain,
+                    Some(stage(StageEvent::Invite(person.id.clone()))),
+                )
+                .small()
+                // Two lines: a face is too narrow for its words on one.
+                .height(44.0),
+            );
         }
         list = list.push(face);
     }

@@ -110,7 +110,7 @@ const FILE_CARD: f32 = 58.0;
 /// A message's thread's chip, for estimates.
 const THREAD_CHIP: f32 = 44.0;
 /// The body font's average advance at 15 px, for wrapping estimates.
-const CHAR: f32 = 7.1;
+pub const CHAR: f32 = 7.1;
 
 /// The rows of the thread beside the channel are numbered from here, so a
 /// row's number says which timeline holds it: the channel's below, the

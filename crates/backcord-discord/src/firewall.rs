@@ -51,7 +51,10 @@ pub const BLOCKED_PATTERNS: [&str; 8] = [
     "analytics",
     "doubleclick",
 ];
-pub const ALLOWED_PATTERNS: [&str; 7] = [
+pub const ALLOWED_PATTERNS: [&str; 8] = [
+    // Discord's own API: a server's Insights, an emoji's name or a search
+    // may say any of the words above. The wildcards still block its telemetry.
+    r"^https://discord\.com/api/",
     "videoplayback",
     "discord-attachments",
     "googleapis",

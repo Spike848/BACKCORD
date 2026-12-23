@@ -102,6 +102,9 @@ pub struct Unreads {
     /// Unread Count Badge's counts, by channel, while it's on; never kept.
     #[serde(skip)]
     counts: HashMap<String, Count>,
+    /// Whether the message being taken in is from someone blocked or ignored.
+    #[serde(skip)]
+    pub hushed: bool,
 }
 
 /// Discord sends some lists as `{"entries": [...]}` with versioning capabilities.
@@ -327,7 +330,8 @@ impl Unreads {
                 }
                 self.quiet.remove(channel);
                 let mut counted = false;
-                if author == me {
+                // A poll's result comes in its maker's name, unread as any other.
+                if author == me && data["type"] != 46 {
                     // Sending reads the channel.
                     self.pinged.remove(channel);
                     self.reads.insert(
@@ -339,7 +343,10 @@ impl Unreads {
                     );
                     self.counts.remove(channel);
                 } else {
-                    if guild == PRIVATE || self.mentions_me(guild, data, me, roles.get(guild)) {
+                    if author != me
+                        && !self.hushed
+                        && (guild == PRIVATE || self.mentions_me(guild, data, me, roles.get(guild)))
+                    {
                         // Every message in a DM counts as a mention, as in Discord.
                         // A channel without a read state of its own was read
                         // up to where it was before this message: for a DM,
@@ -382,7 +389,7 @@ impl Unreads {
                 };
                 // The echo of an older ack: only Mark Unread moves back.
                 if data["manual"] != true
-                    && self.reads.get(channel).is_some_and(|read| id < read.last)
+                    && self.reads.get(channel).is_some_and(|read| id <= read.last)
                 {
                     return false;
                 }
@@ -407,10 +414,24 @@ impl Unreads {
                 // A new post is a forum's newest message, as Discord counts
                 // it; elsewhere the notice in the channel comes after.
                 if data["newly_created"] == true
+                    && data["type"] != 12
                     && let (Some(parent), Some(id)) =
                         (data["parent_id"].as_str(), snowflake(&data["id"]))
                 {
                     self.newer(parent, id);
+                    if data["owner_id"] == me && self.last_message(parent) == id {
+                        // Posting reads the forum, as sending does a channel.
+                        self.quiet.remove(parent);
+                        self.pinged.remove(parent);
+                        self.counts.remove(parent);
+                        self.reads.insert(
+                            parent.to_owned(),
+                            Read {
+                                last: id,
+                                mentions: 0,
+                            },
+                        );
+                    }
                 }
                 true
             }
@@ -454,6 +475,10 @@ impl Unreads {
                     }
                 }
                 true
+            }
+            Event::GuildUpdate => {
+                self.learn_server(data);
+                false
             }
             Event::UserGuildSettingsUpdate => {
                 self.learn_settings(data);
@@ -1073,5 +1098,17 @@ mod tests {
             &roles,
         );
         assert_eq!(state(&unreads, &mut server)[1..3], [(false, 0), (false, 0)]);
+    }
+
+    #[test]
+    fn a_thread_started_from_an_old_message_leaves_its_channel_read() {
+        let mut unreads = Unreads::from_ready(&json!({
+            "guilds": [{"id": "10", "channels": [{"id": "11", "type": 0, "last_message_id": "500"}]}],
+            "read_state": {"entries": [{"id": "11", "last_message_id": "500"}], "partial": false},
+        }));
+        let thread = json!({"id": "400", "parent_id": "11", "guild_id": "10", "type": 11,
+            "owner_id": "1", "newly_created": true});
+        unreads.apply(&Event::ThreadCreate, &thread, "1", &HashMap::new());
+        assert_eq!(unreads.state("10", "11"), (false, 0));
     }
 }

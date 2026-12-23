@@ -42,6 +42,9 @@ use crate::{
 
 /// Delete Webhook's dialog.
 const DIALOG: f32 = 440.0;
+/// A page narrower than this has a webhook's fields one under another, and
+/// its buttons on as many lines as they take.
+const ROOMY: f32 = 480.0;
 
 /// A row's picture: a webhook's avatar, an app's icon, a part's disc; and
 /// the open webhook's avatar.
@@ -423,6 +426,7 @@ impl<'a> Hooks<'a> {
             channel
         }
         .view(look);
+        let narrow = crate::sheet::page_width(look.window.width, false) < ROOMY;
         let mut buttons = row![].spacing(form::TIGHT).align_y(Alignment::Center);
         if let Some(url) = &hook.url {
             let copied = self.copied == Some(url.as_str());
@@ -456,7 +460,7 @@ impl<'a> Hooks<'a> {
                 Kind::Danger,
                 ready.then(|| input(WebhookInput::Delete)),
             ))
-            .push(Space::new().width(Length::Fill))
+            .push((!narrow).then(|| Space::new().width(Length::Fill)))
             .push(action(
                 theme,
                 tr("Save Changes"),
@@ -470,16 +474,28 @@ impl<'a> Hooks<'a> {
                 ))
             }),
         );
-        let halves = form::halves(
-            column![form::label(theme, tr(name)), field].spacing(8),
-            column![form::label(theme, tr(posts)), channel].spacing(8),
-        );
+        let name = column![form::label(theme, tr(name)), field].spacing(8);
+        let posts = column![form::label(theme, tr(posts)), channel].spacing(8);
+        let halves: Element<'a, Message> = if narrow {
+            column![name, posts].spacing(form::GAP).into()
+        } else {
+            form::halves(name, posts)
+        };
         let top: Element<'a, Message> = if followed || !self.server {
             halves
+        } else if narrow {
+            column![self.avatar_box(hook, draft, ready), halves]
+                .spacing(form::GAP)
+                .into()
         } else {
             row![self.avatar_box(hook, draft, ready), halves]
                 .spacing(24)
                 .into()
+        };
+        let buttons: Element<'a, Message> = if narrow {
+            buttons.wrap().vertical_spacing(form::TIGHT).into()
+        } else {
+            buttons.into()
         };
         column![form::rule(theme), top, form::rule(theme), buttons]
             .spacing(form::GAP)

@@ -71,6 +71,22 @@ impl Stickers {
         self.grid.sections.get(index).map(|section| section.top)
     }
 
+    /// How tall the grid is.
+    pub fn height(&self) -> f32 {
+        self.grid.height
+    }
+
+    /// What the section at `index` is kept folded by, and whether it is.
+    pub fn fold_of(&self, index: usize) -> Option<(String, bool)> {
+        let section = self.grid.sections.get(index)?;
+        Some((section.key.clone(), section.folded))
+    }
+
+    /// The place of the section showing collection `id`.
+    pub fn index_of(&self, id: &str) -> Option<usize> {
+        self.ids.iter().position(|known| known == id)
+    }
+
     /// Where an arrow key goes from `from`, and how far the grid scrolls
     /// to show it.
     pub(super) fn step(
@@ -91,8 +107,7 @@ impl Stickers {
 
     /// The top of the section showing collection `id`.
     pub fn top_of(&self, id: &str) -> Option<f32> {
-        let index = self.ids.iter().position(|known| known == id)?;
-        self.section_top(index)
+        self.section_top(self.index_of(id)?)
     }
 
     /// The servers' icons the rail and headings show, from the app's
@@ -139,6 +154,13 @@ impl Picker {
         picker_state.query.hash(&mut hasher);
         // Which stickers are usable: Nitro's, or Fake Nitro's.
         (nitro, backcord_core::extras::fake_nitro().on, hide).hash(&mut hasher);
+        // A search looks in every section, folded or not.
+        let folded: &[String] = if picker_state.query.trim().is_empty() {
+            &cx.layout.prefs.folded_picker
+        } else {
+            &[]
+        };
+        kit::folds(folded).hash(&mut hasher);
         for collection in &listed {
             (collection.id, collection.name, collection.stickers.len()).hash(&mut hasher);
         }
@@ -162,7 +184,7 @@ impl Picker {
         let mut ids = Vec::new();
         let mut top = 0.0;
         for collection in listed {
-            let shown: Vec<_> = collection
+            let mut shown: Vec<_> = collection
                 .stickers
                 .iter()
                 .filter(|(_, usable)| *usable || !hide)
@@ -202,6 +224,11 @@ impl Picker {
                 Item::Heading(name.clone()),
             );
             top += HEADING;
+            let key = format!("stickers/{}", collection.id);
+            let shut = folded.contains(&key);
+            if shut {
+                shown.clear();
+            }
             for (index, (sticker, usable)) in shown.iter().copied().enumerate() {
                 let (column, line) = (index % columns, index / columns);
                 grid.place(
@@ -227,6 +254,8 @@ impl Picker {
                 end: top,
                 mark,
                 name,
+                key,
+                folded: shut,
             });
             ids.push(collection.id.to_owned());
         }
@@ -373,12 +402,11 @@ impl<'a> View<'a> {
             .grid
             .rows(picker.scroll, picker.built, |index, item, _| match item {
                 Item::Heading(name) => {
-                    let mark = tab
-                        .headings
-                        .get(&index)
-                        .and_then(|section| tab.grid.sections.get(*section))
-                        .map(|section| self.sticker_mark(&section.mark, 16.0));
-                    container(kit::heading(mark, name, theme))
+                    let place = tab.headings.get(&index).copied();
+                    let section = place.and_then(|place| tab.grid.sections.get(place));
+                    let mark = section.map(|section| self.sticker_mark(&section.mark, 16.0));
+                    let fold = place.zip(section.map(|section| section.folded));
+                    container(kit::heading(self.cx.look, mark, name, fold))
                         .padding(iced::Padding::ZERO.left(4))
                         .into()
                 }

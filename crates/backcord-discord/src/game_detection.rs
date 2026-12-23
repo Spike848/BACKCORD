@@ -15,9 +15,11 @@ use std::{
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tokio::sync::watch;
 
+mod broadcasters;
 mod catalog;
 pub mod custom_games;
 mod steam;
+pub use broadcasters::broadcasting;
 use catalog::{Catalog, GameInfo};
 
 const STEAM_INTERVAL: Duration = Duration::from_secs(60);
@@ -424,6 +426,7 @@ impl Detector {
                 .with_exe(UpdateKind::Always)
                 .with_user(UpdateKind::OnlyIfNotSet),
         );
+        broadcasters::note(&system);
         let me = sysinfo::get_current_pid()
             .ok()
             .and_then(|pid| system.process(pid))

@@ -1410,7 +1410,13 @@ impl OpenChannel {
         match result {
             Ok(message) => {
                 self.pending.retain(|pending| pending.nonce != nonce);
-                self.insert(message);
+                // While older messages show, it joins the newest kept: in
+                // the window, it passed for the messages between them.
+                if self.detached() {
+                    self.insert_latest(message);
+                } else {
+                    self.insert(message);
+                }
                 None
             }
             Err(error) => {
@@ -2343,13 +2349,10 @@ impl OpenChannel {
         index: usize,
     ) {
         let room = self.room.clone();
-        let Some(url) = self.attachment(item, index).map(|attachment| {
-            attachment
-                .still_url
-                .as_deref()
-                .unwrap_or(&attachment.url)
-                .to_owned()
-        }) else {
+        let Some(url) = self
+            .attachment(item, index)
+            .map(|attachment| copied_from(attachment).to_owned())
+        else {
             let _ = done.send(Done::Copied {
                 room,
                 picture: Err("This picture is no longer available."),
@@ -2358,7 +2361,7 @@ impl OpenChannel {
         };
         let (discord, done) = (discord.clone(), done.clone());
         self.tasks.spawn(async move {
-            let picture = link::download_now(&discord, &url, MAX_PREVIEW_DOWNLOAD_BYTES)
+            let picture = link::download_now(&discord, &url, ORIGINAL_DOWNLOAD_BYTES)
                 .await
                 .map_err(|_| "BACKCORD couldn't copy this picture. Save it instead.");
             let _ = done.send(Done::Copied { room, picture });
@@ -2485,7 +2488,11 @@ impl OpenChannel {
         let original = crate::extras::original_images();
         let url = self.attachment(&item, index).and_then(|attachment| {
             let view = attachment.view_url.clone();
-            if original && view.is_some() && !attachment.url.is_empty() {
+            if original
+                && view.is_some()
+                && !attachment.url.is_empty()
+                && !needs_proxy(&attachment.url)
+            {
                 Some(attachment.url.to_string())
             } else {
                 view
@@ -3050,22 +3057,37 @@ impl OpenChannel {
             forwarded: message.forwarded,
             own_files: message.attachment_ids.len(),
             forwarded_from: message.forward_source.as_ref().map(|source| {
+                // Where it is, and whether that opens here.
                 let place = match &source.guild {
                     Some(guild) => snapshot
                         .servers
                         .iter()
                         .find(|server| server.id == *guild)
                         .map(|server| match server.server.channel_name(&source.channel) {
-                            Some(channel) => format!("#{channel} · {}", server.server.name),
-                            None => server.server.name.clone(),
+                            Some(name) => (format!("#{name} · {}", server.server.name), true),
+                            None => (server.server.name.clone(), false),
                         }),
                     None => snapshot
                         .conversations
                         .iter()
                         .find(|conversation| conversation.id == source.channel)
-                        .map(|conversation| conversation.name.clone()),
+                        .map(|conversation| (conversation.name.clone(), true)),
                 };
+                let opens = place.as_ref().is_some_and(|(_, opens)| *opens);
+                let link = opens.then(|| {
+                    discord::MessageLink {
+                        guild: source
+                            .guild
+                            .clone()
+                            .unwrap_or_else(|| backcord_discord::ready::PRIVATE.to_owned()),
+                        channel: source.channel.clone(),
+                        message: source.message.clone(),
+                    }
+                    .url()
+                });
+                let place = place.map(|(name, _)| name);
                 crate::chat::ForwardedFrom {
+                    link,
                     author: self.sources.get(&source.message).cloned().flatten(),
                     place,
                     time: crate::clock::time(
@@ -3079,6 +3101,7 @@ impl OpenChannel {
             timestamp,
             own,
             edited: message.edited,
+            edited_at: message.edited_at.map_or(0, |ms| ms / 1000),
             deleted: message.deleted,
             history: message
                 .history
@@ -3599,8 +3622,33 @@ pub(super) fn upload_name(name: &str, spoiler: bool) -> String {
 
 const SPOILER: &str = "SPOILER_";
 
-/// The most Original Images fetches of a picture to view.
+/// The most Original Images fetches of a picture to view, and Copy Image
+/// of one to copy.
 const ORIGINAL_DOWNLOAD_BYTES: usize = 100 * 1024 * 1024;
+
+/// Whether the picture at `url` is in a format BACKCORD doesn't decode
+/// itself, as an iPhone's HEIC, which the media proxy turns into WebP.
+fn needs_proxy(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    path.rsplit_once('.').is_some_and(|(_, ending)| {
+        ["heic", "heif", "avif", "jxl"]
+            .iter()
+            .any(|format| ending.eq_ignore_ascii_case(format))
+    })
+}
+
+/// Where Copy Image takes an attachment's picture from: a playing GIF's
+/// still, else the file as it was sent, unless only the proxy's copy of it
+/// can be read.
+fn copied_from(attachment: &backcord_discord::message::Attachment) -> &str {
+    if let Some(still) = &attachment.still_url {
+        return still;
+    }
+    match &attachment.view_url {
+        Some(view) if needs_proxy(&attachment.url) => view,
+        _ => &attachment.url,
+    }
+}
 
 /// People who reacted or voted, as the chat lists them.
 fn chat_reactors(people: Vec<backcord_discord::service::Reactor>) -> Vec<crate::chat::Reactor> {
@@ -3773,6 +3821,25 @@ pub(super) fn burst_color(color: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An iPhone's HEIC copies from the proxy's WebP, as it can't be read
+    /// itself; other pictures copy as they were sent.
+    #[test]
+    fn a_picture_only_the_proxy_reads_is_copied_from_it() {
+        let mut attachment = backcord_discord::message::Attachment {
+            url: "https://cdn.test/1/IMG_1.HEIC?ex=1".into(),
+            view_url: Some("https://proxy.test/1/IMG_1.HEIC?format=webp".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            copied_from(&attachment),
+            "https://proxy.test/1/IMG_1.HEIC?format=webp"
+        );
+        attachment.url = "https://cdn.test/1/photo.jpg?ex=1.heic".into();
+        assert_eq!(copied_from(&attachment), &*attachment.url);
+        attachment.still_url = Some("https://proxy.test/still".into());
+        assert_eq!(copied_from(&attachment), "https://proxy.test/still");
+    }
 
     #[test]
     fn a_stalled_or_failed_download_goes_again_a_refused_one_doesnt() {

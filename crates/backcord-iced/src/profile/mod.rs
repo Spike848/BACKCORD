@@ -1316,9 +1316,12 @@ pub fn inks(ctx: crate::ctx::Ctx<'_>, look: &Look, mode: Mode) -> look::Inks {
     look::Inks::new(ctx.look.theme, theme, plain)
 }
 
-/// Whether the profile panel shows beside the open DM.
+/// Whether the profile panel shows beside the open DM: it takes room beside
+/// the chat, which a narrow window hasn't (the header opens it in full).
 pub fn panel_shown(app: &App) -> bool {
-    app.header.profile_available && app.profiles.panel.is_some()
+    app.header.profile_available
+        && app.profiles.panel.is_some()
+        && !crate::conversation::side_alone(app.window.width, &app.layout)
 }
 
 /// A reply to someone's custom status: the status quoted, then the reply.

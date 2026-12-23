@@ -32,6 +32,7 @@ impl Application {
         self.state.pins = Some(Pins {
             room: room.clone(),
             messages: None,
+            unpinned: Vec::new(),
         });
         effects.push(Effect::Backend(Command::Discord(DiscordCommand::Pins {
             room,
@@ -41,7 +42,11 @@ impl Application {
 
     pub(super) fn pins_came(&mut self, room: String, result: Result<Vec<ChatMessage>, String>) {
         if let Some(pins) = self.state.pins.as_mut().filter(|pins| pins.room == room) {
-            pins.messages = Some(result);
+            // Pages and pictures still come after a pin's X took it off.
+            pins.messages = Some(result.map(|mut pinned| {
+                pinned.retain(|message| !pins.unpinned.contains(&message.item));
+                pinned
+            }));
         }
     }
 
@@ -130,7 +135,8 @@ impl Application {
     }
 
     /// Takes a page of results for the search on screen, if it's the page
-    /// it asked for, or Discord's word that it's still indexing.
+    /// it asked for, or Discord's word that it's still indexing. A page
+    /// comes again once its pictures have.
     pub(super) fn found(
         &mut self,
         place: String,
@@ -140,14 +146,27 @@ impl Application {
         result: Result<chat::Searched, String>,
     ) {
         let Some(search) = self.state.search.as_mut().filter(|search| {
-            search.loading
-                && search.place == place
+            search.place == place
                 && search.query == query
                 && search.sort == sort
                 && search.page * SEARCH_PAGE == offset
         }) else {
             return;
         };
+        // The page shown again, with its pictures; anything else nobody
+        // waits for is late.
+        if !search.loading {
+            if let Ok(chat::Searched::Page { hits, .. }) = result
+                && hits.len() == search.results.len()
+                && hits
+                    .iter()
+                    .zip(&search.results)
+                    .all(|(hit, shown)| hit.message.item == shown.message.item)
+            {
+                search.results = hits;
+            }
+            return;
+        }
         if let Ok(chat::Searched::Indexing { again }) = result {
             search.indexing = true;
             search.loading = again;

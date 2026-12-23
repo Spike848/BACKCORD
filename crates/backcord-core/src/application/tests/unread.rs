@@ -267,6 +267,16 @@ fn the_new_divider_marks_the_first_unread_message_until_the_channel_is_left() {
     assert_eq!(app.state.unread_jump, 2);
     assert_eq!(app.state.jump, None, "the jump doesn't highlight");
 
+    // Its message deleted, the divider goes above the next one.
+    let mut fewer = discord_messages(95..=111, &[104]);
+    fewer.retain(|message| message.item != "d:105");
+    app.apply(Event::Timeline {
+        room: general.into(),
+        messages: timeline(fewer),
+    });
+    assert_eq!(app.state.first_unread.as_deref(), Some("d:106"));
+    assert_eq!(app.state.unread_jump, 2, "the view doesn't go to it");
+
     // Left and read, the channel has no divider when it opens again.
     app.dispatch(Action::SelectRoom("discord:10:22".into()));
     assert_eq!(app.state.first_unread, None);
@@ -1173,4 +1183,44 @@ fn hiding_stream_previews_goes_to_discord_once_changed() {
     );
     app.apply(Event::StreamPreviewsSet(Err("no".into())));
     assert!(app.state.notice.is_some(), "a failure says so");
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn for_you_marks_read_and_removes_and_goes_with_its_account() {
+    use crate::application::ForYouInput;
+    let mut app = connected();
+    app.state.preview = false;
+    let load = || Action::ForYou(ForYouInput::Load);
+    assert!(matches!(
+        app.dispatch(load()).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::ForYou))]
+    ));
+    assert!(app.dispatch(load()).is_empty(), "asked for already");
+    let item = |id: &str| chat::ForYou {
+        id: id.into(),
+        body: "Carol sent you a friend request.".into(),
+        ..Default::default()
+    };
+    app.apply(Event::ForYou(Ok(vec![item("2"), item("1")])));
+    let read = || Action::ForYou(ForYouInput::Read("2".into()));
+    assert!(matches!(
+        app.dispatch(read()).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::ReadForYou(id)))] if id == "2"
+    ));
+    assert!(app.dispatch(read()).is_empty(), "read already");
+    let remove = || Action::ForYou(ForYouInput::Remove("2".into()));
+    assert!(matches!(
+        app.dispatch(remove()).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::RemoveForYou(id)))] if id == "2"
+    ));
+    assert!(app.dispatch(remove()).is_empty(), "gone already");
+    assert_eq!(app.state.for_you.value.as_ref().map(Vec::len), Some(1));
+
+    // Unlinked, nothing of the account's inbox is left for the next one.
+    app.state.inbox.mentions = true;
+    app.state.inbox.messages = vec![chat::InboxMessage::default()];
+    app.forget_discord();
+    assert!(app.state.inbox.messages.is_empty());
+    assert!(app.state.for_you.value.is_none());
 }

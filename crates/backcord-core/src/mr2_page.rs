@@ -224,7 +224,7 @@ pub fn clean(text: &str) -> String {
             }
             _ if in_tag => {}
             '&' => {
-                let end = rest.find(';').filter(|end| *end <= 10);
+                let end = rest.bytes().take(11).position(|byte| byte == b';');
                 match end.and_then(|end| entity(&rest[..end]).map(|c| (end, c))) {
                     Some((end, decoded)) => {
                         out.push(decoded);

@@ -294,11 +294,15 @@ fn role_chip<'a>(theme: &Theme, role: &ServerRole, alpha: f32, room: f32) -> Ele
     .into()
 }
 
-/// A role's dot, in its colour.
+/// A role's dot, in its colour or colours.
 pub(super) fn role_dot<'a>(role: &ServerRole, side: f32, alpha: f32) -> Element<'a, Message> {
-    let dot = faded(role_colour(role.color.unwrap_or_default()), alpha);
+    let ink = role_colour(role.color.unwrap_or_default());
+    let paint = crate::access::role_paint(ink, role.gradient, alpha);
     container(Space::new().width(side).height(side))
-        .style(move |_| rounded(dot, side / 2.0))
+        .style(move |_| container::Style {
+            background: Some(paint),
+            ..rounded(ink, side / 2.0)
+        })
         .into()
 }
 
@@ -545,10 +549,16 @@ impl<'a> View<'a> {
         .size(14)
         .font(MEDIUM)
         .color(theme.text);
-        let mut head = row![container(caption).width(Length::Fill)]
-            .spacing(8)
-            .padding([8, 12])
-            .align_y(Alignment::Center);
+        // With less room, the caption has a line of its own, and what's
+        // after it goes on as many as its words need.
+        let mut head = row![].spacing(8).align_y(Alignment::Center);
+        let caption = container(caption).width(Length::Fill);
+        let over = if roomy {
+            head = head.push(caption);
+            None
+        } else {
+            Some(caption)
+        };
         if page.filters.any() {
             head = head.push(
                 action(
@@ -580,6 +590,13 @@ impl<'a> View<'a> {
                 Some(member(MemberInput::PruneOpen)),
             ));
         }
+        let head: Element<'a, Message> = match over {
+            None => head.padding([8, 12]).into(),
+            Some(caption) => column![caption, head.wrap().vertical_spacing(8)]
+                .spacing(8)
+                .padding([8, 12])
+                .into(),
+        };
         let mut cells = vec![super::selection::tick(
             self,
             page.page_selected(),
@@ -1064,7 +1081,12 @@ impl<'a> View<'a> {
         footer =
             footer.push(container(text(words).size(14).color(theme.secondary)).width(Length::Fill));
         if total > page.page_size as u64 || page.fetching() {
-            footer = footer.push(self.member_pages(page));
+            let pages = self.member_pages(page);
+            if !self.roomy() {
+                // Seven pages' numbers and the words don't share a line.
+                return column![footer, pages].spacing(8).into();
+            }
+            footer = footer.push(pages);
         }
         footer.into()
     }

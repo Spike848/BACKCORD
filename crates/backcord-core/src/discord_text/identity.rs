@@ -204,7 +204,12 @@ pub(super) fn command(ask: IdentityAsk, discord: &Discord, events: &UnboundedSen
                     error = format!("{error:#}"),
                     "Identity couldn't change the profile"
                 );
-                Err(format!("The profile didn't change: {error}"))
+                Err(match &done.username {
+                    Some(name) => format!(
+                        "Your username is now {name}, but the profile didn't change: {error}"
+                    ),
+                    None => format!("The profile didn't change: {error}"),
+                })
             }
         };
         let _ = sent.send(Event::Identity(IdentityAnswer::Done(result)));

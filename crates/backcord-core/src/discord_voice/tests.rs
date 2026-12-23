@@ -75,6 +75,43 @@ async fn a_stream_watched_again_outlives_the_last_ones_end() {
     assert!(stopping.until("a").is_none() && stopping.until("b").is_some());
 }
 
+/// Back in a new gateway session, Discord watches nothing: every stream is
+/// asked for again. Resumed, only one cut off meanwhile is.
+#[test]
+fn streams_are_asked_for_again_once_the_gateway_is_back() {
+    for (asking, shown) in [(false, false), (true, false), (false, true), (true, true)] {
+        assert!(Watch::asks_again(true, asking, shown), "a new session");
+    }
+    assert!(Watch::asks_again(false, false, false), "cut off");
+    assert!(!Watch::asks_again(false, true, false), "being asked for");
+    assert!(!Watch::asks_again(false, false, true), "still playing");
+}
+
+/// A stream cut off while the gateway is away keeps its place, waiting.
+#[test]
+fn a_watched_stream_cut_off_keeps_its_tile() {
+    let mut state = State::default();
+    state.watching.push(Watching {
+        user: "2".into(),
+        name: "Ann".into(),
+        opening: false,
+        frames: None,
+        viewers: vec![],
+        quality: None,
+        paused: false,
+    });
+    let mut watch = Watch {
+        key: "call:1:2".into(),
+        user: "2".into(),
+        opening: Some(Box::pin(std::future::pending::<Result<StreamServer>>())),
+        worker: None,
+        liveness: Liveness::default(),
+    };
+    watch.interrupted(&mut state);
+    assert!(watch.opening.is_none());
+    assert!(state.watching.len() == 1 && state.watching[0].opening);
+}
+
 /// On a stage, the audience may not speak, nor one invited to until they
 /// say yes; a speaker, and anyone in a voice channel, may.
 #[test]
@@ -157,6 +194,24 @@ fn only_this_session_in_the_channel_is_in_the_call() {
         .insert("13".into(), vec![member("2", false), member("1", false)]);
     assert!(in_call(&snapshot, "13", "1"));
     assert!(!in_call(&snapshot, "14", "1"), "another channel");
+}
+
+/// A stream whose end was said while the gateway was away ends by its
+/// person's voice state, after a moment; one never seen live there, or live
+/// again meanwhile, goes on.
+#[test]
+fn a_watched_stream_ends_once_its_person_is_live_no_more() {
+    let start = std::time::Instant::now();
+    let mut unseen = Liveness::default();
+    assert!(!unseen.over(false, start));
+    assert!(!unseen.over(false, start + STREAM_OVER * 3));
+    let mut watched = Liveness::default();
+    assert!(!watched.over(true, start));
+    assert!(!watched.over(false, start));
+    assert!(!watched.over(true, start + STREAM_OVER / 2), "live again");
+    assert!(!watched.over(false, start + STREAM_OVER));
+    assert!(watched.over(false, start + STREAM_OVER * 2));
+    assert!(!is_live(&Snapshot::default(), "13", "2"), "nobody there");
 }
 
 /// Held by each test that joins a call in the fake Discord, so one runs at

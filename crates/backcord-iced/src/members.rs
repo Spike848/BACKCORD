@@ -175,6 +175,16 @@ pub fn width(layout: &crate::layout::Layout) -> f32 {
         .round()
 }
 
+/// The list's width in a window `window` wide: narrower than it's kept
+/// where the chat beside it would be left less than it reads in.
+pub fn fitted(window: f32, layout: &crate::layout::Layout) -> f32 {
+    let column = crate::conversation::column_width(window, layout);
+    width(layout)
+        .min(column - crate::conversation::CHAT_LEAST)
+        .max(LEAST)
+        .round()
+}
+
 /// `width` within what the list may take: 200 to 480 px, and no more than
 /// leaves the conversation 420 px.
 fn room(app: &App, width: f32) -> f32 {
@@ -352,7 +362,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             open_member(app, &id)
         }
         Event::Resize(by) => {
-            let from = *app.roster.drag.get_or_insert(width(&app.layout));
+            let from = *app
+                .roster
+                .drag
+                .get_or_insert(fitted(app.window.width, &app.layout));
             let wanted = room(app, from - by);
             app.layout.members_width = Some(crate::sidebar::on_pixels(wanted, app.device_scale()));
             Task::none()
@@ -432,7 +445,7 @@ pub fn make_activity_cards(app: &mut App) {
 /// The list's left edge in a window `window` wide: Free Layout's
 /// navigation at the right stands beside it there.
 fn list_left(window: f32, layout: &crate::layout::Layout) -> f32 {
-    window - crate::free_layout::right_width(layout) - width(layout)
+    window - crate::free_layout::right_width(layout) - fitted(window, layout)
 }
 
 /// A member's line was clicked: their card opens beside the list, its
@@ -815,7 +828,7 @@ impl<'a> View<'a> {
             .push(crate::mp3::date_line(self.cx))
             .into();
         let list = container(row![bar(edge, 1, Length::Fill), list])
-            .width(width(self.cx.layout))
+            .width(fitted(self.cx.look.window.width, self.cx.layout))
             .height(Length::Fill)
             .style(move |_| fill(ground));
         // Its edge drags it wider or narrower, over the line.

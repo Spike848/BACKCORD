@@ -91,6 +91,9 @@ pub enum Event {
     CloseExpression,
     /// The server an emoji's or sticker's card names.
     OpenServer(String),
+    /// The star on an emoji's card: the emoji joins the account's favourites
+    /// or leaves them, by the name they keep it by.
+    Favorite(String),
 }
 
 /// The frame of a card over the window (`ground`, the theme's edge and the
@@ -158,6 +161,7 @@ impl Cards {
                 self.expression = None;
                 cx.dispatch(Action::Navigate(Navigation::Server(server)));
             }
+            Event::Favorite(name) => cx.dispatch(Action::FavoriteEmoji(name)),
             Event::GoToServer(server) => {
                 self.server = None;
                 cx.dispatch(Action::CloseProfile);
@@ -315,12 +319,17 @@ impl<'a> View<'a> {
                 }
             }
             Expression::Emoji(Target::Custom(_)) => {
-                let picture = card
-                    .picture
-                    .as_deref()
-                    .and_then(|url| state.pictures.get(url));
-                self.cx
-                    .shot(Shot::new(picture, size).fit(Fit::Contain).bare())
+                let url = card.picture.as_deref();
+                let players = &self.cx.pictures.players;
+                // An animated one plays, as in its message.
+                match url.and_then(|url| self.cx.playing_emoji(url, side as u32, players)) {
+                    Some(playing) => playing.into(),
+                    None => {
+                        let picture = url.and_then(|url| state.pictures.get(url));
+                        self.cx
+                            .shot(Shot::new(picture, size).fit(Fit::Contain).bare())
+                    }
+                }
             }
             Expression::Sticker(item, index) => {
                 let picture = state
@@ -331,11 +340,15 @@ impl<'a> View<'a> {
                     .shot(Shot::new(picture, size).fit(Fit::Contain).bare())
             }
         };
+        let star = self.favorite_star(expression, card.server.is_some());
+        // The name ends before the star.
+        let beside = if star.is_some() { 24.0 } else { 0.0 };
         let words = column![
             container(elide(card.name).size(16).font(BOLD).color(theme.text))
                 .height(20)
+                .padding(Padding::ZERO.right(beside))
                 .align_y(Alignment::Center),
-            text(card.description)
+            text(backcord_iced_kit::i18n::tr(card.description))
                 .size(14)
                 .color(theme.secondary)
                 .width(Length::Fill),
@@ -344,6 +357,17 @@ impl<'a> View<'a> {
         let top = row![container(picture).padding(Padding::ZERO.top(4)), words]
             .spacing(10)
             .padding(16);
+        let top: Element<'a, Message> = match star {
+            Some(star) => stack![
+                top,
+                container(star)
+                    .width(Length::Fill)
+                    .align_x(Alignment::End)
+                    .padding(Padding::ZERO.top(12).right(10))
+            ]
+            .into(),
+            None => top.into(),
+        };
         let mut body = column![top];
         if let Some(server) = card.server {
             let sticker = matches!(expression, Expression::Sticker(..));
@@ -360,6 +384,31 @@ impl<'a> View<'a> {
             )
             .anchor(anchor)
             .into(),
+        )
+    }
+
+    /// The star of an emoji's card, lit while it's one of the account's
+    /// favourites: none for a sticker, nor for an emoji of a server this
+    /// account can't reach (`known`), which it couldn't pick.
+    fn favorite_star(self, expression: &Expression, known: bool) -> Option<Element<'a, Message>> {
+        use crate::pictures::Icon;
+        use backcord_iced_kit::i18n::tr;
+        let name = match expression {
+            Expression::Emoji(Target::Unicode(emoji)) => backcord_core::emoji::discord_name(emoji)?,
+            Expression::Emoji(Target::Custom(id)) if known => id.clone(),
+            _ => return None,
+        };
+        let (icon, label) = if self.cx.state.discord_emojis.favorites.contains(&name) {
+            (Icon::StarFilled, tr("Remove from Favorites"))
+        } else {
+            (Icon::Star, tr("Add to Favorites"))
+        };
+        Some(
+            self.cx
+                .look
+                .icon_button(icon, label, Message::Info(Event::Favorite(name)))
+                .size(26.0, 16)
+                .into(),
         )
     }
 
@@ -400,7 +449,13 @@ impl<'a> View<'a> {
             .style(move |_| rounded(ground, radius))
             .into(),
         };
-        let counts = server.counts();
+        // As `CardServer::counts`, each part in the window's language.
+        let counts = [server.online.as_str(), server.note]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .map(backcord_iced_kit::i18n::t)
+            .collect::<Vec<_>>()
+            .join(" · ");
         let mut lines = column![
             container(elide(server.name).size(16).font(BOLD).color(theme.text))
                 .height(20)
@@ -427,9 +482,15 @@ impl<'a> View<'a> {
         };
         let panel = theme.panel;
         container(
-            column![elide(heading).size(12).font(MEDIUM).color(theme.muted), row]
-                .spacing(8)
-                .padding(16),
+            column![
+                elide(backcord_iced_kit::i18n::tr(heading))
+                    .size(12)
+                    .font(MEDIUM)
+                    .color(theme.muted),
+                row
+            ]
+            .spacing(8)
+            .padding(16),
         )
         .width(Length::Fill)
         .style(move |_| rounded(panel, crate::style::corners([0.0, 0.0, 7.0, 7.0])))
@@ -459,14 +520,28 @@ impl<'a> View<'a> {
         let at = self.s.role_at?;
         let theme = self.cx.look.theme;
         let ink = role.color.map(crate::style::hex);
+        let place = self.cx.state.selected.as_deref();
+        // A gradient or holographic role's other colours.
+        let gradient = place.zip(ink).and_then(|(place, _)| {
+            self.cx
+                .app
+                .role_gradient(place, std::slice::from_ref(&role.id))
+        });
         let dot = controls::bar(ink.unwrap_or(theme.muted), 12, 12).style({
             let ink = ink.unwrap_or(theme.muted);
-            move |_| rounded(ink, 6)
+            let paint = crate::access::role_paint(ink, gradient, 1.0);
+            move |_| container::Style {
+                background: Some(paint),
+                ..rounded(ink, 6)
+            }
         });
-        let name = elide(format!("@{}", role.name))
+        let mut name = elide(format!("@{}", role.name))
             .size(16)
             .font(BOLD)
             .color(ink.unwrap_or(theme.text));
+        if let (Some(ink), Some(gradient)) = (ink, crate::access::role_gradient(gradient)) {
+            name = name.gradient(crate::people::role_stops(ink, gradient));
+        }
         let mut card = column![
             container(row![dot, name].spacing(8).align_y(Alignment::Center)).padding(Padding {
                 bottom: 4.0,
@@ -493,6 +568,21 @@ impl<'a> View<'a> {
             let hover = theme.hover;
             let mut list = column![];
             for member in members {
+                let color = crate::access::role(member.color);
+                let mut called = elide(member.name.as_str())
+                    .size(16)
+                    .font(MEDIUM)
+                    .color(color.map_or(theme.text, crate::style::hex));
+                if let (Some(first), Some(place)) = (color, place)
+                    && let Some(gradient) = crate::access::role_gradient(
+                        self.cx.app.role_gradient(place, &member.roles),
+                    )
+                {
+                    called = called.gradient(crate::people::role_stops(
+                        crate::style::hex(first),
+                        gradient,
+                    ));
+                }
                 let face = row![
                     self.cx.avatar(
                         member.avatar.as_deref(),
@@ -501,9 +591,7 @@ impl<'a> View<'a> {
                         ROLE_AVATAR / 2.0,
                         1.0
                     ),
-                    elide(member.name.as_str()).size(16).font(MEDIUM).color(
-                        crate::access::role(member.color).map_or(theme.text, crate::style::hex),
-                    ),
+                    called,
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center)

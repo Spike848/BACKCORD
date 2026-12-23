@@ -306,6 +306,23 @@ impl Quick {
     /// (`voice_search`), a search starting with `!` is its own; the
     /// servers `hidden` (Hide Servers') and their channels are left out.
     pub fn sync(&mut self, state: &AppState, voice_search: bool, hidden: &[String]) {
+        // The place the keys went to, while its search stands: a message or
+        // people found meanwhile move the rows, and Enter goes where the
+        // light was, not to whatever took its row.
+        let lit = self
+            .made_for
+            .as_ref()
+            .filter(|(query, ..)| self.chosen > 0 && state.switcher.as_ref() == Some(query))
+            .and_then(|_| self.places.get(self.chosen))
+            .map(|place| place.id.clone());
+        self.list_places(state, voice_search, hidden);
+        if let Some(id) = lit {
+            self.chosen = relit(&self.places, self.chosen, &id);
+        }
+    }
+
+    /// The places listed for the search, for [`Self::sync`].
+    fn list_places(&mut self, state: &AppState, voice_search: bool, hidden: &[String]) {
         let Some(query) = state.switcher.as_ref() else {
             if self.made_for.is_some() || self.commands_for.is_some() {
                 *self = Quick::default();
@@ -570,6 +587,41 @@ impl Quick {
             },
         )
     }
+}
+
+/// Where the place `id` lit at `at` is among `places` now: the nearest row
+/// with it, as a place may be in two sections; or `at` once it's gone.
+fn relit(places: &[Found], at: usize, id: &str) -> usize {
+    places
+        .iter()
+        .enumerate()
+        .filter(|(_, place)| place.id == id)
+        .map(|(index, _)| index)
+        .min_by_key(|index| index.abs_diff(at))
+        .unwrap_or(at)
+}
+
+#[cfg(test)]
+#[test]
+fn the_light_follows_its_place_as_the_rows_move() {
+    let place = |id: &str| Found {
+        id: id.into(),
+        name: String::new(),
+        place: String::new(),
+        unread: false,
+        mentions: 0,
+        face: Face::Avatar(None),
+        detail: String::new(),
+        tag: None,
+        heading: None,
+        marks: Vec::new(),
+        join: None,
+        run: None,
+    };
+    let places = ["new", "a", "b", "c", "a"].map(place);
+    assert_eq!(relit(&places, 1, "b"), 2);
+    assert_eq!(relit(&places, 3, "a"), 4, "the nearer of its two rows");
+    assert_eq!(relit(&places, 2, "gone"), 2);
 }
 
 /// What the switcher's `query` looks for by name, folded, for lighting

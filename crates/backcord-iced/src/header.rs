@@ -40,6 +40,12 @@ const ROOM_ICON: u32 = 22;
 /// A topic's custom emoji: Discord's 1.375 of its 14 px text.
 const TOPIC_EMOJI: u32 = 19;
 pub const BUTTON: f32 = 30.0;
+/// Between the header's parts, and its sides.
+const APART: f32 = 10.0;
+const SIDES: f32 = 32.0;
+/// What the avatar or icon and the start of the name keep of a narrow
+/// header, before the search's box takes any.
+const NAME_ROOM: f32 = 120.0;
 const GLYPH: u32 = 20;
 
 /// What the header shows of the open room.
@@ -246,7 +252,8 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             })
             .into();
     }
-    let mut head = row![].spacing(10).align_y(Alignment::Center);
+    let mut head = row![].spacing(APART).align_y(Alignment::Center);
+    let (buttons, taken) = placed_buttons(ctx);
     // A one-to-one DM's avatar and name open its person's card.
     let card = |element: Element<'a, Message>| -> Element<'a, Message> {
         match &header.person {
@@ -275,10 +282,17 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         head = head
             .push(ctx.look.glyph(icon, ROOM_ICON, theme.channel_read))
             .push(
-                button(text(name.as_str()).size(16).font(SEMIBOLD))
-                    .padding(0)
-                    .on_press(Message::Side(crate::sidebar::Event::Select(id.clone())))
-                    .style(controls::ink_style(theme.secondary, theme.text)),
+                // On its one line, with no more than half of what the
+                // buttons leave the two names.
+                container(
+                    button(elide(name.as_str()).size(16).font(SEMIBOLD).inherit())
+                        .padding(0)
+                        .width(Length::Shrink)
+                        .on_press(Message::Side(crate::sidebar::Event::Select(id.clone())))
+                        .style(controls::ink_style(theme.secondary, theme.text)),
+                )
+                .width(Length::Shrink)
+                .max_width(((column(ctx) - SIDES - taken - 60.0) / 2.0).max(40.0)),
             )
             // Discord's chevron is a small one, close to the names it
             // parts.
@@ -306,20 +320,12 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     )
     // No wider than the name, so the topic after it fills the row.
     .width(Length::Shrink);
-    let buttons = buttons(ctx);
     // Beside a topic or a status a long name takes no more than leaves the
     // buttons and the search their room.
     let name = if fills {
         name
     } else {
-        let after = buttons.len() as f32 * (BUTTON + 10.0)
-            + if header.search.is_some() {
-                crate::search::BOX_USED
-            } else {
-                0.0
-            };
-        let left = crate::free_layout::left_width(ctx.layout);
-        name.max_width((ctx.look.window.width - left - after - 100.0).max(120.0))
+        name.max_width((column(ctx) - SIDES - taken - 110.0).max(60.0))
     };
     // Only the name opens the card, not the room left after it.
     let name = card(name.into());
@@ -410,9 +416,26 @@ fn header_icon_button<'a>(
     .into()
 }
 
+/// How wide the header is: the conversation's column, less a voice
+/// channel's chat beside its call.
+fn column(ctx: crate::ctx::Ctx<'_>) -> f32 {
+    let column = crate::conversation::column_width(ctx.look.window.width, ctx.layout);
+    if ctx.header.voice_chat == Some(true) {
+        column - crate::call::stage::voice_chat_beside(column)
+    } else {
+        column
+    }
+}
+
 /// The buttons after the name, which the Terminal theme's chat box shows
 /// too.
 pub fn buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
+    placed_buttons(ctx).0
+}
+
+/// [`buttons`], and the width they take after the name, their gaps
+/// included. The search's box takes what they and the name leave it.
+fn placed_buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> (Vec<Element<'a, Message>>, f32) {
     let header = ctx.header;
     let theme = ctx.look.theme;
     // A voice channel's call view (one with its chat, or the call this
@@ -600,7 +623,17 @@ pub fn buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
             false,
         );
     }
-    if header.profile_available {
+    if header.profile_available
+        && crate::conversation::side_alone(ctx.look.window.width, ctx.layout)
+    {
+        // No room for the panel beside the chat: the profile in full.
+        push(
+            Icon::User,
+            backcord_iced_kit::i18n::tr("View Full Profile"),
+            Message::Profile(crate::profile::Event::Enlarge(None, true)),
+            false,
+        );
+    } else if header.profile_available {
         let open = ctx.state.profile_panel;
         let label = if open {
             backcord_iced_kit::i18n::tr("Hide profile")
@@ -617,14 +650,39 @@ pub fn buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
     if header.members_available && header.direct {
         buttons.push(members_toggle(ctx, members, shown));
     }
+    let counted =
+        !header.members_available && !header.profile_available && !header.members.is_empty();
+    let mut taken = buttons.len() as f32 * (BUTTON + APART);
+    if header.members_available && header.direct {
+        // Its count's words, beside its icon.
+        taken += header.members.chars().count() as f32 * 7.6 + 12.0;
+    }
+    if counted {
+        taken += 24.0 + 40.0 + APART;
+    }
+    let mut squeezed = false;
     if let Some(placeholder) = &header.search {
+        let room = column(ctx) - SIDES - NAME_ROOM - taken - APART;
+        // The gaps between them stay, as their places do: the box keeps
+        // its own place in the row, and so the keys.
+        let given = taken - buttons.len() as f32 * APART;
+        let (wide, gives) = crate::search::box_width(plain.searching, room, given);
+        if gives {
+            squeezed = true;
+            taken -= given;
+            for button in &mut buttons {
+                *button = Space::new().into();
+            }
+        }
+        taken += wide + APART;
         buttons.push(crate::search::header_search(
             plain.searching,
             placeholder,
+            wide,
             plain,
         ));
     }
-    if !header.members_available && !header.profile_available && !header.members.is_empty() {
+    if counted && !squeezed {
         // The count alone on one line, "6 members" in its tooltip: the
         // words wrapped under the number and ran into the search.
         let shown = header
@@ -646,7 +704,7 @@ pub fn buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
             .into(),
         );
     }
-    buttons
+    (buttons, taken)
 }
 
 /// The call's signal in the conversation it's in, once it's

@@ -91,6 +91,7 @@ pub(super) fn open_popup(app: &mut App, popup: Popup) -> Task<Message> {
             // It opens with its search empty and taking the keys, as
             // Discord's, so typing finds a sound at once.
             app.call.board_query.reset("");
+            app.call.board_keyed = None;
             return Task::batch([app.sync(), operation::focus(soundboard::BOARD_FIELD)]);
         }
         // Shown once its sources are listed, so it opens at its height;
@@ -148,6 +149,7 @@ pub fn close_popup(app: &mut App) {
     app.call.share = None;
     app.call.share_listing = None;
     app.call.board_menu = None;
+    app.call.board_keyed = None;
     app.call.board_volume_open = false;
     // Volumes still moving as it closes stay where they were heard last.
     if let Some(value) = app.call.board_volume.take() {

@@ -59,9 +59,13 @@ pub enum ClipsEvent {
     /// Back to the clips' own folder.
     ResetLocation,
     OpenFolder,
+    /// Shows this clip in its folder, selected.
+    Show(PathBuf),
     /// Set up the clipping keybind on the Keybinds page.
     EditKeybind,
     Share(PathBuf),
+    /// Asks before this clip is deleted; none stops asking.
+    AskDelete(Option<PathBuf>),
     Delete(PathBuf),
     Refresh,
 }
@@ -123,7 +127,10 @@ impl Settings {
             ClipsEvent::Opened(path, result) => {
                 match result {
                     Ok(clip) => self.clip_editor = Some(super::ClipEditor::open(path, clip)),
-                    Err(why) => self.clip_note = Some(why),
+                    Err(why) => {
+                        self.clip_note = Some(backcord_iced_kit::i18n::t(why));
+                        return Task::none();
+                    }
                 }
                 return match self.clip_editor.as_mut() {
                     Some(editor) => editor.refresh(),
@@ -186,6 +193,10 @@ impl Settings {
                 }
                 return Task::none();
             }
+            ClipsEvent::Show(path) => {
+                crate::browser::show_file(&path);
+                return Task::none();
+            }
             ClipsEvent::EditKeybind => {
                 ensure_keybind(cx, keybinds::Action::SaveClip, keybinds::clip_default());
                 return self.show(Section::Keybinds, cx);
@@ -195,12 +206,21 @@ impl Settings {
                 cx.request(Request::Close(Screen::Settings));
                 return Task::none();
             }
+            ClipsEvent::AskDelete(path) => {
+                self.clip_asking = path;
+                return Task::none();
+            }
             ClipsEvent::Delete(path) => {
+                self.clip_asking = None;
+                self.clip_note = None;
                 // Only a clip the gallery lists, in the clips' folder.
                 if self.clip_list.iter().any(|clip| clip.path == path)
                     && let Err(error) = std::fs::remove_file(&path)
                 {
                     tracing::warn!(%error, "couldn't delete a clip");
+                    self.clip_note = Some(backcord_iced_kit::i18n::t(format!(
+                        "Couldn't delete the clip: {error}"
+                    )));
                 }
                 self.clip_list = list(cx);
                 return Task::none();
@@ -464,6 +484,42 @@ impl<'a> Page<'a> {
                 .is_some_and(|extension| extension.eq_ignore_ascii_case("png"));
             // The buttons under the name: beside it, they left it no room in
             // Italian.
+            // Cancel comes where Delete was, so a double click deletes nothing.
+            let asking = self.s.clip_asking.as_ref() == Some(&clip.path);
+            let mut buttons = row![].spacing(8);
+            if asking {
+                buttons = buttons
+                    .push(
+                        action(
+                            theme,
+                            tr("Cancel"),
+                            Kind::Plain,
+                            Some(clips_message(ClipsEvent::AskDelete(None))),
+                        )
+                        .small(),
+                    )
+                    .push(
+                        action(
+                            theme,
+                            tr("Delete it for good"),
+                            Kind::Danger,
+                            Some(clips_message(ClipsEvent::Delete(clip.path.clone()))),
+                        )
+                        .small(),
+                    );
+            } else {
+                buttons = buttons.push(
+                    action(
+                        theme,
+                        tr("Delete"),
+                        Kind::Danger,
+                        Some(clips_message(ClipsEvent::AskDelete(Some(
+                            clip.path.clone(),
+                        )))),
+                    )
+                    .small(),
+                );
+            }
             gallery = gallery.push(column![
                 text(name)
                     .size(14)
@@ -494,16 +550,10 @@ impl<'a> Page<'a> {
                         theme,
                         tr("Show in folder"),
                         Kind::Plain,
-                        Some(clips_message(ClipsEvent::OpenFolder)),
+                        Some(clips_message(ClipsEvent::Show(clip.path.clone()))),
                     )
                     .small(),
-                    action(
-                        theme,
-                        tr("Delete"),
-                        Kind::Danger,
-                        Some(clips_message(ClipsEvent::Delete(clip.path.clone()))),
-                    )
-                    .small(),
+                    buttons,
                 ]
                 .spacing(8)
                 .wrap()

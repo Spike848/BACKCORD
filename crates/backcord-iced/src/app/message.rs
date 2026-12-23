@@ -207,6 +207,7 @@ pub enum Message {
     AppPurchase(backcord_core::application::AppPurchaseInput),
     /// Something done in the App Directory.
     AppDirectory(backcord_core::application::DirectoryInput),
+    AppDirectoryScrolled(iced::widget::scrollable::Viewport),
     /// Something done in Export Chat's dialog.
     ChatExport(crate::chat_export::Event),
     /// Something done in the report dialog (Report Message, Report User).

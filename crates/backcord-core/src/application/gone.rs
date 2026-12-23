@@ -1,0 +1,267 @@
+//! What's open about something that goes: a dialog about a server left or a
+//! channel deleted, the thread beside once it's deleted, and what's asked or
+//! written about a message deleted meanwhile. Each closes as its subject
+//! goes, rather than stay on screen with nothing behind it.
+
+use super::*;
+
+/// Whether `item`, listed in `before`, was deleted by the time of `now`, the
+/// same conversation's next list: marked so by the message logger, or gone
+/// from among messages still there. A list that only moved to another window
+/// of the history, or dropped its oldest, deletes nothing.
+pub fn deleted_since(before: &[Arc<ChatMessage>], now: &[Arc<ChatMessage>], item: &str) -> bool {
+    let Some(was) = before.iter().find(|message| message.item == item) else {
+        return false;
+    };
+    if was.deleted {
+        return false;
+    }
+    if let Some(is) = now.iter().find(|message| message.item == item) {
+        return is.deleted;
+    }
+    let Some(order) = discord::item_order(item) else {
+        return false;
+    };
+    // The only one missing, the oldest or the newest included.
+    if before.len() == now.len() + 1
+        && now
+            .iter()
+            .all(|message| before.iter().any(|known| known.item == message.item))
+    {
+        return true;
+    }
+    let ordered = |message: &Arc<ChatMessage>| discord::item_order(&message.item);
+    let first = now.iter().find_map(ordered);
+    let last = now.iter().rev().find_map(ordered);
+    first.is_some_and(|first| first < order) && last.is_some_and(|last| order < last)
+}
+
+impl Application {
+    /// The listed servers and conversations something open is about: what
+    /// [`Self::close_gone`] looks at once the lists changed.
+    pub(super) fn open_about(&self) -> Vec<String> {
+        let state = &self.state;
+        if state.preview {
+            return vec![];
+        }
+        let mut places: Vec<&String> = vec![];
+        places.extend(
+            state
+                .person_dialog
+                .iter()
+                .filter_map(|open| open.server.as_ref()),
+        );
+        if let Some(open) = &state.invite {
+            places.extend([&open.server, &open.room]);
+        }
+        places.extend(state.events_dialog.iter().map(|open| &open.server));
+        places.extend(state.channel_dialog.iter().map(|open| &open.server));
+        places.extend(state.leave.iter().map(|open| &open.place));
+        places.extend(state.group_member.iter().map(|open| &open.room));
+        places.extend(state.delete_all.iter().map(|open| &open.place));
+        places.extend(state.chat_export.iter().map(|open| &open.room));
+        if let Some(open) = &state.move_sync {
+            places.extend([&open.server, &open.room]);
+        }
+        places.extend(state.reorder_ask.iter().map(|open| &open.room));
+        places.extend(state.notification_settings.iter());
+        places.extend(state.end_event.iter().map(|open| &open.server));
+        places.extend(state.publish.iter().map(|open| &open.room));
+        places.extend(state.follow.iter().map(|open| &open.room));
+        places.extend(state.forwarding.iter().flat_map(|open| &open.chosen));
+        places.extend(state.switch_voice.iter());
+        places.extend(state.pending_watch.iter().map(|(room, _)| room));
+        places.extend(state.pending_camera.iter());
+        places.extend(state.full_voice.iter());
+        places.extend(state.server_guide.iter().map(|open| &open.server));
+        places.extend(state.mod_view.iter().map(|open| &open.server));
+        places.extend(state.aside.iter().map(|open| &open.room));
+        places
+            .into_iter()
+            .filter(|place| {
+                state.rooms.iter().any(|room| room.id == **place)
+                    || state.servers.iter().any(|server| server.id == **place)
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Whether Discord still has the channel, thread or category `id` names,
+    /// listed or not: a channel hidden here isn't deleted.
+    fn discord_has(&self, id: &str) -> bool {
+        #[cfg(feature = "discord")]
+        {
+            let Some((guild, channel)) = discord::parse_room(id) else {
+                return false;
+            };
+            self.discord.as_ref().is_some_and(|snapshot| {
+                snapshot.servers.iter().any(|server| {
+                    server.id == guild
+                        && (server.channel(channel).is_some()
+                            || server.categories.contains_key(channel))
+                })
+            })
+        }
+        #[cfg(not(feature = "discord"))]
+        {
+            let _ = id;
+            false
+        }
+    }
+
+    /// Closes what's open about those of `places` ([`Self::open_about`],
+    /// before the lists changed) that are no more.
+    pub(super) fn close_gone(&mut self, places: Vec<String>) -> Vec<Effect> {
+        let mut effects = vec![];
+        for place in places {
+            let listed = self.state.rooms.iter().any(|room| room.id == place)
+                || self.state.servers.iter().any(|server| server.id == place);
+            if !listed && !self.discord_has(&place) {
+                effects.extend(self.close_about(&place));
+            }
+        }
+        // A category is in no list: only Discord's own say whether it's there.
+        let category = |id: &String| discord::parse_room(id).is_some() && !self.discord_has(id);
+        let asked = self
+            .state
+            .channel_dialog
+            .as_ref()
+            .filter(|open| !open.saving)
+            .is_some_and(|open| match &open.ask {
+                ChannelAsk::Create { parent } => parent.as_ref().is_some_and(category),
+                ChannelAsk::Duplicate(room)
+                | ChannelAsk::Delete(room)
+                | ChannelAsk::Status(room) => category(room),
+                // A group is a DM, in no server.
+                ChannelAsk::Group(room) => !self.state.rooms.iter().any(|found| found.id == *room),
+            });
+        if asked && !self.state.preview {
+            self.state.channel_dialog = None;
+        }
+        effects
+    }
+
+    /// The inbox's messages from a server that's no longer listed go with it:
+    /// they mark something nobody here can open or read any more.
+    pub(super) fn forget_left(&mut self) {
+        let state = &mut self.state;
+        let servers = &state.servers;
+        state.inbox.messages.retain(|message| {
+            discord::parse_room(&message.room).is_none_or(|(guild, _)| {
+                guild == discord::DM_GUILD || {
+                    let server = discord::server_id(guild);
+                    servers.iter().any(|listed| listed.id == server)
+                }
+            })
+        });
+    }
+
+    /// Closes everything open about `place`, a server or a conversation that
+    /// went. What was already asked of Discord stays until it answers.
+    fn close_about(&mut self, place: &str) -> Vec<Effect> {
+        let state = &mut self.state;
+        state
+            .person_dialog
+            .take_if(|open| !open.saving && open.server.as_deref() == Some(place));
+        state
+            .invite
+            .take_if(|open| open.server == place || open.room == place);
+        state.events_dialog.take_if(|open| open.server == place);
+        state
+            .channel_dialog
+            .take_if(|open| !open.saving && open.server == place);
+        state
+            .leave
+            .take_if(|open| !open.leaving && open.place == place);
+        state
+            .group_member
+            .take_if(|open| !open.sending && open.room == place);
+        state.delete_all.take_if(|open| open.place == place);
+        if state.exporting.is_none() {
+            state.chat_export.take_if(|open| open.room == place);
+        }
+        state
+            .move_sync
+            .take_if(|open| open.server == place || open.room == place);
+        state.reorder_ask.take_if(|open| open.room == place);
+        state.notification_settings.take_if(|open| open == place);
+        state.end_event.take_if(|open| open.server == place);
+        state
+            .publish
+            .take_if(|open| !open.sending && open.room == place);
+        state
+            .follow
+            .take_if(|open| !open.sending && open.room == place);
+        if let Some(open) = &mut state.forwarding {
+            open.chosen.retain(|room| room != place);
+        }
+        state.switch_voice.take_if(|room| room == place);
+        state.pending_watch.take_if(|(room, _)| room == place);
+        state.pending_camera.take_if(|room| room == place);
+        state.full_voice.take_if(|room| room == place);
+        state.server_guide.take_if(|open| open.server == place);
+        state.mod_view.take_if(|open| open.server == place);
+        if state.aside.as_ref().is_some_and(|open| open.room == place) {
+            return self.close_aside();
+        }
+        vec![]
+    }
+
+    /// Closes what's asked, shown or written about the messages of `room`
+    /// deleted between `before` and `now`. Nothing is looked for while
+    /// nothing is open.
+    pub(super) fn end_deleted(
+        &mut self,
+        room: &str,
+        before: &[Arc<ChatMessage>],
+        now: &[Arc<ChatMessage>],
+    ) {
+        let gone = |item: &str| deleted_since(before, now, item);
+        let state = &mut self.state;
+        state.confirm_delete_more.retain(|item| !gone(item));
+        if state.confirm_delete.as_deref().is_some_and(gone) {
+            // Those chosen along with it are still asked about.
+            state.confirm_delete = (!state.confirm_delete_more.is_empty())
+                .then(|| state.confirm_delete_more.remove(0));
+        }
+        state.confirm_end_poll.take_if(|item| gone(item));
+        state
+            .publish
+            .take_if(|open| !open.sending && gone(&open.item));
+        state.reactions.take_if(|open| gone(&open.item));
+        state.viewer.take_if(|open| gone(&open.item));
+        state.select_menu.take_if(|open| gone(&open.item));
+        if state
+            .compose
+            .get(room)
+            .is_some_and(|Compose::Reply { item, .. }| gone(item))
+        {
+            state.compose.remove(room);
+        }
+        let edited = state.edit.as_ref().is_some_and(|edit| gone(&edit.item));
+        if state.asked.as_ref().is_some_and(|asked| gone(&asked.item)) {
+            self.forget_asked();
+        }
+        if edited {
+            self.cancel_edit();
+        }
+    }
+
+    /// The stage's topic dialog and its last error go with the call, and the
+    /// dialog changing a live stage's topic as the stage ends.
+    pub(super) fn end_stage_asks(&mut self) {
+        if self.state.stage.editor.is_none() && self.state.stage.error.is_none() {
+            return;
+        }
+        match self.call_stage() {
+            None => self.state.stage = StageState::default(),
+            Some(stage) if stage.topic.is_none() => {
+                self.state
+                    .stage
+                    .editor
+                    .take_if(|editor| !editor.starting && !editor.busy);
+            }
+            Some(_) => {}
+        }
+    }
+}

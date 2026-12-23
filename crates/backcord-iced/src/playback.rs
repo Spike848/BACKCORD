@@ -468,7 +468,10 @@ pub fn clip_event(app: &mut App, clip: Clip) -> Task<Message> {
         Clip::Pip(true) => return crate::pip::open(app),
         Clip::Pip(false) => {
             unzoom(app);
-            return crate::pip::close(app);
+            // Return to BACKCORD: its window comes back, the video playing.
+            let back = app.open_window();
+            app.shell.minimized = false;
+            return Task::batch([back, crate::pip::close(app)]);
         }
         Clip::Minimized(Some(true)) => hide(app),
         Clip::Minimized(_) => return Task::none(),
@@ -1179,6 +1182,9 @@ fn fallbacks<'a>(
             ),
         ]
         .spacing(8)
+        // A small video's tile has room for one on a line.
+        .wrap()
+        .vertical_spacing(8)
         .into(),
     )
 }

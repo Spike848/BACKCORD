@@ -49,6 +49,10 @@ pub const SEARCH: &str = "friend-search";
 pub const ADD_FIELD: &str = "add-friend";
 /// The narrowest conversation whose header names the screen beside its tabs.
 const NAMED: f32 = 600.0;
+/// Under this, Add Friend and In Voice are their icons, as the longest
+/// language's words need; more with In Voice there.
+const TIGHT: f32 = 560.0;
+const TIGHT_IN_VOICE: f32 = 720.0;
 /// The add dialog's width.
 const ADD_WIDTH: f32 = 460.0;
 /// The friends list's id, which a switch of tab scrolls back to its top.
@@ -619,11 +623,18 @@ pub fn friends_header<'a>(ctx: crate::ctx::Ctx<'a>, screen: DmScreen) -> Element
         DmScreen::Shop => (Icon::Shop, backcord_iced_kit::i18n::tr("Shop")),
         DmScreen::Apps => (Icon::Explore, backcord_iced_kit::i18n::tr("App Directory")),
     };
-    let mut head = row![ctx.look.glyph(icon, 22, theme.channel_read)]
-        .spacing(10)
-        .align_y(Alignment::Center);
     let tabs = matches!(screen, DmScreen::Friends | DmScreen::Requests);
     let room = ctx.look.window.width - crate::conversation::navigation(ctx.layout);
+    let in_voice = ctx.layout.prefs.friends_in_voice.unwrap_or(false);
+    // Narrower still, the tabs alone stay with their words: the screen's
+    // icon goes, and Add Friend and In Voice are their icons.
+    let tight = tabs && (room < TIGHT || (in_voice && room < TIGHT_IN_VOICE));
+    let mut head = row![]
+        .spacing(if tight { 6 } else { 10 })
+        .align_y(Alignment::Center);
+    if !tight {
+        head = head.push(ctx.look.glyph(icon, 22, theme.channel_read));
+    }
     if !tabs || room >= NAMED {
         head = head.push(
             text(name)
@@ -638,9 +649,9 @@ pub fn friends_header<'a>(ctx: crate::ctx::Ctx<'a>, screen: DmScreen) -> Element
         let all = ctx.friends.all;
         let page = add_page(ctx);
         // The tabs sit 16 px apart, 6 px more than the header's spacing.
-        let apart = |tab| container(tab).padding(Padding::ZERO.right(6));
+        let apart = |tab| container(tab).padding(Padding::ZERO.right(if tight { 0 } else { 6 }));
         head = head
-            .push(crate::header::dot(theme))
+            .push((!tight).then(|| crate::header::dot(theme)))
             .push(apart(header_tab(
                 ctx,
                 backcord_iced_kit::i18n::tr("Online"),
@@ -665,7 +676,25 @@ pub fn friends_header<'a>(ctx: crate::ctx::Ctx<'a>, screen: DmScreen) -> Element
                 waiting(ctx.state),
                 Some(Message::Side(crate::sidebar::Event::Requests)),
             )));
-        head = if page {
+        head = if tight {
+            let (ink, ground) = if page {
+                (theme.accent, crate::style::faded(theme.accent, 0.2))
+            } else {
+                (theme.on_accent, theme.accent)
+            };
+            head.push(
+                ctx.look
+                    .icon_button(
+                        Icon::UserPlus,
+                        backcord_iced_kit::i18n::tr("Add Friend"),
+                        (!page).then_some(Message::Friends(Event::OpenAdd)),
+                    )
+                    .size(32.0, 18)
+                    .ink(ink)
+                    .fill(ground)
+                    .below(),
+            )
+        } else if page {
             head.push(header_tab(
                 ctx,
                 backcord_iced_kit::i18n::tr("Add Friend"),
@@ -688,7 +717,7 @@ pub fn friends_header<'a>(ctx: crate::ctx::Ctx<'a>, screen: DmScreen) -> Element
         };
         // Friends in Voice: how many friends are in voice, whose menu lists
         // them to join.
-        if ctx.layout.prefs.friends_in_voice.unwrap_or(false) {
+        if in_voice {
             let spots = voice_spots(ctx.state);
             let count = ctx
                 .state
@@ -700,7 +729,11 @@ pub fn friends_header<'a>(ctx: crate::ctx::Ctx<'a>, screen: DmScreen) -> Element
                 container(
                     action(
                         theme,
-                        backcord_iced_kit::i18n::t(format!("In Voice ({count})")),
+                        if tight {
+                            count.to_string()
+                        } else {
+                            backcord_iced_kit::i18n::t(format!("In Voice ({count})"))
+                        },
                         Kind::Plain,
                         Some(Message::Friends(Event::InVoice)),
                     )
@@ -708,7 +741,7 @@ pub fn friends_header<'a>(ctx: crate::ctx::Ctx<'a>, screen: DmScreen) -> Element
                     .small()
                     .height(32.0),
                 )
-                .padding(Padding::ZERO.left(8)),
+                .padding(Padding::ZERO.left(if tight { 0 } else { 8 })),
             );
         }
         head = head.push(Space::new().width(Length::Fill));
@@ -772,7 +805,14 @@ fn header_tab<'a>(
             None,
         ));
     }
-    button(
+    // The chosen one's ground is under it, fading.
+    let ground = match (chosen, brand) {
+        (true, true) => crate::style::faded(accent, 0.2),
+        (true, false) => chosen_ground,
+        (false, true) => crate::style::faded(accent, 0.0),
+        (false, false) => crate::style::faded(chosen_ground, 0.0),
+    };
+    let tab = button(
         container(face)
             .padding([0, 12])
             .height(32)
@@ -783,15 +823,7 @@ fn header_tab<'a>(
     .style(move |_, status| {
         let lit = controls::lights(status);
         button::Style {
-            background: if chosen && brand {
-                Some(crate::style::faded(accent, 0.2).into())
-            } else if chosen {
-                Some(chosen_ground.into())
-            } else if lit {
-                Some(hover.into())
-            } else {
-                None
-            },
+            background: (lit && !chosen).then(|| hover.into()),
             text_color: if chosen && brand {
                 accent
             } else if chosen || lit {
@@ -802,8 +834,8 @@ fn header_tab<'a>(
             border: crate::style::round(6),
             ..Default::default()
         }
-    })
-    .into()
+    });
+    crate::widgets::motion::ground(tab, ground, 6.0)
 }
 
 /// The friends list, or the Add Friend page, beside Active Now when
@@ -1007,7 +1039,8 @@ fn section_head<'a>(
             14,
             theme.secondary
         ),
-        text(format!(
+        // A group's long name ends in "…", its others' count after it.
+        crate::elide::elide(format!(
             "{} \u{2014} {}",
             section.title,
             section.friends.len()
@@ -1015,7 +1048,10 @@ fn section_head<'a>(
         .size(14)
         .font(SEMIBOLD)
         .color(theme.text)
-        .wrapping(text::Wrapping::None),
+        .reserve(match section.kind {
+            sections::Kind::Voice { others, .. } if others > 0 => 160.0,
+            _ => 0.0,
+        }),
     ]
     .spacing(6)
     .align_y(Alignment::Center);
@@ -1037,6 +1073,7 @@ fn section_head<'a>(
     let fold = iced::widget::tooltip(
         button(words)
             .padding([4, 6])
+            .width(Length::Shrink)
             .on_press(Message::Friends(Event::Fold(key)))
             .style(controls::ink_style(theme.text, theme.text)),
         controls::tip(theme, tip),
@@ -1102,8 +1139,8 @@ fn blocked_note<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         .spacing(12)
         .align_y(Alignment::Center),
     )
-    .padding(Padding::ZERO.left(16).right(12))
-    .height(59)
+    // 59 px with its words on one line, taller as they wrap.
+    .padding(Padding::from([15.5, 0.0]).left(16).right(12))
     .width(Length::Fill)
     .align_y(Alignment::Center)
     .style(move |_| rounded(theme.sunken, 8.0));
@@ -1145,7 +1182,12 @@ fn add_friend_page<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     }
     let send = action(
         theme,
-        backcord_iced_kit::i18n::tr("Send Friend Request"),
+        // Shorter where it would leave the username no room.
+        if ctx.look.window.width - crate::conversation::navigation(ctx.layout) < NAMED {
+            backcord_iced_kit::i18n::tr("Send request")
+        } else {
+            backcord_iced_kit::i18n::tr("Send Friend Request")
+        },
         Kind::Primary,
         ready.then_some(Message::Friends(Event::Send)),
     )
@@ -1416,6 +1458,7 @@ fn friend_link<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                         text(link.url.clone())
                             .size(15)
                             .color(theme.text)
+                            .wrapping(text::Wrapping::WordOrGlyph)
                             .width(Length::Fill),
                         action(
                             theme,

@@ -223,6 +223,7 @@ impl Application {
                         .role_icons_allowed
                         .then(|| server.role_emoji.get(id).cloned())
                         .flatten(),
+                    gradient: server.role_gradients.get(id).copied(),
                 })
                 .collect();
             roles.sort_by(|a, b| b.position.cmp(&a.position).then_with(|| a.id.cmp(&b.id)));

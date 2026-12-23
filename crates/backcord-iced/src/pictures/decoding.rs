@@ -202,7 +202,14 @@ struct Stream {
 
 impl Stream {
     fn wants(&self) -> bool {
-        !self.broken && !self.rests && self.ready.len() < self.ahead
+        !self.broken && !self.rests && self.frames() < self.ahead
+    }
+
+    /// The frames ready to show. A pass's end isn't one: counted, a large
+    /// picture would reach its end with nothing of the next pass ready, and
+    /// stop there while its file opens again.
+    fn frames(&self) -> usize {
+        self.ready.iter().flatten().count()
     }
 }
 
@@ -223,7 +230,7 @@ impl State {
             .streams
             .iter_mut()
             .filter(|(_, stream)| stream.wants())
-            .min_by_key(|(_, stream)| (stream.ready.len(), stream.served))?;
+            .min_by_key(|(_, stream)| (stream.frames(), stream.served))?;
         self.turns += 1;
         stream.served = self.turns;
         Some((*id, stream.job.clone()))
@@ -420,6 +427,30 @@ mod tests {
             }
         }
         assert_eq!(at, frames.len(), "none unaccounted for");
+    }
+
+    /// A large picture, which holds the fewest frames ahead, has the first
+    /// of its next pass ready behind its last, so it loops without a stop.
+    #[test]
+    fn the_next_pass_is_ready_before_this_one_ends() {
+        let picture = picture(60, 45);
+        let frames = picture.animation.as_ref().unwrap().delays.len();
+        let decoding = Decoding::start(&picture, (900, 675), false, true).expect("a thread");
+        for _ in 0..frames - 1 {
+            settle(&decoding);
+            assert!(matches!(decoding.take(), Ready::Frame(..)));
+        }
+        settle(&decoding);
+        // Nothing more is decoded from here on but what's already held.
+        let state = decoding.worker.state();
+        let stream = &state.streams[&decoding.id];
+        let held: Vec<bool> = stream.ready.iter().map(Option::is_some).collect();
+        assert_eq!(stream.ahead, 2);
+        assert_eq!(
+            held,
+            [true, false, true],
+            "a frame, the end, the next first"
+        );
     }
 
     /// One asked for a single pass decodes no frame of the next until it's

@@ -3,7 +3,7 @@
 //! is forgotten in a channel left behind. Those of the conversation on
 //! screen say it on their own rows.
 
-use backcord_core::{application::Action, chat::Delivery};
+use backcord_core::{application::Action, chat::Delivery, discord};
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{
     Alignment, Element, Length, Padding, Task,
@@ -87,18 +87,21 @@ pub fn bar<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
         .align_y(Alignment::Center);
         if let Some(listed) = listed {
             line = line.push(
-                text(ctx.state.destination(listed))
-                    .size(14)
-                    .color(theme.text)
-                    .wrapping(text::Wrapping::None),
+                // No longer than leaves the message and its buttons room.
+                container(
+                    crate::elide::elide(ctx.state.destination(listed))
+                        .size(14)
+                        .color(theme.text),
+                )
+                .width(Length::Shrink)
+                .max_width(180),
             );
         }
         line = line.push(
             container(
-                text(backcord_core::chat::plain_snippet(&unsent.body))
+                crate::elide::elide(backcord_core::chat::plain_snippet(&unsent.body))
                     .size(14)
-                    .color(theme.muted)
-                    .wrapping(text::Wrapping::None),
+                    .color(theme.muted),
             )
             .width(Length::Fill)
             .clip(true),
@@ -106,7 +109,15 @@ pub fn bar<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
         if listed.is_some() {
             line = line.push(word(tr("Go to"), Event::GoTo(room.clone())));
         }
-        if failed {
+        // In a server left there's nowhere left to send it; a thread may be
+        // unlisted and still take it.
+        let left = listed.is_none()
+            && discord::parse_room(&room).is_some_and(|(guild, _)| {
+                let server = discord::server_id(guild);
+                guild != discord::DM_GUILD
+                    && !ctx.state.servers.iter().any(|known| known.id == server)
+            });
+        if failed && !left {
             line = line.push(word(
                 tr("Retry"),
                 Event::Retry {

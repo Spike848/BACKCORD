@@ -26,6 +26,9 @@ pub(super) const SEARCH: &str = "explore-search";
 const WIDTH: f32 = 720.0;
 /// How tall the list is.
 const LIST: f32 = 460.0;
+/// What's over, under and round the list, and its least height.
+const AROUND: f32 = 290.0;
+const LEAST: f32 = 180.0;
 const ICON: f32 = 48.0;
 /// The most servers drawn at once; the search finds the rest.
 pub(super) const SHOWN: usize = 150;
@@ -137,7 +140,9 @@ impl<'a> View<'a> {
                 right: 12.0,
                 ..iced::Padding::ZERO
             })))
-            .height(LIST)
+            // In a small window the list gives way, so it and not the whole
+            // dialog scrolls.
+            .height(LIST.min(self.cx.look.window.height - AROUND).max(LEAST))
             .into(),
         );
         Some(self.cx.look.framed(body, WIDTH, close))

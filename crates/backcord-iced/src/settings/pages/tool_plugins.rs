@@ -1043,7 +1043,7 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
             Task::none()
         }
         Job::Socket(line) => {
-            if !is_on(prefs, Tool::Socket) {
+            if !is_on(prefs, Tool::Socket) || app.lock.locked {
                 return Task::none();
             }
             {
@@ -1254,6 +1254,10 @@ fn members_csv(
 fn csv_cell(value: &serde_json::Value) -> String {
     let plain = match value {
         serde_json::Value::Null => String::new(),
+        // Read as a formula by a spreadsheet: ' keeps it text.
+        serde_json::Value::String(text) if text.starts_with(['=', '+', '-', '@', '\t', '\r']) => {
+            format!("'{text}")
+        }
         serde_json::Value::String(text) => text.clone(),
         serde_json::Value::Array(list) => list
             .iter()
@@ -1262,7 +1266,7 @@ fn csv_cell(value: &serde_json::Value) -> String {
             .join(" "),
         other => other.to_string(),
     };
-    if plain.contains([',', '"', '\n']) {
+    if plain.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", plain.replace('"', "\"\""))
     } else {
         plain

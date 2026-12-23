@@ -79,10 +79,11 @@ pub(super) fn set(setting: Setting, cx: &mut Cx<'_>) {
         Setting::Saturation(value, done) => {
             let percent = value.min(100) as u8;
             prefs.saturation = Some(percent);
-            shown.push(Shown::Theme);
             if done {
                 cx.keep("saturation", percent);
-                shown.extend([Shown::Rows, Shown::Roster]);
+                shown.extend([Shown::Theme, Shown::Rows, Shown::Roster]);
+            } else {
+                shown.push(Shown::ThemeMoves);
             }
         }
         Setting::RoleColours(place) => {

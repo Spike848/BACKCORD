@@ -86,6 +86,10 @@ fn back_in_cell(app: &mut App) {
         app.client
             .dispatch(Action::Video(VideoCommand::Size { width, height }));
     }
+    // Its cell is out of sight: it pauses, as when the window was hidden.
+    if !app.window_shows() {
+        crate::playback::hide(app);
+    }
 }
 
 pub fn is_pip(app: &App, id: window::Id) -> bool {

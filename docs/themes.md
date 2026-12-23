@@ -324,13 +324,18 @@ they go at once and a wheel's notch scrolls over 180 ms. On:
   call's device and share menus still show at once.
 - A switch's knob slides to its other end over 150 ms, its ground fading
   with it, and the ground of a row of choices slides to the one picked;
+  held down, the knob stretches. A checkbox fills as its tick grows, and
+  the line under a chosen tab grows from its middle, in the same time;
   100 ms without Phoenix animations.
+- The chosen tab's ground in the picker, the friends' header and the search
+  fades to the next one's as tiles do.
 - Dialogs' and forms' buttons fade to their lit face as tiles do; a press
   shows at once.
 - Create a Server's steps slide: the next step comes in from the right
   over 190 ms, the one before (Back) from the left, cut to the dialog.
 
-All of them ease out. Without Phoenix animations tooltips and hovers show at
+All of them ease out, and one turned back halfway goes on from where it is.
+Without Phoenix animations tooltips and hovers show at
 once; a channel switch always does. What opens and what's new also comes in, only with Phoenix
 animations (`widgets/come.rs` in the kit), its fade each quad's, word's and
 picture's own (`renderer::faded`):
@@ -372,7 +377,7 @@ and dropdown lists from 92% of their size over 120 ms, a menu out of the
 pointer whichever side of it it opens; pops tooltips out of what they're for
 over the same time, with Phoenix animations on; and raises another
 page of Settings, a server's or a channel's, 10 px into its place over
-130 ms (`motion::pop`, `motion::enter`). They take
+130 ms, fading in with Phoenix animations on (`motion::pop`, `motion::enter`). They take
 clicks from their first frame, where they will be. Reduce motion goes before it.
 
 ### Speaking lights in profile colours
@@ -587,7 +592,11 @@ Me!** (colours near each other on the wheel) and **Reset** (the blend it
 opened with). The whole window shows it as it's made, its moving pictures
 playing (`Settings::customizing`); a drag on the square or the hue bar
 tells of its newest colour once a drawn frame (`ColourPad`), and the panel
-slides out as it closes. **Apply** keeps it;
+slides out as it closes. While it or a slider that restyles the window is
+dragged, every colour is the new one at once (`App::move_theme`), but what
+was laid out in the old inks, the messages and the member list, is made
+again once, 120 ms after the last move (`settle_theme`): the same for the
+theme editor's pads, Saturation and the glass's sliders. **Apply** keeps it;
 **Back**, its X, Escape, another page and closing Settings put back what was there.
 
 It's kept in `layout.json` as `colour_theme`:

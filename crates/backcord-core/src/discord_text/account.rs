@@ -8,7 +8,9 @@ use super::{
     channels::SEARCH_PAUSE,
     channels::SharedPreviews,
     commands::NOT_DISCORD,
-    render::{chat_badges, chat_profile, found_in, hits_in, rendered, with_previews},
+    render::{
+        chat_badges, chat_profile, found_in, hits_in, rendered, wanted_previews, with_previews,
+    },
     *,
 };
 use crate::chat::{
@@ -16,6 +18,9 @@ use crate::chat::{
     NotificationChange, NotifyLevel, OAuthGuild, OAuthPreview, RelationshipChange, SearchSort,
     Searched,
 };
+
+/// How many pages of 50 pins a channel fills at most: it holds 250.
+const PIN_PAGES: usize = 5;
 
 /// Carries out a command about the account, or gives back any other.
 pub(super) fn command(
@@ -475,9 +480,18 @@ pub(super) fn command(
             // One at a time, a moment apart, as a card opened by hand would
             // be; a 429 waits and goes again, up to a few times.
             for user in users {
+                let colours = |profile| {
+                    let shown = chat_profile(&discord, &guild, profile);
+                    let _ = events.send(Event::ProfileColours {
+                        user: user.clone(),
+                        theme: shown.theme,
+                        accent: shown.accent,
+                    });
+                };
                 let mut tries = 0;
                 let profile = loop {
-                    match discord.profile(&guild, &user, |_| {}).await {
+                    // The one kept from before colours the tile at once.
+                    match discord.profile(&guild, &user, &colours).await {
                         Ok(profile) => break Some(profile),
                         Err(error)
                             if tries < 3 && backcord_discord::api::may_work_later(&error) =>
@@ -492,12 +506,7 @@ pub(super) fn command(
                     }
                 };
                 if let Some(profile) = profile {
-                    let shown = chat_profile(&discord, &guild, profile);
-                    let _ = events.send(Event::ProfileColours {
-                        user,
-                        theme: shown.theme,
-                        accent: shown.accent,
-                    });
+                    colours(profile);
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
             }
@@ -975,26 +984,42 @@ pub(super) fn command(
                 let (discord, events) = (discord.clone(), events.clone());
                 let previews = previews.clone();
                 tokio::spawn(async move {
-                    let pins = match discord.pins(&guild, &channel).await {
-                        Ok(pins) => pins,
-                        Err(error) => {
-                            tracing::warn!(error = format!("{error:#}"), "could not list pins");
-                            let result = Err(error.to_string());
-                            let _ = events.send(Event::Pins { room, result });
+                    let mut shown: Vec<crate::chat::ChatMessage> = Vec::new();
+                    let mut before: Option<String> = None;
+                    // Most channels have one page; the rest follow, up to
+                    // as many as a channel holds.
+                    for page in 0..PIN_PAGES {
+                        let asked = discord.pins_page(&guild, &channel, before.as_deref()).await;
+                        let (pins, next) = match asked {
+                            Ok(page) => page,
+                            Err(error) => {
+                                tracing::warn!(error = format!("{error:#}"), "could not list pins");
+                                // Those that came stay.
+                                if page == 0 {
+                                    let result = Err(error.to_string());
+                                    let _ = events.send(Event::Pins { room, result });
+                                }
+                                return;
+                            }
+                        };
+                        // The list shows at once, its pictures as they come.
+                        let mut found = found_in(&discord, &room, &pins);
+                        let listed = shown.iter().chain(&found).cloned().collect();
+                        let _ = events.send(Event::Pins {
+                            room: room.clone(),
+                            result: Ok(listed),
+                        });
+                        with_previews(&discord, &previews, &pins, &mut found).await;
+                        shown.append(&mut found);
+                        let _ = events.send(Event::Pins {
+                            room: room.clone(),
+                            result: Ok(shown.clone()),
+                        });
+                        before = next;
+                        if before.is_none() {
                             return;
                         }
-                    };
-                    // The list shows at once, its pictures as they come.
-                    let mut found = found_in(&discord, &room, &pins);
-                    let _ = events.send(Event::Pins {
-                        room: room.clone(),
-                        result: Ok(found.clone()),
-                    });
-                    with_previews(&discord, &previews, &pins, &mut found).await;
-                    let _ = events.send(Event::Pins {
-                        room,
-                        result: Ok(found),
-                    });
+                    }
                 });
             }
             (discord, _) => {
@@ -1325,6 +1350,7 @@ pub(super) fn command(
                 let (discord, events) = (discord.clone(), events.clone());
                 let previews = previews.clone();
                 tokio::spawn(async move {
+                    let search_found = &found;
                     let indexing = || {
                         let _ = events.send(found(Ok(Searched::Indexing { again: true })));
                     };
@@ -1343,6 +1369,25 @@ pub(super) fn command(
                                 .iter_mut()
                                 .map(|hit| std::mem::take(&mut hit.message))
                                 .collect();
+                            // The results show at once, their pictures as
+                            // they come: a slow site held them all back.
+                            if !wanted_previews(&page.messages, &found).is_empty() {
+                                let at_once = hits
+                                    .iter()
+                                    .zip(&found)
+                                    .map(|(hit, message)| crate::chat::SearchHit {
+                                        room: hit.room.clone(),
+                                        message: message.clone(),
+                                        thread: hit.thread.clone(),
+                                    })
+                                    .collect();
+                                let _ = events.send(search_found(Ok(Searched::Page {
+                                    total: page.total,
+                                    hits: at_once,
+                                    words: page.words.clone(),
+                                    indexing_older: page.indexing_older,
+                                })));
+                            }
                             with_previews(&discord, &previews, &page.messages, &mut found).await;
                             for (hit, message) in hits.iter_mut().zip(found) {
                                 hit.message = message;
@@ -2171,7 +2216,16 @@ fn mass_actions(
                 }
             };
             match result {
-                Ok(()) => done += 1,
+                Ok(()) => {
+                    done += 1;
+                    // Closed, it isn't pinned or in a folder either.
+                    if let MassStep::CloseDm(room) = step {
+                        let _ = events.send(Event::Removed {
+                            place: room.clone(),
+                            result: Ok(()),
+                        });
+                    }
+                }
                 Err(error) => {
                     failed += 1;
                     tracing::warn!(error = format!("{error:#}"), ?step, "a bulk action failed");
@@ -2513,6 +2567,8 @@ fn manage_channel(
                     Some(id) => {
                         // Shaped as Discord's client sends a group's icon.
                         let picked = match icon {
+                            // An empty path takes the icon away.
+                            Some(path) if path.is_empty() => Ok(Some(serde_json::Value::Null)),
                             // Decoded off the threads the connection runs on.
                             Some(path) => tokio::task::spawn_blocking(move || {
                                 super::own_profile::read_shaped(

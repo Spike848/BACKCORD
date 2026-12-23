@@ -488,7 +488,10 @@ Add to My Apps go through the same OAuth dialog as a bot's invite link,
 asked for a server install (`integration_type=0`, with the permissions
 the app asks for) or a user install (`integration_type=1`); an app with an
 install link of its own opens that link instead, and one with neither says
-it can't be added from the directory.
+it can't be added from the directory. The next page is of the words last
+searched, whatever is typed since; each page opens at its top, and one that
+didn't come has Try Again. Back from an app's page returns to where the
+results were left (`App::app_directory_at`).
 
 The composer's Apps button (`app_launcher.rs`) opens the App Launcher:
 the channel's apps, each with its slash commands, and the Activities
@@ -595,9 +598,12 @@ answer is a phase of `DiscordLink`; the person answers with
   start empties the folder before anything opens a file in it, the log
   included (`backcord_core::reset_if_asked`, retried for 3 s while the
   BACKCORD that ended still holds a file). The folder itself stays, so a
-  portable BACKCORD stays portable. The linked login is forgotten on this
-  computer only: Discord isn't told and signs nothing out. The log's first
-  lines say how many entries went and which stayed.
+  portable BACKCORD stays portable. The linked login and every saved
+  account's (those to switch to, and those Discord signed out) are forgotten
+  on this computer only: Discord isn't told and signs nothing out. An
+  account's own window (One More Window) empties its own folder alone, and
+  forgets no login. The log's first lines say how many entries went and which
+  stayed.
 - **Password to change.** A sign-in that answers `required_actions` with
   `update_password` (a password found in a breach) signs in, and the banner
   asks for a new password with Change Password, until it's changed

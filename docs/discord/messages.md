@@ -101,7 +101,11 @@ PNG or WebP shows its first frame once that much of its file came, looked for at
 when the rest is in. When the window moves to a sharper display or zooms in,
 the messages loaded ask for theirs again at the new scale
 (`OpenChannel::sharpen`), those on screen showing as they are until then.
-Two to four decode at once, by half the computer's cores. Until it comes, its place shows the thumbhash Discord sends with the
+Two to four decode at once, by half the computer's cores. A still picture is
+turned upright as its EXIF says, and one with a wide colour profile (a phone's
+Display P3, Adobe RGB) is turned into sRGB, once shrunk
+(`backcord-core/src/still.rs`, `icc.rs`), as browsers show them; a profile
+made of tables, or for CMYK or grey, is ignored. Until it comes, its place shows the thumbhash Discord sends with the
 picture (`placeholder`, version 1), decoded to at most 32 px a side
 (`backcord-core/src/thumbhash.rs`) and drawn large. Eight previews download at
 once, those in the middle of the view first and a GIF's still before its video
@@ -446,7 +450,9 @@ BACKCORD is back, rather than showing an error.
   open in the browser. Other pictures, the thumbnail beside the text too,
   open in the image viewer, where a right click on the picture
   offers Copy Image, Save Image, Copy Link and Open Link, as the message's
-  menu does. A linked image or GIF
+  menu does. Copy Image takes the file as it was sent, 100 MB at most, upright
+  and in sRGB; an HEIC, AVIF or JPEG XL, which BACKCORD doesn't decode, from the
+  media proxy's WebP, as the viewer does with Original Images on too. A linked image or GIF
   shows with the message's images, without its address when that's all the
   message says. Pictures come through Discord's
   media proxy (`images-ext-*.discordapp.net`), so BACKCORD never contacts the
@@ -493,7 +499,8 @@ BACKCORD is back, rather than showing an error.
   one, such as vxtwitter's AVIF GIFs, stays animated rather than turning into
   its first frame. An animation keeps its first frame in memory, and its file
   in `discord-media/`, or in memory when it isn't kept there, as one over 8
-  MB isn't. Its frames decode a few ahead of the one showing, on threads all
+  MB isn't. Its frames decode a few ahead of the one showing, the next
+  pass's first ones before this pass ends, on threads all
   moving pictures share, reading the file, and it lets its decoder go once a
   view no longer shows it. Decoded whole, a few seconds of a GIF take tens
   of megabytes, so only a small one (1 MiB as drawn) is kept to replay. Frames of
@@ -664,7 +671,8 @@ BACKCORD is back, rather than showing an error.
   (`Channels::sending_in`), in its order, and shows there on opening it. The
   application hears of every message not sent yet as that changes
   (`Event::Unsent`), and lists those of other conversations over the composer
-  with Go to, Retry and Cancel (`unsent.rs`), each a line of plain text
+  with Go to, Retry and Cancel (Cancel alone for a server left;
+  `unsent.rs`), each a line of plain text
   that names people, roles and channels as its own server does
   (`render::said_in`), as its notification does. A text behind one whose files
   are going, or that Send Queue holds, says "Goes after the message before
@@ -723,7 +731,7 @@ BACKCORD is back, rather than showing an error.
   a reply, a forward's or a deletion's dialog
   or a notification reads "(spoiler)". Attachments named `SPOILER_...` or
   flagged as spoilers, and pictures linked inside a spoiler, show blurred with
-  a "Spoiler" label until clicked. Revealing lasts while BACKCORD runs. Media
+  a "Spoiler" label until clicked; a file's card hides whole under one. Revealing lasts while BACKCORD runs. Media
   Discord marked as sensitive (`flags` of an attachment, an embed or an
   embed's media: 1 << 4 explicit, 1 << 6 gore, 1 << 7 self-harm;
   `message::Sensitive`) is covered or blocked as the account's own filters say
@@ -908,23 +916,33 @@ BACKCORD is back, rather than showing an error.
   link to their card; one who removed themself "left the group."), calls (3,
   "You missed a call from {} that lasted {}." for a call neither started
   nor joined by this account, by `call.participants`), a group's or thread's
-  new name and a group's new icon (4, 5), pins (6), joins (7), boosts (8 to
-  11, "{} has achieved Level 1!" with the server's name for 9 to 11, and
+  new name and a group's new icon (4, 5), pins (6), joins (7, one of
+  Discord's thirteen greetings, by the `timestamp`'s milliseconds modulo
+  13), boosts (8 to 11, "{} has achieved Level 1!" with the server's name for 9 to 11, and
   the count in `content`), a followed announcement channel (12), Server
   Discovery's notices (14 to 17, without an author's name), threads (18),
   AutoMod's alert (24: "AutoMod flagged a message from {}. Rule: {}", with
   the words flagged, its embed's description, in a card; its other fields
-  don't show), role subscriptions (25, from `role_subscription_data`), a
+  don't show; an `auto_moderation_notification` embed is AutoMod's word of a
+  raid or its activity alerts instead), role subscriptions (25, from `role_subscription_data`), a
   Stage's start, end, speaker, raised hand and topic (27 to 31, the topic
   in `content`), an app upgraded to premium (32), security actions on and
   off, raids and false alarms (36 to 39, the end of the security actions in
   `content`), a server product bought (44, from `purchase_notification`),
-  closed polls (46) and HD streaming (55). Discord's types shown as their
-  content (26, 35, 40, 42, 47, 49) show as messages. The others, such as
-  invite reminders (22), gifts (41), join requests (52 to 54) and reports
-  to moderators (58 to 62), still don't show. Discord keeps notices of who
-  came and went, calls and renames in a group (1 to 5), which offer no
-  Delete. A thread's notices say "thread" where a group's say "group", and
+  closed polls (46: the question, which leads to the poll, and a card with
+  the winning answer, its share and votes, or that nobody won, and View Poll,
+  from its embed's fields, `message::poll_closed`), join requests (52 to 54,
+  without who applied, whom only the request names), HD streaming (55),
+  reports to moderators resolved (58 to 62), an invite to a group Nitro
+  subscription (64), a voice hangout (65) and an accepted friend request (67).
+  An invite reminder (22) and a thread whose first message is gone (21) have
+  no author's name. Discord's types shown as their content (26, 35, 40, 42,
+  47, 49) show as messages, and so does a gift (41), as the link in its
+  embed. A Nitro promotion (48), what Discord's client only makes for itself
+  (50, 51, 66) and types it documents no form for (68) don't show. Discord
+  keeps notices of who came and went, calls and renames in a group (1 to 5),
+  a thread's first message (21), and Nitro referrals and group invites (35,
+  64), which offer no Delete. A thread's notices say "thread" where a group's say "group", and
   "changed the channel name" for its new name.
 - Mentions in messages are links on a light fill, in the role's colour for a
   role and the theme's mention colour for anyone else, as Discord shows them:
@@ -1309,13 +1327,15 @@ again; a click on a bot's control or an autocomplete isn't.
   The row is BACKCORD's own and lives only while BACKCORD runs.
 - An option whose app completes it (`autocomplete`) asks the app for its
   choices with a type 4 interaction, debounced as Discord's client does it:
-  the first keystroke asks at once, and the others once typing pauses for
-  500 ms. It carries the same data, without files, the option typed in
-  marked `focused` with its value as text. Only the newest answer
+  the first ask, as the option takes the composer, goes at once, and those
+  within 500 ms of another once typing pauses for as long. It carries the
+  same data, without files, the option typed in marked `focused` with its value as text. Only the newest answer
   (APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE) is shown; a keystroke within
   the pause, or one after an older autocomplete was sent, drops the older
   one. Text the app already answered for that option shows its answer
-  again without asking, as Discord's client keeps them. A failed or
+  again without asking, as Discord's client keeps them, until another
+  option's value changes, which the answer may go by. A choice shows its
+  `name_localized` where it has one. A failed or
   unanswered autocomplete keeps the choices shown.
 
 ## Who used an app's command
@@ -1579,12 +1599,28 @@ the last 7 days' messages that mention this account, newest first: with
 `roles` and `everyone` as Discord's filters "Include @role mentions" and
 "Include @everyone mentions" say, and with `guild_id`, the open channel's
 server, while "Include all servers" is off. Each message comes with its
-`guild_id`, which names its room. A change of filters asks again, and an
+`guild_id`, which names its room; those of a server left go with it. A change of filters asks again, and an
 answer for filters no longer chosen is dropped. Marking the top item read
 takes the newest mention off the list at once and sends `DELETE
 /users/@me/mentions/{message}`, which Discord answers with
 RECENT_MENTION_DELETE; a failure is only logged, and the next load shows
-the list as Discord has it.
+the list as Discord has it. So does the X on each mention, for that one.
+
+## For You
+
+The inbox's For You tab lists Discord's notification center: `GET
+/users/@me/notification-center/items` with `limit=50` and
+`with_mentions=false`, as the Mentions tab has those, each time the tab
+opens or Refresh is pressed. An item shows Discord's own words for it
+(`body`, less the `**` round names), whom it's about (`other_user`), what
+the message it's about says and when it came; `icon_url` shows only from
+Discord's own CDN. A click marks it read (`POST .../items/{id}/ack`) and
+goes to what it's about: the friend requests, the person's card, the
+message, or its `deeplink` when that is on discord.com. The X takes it away
+(`DELETE .../items/{id}` with `item_type` `regular`). Failures of those two
+are only logged. The gateway's notification center events aren't followed,
+nor is the bulk ack used, as their fields aren't documented
+(`discord_text/for_you.rs`, `application/for_you.rs`).
 
 ## Stickers
 
@@ -1751,7 +1787,7 @@ Each forward is `POST /channels/{target}/messages` with no content and a
 channel and server, with `X-Context-Properties` of `{"location":
 "forwarding"}`, as Discord's client sends it. Discord copies the original
 into the new message's `message_snapshots`, which BACKCORD shows under
-"Forwarded". Discord takes no text with a forward (error 160011), so the
+"Forwarded", its original's place, author and time at its foot. Discord takes no text with a forward (error 160011), so the
 message added goes after it as one of its own, with the same location, to
 each conversation the forward reached. A slowmode channel this account
 doesn't bypass gets the forward alone, as the dialog warns, since the

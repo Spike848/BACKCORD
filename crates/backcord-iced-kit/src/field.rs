@@ -277,9 +277,9 @@ impl Draft {
             let inside = |point: usize| start <= point && point <= end;
             inside(at) && anchor.is_none_or(inside)
         };
-        text.match_indices(selected.as_str())
+        text.char_indices()
             .map(|(start, _)| start)
-            .find(|&start| holds(start))
+            .find(|&start| holds(start) && text[start..].starts_with(selected.as_str()))
             .map(|start| {
                 field_emoji::outward(&text, start)
                     ..field_emoji::outward(&text, start + selected.len())
@@ -338,6 +338,9 @@ impl Draft {
         };
         for edit in edits {
             inner.remember(kind);
+            if matches!(edit, Edit::Backspace) {
+                inner.select_emoji_before();
+            }
             inner.editor.perform(Action::Edit(edit));
         }
     }
@@ -383,7 +386,9 @@ impl Typed {
     /// `key` is as the layout has it unmodified, without Shift or Caps
     /// Lock.
     pub fn of(key: &key::Key, modifiers: keyboard::Modifiers, text: Option<&str>) -> Option<Self> {
-        if (modifiers.command() && !modifiers.alt()) || modifiers.logo() {
+        // Alt alone writes nothing outside macOS, as in the field.
+        let alt_alone = modifiers.alt() && !modifiers.control() && !cfg!(target_os = "macos");
+        if (modifiers.command() && !modifiers.alt()) || modifiers.logo() || alt_alone {
             return None;
         }
         let writes = |text: &str| !text.is_empty() && text.chars().all(|c| !c.is_control());
@@ -427,7 +432,7 @@ impl Inner {
         let now = Instant::now();
         let continues = self.last.is_some_and(|(last, at)| {
             last == kind && kind != Kind::Other && now.duration_since(at) < Duration::from_secs(1)
-        });
+        }) && self.editor.copy().is_none();
         self.last = Some((kind, now));
         self.redo.clear();
         if continues {
@@ -471,6 +476,33 @@ impl Inner {
         });
         self.last = None;
         true
+    }
+
+    /// Selects the emoji before the caret when several characters make it (a
+    /// flag, a family, a skin tone), so Backspace takes it whole.
+    fn select_emoji_before(&mut self) {
+        use unicode_segmentation::UnicodeSegmentation as _;
+        let Position { line, column } = self.editor.cursor().position;
+        let start = self.editor.buffer().lines.get(line).and_then(|text| {
+            let last = text.text().get(..column)?.graphemes(true).next_back()?;
+            let joined = last.chars().nth(1).is_some()
+                && last.chars().any(|c| {
+                    matches!(
+                        u32::from(c),
+                        0x200D | 0xFE0F | 0x20E3 | 0x1F1E6..=0x1F1FF | 0x1F3FB..=0x1F3FF
+                    )
+                });
+            joined.then(|| column - last.len())
+        });
+        if let Some(start) = start {
+            self.editor.move_to(Cursor {
+                position: Position {
+                    line,
+                    column: start,
+                },
+                selection: Some(Position { line, column }),
+            });
+        }
     }
 
     /// Takes the preedit out of the text, leaving the caret where it was.
@@ -1487,7 +1519,10 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                         _ => {}
                     }
                 }
-                let latin = key.to_latin(*physical_key);
+                // Ctrl+Alt writes, as AltGr does: € on an Italian keyboard.
+                let latin = key
+                    .to_latin(*physical_key)
+                    .filter(|_| !(command && modifiers.alt()));
                 let edit = |inner: &mut Inner, kind: Kind, action: Action| {
                     inner.remember(kind);
                     inner.editor.perform(action);
@@ -1590,17 +1625,23 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                         self.edited(&inner, shell);
                     }
                     (Some(key::Named::Backspace), _) => {
-                        if command && inner.editor.copy().is_none() {
-                            inner.editor.perform(Action::Select(Motion::WordLeft));
+                        inner.remember(Kind::Delete);
+                        if inner.editor.copy().is_none() {
+                            if command {
+                                inner.editor.perform(Action::Select(Motion::WordLeft));
+                            } else {
+                                inner.select_emoji_before();
+                            }
                         }
-                        edit(&mut inner, Kind::Delete, Action::Edit(Edit::Backspace));
+                        inner.editor.perform(Action::Edit(Edit::Backspace));
                         self.edited(&inner, shell);
                     }
                     (Some(key::Named::Delete), _) => {
+                        inner.remember(Kind::Delete);
                         if command && inner.editor.copy().is_none() {
                             inner.editor.perform(Action::Select(Motion::WordRight));
                         }
-                        edit(&mut inner, Kind::Delete, Action::Edit(Edit::Delete));
+                        inner.editor.perform(Action::Edit(Edit::Delete));
                         self.edited(&inner, shell);
                     }
                     (Some(key::Named::ArrowUp), _)

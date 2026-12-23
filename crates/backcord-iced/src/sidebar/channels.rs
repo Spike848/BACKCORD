@@ -826,7 +826,13 @@ impl<'a> super::View<'a> {
             Some(live) => column![line, self.stage_card(room, live)].into(),
             None => line,
         };
-        if room.people.is_empty() {
+        // Those who joined or left just now, on their way.
+        let moving = self
+            .s
+            .unfold
+            .playing()
+            .and_then(|moves| Some((moves.start, moves.people(&room.id)?)));
+        if room.people.is_empty() && moving.is_none() {
             return line;
         }
         // The call this account is in shows who speaks, in the call's
@@ -858,15 +864,30 @@ impl<'a> super::View<'a> {
             let top = self.people_top(room);
             self.s.viewport().range(listed.len(), PERSON, top)
         };
+        let keys: Vec<u64> = listed.iter().map(|(_, person)| key(&person.id)).collect();
+        let ways = moving.map(|(start, moved)| (start, moved.ways(&keys)));
+        let glides = ways.as_ref().map(|(_, (glides, _))| glides);
+        self.s.unfold.drew(&room.id, &keys, glides);
         let mut people = Rows::new(listed.len() as f32 * PERSON);
         for (index, (live, person)) in listed.into_iter().enumerate().take(last).skip(first) {
             let live = live.map(|place| &voice.participants[place]);
-            people.push(
-                key(&person.id),
-                index as f32 * PERSON,
-                PERSON,
-                self.voice_person(&room.id, person, live),
-            );
+            let (id, top) = (keys[index], index as f32 * PERSON);
+            let face = self.voice_person(&room.id, person, live);
+            match glides {
+                Some(glides) => {
+                    let glide = glides.get(&id).copied().unwrap_or_default();
+                    people.push_gliding(id, top, PERSON, glide, face);
+                }
+                None => people.push(id, top, PERSON, face),
+            }
+        }
+        // Those who left, fading as the others close over their place.
+        if let Some((start, (_, leaving))) = &ways {
+            for &(person, top, glide) in leaving {
+                let face = self.voice_person(&room.id, person, None);
+                people.push_gliding(key(&person.id), top, PERSON, glide, face);
+            }
+            people = people.since(*start);
         }
         let people = container(people).padding(Padding {
             left: 32.0,
@@ -909,10 +930,9 @@ impl<'a> super::View<'a> {
     fn status_offer(self, room: &'a Room) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let line = row![
-            text(backcord_iced_kit::i18n::tr("Set a channel status"))
+            crate::elide::elide(backcord_iced_kit::i18n::tr("Set a channel status"))
                 .size(12)
-                .color(theme.muted)
-                .wrapping(text::Wrapping::None),
+                .color(theme.muted),
             self.cx.look.glyph(Icon::Pencil, 12, theme.muted),
         ]
         .spacing(4)
@@ -985,7 +1005,9 @@ impl<'a> super::View<'a> {
                 .gap(4),
             );
         }
-        line = line.push(text(tr("Join Activity")).size(12).color(theme.accent));
+        // The accent, or as near it as reads on the list.
+        let ink = crate::theme::legible(theme.accent, theme.sidebar, theme.text);
+        line = line.push(text(tr("Join Activity")).size(12).color(ink));
         let line = iced::widget::mouse_area(
             container(line)
                 .width(Length::Fill)

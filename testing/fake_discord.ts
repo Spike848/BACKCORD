@@ -177,6 +177,9 @@
 // DELETE /users/@me/mentions/{message} takes one off her list, with
 // RECENT_MENTION_DELETE. GET /_control/recent-mentions gives each GET's query
 // string, oldest first, in `queries`, and the ids taken off in `deleted`.
+// GET /users/@me/notification-center/items gives her For You: Carol's friend
+// request and Bob's reaction. POST .../items/{id}/ack marks one read, and
+// DELETE .../items/{id} with item_type "regular" takes one away.
 // POST /_control/react makes Carol add or take back a reaction on the newest
 // message in #general, a super reaction with ?burst. Alice's super reactions
 // (PUT .../reactions/{emoji}/@me?type=1, DELETE .../{emoji}/1/@me) need
@@ -3122,6 +3125,9 @@ const SERVER_SETTINGS = {
   // Official Messages' colour (`official_message_color`, 0 to 0xffffff), or
   // null for Discord's default.
   official_message_color: null as number | null,
+  // Its content level (`owner_configured_content_level`): 3 for an
+  // age-restricted server.
+  owner_configured_content_level: 0,
   // The code PUT /guilds/{id}/pincode "emailed" last.
   pincode: null as string | null,
   // Community's: its rules and updates channels and primary language.
@@ -3147,6 +3153,8 @@ const COMMUNITY_PAGES = () => ({
   templates: [] as any[],
   welcome: { description: null as string | null, welcome_channels: [] as any[] },
   onboarding: { prompts: [] as any[], default_channel_ids: [] as string[], enabled: false, mode: 0 },
+  // The form new members fill in, `member-verification`, none at first.
+  memberForm: null as any,
   // The Server Guide, `new-member-welcome`, none until a test sets one.
   guide: null as any,
   // The tasks of it Alice did, by channel.
@@ -3371,6 +3379,7 @@ function guild() {
     afk_timeout: serverSettings.afk_timeout,
     safety_alerts_channel_id: serverSettings.safety_alerts_channel_id,
     official_message_color: serverSettings.official_message_color,
+    owner_configured_content_level: serverSettings.owner_configured_content_level,
     vanity_url_code: serverSettings.vanity_url_code,
     incidents_data: incidents(),
   };
@@ -9658,6 +9667,30 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     }
     return json(template);
   }
+  // Its form for new members: GET, or 10068 without one, and PATCH
+  // `{enabled, form_fields}` with Manage Server: up to 5 fields, its rules
+  // (`TERMS`) 1 to 16 of up to 300 characters. It turns
+  // MEMBER_VERIFICATION_GATE_ENABLED on or off and sends GUILD_UPDATE.
+  if (path === `/guilds/${GUILD}/member-verification` && (method === "GET" || method === "PATCH")) {
+    if (method === "PATCH") {
+      if (!aliceMay(5)) return json({ message: "Missing Permissions", code: 50013 }, 403);
+      const body: any = await req.json().catch(() => ({}));
+      const fields: any[] = Array.isArray(body.form_fields) ? body.form_fields : communityPages.memberForm?.form_fields ?? [];
+      const valid = fields.length <= 5 && fields.every((field) => field.field_type !== "TERMS" ||
+        (Array.isArray(field.values) && field.values.length >= 1 && field.values.length <= 16 &&
+          field.values.every((rule: any) => typeof rule === "string" && rule.length >= 1 && rule.length <= 300)));
+      if (!valid) return json({ message: "Invalid Form Body", code: 50035 }, 400);
+      communityPages.memberForm = { version: new Date().toISOString(), description: null, form_fields: fields };
+      if ("enabled" in body) {
+        const gate = "MEMBER_VERIFICATION_GATE_ENABLED";
+        serverSettings.features = [...serverSettings.features.filter((feature) => feature !== gate), ...(body.enabled ? [gate] : [])];
+        const { properties } = guild();
+        dispatch("GUILD_UPDATE", { ...properties, roles: serverRoles, emojis: guild().emojis });
+      }
+    }
+    if (!communityPages.memberForm) return notFound("Unknown Guild Member Verification Form", 10068);
+    return json(communityPages.memberForm);
+  }
   // A Community server's Welcome Screen: GET with Manage Server while it's
   // off, PATCH `{enabled, description, welcome_channels}` (up to 5, each a
   // text channel with a description), which turns WELCOME_SCREEN_ENABLED
@@ -9778,6 +9811,13 @@ async function api(req: Request, path: string, origin: string): Promise<Response
           return invalid("official_message_color", "NUMBER_TYPE_MAX", "Value must be a color.");
         }
         changes.official_message_color = color;
+      }
+      // Access's Age-Restricted Server: 0 to 3.
+      if ("owner_configured_content_level" in body) {
+        if (![0, 1, 2, 3].includes(body.owner_configured_content_level)) {
+          return invalid("owner_configured_content_level", "BASE_TYPE_CHOICES", "Value must be one of {0, 1, 2, 3}.");
+        }
+        changes.owner_configured_content_level = body.owner_configured_content_level;
       }
       // Activity Alerts: their text channel, and `features`, of which only
       // RAID_ALERTS_DISABLED may change here; alerts take a channel.
@@ -10916,6 +10956,24 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       .sort((a: any, b: any) => (BigInt(b.id) > BigInt(a.id) ? 1 : -1))
       .slice(0, limit);
     return json(found);
+  }
+  if (method === "GET" && path === "/users/@me/notification-center/items") {
+    const limit = Math.min(Number(url.searchParams.get("limit") ?? 25) || 25, 100);
+    const items = notificationItems.slice(0, limit);
+    return json({ limit, items, cursor: items.at(-1)?.id ?? null, has_more: false });
+  }
+  if (method === "POST" && (m = path.match(/^\/users\/@me\/notification-center\/items\/(\d+)\/ack$/))) {
+    const item = notificationItems.find((item) => item.id === m![1]);
+    if (!item) return notFound("Unknown Item", 0);
+    item.acked = true;
+    return empty();
+  }
+  if (method === "DELETE" && (m = path.match(/^\/users\/@me\/notification-center\/items\/(\d+)$/))) {
+    const body: any = await req.json().catch(() => ({}));
+    const at = notificationItems.findIndex((item) => item.id === m![1]);
+    if (at < 0 || body?.item_type !== "regular") return notFound("Unknown Item", 0);
+    notificationItems.splice(at, 1);
+    return empty();
   }
   if (method === "DELETE" && (m = path.match(/^\/users\/@me\/mentions\/(\d+)$/))) {
     mentionsDeleted.add(m[1]!);
@@ -13540,6 +13598,19 @@ const hypesquad: number[] = [];
  *  mentions Alice took off her list. */
 const mentionQueries: string[] = [];
 const mentionsDeleted = new Set<string>();
+/** Alice's notification center, the inbox's For You, the newest first. */
+const notificationItems = [
+  {
+    id: snowflake(Date.now() - 60_000), type: "friend_request_pending", item_enum: null,
+    body: "**Carol** sent you a friend request.", acked: false, completed: false, deeplink: "https://discord.com/channels/@me",
+    other_user: { id: users.carol!.id, username: "carol", global_name: "Carol", avatar: "carol1" },
+  },
+  {
+    id: snowflake(Date.now() - 3_600_000), type: "reaction_sent", item_enum: null,
+    body: "**Bob** reacted to your message.", acked: false, completed: false, deeplink: "https://discord.com/channels/@me",
+    other_user: { id: users.bob!.id, username: "bob", global_name: "Bob", avatar: "bob1" },
+  },
+];
 /** Alice's saved messages, the newest saved first, as PUT and DELETE
  *  /users/@me/saved-messages/{channel}/{message} leave them. */
 const saved: {

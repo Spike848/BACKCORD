@@ -321,7 +321,10 @@ impl<'a> Page<'a> {
         let label = |words: &'static str, value: String| {
             column![
                 text(tr(words)).size(12).font(BOLD).color(theme.muted),
-                text(value).size(16).color(theme.text),
+                text(value)
+                    .size(16)
+                    .color(theme.text)
+                    .wrapping(text::Wrapping::WordOrGlyph),
             ]
             .spacing(2)
         };
@@ -349,7 +352,14 @@ impl<'a> Page<'a> {
         } else {
             username
         };
-        let loading = || tr("Loading...").to_owned();
+        // Not read, with the reason over the rows: it isn't on its way.
+        let loading = || {
+            if shown.info.error.is_some() {
+                tr("Unknown").to_owned()
+            } else {
+                tr("Loading...").to_owned()
+            }
+        };
         // Stream Proof's Hide Personal Information: neither may be revealed.
         let streaming = crate::mp5_private::streaming(self.cx);
         let (reveal_email, reveal_phone) = (
@@ -679,6 +689,9 @@ impl<'a> Page<'a> {
             // Codes texted to the phone, a backup to the app.
             let mut sms = vec![form::heading(theme, tr("SMS AUTHENTICATION"))];
             match info {
+                None if self.cx.state.security.info.error.is_some() => {
+                    sms.push(form::note(theme, tr("Unknown")));
+                }
                 None => sms.push(form::note(theme, tr("Loading..."))),
                 Some(info) if info.sms => {
                     let phone = info.phone.as_deref().unwrap_or_default();
@@ -1079,7 +1092,9 @@ impl<'a> Page<'a> {
                     .value
                     .as_ref()
                     .and_then(|info| info.keys.iter().find(|key| key.id == editor.target))
-                    .map_or_else(|| tr("Security key").to_owned(), |key| key.name.clone());
+                    .map(|key| key.name.trim())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(tr("Security key"));
                 (
                     tr("Remove security key"),
                     vec![form::note(

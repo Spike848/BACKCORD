@@ -56,7 +56,7 @@ const ABOUT: &str = "community-description";
 const EMOJI: u32 = 24;
 const EMOJI_BUTTON: f32 = 40.0;
 /// The strip a card is dragged by, at its left.
-const GRIP: f32 = 24.0;
+pub(super) const GRIP: f32 = 24.0;
 
 /// The Community pages' own state while the settings are open.
 #[derive(Default)]
@@ -457,7 +457,7 @@ impl<'a> View<'a> {
     }
 
     /// The dots a card is dragged by.
-    fn grip(self) -> Element<'a, Message> {
+    pub(super) fn grip(self) -> Element<'a, Message> {
         let ink = self.cx.look.theme.muted;
         let dot = move || controls::bar(ink, 3, 3).style(move |_| rounded(ink, 1.5));
         let three = || column![dot(), dot(), dot()].spacing(3);

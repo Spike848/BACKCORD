@@ -931,9 +931,24 @@ static UNAVAILABLE: AtomicBool = AtomicBool::new(false);
 const RETRY: Duration = Duration::from_secs(30);
 
 /// After the GPU reports an error, how long before the passes are built
-/// again, doubling with each error up to [`MOST_REBUILD`].
+/// again, doubling with each error up to [`MOST_REBUILD`]; an error
+/// [`CALM`] after the last wait ended counts as the first again.
 const REBUILD: Duration = Duration::from_secs(2);
 const MOST_REBUILD: Duration = Duration::from_secs(64);
+const CALM: Duration = Duration::from_secs(600);
+
+/// The errors counted with one more, after `errors` and `calm` since the
+/// last wait ended (none before the first, or during it), and how long the
+/// passes wait now.
+fn after_error(errors: u32, calm: Option<Duration>) -> (u32, Duration) {
+    let errors = if calm.is_some_and(|calm| calm > CALM) {
+        0
+    } else {
+        errors
+    };
+    let wait = REBUILD.saturating_mul(1 << errors.min(6));
+    (errors.saturating_add(1), wait.min(MOST_REBUILD))
+}
 
 /// Whether smoothed sources are paced and their pictures made: wherever
 /// the GPU runs the passes. No size, cost or error turns it off; until a
@@ -1318,6 +1333,8 @@ pub struct Smoother {
     resizer: Option<Resizer>,
     /// The errors the GPU reported, for how long until it's built again.
     errors: u32,
+    /// When the wait after the last one ended, or ends.
+    waited: Option<Instant>,
     /// Tests: each picture's budget, whatever the sources.
     #[cfg(test)]
     pub budget: Option<Duration>,
@@ -1331,6 +1348,7 @@ impl Default for Smoother {
             scales: Scales::default(),
             resizer: None,
             errors: 0,
+            waited: None,
             #[cfg(test)]
             budget: None,
         }
@@ -1574,10 +1592,13 @@ impl Smoother {
     /// later after each error, the nearer frame showing in each picture's
     /// place meanwhile. The log says so.
     pub fn fail(&mut self, error: Option<&wgpu::Error>) {
-        let wait = REBUILD
-            .saturating_mul(1 << self.errors.min(6))
-            .min(MOST_REBUILD);
-        self.errors += 1;
+        let now = Instant::now();
+        let calm = self
+            .waited
+            .and_then(|waited| now.checked_duration_since(waited));
+        let (errors, wait) = after_error(self.errors, calm);
+        self.errors = errors;
+        self.waited = Some(now + wait);
         match error {
             Some(error) => tracing::warn!(
                 %error,
@@ -1589,7 +1610,7 @@ impl Smoother {
                 "AI Smoothness: its passes weren't built; built again shortly, frames shown meanwhile"
             ),
         }
-        self.build = Build::Waiting(Instant::now() + wait);
+        self.build = Build::Waiting(now + wait);
         self.sources.clear();
         self.scales = Scales::default();
     }
@@ -1661,6 +1682,24 @@ fn build(device: &wgpu::Device, queue: &wgpu::Queue) -> Build {
 #[cfg(test)]
 mod unit {
     use super::*;
+
+    /// Each error waits twice as long as the last, up to the most; one long
+    /// after the last wait begins again at the shortest.
+    #[test]
+    fn errors_long_apart_dont_add_up() {
+        let mut errors = 0;
+        for wait in [2, 4, 8, 16, 32, 64, 64, 64] {
+            let next = after_error(errors, Some(Duration::from_secs(5)));
+            assert_eq!(next.1, Duration::from_secs(wait));
+            errors = next.0;
+        }
+        assert_eq!(after_error(errors, None).1, MOST_REBUILD);
+        assert_eq!(
+            after_error(errors, Some(CALM + Duration::from_secs(1))),
+            (1, REBUILD)
+        );
+        assert_eq!(after_error(u32::MAX, None), (u32::MAX, MOST_REBUILD));
+    }
 
     /// A retry times a size again though a smaller one was over the budget
     /// at that scale; a first timing takes that cost rather than time it.

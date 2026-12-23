@@ -395,6 +395,14 @@ impl shader::Primitive for Upscaled {
         if !lasts(&error) {
             // Out of memory: everything kept goes, and Upscale is tried
             // again after a pause, video drawn without it meanwhile.
+            // One long after the last pause ended starts the count over.
+            let calm = PAUSED
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_some_and(|until| until.elapsed() > Duration::from_secs(600));
+            if calm {
+                pipeline.errors = 0;
+            }
             let pause = pause_for(pipeline.errors);
             pipeline.errors += 1;
             tracing::warn!(

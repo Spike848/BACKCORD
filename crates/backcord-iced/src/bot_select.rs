@@ -77,18 +77,16 @@ pub fn dropdown<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         }
         shown += 1;
         let mut words = column![
-            text(choice.label.clone())
+            crate::elide::elide(choice.label.clone())
                 .size(16)
                 .font(MEDIUM)
                 .color(theme.text)
-                .wrapping(text::Wrapping::None)
         ];
         if !choice.description.is_empty() {
             words = words.push(
-                text(choice.description.clone())
+                crate::elide::elide(choice.description.clone())
                     .size(14)
-                    .color(theme.secondary)
-                    .wrapping(text::Wrapping::None),
+                    .color(theme.secondary),
             );
         }
         let mut line = row![].spacing(8).align_y(Alignment::Center);

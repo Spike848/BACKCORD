@@ -696,6 +696,10 @@ fn launch(
         // system's registrations, which an antivirus may hold up.
         let root = root.clone();
         let refresh = move || {
+            // An account's own window leaves both naming the main BACKCORD.
+            if std::env::var_os("BACKCORD_WINDOW_ACCOUNT").is_some_and(|id| !id.is_empty()) {
+                return;
+            }
             if protocol::SUPPORTED {
                 protocol::refresh(&root);
             }

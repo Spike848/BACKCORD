@@ -119,6 +119,28 @@ impl Shortcut {
         names(&self.keys)
     }
 
+    /// Whether pressing one presses the other: the same keys in any order,
+    /// a modifier on either side in a combination, as they're matched.
+    pub fn same_keys(&self, other: &Self) -> bool {
+        self.keys.len() == other.keys.len() && self.codes() == other.codes()
+    }
+
+    /// Its keys' scan codes in order, a combination's modifiers by their
+    /// left side.
+    fn codes(&self) -> Vec<u32> {
+        let combination = self.keys.len() > 1;
+        let mut codes: Vec<u32> = self
+            .keys
+            .iter()
+            .map(|key| match modifier(key.scancode) {
+                Some((left, _, _)) if combination => left,
+                _ => key.scancode,
+            })
+            .collect();
+        codes.sort_unstable();
+        codes
+    }
+
     /// The shortcut to offer the portal in the XDG shortcuts specification's
     /// words, such as "CTRL+SHIFT+m": modifiers and then one other key. None
     /// when the keys can't be put that way.
@@ -356,6 +378,13 @@ impl Action {
     /// How many hold slots there are; see [`Action::hold_slot`].
     pub const HOLD_SLOTS: usize = 5;
 
+    /// Whether the same keys for both do two things at once: not for the
+    /// same holding action twice, which is only held. A toggle twice undoes
+    /// itself.
+    pub fn clashes(self, other: Self) -> bool {
+        self != other || !self.holds()
+    }
+
     /// It talks: push to talk, either kind, watched only in push to talk.
     pub fn talks(self) -> bool {
         matches!(self, Action::PushToTalk | Action::PushToTalkPriority)
@@ -581,6 +610,36 @@ mod tests {
     const SHIFT: u32 = 42;
     #[cfg(windows)]
     const LEFT_CTRL: u32 = 0x1D;
+
+    #[test]
+    fn the_same_keys_are_told_in_any_order_and_on_either_side() {
+        let keys = |keys: Vec<Key>| Shortcut::new(keys).unwrap();
+        assert!(
+            keys(vec![key(M, "M"), key(V, "V")]).same_keys(&keys(vec![key(V, "V"), key(M, "M")]))
+        );
+        assert!(!keys(vec![key(M, "M")]).same_keys(&keys(vec![key(V, "V")])));
+        assert!(!keys(vec![key(M, "M")]).same_keys(&keys(vec![key(M, "M"), key(V, "V")])));
+        #[cfg(target_os = "linux")]
+        {
+            let left = keys(vec![key(LEFT_CTRL, "Left Ctrl"), key(M, "M")]);
+            let right = keys(vec![key(RIGHT_CTRL, "Right Ctrl"), key(M, "M")]);
+            assert!(left.same_keys(&right));
+            // Alone, a modifier is the side recorded.
+            assert!(
+                !keys(vec![key(LEFT_CTRL, "Left Ctrl")])
+                    .same_keys(&keys(vec![key(RIGHT_CTRL, "Right Ctrl")]))
+            );
+        }
+    }
+
+    #[test]
+    fn only_actions_that_run_together_clash() {
+        assert!(Action::ToggleMute.clashes(Action::ToggleDeafen));
+        // Pressed once, it would toggle twice.
+        assert!(Action::ToggleMute.clashes(Action::ToggleMute));
+        assert!(Action::PushToTalk.clashes(Action::ToggleMute));
+        assert!(!Action::PushToTalk.clashes(Action::PushToTalk));
+    }
 
     #[test]
     fn recording_takes_the_keys_held_together_once_they_come_up() {

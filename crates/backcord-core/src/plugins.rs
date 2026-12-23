@@ -535,7 +535,9 @@ fn put_in_place(plugins: &Path, source: &Path, target: &Path) -> std::io::Result
 
 /// Writes `bytes` as `file`: beside it, then over it once they're on the
 /// disk, so a crash, a power cut or a full disk leaves what was there whole.
+/// Not over one that couldn't be read.
 fn replace_file(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    backcord_discord::kept_file::may_write(file)?;
     let beside = file.with_extension("json.tmp");
     let mut fresh = std::fs::File::create(&beside)?;
     std::io::Write::write_all(&mut fresh, bytes)?;
@@ -631,10 +633,7 @@ fn enabled_file(root: &Path) -> PathBuf {
 }
 
 fn read_enabled(root: &Path) -> HashSet<String> {
-    std::fs::read(enabled_file(root))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+    backcord_discord::kept_file::read(&enabled_file(root))
 }
 
 fn write_enabled(root: &Path, enabled: &HashSet<String>) {
@@ -1060,12 +1059,8 @@ impl Vm {
 
         // What it keeps between starts.
         let kept = root.join("plugin-data").join(format!("{id}.json"));
-        let store: Arc<Mutex<serde_json::Map<String, Value>>> = Arc::new(Mutex::new(
-            std::fs::read(&kept)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-                .unwrap_or_default(),
-        ));
+        let store: Arc<Mutex<serde_json::Map<String, Value>>> =
+            Arc::new(Mutex::new(backcord_discord::kept_file::read(&kept)));
         let storage = lua.create_table()?;
         let held = store.clone();
         storage.set(
@@ -1083,6 +1078,8 @@ impl Vm {
         storage.set(
             "set",
             lua.create_function(move |lua, (key, value): (String, LuaValue)| {
+                // One that couldn't be read keeps what it holds.
+                backcord_discord::kept_file::may_write(&kept).map_err(mlua::Error::external)?;
                 let value: Value = if value.is_nil() {
                     Value::Null
                 } else {
@@ -1535,9 +1532,8 @@ impl Sites {
     }
 }
 
-use backcord_discord::safe_fetch::public;
-
-/// Looks a listed site up, keeping only addresses on the internet, so a
+/// Looks a listed site up as the rest of BACKCORD does, with Security's
+/// encrypted DNS when set, keeping only addresses on the internet, so a
 /// name that leads to this computer or the local network reaches nothing.
 impl reqwest::dns::Resolve for Sites {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
@@ -1547,14 +1543,15 @@ impl reqwest::dns::Resolve for Sites {
             if !allowed {
                 return Err(format!("{host} isn't among the plug-in's sites").into());
             }
-            let found: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
-                .await?
-                .filter(|address| public(address.ip()))
-                .collect();
+            let found = backcord_discord::safe_fetch::lookup(&host).await?;
             if found.is_empty() {
                 return Err(format!("{host} leads nowhere a plug-in may go").into());
             }
-            let addresses: reqwest::dns::Addrs = Box::new(found.into_iter());
+            let addresses: reqwest::dns::Addrs = Box::new(
+                found
+                    .into_iter()
+                    .map(|address| std::net::SocketAddr::new(address, 0)),
+            );
             Ok(addresses)
         })
     }
@@ -1572,9 +1569,27 @@ fn around_proxy(proxied: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// The runtime plug-ins' requests run on, made at the first. It stays: the
+/// encrypted DNS keeps its connection for the whole of BACKCORD, which would
+/// break under others' lookups if the runtime it was opened on ended.
+fn http_runtime() -> Result<&'static tokio::runtime::Runtime, String> {
+    static RUNTIME: OnceLock<Option<tokio::runtime::Runtime>> = OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .thread_name("backcord-plugins-http")
+                .enable_all()
+                .build()
+                .ok()
+        })
+        .as_ref()
+        .ok_or_else(|| "BACKCORD couldn't start plug-ins' requests".to_owned())
+}
+
 /// An HTTP request for a plug-in: status and body. With `sites`, only to
-/// them, following a redirect only to them too. None while a proxy or tunnel
-/// is on.
+/// them, following a redirect only to them too. Security's encrypted DNS and
+/// request firewall hold for it. None while a proxy or tunnel is on.
 fn http_request(
     method: &str,
     url: &str,
@@ -1583,25 +1598,23 @@ fn http_request(
     sites: Option<&Sites>,
 ) -> Result<(u16, String), String> {
     around_proxy(backcord_discord::net::proxied())?;
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|error| error.to_string())?;
-    runtime.block_on(async {
-        let mut builder = reqwest::Client::builder().timeout(Duration::from_secs(15));
+    http_runtime()?.block_on(async {
+        let mut builder =
+            backcord_discord::net::plugin_client(sites.is_some()).timeout(Duration::from_secs(15));
         if let Some(sites) = sites {
             let redirects = sites.clone();
-            builder = builder.no_proxy().dns_resolver(sites.clone()).redirect(
-                reqwest::redirect::Policy::custom(move |attempt| {
-                    if attempt.previous().len() >= 10 {
-                        attempt.error("too many redirects")
-                    } else if redirects.check(attempt.url().as_str()).is_ok() {
-                        attempt.follow()
-                    } else {
-                        attempt.error("a redirect away from the plug-in's sites")
-                    }
-                }),
-            );
+            builder =
+                builder
+                    .dns_resolver(sites.clone())
+                    .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+                        if attempt.previous().len() >= 10 {
+                            attempt.error("too many redirects")
+                        } else if redirects.check(attempt.url().as_str()).is_ok() {
+                            attempt.follow()
+                        } else {
+                            attempt.error("a redirect away from the plug-in's sites")
+                        }
+                    }));
         }
         let client = builder.build().map_err(|error| error.to_string())?;
         let method = reqwest::Method::from_bytes(method.to_ascii_uppercase().as_bytes())
@@ -2120,6 +2133,40 @@ mod tests {
         }
     }
 
+    /// What a plug-in kept, and which are on, outlive a file that doesn't
+    /// read: nothing is written over it.
+    #[test]
+    fn a_store_that_wont_read_is_never_written_over() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join(FOLDER).join("test");
+        std::fs::create_dir_all(&folder).unwrap();
+        let start = |code: &str| {
+            std::fs::write(folder.join("main.lua"), code).unwrap();
+            Vm::start(root.path(), "test", &Manifest::default(), &[])
+        };
+        // A folder in the file's place is an error, not no file.
+        let kept = root.path().join("plugin-data").join("test.json");
+        std::fs::create_dir_all(&kept).unwrap();
+        let started = start(r#"assert(not pcall(backcord.store.set, "a", 1))"#);
+        assert!(started.is_ok(), "{:?}", started.err());
+        std::fs::remove_dir(&kept).unwrap();
+        std::fs::write(&kept, b"half a fi").unwrap();
+        let started = start(r#"backcord.store.set("a", 1)"#);
+        assert!(started.is_ok(), "{:?}", started.err());
+        let now: Value = serde_json::from_slice(&std::fs::read(&kept).unwrap()).unwrap();
+        assert_eq!(now["a"].as_f64(), Some(1.0));
+        let aside = std::fs::read(kept.with_extension("json.broken")).unwrap();
+        assert_eq!(aside, b"half a fi");
+
+        let enabled = enabled_file(root.path());
+        std::fs::create_dir(&enabled).unwrap();
+        assert!(read_enabled(root.path()).is_empty());
+        std::fs::remove_dir(&enabled).unwrap();
+        std::fs::write(&enabled, br#"["one", "two"]"#).unwrap();
+        write_enabled(root.path(), &HashSet::new());
+        assert_eq!(read_enabled(root.path()).len(), 2);
+    }
+
     /// What it asks for in one call, says and keeps stays within bounds; a
     /// table too deep to keep is an error, not the end of BACKCORD.
     #[test]
@@ -2259,10 +2306,33 @@ mod tests {
         assert!(around_proxy(true).is_err_and(|why| why.contains("proxy or tunnel")));
     }
 
+    /// A plug-in may ask before anything else in BACKCORD has: its client is
+    /// made all the same, and what it asks answers.
+    #[test]
+    fn a_plug_in_with_full_access_can_be_the_first_to_ask() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let site = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut head = [0; 1024];
+            let _ = stream.read(&mut head);
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi")
+                .unwrap();
+        });
+        assert_eq!(
+            http_request("GET", &url, &[], None, None).unwrap(),
+            (200, "hi".to_owned())
+        );
+        site.join().unwrap();
+    }
+
     /// Network: only the sites listed, and never this computer or the
     /// local network, however written.
     #[test]
     fn the_network_reaches_only_the_listed_sites() {
+        use backcord_discord::safe_fetch::public;
         let sites = Sites(Arc::new(vec![
             "api.github.com".into(),
             "*.example.com".into(),

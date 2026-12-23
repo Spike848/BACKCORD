@@ -13,6 +13,8 @@ use crate::chat::{
     RoleMember, ServerInvite, VoiceRegion, Webhook,
 };
 
+use super::server_settings::UNSAVED;
+
 mod overwrites;
 mod permissions;
 
@@ -76,6 +78,10 @@ pub struct ChannelSettingsScreen {
     pub error: Option<String>,
     /// How many times leaving was refused for unsaved changes.
     pub nudge: u32,
+    /// Closing refused in a row: past [`LEAVE_TRIES`] the settings close
+    /// without the changes, as a server's do. Anything else done here
+    /// starts the count again.
+    pub refused: u8,
 }
 
 /// What a channel's settings were given.
@@ -185,9 +191,44 @@ impl ChannelSettingsScreen {
         if let Some(page) = self.webhooks.as_mut().filter(|page| page.busy) {
             page.loaded(Err(STOPPED.into()));
         }
+        // What the page waited for doesn't come: Try Again asks again.
+        if self.unsent() && self.error.is_none() {
+            self.error = Some(STOPPED.into());
+        }
         if let Some(editor) = &mut self.tags {
             editor.stopped();
         }
+    }
+
+    /// Whether the open page still waits for what Discord has, or didn't
+    /// get it, with `error` saying why.
+    pub fn unsent(&self) -> bool {
+        match self.section {
+            ChannelSection::Overview => self.overview.is_none(),
+            ChannelSection::Permissions => false,
+            ChannelSection::Invites => self.invites.is_none(),
+            ChannelSection::Integrations => self.webhooks.is_none(),
+        }
+    }
+
+    /// Holds back what would drop the open webhook's draft, the first time,
+    /// saying so on the page.
+    fn held(&mut self) -> bool {
+        if self.section != ChannelSection::Integrations {
+            return false;
+        }
+        let Some(page) = self
+            .webhooks
+            .as_mut()
+            .filter(|page| !page.busy && page.edited())
+        else {
+            return false;
+        };
+        if page.error.as_deref() == Some(UNSAVED) {
+            return false;
+        }
+        page.error = Some(UNSAVED.to_owned());
+        true
     }
 
     /// Why Overview's draft can't be saved as it is.
@@ -294,6 +335,7 @@ impl Application {
             saving: false,
             error: None,
             nudge: 0,
+            refused: 0,
         };
         // Only a text or voice channel has more than a name to load, and
         // only for Overview.
@@ -622,6 +664,10 @@ impl Application {
         else {
             return;
         };
+        // Read again as the page is come back to.
+        if screen.section != ChannelSection::Invites {
+            return;
+        }
         match result {
             Ok(mut invites) => {
                 invites.sort_by_cached_key(|invite| {
@@ -634,10 +680,8 @@ impl Application {
                 screen.invites = Some(invites);
                 screen.error = None;
             }
-            Err(error) => {
-                screen.invites.get_or_insert_with(Vec::new);
-                screen.error = Some(error);
-            }
+            // Without a list this isn't an empty one: the page says why.
+            Err(error) => screen.error = Some(error),
         }
     }
 
@@ -656,10 +700,19 @@ impl Application {
         else {
             return;
         };
-        screen
-            .webhooks
-            .get_or_insert_with(WebhooksPage::default)
-            .loaded(result);
+        if let Some(page) = &mut screen.webhooks {
+            page.loaded(result);
+            return;
+        }
+        // Read again as the page is come back to.
+        if screen.section != ChannelSection::Integrations {
+            return;
+        }
+        match result {
+            // The first list opens none of them; one made later opens.
+            Ok(webhooks) => screen.webhooks = Some(WebhooksPage::new(webhooks)),
+            Err(error) => screen.error = Some(error),
+        }
     }
 
     pub(super) fn channel_input(&mut self, input: ChannelInput) -> Vec<Effect> {
@@ -751,16 +804,22 @@ impl Application {
         if overview_field && screen.saving {
             return vec![];
         }
+        if input != ChannelInput::Close {
+            screen.refused = 0;
+        }
         match input {
             ChannelInput::Section(section) => {
-                // An Overview Discord didn't send is asked for again.
+                // A page Discord didn't send is asked for again.
+                let again = section == screen.section && screen.unsent() && screen.error.is_some();
                 let unsent = section == ChannelSection::Overview && screen.overview.is_none();
-                let again = unsent && screen.error.is_some();
                 if (section == screen.section && !again) || !sections.contains(&section) {
                     return vec![];
                 }
                 if changed || screen.saving {
                     screen.nudge = screen.nudge.wrapping_add(1);
+                    return vec![];
+                }
+                if screen.held() {
                     return vec![];
                 }
                 screen.section = section;
@@ -804,6 +863,14 @@ impl Application {
                 ))];
             }
             ChannelInput::Webhook(input) => {
+                // These drop the open webhook's draft.
+                if matches!(
+                    input,
+                    WebhookInput::Open(_) | WebhookInput::Tab(_) | WebhookInput::Create
+                ) && screen.held()
+                {
+                    return vec![];
+                }
                 let channel = discord::parse_room(&room).map(|(_, channel)| channel.to_owned());
                 let Some(page) = screen
                     .webhooks
@@ -812,6 +879,9 @@ impl Application {
                 else {
                     return vec![];
                 };
+                if page.error.as_deref() == Some(UNSAVED) {
+                    page.error = None;
+                }
                 return page
                     .input(input, channel)
                     .map(|action| {
@@ -1029,7 +1099,11 @@ impl Application {
                 let change = match confirm {
                     Some(OverwriteConfirm::Remove(id)) => OverwriteChange::Delete(id),
                     Some(OverwriteConfirm::Sync) => {
-                        let mut theirs = category_overwrites.unwrap_or_default();
+                        // The category went meanwhile: synced with nothing, a
+                        // private channel would open to everyone.
+                        let Some(mut theirs) = category_overwrites else {
+                            return vec![];
+                        };
                         let everyone = screen.permissions.everyone.clone();
                         if !theirs
                             .iter()
@@ -1065,8 +1139,12 @@ impl Application {
             }
             ChannelInput::Save => return self.save_channel_settings(),
             ChannelInput::Close => {
-                if changed || screen.saving {
+                if screen.saving || (changed && screen.refused < LEAVE_TRIES) {
                     screen.nudge = screen.nudge.wrapping_add(1);
+                    screen.refused += u8::from(!screen.saving);
+                    return vec![];
+                }
+                if screen.held() {
                     return vec![];
                 }
                 self.state.channel_settings = None;
@@ -1163,6 +1241,8 @@ impl Application {
         };
         match result {
             Ok(settings) => screen.overview = Some((settings.clone(), settings)),
+            // Back on Overview it's asked for again.
+            Err(_) if screen.section != ChannelSection::Overview => {}
             Err(error) => screen.error = Some(error),
         }
     }

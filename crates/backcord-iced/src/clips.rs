@@ -124,8 +124,8 @@ pub enum Event {
     Screenshot,
     /// Share Clip: attaches the clip to a message in the open channel.
     Share(PathBuf),
-    /// Shows the folder the clips are saved in.
-    Reveal,
+    /// Shows the clip in its folder, selected.
+    Reveal(PathBuf),
     /// The note about the clip with this number goes.
     Dismiss(u64),
 }
@@ -148,10 +148,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.client.dispatch(Action::Stage(vec![path]));
             Task::batch([app.sync(), crate::composer::refocus(app)])
         }
-        Event::Reveal => {
-            if let Some(folder) = app.layout.clips.folder() {
-                crate::browser::open_folder(&folder);
-            }
+        Event::Reveal(path) => {
+            crate::browser::show_file(&path);
             Task::none()
         }
         Event::Dismiss(number) => {
@@ -253,7 +251,10 @@ pub fn note_view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
                 })
                 .size(14)
                 .color(theme.text),
-                text(name).size(12).color(theme.secondary),
+                text(name)
+                    .size(12)
+                    .color(theme.secondary)
+                    .wrapping(text::Wrapping::WordOrGlyph),
                 row![
                     controls::action(
                         theme,
@@ -270,7 +271,7 @@ pub fn note_view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
                         theme,
                         tr("Show in folder"),
                         Kind::Ghost,
-                        Some(Message::Clips(Event::Reveal)),
+                        Some(Message::Clips(Event::Reveal(path.clone()))),
                     )
                     .small(),
                     dismiss,

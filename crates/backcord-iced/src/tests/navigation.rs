@@ -58,6 +58,16 @@ fn a_server_list_comes_back_where_it_was_left() {
     );
 }
 
+/// Nothing floats over the server rail for mentions out of view.
+#[test]
+fn a_server_with_mentions_out_of_view_puts_nothing_over_the_rail() {
+    let (mut app, _folder) = preview();
+    unread(&mut app, "games", 2);
+    app.rail.scroll.height = 40.0;
+    app.rail.scroll.offset = 10_000.0;
+    assert!(!shows(&app, "New Mentions"));
+}
+
 /// Nothing floats over the channel list for what's new out of view.
 #[test]
 fn a_channel_with_news_out_of_view_puts_nothing_over_the_list() {
@@ -286,6 +296,41 @@ fn a_folded_category_keeps_mentions_and_the_channel_of_a_thread_that_stays() {
         server.channels.push("co-op".into());
     });
     assert!(shows(&app, "games"), "over its unread thread");
+}
+
+/// Someone who leaves a voice channel, from between two who stay or the
+/// last one there, is drawn on their way out; at once with Reduce motion.
+#[test]
+fn who_leaves_a_voice_channel_goes_on_their_way_out() {
+    let (mut app, _folder) = preview();
+    crate::widgets::motion::set_phoenix(true);
+    let people = |app: &mut App, ids: &[&str]| {
+        let people: Vec<_> = ids
+            .iter()
+            .map(|id| backcord_core::chat::VoicePerson {
+                id: (*id).into(),
+                name: format!("Guest {id}"),
+                ..Default::default()
+            })
+            .collect();
+        change(app, |state| {
+            let lounge = state.rooms.iter_mut().find(|room| room.id == "lounge");
+            Arc::make_mut(lounge.expect("Lounge")).people = people;
+        });
+        let _ = app.view();
+    };
+    people(&mut app, &["1", "2", "3"]);
+    people(&mut app, &["1", "3"]);
+    assert_eq!(app.sidebar.unfold.left("lounge"), ["2"]);
+    assert!(!shows(&app, "Guest 2"), "nothing to click");
+    people(&mut app, &[]);
+    assert_eq!(app.sidebar.unfold.left("lounge"), ["1", "3"]);
+    people(&mut app, &["1", "2"]);
+    crate::widgets::motion::set_reduce_motion(true);
+    people(&mut app, &["1"]);
+    assert!(app.sidebar.unfold.left("lounge").is_empty());
+    crate::widgets::motion::set_reduce_motion(false);
+    crate::widgets::motion::set_phoenix(false);
 }
 
 #[test]
@@ -932,6 +977,54 @@ fn a_dms_nameplate_fills_its_row_to_the_edges() {
     assert_eq!(red(right - 20.0), 42.0);
     assert!(red(right - 3.0) >= 39.0, "to the edge");
     assert_eq!(red(right + 2.0), 0.0, "and no further");
+}
+
+/// A DM neither open nor pointed at shows its nameplate all the same, and
+/// its picture stays as others come and those off screen go.
+#[test]
+fn a_dms_nameplate_always_shows_and_never_blinks() {
+    use backcord_core::chat::{Event, Nameplate, Picture};
+    const PLATE: &str = "https://example.invalid/plate.png";
+    let (mut app, _folder) = preview();
+    let _ = app.update(Message::Rail(crate::rail::Event::Home));
+    change(&mut app, |state| {
+        let selected = state.selected.clone();
+        let room = state
+            .rooms
+            .iter_mut()
+            .find(|room| room.direct && selected.as_ref() != Some(&room.id))
+            .expect("a DM not open");
+        Arc::make_mut(room).nameplate = Some(Arc::new(Nameplate {
+            picture: PLATE.into(),
+            colors: Some([0xff0000, 0xff0000]),
+        }));
+    });
+    assert!(app.pictures_shown(false).iter().any(|url| url == PLATE));
+    let mut ui =
+        iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    let (width, height, rgba) = super::drawn(&mut ui);
+    drop(ui);
+    let x = ((72.0 + crate::sidebar::width(&app.layout) - 28.0) * 2.0) as usize;
+    let tinted = (0..height as usize)
+        .filter(|y| {
+            let at = (y * width as usize + x) * 4;
+            rgba[at] > rgba[at + 1].saturating_add(20)
+        })
+        .count();
+    assert_eq!(tinted, 84, "the row's 42 px");
+
+    let picture = |url: String| Event::Picture {
+        url,
+        picture: Arc::new(Picture::default()),
+    };
+    let generation = app.backend_generation;
+    app.take_in(generation, vec![picture(PLATE.into())]);
+    for index in 0..500 {
+        app.take_in(generation, vec![picture(format!("{index}.png"))]);
+    }
+    let pictures = &app.client.state().pictures;
+    assert!(pictures.contains_key(PLATE));
+    assert!(!pictures.contains_key("0.png"), "those off screen went");
 }
 
 /// The account's nameplate covers its card's row to the inside of the

@@ -1153,6 +1153,17 @@ fn the_inbox_mentions_filter_and_mark_their_top_one_read() {
     app.client.app.state.inbox.loading = false;
     window_bar::inbox_sync(&mut app);
     assert!(shows(&app, "Annie"));
+    // A click goes to the message, not only to its conversation.
+    let clicked: Vec<Message> = {
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        ui.click("Annie").expect("the mention");
+        ui.into_messages().collect()
+    };
+    assert!(clicked.iter().any(|message| matches!(
+        message,
+        Message::Bar(window_bar::Event::InboxJump(to, item)) if *to == room && item == "d:9"
+    )));
     let _ = app.update(Message::Bar(window_bar::Event::InboxMarkTopRead));
     assert!(!shows(&app, "Annie"));
     assert!(shows(&app, "Bruno"));
@@ -1160,6 +1171,48 @@ fn the_inbox_mentions_filter_and_mark_their_top_one_read() {
         sent,
         Command::Discord(DiscordCommand::DeleteRecentMention { message }) if message == "9"
     )));
+    // The X on one takes that one off.
+    let _ = app.update(Message::Bar(window_bar::Event::InboxDismiss("8".into())));
+    assert!(!shows(&app, "Bruno"));
+}
+
+/// The inbox's For You lists what Discord's notification center holds; a
+/// click on a friend request reads it and opens the requests, and the X
+/// takes one away.
+#[test]
+fn the_inbox_lists_for_you_and_goes_where_each_is_about() {
+    use backcord_core::{application::DmScreen, chat::ForYou};
+    let (mut app, _folder) = preview();
+    own_bar(&mut app);
+    let _ = app.update(Message::Bar(window_bar::Event::Inbox));
+    let _ = app.update(Message::Bar(window_bar::Event::InboxTab(
+        window_bar::Tab::ForYou,
+    )));
+    assert!(shows(
+        &app,
+        "Friend requests, events and other news meant for you show up here."
+    ));
+    let item = |id: &str, kind: &str, body: &str| ForYou {
+        id: id.into(),
+        kind: kind.into(),
+        body: body.into(),
+        name: "Carol".into(),
+        ..ForYou::default()
+    };
+    app.client.app.state.for_you.value = Some(vec![
+        item("2", "friend_request_pending", "Carol sent you a request."),
+        item("1", "system_demo", "Welcome to For You."),
+    ]);
+    assert!(shows(&app, "Carol sent you a request."));
+    let _ = app.update(Message::Bar(window_bar::Event::InboxForYouRemove(
+        "1".into(),
+    )));
+    assert!(!shows(&app, "Welcome to For You."));
+    let _ = app.update(Message::Bar(window_bar::Event::InboxForYou("2".into())));
+    assert!(app.inbox.is_none());
+    assert_eq!(crate::friends::dm_screen(&app), Some(DmScreen::Requests));
+    let items = app.client.state().for_you.value.as_ref();
+    assert!(items.is_some_and(|items| items[0].read));
 }
 
 /// The inbox's Mark all as read asks Discord's question first: Escape
@@ -1373,6 +1426,9 @@ fn the_taskbars_menu_names_the_latest_dms_and_none_while_they_hide() {
     let after = places(state, &visited, true);
     assert_eq!(after[0], "games");
     assert_ne!(after, latest, "so the menu is written again");
+    // One gone since leaves its row to another.
+    let gone = ["left".to_owned(), "games".to_owned()];
+    assert_eq!(places(state, &gone, true), after);
 }
 
 #[test]
@@ -1485,6 +1541,30 @@ fn a_calls_notification_goes_once_it_stops_ringing() {
     ring(&mut app, false);
     assert_eq!(*read.lock().expect("read"), ["call riley"]);
     assert!(app.shell.rung.is_empty());
+}
+
+#[test]
+fn a_window_closed_while_minimized_comes_back_as_it_was() {
+    use iced::Size;
+    for maximized in [false, true] {
+        let (mut app, _folder) = preview();
+        with_tray(&mut app, true);
+        let sized = |app: &mut App, size, maximized| {
+            let _ = app.update(Message::Shell(Event::Resized(size)));
+            let sized = app.shell.sized;
+            let _ = app.update(Message::Bar(window_bar::Event::State(
+                maximized, false, sized,
+            )));
+        };
+        sized(&mut app, Size::new(1300.0, 900.0), false);
+        if maximized {
+            sized(&mut app, Size::new(1920.0, 1080.0), true);
+        }
+        sized(&mut app, Size::ZERO, false);
+        let _ = app.drop_window();
+        assert_eq!(app.shell.size, Some(Size::new(1300.0, 900.0)));
+        assert_eq!(app.shell.maximized, maximized);
+    }
 }
 
 /// App Lock takes every notification away, a call's and a friend request's

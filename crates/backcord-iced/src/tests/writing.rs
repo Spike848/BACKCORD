@@ -836,6 +836,24 @@ fn the_first_letter_typed_leaves_the_composer_where_it_is() {
     assert!(shows(&app, "1/2000"));
 }
 
+/// A command picked took the counter's line away, and the box dropped.
+#[test]
+fn a_command_picked_leaves_the_composers_foot_as_tall() {
+    let (mut app, _folder) = with_commands(0);
+    let foot = |app: &crate::app::App| {
+        let drawn = app.composer.draft.height().max(crate::composer::HEIGHT);
+        app.window.height - crate::composer::composer_top(app) - drawn
+    };
+    let before = foot(&app);
+    interact(&mut app, |ui| {
+        ui.click("/echo").expect("echo in the list");
+    });
+    assert!(app.client.state().command_draft().is_some());
+    assert!((foot(&app) - before).abs() < 0.01);
+    let count = crate::composer::composer_look(app.ctx()).count;
+    assert_eq!(count.expect("its place kept").length, 0, "nothing counted");
+}
+
 /// An address pasted over selected words links them; pasted as plain text,
 /// it takes their place.
 #[test]

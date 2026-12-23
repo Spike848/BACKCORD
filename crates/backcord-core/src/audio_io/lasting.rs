@@ -155,6 +155,18 @@ impl<T> Lasting<T> {
         !self.output && windows_effects()
     }
 
+    /// The stream is for `device` from now on, and moves there at its next
+    /// use.
+    fn switch(&mut self, device: Option<String>) {
+        if device == self.device {
+            return;
+        }
+        self.device = device;
+        self.failed = None;
+        self.was_on = false;
+        self.look = Instant::now();
+    }
+
     /// The stream failed: it opens again at the next use.
     fn lost(&mut self, error: &anyhow::Error) {
         tracing::warn!(
@@ -211,6 +223,11 @@ impl<S: Sample> LastingOutput<S> {
             }
             None => std::thread::sleep(length(samples.len(), self.channels, self.rate)),
         }
+    }
+
+    /// Plays on `speaker` from the next write on, or the default for none.
+    pub fn switch(&mut self, speaker: Option<String>) {
+        self.lasting.switch(speaker);
     }
 
     /// The speakers chosen went away, and the default ones play until
@@ -389,6 +406,33 @@ mod tests {
         super::super::set_windows_effects(false);
         assert_eq!(*OPENED.lock().unwrap(), 3, "only the microphone");
         assert!(microphone.effects);
+    }
+
+    #[test]
+    fn moves_to_another_device_chosen_at_its_next_use() {
+        static TRIED: Mutex<u32> = Mutex::new(0);
+        let open = |device: Option<&str>| -> Result<String> {
+            *TRIED.lock().unwrap() += 1;
+            match device {
+                Some("busy") => bail!("in use"),
+                device => Ok(device.unwrap_or("default").to_owned()),
+            }
+        };
+        let endpoint = |device: Option<&str>, _: bool| device.unwrap_or("default").to_owned();
+        let mut lasting =
+            Lasting::open(Some("busy"), true, "Test", Box::new(open), endpoint).unwrap();
+        assert_eq!(lasting.stream().cloned().as_deref(), Some("default"));
+        assert!(lasting.failed.is_some());
+        lasting.switch(Some("headphones".into()));
+        assert_eq!(lasting.stream().cloned().as_deref(), Some("headphones"));
+        assert!(!lasting.away(), "on the device chosen");
+        // Chosen again, it plays on without opening.
+        let tried = *TRIED.lock().unwrap();
+        lasting.switch(Some("headphones".into()));
+        assert_eq!(lasting.stream().cloned().as_deref(), Some("headphones"));
+        assert_eq!(*TRIED.lock().unwrap(), tried);
+        lasting.switch(None);
+        assert_eq!(lasting.stream().cloned().as_deref(), Some("default"));
     }
 
     #[test]

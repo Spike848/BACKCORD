@@ -756,7 +756,12 @@ impl VoiceEffects {
             // Noise reduction first, so the filters, the gate, the compressor
             // and the de-esser all work on the voice without its noise.
             if chosen.denoise {
-                let low_latency = chosen.denoise_low_latency;
+                // Past eight, a new voice gets the light one: each
+                // DeepFilterNet takes tens of MiB.
+                let heavy = |denoised: &Denoised| !denoised.low_latency;
+                let low_latency = chosen.denoise_low_latency
+                    || (!self.denoisers.get(&user).is_some_and(heavy)
+                        && self.denoisers.values().filter(|one| heavy(one)).count() >= 8);
                 let denoised = self
                     .denoisers
                     .entry(user)

@@ -509,9 +509,6 @@ impl<M: Clone> Hooks<M> for Drift<'_, M> {
 /// how hard it's knocked, in sizes a second.
 const KNOCK_FRESH: f32 = 0.4;
 const KNOCK: f32 = 5.0;
-/// The ring round the open server: its line, and the gap to its tile.
-const RING: f32 = 1.5;
-const RING_GAP: f32 = 1.5;
 /// How long a tile let go keeps its cut picture, for its tilt to settle.
 const CUT_KEPT: f32 = 0.6;
 
@@ -521,8 +518,6 @@ pub struct Tile {
     /// Its corners, as they're asked for.
     pub radius: f32,
     pub accent: Color,
-    /// It's the open one: a thin soft ring round it.
-    pub open: bool,
     /// How bright its pictures are at rest; whole under the pointer.
     pub bright: f32,
     /// Something is held over it that would go into it.
@@ -556,7 +551,6 @@ impl Tile {
 
     /// The frame at `now`; whether it still moves.
     fn step(&self, state: &mut TileState, now: Instant) -> bool {
-        let open = if self.open { 1.0 } else { 0.0 };
         let glow = if self.into { 1.0 } else { 0.0 };
         let bright = if state.over || self.into || self.held {
             1.0
@@ -566,7 +560,6 @@ impl Tile {
         if !state.begun {
             state.begun = true;
             state.size = Spring::at(1.0);
-            state.ring = Spring::at(open);
             state.bright = Spring::at(bright);
         }
         if state.knocked != self.knocked {
@@ -583,7 +576,6 @@ impl Tile {
         let to = self.size(state.over, state.pressed);
         let grows = pace.go(&mut state.size, to, since);
         state.wobbles &= grows || self.into;
-        let rings = FADE.go(&mut state.ring, open, since);
         let glows = FADE.go(&mut state.glow, glow, since);
         let lights = FADE.go(&mut state.bright, bright, since);
         if self.held {
@@ -601,7 +593,7 @@ impl Tile {
             state.held = None;
             state.cut = None;
         }
-        grows || rings || glows || lights
+        grows || glows || lights
     }
 }
 
@@ -611,7 +603,6 @@ pub struct TileState {
     over: bool,
     pressed: bool,
     size: Spring,
-    ring: Spring,
     glow: Spring,
     bright: Spring,
     knocked: Option<Instant>,
@@ -695,10 +686,6 @@ impl<M> Hooks<M> for Tile {
             if state.glow.value > 0.004 {
                 let glow = 0.45 * state.glow.value.min(1.0);
                 renderer.fill_quad(around(5.0, 5.0, glow), Color::TRANSPARENT);
-            }
-            if state.ring.value > 0.004 {
-                let ring = 0.75 * state.ring.value.min(1.0);
-                renderer.fill_quad(around(RING_GAP + RING, RING, ring), Color::TRANSPARENT);
             }
             BRIGHT.set(state.bright.value.clamp(0.0, 1.0));
             match &state.cut {
@@ -1105,7 +1092,6 @@ mod tests {
         let tile = Tile {
             radius: 12.0,
             accent: Color::WHITE,
-            open: true,
             bright: 1.0,
             into: true,
             knocked: Some(now),
@@ -1118,7 +1104,7 @@ mod tests {
             ..TileState::default()
         };
         assert!(!tile.step(&mut state, now));
-        assert_eq!((state.size.value, state.ring.value), (1.0, 1.0));
+        assert_eq!((state.size.value, state.glow.value), (1.0, 1.0));
         set_reduce_motion(false);
         set_phoenix(false);
     }

@@ -285,13 +285,9 @@ pub fn keep_built_in(root: &Path, theme: &str, focus: (Option<u8>, Option<u8>)) 
     let theme = theme.to_owned();
     Task::perform(
         async move {
-            tokio::task::spawn_blocking(move || {
-                let target = clear_as(&root, FILE, "png");
-                std::fs::write(&target, BUILT_IN_PICTURE).map_err(|error| error.to_string())?;
-                Ok::<_, String>(target.to_string_lossy().into_owned())
-            })
-            .await
-            .unwrap_or_else(|error| Err(error.to_string()))
+            tokio::task::spawn_blocking(move || put_as(&root, FILE, "png", BUILT_IN_PICTURE))
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()))
         },
         move |kept| message(Event::Kept(theme, kept, focus)),
     )
@@ -867,14 +863,18 @@ pub fn see_through(
 
 /// The window's theme again, after the background or its opacity changed.
 fn refresh(app: &mut App) {
-    // The theme under a color theme, which is dressed in it again.
-    let solid = app
-        .backdrop
+    let solid = under(app);
+    app.show_theme(solid);
+}
+
+/// The theme the window's settings dress: the one under a color theme,
+/// which is dressed in it again.
+fn under(app: &App) -> crate::theme::Theme {
+    app.backdrop
         .blend
         .as_ref()
         .map_or(&app.theme_solid, |blend| blend.base())
-        .clone();
-    app.show_theme(solid);
+        .clone()
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
@@ -1280,7 +1280,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 refresh(app);
                 return retake(app);
             }
-            refresh(app);
+            let solid = under(app);
+            return app.move_theme(solid);
         }
         Event::Move(point) => {
             app.backdrop.pointer = Some(point);
@@ -1355,8 +1356,24 @@ fn copy_as(root: &Path, path: &Path, name: &str) -> Result<String, String> {
     }
     // Read before the one before is removed: it may be the file picked.
     let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
-    let target = clear_as(root, name, &extension);
-    std::fs::write(&target, bytes).map_err(|error| error.to_string())?;
+    put_as(root, name, &extension, &bytes)
+}
+
+/// Writes `bytes` into the data folder as `name.extension`, whole on the
+/// disk before the `name.*` before it goes; its path.
+pub(crate) fn put_as(
+    root: &Path,
+    name: &str,
+    extension: &str,
+    bytes: &[u8],
+) -> Result<String, String> {
+    let fresh = root.join(format!("new-{name}.{extension}"));
+    if let Err(error) = std::fs::write(&fresh, bytes) {
+        std::fs::remove_file(&fresh).ok();
+        return Err(error.to_string());
+    }
+    let target = clear_as(root, name, extension);
+    std::fs::rename(&fresh, &target).map_err(|error| error.to_string())?;
     Ok(target.to_string_lossy().into_owned())
 }
 
@@ -1373,7 +1390,7 @@ pub(crate) fn picture_extension(path: &Path) -> Result<String, String> {
 }
 
 /// Removes the data folder's `name.*` and says where `name.extension` goes.
-pub(crate) fn clear_as(root: &Path, name: &str, extension: &str) -> PathBuf {
+fn clear_as(root: &Path, name: &str, extension: &str) -> PathBuf {
     if let Ok(entries) = std::fs::read_dir(root) {
         for entry in entries.flatten() {
             if entry
@@ -1444,12 +1461,7 @@ pub fn look_import(root: &Path, look: &serde_json::Value) -> Task<Message> {
         if bytes.len() as u64 > MOST_PICTURE {
             return None;
         }
-        let target = clear_as(root, name, &extension);
-        Some(
-            std::fs::write(&target, bytes)
-                .map(|()| target.to_string_lossy().into_owned())
-                .map_err(|error| error.to_string()),
-        )
+        Some(put_as(root, name, &extension, &bytes))
     };
     let mut tasks = Vec::new();
     // The picture first: taking it puts its point back to the middle.
@@ -1933,6 +1945,38 @@ mod tests {
         assert!(blurred(0, 500, &[], 100).is_empty());
         let cut = crop(0, 0, Size::new(100.0, 50.0), (0.5, 0.5));
         assert_eq!((cut.width, cut.height), (1, 1));
+    }
+
+    /// Another picture chosen takes the place of the one before, even when
+    /// it's that very file; one that can't be copied leaves it there.
+    #[test]
+    fn a_picture_that_cant_be_copied_leaves_the_one_before() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        let picked = root.join("cat.JPG");
+        std::fs::write(&picked, b"cat").expect("a picture");
+        let names = || {
+            let mut names: Vec<String> = std::fs::read_dir(root)
+                .expect("the folder")
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        std::fs::write(root.join("backdrop.png"), b"before").expect("one before");
+        let put = copy_in(root, &picked).expect("copied");
+        assert_eq!(Path::new(&put), root.join("backdrop.jpg"));
+        assert_eq!(names(), ["backdrop.jpg", "cat.JPG"]);
+        copy_in(root, Path::new(&put)).expect("the one shown");
+        assert_eq!(std::fs::read(&put).expect("still there"), b"cat");
+
+        assert!(copy_in(root, &root.join("notes.txt")).is_err());
+        assert!(copy_in(root, &root.join("gone.png")).is_err());
+        // A folder where the new one is written first.
+        std::fs::create_dir(root.join("new-backdrop.gif")).expect("in the way");
+        assert!(put_as(root, FILE, "gif", b"new").is_err());
+        assert_eq!(std::fs::read(&put).expect("still there"), b"cat");
     }
 
     /// BACKDOOR's own background reads as the picture it is, and goes in

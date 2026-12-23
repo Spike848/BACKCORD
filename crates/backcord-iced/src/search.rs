@@ -39,7 +39,12 @@ use crate::{
 /// The panel's width, and the box's at rest and while it holds a search.
 pub const WIDTH: f32 = 420.0;
 const BOX: f32 = 244.0;
-pub(crate) const BOX_USED: f32 = 300.0;
+const BOX_USED: f32 = 300.0;
+/// The box where the header has no room for its words: its icon alone,
+/// which opens it. The least it takes with them, and while it's used.
+const BOX_ICON: f32 = 34.0;
+const BOX_LEAST: f32 = 120.0;
+const BOX_USED_LEAST: f32 = 160.0;
 const BOX_HEIGHT: f32 = 32.0;
 const HEAD: f32 = 48.0;
 pub const FIELD: &str = "header-search";
@@ -48,6 +53,42 @@ const RESULTS: &str = "search-results";
 
 /// The card the arrow keys are on.
 const KEYED: &str = "search-keyed";
+
+/// The panel's width in a window `window` wide: less where the chat
+/// beside it would be left too little, and the chat's whole column where
+/// it lies over it.
+pub fn width(window: f32, layout: &crate::layout::Layout) -> f32 {
+    let column = crate::conversation::column_width(window, layout);
+    if crate::conversation::side_alone(window, layout) {
+        column
+    } else {
+        WIDTH.min(column - crate::conversation::CHAT_LEAST)
+    }
+}
+
+/// The header's box in the `room` its name and buttons leave it: how wide
+/// it is, and whether the buttons give it theirs (`buttons` in all), as
+/// it's used where there's no room for both.
+pub(crate) fn box_width(searching: &Searching, room: f32, buttons: f32) -> (f32, bool) {
+    let used = !searching.text.is_empty() || searching.focused;
+    match (used, room >= BOX_LEAST) {
+        (false, true) => (room.min(BOX), false),
+        (false, false) => (BOX_ICON, false),
+        (true, true) if room >= BOX_USED_LEAST => (room.min(BOX_USED), false),
+        (true, _) => ((room + buttons).clamp(BOX_USED_LEAST, BOX_USED), true),
+    }
+}
+
+/// `words` cut to about what `room` holds at 14 px, ending in "…": a
+/// field's hint is only clipped, mid-letter.
+fn hint_in(words: &str, room: f32) -> String {
+    let most = (room / 7.4).max(1.0) as usize;
+    if words.chars().count() <= most {
+        return words.to_owned();
+    }
+    let kept: String = words.chars().take(most.saturating_sub(1)).collect();
+    format!("{}…", kept.trim_end())
+}
 
 /// Whether the arrows in the box go through the results: once it searched,
 /// until it's typed in again.
@@ -465,10 +506,12 @@ impl Searching {
 
 /// The header's box: its placeholder, the search typed with its filters
 /// as Discord's pills, Enter searching; the search icon, or Clear once
-/// something's typed.
+/// something's typed. It's `wide` across, as [`box_width`] has it; at its
+/// narrowest it's the icon alone, which opens it.
 pub fn header_search<'a>(
     searching: &'a Searching,
     placeholder: &str,
+    wide: f32,
     cx: Ctx<'a>,
 ) -> Element<'a, Message> {
     let theme = cx.look.theme;
@@ -480,10 +523,16 @@ pub fn header_search<'a>(
     }
     let (pills, atoms) = pills_of(&searching.text, cx.state);
     let inks = pill_inks(theme);
+    let shut = wide < BOX_LEAST;
+    let hint = if shut {
+        String::new()
+    } else {
+        hint_in(placeholder, wide - 38.0)
+    };
     let input = Field::new(
         &searching.draft,
         iced::widget::Id::new(FIELD),
-        placeholder.into(),
+        hint,
         |event| match event {
             field::Event::Escape => Message::Search(Event::Escape),
             event => Message::Search(Event::Field(event)),
@@ -507,8 +556,6 @@ pub fn header_search<'a>(
             && crate::search_popout::has_rows(searching, cx.state),
     )
     .stepping(steps_results(searching, cx.state));
-    // Wider while it has the keys or holds a search, as Discord's.
-    let used = !searching.text.is_empty() || searching.focused;
     let typed = !searching.text.is_empty();
     let end: Element<'a, Message> = if typed {
         cx.look
@@ -520,13 +567,28 @@ pub fn header_search<'a>(
             .size(24.0, 14)
             .below()
             .into()
+    } else if shut {
+        cx.look
+            .icon_button(
+                Icon::Search,
+                backcord_iced_kit::i18n::tr("Search"),
+                Message::Search(Event::Focus { channel: false }),
+            )
+            .size(28.0, 16)
+            .below()
+            .into()
     } else {
         cx.look.glyph(Icon::Search, 16, theme.secondary).into()
     };
     let (line, ground) = (theme.line, theme.sunken);
-    let field = container(row![input, end].spacing(4).align_y(Alignment::Center))
-        .padding(Padding::ZERO.left(8).right(if typed { 2 } else { 5 }))
-        .width(if used { BOX_USED } else { BOX })
+    let (left, right, gap) = match (shut, typed) {
+        (true, _) => (2.0, 2.0, 0.0),
+        (false, true) => (8.0, 2.0, 4.0),
+        (false, false) => (8.0, 5.0, 4.0),
+    };
+    let field = container(row![input, end].spacing(gap).align_y(Alignment::Center))
+        .padding(Padding::ZERO.left(left).right(right))
+        .width(wide)
         .height(BOX_HEIGHT)
         .align_y(Alignment::Center)
         .clip(true)
@@ -809,6 +871,28 @@ pub fn search_sync(app: &mut App) {
             .zip(hits)
             .all(|(shown, hit)| shown.found.message.item == hit.message.item);
     if same && app.searching.words == search.words {
+        // The same results: only those that read otherwise now, as their
+        // pictures came, are laid out again.
+        let changed: Vec<(usize, Arc<backcord_core::chat::ChatMessage>)> = app
+            .searching
+            .results
+            .iter()
+            .zip(hits)
+            .enumerate()
+            .filter(|(_, (shown, hit))| *shown.found.message != hit.message)
+            .map(|(index, (_, hit))| (index, Arc::new(hit.message.clone())))
+            .collect();
+        if changed.is_empty() {
+            return;
+        }
+        let words = Words::of(&search.words);
+        let fresh: Vec<(usize, Found)> = changed
+            .into_iter()
+            .map(|(index, message)| (index, crate::found::found_marked(app, message, &words)))
+            .collect();
+        for (index, found) in fresh {
+            app.searching.results[index].found = found;
+        }
         return;
     }
     let words = Words::of(&search.words);
@@ -955,6 +1039,10 @@ fn count(search: &Search) -> String {
         search if search.loading && search.total == 0 => {
             backcord_iced_kit::i18n::tr("Searching…").to_owned()
         }
+        // It failed: that isn't to have found nothing.
+        search if search.total == 0 && search.error.is_some() => {
+            backcord_iced_kit::i18n::tr("Search").to_owned()
+        }
         search if search.total == 0 => backcord_iced_kit::i18n::tr("No Results").to_owned(),
         search if search.total == 1 => backcord_iced_kit::i18n::tr("1 Result").to_owned(),
         search => backcord_iced_kit::i18n::t(format!("{} Results", search.total)),
@@ -992,24 +1080,25 @@ fn tabs<'a>(cx: Ctx<'a>, query: &search::Query) -> Element<'a, Message> {
         } else {
             theme.muted
         };
-        line = line.push(
-            iced::widget::button(
-                text(backcord_iced_kit::i18n::tr(name))
-                    .size(13)
-                    .font(MEDIUM)
-                    .color(ink)
-                    .wrapping(text::Wrapping::None),
-            )
-            .padding([6, 10])
-            .on_press_maybe(goes.then_some(Message::Search(Event::Tab(index))))
-            .style(controls::lit_style(
-                lit.then_some(theme.active),
-                if goes { theme.hover } else { theme.active },
-                8.0,
-            )),
-        );
+        let tab = iced::widget::button(
+            text(backcord_iced_kit::i18n::tr(name))
+                .size(13)
+                .font(MEDIUM)
+                .color(ink)
+                .wrapping(text::Wrapping::None),
+        )
+        .padding([6, 10])
+        .on_press_maybe(goes.then_some(Message::Search(Event::Tab(index))))
+        .style(controls::lit_style(None, theme.hover, 8.0));
+        // The chosen one's ground fades from one to the next.
+        let ground = iced::Color {
+            a: if lit { theme.active.a } else { 0.0 },
+            ..theme.active
+        };
+        line = line.push(crate::widgets::motion::ground(tab, ground, 8.0));
     }
-    container(line)
+    // Longer words (Italian's) go on a second line, not out of the column.
+    container(line.wrap().vertical_spacing(2))
         .padding(Padding::ZERO.left(10).right(10).bottom(8))
         .into()
 }
@@ -1213,7 +1302,17 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
     }
     let mut body = column![head];
     if let Some(note) = note {
-        body = body.push(container(text(note).size(14).color(theme.secondary)).padding(16));
+        let mut said = column![text(note).size(14).color(theme.secondary)].spacing(8);
+        // The page that failed, or that Discord was still indexing for as it
+        // was last asked, asked for again.
+        if (search.error.is_some() || search.indexing) && !search.loading {
+            said = said.push(link(
+                cx,
+                backcord_iced_kit::i18n::tr("Try again"),
+                Message::Search(Event::Page(search.page)),
+            ));
+        }
+        body = body.push(container(said).padding(16));
     }
     body = body.push(
         scroll_view(list)
@@ -1230,7 +1329,7 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
                 .height(Length::Fill)
                 .style(move |_| fill(ground)),
         ]
-        .width(WIDTH)
+        .width(width(cx.look.window.width, cx.layout))
         .height(Length::Fill)
         .into(),
     )
@@ -1292,7 +1391,7 @@ fn channel_heading<'a>(cx: Ctx<'a>, heading: &'a Heading, room: &str) -> Element
         .elided();
     // A thread's leaves room for its channel's chip.
     let most = if heading.parent.is_some() {
-        WIDTH * 0.6
+        width(cx.look.window.width, cx.layout) * 0.6
     } else {
         f32::INFINITY
     };

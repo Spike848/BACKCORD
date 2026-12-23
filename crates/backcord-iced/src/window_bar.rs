@@ -4,8 +4,9 @@
 //! maximize and close. Pressing and moving it moves the
 //! window, a double click maximizes it, and its edges resize it. The Inbox
 //! opens its popout under it: the channels and conversations with unread
-//! messages, those that mention this account, Relationship Notifier's
-//! Friend Alerts, or Keyword Notify's Keywords.
+//! messages, those that mention this account, Discord's For You
+//! (`inbox_for_you.rs`), Relationship Notifier's Friend Alerts, or Keyword
+//! Notify's Keywords.
 //!
 //! Whether BACKCORD draws it is the desktop's way (`frame.rs`) until
 //! Appearance's "Use the system title bar" chooses. A window is made with
@@ -45,6 +46,9 @@ const INBOX_MOST: f32 = 720.0;
 const INBOX_CARDS: usize = 30;
 /// The widest and tallest a message's picture shows in the inbox.
 const INBOX_PICTURE: (f32, f32) = (360.0, 220.0);
+
+/// The inbox's list, which a tab opens at its top.
+const INBOX_LIST: &str = "inbox-list";
 
 /// Where Discord's help opens.
 const HELP: &str = "https://support.discord.com";
@@ -102,6 +106,11 @@ pub enum Event {
     InboxClearKeywords,
     /// A bookmarked message, by its room and item: shown where it is.
     InboxJump(String, String),
+    /// A mention's X: read, off the list, by the message's id.
+    InboxDismiss(String),
+    /// Something of For You clicked, or its X, by its id.
+    InboxForYou(String),
+    InboxForYouRemove(String),
     /// Remove Bookmark, by the message's item.
     InboxUnbookmark(String),
     /// A reminder's Mark Complete and Snooze Reminder, by the message's
@@ -144,11 +153,12 @@ pub enum Event {
     State(bool, bool, u32),
 }
 
-/// The inbox's tabs, as Discord's: Unreads, Mentions, Bookmarks and
-/// Reminders, then Relationship Notifier's Friend Alerts and, while Keyword
+/// The inbox's tabs, as Discord's: For You, Unreads, Mentions, Bookmarks
+/// and Reminders, then Relationship Notifier's Friend Alerts and, while Keyword
 /// Notify is on, its Keywords.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
+    ForYou,
     #[default]
     Unreads,
     Mentions,
@@ -401,7 +411,15 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             inbox_sync(app);
             load_inbox(app);
-            app.sync()
+            // Every tab's list is in the same place, which keeps how far
+            // the last one was scrolled.
+            Task::batch([
+                app.sync(),
+                iced::widget::operation::snap_to(
+                    iced::widget::Id::new(INBOX_LIST),
+                    iced::widget::scrollable::RelativeOffset::START,
+                ),
+            ])
         }
         Event::InboxReload => {
             load_inbox(app);
@@ -426,6 +444,20 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.inbox = None;
             app.client
                 .dispatch(backcord_core::application::Action::JumpInRoom { room, item });
+            app.sync()
+        }
+        Event::InboxDismiss(message) => {
+            app.client
+                .dispatch(backcord_core::application::Action::MarkMentionRead(message));
+            inbox_sync(app);
+            app.sync()
+        }
+        Event::InboxForYou(id) => crate::inbox_for_you::open(app, id),
+        Event::InboxForYouRemove(id) => {
+            app.client
+                .dispatch(backcord_core::application::Action::ForYou(
+                    backcord_core::application::ForYouInput::Remove(id),
+                ));
             app.sync()
         }
         Event::InboxUnbookmark(item) => {
@@ -537,6 +569,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if sized != app.shell.sized {
                 return Task::none();
             }
+            // Minimized, winit says it isn't maximized: what it was stands.
+            if app.shell.minimized {
+                return Task::none();
+            }
             app.shell.maximized = maximized;
             app.shell.full_screen = full;
             app.keep_placement();
@@ -599,6 +635,13 @@ fn load_inbox(app: &mut App) {
     else {
         return;
     };
+    if inbox.tab == Tab::ForYou {
+        app.client
+            .dispatch(backcord_core::application::Action::ForYou(
+                backcord_core::application::ForYouInput::Load,
+            ));
+        return;
+    }
     if matches!(inbox.tab, Tab::Bookmarks | Tab::Reminders) {
         app.client
             .dispatch(backcord_core::application::Action::LoadBookmarks);
@@ -615,8 +658,8 @@ fn load_inbox(app: &mut App) {
 }
 
 /// Marks the open inbox's top item read, as Discord's keybind does: the
-/// Unreads' first channel, or the Mentions' newest message, which leaves
-/// Discord's recent mentions too.
+/// Unreads' first channel, the Mentions' newest message, which leaves
+/// Discord's recent mentions too, or For You's newest one not read.
 pub fn mark_top_read(app: &mut App) -> Task<Message> {
     let Some(inbox) = &app.inbox else {
         return Task::none();
@@ -630,6 +673,19 @@ pub fn mark_top_read(app: &mut App) -> Task<Message> {
             .messages
             .first()
             .map(|message| backcord_core::application::Action::MarkMentionRead(message.id.clone())),
+        Tab::ForYou => app
+            .client
+            .state()
+            .for_you
+            .value
+            .iter()
+            .flatten()
+            .find(|item| !item.read)
+            .map(|item| {
+                backcord_core::application::Action::ForYou(
+                    backcord_core::application::ForYouInput::Read(item.id.clone()),
+                )
+            }),
         Tab::Bookmarks | Tab::Reminders | Tab::FriendAlerts | Tab::Keywords => None,
     };
     let Some(action) = action else {
@@ -659,6 +715,10 @@ pub fn inbox_pictures(app: &App) -> Vec<String> {
     if inbox.tab == Tab::FriendAlerts {
         let alerts = &app.client.state().relationship_alerts;
         urls.extend(alerts.iter().filter_map(|alert| alert.avatar.clone()));
+    }
+    if inbox.tab == Tab::ForYou {
+        let items = app.client.state().for_you.value.iter().flatten();
+        urls.extend(items.filter_map(|item| item.picture.clone()));
     }
     if inbox.tab == Tab::Keywords {
         let hits = &app.client.state().keyword_hits;
@@ -708,8 +768,9 @@ pub fn inbox_sync(app: &mut App) {
         }
     };
     let feed = &state.inbox;
-    // Friend Alerts and Keywords list no channels, from the core's own.
-    let alerts = matches!(inbox.tab, Tab::FriendAlerts | Tab::Keywords);
+    // For You, Friend Alerts and Keywords list no channels, from the
+    // core's own.
+    let alerts = matches!(inbox.tab, Tab::ForYou | Tab::FriendAlerts | Tab::Keywords);
     let saved = matches!(inbox.tab, Tab::Bookmarks | Tab::Reminders);
     let messages: Vec<backcord_core::chat::InboxMessage> = if saved {
         state
@@ -1266,7 +1327,12 @@ pub fn resize_edges(app: &App) -> Option<Element<'_, Message>> {
 
 /// One of the inbox's 32 px buttons: `icon`, with `label` (translated) as
 /// its tooltip.
-fn inbox_tool<'a>(app: &'a App, icon: Icon, label: &'a str, event: Event) -> Element<'a, Message> {
+pub(crate) fn inbox_tool<'a>(
+    app: &'a App,
+    icon: Icon,
+    label: &'a str,
+    event: Event,
+) -> Element<'a, Message> {
     let theme = &app.theme;
     tooltip(
         button(
@@ -1354,7 +1420,7 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
             backcord_iced_kit::i18n::tr("Clear keywords"),
             Event::InboxClearKeywords,
         ))
-    } else if matches!(inbox.tab, Tab::Bookmarks | Tab::Reminders) {
+    } else if matches!(inbox.tab, Tab::ForYou | Tab::Bookmarks | Tab::Reminders) {
         head.push(tool(
             Icon::Refresh,
             backcord_iced_kit::i18n::tr("Refresh"),
@@ -1387,6 +1453,7 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
         .height(56)
         .align_y(Alignment::Center);
     let mut tabs = row![
+        tab(backcord_iced_kit::i18n::tr("For You"), Tab::ForYou),
         tab(backcord_iced_kit::i18n::tr("Unreads"), Tab::Unreads),
         tab(backcord_iced_kit::i18n::tr("Mentions"), Tab::Mentions),
         tab(backcord_iced_kit::i18n::tr("Bookmarks"), Tab::Bookmarks),
@@ -1448,11 +1515,28 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
     // The cards, scrolled.
     let scrolled = |cards: iced::widget::Column<'a, Message>| -> Element<'a, Message> {
         scroll_view(cards)
+            .id(INBOX_LIST)
             .style(scrollbar(theme))
             .height(Length::Fill)
             .into()
     };
-    let body: Element<'_, Message> = if keywords {
+    let body: Element<'_, Message> = if inbox.tab == Tab::ForYou {
+        let items = &app.client.state().for_you;
+        if let Some(cards) = crate::inbox_for_you::cards(app) {
+            scrolled(cards)
+        } else if items.loading {
+            coming()
+        } else if let Some(error) = &items.error {
+            note(backcord_iced_kit::i18n::t(error))
+        } else {
+            note(
+                backcord_iced_kit::i18n::tr(
+                    "Friend requests, events and other news meant for you show up here.",
+                )
+                .to_owned(),
+            )
+        }
+    } else if keywords {
         keyword_hits(app).unwrap_or_else(|| {
             note(
                 backcord_iced_kit::i18n::tr(
@@ -1681,6 +1765,7 @@ fn friend_alerts(app: &App) -> Option<Element<'_, Message>> {
     }
     Some(
         scroll_view(list)
+            .id(INBOX_LIST)
             .style(scrollbar(theme))
             .height(Length::Fill)
             .into(),
@@ -1744,6 +1829,7 @@ fn keyword_hits(app: &App) -> Option<Element<'_, Message>> {
     }
     Some(
         scroll_view(list)
+            .id(INBOX_LIST)
             .style(scrollbar(theme))
             .height(Length::Fill)
             .into(),
@@ -1928,13 +2014,33 @@ fn bookmark_card<'a>(
 }
 
 /// A message in the inbox: its author's picture and name, when, its text
-/// formatted as in the chat, and its first picture.
+/// formatted as in the chat, and its first picture. A click shows it where
+/// it is; a mention has an X that marks it read.
 fn inbox_message<'a>(
     app: &'a App,
     inbox: &'a Inbox,
     message: &'a backcord_core::chat::InboxMessage,
 ) -> Element<'a, Message> {
-    inbox_message_to(app, inbox, message, Event::InboxOpen(message.room.clone()))
+    let shown = inbox_message_to(
+        app,
+        inbox,
+        message,
+        Event::InboxJump(message.room.clone(), format!("d:{}", message.id)),
+    );
+    if inbox.tab != Tab::Mentions {
+        return shown;
+    }
+    row![
+        container(shown).width(Length::Fill),
+        inbox_tool(
+            app,
+            Icon::X,
+            backcord_iced_kit::i18n::tr("Mark as read"),
+            Event::InboxDismiss(message.id.clone()),
+        )
+    ]
+    .spacing(8)
+    .into()
 }
 
 /// A message in the inbox, a click on it doing `open`.

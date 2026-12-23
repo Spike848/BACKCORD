@@ -7,6 +7,7 @@
 
 use crate::widgets::scroll_view;
 use backcord_core::voice::{self, SharePhase};
+use backcord_iced_kit::widgets::tile_motion::{self, Way};
 use iced::{
     Alignment, Color, Element, Length, Padding, Rectangle, Size,
     widget::{Space, button, column, container, mouse_area, pin, row, stack, text},
@@ -61,7 +62,12 @@ pub fn voice_chat_shown(app: &App) -> bool {
 /// where the window leaves the call under 320.
 pub fn voice_chat_width(app: &App) -> f32 {
     let call = app.window.width - crate::conversation::navigation(&app.layout);
-    VOICE_CHAT.min(call - 320.0).max(280.0)
+    voice_chat_beside(call)
+}
+
+/// [`voice_chat_width`] in a conversation column `column` wide.
+pub fn voice_chat_beside(column: f32) -> f32 {
+    VOICE_CHAT.min(column - 320.0).max(280.0)
 }
 
 const VOICE_CHAT: f32 = 400.0;
@@ -225,6 +231,12 @@ pub fn keep_focus(app: &mut App) {
 /// video. With the call off screen, the corner's shows there.
 pub fn place_videos(app: &mut App) {
     let shown = stage_shown(app);
+    if !shown {
+        // Shown again, its tiles are there at once, and no drawing of one
+        // is kept meanwhile.
+        *app.call.glides.get_mut() = super::Glides::default();
+        app.call.leaving.forget();
+    }
     let (slots, focused, tiles, content) = stage(app);
     let height = stage_size(app).height;
     // Where the stage is scrolled to now: with fewer tiles it scrolls less
@@ -818,7 +830,7 @@ fn join_view(app: &App) -> Element<'_, Message> {
                 "This channel is unencrypted. BACKCORD only joins encrypted voice channels.",
             ))
             .size(16)
-            .color(theme.accent)
+            .color(crate::theme::legible(theme.accent, theme.stage, theme.text))
             .align_x(Alignment::Center),
         );
     }
@@ -856,15 +868,31 @@ pub fn stage_view(app: &App) -> Element<'_, Message> {
     } else {
         Message::Nothing
     };
-    let mut layers =
-        stack![mouse_area(Space::new().width(Length::Fill).height(Length::Fill)).on_press(beside)];
+    let leaving = &app.call.leaving;
+    let mut layers = stack![
+        mouse_area(Space::new().width(Length::Fill).height(Length::Fill)).on_press(beside),
+        // Those gone, under the ones that glide over their places.
+        tile_motion::left(leaving),
+    ];
     let mut glides = app.call.glides.borrow_mut();
-    // People came or went, or another tile is large: the tiles slide to
-    // their new places. A window resized moves them at once, frame by
-    // frame, as Discord's does.
-    let reflowed = glides.count != 0 && (glides.count != slots.len() || glides.focused != focused);
-    glides.count = slots.len();
-    glides.focused = focused;
+    let voice = &app.client.state().voice;
+    let keys: Vec<String> = slots.iter().map(|slot| slot_key(voice, *slot)).collect();
+    // Shown already, and not only now over the whole window or back.
+    let going_on = !glides.keys.is_empty() && glides.full == full;
+    // People or streams came or went, or another tile is large: the tiles
+    // glide to their new places and sizes. A window resized moves them at
+    // once, frame by frame, as Discord's does.
+    let reflowed = going_on && (glides.keys != keys || glides.focused != focused);
+    let now = std::time::Instant::now();
+    if tile_motion::glide_time().is_zero() {
+        leaving.forget();
+    } else if going_on {
+        for (key, (_, from, since)) in &glides.at {
+            if !keys.contains(key) {
+                leaving.go(key, tile_motion::glided(*from, *since, now), now);
+            }
+        }
+    }
     // On whole pixels, tiles beside each other may differ by one in height:
     // their avatars are all sized by the least, so one decoration that
     // several people wear comes at one size, and plays once for them all.
@@ -877,7 +905,6 @@ pub fn stage_view(app: &App) -> Element<'_, Message> {
     // In a large call its pictures keep their frames and skip some.
     let players = &app.ctx().pictures.players;
     let _thrifty = (slots.len() >= CROWD).then(|| players.thrifty(CROWD_GAP));
-    let now = std::time::Instant::now();
     let mut kept = std::collections::HashMap::new();
     // The glows of those speaking, above every tile, so the tiles beside
     // them don't cut them off where they begin: they fade out over them.
@@ -889,25 +916,37 @@ pub fn stage_view(app: &App) -> Element<'_, Message> {
         let large = focused == Some(place);
         let tall = if large { bounds.height } else { least };
         let tile = stage_tile(app, place, *slot, *bounds, tall, large, full);
-        let key = slot_key(&app.client.state().voice, *slot);
-        let to = bounds.position();
+        let key = keys[place].clone();
+        let to = *bounds;
         let (from, since) = match glides.at.get(&key) {
             Some(&(old, from, since)) if old == to => (from, since),
             Some(&(old, from, since)) if reflowed => {
                 // From where it's drawn now, however far it had got.
-                let drawn = old + backcord_iced_kit::widgets::tile_motion::glided(from, since, now);
-                (drawn - to, now)
+                let drawn = tile_motion::glided(from, since, now).over(old);
+                (Way::between(drawn, to), now)
             }
-            _ => (iced::Vector::ZERO, now),
+            _ => (Way::HOME, now),
         };
-        kept.insert(key, (to, from, since));
+        // Back from full screen, tiles not drawn there are nobody new.
+        if going_on && !glides.keys.contains(&key) {
+            glides.joined.insert(key.clone(), now);
+        }
+        let joined = glides.joined.get(&key).copied();
+        kept.insert(key.clone(), (to, from, since));
         if !full && let Some(ring) = ring(app, *slot) {
             glows.push(*bounds, tile::RADIUS, ring, from, since);
         }
-        let tile = backcord_iced_kit::widgets::tile_motion::glide(tile, from, since);
+        let tile = tile_motion::leaves(tile, leaving, key);
+        let tile = tile_motion::join(tile, joined);
+        let tile = tile_motion::glide(tile, from, since);
         layers = layers.push(pin(tile).x(bounds.x).y(bounds.y));
     }
+    glides.joined.retain(|key, _| kept.contains_key(key));
+    leaving.retain(|key| kept.contains_key(key));
     glides.at = kept;
+    glides.keys = keys;
+    glides.focused = focused;
+    glides.full = full;
     drop(glides);
     // There always, so the stage keeps its shape as they speak and stop.
     let grid = layers.push(glows).width(size.width).height(content);

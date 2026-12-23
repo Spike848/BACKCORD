@@ -1,8 +1,8 @@
 # Settings
 
 Settings (`settings/`) is a card over the window dimmed by 70%, 72 px in
-from its
-edges and at most 1400 px wide, centred; on its left, on the chat's ground, the account with Edit Profile,
+from its edges, down to 12 px where a small or zoomed window has no room to
+spare (`margin`), and at most 1400 px wide, centred; on its left, on the chat's ground, the account with Edit Profile,
 a search that keeps the sections whose names hold it, the sections in
 Discord's groups and order: User Settings, Billing Settings, App Settings
 and Activity Settings; then BACKCORD's own, BACKCORD (Performance,
@@ -36,7 +36,8 @@ recording. Each change is kept at once in
 `layout::Voice` read them) and handed to the core.
 
 The secrets among them (services' API keys, tokens and passwords, webhooks'
-addresses, the Authenticator's keys, Bot Manager's bots, a proxy's login) are
+addresses, the Authenticator's keys, Bot Manager's bots, the login of a proxy or
+of Voice Relay's server) are
 written sealed where they stand, as `bck-sealed-1:` and base64, with
 XChaCha20-Poly1305 under the key in the OS credential store that the cache
 uses, and the key's name as associated data
@@ -76,7 +77,9 @@ out of its history (`copy_secret`).
   call it, in English and Italian, whatever the accents, capitals and
   order ("autostart" finds Start when you sign in, "hotkey" Add a Keybind).
   Up to three settings show under their page's row; a click on one opens
-  the page scrolled to it, as Enter does with the first, and lights it for
+  the page scrolled to it, as Enter does with the first (unless what's typed
+  starts a word of a page's own name: Enter opens that page, as it does one
+  found with no setting), and lights it for
   about a second (`Settings::lit`): a band that fades, or with Reduced
   motion an outline that stays still. One of Voice's advanced settings
   (`advanced` in the list) turns them on first. Its last row looks
@@ -113,7 +116,8 @@ out of its history (`copy_secret`).
   the page shows, this one under Current Device, the rest under Other
   Devices, each with its system and client, its place and how long ago it
   was used, and an X that signs it out; then Log out all known devices.
-  Each asks first, in a dialog Escape closes.
+  Each asks first, in a dialog Escape closes. A list that couldn't be read
+  says why, with Try again.
 - Family Center (`pages/family_center.rs`, `application/family.rs`): the
   accounts linked with this one, a parent's or a teen's, each with how it
   stands and Unlink; the requests received (Accept, Decline) and sent
@@ -137,8 +141,10 @@ out of its history (`copy_secret`).
   method opens Discord's page. See [Billing](../discord/billing.md).
 - Streamer Mode (`pages/streamer.rs`) is Stream Proof (`stream_proof.rs`):
   a switch that turns it on now, and the same options as its dialog in
-  Plugins but its button's place. Turned off in Plugins, the page has only
-  the switch that brings it back.
+  Plugins but its button's place. Turn On with OBS or XSplit
+  (`stream_proof_programs`, off unless chosen) turns it on while either
+  runs. Turned off in Plugins, the page has only the switch that brings it
+  back.
 - Account Status (`pages/account_status.rs`): the standing read again as
   it shows (`GET /safety-hub/@me`): "Your account is all good" (in the
   live colour), limited, very limited, at risk or suspended (in red), with
@@ -468,7 +474,7 @@ out of its history (`copy_secret`).
     view isn't handed to the browser, and a captcha is only once the person
     says so, in a banner or by opening it again.
   - Plug-ins with Network or full access get an error from `backcord.http`,
-    and Network Diagnostic doesn't run: both go straight. A program a
+    and Network Diagnostic and Video Download don't run: all go straight. A program a
     plug-in with full access runs is not held back.
   - Calls' sound and video go over UDP straight to Discord unless [Voice
     Relay](../discord/voice.md) is on. Matrix, in builds with it, connects
@@ -840,7 +846,12 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
   Stream leaves the window, Picture in Picture, a video popped out and the
   web player over it out of captures on Windows
   (`SetWindowDisplayAffinity`), and Auto Stream Proof follows this
-  account's Go Live, but leaves on what was turned on by hand.
+  account's Go Live, but leaves on what was turned on by hand. So does Turn
+  On with OBS or XSplit, which looks for `obs` and `XSplit.Core.exe` among
+  the running programs every 15 seconds, only while it's on
+  (`game_detection/broadcasters.rs`, which takes the game scan's own list
+  while that's fresh). Turned off by hand, it stays off until the next
+  start; with both a stream and OBS on, it goes off after the last.
 - Message Logger (`message_logger`, the core's `extras.rs`): a deleted
   message stays in a loaded channel, red, with "(deleted)", and an edited
   one shows what it said before each edit above its text. Its menu has
@@ -1024,8 +1035,8 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
 
 ### The "mp4" plug-ins
 
-`pages/mp4_plugins.rs` holds ten cards, each off unless turned on, kept in
-`layout.json` as `mp4_on` and `mp4_text` by key: Muted Mic Alert, Call
+`pages/mp4_plugins.rs` holds nine cards, each off unless turned on, kept in
+`layout.json` as `mp4_on` and `mp4_text` by key: Call
 Sleep Timer and Input Mode per Channel (Voice and calls; their clock is
 `mp4_voice.rs`, which ticks only while a call is on), Unmirrored Camera
 (Streams and camera), Sort Friends by Date (People and friends), Change
