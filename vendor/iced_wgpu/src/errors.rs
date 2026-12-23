@@ -2,13 +2,96 @@
 //! panic. Stock, wgpu panics on any error the renderer doesn't catch in an
 //! error scope (a texture or buffer the GPU had no memory for, say), which
 //! ends the app; logged, the frame it spoiled is dropped and the next one
-//! is drawn. A device that's lost is logged too.
+//! is drawn; when wgpu can't go on without that memory, the device is taken
+//! for lost. A device that's lost (the driver reset, was updated, or the
+//! graphics card went) is logged too, and the app told: nothing is drawn
+//! with it from then on, and the app makes its windows again on a new one.
 
+use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 static REPORT: OnceLock<fn(&str)> = OnceLock::new();
 static COUNT: AtomicU32 = AtomicU32::new(0);
+/// The windows' device is lost, and no new one is made yet.
+static LOST: AtomicBool = AtomicBool::new(false);
+static ON_LOST: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+/// The GPU had no memory for something the frame being drawn asked for.
+static OUT_OF_MEMORY: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    /// This thread is inside [`guarded`].
+    static GUARDED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// What to do when the windows' device is lost, on whichever thread finds
+/// out. Every window has to close before a new one opens: iced keeps the
+/// device while one is open.
+pub fn on_device_lost(act: impl Fn() + Send + Sync + 'static) {
+    let _ = ON_LOST.set(Box::new(act));
+}
+
+/// Whether the windows' device is lost, and nothing is drawn.
+pub fn device_lost() -> bool {
+    LOST.load(Ordering::Relaxed)
+}
+
+/// Takes the windows' device for lost, and tells the app, once.
+fn lose() {
+    if !LOST.swap(true, Ordering::Relaxed)
+        && let Some(act) = ON_LOST.get()
+    {
+        act();
+    }
+}
+
+/// As if the device was lost, for the test display.
+pub fn pretend_device_lost() {
+    report("the GPU device is taken for lost, as asked");
+    lose();
+}
+
+/// The GPU had no memory left for a frame: the app makes its windows again,
+/// which gives back all the memory they held.
+pub(crate) fn lose_for_memory() {
+    report("the GPU ran out of memory; its device is let go");
+    lose();
+}
+
+/// Whether a panic on this thread, now, is only wgpu's at a device that's
+/// lost or out of memory, which [`guarded`] ends. Asked by the app's panic
+/// hook, which runs before the panic is caught.
+pub fn panic_is_the_devices() -> bool {
+    GUARDED.get() && (device_lost() || OUT_OF_MEMORY.load(Ordering::Relaxed))
+}
+
+/// Runs `ask`, which asks things of the windows' device. A device lost in
+/// the middle of it, or out of memory, makes wgpu panic at whatever is asked
+/// of it next; that isn't the app's end: none comes back, and the app hears
+/// of the loss. Any other panic goes on.
+pub(crate) fn guarded<T>(ask: impl FnOnce() -> T) -> Option<T> {
+    OUT_OF_MEMORY.store(false, Ordering::Relaxed);
+    GUARDED.set(true);
+    let done = catch_unwind(AssertUnwindSafe(ask));
+    GUARDED.set(false);
+    match done {
+        Ok(done) => Some(done),
+        Err(_) if device_lost() => None,
+        Err(_) if OUT_OF_MEMORY.load(Ordering::Relaxed) => {
+            lose_for_memory();
+            None
+        }
+        Err(panic) => resume_unwind(panic),
+    }
+}
+
+/// Notes that the windows draw with `device`, just made, and hears of its
+/// loss.
+pub(crate) fn watch_window(device: &wgpu::Device) {
+    LOST.store(false, Ordering::Relaxed);
+    watch_with(device, lose);
+}
 
 /// Where the device's errors go: the app's log.
 pub fn set_error_report(report: fn(&str)) {
@@ -32,16 +115,60 @@ fn report(message: &str) {
 
 /// Sends `device`'s uncaught errors, and its loss, to the report.
 pub(crate) fn watch(device: &wgpu::Device) {
+    watch_with(device, || {});
+}
+
+fn watch_with(
+    device: &wgpu::Device,
+    lost: impl Fn() + Send + Sync + 'static,
+) {
     device.on_uncaptured_error(std::sync::Arc::new(|error: wgpu::Error| {
+        if matches!(error, wgpu::Error::OutOfMemory { .. }) {
+            OUT_OF_MEMORY.store(true, Ordering::Relaxed);
+        }
         report(&format!("the GPU reported an error: {error}"));
     }));
-    device.set_device_lost_callback(|reason, message| {
+    device.set_device_lost_callback(move |reason, message| {
         report(&format!("the GPU device was lost ({reason:?}): {message}"));
+        // Destroyed, the app let it go itself.
+        if reason != wgpu::DeviceLostReason::Destroyed {
+            lost();
+        }
     });
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// One test, as what it sets is the whole process's.
+    #[test]
+    fn only_the_devices_own_panics_are_caught() {
+        assert_eq!(guarded(|| 7), Some(7));
+        assert!(!panic_is_the_devices());
+        // A bug's panic goes on, and is told as one.
+        let bug = catch_unwind(|| {
+            guarded(|| {
+                assert!(!panic_is_the_devices());
+                panic!("a bug");
+            })
+        });
+        assert!(bug.is_err());
+        assert!(!device_lost());
+        // Out of memory in the middle of a frame: the device is let go.
+        let drawn = guarded(|| {
+            OUT_OF_MEMORY.store(true, Ordering::Relaxed);
+            assert!(panic_is_the_devices());
+            panic!("no memory");
+        });
+        assert_eq!(drawn, None::<()>);
+        assert!(device_lost());
+        // Lost, a panic elsewhere is still a bug.
+        assert!(!panic_is_the_devices());
+        assert_eq!(guarded(|| panic!("lost")), None::<()>);
+        LOST.store(false, Ordering::Relaxed);
+    }
+
     #[test]
     fn an_error_each_frame_is_told_now_and_then() {
         let told: Vec<u32> =

@@ -3,7 +3,7 @@
 //! camera, Always preview video, and Turn On Camera. The preview's camera
 //! is let go before the call's opens.
 
-use backcord_core::{application::Action, camera::Camera, picture::Feed, voice::Command};
+use backcord_core::{application::Action, camera::Preview, picture::Feed, voice::Command};
 use iced::{
     Alignment, Color, Element, Length, Task,
     widget::{Space, column, container, row, text},
@@ -25,11 +25,10 @@ pub const KEY: &str = "camera:call-preview";
 const WIDTH: f32 = 480.0;
 const PADDING: f32 = 20.0;
 
-/// The camera filming for the preview, and why it couldn't start.
+/// The camera filming for the preview, or that couldn't start.
 #[derive(Default)]
 pub struct CameraPreview {
-    camera: Option<(Camera, Feed)>,
-    note: String,
+    camera: Option<(Preview, Feed)>,
     /// The camera's list is open.
     choosing: bool,
 }
@@ -38,6 +37,13 @@ impl CameraPreview {
     /// The preview's pictures, for the window's video sources.
     pub fn feed(&self) -> Option<&Feed> {
         self.camera.as_ref().map(|(_, feed)| feed)
+    }
+
+    /// Its camera is still opening.
+    pub fn opening(&self) -> bool {
+        self.camera
+            .as_ref()
+            .is_some_and(|(camera, _)| camera.opening())
     }
 }
 
@@ -69,16 +75,15 @@ pub fn open(app: &mut App) {
     // The cameras to choose from, listed as it opens.
     app.client.dispatch(Action::Voice(Command::Devices));
     let mut preview = CameraPreview::default();
-    film(app, &mut preview);
+    let camera = app.client.state().voice.camera.clone();
+    film(app, &mut preview, camera);
     app.call.camera_preview = Some(preview);
     crate::call::stage::place_videos(app);
 }
 
-/// Starts the camera chosen for the preview, at the size it shows, or
-/// notes why it can't.
-fn film(app: &App, preview: &mut CameraPreview) {
+/// Starts `camera`, or the first, for the preview, at the size it shows.
+fn film(app: &App, preview: &mut CameraPreview, camera: Option<String>) {
     preview.camera = None;
-    preview.note.clear();
     let scale = app.device_scale();
     let width = WIDTH - 2.0 * PADDING;
     let feed = Feed::new();
@@ -86,11 +91,8 @@ fn film(app: &App, preview: &mut CameraPreview) {
         (width * scale).round() as u32,
         (width * 9.0 / 16.0 * scale).round() as u32,
     )));
-    let camera = app.client.state().voice.camera.as_deref();
-    match Camera::open(camera, Box::new(feed.sink())) {
-        Ok(camera) => preview.camera = Some((camera, feed)),
-        Err(error) => preview.note = error.to_string(),
-    }
+    let camera = Preview::open(camera, Box::new(feed.sink()));
+    preview.camera = Some((camera, feed));
 }
 
 /// Closes it, letting its camera go.
@@ -125,9 +127,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             preview.choosing = false;
             let cameras = &app.client.state().voice.cameras;
             if let Some(id) = cameras.get(index).map(|device| device.id.clone()) {
-                app.client.dispatch(Action::Voice(Command::Camera(id)));
-                // `film` lets the one filming go before the next opens.
-                film(app, &mut preview);
+                app.client
+                    .dispatch(Action::Voice(Command::Camera(id.clone())));
+                // `film` lets the one filming go before the next opens. The
+                // one just chosen: the call says it has it only later.
+                film(app, &mut preview, Some(id));
             }
             app.call.camera_preview = Some(preview);
             crate::call::stage::place_videos(app);
@@ -152,8 +156,12 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
     let theme = &app.theme;
     let grey = crate::tile::NOTE;
     let picture = crate::call::stage::frame(app, KEY, None, false).unwrap_or_else(|| {
-        let note = if !preview.note.is_empty() {
-            backcord_iced_kit::i18n::t(preview.note.as_str())
+        let failed = preview
+            .camera
+            .as_ref()
+            .and_then(|(camera, _)| camera.failed());
+        let note = if let Some(why) = failed {
+            backcord_iced_kit::i18n::t(why)
         } else if preview.camera.is_some() {
             backcord_iced_kit::i18n::tr("Starting your camera...").into()
         } else {

@@ -82,6 +82,9 @@ pub enum Event {
     Mute(bool),
     /// The pointer came onto a card or left it.
     Point(String, bool),
+    /// The pointer came onto what plays a sound file (a message's item, and
+    /// its attachment).
+    Ready(String, usize),
     /// Play them this loud, from 0 to 1; a wheel's steps on the slider,
     /// up or down below zero; the pointer came onto a card's mute or its slider
     /// over it, or left.
@@ -252,12 +255,35 @@ pub fn voice_event(app: &mut App, event: Event) -> Task<Message> {
             app.playback.voice_volume = (count > 0).then_some((item, count));
             return Task::none();
         }
+        Event::Ready(item, index) => {
+            ready(app, &item, index);
+            return Task::none();
+        }
         Event::Point(item, entered) => {
+            if entered {
+                ready(app, &item, 0);
+            }
             crate::app::point(&mut app.pointed.voice, item, entered);
             return Task::none();
         }
     }
     app.sync()
+}
+
+/// Readies the voice message or sound file the pointer reached, as a video
+/// is, so a press plays it at once; the one playing is already there.
+fn ready(app: &mut App, item: &str, index: usize) {
+    let state = app.client.state();
+    let playing = state
+        .voice_message
+        .as_ref()
+        .is_some_and(|playback| playback.item == item && playback.index == index);
+    if !playing {
+        app.client.dispatch(Action::WarmVideo {
+            item: item.to_owned(),
+            index,
+        });
+    }
 }
 
 /// Turns the voice messages' volume `by`, from where its slider stands.
@@ -381,6 +407,7 @@ pub fn clip_event(app: &mut App, clip: Clip) -> Task<Message> {
         // Full screen, its pictures come at the viewer's size; back in
         // its cell, at the cell's.
         Clip::Full(full) => {
+            unzoom(app);
             app.playback.clip_full = full && video.is_some();
             app.playback.clip_volume = 0;
             let (width, height) = if app.playback.clip_full {
@@ -439,11 +466,24 @@ pub fn clip_event(app: &mut App, clip: Clip) -> Task<Message> {
                 .dispatch(Action::Video(VideoCommand::Speed(SPEEDS[at])));
         }
         Clip::Pip(true) => return crate::pip::open(app),
-        Clip::Pip(false) => return crate::pip::close(app),
+        Clip::Pip(false) => {
+            unzoom(app);
+            return crate::pip::close(app);
+        }
         Clip::Minimized(Some(true)) => hide(app),
         Clip::Minimized(_) => return Task::none(),
     }
     app.sync()
+}
+
+/// The video playing whole again: the wheel zooms it full screen and in
+/// Picture in Picture's window, and its cell, which takes no wheel, would
+/// keep it cut.
+fn unzoom(app: &App) {
+    if let Some(video) = &app.client.state().video {
+        let source = format!("clip:{}/{}", video.item, video.index);
+        app.video.zoom_to(&source, 1.0, (0.0, 0.0));
+    }
 }
 
 /// After the window moved or resized: whether it's minimized, which
@@ -588,7 +628,7 @@ pub fn voice_card<'a>(
     let error = playback.and_then(|playback| playback.error.as_deref());
     let started = playback.is_some_and(|playback| playback.playing || playback.position_ms > 0);
     let (time, ink) = match (error, playback) {
-        (Some(error), _) => (backcord_iced_kit::i18n::t(error), theme.danger),
+        (Some(error), _) => (backcord_iced_kit::i18n::t(error), theme.danger_text),
         (None, Some(playback)) if started => (
             voice_time(voice.duration_ms.saturating_sub(playback.position_ms)),
             theme.muted,
@@ -711,6 +751,9 @@ pub fn sound_player<'a>(
         15,
         Message::Voice(Event::Toggle(item.to_owned(), index)),
     );
+    // Reached by the pointer, the file is readied.
+    let ready = Message::Voice(Event::Ready(item.to_owned(), index));
+    let play = mouse_area(play).on_enter(ready.clone()).into();
     let duration = playback.and_then(|playback| playback.duration_ms);
     let played = match (playback, duration) {
         (Some(playback), Some(duration)) if duration > 0 => {
@@ -758,17 +801,17 @@ pub fn sound_player<'a>(
     let track = crate::mp3_scope::over(ctx, track.into(), playing, theme.accent);
     let track: Element<'a, Message> = if enabled {
         let (seek, released) = (item.to_owned(), item.to_owned());
-        Scrub::new(track, move |at| {
+        let scrub = Scrub::new(track, move |at| {
             Message::Voice(Event::Seek(seek.clone(), index, at))
         })
-        .released(Message::Voice(Event::Released(released, index)))
-        .into()
+        .released(Message::Voice(Event::Released(released, index)));
+        mouse_area(scrub).on_enter(ready).into()
     } else {
         track
     };
     let error = playback.and_then(|playback| playback.error.as_deref());
     let (time, ink) = match (error, playback) {
-        (Some(error), _) => (backcord_iced_kit::i18n::t(error), theme.danger),
+        (Some(error), _) => (backcord_iced_kit::i18n::t(error), theme.danger_text),
         (None, Some(playback)) => (
             match duration {
                 Some(duration) => format!(
@@ -861,12 +904,34 @@ pub fn volume_open_in(ctx: crate::ctx::Ctx<'_>, item: &str) -> bool {
     ctx.playback
         .voice_volume
         .as_ref()
-        .is_some_and(|(open, count)| {
-            *count > 0
-                && open
-                    .strip_prefix(item)
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-        })
+        .is_some_and(|(open, count)| *count > 0 && player_in(open, item))
+}
+
+/// Whether the player `key` names (as `voice_volume` does) is in the message
+/// `item`.
+fn player_in(key: &str, item: &str) -> bool {
+    key.strip_prefix(item)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// Closes the volume of a player whose row isn't built any more: gone from
+/// under the pointer, it never said the pointer left it, and the volume would
+/// keep the arrow keys.
+pub fn volume_sync(app: &mut App) {
+    let Some((open, _)) = &app.playback.voice_volume else {
+        return;
+    };
+    let (first, last) = app.timeline.in_view(crate::sync::MARGIN);
+    let beside = crate::thread::aside_rows_in_view(app).map(|index| crate::timeline::ASIDE + index);
+    let lanes = crate::timeline::lanes(app);
+    let built = (first..last).chain(beside).any(|row| {
+        lanes
+            .row_message(row)
+            .is_some_and(|message| player_in(open, &message.item))
+    });
+    if !built {
+        app.playback.voice_volume = None;
+    }
 }
 
 /// The mute of the voice messages and sound files, which share one
@@ -1001,6 +1066,13 @@ pub fn clip_cell<'a>(
             );
         }
         layers = layers.push(video);
+        // The wheel over it scrolls the messages, and a press plays or
+        // pauses it: in its cell it isn't zoomed or dragged, so what's over
+        // it keeps the pointer from it.
+        layers = layers.push(
+            mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
+                .interaction(iced::mouse::Interaction::Pointer),
+        );
     }
     let ended = playing.is_some_and(|video| video.ended);
     if playing.is_none() || (ended && !pointed) {

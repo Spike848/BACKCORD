@@ -193,8 +193,8 @@ def main():
             secrets = "password or recovery key"
         edition = f" ({flavour['edition']})" if flavour["edition"] else ""
         renderer_note = (
-            "BACKCORD draws on the processor unless Settings > Advanced > Render with\n"
-            "the GPU is on. If the GPU cannot start, BACKCORD restarts on the processor\n"
+            "BACKCORD draws on the GPU unless Settings > Advanced > Render with the\n"
+            "GPU is off. If the GPU cannot start, BACKCORD restarts on the processor\n"
             "and turns the setting off. run-backcord.cmd --renderer software or\n"
             "--renderer gpu picks one for one start.\n\n"
         )
@@ -205,7 +205,7 @@ def main():
             + first_steps +
             "No Rust, Visual Studio, or separate app installation is required.\n"
             "BACKCORD writes diagnostics to backcord.log in its data folder,\n"
-            "%LOCALAPPDATA%\\BACKCORD\\BACKCORD\\data, or to the console run-backcord.cmd opens.\n"
+            "%LOCALAPPDATA%\\Spike848\\BACKCORD\\data, or to the console run-backcord.cmd opens.\n"
             "Windows stores session secrets in Credential Manager and app data\n"
             "under your Windows user profile. Keep the first verified session.\n\n"
             "Voice: select a voice channel and Join voice; the gear chooses devices.\n"
@@ -214,9 +214,9 @@ def main():
             f"audio device model. Never send your {secrets} in logs.\n\n"
             "If BACKCORD closes immediately, run run-backcord.cmd to keep its error visible.\n\n"
             + renderer_note +
-            "BACKCORD is free software under the GNU General Public License, version 3\n"
-            "or later, in LICENSE.txt. Dependency notices and original licenses are\n"
-            "included; SOURCE.txt says where this build's source code is published.\n",
+            "BACKCORD is released into the public domain (the Unlicense), in LICENSE.txt;\n"
+            "parts of it, and what it's built with, are under other licenses, in\n"
+            "licenses; SOURCE.txt says where this build's source code is published.\n",
             encoding="utf-8",
         )
         (package / "run-backcord.cmd").write_text(

@@ -7,7 +7,8 @@
 use crate::widgets::scroll_view;
 use iced::{
     Alignment, Element, Length, Padding, Rectangle, Size,
-    widget::{Id, button, column, container, mouse_area, row, text},
+    keyboard::{Key, Modifiers, key::Named},
+    widget::{Id, Space, button, column, container, mouse_area, row, text},
 };
 
 use super::{Event, Tab};
@@ -29,6 +30,38 @@ pub const FIELD: &str = "picker-field";
 /// The rail's width, and its buttons'.
 pub const RAIL: f32 = 48.0;
 const RAIL_BUTTON: f32 = 36.0;
+
+/// Where an arrow key goes among the grid's tiles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+impl Way {
+    pub fn of(named: Named) -> Option<Self> {
+        match named {
+            Named::ArrowUp => Some(Self::Up),
+            Named::ArrowDown => Some(Self::Down),
+            Named::ArrowLeft => Some(Self::Left),
+            Named::ArrowRight => Some(Self::Right),
+            _ => None,
+        }
+    }
+}
+
+/// The keys the search leaves to the grid while no tile is chosen by them:
+/// Up and Down, as Left and Right move its caret.
+fn passes_rows(key: &Key, modifiers: Modifiers, _: bool) -> bool {
+    modifiers.is_empty() && matches!(key, Key::Named(Named::ArrowUp | Named::ArrowDown))
+}
+
+/// The same once one is: every arrow, until something's typed.
+fn passes_arrows(key: &Key, modifiers: Modifiers, _: bool) -> bool {
+    modifiers.is_empty() && matches!(key, Key::Named(named) if Way::of(*named).is_some())
+}
 
 /// How far the grid is scrolled and how tall it shows.
 #[derive(Clone, Copy, Debug)]
@@ -87,11 +120,106 @@ impl<T, S> Grid<T, S> {
 
     /// The tiles within a screen's margin of what shows, by their place.
     pub fn in_sight(&self, scroll: Scroll) -> impl Iterator<Item = (usize, &Tile<T>)> {
-        let (from, to) = (scroll.top - MARGIN, scroll.top + scroll.height + MARGIN);
+        self.within(scroll, MARGIN, MARGIN)
+    }
+
+    /// The tiles up to `above` over what shows and `below` under it.
+    pub fn within(
+        &self,
+        scroll: Scroll,
+        above: f32,
+        below: f32,
+    ) -> impl Iterator<Item = (usize, &Tile<T>)> {
+        let (from, to) = (scroll.top - above, scroll.top + scroll.height + below);
         self.tiles
             .iter()
             .enumerate()
             .filter(move |(_, tile)| tile.at.y + tile.at.height >= from && tile.at.y <= to)
+    }
+
+    /// The tile an arrow key goes to from the one at `from`, of those
+    /// `takes` says it may: the nearest that way, in the same column first
+    /// where the tiles stand in `columns` (the GIFs'). Left and Right go on
+    /// to the row before and after. With none chosen yet, Down goes to the
+    /// first that shows.
+    pub fn step(
+        &self,
+        from: Option<usize>,
+        way: Way,
+        scroll: Scroll,
+        columns: bool,
+        takes: impl Fn(&T) -> bool,
+    ) -> Option<usize> {
+        let Some((from, at)) = from.and_then(|from| Some((from, self.tiles.get(from)?.at))) else {
+            if way != Way::Down {
+                return None;
+            }
+            return self
+                .tiles
+                .iter()
+                .position(|tile| takes(&tile.item) && tile.at.y >= scroll.top - 1.0);
+        };
+        let nearest = |rank: &dyn Fn(Rectangle) -> Option<(f32, f32)>| {
+            self.tiles
+                .iter()
+                .enumerate()
+                .filter(|(index, tile)| *index != from && takes(&tile.item))
+                .filter_map(|(index, tile)| Some((index, rank(tile.at)?)))
+                .min_by(|(_, a), (_, b)| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)))
+                .map(|(index, _)| index)
+        };
+        match way {
+            Way::Up | Way::Down => nearest(&|tile| {
+                let away = if way == Way::Down {
+                    tile.y - (at.y + at.height)
+                } else {
+                    at.y - (tile.y + tile.height)
+                };
+                let aside = (tile.center_x() - at.center_x()).abs();
+                (away >= -1.0).then_some(if columns {
+                    (aside, away)
+                } else {
+                    (away, aside)
+                })
+            }),
+            Way::Left | Way::Right => nearest(&|tile| {
+                let away = if way == Way::Right {
+                    tile.x - (at.x + at.width)
+                } else {
+                    at.x - (tile.x + tile.width)
+                };
+                let level = tile.y < at.y + at.height && at.y < tile.y + tile.height;
+                (away >= -1.0 && level).then_some((away, (tile.center_y() - at.center_y()).abs()))
+            })
+            .or_else(|| {
+                if way == Way::Right {
+                    (from + 1..self.tiles.len()).find(|index| takes(&self.tiles[*index].item))
+                } else {
+                    (0..from)
+                        .rev()
+                        .find(|index| takes(&self.tiles[*index].item))
+                }
+            }),
+        }
+    }
+
+    /// How far down the grid scrolls for the tile at `index` to show whole,
+    /// with room for a heading over it; none when it does.
+    pub fn reveal(&self, index: usize, scroll: Scroll) -> Option<f32> {
+        const OVER: f32 = 32.0;
+        const UNDER: f32 = 8.0;
+        let at = self.tiles.get(index)?.at;
+        let over = (at.y - OVER).max(0.0);
+        let under = at.y + at.height + UNDER - scroll.height;
+        let top = if over < scroll.top {
+            over
+        } else if under > scroll.top {
+            // One taller than the grid shows from its top.
+            under.min(over)
+        } else {
+            return None;
+        };
+        (top != scroll.top).then_some(top)
     }
 
     /// The section the grid's top is in.
@@ -156,9 +284,15 @@ pub fn tabs<'a>(theme: &Theme, chosen: Tab) -> Element<'a, Message> {
     .into()
 }
 
-/// The search field, sunken, at the panel's top.
-pub fn search<'a>(draft: &'a Draft, placeholder: &str, theme: &Theme) -> Element<'a, Message> {
-    container(search_field(draft, placeholder, theme))
+/// The search field, sunken, at the panel's top; `chosen` says the arrows
+/// have chosen a tile of the grid.
+pub fn search<'a>(
+    draft: &'a Draft,
+    placeholder: &str,
+    chosen: bool,
+    theme: &Theme,
+) -> Element<'a, Message> {
+    container(search_field(draft, placeholder, chosen, theme))
         .padding(Padding::from(10).bottom(6))
         .width(Length::Fill)
         .into()
@@ -168,11 +302,13 @@ pub fn search<'a>(draft: &'a Draft, placeholder: &str, theme: &Theme) -> Element
 pub fn search_field<'a>(
     draft: &'a Draft,
     placeholder: &str,
+    chosen: bool,
     theme: &Theme,
 ) -> Element<'a, Message> {
     search_input(draft, FIELD, placeholder, theme, |event| {
         Message::Picker(Event::Field(event))
     })
+    .passes(if chosen { passes_arrows } else { passes_rows })
     .into()
 }
 
@@ -255,11 +391,10 @@ pub fn heading<'a>(
         line = line.push(mark);
     }
     line = line.push(
-        text(name.to_owned())
+        crate::elide::elide(name.to_owned())
             .size(14)
             .font(BOLD)
-            .color(theme.secondary)
-            .wrapping(text::Wrapping::None),
+            .color(theme.secondary),
     );
     container(line)
         .padding(Padding::ZERO.left(10).bottom(2).right(8))
@@ -286,15 +421,51 @@ pub fn pinned<'a>(
         .into()
 }
 
-/// The grid's scrollable, reporting where it's scrolled to.
-pub fn grid<'a>(rows: Rows<'a, Message>, theme: &Theme) -> Element<'a, Message> {
-    scroll_view(rows)
-        .id(Id::new(GRID))
-        .on_scroll(|viewport| Message::Picker(Event::Scrolled(viewport)))
+/// The ring round the tile the arrows chose, stacked over it.
+pub fn ring<'a>(radius: f32, theme: &Theme) -> Element<'a, Message> {
+    let ink = theme.accent;
+    container(Space::new())
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(scrollbar(theme))
+        .style(move |_| container::Style {
+            border: iced::Border {
+                color: ink,
+                width: 2.0,
+                radius: radius.into(),
+            },
+            ..Default::default()
+        })
         .into()
+}
+
+/// The grid's scrollable, reporting where it's scrolled to.
+pub fn grid<'a>(rows: Rows<'a, Message>, theme: &Theme) -> Element<'a, Message> {
+    // Tiles that only pass under the pointer say nothing.
+    crate::widgets::Settle::with(
+        scroll_view(rows)
+            .id(Id::new(GRID))
+            .on_scroll(|viewport| Message::Picker(Event::Scrolled(viewport)))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(scrollbar(theme)),
+        |message| match message {
+            Message::Picker(Event::Scrolled(viewport)) => Some(viewport),
+            _ => None,
+        },
+        |message| match message {
+            Message::Picker(Event::Hover(tile)) => Some(crate::widgets::Pointed {
+                of: *tile as u64,
+                entered: true,
+            }),
+            Message::Picker(Event::Left(tile)) => Some(crate::widgets::Pointed {
+                of: *tile as u64,
+                entered: false,
+            }),
+            _ => None,
+        },
+        0.0,
+    )
+    .into()
 }
 
 /// What the grid says in place of tiles.
@@ -331,11 +502,10 @@ pub fn foot<'a>(
 
 /// The foot's words: a name, bold, or a hint, muted.
 pub fn foot_words<'a>(words: String, named: bool, theme: &Theme) -> Element<'a, Message> {
-    text(words)
+    crate::elide::elide(words)
         .size(16)
         .font(if named { BOLD } else { crate::fonts::REGULAR })
         .color(if named { theme.text } else { theme.muted })
-        .wrapping(text::Wrapping::None)
         .into()
 }
 
@@ -369,7 +539,10 @@ pub fn star<'a>(
 ) -> Element<'a, Message> {
     let theme = look.theme;
     let (icon, tint) = if on {
-        (Icon::StarFilled, crate::style::hex(crate::style::CROWN))
+        (
+            Icon::StarFilled,
+            crate::style::seen(theme, crate::style::CROWN),
+        )
     } else {
         (Icon::Star, theme.text)
     };
@@ -446,5 +619,75 @@ mod tests {
         assert_eq!(masonry.place(50.0), (12.0, 186.0));
         assert_eq!(masonry.bottom(), 324.0);
         assert_eq!(Masonry::new(2400.0).columns.len(), 8);
+    }
+
+    fn grid(tiles: &[(f32, f32, f32, f32)]) -> Grid<bool> {
+        let mut grid = Grid::default();
+        for (x, y, width, height) in tiles {
+            let at = Rectangle::new(iced::Point::new(*x, *y), Size::new(*width, *height));
+            // A heading is a tile the arrows pass over.
+            grid.place(at, *height > 28.0);
+        }
+        grid
+    }
+
+    #[test]
+    fn the_arrows_go_among_the_tiles_and_over_the_headings() {
+        // A heading, three cells and one, a heading, two cells.
+        let cells = grid(&[
+            (0.0, 0.0, 168.0, 28.0),
+            (0.0, 28.0, 56.0, 56.0),
+            (56.0, 28.0, 56.0, 56.0),
+            (112.0, 28.0, 56.0, 56.0),
+            (0.0, 84.0, 56.0, 56.0),
+            (0.0, 140.0, 168.0, 28.0),
+            (0.0, 168.0, 56.0, 56.0),
+            (56.0, 168.0, 56.0, 56.0),
+        ]);
+        let scroll = Scroll::default();
+        let step = |from, way| cells.step(from, way, scroll, false, |cell| *cell);
+        assert_eq!(step(None, Way::Down), Some(1), "over the heading");
+        assert_eq!(step(None, Way::Up), None);
+        assert_eq!(step(Some(1), Way::Right), Some(2));
+        assert_eq!(step(Some(3), Way::Right), Some(4), "on to the next row");
+        assert_eq!(step(Some(4), Way::Left), Some(3), "and back");
+        assert_eq!(step(Some(3), Way::Down), Some(4), "a short row's nearest");
+        assert_eq!(step(Some(4), Way::Down), Some(6), "the next section's");
+        assert_eq!(step(Some(7), Way::Down), None);
+        assert_eq!(step(Some(2), Way::Up), None, "out of the grid");
+        // What's shown whole stays; one below comes up to show.
+        let short = Scroll {
+            top: 0.0,
+            height: 100.0,
+        };
+        assert_eq!(cells.reveal(1, short), None);
+        assert_eq!(cells.reveal(6, short), Some(132.0));
+        assert_eq!(
+            cells.reveal(
+                1,
+                Scroll {
+                    top: 132.0,
+                    ..short
+                }
+            ),
+            Some(0.0),
+            "with its heading"
+        );
+    }
+
+    #[test]
+    fn the_arrows_keep_to_a_column_of_gifs() {
+        let gifs = grid(&[
+            (12.0, 12.0, 231.0, 100.0),
+            (255.0, 12.0, 231.0, 300.0),
+            (12.0, 124.0, 231.0, 50.0),
+            (12.0, 186.0, 231.0, 50.0),
+            (255.0, 324.0, 231.0, 50.0),
+        ]);
+        let step = |from, way| gifs.step(from, way, Scroll::default(), true, |gif| *gif);
+        assert_eq!(step(Some(1), Way::Down), Some(4));
+        assert_eq!(step(Some(0), Way::Down), Some(2));
+        assert_eq!(step(Some(2), Way::Right), Some(1), "the one level with it");
+        assert_eq!(step(Some(4), Way::Up), Some(1));
     }
 }

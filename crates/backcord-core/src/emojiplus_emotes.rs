@@ -433,31 +433,43 @@ async fn twitch_id(channel: &str) -> Option<(String, Option<Value>)> {
         .then(|| (id.to_owned(), None))
 }
 
+/// Adds to `emotes` those `kept` of the services that were `silent`: one
+/// that's down for a moment would lose its emotes for a day.
+fn keep_silent(emotes: &mut Vec<Emote>, kept: Vec<Emote>, silent: &[Source]) {
+    let had: std::collections::HashSet<(usize, String)> = emotes
+        .iter()
+        .map(|emote| (emote.source.index(), emote.name.clone()))
+        .collect();
+    emotes.extend(kept.into_iter().filter(|emote| {
+        silent.contains(&emote.source) && !had.contains(&(emote.source.index(), emote.name.clone()))
+    }));
+}
+
 /// The emotes to show: the global sets of the three services and those of
 /// `channels`, from `folder` when kept there within the day (and not
-/// `again`), else from the services and kept. What a service doesn't answer
-/// is left out; with none answering, the kept lists serve whatever their
-/// age.
+/// `again`), else from the services and kept. A service that doesn't answer
+/// keeps the emotes it gave last; with none answering, the kept lists serve
+/// whatever their age.
 pub async fn load(folder: PathBuf, channels: Vec<String>, again: bool) -> Vec<Emote> {
     let kept = read_kept(&folder);
     if !again && fresh(kept.as_ref(), &channels, now()) {
         return kept.map(|kept| kept.emotes).unwrap_or_default();
     }
     let mut emotes = Vec::new();
-    let mut answered = false;
+    let mut silent = Vec::new();
     let (seven, better, franker) = tokio::join!(
         json("https://7tv.io/v3/emote-sets/global"),
         json("https://api.betterttv.net/3/cached/emotes/global"),
         json("https://api.frankerfacez.com/v1/set/global"),
     );
-    for (answer, parse) in [
-        (seven, seven_tv as fn(&Value) -> Vec<Emote>),
-        (better, bttv),
-        (franker, ffz),
+    for (source, answer, parse) in [
+        (Source::SevenTv, seven, seven_tv as fn(&Value) -> Vec<Emote>),
+        (Source::Bttv, better, bttv),
+        (Source::Ffz, franker, ffz),
     ] {
-        if let Some(answer) = answer {
-            answered = true;
-            emotes.extend(parse(&answer));
+        match answer {
+            Some(answer) => emotes.extend(parse(&answer)),
+            None => silent.push(source),
         }
     }
     for channel in &channels {
@@ -483,8 +495,11 @@ pub async fn load(folder: PathBuf, channels: Vec<String>, again: bool) -> Vec<Em
             && emote.url.starts_with("https://")
             && backcord_discord::emojiplus_hosts::emote_host(&emote.url)
     });
-    if !answered {
+    if silent.len() == Source::ALL.len() {
         return kept.map(|kept| kept.emotes).unwrap_or_default();
+    }
+    if let Some(kept) = kept.filter(|kept| kept.channels == channels) {
+        keep_silent(&mut emotes, kept.emotes, &silent);
     }
     let kept = Kept {
         fetched: now(),
@@ -513,6 +528,19 @@ mod tests {
             animated: false,
             source,
         }
+    }
+
+    #[test]
+    fn a_silent_service_keeps_the_emotes_it_gave() {
+        let mut emotes = vec![emote("EZ", Source::SevenTv), emote("new", Source::Ffz)];
+        let kept = vec![
+            emote("EZ", Source::SevenTv),
+            emote("KEKW", Source::SevenTv),
+            emote("gone", Source::Ffz),
+        ];
+        keep_silent(&mut emotes, kept, &[Source::SevenTv]);
+        let names: Vec<&str> = emotes.iter().map(|emote| emote.name.as_str()).collect();
+        assert_eq!(names, ["EZ", "new", "KEKW"]);
     }
 
     #[test]

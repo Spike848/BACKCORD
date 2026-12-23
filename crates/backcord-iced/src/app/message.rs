@@ -26,7 +26,9 @@ const EVENT_BATCH: usize = 64;
 
 #[derive(Clone)]
 pub enum Message {
-    Events(Batch),
+    /// What a backend sent, with which it is, as `App::backend_generation`
+    /// counts them.
+    Events(u64, Batch),
     /// A look at what custom plug-ins asked the window for, each second
     /// while one runs.
     Plugins,
@@ -63,6 +65,9 @@ pub enum Message {
     /// What Discord asks of the account, taken from its banner
     /// (`banners::required_banner`).
     RequiredAction(crate::banners::Required),
+    /// Open sign-in page on the banner of a network that asks to sign in
+    /// first (`banners::offline_banner`).
+    NetworkSignIn,
     /// Stop on the banner of a bulk action on many picked (`banners.rs`).
     StopPaced,
     /// Wait for a spot in a full voice channel, or stop waiting
@@ -90,6 +95,8 @@ pub enum Message {
     Hardening(crate::hardening::Global),
     /// Safe Mode's and the culprit finder's buttons (`sysplus_safe.rs`).
     SysplusSafe(crate::sysplus_safe::Event),
+    /// The banner of a proxy or tunnel that can't be used (`tunnel.rs`).
+    Tunnel(crate::tunnel::Event),
     /// A link in the timeline's text, and where the pointer is.
     Link(String, Point),
     /// The member list and its Activity panel (`members.rs`).
@@ -106,8 +113,8 @@ pub enum Message {
     Island(crate::island::Event),
     /// Appearance's custom background (`backdrop.rs`).
     Backdrop(crate::backdrop::Event),
-    /// The minute turned, for the clocks that show minutes: busy voice
-    /// channels', open polls', the activity cards'.
+    /// The minute turned, for the clocks that show minutes: open polls',
+    /// the activity cards'.
     Minute,
     /// The day turned: today's message times become yesterday's.
     Day,
@@ -240,8 +247,12 @@ pub enum Message {
     Logger(crate::message_log::Event),
     /// Keyboard Combos opens, or closes (`shortcuts.rs`).
     Combos(bool),
+    /// A shortcut heard wherever the keys are.
+    Shortcut(crate::shortcuts::Shortcut),
     /// Modify Attachment, for a file waiting to go (`modify_attachment.rs`).
     ModifyAttachment(crate::modify_attachment::Event),
+    /// A text file whole, from its card (`file_view.rs`).
+    FileView(crate::file_view::Event),
     /// Encrypted Messages' dialog for a chat (`secret_chat.rs`).
     SecretChat(crate::secret_chat::Event),
     /// App Lock's screen and settings (`app_lock.rs`).

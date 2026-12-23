@@ -6,7 +6,10 @@
 
 use std::time::Duration;
 
-use backcord_core::activity_host::{self, Bridge, Launch, Listed};
+use backcord_core::{
+    activity_host::{self, Asking, Bridge, Launch, Listed},
+    application::{Action, ActivityConsent},
+};
 use iced::{
     Element, Length, Task,
     widget::{column, container, row, scrollable, text},
@@ -59,6 +62,9 @@ pub enum Event {
     /// looks more, once Discord knows this account is there.
     Settle(String, String, u32),
     Search(String),
+    /// The Activity open asks to be authorized with the account, or takes
+    /// that back.
+    Asks(Asking),
 }
 
 fn call_event(event: Event) -> Message {
@@ -185,6 +191,23 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.call.activities.error = None;
             app.sync()
         }
+        Event::Asks(Asking::Question(consent)) => {
+            // Nobody reads the question under App Lock.
+            if app.lock.locked {
+                activity_host::answer(consent.id, None);
+                return Task::none();
+            }
+            if allowed(&app.layout.prefs, &consent) {
+                activity_host::answer(consent.id, Some(true));
+                return Task::none();
+            }
+            app.client.dispatch(Action::AskActivity(consent));
+            app.sync()
+        }
+        Event::Asks(Asking::Withdrawn(id)) => {
+            app.client.dispatch(Action::WithdrawActivity(Some(id)));
+            app.sync()
+        }
         Event::Search(typed) => {
             app.call.activities.query = typed;
             app.sync()
@@ -238,7 +261,7 @@ fn wait_to_join(room: String, application: String, left: u32) -> Task<Message> {
 /// Whether the call is connected in `room`.
 fn in_channel(app: &App, room: &str) -> bool {
     let voice = &app.client.state().voice;
-    voice.room.as_deref() == Some(room) && voice.phase == backcord_core::voice::Phase::Connected
+    voice.room.as_deref() == Some(room) && crate::call::voice_ready(voice)
 }
 
 fn settle(room: String, application: String, left: u32) -> Task<Message> {
@@ -335,24 +358,108 @@ fn found(app: &App, application: &str, name: &str, since: std::time::Instant) ->
     })
 }
 
+/// How far apart the links an Activity's page asks for open.
+const LINKS_APART: Duration = Duration::from_secs(1);
+
+/// Opens a link an Activity's page asks for in the browser. The page asks by
+/// itself, with nothing pressed: those that come at once after another are
+/// left out, or it could fill the screen with tabs.
+fn open_link(url: &str) {
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    {
+        let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if last.is_some_and(|last| last.elapsed() < LINKS_APART) {
+            tracing::info!("an Activity's page asked for too many links");
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+    }
+    crate::browser::open(url);
+}
+
+/// Where the settings keep what `account` allowed `application`.
+fn grant_key(account: &str, application: &str) -> String {
+    format!("{account}/{application}")
+}
+
+/// Whether the account allowed the Activity all it asks for before.
+fn allowed(prefs: &crate::layout::Prefs, consent: &ActivityConsent) -> bool {
+    !consent.account.is_empty()
+        && prefs
+            .activity_grants
+            .get(&grant_key(&consent.account, &consent.application))
+            .is_some_and(|grant| {
+                consent
+                    .scopes
+                    .iter()
+                    .all(|scope| grant.scopes.contains(scope))
+            })
+}
+
+/// Keeps the person's Allow for the account, with what it allowed the
+/// Activity before.
+pub fn remember(app: &mut App, consent: &ActivityConsent) {
+    if consent.account.is_empty() {
+        return;
+    }
+    let grants = &mut app.layout.prefs.activity_grants;
+    let grant = grants
+        .entry(grant_key(&consent.account, &consent.application))
+        .or_default();
+    grant.name.clone_from(&consent.name);
+    for scope in &consent.scopes {
+        if !grant.scopes.contains(scope) {
+            grant.scopes.push(scope.clone());
+        }
+    }
+    crate::layout::store(app.client.root(), "activity_grants", &*grants);
+}
+
+/// The Activity's bridge, as its window holds it: the window gone, what it
+/// was asking is taken back.
+struct Held(std::sync::Arc<Bridge>);
+
+impl Held {
+    fn bridge(&self) -> &std::sync::Arc<Bridge> {
+        &self.0
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
 /// Opens the Activity in its window.
 fn open(app: &App, launch: Launch) -> Task<Message> {
-    let bridge = Bridge::new(launch);
-    let page = crate::desktop::ActivityPage {
-        url: bridge.url(),
-        origin: bridge.origin(),
-        title: bridge.title().to_owned(),
-        script: activity_host::SCRIPT,
-        folder: app.client.root().join("cache").join("activities"),
-        open: crate::browser::open,
-        heard: std::sync::Arc::new(move |message, reply| {
-            bridge.hear(message, &reply, crate::browser::open);
-        }),
-    };
     let Some(window) = app.shell.window else {
         return Task::none();
     };
-    iced::window::run(window, move |window| {
+    let (asks, asked) = iced::futures::channel::mpsc::unbounded();
+    let bridge = Held(Bridge::new(
+        launch,
+        Box::new(move |asking| {
+            // With nothing left to hear it, it's refused at once.
+            if let Err(unheard) = asks.unbounded_send(asking)
+                && let Asking::Question(consent) = unheard.into_inner()
+            {
+                activity_host::answer(consent.id, None);
+            }
+        }),
+    ));
+    let page = crate::desktop::ActivityPage {
+        url: bridge.bridge().url(),
+        origin: bridge.bridge().origin(),
+        title: bridge.bridge().title().to_owned(),
+        script: activity_host::SCRIPT,
+        folder: app.client.root().join("cache").join("activities"),
+        open: open_link,
+        heard: std::sync::Arc::new(move |message, reply| {
+            bridge.bridge().hear(message, &reply, open_link);
+        }),
+    };
+    let opened = iced::window::run(window, move |window| {
         crate::desktop::desktop().open_activity(window, page)
     })
     .map(|opened| {
@@ -364,7 +471,11 @@ fn open(app: &App, launch: Launch) -> Task<Message> {
             )
             .to_owned())))
         }
-    })
+    });
+    Task::batch([
+        opened,
+        Task::run(asked, |asking| call_event(Event::Asks(asking))),
+    ])
 }
 
 /// The menu: Discord's Activities by name, each starting or joining its
@@ -397,7 +508,7 @@ pub fn menu<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                 container(
                     text(backcord_iced_kit::i18n::t(error.clone()))
                         .size(12)
-                        .color(theme.danger)
+                        .color(theme.danger_text)
                 )
                 .width(Length::Fill),
                 ctx.look
@@ -431,10 +542,7 @@ pub fn menu<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         })
         .unwrap_or_default();
     let list: Element<'a, Message> = match &state.shelf {
-        None => text(tr("Loading Activities…"))
-            .size(13)
-            .color(theme.muted)
-            .into(),
+        None => crate::form::coming(theme, tr("Loading Activities…")),
         Some(Err(_)) => text(tr("Discord's Activities couldn't be listed."))
             .size(13)
             .color(theme.muted)

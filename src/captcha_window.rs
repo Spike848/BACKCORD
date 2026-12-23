@@ -7,6 +7,7 @@
 
 use std::{cell::RefCell, num::NonZeroIsize, path::PathBuf};
 
+use backcord_core::backcord_discord::net::WebWay;
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
 };
@@ -29,6 +30,8 @@ use wry::{
 
 /// The log's name for these.
 const LOG: &str = "backcord::captcha";
+/// WebView2's switches, as wry's own, which any given here replace.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
 /// The window goes: the captcha is solved.
 const GO: u32 = WM_APP + 0x4341;
 
@@ -37,6 +40,8 @@ struct Open {
     /// After the web view, which goes first.
     window: OwnWindow,
     _context: WebContext,
+    /// How it connects, through the proxy if any, while it lives.
+    _way: WebWay,
 }
 
 struct OwnWindow(HWND);
@@ -71,6 +76,13 @@ impl HasWindowHandle for Window {
 /// other: whether it opened. Links in it elsewhere open in `browse`.
 pub fn open(url: &str, folder: PathBuf, browse: fn(&str)) -> bool {
     close();
+    let way = match backcord_core::backcord_discord::net::web_way() {
+        Ok(way) => way,
+        Err(error) => {
+            tracing::warn!(target: LOG, %error, "no way through the proxy for a captcha");
+            return false;
+        }
+    };
     let Some(window) = make_window() else {
         tracing::warn!(target: LOG, "could not make a window for a captcha");
         return false;
@@ -91,6 +103,7 @@ pub fn open(url: &str, folder: PathBuf, browse: fn(&str)) -> bool {
                 }
             }
         })
+        .with_additional_browser_args(format!("{BROWSER_ARGS}{}", way.arguments))
         .with_background_color((30, 31, 34, 255))
         .with_bounds(Rect {
             position: PhysicalPosition::new(0, 0).into(),
@@ -127,6 +140,7 @@ pub fn open(url: &str, folder: PathBuf, browse: fn(&str)) -> bool {
         view,
         window: OwnWindow(window),
         _context: context,
+        _way: way,
     }));
     // SAFETY: the window is alive, just made.
     unsafe {
@@ -188,7 +202,11 @@ fn make_window() -> Option<HWND> {
             instance,
             std::ptr::null(),
         );
-        (!window.is_null()).then_some(window)
+        if window.is_null() {
+            return None;
+        }
+        crate::window_place::size(window, 480, 760);
+        Some(window)
     }
 }
 

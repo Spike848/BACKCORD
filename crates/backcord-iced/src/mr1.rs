@@ -64,6 +64,9 @@ pub struct State {
     /// A voice channel handed over to this account window: its room,
     /// whether to join muted, and when it came.
     join: Option<(String, bool, Instant)>,
+    /// What was handed over last, when its file couldn't be taken away: read
+    /// again, it isn't joined again.
+    join_taken: Option<String>,
 }
 
 /// How each plug-in listed loaded, last time it was, and Quiet Call's measurements: shown in
@@ -214,8 +217,11 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
 }
 
 /// Whether this BACKCORD is an account's window of its own.
-fn is_account_window() -> bool {
-    std::env::var_os(backcord_core::backcord_discord::token::WINDOW_ACCOUNT).is_some()
+pub(crate) fn is_account_window() -> bool {
+    static WINDOW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *WINDOW.get_or_init(|| {
+        std::env::var_os(backcord_core::backcord_discord::token::WINDOW_ACCOUNT).is_some()
+    })
 }
 
 /// Notes a reading for Quiet Call, quieting the window's thread or giving
@@ -232,6 +238,14 @@ fn quiet_note(in_call: bool, hidden: bool) {
         if quiet {
             backcord_core::memory::trim();
         }
+    }
+}
+
+/// The window shows again: Quiet Call gives its thread back at once,
+/// rather than at its next check.
+pub fn window_back(app: &App) {
+    if quiet_meter().quiet() {
+        quiet_note(app.client.state().voice.active(), false);
     }
 }
 
@@ -407,8 +421,12 @@ fn join_check(app: &mut App) -> Task<Message> {
         let Ok(written) = std::fs::read_to_string(&file) else {
             return Task::none();
         };
+        if app.mr1.join_taken.as_deref() == Some(written.as_str()) {
+            return Task::none();
+        }
         if let Err(error) = std::fs::remove_file(&file) {
             tracing::debug!(%error, "Double Call: couldn't remove the handed voice channel's file");
+            app.mr1.join_taken = Some(written.clone());
         }
         match read_join(&written, backcord_core::clock::now_ms()) {
             Some((room, muted)) => app.mr1.join = Some((room, muted, now)),

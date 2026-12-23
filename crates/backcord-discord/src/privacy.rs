@@ -40,10 +40,20 @@ const PROFILE_VISIBILITY: u64 = 32;
 /// from friends and DMs from others treat sexual media.
 const SPAM_FILTER: u64 = 27;
 const EXPLICIT: u64 = 29;
+/// `TextAndImagesSettings.gore_content_settings` and
+/// `self_harm_content_settings`, laid out as `explicit_content_settings`.
+const GORE: u64 = 32;
+const SELF_HARM: u64 = 35;
 /// `TextAndImagesSettings.include_stickers_in_autocomplete`, a
 /// `BoolValue`: the composer's `:` suggestions list stickers too; off when
 /// left out.
 const STICKERS_AUTOCOMPLETE: u64 = 28;
+/// `TextAndImagesSettings.convert_emoticons`, a `BoolValue` that's on when
+/// left out: a typed `:)` is sent as its emoji; and `view_nsfw_commands`,
+/// off when left out: apps' age-restricted commands in DMs. The tracker
+/// reads both for what they do (`settings.rs`).
+const CONVERT_EMOTICONS: u64 = 21;
+const VIEW_NSFW_COMMANDS: u64 = 23;
 
 /// Friend requests from friends of friends, from members of a shared
 /// server, and from anyone (which takes the other two).
@@ -77,7 +87,7 @@ pub enum SpamFilter {
 }
 
 /// What happens to media that may be sexual.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Redaction {
     Show,
     Blur,
@@ -114,8 +124,16 @@ pub struct Privacy {
     pub spam: SpamFilter,
     /// By [`MediaFrom`].
     pub media: [Redaction; 3],
+    /// The same for gore and for self-harm, which only Discord's own client
+    /// changes.
+    pub gore: [Redaction; 3],
+    pub self_harm: [Redaction; 3],
     /// Chat's "Show stickers in autocomplete results".
     pub stickers_in_autocomplete: bool,
+    /// Chat's "Automatically convert emoticons".
+    pub convert_emoticons: bool,
+    /// Apps' age-restricted commands are offered in DMs.
+    pub nsfw_commands_in_dms: bool,
 }
 
 impl Default for Privacy {
@@ -134,7 +152,12 @@ impl Default for Privacy {
             // Unset, Discord blocks it in DMs from others and shows it
             // elsewhere.
             media: [Redaction::Show, Redaction::Block, Redaction::Show],
+            // Unset, BACKCORD blurs these: a click shows them.
+            gore: [Redaction::Blur; 3],
+            self_harm: [Redaction::Blur; 3],
             stickers_in_autocomplete: false,
+            convert_emoticons: true,
+            nsfw_commands_in_dms: false,
         }
     }
 }
@@ -171,6 +194,8 @@ pub enum Change {
     Spam(SpamFilter),
     Media(MediaFrom, Redaction),
     StickersInAutocomplete(bool),
+    ConvertEmoticons(bool),
+    NsfwCommandsInDms(bool),
 }
 
 impl Privacy {
@@ -244,11 +269,21 @@ impl Privacy {
         let defaults = Self::default();
         self.spam = defaults.spam;
         self.media = defaults.media;
+        self.gore = defaults.gore;
+        self.self_harm = defaults.self_harm;
         self.stickers_in_autocomplete = defaults.stickers_in_autocomplete;
+        self.convert_emoticons = defaults.convert_emoticons;
+        self.nsfw_commands_in_dms = defaults.nsfw_commands_in_dms;
         for (number, value) in fields(text) {
             match (number, value) {
                 (STICKERS_AUTOCOMPLETE, value) => {
                     self.stickers_in_autocomplete = wrapped(&value).is_some_and(|on| on != 0);
+                }
+                (CONVERT_EMOTICONS, value) => {
+                    self.convert_emoticons = wrapped(&value).is_none_or(|on| on != 0);
+                }
+                (VIEW_NSFW_COMMANDS, value) => {
+                    self.nsfw_commands_in_dms = wrapped(&value).is_some_and(|on| on != 0);
                 }
                 (SPAM_FILTER, Field::Varint(filter)) => {
                     self.spam = match filter {
@@ -257,26 +292,29 @@ impl Privacy {
                         _ => SpamFilter::NonFriends,
                     };
                 }
-                (EXPLICIT, Field::Bytes(explicit)) => {
-                    for (number, value) in fields(explicit) {
-                        let place = match number {
-                            1 => MediaFrom::Servers,
-                            2 => MediaFrom::FriendDms,
-                            3 => MediaFrom::OtherDms,
-                            _ => continue,
-                        };
-                        let redaction = match value {
-                            Field::Varint(1) => Redaction::Show,
-                            Field::Varint(2) => Redaction::Blur,
-                            Field::Varint(3) => Redaction::Block,
-                            _ => continue,
-                        };
-                        self.media[place as usize] = redaction;
-                    }
+                (EXPLICIT, Field::Bytes(chosen)) => read_redactions(&mut self.media, chosen),
+                (GORE, Field::Bytes(chosen)) => read_redactions(&mut self.gore, chosen),
+                (SELF_HARM, Field::Bytes(chosen)) => {
+                    read_redactions(&mut self.self_harm, chosen);
                 }
                 _ => {}
             }
         }
+    }
+
+    /// What the filters do with media `marked` so, coming from `from`: the
+    /// strictest of those that go for it.
+    pub fn redaction(&self, marked: crate::message::Sensitive, from: MediaFrom) -> Redaction {
+        [
+            (marked.sexual, &self.media),
+            (marked.gore, &self.gore),
+            (marked.self_harm, &self.self_harm),
+        ]
+        .into_iter()
+        .filter(|(marked, _)| *marked)
+        .map(|(_, chosen)| chosen[from as usize])
+        .max()
+        .unwrap_or(Redaction::Show)
     }
 
     /// Whether one server's members can send DMs.
@@ -328,7 +366,27 @@ impl Privacy {
             Change::Spam(spam) => self.spam = *spam,
             Change::Media(from, redaction) => self.media[*from as usize] = *redaction,
             Change::StickersInAutocomplete(on) => self.stickers_in_autocomplete = *on,
+            Change::ConvertEmoticons(on) => self.convert_emoticons = *on,
+            Change::NsfwCommandsInDms(on) => self.nsfw_commands_in_dms = *on,
         }
+    }
+}
+
+/// Takes in what one filter's settings choose, by [`MediaFrom`].
+fn read_redactions(into: &mut [Redaction; 3], chosen: &[u8]) {
+    for (number, value) in fields(chosen) {
+        let place = match number {
+            1 => MediaFrom::Servers,
+            2 => MediaFrom::FriendDms,
+            3 => MediaFrom::OtherDms,
+            _ => continue,
+        };
+        into[place as usize] = match value {
+            Field::Varint(1) => Redaction::Show,
+            Field::Varint(2) => Redaction::Blur,
+            Field::Varint(3) => Redaction::Block,
+            _ => continue,
+        };
     }
 }
 
@@ -369,7 +427,11 @@ pub fn write(current: &str, change: &Change) -> String {
         .unwrap_or_default();
     let mut settings = Vec::new();
     match change {
-        Change::Spam(_) | Change::Media(..) | Change::StickersInAutocomplete(_) => {
+        Change::Spam(_)
+        | Change::Media(..)
+        | Change::StickersInAutocomplete(_)
+        | Change::ConvertEmoticons(_)
+        | Change::NsfwCommandsInDms(_) => {
             let text = message(&data, TEXT_AND_IMAGES).unwrap_or_default();
             put_bytes(&mut settings, TEXT_AND_IMAGES, &write_text(text, change));
         }
@@ -441,7 +503,11 @@ fn write_privacy(privacy: &[u8], change: &Change) -> Vec<u8> {
         Change::ActivityIn { .. } => &[ACTIVITY_RESTRICTED],
         Change::JoiningIn { .. } => &[JOINING_RESTRICTED],
         Change::Profile(_) => &[PROFILE_VISIBILITY],
-        Change::Spam(_) | Change::Media(..) | Change::StickersInAutocomplete(_) => &[],
+        Change::Spam(_)
+        | Change::Media(..)
+        | Change::StickersInAutocomplete(_)
+        | Change::ConvertEmoticons(_)
+        | Change::NsfwCommandsInDms(_) => &[],
     };
     let mut out = without(privacy, touched);
     for &number in touched {
@@ -526,17 +592,22 @@ fn write_text(text: &[u8], change: &Change) -> Vec<u8> {
             put_bytes(&mut out, EXPLICIT, &explicit);
             out
         }
-        Change::StickersInAutocomplete(on) => {
-            // Its wrapper goes even when off, which differs from unset.
-            let mut out = without(text, &[STICKERS_AUTOCOMPLETE]);
-            let mut wrapper = Vec::new();
-            put_varint(&mut wrapper, 1 << 3 | VARINT);
-            put_varint(&mut wrapper, u64::from(*on));
-            put_bytes(&mut out, STICKERS_AUTOCOMPLETE, &wrapper);
-            out
-        }
+        Change::StickersInAutocomplete(on) => write_switch(text, STICKERS_AUTOCOMPLETE, *on),
+        Change::ConvertEmoticons(on) => write_switch(text, CONVERT_EMOTICONS, *on),
+        Change::NsfwCommandsInDms(on) => write_switch(text, VIEW_NSFW_COMMANDS, *on),
         _ => text.to_vec(),
     }
+}
+
+/// `text` with its `BoolValue` `number` on or off. Its wrapper goes even
+/// when off, which differs from unset.
+fn write_switch(text: &[u8], number: u64, on: bool) -> Vec<u8> {
+    let mut out = without(text, &[number]);
+    let mut wrapper = Vec::new();
+    put_varint(&mut wrapper, 1 << 3 | VARINT);
+    put_varint(&mut wrapper, u64::from(on));
+    put_bytes(&mut out, number, &wrapper);
+    out
 }
 
 #[cfg(test)]
@@ -577,6 +648,34 @@ mod tests {
         assert!(read.dms_allowed_in("1"));
         assert_eq!(read.friend_sources, FROM_EVERYONE);
         assert_eq!(read.media[MediaFrom::OtherDms as usize], Redaction::Block);
+    }
+
+    #[test]
+    fn the_strictest_filter_goes_for_media_marked_twice() {
+        use crate::message::Sensitive;
+        let mut text = Vec::new();
+        // Gore: shown from friends, blocked from others.
+        put_bytes(&mut text, GORE, &[2 << 3, 1, 3 << 3, 3]);
+        let mut settings = Vec::new();
+        put_bytes(&mut settings, TEXT_AND_IMAGES, &text);
+        let mut read = Privacy::default();
+        read.update(&base64::engine::general_purpose::STANDARD.encode(settings));
+        let gore = Sensitive {
+            gore: true,
+            ..Default::default()
+        };
+        let both = Sensitive {
+            self_harm: true,
+            ..gore
+        };
+        assert_eq!(read.redaction(gore, MediaFrom::FriendDms), Redaction::Show);
+        assert_eq!(read.redaction(gore, MediaFrom::OtherDms), Redaction::Block);
+        assert_eq!(read.redaction(gore, MediaFrom::Servers), Redaction::Blur);
+        assert_eq!(read.redaction(both, MediaFrom::FriendDms), Redaction::Blur);
+        assert_eq!(
+            read.redaction(Sensitive::default(), MediaFrom::OtherDms),
+            Redaction::Show
+        );
     }
 
     #[test]
@@ -622,6 +721,7 @@ mod tests {
                 spam: SpamFilter::All,
                 media: [Redaction::Block, Redaction::Block, Redaction::Blur],
                 stickers_in_autocomplete: true,
+                ..Default::default()
             }
         );
         assert!(!read.dms_allowed_in("11") && read.dms_allowed_in("12"));
@@ -699,6 +799,31 @@ mod tests {
         assert!(!read.stickers_in_autocomplete);
         let (_, read) = after(&[Change::StickersInAutocomplete(true)]);
         assert!(read.stickers_in_autocomplete);
+    }
+
+    #[test]
+    fn emoticons_and_age_restricted_commands_change_on_their_own() {
+        let mut read = Privacy::default();
+        read.update("");
+        assert!(read.convert_emoticons && !read.nsfw_commands_in_dms);
+        let (settings, read) = after(&[
+            Change::StickersInAutocomplete(true),
+            Change::ConvertEmoticons(false),
+            Change::NsfwCommandsInDms(true),
+        ]);
+        assert!(!read.convert_emoticons && read.nsfw_commands_in_dms);
+        assert!(read.stickers_in_autocomplete, "the rest stays");
+        // What the tracker acts on reads the same.
+        let told = crate::settings::read(&settings);
+        assert_eq!(told.convert_emoticons, Some(false));
+        assert_eq!(told.nsfw_commands_in_dms, Some(true));
+        let (_, read) = after(&[
+            Change::ConvertEmoticons(false),
+            Change::ConvertEmoticons(true),
+            Change::NsfwCommandsInDms(true),
+            Change::NsfwCommandsInDms(false),
+        ]);
+        assert!(read.convert_emoticons && !read.nsfw_commands_in_dms);
     }
 
     #[test]

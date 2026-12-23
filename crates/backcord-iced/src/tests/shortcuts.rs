@@ -146,6 +146,44 @@ fn ctrl_slash_opens_keyboard_combos_and_closes_it_again() {
 }
 
 #[test]
+fn ctrl_shift_m_and_d_mute_and_deafen_unless_a_keybind_does_on_the_same_key() {
+    use backcord_core::keybinds as bound;
+
+    use crate::shortcuts::Shortcut;
+    let (mut app, _folder) = preview();
+    let was = app.layout.deafen_on_join;
+    app.account.in_call = false;
+    let _ = app.update(Message::Shortcut(Shortcut::ToggleDeafen));
+    assert_ne!(app.layout.deafen_on_join, was, "how the next call starts");
+    let _ = app.update(Message::Shortcut(Shortcut::ToggleDeafen));
+    assert_eq!(app.layout.deafen_on_join, was);
+    app.layout.keybinds = vec![bound::Binding {
+        id: 1,
+        action: bound::Action::ToggleDeafen,
+        keys: bound::Shortcut::new(vec![bound::Key {
+            scancode: 32,
+            name: "D".to_owned(),
+            trigger: None,
+        }]),
+        disabled: false,
+    }];
+    let _ = app.update(Message::Shortcut(Shortcut::ToggleDeafen));
+    assert_eq!(app.layout.deafen_on_join, was, "the keybind did it");
+    let key = |name: &str| bound::Key {
+        scancode: 0,
+        name: name.to_owned(),
+        trigger: None,
+    };
+    app.layout.keybinds[0].keys =
+        bound::Shortcut::new(vec![key("Left Ctrl"), key("Left Alt"), key("D")]);
+    let _ = app.update(Message::Shortcut(Shortcut::ToggleDeafen));
+    assert_ne!(
+        app.layout.deafen_on_join, was,
+        "Ctrl+Alt+D isn't what was pressed"
+    );
+}
+
+#[test]
 fn ctrl_i_opens_the_inbox_ctrl_p_the_pins_and_ctrl_u_folds_the_members() {
     let (mut app, _folder) = preview();
     app.client.dispatch(Action::SelectRoom("general".into()));

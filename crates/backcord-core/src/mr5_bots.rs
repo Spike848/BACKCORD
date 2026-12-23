@@ -27,7 +27,9 @@ use serde::{Deserialize, Serialize};
 pub const KEPT_LINES: usize = 300;
 /// The longest line kept; the rest is cut.
 const LINE_MAX: usize = 2000;
-/// A log file past this at a start is moved to `.old.log` and begun again.
+/// The most bytes read as one line.
+const READ_MAX: u64 = 64 * 1024;
+/// A log file past this is moved to `.old.log` and begun again.
 const LOG_FILE_MAX: u64 = 2 * 1024 * 1024;
 /// How long crashes count toward giving up.
 pub const CRASH_WINDOW: Duration = Duration::from_secs(120);
@@ -218,25 +220,47 @@ pub struct View {
 struct Log {
     lines: VecDeque<String>,
     file: Option<std::fs::File>,
+    /// Where the file is, and how much it holds.
+    path: Option<PathBuf>,
+    size: u64,
 }
 
 impl Log {
     fn open(folder: Option<&Path>, name: &str) -> Self {
-        let file = folder.and_then(|folder| {
+        let path = folder.and_then(|folder| {
             std::fs::create_dir_all(folder).ok()?;
-            let path = folder.join(log_name(name));
-            if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > LOG_FILE_MAX) {
-                let _ = std::fs::rename(&path, path.with_extension("old.log"));
-            }
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path)
-                .ok()
+            Some(folder.join(log_name(name)))
         });
-        Self {
+        let mut log = Self {
             lines: VecDeque::new(),
-            file,
+            file: None,
+            path,
+            size: 0,
+        };
+        log.open_file();
+        log
+    }
+
+    /// Opens the file to add to it; one past [`LOG_FILE_MAX`] is set aside
+    /// first, in place of the one set aside before.
+    fn open_file(&mut self) {
+        self.file = None;
+        let Some(path) = &self.path else {
+            return;
+        };
+        if std::fs::metadata(path).is_ok_and(|meta| meta.len() > LOG_FILE_MAX) {
+            let _ = std::fs::rename(path, path.with_extension("old.log"));
+        }
+        self.file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .ok();
+        self.size = 0;
+        if let Some(file) = &self.file
+            && let Ok(meta) = file.metadata()
+        {
+            self.size = meta.len();
         }
     }
 
@@ -253,6 +277,11 @@ impl Log {
         if let Some(file) = &mut self.file {
             let stamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
             let _ = writeln!(file, "{stamp} {line}");
+            // The stamp, a space and the line's end with it.
+            self.size += line.len() as u64 + 21;
+            if self.size > LOG_FILE_MAX {
+                self.open_file();
+            }
         }
         if self.lines.len() == KEPT_LINES {
             self.lines.pop_front();
@@ -574,7 +603,7 @@ fn shell(line: &str) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let mut command = Command::new("cmd");
+        let mut command = Command::new(crate::system_program::system("cmd.exe"));
         command.raw_arg(format!("/D /S /C \"{line}\""));
         // No console window of its own.
         command.creation_flags(0x0800_0000);
@@ -623,7 +652,7 @@ fn signal(pid: u32, hard: bool) {
     {
         use std::os::windows::process::CommandExt;
         let _ = hard;
-        let _ = Command::new("taskkill")
+        let _ = Command::new(crate::system_program::system("taskkill.exe"))
             .args(["/PID", &pid.to_string(), "/T", "/F"])
             .creation_flags(0x0800_0000)
             .stdin(Stdio::null())
@@ -653,7 +682,12 @@ fn read_into(pipe: impl Read + Send + 'static, log: Arc<Mutex<Log>>) {
             let mut buffer = Vec::new();
             loop {
                 buffer.clear();
-                match reader.read_until(b'\n', &mut buffer) {
+                // One that never ends its line is taken a piece at a time.
+                match reader
+                    .by_ref()
+                    .take(READ_MAX)
+                    .read_until(b'\n', &mut buffer)
+                {
                     Ok(0) | Err(_) => break,
                     Ok(_) => {
                         let line = String::from_utf8_lossy(&buffer);
@@ -760,6 +794,17 @@ mod tests {
 
     #[test]
     fn the_log_keeps_its_last_lines_and_cuts_long_ones() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut long = Log::open(Some(folder.path()), "x");
+        let line = "a".repeat(LINE_MAX);
+        for _ in 0..=LOG_FILE_MAX / LINE_MAX as u64 {
+            long.push(&line);
+        }
+        assert!(
+            folder.path().join("bot-x.old.log").exists(),
+            "set aside while it runs"
+        );
+        assert!(long.size < LOG_FILE_MAX);
         let mut log = Log::open(None, "x");
         for index in 0..KEPT_LINES + 5 {
             log.push(&format!("line {index}"));

@@ -151,6 +151,38 @@ fn forwarding_sends_a_message_to_the_conversations_chosen() {
 }
 
 #[test]
+fn a_forward_that_fails_behind_another_dialog_says_so() {
+    let mut app = connected();
+    let mut sent = message("e:$bob", false);
+    sent.can_forward = true;
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![sent]),
+    });
+    // Two, so that neither opens as the forward goes.
+    app.dispatch(Action::StartForward("e:$bob".into()));
+    for id in ["general", "games"] {
+        app.dispatch(Action::ChooseForward(id.into()));
+    }
+    app.dispatch(Action::Forward(String::new()));
+    app.dispatch(Action::StartForward("e:$bob".into()));
+    app.apply(Event::Forwarded {
+        room: "games".into(),
+        result: Ok(()),
+    });
+    app.apply(Event::Forwarded {
+        room: "general".into(),
+        result: Err(ForwardFailure::Forward("refused".into())),
+    });
+    let open = app.state.forwarding.as_ref().unwrap();
+    assert!(open.chosen.is_empty() && open.error.is_none(), "it stays");
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("The message couldn't be forwarded to #general: refused")
+    );
+}
+
+#[test]
 fn discord_forwards_skip_the_note_in_slowmode_and_take_silent() {
     let mut app = connected();
     let channel = |id: &str, slowed| ChatRoom {
@@ -177,8 +209,10 @@ fn discord_forwards_skip_the_note_in_slowmode_and_take_silent() {
     app.dispatch(Action::StartForward("d:5".into()));
     app.dispatch(Action::ChooseForward(app.state.rooms[1].id.clone()));
     app.dispatch(Action::ChooseForward(app.state.rooms[2].id.clone()));
+    app.dispatch(Action::ChooseForward(app.state.rooms[0].id.clone()));
+    app.state.members = Some(Ok(Arc::new(vec![member("2", "Ann")])));
     let notes: Vec<_> = app
-        .dispatch(Action::Forward("@silent see this".into()))
+        .dispatch(Action::Forward("@silent see this @Ann".into()))
         .into_iter()
         .map(|effect| match effect {
             Effect::Backend(Command::Forward {
@@ -187,7 +221,15 @@ fn discord_forwards_skip_the_note_in_slowmode_and_take_silent() {
             _ => panic!("not a forward"),
         })
         .collect();
-    assert_eq!(notes, [None, Some("see this".into())]);
+    // Whom it names is known in the room on screen alone.
+    assert_eq!(
+        notes,
+        [
+            None,
+            Some("see this @Ann".into()),
+            Some("see this <@2>".into())
+        ]
+    );
 }
 
 #[test]

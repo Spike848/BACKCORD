@@ -2,7 +2,7 @@
 
 ## Building and running
 
-A plain build makes the `backcord` executable: the window with Discord and
+A plain build makes the `BACKCORD` executable: the window with Discord and
 both its renderers, tiny-skia on the CPU and wgpu on the GPU.
 
 ```sh
@@ -12,7 +12,13 @@ target/fast/BACKCORD --preview
 
 With `--features matrix` it carries Matrix too, and signs in with Matrix
 instead of linking Discord. `--data-dir`, `--preview`, `--stream-worker`,
-`--background`, `--release-discord-links` and a `LINK` work in both.
+`--preview-worker`, `--background`, `--release-discord-links`,
+`--connect-directly` and a `LINK` work in both. `--connect-directly` leaves the
+proxy and VLESS Tunnel out of that run ([Security](settings.md)); the banner's
+Connect directly starts BACKCORD with it. The two workers are BACKCORD's own processes, which it starts
+itself ([architecture](../architecture.md)). They, chat windows and account
+windows without a proxy or tunnel of their own connect as the BACKCORD that
+started them does, told in `BACKCORD_WORKER_NETWORK`.
 
 The renderer is chosen once as BACKCORD starts (`graphics::plan`):
 Settings → Advanced → Render with the GPU, on by default, unless
@@ -25,14 +31,43 @@ has a switch, as iced's own choice between them reads only
 own format: tiny-skia premultiplied BGRA, wgpu straight RGBA. A GPU that
 can't start ends the window (`Exit::UseSoftware`); `main` starts BACKCORD
 again on the CPU with the reason, and that start says so in a banner
-(over the conversation, the call, and the sign-in screen's card) and
-turns the setting off. wgpu opens the Vulkan loader, `libvulkan.so.1`, as
+(over the conversation, the call, and the sign-in screen's card). The next
+start tries the GPU again; the second failure in a row (`gpu_failures` in
+`layout.json`, which a window opened with the GPU clears) turns the setting
+off. On Windows, a machine whose only adapter is WARP, which draws on the
+processor, counts as one without a GPU, as tiny-skia is faster. wgpu opens the Vulkan loader, `libvulkan.so.1`, as
 the window opens; the dev shell and the Nix package put Nixpkgs' on the
 library path. On Windows it draws with DX12 rather than Vulkan, presenting
 through DirectComposition, whose swap chains keep their alpha, so the game
 overlay's transparent window shows what's under it (Vulkan's and a window
-handle's swap chains are opaque there). The tests draw with tiny-skia, as
+handle's swap chains are opaque there). A start that opens a window looks
+for the adapters, which starts the graphics driver, on a thread of its own
+(`iced_wgpu::start_ahead`) beside what the start reads from disk; one in the
+tray leaves the driver alone until a window opens. The tests draw with tiny-skia, as
 wgpu is off until chosen.
+
+A graphics driver that resets or is updated while BACKCORD runs takes
+wgpu's device with it. `iced_wgpu` then draws nothing more
+(`device_lost`) and tells the window (`Heard::GpuLost`), which a second
+later closes every window it has open, as iced lets go of the device only
+once none is, and Direct3D 12 makes no other on that card while it's held.
+Then a thread looks for a graphics card, less and less often, for up to a
+minute (`iced_wgpu::wait_for_card`), as an updated driver is gone for some
+seconds, and the same windows open on it (`App::gpu_lost`): minimized or
+behind another app if it was, without counting as looked at, Settings still
+open, the videos popped out at their sizes, Picture in Picture and the
+overlay too. A window asked for meanwhile, from the tray say, opens then.
+With no card after that minute, BACKCORD starts again on the CPU, as when
+the GPU can't start. A GPU with no memory left for a frame counts as lost
+too: the windows made again hold none of the old one's. The process goes on, so a call, the drafts and
+the place read in the conversation do as well. Lost three times in five
+minutes, BACKCORD starts again on the CPU instead, in Safe Mode if it was,
+and joins the voice channel again as after any restart (Rejoin Voice).
+
+Minimized for ten seconds, the window's renderer gives back its pictures'
+textures and the buffers they went through (`Event::LongMinimized`: a
+screenshot asked of a window without pixels, which the vendored renderer
+takes for that); its next frame uploads again what it shows.
 
 Each frame the CPU renderer presents tells the compositor only what
 differs from the frame before (a scrolled list's part of the window, say),
@@ -49,14 +84,15 @@ are microseconds since the window began, so a frame's lines line up. Off,
 it reads no clock.
 
 Under the private test display, `scripts/ui-session start --bin
-target/fast/backcord` runs a built binary on the preview, and with
+target/fast/BACKCORD` runs a built binary on the preview, and with
 `--discord` against the fake Discord. It reads the
 window-control file (`BACKCORD_UI_TEST_CONTROL`, `control_file.rs`):
 `stats` logs the allocator's figures, `trim` gives back
 free heap, `hide` and `show` hide and show the window, `close` and `quit`
 end it, `destroy` drops the window without giving its memory back,
 `open` and `create` open it as the tray's Open BACKCORD does, `theme ID`
-chooses a theme and keeps it, and `stage`, `stage-aside` and `pick` go to
+chooses a theme and keeps it, `lose-gpu` takes the GPU's device for lost,
+as when its driver resets, and `stage`, `stage-aside` and `pick` go to
 the core.
 
 ### Crash reports
@@ -67,13 +103,25 @@ starts: every panic, on any thread, goes to `backcord.log` with its
 message, file and line, its thread, a backtrace
 (`Backtrace::force_capture`) and the build's line (`build_info`, as
 `--version` prints it). A panic on the window's thread, the main thread,
-which ends BACKCORD, is also written as a report of its own in the data
+which ends BACKCORD, is also written as a report of its own (unless it's
+wgpu's own as a frame finds the GPU lost, which ends nothing) in the data
 folder, `crash-YYYYMMDD-HHMMSS.txt` (local time), of which the newest five
 are kept. Before it's written, anything shaped like a secret is replaced
 by `[hidden]` (`crash::scrub`): a Discord token, a long run mixing
 capitals, small letters and digits, and the word after `token`,
 `password`, `secret`, `authorization`, `cookie` or `ticket` (after a
 `Bearer`, `Bot` or `Basic` too). A commit's hash stays.
+
+On Windows a start from Explorer that can't open the window says so in a
+message box (`main::tell_failed_start`), which offers to open the folder
+of `backcord.log`; when it's that another BACKCORD has the data folder and
+doesn't answer, it says to end that one. The log has the whole error.
+
+Each start keeps a copy of `layout.json` as it read it
+(`layout.json.last`). A `layout.json` that isn't a JSON object is set aside
+as `layout.json.unread` and that copy put back, or, without one, BACKCORD
+starts with the defaults (`layout::recover`); a banner says which, until
+dismissed (`banners::settings_banner`). A missing file is a fresh start.
 
 The next start (not the preview) tells of the newest report no start has
 told of yet (`crash::unseen`, which notes its name in `crash-told`): a
@@ -129,7 +177,8 @@ so only the main window's sets the layout's. A size of nothing, as Windows
 gives a minimized window, marks it minimized (`Shell::minimized`): what
 only redraws it (the title bar's clock and readout, the Dynamic Island's
 tick, World Clock, Custom Icons' moving pictures) waits while it is, as in
-the tray (`App::window_shows`).
+the tray (`App::window_shows`). In view but not in front, the readout reads
+and redraws every 5 seconds instead of each.
 The window's size while it isn't maximized, and whether it was, are kept
 in `layout.json` (`placement`, in the desktop's own units, so the zoom
 doesn't change them) as either changes, and the next start opens with
@@ -201,8 +250,8 @@ own, which a stream hands to the event loop as messages; nothing polls.
   words go to that conversation without opening it
   (`Action::ReplyFromNotification`): made as the composer makes a message
   (Word Guard, the signature, `@silent`, emoji), then from the room's
-  composer when it's on screen, else, for a Discord channel or DM, straight
-  to Discord (`discord_text/unopened.rs`), Send Queue waiting out a
+  composer when it's on screen, else, for a Discord channel or DM, through
+  that channel off screen (`Channels::sending_in`), Send Queue waiting out a
   slowmode. One Discord refuses shows the notification of a message that
   failed to send and says so in the window. A Matrix room off screen, a
   room this account can't write in, another message still sending, or
@@ -223,6 +272,16 @@ own, which a stream hands to the event loop as messages; nothing polls.
   (`Shell::notified`, the last 20 conversations, and `Notifier::read`).
   A message of this account's that Discord refused notifies "Your message
   failed to send!" with what it said, unless its conversation is in front.
+  A message whose author's picture isn't in memory waits up to 0.6 s for it
+  (`Application::notice_picture`), so its notification isn't faceless; what
+  comes without text says what it carries ("Sent a picture", "Sent a
+  sticker"), in the window's language. A ringing call's notification stays up,
+  as Windows' incoming calls do, and goes once the call stops ringing here:
+  answered, declined, given up, or taken on another device (`Shell::rung`,
+  `Notifier::rung`). App Lock takes every notification away as it shuts, the
+  cards in the window too (`Notifier::clear`). A notification's picture is
+  written from straight RGBA whichever renderer runs
+  (`pictures::straight_pixels`).
   Settings › Notifications' Friend Gaming Activity, off unless turned on as in
   Discord, notifies "Somebody Playin'" / "{name} started playing {game}!"
   when a friend whose presence was known starts a game. An activity invite's
@@ -234,13 +293,30 @@ own, which a stream hands to the event loop as messages; nothing polls.
   requests, events, Relationship Notifier).
 - In-app notifications (`notices.rs`): while BACKCORD is in front on
   another conversation, a message that notifies shows as a card in the
-  window's bottom-right corner, with who wrote and what, as Discord's do
+  window's bottom-right corner, with the author's picture, who wrote and what
+  (its first three lines), as Discord's do
   (up to three, a newer one from the same conversation taking its card's
-  place, each going after six seconds or at its ×); a click opens the
-  conversation as a notification's does. Settings › Notifications' "Show
+  place, each sliding in from the window's edge and back out after six
+  seconds or as long as chosen, at its × or once clicked); a click opens the
+  conversation as a notification's does, and one whose conversation comes in
+  front some other way goes by itself. A thin line at a card's foot counts
+  its time down, but with Reduce motion; while the pointer is over the cards
+  none goes, and each then has the time it had left. Settings › Notifications' "Show
   in-app notifications" (`in_app_notifications`, on unless turned off)
   turns them off. Relationship and event alerts, shown on the desktop in
   front too, don't make a card.
+- Screen readers on Windows (`src/screen_reader.rs`): BACKCORD tells
+  Narrator, NVDA or JAWS, through a UI Automation notification, which
+  conversation opened, which page of Settings, which dialog, the label of
+  the field, button, switch or slider Tab goes to in one and what it's set
+  to, the server, channel or member F6 and the arrows go to, the message the
+  keyboard steps to (see [the timeline](timeline.md)), and an in-app
+  notification's words. Nothing is made or sent while no such program listens. The window's controls can't be
+  browsed by one: iced 0.14 has no accessibility tree. That would take
+  AccessKit: roles and names in iced's widget operations (`iced_core`), its
+  adapter made with each window before it shows (`iced_winit`, neither
+  vendored). The keyboard's own hold on the controls (`widgets::press`) is
+  there already.
 - Focus Mode, Phoenix's (`focus_mode`, off unless turned on): no desktop
   notifications, in-app cards or message sounds, as Do Not Disturb, whatever
   the status; a call still rings. Settings › Notifications and the account's
@@ -250,7 +326,8 @@ own, which a stream hands to the event loop as messages; nothing polls.
 - Game Mode, Phoenix's (Settings › Advanced › Enable Game Mode,
   `game_mode`, on unless turned off): while this account shows a game it
   plays (found running, or set by a game's Rich Presence) and the window
-  isn't in front, moving pictures hold still (`pictures::game_mode`) and
+  isn't in front, moving pictures show one frame in four at most, at the same speed
+  (`pictures::game_mode`, `pictures/budget.rs`), and
   what redraws on a timer of its own (meters, clocks, the typing dots,
   the Dynamic Island's glow, a DM call's ringing pulse) does so at most
   four times a second (`widgets::paced`). Video tiles, streams and the
@@ -266,15 +343,17 @@ own, which a stream hands to the event loop as messages; nothing polls.
   is linked, and in the browser otherwise.
   Each start installs the desktop entry and keeps the link handler and
   autostart entry pointing at this executable, outside the preview.
-- The title bar (`window_bar.rs`): where the desktop doesn't frame windows
-  (Windows, and desktops such as GNOME and KDE that `frame.rs` names),
-  BACKCORD draws its own; elsewhere it takes the system's.
-  Appearance's "Use the system title bar" switches, and the window is made
+- The title bar (`window_bar.rs`): on Windows, and on desktops that give
+  windows a title bar (`frame.rs` names them, GNOME and KDE among them),
+  BACKCORD draws its own; elsewhere, as on Hyprland and sway, it doesn't.
+  Performance's "Use the system title bar" switches, and the window is made
   again to take the change. The bar holds Back and Forward through the
   conversations visited (16 px arrows in 24 px boxes), the place's name
   (on the Friends page "Friends", with the people icon), the Inbox
   (Unreads and Mentions
-  of the rooms the core knows, a click going there, Relationship
+  of the rooms the core knows, a click going there, in a panel 600 px wide or
+  as wide as a narrower window allows, Bookmarks, Reminders,
+  Relationship
   Notifier's Friend Alerts, which Clear alerts empties, and while Keyword
   Notify is on its Keywords, which Clear keywords empties) and Help (18 px
   glyphs in 32 px boxes), and minimize,
@@ -291,6 +370,8 @@ own, which a stream hands to the event loop as messages; nothing polls.
   forward buttons, go back and forward too, whichever bar there is.
 - Zoom: Ctrl with + or - steps through the core's `zoom` levels, no
   further in than the window's room allows, and Ctrl+0 goes back to 100%;
+  Accessibility's Automatic forgets it (`Event::ZoomAutomatic`), so it
+  follows Windows' Text size again;
   Ctrl and the wheel step too (a notch, or 60 px of a touchpad), taken
   round the whole window (`widgets::CtrlWheel`) so nothing under the
   pointer scrolls;
@@ -329,7 +410,11 @@ own, which a stream hands to the event loop as messages; nothing polls.
   it or while the pointer stays where it last scrolled it, for 800 ms. A
   press on it stops it; put somewhere (a jump, the end, another room) it
   drops its motion, and moved by (rows measured above what's read) it
-  keeps on. Frames are asked for only while it moves. A list held to its
+  keeps on. Frames are asked for only while it moves. On Windows, it
+  scrolls as smoothly with another program in front: while the window
+  shows, BACKCORD opts out of Windows' power throttling
+  (`mr1_quiet::window_shown`), and the window's thread runs above ordinary
+  ones (`mr1_quiet::raise_window_thread`). A list held to its
   foot (the timeline, the thread beside) counts the other way round. No
   rubber band at the ends.
 - A list's scroll bar (`widgets/smooth/bar.rs`) is a thumb drawn over
@@ -375,7 +460,9 @@ nothing else in the client names a colour, but for Discord's own (the
 crown, blurple, role and name colours, the nameplates' two grounds).
 
 It's the theme `layout.json` names, with the person's custom themes from
-the same file; with none it's BACKDOOR. Settings' Appearance chooses
+the same file; with none it's BACKDOOR, whose look also fills the settings
+of Themes never set (`Prefs::defaults`, see
+[themes](../themes.md#built-in-themes)). Settings' Themes chooses
 another (see [settings](settings.md)), as does the
 window-control command `theme ID`: either writes `theme` into
 `layout.json`, leaving the rest as it was, and swaps the struct. A switch

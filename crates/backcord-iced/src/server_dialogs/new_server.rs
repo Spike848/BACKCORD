@@ -30,6 +30,27 @@ const BUTTON: f32 = 40.0;
 /// How tall a template's channels get before they scroll.
 const CHANNELS_HEIGHT: f32 = 240.0;
 
+/// The chosen icon's side.
+const ICON: f32 = 72.0;
+
+/// The picture chosen for the icon, cut square: read once for each file
+/// chosen; none for one that doesn't read.
+fn chosen_icon(path: &str) -> Option<iced::advanced::image::Handle> {
+    use std::cell::RefCell;
+    type Made = Option<(String, Option<iced::advanced::image::Handle>)>;
+    thread_local! {
+        static MADE: RefCell<Made> = const { RefCell::new(None) };
+    }
+    MADE.with_borrow_mut(|made| {
+        if made.as_ref().is_none_or(|(of, _)| of != path) {
+            // Twice its size, sharp on a scaled screen.
+            let picture = crate::rail::square_picture(path, 2 * ICON as u32);
+            *made = Some((path.to_owned(), picture));
+        }
+        made.as_ref().and_then(|(_, picture)| picture.clone())
+    })
+}
+
 fn act(action: NewServerAction) -> Message {
     message(Event::NewServer(action))
 }
@@ -138,7 +159,11 @@ impl<'a> View<'a> {
             }
             NewServerStep::Template => {
                 let template = dialog.template.as_ref()?;
-                body.push(self.cx.look.dialog_head(t(&template.name), close.clone()));
+                body.push(
+                    self.cx
+                        .look
+                        .dialog_head(template.name.as_str(), close.clone()),
+                );
                 if let Some(description) = &template.description {
                     body.push(form::note(theme, description.as_str()));
                 }
@@ -161,9 +186,12 @@ impl<'a> View<'a> {
                     });
                 }
                 body.push(
-                    container(scroll_view(channels).width(Length::Fill))
-                        .max_height(CHANNELS_HEIGHT)
-                        .into(),
+                    container(
+                        scroll_view(channels.padding(iced::Padding::ZERO.right(12)))
+                            .width(Length::Fill),
+                    )
+                    .max_height(CHANNELS_HEIGHT)
+                    .into(),
                 );
                 if !template.roles.is_empty() {
                     body.push(form::note(
@@ -190,28 +218,55 @@ impl<'a> View<'a> {
                         tr("Give your new server a personality with a name and an icon. You can always change it later."),
                     ),
                 ]);
-                let icon = dialog.icon.as_deref().map_or_else(
-                    || tr("No icon").to_owned(),
-                    |path| {
-                        std::path::Path::new(path)
-                            .file_name()
-                            .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
-                    },
-                );
+                // The server as the rail will show it: the picture chosen,
+                // or the name's letters as it's typed.
+                let picture = dialog.icon.as_deref().and_then(chosen_icon);
+                let words = match dialog.icon.as_deref() {
+                    None => tr("No icon").to_owned(),
+                    Some(path) => std::path::Path::new(path)
+                        .file_name()
+                        .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
+                };
+                let (ground, radius) = (theme.sunken, crate::rail::icon_radius(ICON * 0.3));
+                let face: Element<'a, Message> = match picture {
+                    Some(picture) => crate::widgets::Pic::square(picture, ICON)
+                        .radius(radius)
+                        .into(),
+                    None => container(
+                        text(crate::rail::server_initials(&dialog.name))
+                            .size(26)
+                            .font(BOLD)
+                            .color(theme.text),
+                    )
+                    .center(ICON)
+                    .style(move |_| crate::style::rounded(ground, radius))
+                    .into(),
+                };
+                let mut choose = row![
+                    iced::widget::mouse_area(face)
+                        .interaction(iced::mouse::Interaction::Pointer)
+                        .on_press(message(Event::NewServerIcon)),
+                    container(form::note::<Message>(theme, words)).width(Length::Fill),
+                    action(
+                        theme,
+                        tr("Upload"),
+                        Kind::Plain,
+                        Some(message(Event::NewServerIcon))
+                    ),
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center);
+                if dialog.icon.is_some() {
+                    choose = choose.push(action(
+                        theme,
+                        tr("Remove"),
+                        Kind::Ghost,
+                        Some(act(NewServerAction::Icon(None))),
+                    ));
+                }
                 body.extend([
                     form::heading(theme, tr("ICON")),
-                    row![
-                        container(form::note::<Message>(theme, icon)).width(Length::Fill),
-                        action(
-                            theme,
-                            tr("Upload"),
-                            Kind::Plain,
-                            Some(message(Event::NewServerIcon))
-                        ),
-                    ]
-                    .spacing(8)
-                    .align_y(Alignment::Center)
-                    .into(),
+                    choose.into(),
                     form::heading(theme, tr("SERVER NAME")),
                     form::field(theme, NAME_FIELD, "", &dialog.name)
                         .padding([8.0, 10.0])
@@ -235,7 +290,7 @@ impl<'a> View<'a> {
             }
         }
         if let Some(error) = &dialog.error {
-            body.push(form::note_in(t(error), theme.danger));
+            body.push(form::note_in(t(error), theme.danger_text));
         }
         if !foot.is_empty() {
             body.push(buttons(foot));

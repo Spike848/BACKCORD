@@ -585,6 +585,8 @@ pub(super) fn name_style_view<'a>(
     };
     let backdrop = mouse_area(
         container(Space::new())
+            // Tab stays in the window over it (`app::focus`).
+            .id(iced::widget::Id::new(controls::DIMMED))
             .width(Length::Fill)
             .height(Length::Fill)
             .style(move |_| crate::style::fill(dim)),

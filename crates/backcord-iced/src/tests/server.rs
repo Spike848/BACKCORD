@@ -160,7 +160,7 @@ fn server_settings_open_from_the_menu_and_hold_their_changes_until_saved() {
         ServerSettingsPage::Profile(ServerProfile {
             name: "Test".into(),
             description: "Hi\nthere\nin\nfive\nlines".into(),
-            icon: None,
+            ..Default::default()
         }),
     );
     assert!(!shows(&app, "Loading..."));
@@ -235,7 +235,7 @@ fn roles_lock_what_ranks_above_her_and_the_permissions_she_lacks() {
             ..Default::default()
         }),
     );
-    assert!(shows(&app, "ROLES – 3"));
+    assert!(shows(&app, "Roles – 3"));
     for name in ["Leads", "Staff", "Crew"] {
         assert!(shows(&app, name), "{name}");
     }
@@ -312,9 +312,11 @@ fn roles_lock_what_ranks_above_her_and_the_permissions_she_lacks() {
     interact(&mut app, |ui| {
         ui.click("Display").expect("the Display tab");
     });
-    assert!(shows(&app, "ROLE STYLE"));
+    assert!(shows(&app, "Role Style"));
     assert!(shows(&app, "Unlock new role styles with Boosting."));
-    assert!(shows(&app, "rocks are really old"));
+    assert!(present(&app, "rocks are really old"));
+    // The other roles stay beside the editor.
+    assert!(shows(&app, "Back") && shows(&app, "Leads") && shows(&app, "@everyone"));
     interact(&mut app, |ui| {
         ui.click("Holographic").expect("Holographic");
     });
@@ -402,6 +404,81 @@ fn a_role_dragged_by_its_handle_moves_in_the_list() {
     assert!(shows(&app, "Save Changes"));
 }
 
+#[test]
+fn a_roles_menu_opens_on_a_right_click_and_its_icon_takes_an_emoji_from_the_picker() {
+    // Her own server, whose boosts give roles icons.
+    let (mut app, _folder) = discord_server(0, |server, _| {
+        server.owner_id = Some("1".into());
+    });
+    app.shell.frame = iced::Size::new(app.shell.frame.width, 1600.0);
+    let role = |id: &str, name: &str, position: i64| RoleDetail {
+        id: id.into(),
+        name: name.into(),
+        position,
+        ..Default::default()
+    };
+    open_settings(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("Roles").expect("Roles");
+    });
+    load(
+        &mut app,
+        SettingsSection::Roles,
+        ServerSettingsPage::Roles(ServerRoles {
+            roles: vec![role("30", "Crew", 1), role("10", "@everyone", 0)],
+            role_icons: true,
+            ..Default::default()
+        }),
+    );
+    interact(&mut app, |ui| {
+        let crew = text_bounds(ui, "Crew");
+        ui.point_at(crew.center());
+        ui.simulate([iced::Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Right,
+        ))]);
+    });
+    assert!(shows(&app, "Duplicate Role") && shows(&app, "Copy Role ID"));
+    interact(&mut app, |ui| {
+        ui.click("Copy Role ID").expect("Copy Role ID");
+    });
+    assert!(shows(&app, "Copied!"), "the menu says so first");
+    let _ = app.update(Message::ServerSettings(
+        crate::server_settings::Event::CopiedDone("30".into()),
+    ));
+    assert!(!shows(&app, "Duplicate Role"), "then closes");
+    interact(&mut app, |ui| {
+        let crew = text_bounds(ui, "Crew");
+        ui.point_at(crew.center());
+        ui.simulate([iced::Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Right,
+        ))]);
+    });
+    escape(&mut app);
+    assert!(!shows(&app, "Copy Role ID"), "Escape closes the menu alone");
+
+    interact(&mut app, |ui| {
+        ui.click("Crew").expect("Crew's row");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Choose Emoji").expect("Choose Emoji");
+    });
+    assert!(matches!(
+        app.win.picker.get().map(|picker| &picker.target),
+        Some(crate::picker::Target::RoleIcon(_))
+    ));
+    escape(&mut app);
+    assert!(!app.win.picker.is_open());
+    let _ = app.update(crate::server_settings::roles::icon_emoji("🐸".into()));
+    match page(&app) {
+        SettingsPage::Roles(page) => {
+            let draft = page.open.as_ref().expect("Crew open");
+            assert_eq!(draft.emoji.as_deref(), Some("🐸"));
+        }
+        _ => panic!("not Roles"),
+    }
+    assert!(shows(&app, "Remove Icon"));
+}
+
 /// Where the text in view that reads `text` is.
 fn text_bounds(ui: &mut iced_test::Simulator<'_, Message>, text: &str) -> iced::Rectangle {
     ui.find(text)
@@ -429,12 +506,13 @@ fn moderation_shows_safety_setup_and_bans_as_discords_pages_do() {
         |_, _| {},
     );
     open_settings(&mut app);
-    for page in ["MODERATION", "Safety Setup", "Bans"] {
+    for page in ["Moderation", "Safety Setup", "Bans"] {
         assert!(shows(&app, page), "{page}");
     }
 
-    // Safety Setup: Discord's levels, and the 2FA switch only its owner
-    // moves.
+    // Safety Setup: a Community server's checklist, whose Edit opens a
+    // part: Discord's levels there, and the 2FA switch only its owner moves.
+    app.shell.frame = iced::Size::new(app.shell.frame.width, 1200.0);
     interact(&mut app, |ui| {
         ui.click("Safety Setup").expect("Safety Setup");
     });
@@ -447,6 +525,27 @@ fn moderation_shows_safety_setup_and_bans_as_discords_pages_do() {
             ..Default::default()
         }),
     );
+    for part in [
+        "Raid Protection and CAPTCHA",
+        "5 of 5 enabled",
+        "Permissions",
+        "AutoMod",
+    ] {
+        assert!(shows(&app, part), "{part}");
+    }
+    let settings = |event| Message::ServerSettings(event);
+    use crate::server_settings::{Drop, Event as Settings, SafetyPart};
+    // AutoMod's rules are counted once Discord sends them.
+    load(
+        &mut app,
+        SettingsSection::AutoMod,
+        ServerSettingsPage::AutoMod(vec![]),
+    );
+    assert!(shows(&app, "0 of 5 enabled"));
+    let _ = app.update(settings(Settings::Safety(Some(SafetyPart::Messages))));
+    // The level chosen in its pill; the others in the dialog it opens.
+    assert!(shows(&app, "Back") && shows(&app, "Medium") && !shows(&app, "Highest"));
+    let _ = app.update(settings(Settings::Drop(Drop::SafetyLevel)));
     for level in ["None", "Low", "Medium", "High", "Highest"] {
         assert!(shows(&app, level), "{level}");
     }
@@ -510,6 +609,19 @@ fn moderation_shows_safety_setup_and_bans_as_discords_pages_do() {
         assert!(shows(&app, name), "{name}");
     }
     assert!(!shows(&app, "Page 1 of 1"), "no pager for one page");
+    // The search's X shows once something is typed, and empties it.
+    let typed = |app: &App| match page(app) {
+        SettingsPage::Bans(page) => page.query.clone(),
+        _ => panic!("not Bans"),
+    };
+    let _ = app.update(settings(Settings::Ban(
+        backcord_core::application::BanInput::Query("mal".into()),
+    )));
+    assert_eq!(typed(&app), "mal");
+    let _ = app.update(settings(Settings::Ban(
+        backcord_core::application::BanInput::Query(String::new()),
+    )));
+    assert_eq!(typed(&app), "");
     interact(&mut app, |ui| {
         ui.click("trent").expect("trent's row");
     });
@@ -653,6 +765,95 @@ fn an_age_restricted_channel_asks_first_and_the_server_is_remembered() {
     );
 }
 
+/// Opened from the Favorites it asks all the same: the server is the
+/// channel's, not the list's.
+#[test]
+fn an_age_restricted_favorite_asks_too() {
+    use backcord_core::application::{Action, Navigation};
+    let (mut app, _folder) = discord_server(0, |server, _| {
+        server.text_channels[0].nsfw = true;
+    });
+    app.client
+        .dispatch(Action::Navigate(Navigation::Server(SERVER.into())));
+    app.client
+        .dispatch(Action::SelectRoom("discord:10:11".into()));
+    app.client.app.state.navigation = Navigation::Favorites;
+    assert!(crate::age_gate::view(app.ctx()).is_some());
+    let _ = crate::age_gate::update(&mut app, crate::age_gate::Event::Continue);
+    assert!(app.layout.age_restricted_servers.contains(SERVER));
+    assert!(crate::age_gate::view(app.ctx()).is_none());
+}
+
+#[test]
+fn a_spoiler_channel_asks_first_and_is_remembered_alone() {
+    use backcord_core::application::{Action, Navigation};
+    let (mut app, folder) = discord_server(0, |server, _| {
+        server.text_channels[0].spoiler = true;
+        server.text_channels[0].nsfw = true;
+    });
+    app.client
+        .dispatch(Action::Navigate(Navigation::Server(SERVER.into())));
+    app.client
+        .dispatch(Action::SelectRoom("discord:10:11".into()));
+    let _ = app.sync();
+    // Age-restricted too: that's asked first, then the spoiler.
+    assert!(shows(&app, "Age-Restricted Channel"));
+    interact(&mut app, |ui| {
+        ui.click("Continue").expect("Continue");
+    });
+    assert!(!shows(&app, "Age-Restricted Channel"));
+    for words in [
+        "Spoiler Channel",
+        "This channel is marked as a spoiler. Do you wish to see it?",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    let asks = |app: &App| {
+        let state = app.client.state();
+        crate::age_gate::asks(state, state.selected_room().expect("the room"), &app.layout)
+    };
+    assert!(asks(&app));
+    interact(&mut app, |ui| {
+        ui.click("Continue").expect("Continue");
+    });
+    assert!(!shows(&app, "Spoiler Channel"));
+    assert!(!asks(&app));
+    crate::layout::flush(folder.path());
+    let layout: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(folder.path().join("layout.json")).expect("the layout"),
+    )
+    .expect("JSON");
+    assert_eq!(
+        layout["spoiler_channels"],
+        serde_json::json!(["discord:10:11"])
+    );
+}
+
+/// With Show All Channels off, a channel left out that mentions this
+/// account shows over the categories, as Discord's client suggests it.
+#[test]
+fn a_channel_not_followed_that_mentions_her_shows_as_suggested() {
+    use backcord_core::application::{Action, Navigation};
+    let unfollowed = |follows: bool| {
+        let (mut app, folder) = discord_server(0, |server, marks| {
+            server.community = true;
+            let settings = Arc::make_mut(&mut marks.notifications);
+            settings.flags = 1 << 14;
+            if follows {
+                settings.overrides.entry("11".into()).or_default().flags = 1 << 12;
+            }
+        });
+        app.client
+            .dispatch(Action::Navigate(Navigation::Server(SERVER.into())));
+        let _ = app.sync();
+        (app, folder)
+    };
+    let (app, _folder) = unfollowed(false);
+    assert!(shows(&app, "SUGGESTED") && shows(&app, "general"));
+    let (app, _folder) = unfollowed(true);
+    assert!(!shows(&app, "SUGGESTED") && shows(&app, "general"));
+}
+
 /// An account whose age Discord hasn't confirmed can't go on into an
 /// age-restricted channel: the gate offers Confirm Age, which starts
 /// Discord's age check, in place of Continue.
@@ -737,57 +938,65 @@ fn automod_lists_its_rules_and_makes_a_kind_still_free() {
     };
     let (mut app, _folder) = discord_server(permission::MANAGE_GUILD, |_, _| {});
     open_settings(&mut app);
-    for page in ["MODERATION", "Safety Setup", "AutoMod"] {
+    for page in ["Moderation", "Safety Setup", "AutoMod"] {
         assert!(shows(&app, page), "{page}");
     }
     interact(&mut app, |ui| {
         ui.click("AutoMod").expect("AutoMod");
     });
+    // A timeout set elsewhere, of a length the form's list hasn't.
+    let mut words = rule("901", "Words", AutomodKind::Keyword);
+    words.keywords = vec!["bad".into()];
+    words.actions = vec![AutomodAction::Timeout { seconds: 7200 }];
     load(
         &mut app,
         SettingsSection::AutoMod,
-        ServerSettingsPage::AutoMod(vec![
-            rule("900", "No spam", AutomodKind::Spam),
-            rule("901", "Words", AutomodKind::Keyword),
-        ]),
+        ServerSettingsPage::AutoMod(vec![rule("900", "No spam", AutomodKind::Spam), words]),
     );
+    app.shell.frame = iced::Size::new(app.shell.frame.width, 2000.0);
+    assert!(shows(&app, "2 hours"), "on its card");
     for words in [
+        "Members",
+        "Block Words in Member Profile Names",
+        "Set Up",
+        "block member interactions",
+        "Content",
         "No spam",
-        "Block Suspected Spam Content",
         "Words",
-        "Block Custom Words",
-        "Create Rule",
+        "block message",
+        "Create Block Custom Words",
     ] {
         assert!(shows(&app, words), "{words}");
     }
+    for words in ["No spam", "Create Block Custom Words"] {
+        assert!(super::tabs_to(&app, words), "Tab reaches {words}");
+    }
+    assert!(
+        !shows(&app, "Block Suspected Spam Content"),
+        "the server has its spam rule"
+    );
 
-    // Create Rule offers the kinds still free: the server has its spam rule.
-    interact(&mut app, |ui| {
-        ui.click("Create Rule").expect("Create Rule");
-    });
-    assert!(shows(&app, "CHOOSE A RULE TYPE"));
-    assert!(shows(
-        &app,
-        "Block messages with too many role and user mentions."
-    ));
-    assert!(!shows(&app, "Block messages Discord suspects are spam."));
-    interact(&mut app, |ui| {
-        ui.click("Block Mention Spam").expect("Block Mention Spam");
-    });
+    // Set Up opens the form in the kind's place.
+    app.client.dispatch(Action::Automod(AutomodInput::Kind(
+        AutomodKind::MentionSpam,
+    )));
+    let _ = app.sync();
+    assert!(shows(&app, "Words"), "the other rules stay");
     for words in [
-        "RULE NAME",
-        "MENTION LIMIT",
-        "Mention raid protection",
-        "ACTIONS",
+        "Rule Name",
+        "Configure limits",
+        "Unique mentions (role + user) per message",
+        "Enable mention raid detection",
+        "Choose a response",
         "Block message",
-        "Time out the member",
+        "Timeout member",
         "Allow certain roles or channels (optional)",
         "Roles (0)",
         "Channels (0)",
     ] {
         assert!(shows(&app, words), "{words}");
     }
-    assert!(!shows(&app, "KEYWORDS"), "not for mentions");
+    assert!(!shows(&app, "Choose your words"), "not for mentions");
     interact(&mut app, |ui| {
         ui.click("Roles (0)").expect("the exempt roles' list");
     });
@@ -796,8 +1005,7 @@ fn automod_lists_its_rules_and_makes_a_kind_still_free() {
     let _ = app.sync();
     assert!(shows(&app, "Roles (1)"), "a role exempt");
     interact(&mut app, |ui| {
-        ui.click("Time out the member")
-            .expect("Time out the member");
+        ui.click("Timeout member").expect("Timeout member");
     });
     assert!(shows(&app, "60 seconds"), "the timeout's length");
     app.client.dispatch(Action::Automod(AutomodInput::Save));
@@ -819,22 +1027,31 @@ fn automod_lists_its_rules_and_makes_a_kind_still_free() {
     });
     let _ = app.sync();
     assert!(automod(&app).form.is_none());
-    assert!(shows(&app, "Mentions") && shows(&app, "Block Mention Spam"));
+    assert!(shows(&app, "Mentions") && !shows(&app, "Block Mention Spam"));
 
-    // Delete asks first, and Escape takes the question back.
-    interact(&mut app, |ui| {
-        ui.click("Delete").expect("Delete");
-    });
+    // More's Delete Rule asks first, and Escape takes the question back.
+    let act = |app: &mut App, input| {
+        app.client.dispatch(Action::Automod(input));
+        let _ = app.sync();
+    };
+    act(&mut app, AutomodInput::Menu("900".into()));
+    assert!(automod(&app).picking);
+    act(&mut app, AutomodInput::Delete("900".into()));
     for words in [
-        "Delete Rule",
-        "Delete the rule No spam? This can't be undone.",
+        "Remove Rule",
+        "Are you sure you want to remove the \"No spam\" AutoMod rule?",
     ] {
         assert!(shows(&app, words), "{words}");
     }
     escape(&mut app);
     let _ = app.sync();
-    assert!(!shows(&app, "Delete Rule"));
+    assert!(!shows(&app, "Remove Rule"));
     assert_eq!(automod(&app).rules.len(), 3);
+
+    act(&mut app, AutomodInput::Edit("901".into()));
+    assert!(shows(&app, "2 hours"), "in its form too");
+    let form = automod(&app).form.expect("the form");
+    assert_eq!(form.timeout_seconds, 7200);
 }
 
 #[test]
@@ -842,7 +1059,7 @@ fn audit_log_shows_rows_that_open_their_numbered_lines() {
     use backcord_core::chat::{AuditEntry, AuditLog, AuditUser};
     let (mut app, _folder) = discord_server(permission::VIEW_AUDIT_LOG, |_, _| {});
     open_settings(&mut app);
-    for page in ["MODERATION", "Audit Log", "Bans"] {
+    for page in ["Moderation", "Audit Log", "Bans"] {
         assert!(shows(&app, page), "{page}");
     }
     interact(&mut app, |ui| {
@@ -886,6 +1103,10 @@ fn audit_log_shows_rows_that_open_their_numbered_lines() {
     };
     assert_eq!(log(&app).rows.len(), 2);
     assert!(shows(&app, "All Users") && shows(&app, "All Actions"));
+    // Tab reaches the two filters and a row that opens.
+    for words in ["All Users", "All Actions", "day at "] {
+        assert!(super::tabs_to(&app, words), "{words}");
+    }
     // A minute ago: yesterday's in the first minute after midnight. The
     // kick is the newest, the first row.
     let when = |app: &mut App| {
@@ -927,6 +1148,16 @@ fn audit_log_shows_rows_that_open_their_numbered_lines() {
         ui.click("All Users").expect("the user filter");
     });
     assert!(shows(&app, "alice"));
+    // Its search leaves only the names that hold what's typed.
+    let search = |app: &mut App, words: &str| {
+        let _ = app.update(Message::ServerSettings(
+            crate::server_settings::Event::Filter(words.into()),
+        ));
+    };
+    search(&mut app, "ALI");
+    assert!(shows(&app, "alice"));
+    search(&mut app, "zed");
+    assert!(!shows(&app, "alice") && shows(&app, "No results found"));
     interact(&mut app, |ui| {
         ui.click("All Users").expect("the user filter");
     });
@@ -935,6 +1166,10 @@ fn audit_log_shows_rows_that_open_their_numbered_lines() {
     interact(&mut app, |ui| {
         ui.click("All Actions").expect("the action filter");
     });
+    assert!(shows(&app, "Create Channel"), "opened unsearched");
+    search(&mut app, "kick");
+    assert!(shows(&app, "Kick Member") && !shows(&app, "Create Channel"));
+    search(&mut app, "");
     interact(&mut app, |ui| {
         ui.click("Create Channel").expect("Create Channel");
     });
@@ -966,14 +1201,26 @@ fn members_and_invites_list_as_discords_pages_do() {
         },
     );
     open_settings(&mut app);
-    for page in ["PEOPLE", "Members", "Invites"] {
+    for page in ["People", "Members", "Invites"] {
         assert!(shows(&app, page), "{page}");
     }
 
     // Members: a moderator joined three days ago, timed out, and someone
     // whose join Discord doesn't know.
+    // The page's row in the settings: the channel list under them has a
+    // Members of its own, drawn before it.
     interact(&mut app, |ui| {
-        ui.click("Members").expect("Members");
+        let mut at = None;
+        let _ = ui.find(|candidate: iced_test::selector::Candidate<'_>| {
+            if let iced_test::selector::Candidate::Text { content, .. } = &candidate
+                && *content == "Members"
+            {
+                at = candidate.visible_bounds().map(|bounds| bounds.center());
+            }
+            None::<()>
+        });
+        ui.point_at(at.expect("Members"));
+        ui.simulate(iced_test::simulator::click());
     });
     let now = backcord_core::clock::now_ms();
     let member = |id: &str, name: &str, roles: &[&str], joined_by| ListedMember {
@@ -989,6 +1236,8 @@ fn members_and_invites_list_as_discords_pages_do() {
         unusual_dms: false,
         spammer: false,
         quarantined: false,
+        pending: false,
+        bypassed: false,
         joined_by,
         bot: false,
     };
@@ -1009,7 +1258,8 @@ fn members_and_invites_list_as_discords_pages_do() {
     );
     for words in [
         "Recent Members",
-        "JOIN METHOD",
+        "Join Method",
+        "Joined Discord",
         "Mallory",
         "mallory",
         "Mods",
@@ -1062,10 +1312,11 @@ fn members_and_invites_list_as_discords_pages_do() {
     assert_eq!(members(&app).text, "mal");
     assert!(shows(&app, "Search Results"));
 
-    // An order starts again.
+    // An order starts again, from Sort's menu.
     interact(&mut app, |ui| {
-        ui.click("Member Since (Newest first)").expect("the order");
+        ui.click("Sort").expect("Sort");
     });
+    assert!(shows(&app, "Member Since (Newest first)"));
     interact(&mut app, |ui| {
         ui.click("Member Since (Oldest first)")
             .expect("Oldest first");
@@ -1073,6 +1324,33 @@ fn members_and_invites_list_as_discords_pages_do() {
     let sorted = members(&app);
     assert!(sorted.fetching() && sorted.members.is_empty() && sorted.sort == 2);
     assert!(shows(&app, "Showing ... members"));
+
+    // Signals' heading opens its filter, which stays open while ticked.
+    interact(&mut app, |ui| {
+        ui.click("Signals").expect("the Signals heading");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Quarantined").expect("Quarantined");
+    });
+    assert_eq!(
+        members(&app).filters.signals,
+        [backcord_core::chat::MemberSignal::Quarantined]
+    );
+    assert!(shows(&app, "Timed Out"));
+    escape(&mut app);
+    assert!(!shows(&app, "Timed Out"));
+    interact(&mut app, |ui| {
+        ui.click("Clear").expect("Clear");
+    });
+    assert!(!members(&app).filters.any());
+
+    // Roles' has a search of its own.
+    interact(&mut app, |ui| {
+        ui.click("Roles").expect("the Roles heading");
+    });
+    let _ = app.update(Message::ServerSettings(Settings::Filter("help".into())));
+    assert!(shows(&app, "Helpers") && !shows(&app, "Mods"));
+    escape(&mut app);
 
     // Invites: by inviter, counting down, and Security Actions.
     interact(&mut app, |ui| {
@@ -1091,7 +1369,7 @@ fn members_and_invites_list_as_discords_pages_do() {
         max_uses,
         expires,
         roles: vec!["20".into()],
-        bypass: false,
+        bypass: max_uses == 0,
     };
     load(
         &mut app,
@@ -1105,13 +1383,15 @@ fn members_and_invites_list_as_discords_pages_do() {
         },
     );
     for words in [
-        "ACTIVE INVITE LINKS",
+        "Active invite links",
+        "Invite Code",
         "Pause Invites",
         "Create Invite Link",
         "bob",
         "carol",
         "3/10",
         "∞",
+        "Bypass Join Applications",
     ] {
         assert!(shows(&app, words), "{words}");
     }
@@ -1136,8 +1416,92 @@ fn members_and_invites_list_as_discords_pages_do() {
 }
 
 #[test]
+fn applications_open_beside_who_applied_and_say_what_was_decided() {
+    use backcord_core::{
+        application::ApplicationInput,
+        chat::{ApplicationStatus, JoinRequest},
+    };
+
+    use crate::server_settings::Event as Settings;
+    let (mut app, _folder) = discord_server(
+        permission::KICK_MEMBERS | permission::MANAGE_GUILD,
+        |_, _| {},
+    );
+    open_settings(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("Member Applications")
+            .expect("Member Applications");
+    });
+    let frank = JoinRequest {
+        id: "70".into(),
+        user_id: "1400000000000000006".into(),
+        user: "Free Nitro".into(),
+        username: "frank".into(),
+        created_ms: 1_790_000_000_000,
+        answers: vec![("Why do you want to join?".into(), "To meet people".into())],
+        ..Default::default()
+    };
+    load(
+        &mut app,
+        SettingsSection::Applications,
+        ServerSettingsPage::Applications {
+            requests: vec![frank.clone()],
+            total: 1,
+        },
+    );
+    for words in ["Pending (1)", "Rejected", "Approved", "Applied", "frank"] {
+        assert!(shows(&app, words), "{words}");
+    }
+    assert!(!shows(&app, "To meet people"), "closed");
+
+    // A row opens to the answers, the account, and what may be decided.
+    interact(&mut app, |ui| {
+        ui.click("Free Nitro").expect("Frank's row");
+    });
+    for words in ["To meet people", "Approve", "Reject", "Application Date"] {
+        assert!(shows(&app, words), "{words}");
+    }
+
+    // A rejected one says by whom and why.
+    let _ = app.update(Message::ServerSettings(Settings::Application(
+        ApplicationInput::Tab(ApplicationStatus::Rejected),
+    )));
+    app.client.apply(Event::ApplicationsLoaded {
+        server: SERVER.into(),
+        status: ApplicationStatus::Rejected,
+        result: Ok((
+            vec![JoinRequest {
+                reviewed_ms: 1_790_000_100_000,
+                reviewed_by: Some("Alice".into()),
+                rejection_reason: Some("Spam".into()),
+                ..frank
+            }],
+            1,
+        )),
+    });
+    let _ = app.sync();
+    assert!(shows(&app, "Reviewed"));
+    interact(&mut app, |ui| {
+        ui.click("Free Nitro").expect("Frank's row");
+    });
+    assert!(shows(&app, "Reason: Spam") && !shows(&app, "Approve"));
+
+    // None on a tab.
+    app.client.apply(Event::ApplicationsLoaded {
+        server: SERVER.into(),
+        status: ApplicationStatus::Rejected,
+        result: Ok((vec![], 0)),
+    });
+    let _ = app.sync();
+    assert!(shows(&app, "There are no rejected applications."));
+}
+
+#[test]
 fn community_and_template_pages_show_as_discords_do() {
-    use backcord_core::{application::CommunityPage, chat::GuildSettings};
+    use backcord_core::{
+        application::{CommunityInput, CommunityPage},
+        chat::GuildSettings,
+    };
     let (mut app, _folder) = discord_server(0, |server, _| {
         server.owner_id = Some("1".into());
     });
@@ -1158,12 +1522,18 @@ fn community_and_template_pages_show_as_discords_do() {
         SettingsSection::Community,
         ServerSettingsPage::Guild(GuildSettings::default()),
     );
-    for words in ["Grow your community", "Keep members engaged", "Get Started"] {
+    for words in [
+        "Are you building a Community?",
+        "Grow your community",
+        "Keep members engaged",
+    ] {
         assert!(shows(&app, words), "{words}");
     }
-    interact(&mut app, |ui| {
-        ui.click("Get Started").expect("Get Started");
-    });
+    // Its button reads as the page's row in the column does.
+    let _ = app.update(Message::ServerSettings(
+        crate::server_settings::Event::Community(CommunityInput::EnableOpen),
+    ));
+    assert!(shows(&app, "1. Safety Check"), "the steps");
     assert!(shows(&app, "Keep your community safe"));
     let form = |app: &App| match page(app) {
         SettingsPage::Community(page) => page.enable.clone().expect("the form"),
@@ -1198,12 +1568,153 @@ fn community_and_template_pages_show_as_discords_do() {
     );
     for words in [
         "Templates will copy:",
-        "• Roles and permissions",
+        "Roles and permissions",
         "Templates will not copy:",
         "Generate Template",
     ] {
         assert!(shows(&app, words), "{words}");
     }
+}
+
+#[test]
+fn the_welcome_screen_and_onboarding_preview_what_members_get() {
+    use backcord_core::{
+        application::{CommunityInput, OnboardingPage, WelcomePage},
+        chat::{OnboardingSetup, WelcomeChannel, WelcomeScreen},
+    };
+
+    use crate::server_settings::Event as Settings;
+    let (mut app, _folder) = discord_server(0, |server, _| {
+        server.owner_id = Some("1".into());
+        server.community = true;
+    });
+    app.shell.frame = iced::Size::new(app.shell.frame.width, 1400.0);
+    open_settings(&mut app);
+
+    // The Welcome Screen: a channel's emoji from the picker, and Preview.
+    interact(&mut app, |ui| {
+        ui.click("Welcome Screen").expect("Welcome Screen");
+    });
+    load(
+        &mut app,
+        SettingsSection::WelcomeScreen,
+        ServerSettingsPage::WelcomeScreen(WelcomeScreen {
+            enabled: true,
+            channels: vec![WelcomeChannel {
+                channel: "11".into(),
+                description: "Say hello".into(),
+                ..WelcomeChannel::default()
+            }],
+            ..WelcomeScreen::default()
+        }),
+    );
+    for words in [
+        "Your Welcome Screen is up and running.",
+        "Welcome to Test",
+        "Top things to do",
+        "Say hello",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    let welcome = |app: &App| match page(app) {
+        SettingsPage::WelcomeScreen(page) => WelcomePage::clone(page),
+        _ => panic!("not the Welcome Screen"),
+    };
+    let _ = app.update(crate::server_settings::trait_emoji(0, "🎉".into()));
+    assert_eq!(
+        welcome(&app).draft.channels[0].emoji_name.as_deref(),
+        Some("🎉")
+    );
+    interact(&mut app, |ui| {
+        ui.click("Preview").expect("Preview");
+    });
+    assert!(shows(&app, "First things to do in the server"));
+    escape(&mut app);
+    assert!(!present(&app, "First things to do in the server"));
+    assert!(app.client.state().server_settings.is_some(), "still open");
+    let _ = app.update(Message::ServerSettings(Settings::Undo));
+
+    // Onboarding, never set up: what it is, then its parts one by one.
+    interact(&mut app, |ui| {
+        ui.click("Onboarding").expect("Onboarding");
+    });
+    load(
+        &mut app,
+        SettingsSection::Onboarding,
+        ServerSettingsPage::Onboarding(OnboardingSetup::default()),
+    );
+    assert!(shows(&app, "Welcome new members with Onboarding"));
+    interact(&mut app, |ui| {
+        ui.click("Get Started").expect("Get Started");
+    });
+    let empty = "Add some channels that all users will see!";
+    assert!(shows(&app, "1. Default Channels") && shows(&app, empty));
+    let _ = app.update(Message::ServerSettings(Settings::Community(
+        CommunityInput::DefaultChannel("11".into()),
+    )));
+    assert!(!present(&app, empty), "the channel's in the list");
+    interact(&mut app, |ui| {
+        ui.click("Next").expect("Next");
+    });
+    assert!(shows(&app, "Pre-join Questions") && shows(&app, "Post-join Questions"));
+    assert!(super::tabs_to(&app, "Add a Question"));
+    interact(&mut app, |ui| {
+        ui.click("Add a Question").expect("Add a Question");
+    });
+    let example = "What off-topic channels do you want?";
+    interact(&mut app, |ui| {
+        ui.click(example).expect("an example");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Add an answer").expect("Add an answer");
+    });
+    assert!(shows(&app, "Done"), "the new answer opens");
+    let onboarding = |app: &App| match page(app) {
+        SettingsPage::Onboarding(page) => OnboardingPage::clone(page),
+        _ => panic!("not Onboarding"),
+    };
+    let prompt = &onboarding(&app).draft.prompts[0];
+    assert!(prompt.in_onboarding && prompt.title == example);
+    assert_eq!(prompt.options.len(), 1);
+    // The overview has the switch, and previews the question.
+    interact(&mut app, |ui| {
+        ui.click("Next").expect("Next");
+    });
+    assert!(shows(&app, "Onboarding is Disabled"));
+    assert!(shows(&app, "You have 1 Default Channel"));
+    interact(&mut app, |ui| {
+        ui.click("Preview").expect("Preview");
+    });
+    assert!(shows(&app, "Question 1 of 1") && shows(&app, example));
+}
+
+#[test]
+fn app_directory_opens_from_the_settings_column() {
+    use backcord_core::application::DmScreen;
+    let (mut app, _folder) = discord_server(permission::MANAGE_GUILD, |_, _| {});
+    app.shell.frame = iced::Size::new(app.shell.frame.width, 1200.0);
+    open_settings(&mut app);
+    // The DM home's own row, under the settings, reads the same: the
+    // column's comes last.
+    interact(&mut app, |ui| {
+        let mut row = None;
+        let _ = ui.find(|candidate: iced_test::selector::Candidate<'_>| {
+            if let iced_test::selector::Candidate::Text {
+                content: "App Directory",
+                visible_bounds: Some(bounds),
+                ..
+            } = candidate
+            {
+                row = Some(bounds.center());
+            }
+            None::<()>
+        });
+        ui.point_at(row.expect("App Directory"));
+        let _ = ui.simulate(iced_test::simulator::click());
+    });
+    let state = app.client.state();
+    assert!(state.server_settings.is_none(), "the settings closed");
+    assert_eq!(state.dm_screen, Some(DmScreen::Apps));
 }
 
 #[test]
@@ -1230,7 +1741,7 @@ fn delete_server_ends_the_owners_sidebar_and_asks_for_the_name() {
         Some(Ownership::Delete(ask)) => assert!(ask.by_name, "without 2FA"),
         other => panic!("not Delete Server: {other:?}"),
     }
-    for words in ["Delete 'Test'", "ENTER SERVER NAME"] {
+    for words in ["Delete 'Test'", "Enter server name"] {
         assert!(shows(&app, words), "{words}");
     }
     // A wrong name, and Enter.
@@ -1255,8 +1766,9 @@ fn emoji_and_stickers_show_as_discords_pages_do() {
 
     use crate::server_settings::Event as Settings;
     let (mut app, _folder) = discord_server(permission::CREATE_GUILD_EXPRESSIONS, |_, _| {});
+    app.shell.frame = iced::Size::new(app.shell.frame.width, 1200.0);
     open_settings(&mut app);
-    for page in ["EXPRESSION", "Emoji", "Stickers"] {
+    for page in ["Expression", "Emoji", "Stickers"] {
         assert!(shows(&app, page), "{page}");
     }
     let person = |id: &str| RoleMember {
@@ -1294,10 +1806,19 @@ fn emoji_and_stickers_show_as_discords_pages_do() {
             settings: GuildSettings::default(),
         },
     );
-    for words in ["Upload Emoji", "– 48 slots available", "emoji5", "user2"] {
+    for words in [
+        "Upload Emoji",
+        "48 slots available",
+        "Uploaded By",
+        "emoji5",
+        "user2",
+    ] {
         assert!(shows(&app, words), "{words}");
     }
-    assert!(!shows(&app, "Animated Emoji"), "no animated emoji");
+    // The table with none in it stays, past the window's foot.
+    for words in ["Animated Emoji", "50 slots available", "None"] {
+        assert!(present(&app, words), "{words}");
+    }
     let field = |id: &str| Id::from(format!("emoji-name-{id}"));
     let mut fields = (false, false);
     interact(&mut app, |ui| {
@@ -1316,6 +1837,12 @@ fn emoji_and_stickers_show_as_discords_pages_do() {
         EmojiInput::Delete("6".into()),
     )));
     assert_eq!(emojis(&app), ["emoji5"]);
+    // Undo puts it back while its bar shows.
+    interact(&mut app, |ui| {
+        ui.click("Undo").expect("Undo");
+    });
+    assert_eq!(emojis(&app), ["emoji5", "emoji6x"]);
+    assert!(!shows(&app, "Undo"));
 
     // Stickers: Discord's cards, and the form.
     interact(&mut app, |ui| {
@@ -1358,9 +1885,32 @@ fn emoji_and_stickers_show_as_discords_pages_do() {
     interact(&mut app, |ui| {
         ui.click(Id::new("sticker-name")).expect("the name's field");
         ui.typewrite("wave");
-        ui.click(Id::new("sticker-tags")).expect("related emoji");
-        ui.typewrite("👋");
     });
+    // The related emoji comes from the emoji picker: a custom one by its id.
+    interact(&mut app, |ui| {
+        ui.click("Click to Select").expect("related emoji");
+    });
+    let target = app.win.picker.get().map(|picker| picker.target.clone());
+    assert!(matches!(target, Some(crate::picker::Target::Expression(_))));
+    escape(&mut app);
+    assert!(app.win.picker.get().is_none(), "the picker closes first");
+    let pick = |app: &mut App, key: &str| {
+        let _ = crate::picker::place_emoji(
+            app,
+            crate::picker::Target::Expression(Point::ORIGIN),
+            key.into(),
+            false,
+        );
+    };
+    pick(&mut app, "party:300");
+    let tags = |app: &App| match page(app) {
+        SettingsPage::Stickers(page) => page.draft.as_ref().expect("the form").form.tags.clone(),
+        _ => panic!("not Stickers"),
+    };
+    assert_eq!(tags(&app), "300");
+    pick(&mut app, "👋");
+    assert_eq!(tags(&app), "👋");
+    assert!(shows(&app, ":wave:"));
     let draft = |app: &App| match page(app) {
         SettingsPage::Stickers(page) => page.draft.clone(),
         _ => panic!("not Stickers"),
@@ -1373,9 +1923,72 @@ fn emoji_and_stickers_show_as_discords_pages_do() {
         "File should be APNG, JPG, PNG or GIF (512 KB max)"
     ));
     interact(&mut app, |ui| {
-        ui.click("Cancel").expect("Cancel");
+        ui.click("Never Mind").expect("Never Mind");
     });
     assert!(draft(&app).is_none());
+}
+
+#[test]
+fn soundboard_lists_its_slots_and_who_added_each_sound() {
+    use backcord_core::{
+        application::SoundInput,
+        chat::{RoleMember, ServerSound},
+    };
+
+    use crate::server_settings::Event as Settings;
+    let (mut app, _folder) = discord_server(permission::CREATE_GUILD_EXPRESSIONS, |_, _| {});
+    open_settings(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("Soundboard").expect("Soundboard");
+    });
+    load(
+        &mut app,
+        SettingsSection::Soundboard,
+        ServerSettingsPage::Soundboard(Vec::new()),
+    );
+    assert!(shows(&app, "No Sounds") && shows(&app, "Upload Sound"));
+    let sound = |id: &str, emoji: &str, emoji_id: Option<&str>| ServerSound {
+        id: id.into(),
+        name: format!("sound{id}"),
+        volume: 100,
+        emoji: Some(emoji.into()),
+        emoji_id: emoji_id.map(str::to_owned),
+        user_id: Some("1".into()),
+        user: Some(RoleMember {
+            id: "1".into(),
+            name: "Alice".into(),
+            username: None,
+            avatar: String::new(),
+        }),
+    };
+    app.client.apply(Event::SoundsLoaded {
+        server: SERVER.into(),
+        result: Ok(vec![
+            sound("7", "🔔", None),
+            sound("8", "talk", Some("300")),
+        ]),
+    });
+    let _ = app.sync();
+    for words in ["6 Slots of 8 available", "Uploaded By", "sound7", "Alice"] {
+        assert!(shows(&app, words), "{words}");
+    }
+    // A custom emoji is its picture, here and in the form, not its name.
+    assert!(!shows(&app, ":talk:") && !shows(&app, "talk"));
+    let _ = app.update(Message::ServerSettings(Settings::Sound(SoundInput::Edit(
+        "8".into(),
+    ))));
+    assert!(shows(&app, "Edit Sound") && !shows(&app, "talk"));
+    let SettingsPage::Soundboard(page) = page(&app) else {
+        panic!("not Soundboard");
+    };
+    let form = page.form.as_ref().expect("the form");
+    assert_eq!(form.emoji_id.as_deref(), Some("300"));
+    // A click on who added it opens their profile.
+    let _ = app.update(Message::ServerSettings(Settings::Sound(SoundInput::Close)));
+    interact(&mut app, |ui| {
+        ui.click("Alice").expect("Alice");
+    });
+    assert!(app.client.state().profile.is_some());
 }
 
 #[test]
@@ -1490,11 +2103,15 @@ fn a_name_begun_in_another_emojis_row_sends_only_the_row_left() {
 
 #[test]
 fn integrations_list_followed_channels_and_apps_as_discords_do() {
-    use backcord_core::chat::{ServerApp, Webhook};
+    use backcord_core::{
+        application::{Action, IntegrationsTab, WebhookInput},
+        chat::{ServerApp, Webhook},
+    };
     let (mut app, _folder) = discord_server(
         permission::MANAGE_GUILD | permission::MANAGE_WEBHOOKS,
         |_, _| {},
     );
+    app.shell.frame = iced::Size::new(app.shell.frame.width, 2000.0);
     open_settings(&mut app);
     interact(&mut app, |ui| {
         ui.click("Integrations").expect("Integrations");
@@ -1521,14 +2138,29 @@ fn integrations_list_followed_channels_and_apps_as_discords_do() {
             },
         ]),
     );
-    // Webhooks leaves the followed channel's to Channels Followed; Bots
-    // and Apps waits for an app.
+    // The first page counts each part; Bots and Apps waits for Discord's
+    // list. Webhooks leaves the followed channel's to Channels Followed.
+    let back = |app: &mut App| {
+        app.client
+            .dispatch(Action::Webhooks(WebhookInput::Tab(IntegrationsTab::Apps)));
+        let _ = app.sync();
+    };
+    assert!(shows(&app, "1 webhook") && shows(&app, "1 channel"));
+    assert!(!shows(&app, "Bots and Apps") && !shows(&app, "Captain Hook"));
+    interact(&mut app, |ui| {
+        ui.click("Webhooks").expect("Webhooks");
+    });
     assert!(shows(&app, "Captain Hook") && !shows(&app, "News #announcements"));
-    assert!(!shows(&app, "Bots and Apps"));
+    back(&mut app);
     interact(&mut app, |ui| {
         ui.click("Channels Followed").expect("Channels Followed");
     });
-    assert!(shows(&app, "News #announcements") && shows(&app, "Posting to #general"));
+    assert!(shows(&app, "News #announcements") && shows(&app, "#announcements from News"));
+    interact(&mut app, |ui| {
+        ui.click("News #announcements")
+            .expect("the followed channel");
+    });
+    assert!(shows(&app, "Announcement Name") && shows(&app, "Post To"));
     interact(&mut app, |ui| {
         ui.click("Unfollow").expect("Unfollow");
     });
@@ -1548,15 +2180,15 @@ fn integrations_list_followed_channels_and_apps_as_discords_do() {
             ..Default::default()
         }]),
     });
-    let _ = app.sync();
-    interact(&mut app, |ui| {
-        ui.click("Bots and Apps").expect("Bots and Apps");
-    });
-    assert!(shows(&app, "Added on Jan 1, 2026 by Bob"));
+    back(&mut app);
+    assert!(shows(&app, "Bots and Apps") && shows(&app, "Added on Jan 1, 2026 by Bob"));
     interact(&mut app, |ui| {
         ui.click("Status Bot").expect("Status Bot");
     });
+    // Its own page, with all its bot may and may not do and Remove App.
+    assert!(!shows(&app, "Bots and Apps"));
     assert!(shows(&app, "Granted permissions") && shows(&app, "Send Messages and Create Posts"));
+    assert!(shows(&app, "Denied permissions") && shows(&app, "Administrator"));
     interact(&mut app, |ui| {
         ui.click("Remove App").expect("Remove App");
     });
@@ -1608,32 +2240,26 @@ fn emoji_studio_frames_the_picture_before_it_uploads() {
         }),
     });
     let _ = app.sync();
-    for words in [
-        "Zoom out",
-        "Zoom in",
-        "Rotate",
-        "Flip",
-        "Emoji preview when rendered large",
-        "Emoji Preview when used as a reaction",
-    ] {
+    for words in ["Add Emoji", "Zoom", "Preview", "Emoji name", "Finish"] {
         assert!(shows(&app, words), "{words}");
     }
     let framing = |app: &App| match page(app) {
         SettingsPage::Emoji(page) => page.upload.as_ref().expect("the dialog").framing,
         _ => panic!("not Emoji"),
     };
-    interact(&mut app, |ui| {
-        ui.click("Rotate").expect("Rotate");
-    });
+    let press = |app: &mut App, input: EmojiInput| {
+        let _ = app.update(Message::ServerSettings(
+            crate::server_settings::Event::Emoji(input),
+        ));
+    };
+    press(&mut app, EmojiInput::Rotate);
     assert_eq!(framing(&app).turns, 1);
-    interact(&mut app, |ui| {
-        ui.click("Flip").expect("Flip");
-    });
+    press(&mut app, EmojiInput::Flip);
     assert!(framing(&app).flip);
-    interact(&mut app, |ui| {
-        ui.click("Zoom in").expect("Zoom in");
-    });
+    press(&mut app, EmojiInput::ZoomBy(250));
     assert_eq!(framing(&app).zoom, 1.25);
+    press(&mut app, EmojiInput::Reset);
+    assert_eq!((framing(&app).zoom, framing(&app).flip), (1.0, false));
     let _ = app.update(Message::ServerSettings(
         crate::server_settings::Event::Emoji(EmojiInput::Pan(100, 0)),
     ));
@@ -1646,6 +2272,7 @@ fn command_permissions_open_from_an_app_and_list_who_may_use_its_commands() {
         permission::MANAGE_GUILD | permission::MANAGE_WEBHOOKS | permission::MANAGE_ROLES,
         |_, _| {},
     );
+    app.shell.frame = iced::Size::new(app.shell.frame.width, 1200.0);
     open_settings(&mut app);
     interact(&mut app, |ui| {
         ui.click("Integrations").expect("Integrations");
@@ -1667,12 +2294,9 @@ fn command_permissions_open_from_an_app_and_list_who_may_use_its_commands() {
     });
     let _ = app.sync();
     interact(&mut app, |ui| {
-        ui.click("Bots and Apps").expect("Bots and Apps");
-    });
-    interact(&mut app, |ui| {
         ui.click("Status Bot").expect("Status Bot");
     });
-    assert!(shows(&app, "COMMAND PERMISSIONS"), "an app opens to them");
+    assert!(shows(&app, "Command Permissions"), "an app opens to them");
     app.client.apply(Event::AppCommandsLoaded {
         server: SERVER.into(),
         app: "7".into(),
@@ -1713,9 +2337,9 @@ fn command_permissions_open_from_an_app_and_list_who_may_use_its_commands() {
     interact(&mut app, |ui| {
         ui.click("Add Channels").expect("Add Channels");
     });
-    assert!(shows(&app, "[ ] All Channels") && shows(&app, "[ ] #general"));
+    assert!(shows(&app, "All Channels"));
     escape(&mut app);
-    assert!(!shows(&app, "[ ] All Channels") && shows(&app, "Modify Command Permissions"));
+    assert!(!shows(&app, "All Channels") && shows(&app, "Modify Command Permissions"));
     escape(&mut app);
     assert!(!shows(&app, "Modify Command Permissions"));
 }
@@ -1736,9 +2360,10 @@ fn official_messages_page_lists_for_a_verified_server_and_previews_its_colour() 
         ServerSettingsPage::Guild(Default::default()),
     );
     for words in [
-        "Official messages are announcements from your server's team, shown to members in a colour of your choice. People who can manage official messages mark a message from its menu.",
-        "This is how an official message of your server looks.",
-        "Default",
+        "Set the highlight and text color used for official messages made by user roles that have the qualifying permission.",
+        "Highlight color",
+        "Preview",
+        "rocks are really old",
     ] {
         assert!(shows(&app, words), "{words}");
     }
@@ -1760,7 +2385,6 @@ fn server_insights_stay_inside_a_narrow_window() {
     app.shell.frame = iced::Size::new(520.0, 900.0);
     crate::window_bar::fit_window(&mut app);
     open_settings(&mut app);
-    assert!(shows(&app, "Server Insights"));
     let days = |values: &[f64]| {
         values
             .iter()
@@ -1817,4 +2441,181 @@ fn server_insights_stay_inside_a_narrow_window() {
         })
         .collect();
     assert!(spilt.is_empty(), "{spilt:#?}");
+}
+
+/// Server Profile's traits: a slot's button opens the emoji picker, whose
+/// emoji it takes, Escape closes the picker alone, and the X clears both.
+#[test]
+fn a_traits_emoji_is_picked_in_its_field_and_cleared_with_its_words() {
+    let (mut app, _folder) = discord_server(permission::MANAGE_GUILD, |_, _| {});
+    app.shell.frame = iced::Size::new(app.shell.frame.width, 2400.0);
+    crate::window_bar::fit_window(&mut app);
+    open_settings(&mut app);
+    load(
+        &mut app,
+        SettingsSection::Profile,
+        ServerSettingsPage::Profile(ServerProfile {
+            name: "Test".into(),
+            traits: vec![backcord_core::chat::ServerTrait {
+                label: "Chill".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+    );
+    let first = |app: &App| match page(app) {
+        SettingsPage::Profile(page) => page.traits[0].clone(),
+        _ => panic!("not Server Profile"),
+    };
+    interact(&mut app, |ui| {
+        ui.click(Id::new("server-trait-emoji-0"))
+            .expect("its button");
+    });
+    let target = app.win.picker.get().map(|picker| picker.target.clone());
+    assert!(matches!(
+        target,
+        Some(crate::picker::Target::ServerTrait(0, _))
+    ));
+    escape(&mut app);
+    assert!(!app.win.picker.is_open());
+    assert!(app.client.state().server_settings.is_some());
+
+    let _ = crate::picker::place_emoji(
+        &mut app,
+        crate::picker::Target::ServerTrait(0, Point::ORIGIN),
+        "🐧".into(),
+        false,
+    );
+    assert_eq!(first(&app).emoji.as_deref(), Some("penguin"));
+    assert!(shows(&app, "Save Changes"));
+    interact(&mut app, |ui| {
+        ui.click(Id::new("server-trait-clear-0")).expect("its X");
+    });
+    assert_eq!(first(&app), Default::default());
+}
+
+/// Engagement's widget, once on, gives the server's id, its JSON address
+/// and the HTML to copy, and a copied one says so.
+#[test]
+fn the_server_widget_shows_what_to_copy_once_on() {
+    let (mut app, _folder) = discord_server(permission::MANAGE_GUILD, |_, _| {});
+    app.shell.frame = iced::Size::new(app.shell.frame.width, 3000.0);
+    crate::window_bar::fit_window(&mut app);
+    open_settings(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("Engagement").expect("Engagement");
+    });
+    load(
+        &mut app,
+        SettingsSection::Engagement,
+        ServerSettingsPage::Guild(backcord_core::chat::GuildSettings {
+            widget: Some(backcord_core::chat::ServerWidget {
+                enabled: false,
+                channel: None,
+            }),
+            ..Default::default()
+        }),
+    );
+    assert!(!present(&app, "JSON API"), "not while it's off");
+    interact(&mut app, |ui| {
+        ui.click("Enable Server Widget").expect("the switch");
+    });
+    assert!(present(&app, "Server ID") && present(&app, "Premade Widget"));
+    assert!(present(
+        &app,
+        "https://discord.com/api/guilds/10/widget.json"
+    ));
+    assert!(!present(&app, "Copied!"));
+    interact(&mut app, |ui| {
+        ui.click("Copy").expect("Copy");
+    });
+    assert!(present(&app, "Copied!"));
+}
+
+/// A boost perk the server's level doesn't unlock leads to User Settings'
+/// Server Boost, in place of the server's settings.
+#[test]
+fn a_locked_boost_perk_opens_server_boost() {
+    let (mut app, _folder) = discord_server(permission::MANAGE_GUILD, |_, _| {});
+    app.shell.frame = iced::Size::new(app.shell.frame.width, 2400.0);
+    crate::window_bar::fit_window(&mut app);
+    open_settings(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("Boost Perks").expect("Boost Perks");
+    });
+    load(
+        &mut app,
+        SettingsSection::BoostPerks,
+        ServerSettingsPage::Guild(backcord_core::chat::GuildSettings {
+            premium_tier: 1,
+            ..Default::default()
+        }),
+    );
+    // The invite background is unlocked at level 1; the rest isn't.
+    assert!(present(&app, "Unlocked") && present(&app, "Upload Background"));
+    assert!(present(&app, "Level 2") && present(&app, "Level 3"));
+    interact(&mut app, |ui| {
+        ui.click("Unlock with Boosting").expect("the button");
+    });
+    assert!(app.client.state().server_settings.is_none());
+    assert_eq!(
+        app.win.settings_section,
+        crate::settings::Section::ServerBoost
+    );
+}
+
+/// Server Tag as Discord's page has it: the packs' badges folded until
+/// they're asked for, other letters warned of, and the saved tag adopted
+/// from the card beside them.
+#[test]
+fn a_servers_tag_is_chosen_from_badges_and_adopted() {
+    let (mut app, _folder) = discord_server(permission::MANAGE_GUILD, |server, _| {
+        server.guild_tags = true;
+    });
+    app.shell.frame = iced::Size::new(1400.0, 2400.0);
+    crate::window_bar::fit_window(&mut app);
+    open_settings(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("Server Tag").expect("Server Tag");
+    });
+    load(
+        &mut app,
+        SettingsSection::ServerTag,
+        ServerSettingsPage::Tag(backcord_core::chat::TagSettings {
+            tag: Some("CREW".into()),
+            badge: 6,
+            ..Default::default()
+        }),
+    );
+    for words in [
+        "Choose Name",
+        "Choose Badge",
+        "Choose Color",
+        "check out my tag!",
+    ] {
+        assert!(present(&app, words), "{words}");
+    }
+    let warned = "Updating your Server Tag will require all of your members to manually reapply the tag to their profile. We do this to prevent abuse.";
+    assert!(!present(&app, warned));
+    assert!(!present(&app, "Unlock with Boosting"));
+    interact(&mut app, |ui| {
+        ui.click("Show all badges").expect("the locked badges");
+    });
+    assert!(present(&app, "Unlock with Boosting") && present(&app, "Hide locked badges"));
+
+    interact(&mut app, |ui| {
+        ui.click(Id::new("server-tag-name"))
+            .expect("the name's field");
+        ui.tap_key(keyboard::Key::Named(key::Named::Backspace));
+    });
+    assert!(present(&app, warned));
+    assert!(shows(&app, "Save Changes"));
+
+    interact(&mut app, |ui| {
+        ui.click("Adopt Tag").expect("Adopt Tag");
+    });
+    let SettingsPage::ServerTag(page) = page(&app) else {
+        panic!("not Server Tag");
+    };
+    assert!(page.adopting);
 }

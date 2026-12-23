@@ -1,15 +1,14 @@
 //! Export Chat: fetches a Discord channel's, DM's or group's history a
-//! page at a time, telling the app how many came after each, then writes
-//! the file [`crate::chat_export::render`] makes of it; see "Export Chat"
-//! in docs/discord/messages.md. One runs at a time, and the dialog stops
-//! it.
+//! page at a time into a [`Spool`], telling the app how many came after
+//! each, then writes the file from it; see "Export Chat" in
+//! docs/discord/messages.md. One runs at a time, and the dialog stops it.
 
 use std::sync::{
     Arc, Mutex, OnceLock,
     atomic::{AtomicBool, Ordering},
 };
 
-use crate::chat_export::{ChatExport, ExportEnd, ExportRange};
+use crate::chat_export::{ChatExport, ExportEnd, ExportRange, Spool};
 
 use super::{commands::NOT_DISCORD, *};
 
@@ -66,6 +65,8 @@ fn start(export: ChatExport, discord: Result<&Discord, &str>, events: &Unbounded
             return;
         }
     };
+    let snapshot = discord.snapshots().borrow().clone();
+    let server = render::server_of(&snapshot, &export.room).cloned();
     let stop = Arc::new(AtomicBool::new(false));
     {
         let mut running = running();
@@ -95,29 +96,32 @@ fn start(export: ChatExport, discord: Result<&Discord, &str>, events: &Unbounded
             ExportRange::Last(count) => (Some(count as usize), None),
             ExportRange::Since(ms) => (None, Some(backcord_discord::message::snowflake_at(ms))),
         };
-        let fetched = discord
-            .export_history(&channel, most, since, &stop, &progress)
-            .await;
-        *running() = None;
+        let fetched = async {
+            let mut spool = Spool::new(export.path.parent().unwrap_or(&export.path))?;
+            if let Some(server) = &server {
+                spool.know(server);
+            }
+            let came = discord
+                .export_history(&channel, most, since, &stop, &mut |page| {
+                    spool.add(page)?;
+                    progress(spool.count());
+                    Ok(())
+                })
+                .await?;
+            anyhow::Ok(came.map(|_| spool))
+        }
+        .await;
         let (count, end) = match fetched {
             Ok(None) => (0, ExportEnd::Stopped),
-            Ok(Some(messages)) => {
-                let count = messages.len();
-                let media = if export.save_files {
-                    crate::chat_export::media(&messages)
-                } else {
-                    Vec::new()
-                };
+            Ok(Some(spool)) => {
+                let count = spool.count();
                 // A long history takes a while to write out, off the runtime.
-                let (title, format, attachments) =
-                    (export.title.clone(), export.format, export.attachments);
-                let contents = tokio::task::spawn_blocking(move || {
-                    crate::chat_export::render(&messages, &title, format, attachments)
-                })
-                .await
-                .unwrap_or_default();
-                match tokio::fs::write(&export.path, contents).await {
-                    Ok(()) => {
+                let asked = export.clone();
+                let written = tokio::task::spawn_blocking(move || write(spool, &asked))
+                    .await
+                    .unwrap_or_else(|error| Err(std::io::Error::other(error)));
+                match written {
+                    Ok(media) => {
                         tracing::info!(messages = count, "exported a chat");
                         if !media.is_empty() {
                             save_media(&discord, &export.path, media, &stop).await;
@@ -135,15 +139,49 @@ fn start(export: ChatExport, discord: Result<&Discord, &str>, events: &Unbounded
             }
             Err(error) => {
                 tracing::warn!(error = format!("{error:#}"), "Export Chat stopped");
-                (0, ExportEnd::Failed(error.to_string()))
+                let why = if error.is::<std::io::Error>() {
+                    format!("Couldn't save the file: {error}")
+                } else {
+                    error.to_string()
+                };
+                (0, ExportEnd::Failed(why))
             }
         };
+        // Until here, the dialog's stop finds the run, its downloads too.
+        *running() = None;
         let _ = events.send(Event::ChatExported {
             room,
             messages: u32::try_from(count).unwrap_or(u32::MAX),
             end: Some(end),
         });
     });
+}
+
+/// Writes the export's file whole or not at all, and gives the files and
+/// pictures to save beside it.
+fn write(mut spool: Spool, export: &ChatExport) -> std::io::Result<Vec<(String, String)>> {
+    let partial = super::link::partial(&export.path);
+    let written = fill(&mut spool, export, &partial).and_then(|media| {
+        std::fs::rename(&partial, &export.path)?;
+        Ok(media)
+    });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    written
+}
+
+/// Writes the export into a new file at `path`.
+fn fill(
+    spool: &mut Spool,
+    export: &ChatExport,
+    path: &std::path::Path,
+) -> std::io::Result<Vec<(String, String)>> {
+    use std::io::Write;
+    let mut out = std::io::BufWriter::new(std::fs::File::create(path)?);
+    let media = spool.write(export, &mut out)?;
+    out.flush()?;
+    Ok(media)
 }
 
 /// The most a downloaded file may take: Discord's largest upload.
@@ -174,9 +212,9 @@ async fn save_media(
         }
         let partial = folder.join(format!("{name}.part"));
         let fetched = async {
-            let mut file = std::fs::File::create(&partial)?;
-            discord.download_into(&url, &mut file, LARGEST_FILE).await?;
-            drop(file);
+            super::link::download_into(discord, &url, &partial, LARGEST_FILE).await?;
+            // Before its name, so it's never there without the mark.
+            crate::saved_files::mark(&partial);
             std::fs::rename(&partial, &target)?;
             anyhow::Ok(())
         }

@@ -39,6 +39,13 @@ pub(crate) const PREFIX: &str = "discord:";
 /// eight MiB cache across these channels and come back from disk after eviction.
 pub const KEPT_CHANNELS: usize = 40;
 pub const KEPT_MESSAGES: usize = 200;
+/// Of those channels, how many keep all of that: the ones closed last. The
+/// rest keep [`AGED_MESSAGES`], as many as the disk does, so an hour of
+/// going through channels keeps 4,800 messages at most rather than 8,000.
+pub const FULL_CHANNELS: usize = 8;
+pub const AGED_MESSAGES: usize = 100;
+#[cfg(feature = "discord")]
+const _: () = assert!(AGED_MESSAGES == backcord_discord::cache::CHANNEL_MESSAGES);
 
 /// The games this device names itself: an executable, by file name or full
 /// path, and the game to show for it. Detection running takes them at once.
@@ -52,6 +59,93 @@ pub fn set_network(proxy: Option<String>, dns: Option<String>) {
     *NETWORK
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = (proxy, dns);
+}
+
+/// This run connects without the proxy or tunnel that is on
+/// (`--connect-directly`), and the next one will.
+static DIRECT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static NEXT_DIRECT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Why the network is closed ([`close_network`]).
+static CLOSED: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+/// Notes that this run was asked to connect directly.
+pub fn set_direct(on: bool) {
+    DIRECT.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn direct() -> bool {
+    DIRECT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether the restart about to happen connects directly, for that run.
+pub fn restart_directly(on: bool) {
+    NEXT_DIRECT.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn next_start_direct() -> bool {
+    NEXT_DIRECT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Keeps this run from connecting at all, as the proxy or tunnel that is on
+/// can't be used: `why`, for the window to say. Going straight instead would
+/// show the network what the person hid from it.
+pub fn close_network(why: String) {
+    tracing::warn!(why, "nothing connects: the proxy or tunnel can't be used");
+    #[cfg(feature = "discord")]
+    backcord_discord::net::block();
+    *CLOSED
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(why);
+}
+
+/// Why nothing connects in this run, if so.
+pub fn network_closed() -> Option<String> {
+    CLOSED
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+/// Whether this run goes through a proxy or tunnel, or nowhere as it can't
+/// be used: the browser and the plug-ins' own requests would go around it.
+pub fn proxied() -> bool {
+    #[cfg(feature = "discord")]
+    {
+        backcord_discord::net::proxied()
+    }
+    #[cfg(not(feature = "discord"))]
+    {
+        false
+    }
+}
+
+/// How this run connects, for the environment of a window or worker of its
+/// own; none while it goes straight.
+pub fn network_env() -> Option<(&'static str, String)> {
+    #[cfg(feature = "discord")]
+    {
+        backcord_discord::net::for_worker()
+            .map(|network| (backcord_discord::net::WORKER_ENV, network))
+    }
+    #[cfg(not(feature = "discord"))]
+    {
+        None
+    }
+}
+
+/// Connects as the BACKCORD that started this one does ([`network_env`]):
+/// whether that one's network is open, or none when it said nothing.
+pub fn network_from_env() -> Option<bool> {
+    #[cfg(feature = "discord")]
+    {
+        std::env::var_os(backcord_discord::net::WORKER_ENV)?;
+        backcord_discord::net::worker_from_env();
+        Some(!backcord_discord::net::blocked())
+    }
+    #[cfg(not(feature = "discord"))]
+    {
+        None
+    }
 }
 
 /// What [`set_network`] last set, as it set it.
@@ -87,6 +181,33 @@ pub fn allow_discord_pages(on: bool) {
     backcord_discord::own_activity::allow_discord_pages(on);
     #[cfg(not(feature = "discord"))]
     let _ = on;
+}
+
+/// The applications, by id, whose programs may send game invites from the
+/// account, as the settings keep them.
+pub fn set_inviters(ids: impl IntoIterator<Item = String>) {
+    #[cfg(feature = "discord")]
+    backcord_discord::rpc_access::set_inviters(ids);
+    #[cfg(not(feature = "discord"))]
+    let _ = ids.into_iter();
+}
+
+/// The person's answer to an application asking to send game invites; a no
+/// lasts until BACKCORD starts again.
+pub fn answer_inviter(id: &str, allow: bool) {
+    #[cfg(feature = "discord")]
+    backcord_discord::rpc_access::answer_inviter(id, allow);
+    #[cfg(not(feature = "discord"))]
+    let _ = (id, allow);
+}
+
+/// The person's answer to an Activity's question by its id, or none when it
+/// couldn't be asked.
+pub fn answer_activity(id: u64, said: Option<bool>) {
+    #[cfg(feature = "discord")]
+    crate::activity_host::answer(id, said);
+    #[cfg(not(feature = "discord"))]
+    let _ = (id, said);
 }
 
 /// Ignore Activities: the games and activities kept off the profile by
@@ -215,12 +336,14 @@ const PARALLEL_BUFFERS: usize = PARALLEL_DOWNLOADS + PARALLEL_DECODES;
 #[cfg(feature = "discord")]
 const PREFETCH_WORKERS: usize = PARALLEL_DOWNLOADS;
 /// Tries per picture whose download may work later, before its initial
-/// shows for good.
+/// shows until the connection comes back, or [`LAST_WAIT`] passed and more
+/// pictures are asked for. One Discord never answered doesn't count: the
+/// network was away, not the picture.
 #[cfg(feature = "discord")]
-const PICTURE_TRIES: u32 = 6;
+const PICTURE_TRIES: u32 = 8;
 /// How long downloads wait after a failure, doubling with each one after.
 #[cfg(feature = "discord")]
-const FIRST_WAIT: Duration = Duration::from_secs(10);
+const FIRST_WAIT: Duration = Duration::from_secs(2);
 #[cfg(feature = "discord")]
 const LAST_WAIT: Duration = Duration::from_secs(5 * 60);
 
@@ -235,13 +358,12 @@ pub(crate) fn read_kept(url: &str, mut picture: chat::Picture) -> chat::Picture 
     if picture.animation.is_some()
         && let Some(file) = backcord_discord::cache::kept_picture(url)
     {
-        picture.read_from(file);
+        picture.read_from(file, url);
     }
     picture
 }
 
 /// The start of a Discord folder's [`chat::ServerFolder::id`].
-#[cfg(feature = "discord")]
 pub(crate) const FOLDER_PREFIX: &str = "discord-folder:";
 
 pub fn server_id(guild: &str) -> String {
@@ -286,6 +408,16 @@ pub use backcord_discord::link::Route as DiscordRoute;
 /// gateway, from its next connection.
 #[cfg(feature = "discord")]
 pub use backcord_discord::client::{Emulated, fake_voice, set_emulation, set_fake_voice};
+
+/// What's said while the network itself keeps BACKCORD from Discord.
+#[cfg(feature = "discord")]
+pub use backcord_discord::network::{NO_INTERNET, OFFLINE, SIGN_IN};
+
+/// Whether `url` is an attachment's signed link that ran out by now.
+#[cfg(feature = "discord")]
+pub fn attachment_ran_out(url: &str) -> bool {
+    crate::discord_text::link::has_run_out(url)
+}
 
 /// The Discord route a link names, when BACKCORD can open it itself.
 #[cfg(feature = "discord")]
@@ -368,6 +500,59 @@ pub fn message_links(markdown: &str) -> Vec<MessageLink> {
     }
 }
 
+/// The most scheduled events a message shows a card for, as invites.
+pub const EVENT_CARDS: usize = 3;
+
+/// A server's scheduled event one links to, by their Discord ids.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct EventLink {
+    pub guild: String,
+    pub event: String,
+}
+
+/// The scheduled events a message's Markdown links to, each once, in order
+/// and at most [`EVENT_CARDS`]: those whose cards show under it. Links in
+/// code don't count.
+pub fn event_links(markdown: &str) -> Vec<EventLink> {
+    #[cfg(feature = "discord")]
+    {
+        linked(markdown, EVENT_CARDS, |route| match route {
+            DiscordRoute::Event { guild, event } => Some(EventLink { guild, event }),
+            _ => None,
+        })
+    }
+    #[cfg(not(feature = "discord"))]
+    {
+        let _ = markdown;
+        Vec::new()
+    }
+}
+
+/// The most cards for quests one message shows.
+pub const QUEST_CARDS: usize = 3;
+
+/// The ids of the quests a message's Markdown links to, each once, in
+/// order and at most [`QUEST_CARDS`]: those whose cards show under it.
+/// Links in code don't count, and none do while Questify turned Discord's
+/// quests off.
+pub fn quest_links(markdown: &str) -> Vec<String> {
+    #[cfg(feature = "discord")]
+    {
+        if crate::extras::quests_off() {
+            return Vec::new();
+        }
+        linked(markdown, QUEST_CARDS, |route| match route {
+            DiscordRoute::Quest { quest } => Some(quest),
+            _ => None,
+        })
+    }
+    #[cfg(not(feature = "discord"))]
+    {
+        let _ = markdown;
+        Vec::new()
+    }
+}
+
 /// What `pick` takes of the Discord links a message's Markdown has, each
 /// once, in order and at most `most`, but those in code.
 #[cfg(feature = "discord")]
@@ -412,10 +597,37 @@ pub fn discord_link(link: &str) -> Option<String> {
 
 /// Whether a link is one from Discord's emails about signing in or
 /// account recovery, such as `https://discord.com/reset#token=...`, which
-/// the sign-in's recovery screens open (`Action::OpenDiscordEmailLink`).
+/// the sign-in's recovery screens open once the person goes on.
 #[cfg(feature = "discord")]
 pub fn discord_email_link(link: &str) -> bool {
     backcord_discord::recovery::handed(link).is_some()
+}
+
+/// The web page of a link, an app link's on discord.com; none for an app
+/// link that names no place ([`backcord_discord::link::page_of`]).
+#[cfg(feature = "discord")]
+pub fn page_of(link: &str) -> Option<String> {
+    backcord_discord::link::page_of(link)
+}
+
+/// What going on with a pasted or handed link from one of Discord's emails
+/// does, when it acts at once: anyone can send such a link, for their own
+/// account. A new password's links ask for it first, so say nothing here.
+#[cfg(feature = "discord")]
+pub fn email_link_does(link: &str) -> Option<&'static str> {
+    use backcord_discord::recovery::{Kind, parse};
+    match parse(link)?.kind? {
+        Kind::OneTimeLogin => Some(
+            "This link logs BACKCORD in to the account it was made for. Go on only if you asked Discord for it: with someone else's link you'd be using their account.",
+        ),
+        Kind::Authorize => Some(
+            "This link lets a login from a new location into the account it was made for. Go on only if you're the one logging in.",
+        ),
+        Kind::ReportReview => Some(
+            "This link asks Discord to look again at a report. Go on only if the report is yours.",
+        ),
+        Kind::Reset | Kind::Revert => None,
+    }
 }
 
 /// The Discord server a server id names, as [`server_id`] makes it.
@@ -429,22 +641,28 @@ pub fn parse_server(id: &str) -> Option<&str> {
 pub fn status_parts(status: &str) -> (Option<String>, &str) {
     #[cfg(feature = "discord")]
     if let Some((emoji, words)) = backcord_discord::member_list::status_emoji(status) {
-        return (emoji_picture(&emoji.id), words);
+        return (custom_emoji_picture(&emoji.id, emoji.animated), words);
     }
     (None, status)
 }
 
-/// The address of a custom emoji's picture; none in a build without Discord.
+/// The address of a custom emoji's still; none in a build without Discord.
 pub fn emoji_picture(id: &str) -> Option<String> {
+    custom_emoji_picture(id, false)
+}
+
+/// The address of a custom emoji's picture, its moving one when it's
+/// `animated`; none in a build without Discord.
+pub fn custom_emoji_picture(id: &str, animated: bool) -> Option<String> {
     #[cfg(feature = "discord")]
     return Some(backcord_discord::ready::custom_emoji(
         id,
-        false,
+        animated,
         crate::chat::EMOJI_PICTURE_SIZE,
     ));
     #[cfg(not(feature = "discord"))]
     {
-        let _ = id;
+        let _ = (id, animated);
         None
     }
 }
@@ -563,6 +781,7 @@ fn voice_person(member: &backcord_discord::service::VoiceMember) -> VoicePerson 
         id: member.user_id.clone(),
         name: member.name.clone(),
         avatar: Some(member.avatar.clone()),
+        decoration: member.decoration.clone(),
         muted: member.muted,
         deafened: member.deafened,
         server_muted: member.server_muted,
@@ -998,7 +1217,6 @@ impl Index {
 }
 
 /// Discord's epoch, in Unix milliseconds, from which snowflakes count.
-#[cfg(feature = "discord")]
 const DISCORD_EPOCH: u64 = 1_420_070_400_000;
 
 /// A thread of `server` with its `marks` as a list of its threads shows
@@ -1022,11 +1240,13 @@ pub fn listed_thread(
             color: server.color(names.roles(&server.id, user)),
         })
     };
-    let recent = details.recent.as_deref().map(|recent| chat::RecentMessage {
-        author: thread_person(server, names, &recent.author),
-        text: one_line(&chat::notification_text(
-            &names.render(Some(server), &recent.content),
-        )),
+    let recent = details.recent.as_deref().map(|recent| {
+        let (text, emoji) = card_text(server, names, &recent.content);
+        chat::RecentMessage {
+            author: thread_person(server, names, &recent.author),
+            text,
+            emoji,
+        }
     });
     Some(chat::ListedThread {
         room: room_id(&server.id, &thread.id),
@@ -1075,18 +1295,34 @@ pub fn post_starter(
     names: &backcord_discord::message::Names,
     starter: &backcord_discord::forum::Starter,
 ) -> chat::PostStarter {
+    let (text, emoji) = card_text(server, names, &starter.content);
     chat::PostStarter {
         author: thread_person(server, names, &starter.author),
-        text: one_line(&chat::notification_text(
-            &names.render(Some(server), &starter.content),
-        )),
+        text,
+        emoji,
         reaction: starter
             .reaction
             .as_ref()
             .map(|(emoji, count)| (shown_emoji(emoji), *count)),
         picture: starter.picture.clone(),
         spoiler: starter.spoiler,
+        sensitive: starter.sensitive,
     }
+}
+
+/// A message's text as a thread's or post's card shows it: one line without
+/// its Markdown, its spoilers hidden, and the custom emoji in it.
+#[cfg(feature = "discord")]
+fn card_text(
+    server: &backcord_discord::ready::Server,
+    names: &backcord_discord::message::Names,
+    content: &str,
+) -> (String, Vec<chat::CustomEmoji>) {
+    let shown = crate::spoiler::hide(&names.render(Some(server), content));
+    let text = one_line(&chat::notification_text(&shown));
+    let mut emoji = crate::discord_text::emoji_in(content);
+    emoji.retain(|each| text.contains(&each.text));
+    (text, emoji)
 }
 
 /// Text on one line, its runs of space as one.
@@ -1104,10 +1340,25 @@ pub fn shown_emoji(emoji: &backcord_discord::forum::Emoji) -> chat::ShownEmoji {
             text: text.clone(),
             picture: None,
         },
-        Emoji::Custom { id, name } => chat::ShownEmoji {
+        Emoji::Custom { id, name, animated } => chat::ShownEmoji {
             text: format!(":{name}:"),
-            picture: Some(backcord_discord::ready::custom_emoji(id, false, 48)),
+            picture: Some(backcord_discord::ready::custom_emoji(id, *animated, 48)),
         },
+    }
+}
+
+/// A forum's emoji as its settings change it.
+#[cfg(feature = "discord")]
+pub fn picked_emoji(emoji: &backcord_discord::forum::Emoji) -> chat::PickedEmoji {
+    use backcord_discord::forum::Emoji;
+    let (id, name) = match emoji {
+        Emoji::Unicode(text) => (None, text.clone()),
+        Emoji::Custom { id, name, .. } => (Some(id.clone()), name.clone()),
+    };
+    chat::PickedEmoji {
+        id,
+        name,
+        shown: shown_emoji(emoji),
     }
 }
 
@@ -1149,6 +1400,32 @@ pub fn item_order(item: &str) -> Option<u64> {
 #[cfg(feature = "discord")]
 fn unread_count(marks: &backcord_discord::marked::ChannelMarks) -> Option<(u32, bool)> {
     (marks.unread && marks.count.messages > 0).then_some((marks.count.messages, marks.count.more))
+}
+
+/// The custom emoji (name, id and whether it moves) of a DM's latest
+/// message that its line `text` shows, each by its text there: another of
+/// one's name as `:name~1:`, as `Names::render` writes it.
+#[cfg(feature = "discord")]
+fn preview_emoji(emoji: &[(String, String, bool)], text: &str) -> Vec<chat::CustomEmoji> {
+    emoji
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (name, id, animated))| {
+            let alike = emoji[..index].iter().filter(|(known, ..)| known == name);
+            Some(chat::CustomEmoji {
+                text: match alike.count() {
+                    0 => format!(":{name}:"),
+                    place => format!(":{name}~{place}:"),
+                },
+                id: id.clone(),
+                animated: *animated,
+                usable: true,
+                picture: custom_emoji_picture(id, *animated)?,
+            })
+        })
+        // A long message's end isn't kept, nor a spoiler shown.
+        .filter(|emoji| text.contains(&emoji.text))
+        .collect()
 }
 
 /// A DM or group DM as the DM list shows it.
@@ -1219,13 +1496,14 @@ fn dm_room(snapshot: &Snapshot, dm: &Conversation, premium: u8, me: &str) -> Cha
         official: dm.official,
         empty: dm.empty,
         preview: dm.preview.as_ref().map(|preview| {
+            let text = one_line(&chat::notification_text(&crate::spoiler::hide(
+                &preview.text,
+            )));
+            let emoji = preview_emoji(&preview.emoji, &text);
             Box::new(chat::RequestPreview {
-                text: match (preview.text.trim(), preview.files) {
-                    ("", 0) => String::new(),
-                    ("", 1) => "Sent a file".into(),
-                    ("", files) => format!("Sent {files} files"),
-                    (text, _) => one_line(&chat::notification_text(text)),
-                },
+                text,
+                emoji,
+                files: preview.files,
                 at: backcord_discord::message::snowflake_ms(&preview.id),
                 own: preview.own,
             })
@@ -1598,6 +1876,7 @@ fn mark(server: &MarkedServer, channel: &backcord_discord::ready::Channel) -> ch
         },
         private: server.private(channel),
         age_restricted: channel.nsfw,
+        spoiler: channel.spoiler,
     }
 }
 
@@ -1694,6 +1973,10 @@ struct PictureLoads {
     /// said there is none, or what came doesn't decode. One that failed only
     /// while Discord or the network was down is tried again when asked for.
     failed: Mutex<HashSet<String>>,
+    /// The pictures shown that used up their tries, though they may work
+    /// later, and when: they go again by themselves, as nothing asks for
+    /// one twice.
+    gave_up: Mutex<HashMap<String, Instant>>,
 }
 
 /// A picture on its way: the batch it goes in, what calls it off, and where
@@ -1733,7 +2016,7 @@ fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// order: rows scrolled past wait behind those on screen now, which go top
 /// to bottom.
 #[cfg(feature = "discord")]
-struct Turns {
+pub(crate) struct Turns {
     state: Mutex<TurnState>,
 }
 
@@ -1775,11 +2058,11 @@ impl Drop for QueuedTurn {
 /// An undelivered handoff can be disarmed without forgetting its Arc or
 /// recursively returning the turn while its scheduler is locked.
 #[cfg(feature = "discord")]
-struct Turn(Option<Arc<Turns>>);
+pub(crate) struct Turn(Option<Arc<Turns>>);
 
 #[cfg(feature = "discord")]
 impl Turns {
-    fn new(turns: usize) -> Arc<Self> {
+    pub(crate) fn new(turns: usize) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(TurnState {
                 free: turns,
@@ -1794,7 +2077,7 @@ impl Turns {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    async fn take(self: &Arc<Self>, batch: &Arc<AtomicU64>) -> Option<Turn> {
+    pub(crate) async fn take(self: &Arc<Self>, batch: &Arc<AtomicU64>) -> Option<Turn> {
         let (queued, waiting) = {
             let mut state = self.state();
             if state.free > 0 {
@@ -1861,6 +2144,8 @@ impl Drop for Turn {
 struct Backoff {
     wait: Duration,
     until: Option<Instant>,
+    /// Counts the times the connection came back, which wakes those waiting.
+    back: tokio::sync::watch::Sender<u64>,
 }
 
 #[cfg(feature = "discord")]
@@ -1883,7 +2168,23 @@ impl Backoff {
     }
 
     fn succeeded(&mut self) {
-        *self = Self::default();
+        self.wait = Duration::ZERO;
+        self.until = None;
+    }
+
+    /// The connection is back: what waits goes now.
+    fn came_back(&mut self) {
+        self.succeeded();
+        self.back.send_modify(|times| *times += 1);
+    }
+}
+
+/// Waits until `until`, or until the connection is back when that's sooner.
+#[cfg(feature = "discord")]
+async fn wait_out(until: Instant, back: &mut tokio::sync::watch::Receiver<u64>) {
+    tokio::select! {
+        () = tokio::time::sleep_until(until.into()) => {}
+        _ = back.changed() => {}
     }
 }
 
@@ -1938,6 +2239,26 @@ impl Pictures {
         events: &UnboundedSender<Event>,
     ) {
         while self.tasks.try_join_next().is_some() {}
+        // Those given up long enough ago go behind the ones asked for now.
+        let again = self.loads.given_up(Some(Instant::now()));
+        if !again.is_empty() {
+            self.start(discord, again, events);
+        }
+        self.start(discord, urls, events);
+    }
+
+    /// The connection is back: downloads waiting out a failure go now, and
+    /// the pictures given up are tried again.
+    pub(crate) fn came_back(&mut self, discord: &Discord, events: &UnboundedSender<Event>) {
+        locked(&self.loads.backoff).came_back();
+        let again = self.loads.given_up(None);
+        if !again.is_empty() {
+            self.start(discord, again, events);
+        }
+    }
+
+    /// Starts `urls` as the newest batch.
+    fn start(&mut self, discord: &Discord, urls: Vec<String>, events: &UnboundedSender<Event>) {
         self.batches += 1;
         for url in urls {
             if url.contains("/emojis/") {
@@ -1967,6 +2288,7 @@ impl Pictures {
         // picker's burst ran keeps nothing once it has.
         while self.tasks.try_join_next().is_some() {}
         for url in urls {
+            locked(&self.loads.gave_up).remove(url);
             let waiting = {
                 let mut pending = locked(&self.loads.pending);
                 if pending
@@ -2001,7 +2323,20 @@ impl PictureLoads {
             backoff: Mutex::default(),
             pending: Arc::default(),
             failed: Mutex::default(),
+            gave_up: Mutex::default(),
         })
+    }
+
+    /// Takes the pictures given up: at `now`, those [`LAST_WAIT`] ago or
+    /// longer, or without it, all of them.
+    fn given_up(&self, now: Option<Instant>) -> Vec<String> {
+        let mut gave_up = locked(&self.gave_up);
+        gave_up
+            .extract_if(|_, at| {
+                now.is_none_or(|now| now.saturating_duration_since(*at) >= LAST_WAIT)
+            })
+            .map(|(url, _)| url)
+            .collect()
     }
 
     /// Registers a single job or promotes the one already doing this URL.
@@ -2064,15 +2399,23 @@ impl PictureLoads {
             }
             None => {
                 drop(reading);
-                match download(
+                let mut came = download(
                     discord,
                     &pending.url,
                     &self.turns,
                     &pending.batch,
                     &self.backoff,
                 )
-                .await
+                .await;
+                // The shop's path has no such decoration: its preset, which
+                // its wearers name, shows at the same address.
+                if matches!(came, Err(true))
+                    && let Some(preset) = backcord_discord::collectibles::preset(&pending.url)
                 {
+                    came = download(discord, &preset, &self.turns, &pending.batch, &self.backoff)
+                        .await;
+                }
+                match came {
                     Ok(data) => {
                         if pending.events().is_some() {
                             tracing::debug!(
@@ -2087,8 +2430,12 @@ impl PictureLoads {
                     Err(for_good) => {
                         // Cache-only failures must not blacklist a picture
                         // before the foreground has ever tried to show it.
-                        if for_good && pending.events().is_some() {
-                            locked(&self.failed).insert(pending.url.clone());
+                        if pending.events().is_some() {
+                            if for_good {
+                                locked(&self.failed).insert(pending.url.clone());
+                            } else {
+                                locked(&self.gave_up).insert(pending.url.clone(), Instant::now());
+                            }
                         }
                         return;
                     }
@@ -2279,17 +2626,22 @@ async fn download_turn(
     batch: &Arc<AtomicU64>,
     backoff: &Mutex<Backoff>,
 ) -> Option<Turn> {
+    let mut back = locked(backoff).back.subscribe();
     loop {
+        // Before reading the wait, so the connection coming back between
+        // the two still ends it.
+        back.mark_unchanged();
         let until = locked(backoff).until(Instant::now());
         if let Some(until) = until {
-            tokio::time::sleep_until(until.into()).await;
+            wait_out(until, &mut back).await;
             continue;
         }
         let turn = turns.take(batch).await?;
+        back.mark_unchanged();
         let until = locked(backoff).until(Instant::now());
         if let Some(until) = until {
             drop(turn);
-            tokio::time::sleep_until(until.into()).await;
+            wait_out(until, &mut back).await;
         } else {
             return Some(turn);
         }
@@ -2297,7 +2649,8 @@ async fn download_turn(
 }
 
 /// Downloads a picture in its turn, trying again after the wait every
-/// download keeps to while it may work later. The turn is held only while
+/// download keeps to while it may work later. One Discord's server failed
+/// at waits by itself, as the others may be fine. The turn is held only while
 /// downloading. A failure says whether it was for good, as an answer that
 /// there is no such picture is, rather than one that may work later or a
 /// download called off.
@@ -2310,9 +2663,13 @@ async fn download(
     backoff: &Mutex<Backoff>,
 ) -> Result<Vec<u8>, bool> {
     let mut tries = 0;
+    let mut own = Backoff::default();
+    let mut back = locked(backoff).back.subscribe();
     loop {
+        if let Some(until) = own.until(Instant::now()) {
+            wait_out(until, &mut back).await;
+        }
         let turn = download_turn(turns, batch, backoff).await.ok_or(false)?;
-        tries += 1;
         let started = Instant::now();
         let result = discord.download_now(url, most_bytes(url)).await;
         match result {
@@ -2322,7 +2679,12 @@ async fn download(
             }
             Err(error) => {
                 let retryable = backcord_discord::api::may_work_later(&error);
-                if retryable {
+                if !backcord_discord::api::unanswered(&error) {
+                    tries += 1;
+                }
+                if waits_alone(&error) {
+                    own.failed(started, Instant::now());
+                } else if retryable {
                     // Publish the wait before handing the turn to a queued
                     // request, including when this URL used its last try.
                     locked(backoff).failed(started, Instant::now());
@@ -2339,6 +2701,15 @@ async fn download(
     }
 }
 
+/// Whether a download's failure is about its own address: the server
+/// answered that it failed, while it may send the other pictures.
+#[cfg(feature = "discord")]
+fn waits_alone(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<backcord_discord::api::Refused>()
+        .is_some_and(|backcord_discord::api::Refused(status)| status.is_server_error())
+}
+
 #[cfg(all(test, feature = "discord"))]
 mod tests {
     use backcord_discord::{
@@ -2347,6 +2718,28 @@ mod tests {
     };
 
     use super::*;
+
+    /// The second of two emoji of one name showed as the text ":pog~1:".
+    #[test]
+    fn a_previews_emoji_of_one_name_are_told_apart() {
+        let emoji = ["5", "7", "9"].map(|id| ("pog".to_owned(), id.to_owned(), false));
+        let shown = preview_emoji(&emoji, "hi :pog::pog~1:");
+        let shown: Vec<(&str, &str)> = shown
+            .iter()
+            .map(|emoji| (emoji.text.as_str(), emoji.id.as_str()))
+            .collect();
+        assert_eq!(shown, [(":pog:", "5"), (":pog~1:", "7")]);
+    }
+
+    #[test]
+    fn a_statuss_animated_emoji_is_asked_for_moving() {
+        let (moving, words) = status_parts("<a:party:6> back soon");
+        assert_eq!(words, "back soon");
+        assert_eq!(moving, custom_emoji_picture("6", true));
+        assert!(moving.unwrap().contains("animated=true"));
+        assert_eq!(status_parts("<:calm:5>").0, emoji_picture("5"));
+        assert_ne!(emoji_picture("6"), custom_emoji_picture("6", true));
+    }
 
     #[test]
     fn a_frames_layers_decode_larger_than_a_decorations_still() {
@@ -2462,6 +2855,48 @@ mod tests {
         drop(turns.take(&batch).await.unwrap());
         drop(downloading);
         assert_eq!(Arc::strong_count(&turns), 1);
+    }
+
+    /// Downloads waiting out a failure go as soon as the connection is back,
+    /// rather than up to five minutes later.
+    #[tokio::test]
+    async fn the_connection_coming_back_ends_the_wait() {
+        let turns = Turns::new(1);
+        let batch = Arc::new(AtomicU64::new(1));
+        let backoff = Mutex::new(Backoff::default());
+        locked(&backoff).until = Some(Instant::now() + Duration::from_secs(3600));
+        let mut downloading = Box::pin(download_turn(&turns, &batch, &backoff));
+        assert!(futures_util::poll!(&mut downloading).is_pending());
+        locked(&backoff).came_back();
+        let turn = tokio::time::timeout(Duration::from_secs(10), downloading)
+            .await
+            .expect("it goes at once");
+        assert!(turn.is_some());
+    }
+
+    #[test]
+    fn pictures_given_up_go_again() {
+        let loads = PictureLoads::new();
+        let now = Instant::now();
+        locked(&loads.gave_up).insert("early".into(), now);
+        locked(&loads.gave_up).insert("late".into(), now + LAST_WAIT);
+        assert!(loads.given_up(Some(now)).is_empty(), "too soon");
+        assert_eq!(loads.given_up(Some(now + LAST_WAIT)), ["early"]);
+        assert_eq!(loads.given_up(None), ["late"], "the connection is back");
+        assert!(loads.given_up(None).is_empty());
+    }
+
+    /// A server's failure is its own address's; being told to slow down, or
+    /// no answer, is everyone's.
+    #[test]
+    fn a_servers_failure_holds_up_only_its_own_picture() {
+        use backcord_discord::api::Refused;
+        let refused = |status: u16| anyhow::Error::from(Refused(status.try_into().unwrap()));
+        assert!(waits_alone(&refused(500)) && waits_alone(&refused(503)));
+        assert!(!waits_alone(&refused(429)) && !waits_alone(&refused(404)));
+        assert!(!waits_alone(&anyhow::Error::from(
+            backcord_discord::api::Stalled
+        )));
     }
 
     #[test]
@@ -3101,6 +3536,7 @@ mod tests {
             user_id: "2".into(),
             name: "Ann".into(),
             avatar: "ann.png".into(),
+            decoration: Some("ring.png".into()),
             muted: false,
             deafened: false,
             streaming: false,
@@ -3114,6 +3550,7 @@ mod tests {
             requested_to_speak: None,
             color: None,
         };
+        assert_eq!(voice_person(&ann).decoration.as_deref(), Some("ring.png"));
         let first = Snapshot {
             servers: vec![server("10", "11", "12"), server("20", "21", "22")],
             ..Default::default()
@@ -3328,6 +3765,7 @@ mod tests {
                 user_id: "2".into(),
                 name: "Ann".into(),
                 avatar: String::new(),
+                decoration: None,
                 muted: false,
                 deafened: false,
                 server_muted: false,
@@ -3427,6 +3865,7 @@ mod tests {
             user_id: "2".into(),
             name: "Ann".into(),
             avatar: String::new(),
+            decoration: None,
             muted: false,
             deafened: false,
             server_muted: false,
@@ -3516,6 +3955,7 @@ mod tests {
                     user_id: "2".into(),
                     name: "Ann".into(),
                     avatar: "ann.png".into(),
+                    decoration: None,
                     muted: true,
                     deafened: false,
                     streaming: true,

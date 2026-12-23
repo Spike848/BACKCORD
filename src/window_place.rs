@@ -1,5 +1,6 @@
 //! Where the window's frame is on the desktop, and putting the next window
-//! there, on Windows, which tells where the monitors are.
+//! there, on Windows, which tells where the monitors are, and the size of
+//! the windows of BACKCORD's own that iced doesn't make.
 
 use windows_sys::Win32::{
     Foundation::{HWND, RECT},
@@ -7,8 +8,11 @@ use windows_sys::Win32::{
         GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO,
         MonitorFromRect, MonitorFromWindow,
     },
-    UI::WindowsAndMessaging::{
-        GetWindowRect, IsIconic, IsZoomed, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+    UI::{
+        HiDpi::GetDpiForWindow,
+        WindowsAndMessaging::{
+            GetWindowRect, IsIconic, IsZoomed, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+        },
     },
 };
 
@@ -99,5 +103,73 @@ pub fn put(window: HWND, at: [i32; 2]) {
             height,
             SWP_NOZORDER | SWP_NOACTIVATE,
         );
+    }
+}
+
+/// Gives a window not yet shown a frame of `width` by `height` logical
+/// pixels, as Windows makes one of so many physical ones, moved and shrunk
+/// where it must to fit its monitor's work area.
+pub fn size(window: HWND, width: i32, height: i32) {
+    let Some(made) = frame(window) else {
+        return;
+    };
+    // SAFETY: these only read the window's monitor and its scale.
+    let (monitor, dpi) = unsafe {
+        (
+            MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
+            GetDpiForWindow(window).max(96) as i32,
+        )
+    };
+    let Some(info) = monitor_info(monitor) else {
+        return;
+    };
+    let [x, y, width, height] = fitted(
+        info.rcWork,
+        [made.left, made.top],
+        width * dpi / 96,
+        height * dpi / 96,
+    );
+    // SAFETY: as in `put`.
+    unsafe {
+        SetWindowPos(
+            window,
+            std::ptr::null_mut(),
+            x,
+            y,
+            width,
+            height,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
+/// A frame of `width` by `height` at `at`, or as near as keeps it in the
+/// `work` area: its left, top, width and height.
+fn fitted(work: RECT, at: [i32; 2], width: i32, height: i32) -> [i32; 4] {
+    let width = width.min(work.right - work.left);
+    let height = height.min(work.bottom - work.top);
+    [
+        at[0].min(work.right - width).max(work.left),
+        at[1].min(work.bottom - height).max(work.top),
+        width,
+        height,
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_fits_the_work_area() {
+        let work = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        };
+        assert_eq!(fitted(work, [26, 26], 480, 760), [26, 26, 480, 760]);
+        // At 200%, too tall for the monitor and too far right.
+        assert_eq!(fitted(work, [1200, 300], 960, 1520), [960, 0, 960, 1040]);
     }
 }

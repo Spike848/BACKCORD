@@ -16,7 +16,7 @@ use crate::{
     style::rounded,
 };
 
-use super::{CHAT_BUTTON, DM_ROW, Event, ROW_RADIUS, Room};
+use super::{CHAT_BUTTON, Event, ROW_RADIUS, Room, dm_tall};
 
 impl<'a> super::View<'a> {
     /// A DM's row: the person's face with its decoration and presence, the
@@ -35,7 +35,7 @@ impl<'a> super::View<'a> {
             let (ink, opacity) = self.row_ink(room, pointed);
             let lead = self.s.tree.get(&room.id).map_or("├── ", String::as_str);
             let dot = match room.presence {
-                Some(Presence::Online | Presence::Mobile) => Some(theme.live),
+                Some(Presence::Online | Presence::Mobile) => Some(crate::style::good(theme)),
                 Some(Presence::Idle) => Some(theme.idle),
                 Some(Presence::DoNotDisturb) => Some(theme.dnd),
                 _ => None,
@@ -71,7 +71,7 @@ impl<'a> super::View<'a> {
                 iced::Color::TRANSPARENT
             };
             let body = container(line)
-                .height(super::ROW)
+                .height(super::room_tall())
                 .width(Length::Fill)
                 .align_y(Alignment::Center)
                 .style(move |_| crate::style::fill(ground));
@@ -91,7 +91,7 @@ impl<'a> super::View<'a> {
         let face = Face::new(room.avatar.as_deref(), &room.name, 32.0)
             .key(Some(&room.id))
             .opacity(opacity)
-            .decoration(room.decoration.as_deref(), pointed)
+            .decoration(room.decoration.as_deref(), true)
             .dot(room.presence.map(|presence| {
                 (
                     presence,
@@ -151,11 +151,18 @@ impl<'a> super::View<'a> {
             ));
         }
         if let Some(words) = peek {
-            line = line.push(
-                crate::elide::elide(words)
-                    .size(12)
-                    .color(crate::style::faded(theme.muted, opacity)),
-            );
+            line = line.push(self.cx.inline_emoji_line(
+                &[],
+                words,
+                &room.peek_emoji,
+                crate::markdown::Look {
+                    size: 12.0,
+                    line_height: 16.0,
+                    ink: crate::style::faded(theme.muted, opacity),
+                },
+                16,
+                true,
+            ));
         } else if !room.status.is_empty() {
             line = line.push(self.cx.status_line(
                 &room.status,
@@ -163,21 +170,19 @@ impl<'a> super::View<'a> {
             ));
         } else if room.official && spot.is_none() {
             line = line.push(
-                text(backcord_iced_kit::i18n::tr("Official Discord Message"))
+                crate::elide::elide(backcord_iced_kit::i18n::tr("Official Discord Message"))
                     .size(12)
-                    .color(theme.muted)
-                    .wrapping(text::Wrapping::None),
+                    .color(theme.muted),
             );
         } else if let Some(at) = room.last_online.filter(|_| spot.is_none()) {
             // Last Online: when they were last seen online.
             line = line.push(
-                text(super::rows::last_online_words(
+                crate::elide::elide(super::rows::last_online_words(
                     at,
                     backcord_core::clock::now_ms(),
                 ))
                 .size(12)
-                .color(crate::style::faded(theme.muted, opacity))
-                .wrapping(text::Wrapping::None),
+                .color(crate::style::faded(theme.muted, opacity)),
             );
         }
         let last_online = room.last_online.is_some() && spot.is_none();
@@ -251,7 +256,7 @@ impl<'a> super::View<'a> {
             return self.row_face(
                 room.id.clone(),
                 face.into(),
-                DM_ROW,
+                dm_tall(),
                 room.selected,
                 select,
                 Some(room.id.clone()),
@@ -262,13 +267,13 @@ impl<'a> super::View<'a> {
         let plate = crate::members::nameplate(
             self.cx,
             url,
-            (DM_ROW, ROW_RADIUS),
+            (dm_tall(), ROW_RADIUS),
             pointed,
             room.selected,
             1.0,
         );
         let plated = crate::widgets::PlateRow::new(
-            face.width(Length::Fill).padding([0, 8]).height(DM_ROW),
+            face.width(Length::Fill).padding([0, 8]).height(dm_tall()),
             plate,
             palette.map(crate::style::hex),
             row_ground,
@@ -278,7 +283,7 @@ impl<'a> super::View<'a> {
         .radius(ROW_RADIUS);
         let body = container(plated)
             .width(Length::Fill)
-            .height(DM_ROW)
+            .height(dm_tall())
             .clip(true)
             .style(move |_| rounded(row_ground, ROW_RADIUS));
         self.row_presses(room.id.clone(), body.into(), select, Some(room.id.clone()))

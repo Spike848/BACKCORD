@@ -104,11 +104,11 @@ pub enum UiFace {
 static MONO_FAMILY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 impl UiFace {
-    /// The face a theme takes, by its id: Discord Phoenix's (`discord`)
-    /// Figtree, every other theme DM Sans.
+    /// The face a theme takes, by its id: Discord's four Figtree, Terminal
+    /// and the era themes their own, every other one DM Sans.
     pub fn of_theme(id: &str) -> Self {
         match id {
-            "discord" => UiFace::Figtree,
+            "discord" | "discord-light" | "discord-ash" | "discord-onyx" => UiFace::Figtree,
             "terminal" => UiFace::Mono,
             "y2k" => UiFace::Pixel,
             "frutiger-aero" => UiFace::Aero,

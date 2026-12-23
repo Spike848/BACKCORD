@@ -5,6 +5,37 @@ use thorvg_sys as tvg;
 
 pub(crate) const MAX_BYTES: usize = 2 * 1024 * 1024;
 const MAX_FRAMES: usize = 3600;
+/// The deepest its groups nest: ThorVG reads and draws each inside the last,
+/// a call deeper for each. Stickers' take a few dozen.
+const MAX_DEPTH: usize = 128;
+
+/// Whether `json`'s arrays and objects nest past `most`, read in one pass.
+fn deeper_than(json: &[u8], most: usize) -> bool {
+    let (mut depth, mut text, mut escaped) = (0usize, false, false);
+    for &byte in json {
+        if text {
+            match byte {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                b'"' => text = false,
+                _ => {}
+            }
+            continue;
+        }
+        match byte {
+            b'"' => text = true,
+            b'[' | b'{' => {
+                depth += 1;
+                if depth > most {
+                    return true;
+                }
+            }
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    false
+}
 
 #[derive(serde::Deserialize)]
 struct Header {
@@ -33,7 +64,7 @@ fn success(result: tvg::Tvg_Result) -> Option<()> {
 
 impl Frames {
     pub fn new(data: &[u8], width: u32, height: u32) -> Option<Self> {
-        if data.len() > MAX_BYTES || width == 0 || height == 0 {
+        if data.len() > MAX_BYTES || width == 0 || height == 0 || deeper_than(data, MAX_DEPTH) {
             return None;
         }
         let header: Header = serde_json::from_slice(data).ok()?;
@@ -183,6 +214,19 @@ mod tests {
     use crate::chat::{decode_lottie, decode_lottie_at, decode_picture, decode_preview};
 
     const STICKER: &[u8] = include_bytes!("../../../testing/fixtures/sticker.json");
+
+    #[test]
+    fn a_lottie_nested_too_deep_is_refused() {
+        assert!(!deeper_than(STICKER, MAX_DEPTH));
+        assert!(!deeper_than(br#"{"a":"[[[\"[[[","b":[1]}"#, 2));
+        assert!(deeper_than(b"[[[]]]", 2));
+        let nested = format!(
+            r#"{{"w":10,"h":10,"fr":30,"ip":0,"op":3,"layers":{}{}}}"#,
+            "[".repeat(100_000),
+            "]".repeat(100_000)
+        );
+        assert!(Frames::new(nested.as_bytes(), 10, 10).is_none());
+    }
 
     #[test]
     fn lottie_renders_transparency_motion_and_frame_timings() {

@@ -134,7 +134,10 @@ fn a_shared_setup_goes_into_the_message_box() {
     assert_eq!(path["format"], "backcord-settings");
     let file = folder.path().join("setup.json");
     std::fs::write(&file, path.to_string()).expect("the file");
-    let _ = app.update(Message::Mq9(Mq9Event::Shared(Ok(file))));
+    let _ = app.update(Message::Mq9(Mq9Event::Shared(
+        "discord:10:11".into(),
+        Ok(file),
+    )));
     assert_eq!(app.client.state().staged().len(), 1, "the file waits");
     assert_eq!(
         app.client.state().notice.as_deref(),

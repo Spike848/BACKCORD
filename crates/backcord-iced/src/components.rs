@@ -40,11 +40,14 @@ pub const EMOJI: u32 = 18;
 const CARD_PARTS: crate::piece::PartNo = 2 * crate::message::EMBED_PARTS;
 
 /// A card's text rows laid out, in order.
-pub fn laid(card: &Card, laid: impl Fn(&str) -> Body) -> Vec<Body> {
+pub fn laid(
+    card: &Card,
+    laid: impl Fn(&str, &[backcord_core::mention::Mentioned]) -> Body,
+) -> Vec<Body> {
     card.rows
         .iter()
         .filter_map(|row| match row {
-            CardRow::Text { text, .. } => Some(laid(text)),
+            CardRow::Text { text, mentions, .. } => Some(laid(text, mentions)),
             _ => None,
         })
         .collect()
@@ -75,6 +78,74 @@ pub fn estimate(card: &Card) -> f32 {
     rows + card.rows.len().saturating_sub(1) as f32 * 8.0
         + if card.framed { 32.0 } else { 0.0 }
         + 4.0
+}
+
+/// Where the covers of a message's cards count from in what a click on a
+/// spoiler reveals, past any attachment's place.
+const COVERS: usize = 1_000_000;
+
+/// Whether a click showed the message's card at `place` past its cover.
+fn uncovered(ctx: crate::ctx::Ctx<'_>, message: &ChatMessage, place: usize) -> bool {
+    let key = crate::message::reveal_key(&message.item, COVERS + place);
+    ctx.lanes.timeline.revealed.contains(&key)
+}
+
+/// Whether `placement` is in a container shown past its cover, whose one
+/// click shows its pictures too.
+pub fn shown_with_card(
+    ctx: crate::ctx::Ctx<'_>,
+    message: &ChatMessage,
+    placement: Placement,
+) -> bool {
+    let Placement::Component(slot) = placement else {
+        return false;
+    };
+    message.cards.iter().enumerate().any(|(place, card)| {
+        card.spoiler
+            && card.rows.iter().any(|row| match row {
+                CardRow::Media(at) => *at == slot,
+                CardRow::Text {
+                    beside: Some(Beside::Thumbnail(at)),
+                    ..
+                } => *at == slot,
+                _ => false,
+            })
+            && uncovered(ctx, message, place)
+    })
+}
+
+/// A container's cover, about as big as what it hides, which a click
+/// takes off.
+fn card_cover<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    index: usize,
+    card: &Card,
+    place: usize,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let (ground, edge) = (theme.sidebar, theme.edge);
+    let word = container(
+        text(backcord_iced_kit::i18n::tr("SPOILER"))
+            .size(15)
+            .font(crate::fonts::BOLD)
+            .color(theme.text),
+    )
+    .padding([8, 12]);
+    iced::widget::mouse_area(
+        container(word)
+            .width(Length::Fill)
+            .max_width(WIDTH)
+            .height(estimate(card).max(56.0))
+            .align_x(Alignment::Center)
+            .align_y(Alignment::Center)
+            .style(move |_| crate::style::outlined(ground, edge, 8.0)),
+    )
+    .on_press(Message::Timeline(crate::timeline::Event::Reveal(
+        ctx.row_item(index),
+        COVERS + place,
+    )))
+    .interaction(iced::mouse::Interaction::Pointer)
+    .into()
 }
 
 /// A card's pieces in the selection start after the message's own.
@@ -171,9 +242,10 @@ fn thumbnail<'a>(
     let attachment = &message.attachments[at];
     let shot = ctx.shot(
         Shot::new(attachment.preview.as_ref(), Size::new(side, side))
+            .placeholder(attachment.placeholder.as_ref())
             .fit(Fit::Cover)
             .radius(PICTURE_RADIUS)
-            .covered(attachments::covered(ctx, message, at)),
+            .cover(attachments::cover(ctx, message, at)),
     );
     Some(attachments::pressed(ctx, index, message, at, shot))
 }
@@ -303,20 +375,39 @@ pub fn app_card<'a>(
     card: &'a Card,
     bodies: &'a [Body],
 ) -> Element<'a, Message> {
+    let place = message
+        .cards
+        .iter()
+        .position(|each| std::ptr::eq(each, card))
+        .unwrap_or_default();
+    if card.spoiler && !ctx.spoilers_shown() && !uncovered(ctx, message, place) {
+        return container(card_cover(ctx, index, card, place))
+            .padding(Padding::ZERO.top(4))
+            .into();
+    }
     let theme = ctx.look.theme;
     let state = ctx.state;
     let busy = state.interactions.newest_busy() == Some(message.item.as_str());
     let mut rows = column![].spacing(8).width(Length::Fill);
-    let mut texts = bodies.iter().enumerate();
+    let mut texts = bodies.iter();
+    // Each text's parts are numbered on from those before it, the cards'
+    // before this one too, so selecting in one highlights none of the others.
+    let parts = |body: &Body| {
+        crate::piece::PartNo::try_from(body.parts.len()).unwrap_or(crate::piece::PartNo::MAX)
+    };
+    let mut next = ctx
+        .row_look(index)
+        .into_iter()
+        .flat_map(|look| look.body.cards.iter().take(place).flatten())
+        .fold(CARD_PARTS, |next, body| next.saturating_add(parts(body)));
     for each in &card.rows {
         let shown: Element<'a, Message> = match each {
             CardRow::Text { beside, .. } => {
-                let Some((place, body)) = texts.next() else {
+                let Some(body) = texts.next() else {
                     continue;
                 };
-                let first = CARD_PARTS.saturating_add(
-                    crate::piece::PartNo::try_from(place * 8).unwrap_or(crate::piece::PartNo::MAX),
-                );
+                let first = next;
+                next = next.saturating_add(parts(body));
                 let look = Look {
                     size: crate::message::text_size(ctx),
                     line_height: crate::timeline::LINE_HEIGHT,
@@ -504,8 +595,12 @@ fn card_button<'a>(
     } else {
         card_button
             .url
-            .clone()
-            .map(|url| Message::Link(url, Point::ORIGIN))
+            .as_deref()
+            // Its words are the app's, not where it goes.
+            .map(|url| {
+                let url = backcord_core::links::labelled(&card_button.label, url);
+                Message::Link(url, Point::ORIGIN)
+            })
     };
     let label = if card_button.style == ButtonStyle::Premium {
         backcord_iced_kit::i18n::tr("Open Store")
@@ -543,7 +638,7 @@ pub fn emoji_face<'a>(
     {
         return playing.into();
     }
-    match ctx.picture(&custom.picture, size, size, false) {
+    match ctx.sharp_picture(&custom.picture, size, false) {
         Some(handle) => crate::widgets::Pic::square(handle, side).into(),
         None => Space::new().width(side).height(side).into(),
     }

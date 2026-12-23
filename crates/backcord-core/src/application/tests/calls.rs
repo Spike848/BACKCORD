@@ -76,6 +76,7 @@ fn in_call(id: &str, local: bool, streaming: bool) -> voice::Participant {
         streaming,
         video: None,
         avatar: None,
+        decoration: None,
         audience: false,
         requested_to_speak: None,
     }
@@ -641,6 +642,7 @@ fn streams_sound_as_others_start_and_stop_watching() {
         streaming: false,
         video: None,
         avatar: None,
+        decoration: None,
         audience: false,
         requested_to_speak: None,
     };
@@ -696,6 +698,38 @@ fn streams_sound_as_others_start_and_stop_watching() {
     assert_eq!(heard(call(None, Some(&["me"]))), []);
 }
 
+/// Moved by someone, this account's camera, and a call that ends by itself
+/// each have their sound; leaving keeps its own, whatever was said before.
+#[test]
+fn a_move_the_camera_and_a_lost_call_have_sounds() {
+    let mut app = connected();
+    let call = |room: &str, camera: voice::CameraPhase| voice::State {
+        phase: Phase::Connected,
+        room: Some(room.into()),
+        camera_phase: camera,
+        error: Some("Discord ended your stream.".into()),
+        ..Default::default()
+    };
+    let gone = |error: &str| voice::State {
+        phase: Phase::Leaving,
+        error: Some(error.into()),
+        ..Default::default()
+    };
+    let mut heard = |state: voice::State| sounds(&app.apply(Event::Voice(state)));
+    let (off, on) = (voice::CameraPhase::Off, voice::CameraPhase::On);
+    assert_eq!(heard(call("lounge", off)), [Sound::Join]);
+    assert_eq!(heard(call("lounge", voice::CameraPhase::Starting)), []);
+    assert_eq!(heard(call("lounge", on)), [Sound::CameraOn]);
+    assert_eq!(heard(call("lounge", off)), [Sound::CameraOff]);
+    assert_eq!(heard(call("den", off)), [Sound::Moved]);
+    assert_eq!(heard(gone("Discord ended your stream.")), [Sound::Leave]);
+    assert_eq!(heard(call("den", off)), [Sound::Join]);
+    assert_eq!(
+        heard(gone("Discord voice disconnected.")),
+        [Sound::Disconnected]
+    );
+}
+
 #[test]
 fn others_going_live_and_ending_sounds_but_not_as_anyone_comes_or_goes_streaming() {
     let mut app = connected();
@@ -714,6 +748,7 @@ fn others_going_live_and_ending_sounds_but_not_as_anyone_comes_or_goes_streaming
         streaming,
         video: None,
         avatar: None,
+        decoration: None,
         audience: false,
         requested_to_speak: None,
     };
@@ -775,6 +810,7 @@ fn camera_sounds_tell_of_cameras_turned_on_and_off() {
         streaming: false,
         video: filming.then(crate::picture::Feed::new),
         avatar: None,
+        decoration: None,
         audience: false,
         requested_to_speak: None,
     };
@@ -818,6 +854,7 @@ fn screen_share_alert_tells_who_started_sharing() {
         streaming,
         video: None,
         avatar: None,
+        decoration: None,
         audience: false,
         requested_to_speak: None,
     };
@@ -873,6 +910,7 @@ fn calls_sound_as_people_come_and_go_but_not_while_reconnecting_or_ringing() {
         streaming: false,
         video: None,
         avatar: None,
+        decoration: None,
         audience: false,
         requested_to_speak: None,
     };
@@ -1007,6 +1045,7 @@ fn discord_dm_calls_start_ring_and_are_answered() {
         user_id: id.into(),
         name: name.into(),
         avatar: format!("{id}.png"),
+        decoration: None,
         muted: false,
         deafened: false,
         streaming: false,
@@ -1065,6 +1104,12 @@ fn discord_dm_calls_start_ring_and_are_answered() {
         })
         .collect();
     assert_eq!(alerts, [(true, dm.as_str(), "Ann")]);
+    assert!(
+        effects
+            .iter()
+            .all(|effect| !matches!(effect, Effect::Notify(alert) if !alert.english_body)),
+        "its words are translated"
+    );
     let room = app.state.rooms.iter().find(|room| room.id == dm).unwrap();
     assert!(room.incoming && room.ringing.is_empty());
     assert_eq!(room.people[0].name, "Ann");
@@ -1094,6 +1139,17 @@ fn discord_dm_calls_start_ring_and_are_answered() {
         effects.last(),
         Some(Effect::Backend(Command::Voice(voice::Command::Join(id)))) if *id == dm
     ));
+    // Without video, a camera an earlier call left waiting stays off; with
+    // it, the camera waits for this call.
+    app.state.pending_camera = Some(dm.clone());
+    app.dispatch(Action::AcceptCall(dm.clone()));
+    assert_eq!(app.state.pending_camera, None);
+    let effects = app.dispatch(Action::AcceptVideoCall(dm.clone()));
+    assert_eq!(app.state.pending_camera.as_ref(), Some(&dm));
+    assert!(matches!(
+        effects.last(),
+        Some(Effect::Backend(Command::Voice(voice::Command::Join(id)))) if *id == dm
+    ));
 }
 
 #[test]
@@ -1104,6 +1160,7 @@ fn do_not_disturb_shows_a_call_without_notifying() {
         user_id: "2".into(),
         name: "Ann".into(),
         avatar: "2.png".into(),
+        decoration: None,
         muted: false,
         deafened: false,
         streaming: false,
@@ -1184,6 +1241,19 @@ fn a_video_call_joins_then_turns_the_camera_on_once_connected_and_forgets_a_fail
         1
     );
     assert!(app.state.pending_camera.is_none());
+
+    // From another call: leaving that one keeps the camera to turn on.
+    let mut other = bob_live_in_lounge();
+    other.apply(call(Phase::Connected, "party-voice", vec![me()]));
+    other.dispatch(Action::StartVideoCall("lounge".into()));
+    other.dispatch(Action::ConfirmVoiceSwitch);
+    other.apply(Event::Voice(voice::State::default()));
+    other.apply(call(Phase::Joining, "lounge", vec![me()]));
+    assert_eq!(
+        films(&other.apply(call(Phase::Connected, "lounge", vec![me()]))),
+        1
+    );
+
     // Filmed once.
     assert_eq!(
         films(&app.apply(call(Phase::Connected, "lounge", vec![me()]))),

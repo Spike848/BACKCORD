@@ -13,7 +13,7 @@ use crate::{
     fonts,
     picker::{self, Target},
     theme::Theme,
-    widgets::{Anchor, Place},
+    widgets::{Anchor, Place, ghost::Leave},
 };
 
 use super::{
@@ -38,6 +38,10 @@ impl App {
         if !crate::signin::workspace(self) {
             return self.frame_layers(crate::signin::view(self.ctx()));
         }
+        // Under a screen over the whole window nothing of the window's own
+        // shows, so its moving pictures rest; Customize your theme shows it.
+        let covered = crate::call::dm::screen_over(self);
+        self.win.pictures.players.cover(covered);
         // The window's own background is the theme's chat (`window_style`).
         // The rail and the sidebar on the rail's ground, the account's card
         // (the call's dock in it) across the foot of both.
@@ -196,11 +200,8 @@ impl App {
         // Black Glass: a screen over the whole window (Settings, a server's or
         // a channel's, a call over the whole window) is glass too, so the window under it is hidden, its
         // state kept, and the screen drawn in the window's glass theme.
-        let screen_glass = glass
-            && (self.win.settings.get().is_some()
-                || self.server_screen.get().is_some()
-                || self.channel_screen.get().is_some()
-                || crate::call::stage::theatre_shown(self));
+        let screen_glass = glass && (covered || crate::call::stage::theatre_shown(self));
+        self.win.pictures.players.cover(false);
         let under = backcord_iced_kit::widgets::hide::Hide::new(under, screen_glass);
         self.solid_look.set(true);
         // What opens over the window, in a stack of its own, as large as
@@ -234,7 +235,15 @@ impl App {
         if let Some(picker) = self.win.picker.get() {
             // Over a card's video playing, the web view leaves it out.
             let shown = crate::web_video::cover(picker::view(picker, self.ctx()));
-            let size = picker.size();
+            // It grows out of the button it's for: its corner by that one,
+            // or its middle where the pointer opened it.
+            let (across, down) = match &picker.target {
+                Target::Composer | Target::Edit => (1.0, 1.0),
+                _ => (0.5, 0.5),
+            };
+            let shown: iced::Element<'_, Message> =
+                crate::widgets::motion::grow_from(shown, across, down);
+            let size = picker.fitted(self.window.height);
             let place = match &picker.target {
                 // Over the emoji button, its right edge level with the button's.
                 Target::Composer => {
@@ -258,8 +267,14 @@ impl App {
                 | Target::Bio(at)
                 | Target::AutoStatus(at)
                 | Target::TypingStyle(at)
+                | Target::ServerTrait(_, at)
+                | Target::RoleIcon(at)
+                | Target::Expression(at)
+                | Target::PostReaction(at)
+                | Target::ForumTag(_, at)
                 | Target::VoiceEffect(at) => Place::new(shown, *at, 8.0).anchor(Anchor::Pointer),
             };
+            let place = self.popup(L(Layer::Picker), place.into());
             if matches!(
                 picker.target,
                 Target::Status(_)
@@ -267,6 +282,11 @@ impl App {
                     | Target::Bio(_)
                     | Target::AutoStatus(_)
                     | Target::TypingStyle(_)
+                    | Target::ServerTrait(..)
+                    | Target::RoleIcon(_)
+                    | Target::Expression(_)
+                    | Target::PostReaction(_)
+                    | Target::ForumTag(..)
             ) {
                 over_dialogs = Some(place);
             } else {
@@ -419,7 +439,8 @@ impl App {
             layers = layers.push(modal);
         }
         if let Some(viewer) = crate::image_viewer::view(&self.viewer, self.ctx()) {
-            layers = layers.push(viewer);
+            let viewer = crate::widgets::motion::fade(viewer);
+            layers = layers.push(self.popup(L(Layer::Viewer), viewer));
         }
         if let Some(icon) = crate::icon_viewer::view(&self.icon, self.ctx()) {
             layers = layers.push(icon);
@@ -441,6 +462,7 @@ impl App {
             .as_ref()
             .and_then(|menu| crate::menus::view(menu, self.ctx()))
         {
+            let menu = crate::widgets::ghost::leaves(menu, "menu", 0, 0, Leave::Fade);
             layers = layers
                 .push(backcord_iced_kit::controls::menu_outside(Message::Menu(
                     crate::menus::Event::Close,
@@ -485,6 +507,9 @@ impl App {
         if let Some(dialog) =
             crate::modify_attachment::view(self.modify_attachment.as_ref(), self.ctx())
         {
+            layers = layers.push(self.popup(L(Layer::ModifyAttachment), dialog));
+        }
+        if let Some(dialog) = crate::file_view::view(self.file_view.as_ref(), self.ctx()) {
             layers = layers.push(self.popup(L(Layer::ModifyAttachment), dialog));
         }
         if let Some(dialog) = crate::mq1_markup::view(self.mq1.markup.as_ref(), self.ctx()) {
@@ -577,6 +602,10 @@ impl App {
         if let Some(drop) = crate::uploads::drop_view(self.ctx()) {
             layers = layers.push(crate::web_video::cover(drop));
         }
+        // A call ringing, over the screens that cover the window too.
+        if let Some(incoming) = crate::call::dm::incoming_view(self) {
+            layers = layers.push(incoming);
+        }
         if let Some(prompt) = crate::mfa::view(&self.mfa, self.ctx()) {
             layers = layers.push(self.popup(L(Layer::Mfa), prompt));
         }
@@ -611,6 +640,8 @@ impl App {
                 down: arrow(crate::pictures::Icon::ChevronDown),
             },
         );
+        // What just closed fades out over it.
+        let content = crate::widgets::ghost::host(content, self.backdrop.capturing);
         // Round the title bar's too, whose place moves the content's.
         crate::web_video::host(
             self.frame_layers(content),
@@ -636,33 +667,46 @@ impl App {
         let mut layers = stack![crate::widgets::Below::new(
             content,
             crate::window_bar::bar_height(self)
-        )];
+        )]
+        // What follows is over the window, no dialog's (`focus`).
+        .push(container(Space::new()).id(iced::widget::Id::new(super::focus::END)));
         if let Some(note) = self.zoom_note_view() {
             layers = layers.push(note);
         }
-        if let Some(notices) = crate::notices::view(self) {
+        // App Lock: over the lock, only the bar and the window's edges.
+        let open = !self.lock.locked;
+        if open && let Some(notices) = crate::notices::view(self) {
             layers = layers.push(notices);
         }
-        if let Some(inbox) = crate::window_bar::inbox_view(self) {
+        if open && let Some(inbox) = crate::window_bar::inbox_view(self) {
             layers = layers.push(inbox);
         }
-        if let Some(closed) = crate::tabs::popout_view(self) {
+        if open && let Some(closed) = crate::tabs::popout_view(self) {
             layers = layers.push(closed);
         }
         if let Some(bar) = crate::window_bar::window_bar(self) {
             layers = layers.push(column![bar, Space::new().height(Length::Fill)]);
         }
         // Parla con Loquendo's panel, floating over the rest.
-        if let Some(panel) = crate::tts_panel::view(self) {
+        if open && let Some(panel) = crate::tts_panel::view(self) {
             layers = layers.push(panel);
         }
         // DevTools over everything but the edges that resize the window.
-        if let Some(panel) = crate::devtools::view(self) {
+        if open && let Some(panel) = crate::devtools::view(self) {
             layers = layers.push(panel);
         }
         if let Some(edges) = crate::window_bar::resize_edges(self) {
             layers = layers.push(edges);
         }
+        // A color theme under all of it, the title bar too: one quad.
+        let ground = crate::colour_theme::ground(self);
+        let layers = container(layers)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(move |_| iced::widget::container::Style {
+                background: ground,
+                ..Default::default()
+            });
         crate::widgets::CtrlWheel::new(layers, zoom_turn, backcord_core::zoom::Wheel::reset).into()
     }
 
@@ -723,8 +767,19 @@ impl App {
     /// keeps the choice, as Appearance does. Returns whether there's such a
     /// theme. Pictures stay as they are; only what the client drew in the
     /// old colours (icons, dots, the card's name) is drawn again, and the
-    /// member list's styled names take the theme's palette.
+    /// member list's styled names take the theme's palette. A color theme
+    /// goes: the theme is chosen in its place.
     pub fn choose_theme(&mut self, id: &str) -> bool {
+        if self.themes.find(id).is_none() {
+            return false;
+        }
+        crate::colour_theme::clear(&mut self.layout.prefs, self.client.root());
+        self.turn_theme(id)
+    }
+
+    /// As [`Self::choose_theme`], for a theme that changes by itself with
+    /// the hour or with Windows: a color theme stays over it.
+    pub fn turn_theme(&mut self, id: &str) -> bool {
         let Some(theme) = self.themes.find(id) else {
             return false;
         };
@@ -752,14 +807,18 @@ impl App {
     /// Shows the window in `theme` without keeping it, as the theme
     /// editor shows what's edited.
     pub fn show_theme(&mut self, theme: Theme) {
+        crate::backdrop::follow_theme(self);
         let theme = crate::mq10::restyle(self, theme);
+        let theme = crate::colour_theme::restyle(self, theme);
         backcord_iced_kit::style::set_shade(theme.dim);
+        crate::access::follow(&theme);
         self.theme_solid = theme.clone();
         self.theme_over = crate::backdrop::menus(self, theme.clone());
         let theme = crate::backdrop::see_through(self, theme);
         let theme = crate::mq10::see_through(self, theme);
         let theme = crate::mr3_fx::see_through(self, theme);
         let theme = crate::theme_kits::see_through(self, theme);
+        let theme = crate::colour_theme::see_through(self, theme);
         if theme == self.theme {
             return;
         }

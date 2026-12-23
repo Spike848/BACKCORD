@@ -229,7 +229,7 @@ fn list<'a>(directory: &'a BadgeDirectory, cx: Ctx<'a>) -> Element<'a, Message> 
         });
     let badges = directory.badges();
     if directory.loading() && badges.is_empty() {
-        top = top.push(text(tr("Loading...")).size(14).color(theme.muted));
+        top = top.push(crate::form::coming(theme, tr("Loading...")));
     } else if let Some(why) = directory.failed().filter(|_| badges.is_empty()) {
         top = top.push(text(why.to_owned()).size(14).color(theme.muted));
     }
@@ -294,7 +294,7 @@ fn tiles<'a>(
             let picture: Element<'a, Message> = match badge
                 .icon
                 .as_deref()
-                .and_then(|url| cx.picture(url, TILE_ICON, TILE_ICON, false))
+                .and_then(|url| cx.sharp_picture(url, TILE_ICON, false))
             {
                 Some(picture) => {
                     let picture = Pic::square(picture, TILE_ICON as f32);
@@ -353,7 +353,7 @@ fn details<'a>(directory: &'a BadgeDirectory, cx: Ctx<'a>) -> Element<'a, Messag
             badge
                 .icon
                 .as_deref()
-                .and_then(|url| cx.picture(url, LARGE, LARGE, false))
+                .and_then(|url| cx.sharp_picture(url, LARGE, false))
                 .map(|picture| Pic::square(picture, LARGE as f32).into())
         })
         .unwrap_or_else(|| Space::new().height(LARGE).into());
@@ -474,7 +474,7 @@ fn tiers<'a>(badge: &DirectoryBadge, cx: Ctx<'a>) -> Element<'a, Message> {
             let picture: Element<'a, Message> = match tier
                 .icon
                 .as_deref()
-                .and_then(|url| cx.picture(url, TIER, TIER, false))
+                .and_then(|url| cx.sharp_picture(url, TIER, false))
             {
                 Some(picture) => Pic::square(picture, TIER as f32).into(),
                 None => Space::new().width(TIER).height(TIER).into(),

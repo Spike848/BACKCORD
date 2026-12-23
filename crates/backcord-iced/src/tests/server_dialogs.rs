@@ -193,6 +193,9 @@ fn channel_menus_and_their_dialog_make_change_and_delete_channels() {
     let dialog = app.client.state().channel_dialog.clone().expect("open");
     assert!(dialog.saving || dialog.error.is_some(), "{dialog:?}");
     assert_eq!(dialog.kind, ChannelKind::Voice);
+    // It closes once Discord answered.
+    app.client.apply(Event::ChannelSaved(Err("no".into())));
+    let _ = app.sync();
     press(&mut app, key::Named::Escape);
     assert!(app.client.state().channel_dialog.is_none());
 
@@ -220,6 +223,7 @@ fn channel_menus_and_their_dialog_make_change_and_delete_channels() {
             saving: false,
             error: None,
             icon: None,
+            access: Default::default(),
         });
     });
     assert!(shows(
@@ -231,6 +235,58 @@ fn channel_menus_and_their_dialog_make_change_and_delete_channels() {
     press(&mut app, key::Named::Enter);
     let dialog = app.client.state().channel_dialog.clone().expect("open");
     assert!(dialog.saving || dialog.error.is_some(), "{dialog:?}");
+}
+
+/// The kinds a server may make, each with what it's for, and a private
+/// channel's second step: its roles to tick, Skip while none is, and Back.
+#[test]
+fn a_private_channels_dialog_goes_on_to_who_sees_it() {
+    use backcord_core::application::{AccessInput, Action};
+    let (mut app, _folder) = discord_server(permission::MANAGE_CHANNELS, |server, _| {
+        server.community = true;
+    });
+    choose(&mut app, SERVER, true, "Create channel");
+    for words in ["Forum", "Announcement", "Stage"] {
+        assert!(shows(&app, words), "{words}");
+    }
+    press(&mut app, key::Named::Escape);
+
+    let (mut app, _folder) = discord_server(permission::MANAGE_CHANNELS, |server, _| {
+        server.put_role(
+            &serde_json::json!({"id": "20", "name": "Mods", "position": 1,
+                                            "permissions": "0"}),
+        );
+    });
+    choose(&mut app, SERVER, true, "Create channel");
+    assert!(shows(&app, "Create a space for organized discussions"));
+    assert!(!shows(&app, "Announcement") && !shows(&app, "Next"));
+    interact(&mut app, |ui| {
+        ui.click(Id::new("channel-name")).expect("the name's field");
+        ui.typewrite("staff");
+        ui.click("Forum").expect("Forum");
+        ui.click("Private Channel").expect("the switch");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Next").expect("Next");
+    });
+    let dialog = app.client.state().channel_dialog.clone().expect("open");
+    assert!(dialog.access.picking && !dialog.saving, "{dialog:?}");
+    assert_eq!(dialog.kind, ChannelKind::Forum);
+    assert!(shows(&app, "Add members or roles") && shows(&app, "Skip"));
+    // Enter in the search doesn't make it.
+    press(&mut app, key::Named::Enter);
+    let dialog = app.client.state().channel_dialog.clone().expect("open");
+    assert!(!dialog.saving && dialog.error.is_none(), "{dialog:?}");
+    interact(&mut app, |ui| {
+        ui.click("Mods").expect("the role");
+    });
+    let dialog = app.client.state().channel_dialog.clone().expect("open");
+    assert_eq!(dialog.access.roles, ["20"]);
+    assert!(!shows(&app, "Skip") && shows(&app, "Create channel"));
+    app.client
+        .dispatch(Action::ChannelAccess(AccessInput::Back));
+    let _ = app.sync();
+    assert!(shows(&app, "CHANNEL TYPE") && shows(&app, "staff"));
 }
 
 #[test]
@@ -335,6 +391,9 @@ fn join_a_server_shows_the_invites_server_and_a_link_opens_it() {
                 online: Some(7),
                 expires: None,
                 inviter: None,
+                description: Some("We build things.".into()),
+                background: None,
+                verified: true,
             }),
             ..Default::default()
         });
@@ -343,6 +402,7 @@ fn join_a_server_shows_the_invites_server_and_a_link_opens_it() {
         "Join a Server",
         "Builders",
         "7 online, 42 members",
+        "We build things.",
         "Join Server",
     ] {
         assert!(shows(&app, words), "{words}");
@@ -468,6 +528,40 @@ fn a_right_click_in_a_voice_channels_chat_opens_the_messages_menu_there() {
 }
 
 #[test]
+fn channels_and_roles_leads_to_browse_channels_with_onboarding() {
+    use backcord_core::application::{Action, MembershipDialog, MembershipStep, Navigation};
+    let (mut app, _folder) = discord_server(0, |server, _| {
+        server.community = true;
+        server.onboarding = true;
+    });
+    app.client
+        .dispatch(Action::Navigate(Navigation::Server(SERVER.into())));
+    let _ = app.sync();
+    assert!(shows(&app, "Channels & Roles"));
+    assert!(!shows(&app, "Browse channels"), "not a row of its own");
+    app.client.app.state.membership = Some(MembershipDialog {
+        server: SERVER.into(),
+        name: "Test".into(),
+        asked: true,
+        form: false,
+        loading: false,
+        gate: Some(Default::default()),
+        step: MembershipStep::Nothing,
+        answers: vec![],
+        chosen: vec![],
+        email_verified: true,
+        sending: false,
+        error: None,
+    });
+    let _ = app.sync();
+    interact(&mut app, |ui| {
+        ui.click("Browse channels").expect("the dialog's button");
+    });
+    assert!(app.client.state().membership.is_none());
+    assert!(app.client.state().browse.is_some());
+}
+
+#[test]
 fn browse_channels_join_joins_a_voice_channels_call() {
     use backcord_core::application::{Action, Navigation};
     let (mut app, _folder) = discord_server(permission::CONNECT, |server, _| {
@@ -514,6 +608,18 @@ fn the_rails_plus_makes_a_server_of_ones_own_or_from_a_template() {
         ui.click("For me and my friends").expect("for friends");
     });
     assert!(shows(&app, "Customize Your Server") && shows(&app, "SERVER NAME"));
+    // Its icon can be taken off again.
+    assert!(shows(&app, "No icon") && !shows(&app, "Remove"));
+    app.client
+        .dispatch(backcord_core::application::Action::NewServer(
+            backcord_core::application::NewServerAction::Icon(Some("/none/cat.png".into())),
+        ));
+    let _ = app.sync();
+    assert!(shows(&app, "cat.png"));
+    interact(&mut app, |ui| {
+        ui.click("Remove").expect("Remove");
+    });
+    assert!(shows(&app, "No icon"));
     interact(&mut app, |ui| {
         ui.click(Id::new("new-server-name")).expect("the name");
         ui.typewrite("Our place");
@@ -832,6 +938,7 @@ fn the_quests_page_lists_quests_and_accepts_one() {
         &app,
         "BACKCORD can't make progress on this one: do it in Discord."
     ));
+    assert!(shows(&app, "Why am I seeing this Quest?"));
     press(&mut app, key::Named::Escape);
     assert!(!app.client.state().quests.open);
 }
@@ -994,4 +1101,43 @@ fn questify_counts_unclaimed_quests_and_ignores_one() {
     let _ = app.sync();
     assert_eq!(button(&app), Some((String::new(), false)));
     assert!(app.client.state().quests.questify.is_none());
+}
+
+/// The Quest bar over the account's card opens the Quests page on its quest,
+/// and closed it stays closed for that quest, kept on this device.
+#[test]
+fn the_quest_bar_opens_its_quest_and_stays_closed() {
+    use backcord_core::quests::{QuestAnswer, QuestList};
+    let (mut app, folder) = discord_server(0, |_, _| {});
+    let list = QuestList::parse(&serde_json::json!({"quests": [{
+        "id": "1",
+        "config": {
+            "starts_at": "2026-01-01T00:00:00+00:00",
+            "expires_at": "2999-01-01T00:00:00+00:00",
+            "messages": {"quest_name": "Fly to the Moon", "game_title": "Space Game"},
+            "task_config_v2": {"join_operator": "or", "tasks": {
+                "WATCH_VIDEO": {"type": "WATCH_VIDEO", "target": 30}
+            }},
+            "rewards_config": {"rewards": [{"type": 4, "orb_quantity": 700,
+                "messages": {"name": "700 Orbs"}}], "platforms": [0]}
+        },
+        "user_status": null
+    }]}));
+    app.client.apply(Event::Quests(QuestAnswer::List(Ok(list))));
+    let _ = app.sync();
+    assert!(shows(&app, "Reward: 700 Orbs"));
+    interact(&mut app, |ui| {
+        ui.click("Fly to the Moon").expect("the bar");
+    });
+    let page = &app.client.state().quests;
+    assert!(page.open);
+    assert_eq!(page.details.as_deref(), Some("1"));
+    press(&mut app, key::Named::Escape);
+    assert!(shows(&app, "Fly to the Moon"));
+    let _ = app.update(Message::Questify(crate::questify::Event::CloseBar(
+        "1".into(),
+    )));
+    assert!(!shows(&app, "Fly to the Moon"));
+    let kept = crate::layout::Layout::read(folder.path());
+    assert_eq!(kept.prefs.quest_bar_closed, ["1"]);
 }

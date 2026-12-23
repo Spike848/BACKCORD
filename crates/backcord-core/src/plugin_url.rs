@@ -3,8 +3,8 @@
 //! files) and installed only once the person says so, off until turned on,
 //! as Load Plugin installs one from a file. The address may be a plug-in's
 //! ZIP or its `main.lua` alone, whose `-- name:`, `-- description:`,
-//! `-- author:`, `-- version:` and `-- permissions:` lines at its top make
-//! its `plugin.toml`.
+//! `-- author:`, `-- version:`, `-- permissions:` and `-- domains:` lines at
+//! its top make its `plugin.toml`.
 
 use std::{fmt::Write as _, io::Read};
 
@@ -79,6 +79,14 @@ fn lua_manifest(code: &str, stem: &str) -> String {
         toml::Value::Integer(crate::plugins::API.into()),
     );
     let mut permissions = Vec::new();
+    let mut domains = Vec::new();
+    let words = |value: &str| {
+        value
+            .split([',', ' '])
+            .filter(|word| !word.is_empty())
+            .map(|word| toml::Value::from(word.to_lowercase()))
+            .collect::<Vec<_>>()
+    };
     for line in code.lines().take(30) {
         let Some(comment) = line.trim().strip_prefix("--") else {
             if line.trim().is_empty() {
@@ -95,17 +103,15 @@ fn lua_manifest(code: &str, stem: &str) -> String {
             "name" | "description" | "author" | "version" if !value.is_empty() => {
                 table.insert(key, value.into());
             }
-            "permissions" => permissions.extend(
-                value
-                    .split([',', ' '])
-                    .map(str::trim)
-                    .filter(|word| !word.is_empty())
-                    .map(|word| toml::Value::from(word.to_lowercase())),
-            ),
+            "permissions" => permissions.extend(words(value)),
+            "domains" => domains.extend(words(value)),
             _ => {}
         }
     }
     table.insert("permissions".into(), toml::Value::Array(permissions));
+    if !domains.is_empty() {
+        table.insert("domains".into(), toml::Value::Array(domains));
+    }
     table.to_string()
 }
 
@@ -119,20 +125,32 @@ const PREVIEW_BYTES: u64 = 512 * 1024;
 fn zip_preview(bytes: &[u8]) -> Result<String, String> {
     let mut archive =
         zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|error| error.to_string())?;
-    let names: Vec<String> = archive
-        .file_names()
-        .filter_map(|name| name.ok().map(|name| name.into_owned()))
-        .collect();
+    let names = crate::plugins::zip_names(&mut archive)?;
+    // Two names Windows takes for one file: the one that runs may not be the
+    // one shown.
+    let mut seen = std::collections::HashSet::new();
+    if names.iter().any(|name| !seen.insert(name.to_lowercase())) {
+        return Err("The ZIP holds the same file twice.".into());
+    }
+    // Windows and macOS would install the top for `Plugin.toml` too, and
+    // not the folder shown here.
+    if names
+        .iter()
+        .any(|name| name != "plugin.toml" && name.eq_ignore_ascii_case("plugin.toml"))
+    {
+        return Err("The ZIP's plugin.toml must be named in small letters.".into());
+    }
     let folder = zip_plugin_folder(&names).ok_or("The ZIP has no plugin.toml.")?;
     let mut preview = String::new();
     for wanted in ["plugin.toml", "main.lua"] {
         let name = format!("{folder}{wanted}");
-        if !names.contains(&name) {
-            return Err(format!("The ZIP has no {wanted}."));
-        }
+        let index = names
+            .iter()
+            .position(|own| *own == name)
+            .ok_or_else(|| format!("The ZIP has no {wanted}."))?;
         let mut read = Vec::new();
         archive
-            .by_name(&name)
+            .by_index(index)
             .map_err(|error| error.to_string())?
             .take(PREVIEW_BYTES + 1)
             .read_to_end(&mut read)
@@ -212,7 +230,21 @@ mod tests {
         assert_eq!(table["name"].as_str(), Some("Hello Bot"));
         assert_eq!(table["permissions"].as_array().map(Vec::len), Some(2));
         assert!(table.get("version").is_none(), "only the lines at the top");
+        assert!(table.get("domains").is_none(), "none named");
         assert!(fetched.preview.contains("print('hi')"));
+    }
+
+    #[test]
+    fn a_lone_script_names_the_sites_it_talks_to() {
+        let code = "-- permissions: network\n-- domains: api.github.com, *.example.com\n";
+        let table: toml::Table = lua_manifest(code, "hello").parse().unwrap();
+        let domains: Vec<_> = table["domains"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(toml::Value::as_str)
+            .collect();
+        assert_eq!(domains, ["api.github.com", "*.example.com"]);
     }
 
     fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
@@ -252,6 +284,26 @@ mod tests {
         let long = "-".repeat(PREVIEW_BYTES as usize + 1);
         let bytes = zip_of(&[("plugin.toml", ""), ("main.lua", &long)]);
         assert!(zip_preview(&bytes).is_err());
+    }
+
+    #[test]
+    fn a_zip_with_names_read_as_others_is_refused() {
+        for odd in [
+            "Plugin.toml",
+            "../plugin.toml",
+            "x/main.lua.",
+            "x/main.lua::$DATA",
+            "/etc/x",
+            "x/../y",
+            "x//y",
+        ] {
+            let bytes = zip_of(&[
+                ("x/plugin.toml", "name = 'x'"),
+                ("x/main.lua", "print('shown')"),
+                (odd, "print('hidden')"),
+            ]);
+            assert!(zip_preview(&bytes).is_err(), "{odd}");
+        }
     }
 
     #[test]

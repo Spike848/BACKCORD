@@ -184,6 +184,157 @@ fn blocked_messages_can_leave_the_timeline_and_come_back() {
     assert_eq!(items(&app), ["e:$bob", "e:$troll"]);
 }
 
+/// The quick reactions leave out the custom emoji Discord would refuse here:
+/// a server's left or an emoji's deleted, and without Nitro another
+/// server's or one that moves. The defaults fill in.
+#[test]
+#[cfg(feature = "discord")]
+fn frequent_reactions_leave_out_emoji_unusable_here() {
+    use backcord_discord::{
+        ready::{Emoji, Server},
+        service::{Account, Snapshot},
+    };
+    let emoji = |id: &str, animated: bool, available: bool| Emoji {
+        id: id.into(),
+        name: "e".into(),
+        animated,
+        available,
+    };
+    let server = |id: &str, emojis: Vec<Emoji>| {
+        MarkedServer::from(Server {
+            id: id.into(),
+            name: "Test".into(),
+            emojis: Arc::new(emojis),
+            ..Default::default()
+        })
+    };
+    let mut snapshot = Snapshot {
+        user_id: Some("1".into()),
+        servers: vec![
+            server(
+                "10",
+                vec![
+                    emoji("101", false, true),
+                    emoji("102", true, true),
+                    emoji("103", false, false),
+                ],
+            ),
+            server("20", vec![emoji("201", false, true)]),
+        ],
+        ..Default::default()
+    };
+    let mut app = Application::default();
+    app.state.selected = Some("discord:10:21".into());
+    let uses = [
+        ("gone:999", 9),
+        ("e:201", 8),
+        ("e:103", 7),
+        ("e:102", 6),
+        ("e:101", 5),
+    ];
+    app.remember_reaction_uses(
+        uses.into_iter()
+            .map(|(key, count)| (key.to_owned(), count))
+            .collect(),
+    );
+    app.discord = Some(Arc::new(snapshot.clone()));
+    assert_eq!(app.frequent_reactions(3), ["e:101", "👍", "❤️"]);
+    snapshot.account = Some(Account {
+        username: String::new(),
+        name: "Alice".into(),
+        avatar: String::new(),
+        decoration: None,
+        nameplate: None,
+        premium_type: 2,
+        mfa_enabled: false,
+        has_email: true,
+        nsfw_allowed: false,
+        nsfw_commands_in_dms: false,
+        premium_group: 0,
+        reaction_notifications: 0,
+        convert_emoticons: true,
+        email_verified: false,
+        required_action: None,
+        typing_style: None,
+        auth_session: None,
+    });
+    app.discord = Some(Arc::new(snapshot));
+    assert_eq!(app.frequent_reactions(4), ["e:201", "e:102", "e:101", "👍"]);
+}
+
+/// What Hide Messages hides leaves the thread beside too: at once, and from
+/// the timelines that come after.
+#[test]
+fn a_hidden_message_leaves_the_thread_beside() {
+    let mut app = connected();
+    app.state.aside = Some(aside::Aside {
+        room: "thread".into(),
+        ..Default::default()
+    });
+    let came = || Event::Timeline {
+        room: "thread".into(),
+        messages: timeline(vec![
+            message("e:$beside", false),
+            message("e:$hidden-beside", false),
+        ]),
+    };
+    let count = |app: &Application| app.state.aside.as_ref().unwrap().messages.len();
+    app.apply(came());
+    assert_eq!(count(&app), 2);
+    crate::extras::hide_item("e:$hidden-beside");
+    app.dispatch(Action::RefilterHidden);
+    assert_eq!(count(&app), 1);
+    app.apply(came());
+    assert_eq!(count(&app), 1);
+}
+
+/// Blocked messages shown again come back to the thread beside at once.
+#[test]
+fn blocked_messages_come_back_to_the_thread_beside() {
+    let mut app = connected();
+    app.state.aside = Some(aside::Aside {
+        room: "thread".into(),
+        ..Default::default()
+    });
+    app.dispatch(Action::HideBlocked(true));
+    let blocked = ChatMessage {
+        blocked: true,
+        ..message("e:$troll", false)
+    };
+    app.apply(Event::Timeline {
+        room: "thread".into(),
+        messages: timeline(vec![message("e:$bob", false), blocked]),
+    });
+    let count = |app: &Application| app.state.aside.as_ref().unwrap().messages.len();
+    assert_eq!(count(&app), 1);
+    app.dispatch(Action::HideBlocked(false));
+    assert_eq!(count(&app), 2);
+}
+
+/// The edit of a message of the thread beside ends as the thread closes,
+/// and one of the open room's stays.
+#[test]
+fn an_edit_ends_with_the_thread_beside() {
+    let mut app = connected();
+    for (room, stays) in [("thread", false), ("dm", true)] {
+        app.state.aside = Some(aside::Aside {
+            room: "thread".into(),
+            ..Default::default()
+        });
+        app.state.edit = Some(Editing {
+            room: room.into(),
+            item: "e:$mine".into(),
+            text: "Hi".into(),
+            original: "Hi".into(),
+            removed: Vec::new(),
+            added: Vec::new(),
+            silent: false,
+        });
+        app.close_aside();
+        assert_eq!(app.state.edit().is_some(), stays);
+    }
+}
+
 #[test]
 fn pinning_a_message_takes_leave_and_unpins_a_pinned_one() {
     let mut app = connected();
@@ -227,6 +378,27 @@ fn only_an_answer_only_this_account_sees_is_dismissed() {
         [Effect::Backend(Command::Discord(DiscordCommand::DismissEphemeral { room, item }))]
             if room == "dm" && item == "d:5"
     ));
+}
+
+/// Someone marked, or a plugin's switch that changes how messages are
+/// drawn, has those shown made again at once.
+#[test]
+fn marking_someone_and_plugin_switches_draw_the_messages_again() {
+    let mut app = connected();
+    for action in [
+        Action::RenderAgain,
+        Action::MarkUser {
+            user: "77001".into(),
+            on: false,
+        },
+    ] {
+        assert!(matches!(
+            app.dispatch(action).as_slice(),
+            [Effect::Backend(Command::Discord(
+                DiscordCommand::RenderAgain
+            ))]
+        ));
+    }
 }
 
 #[test]
@@ -680,6 +852,51 @@ fn a_timeline_that_drops_its_oldest_messages_has_history_to_load_again() {
     assert!(!app.state.history_start);
 }
 
+/// A notification waits for its author's picture, asked for as it comes, and
+/// goes without it once its time is up; the next of theirs doesn't wait.
+#[test]
+fn a_notification_waits_a_moment_for_its_authors_picture() {
+    let mut app = connected();
+    let from = |avatar: &str| {
+        Event::Notify(chat::Notification {
+            room: "games".into(),
+            author: "Sam".into(),
+            body: "Co-op?".into(),
+            avatar: Some(avatar.into()),
+            mention: false,
+            english_body: false,
+            told: Default::default(),
+        })
+    };
+    let asked = app.apply(Event::NotifyPicture("sam.png".into()));
+    assert!(asked.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::Pictures(urls))) if urls == &["sam.png"]
+    )));
+    let told = |effects: Vec<Effect>| -> Vec<bool> {
+        effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Notify(alert) => Some(alert.picture.is_some()),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(told(app.apply(from("sam.png"))).is_empty(), "it waits");
+    let came = app.apply(Event::Picture {
+        url: "sam.png".into(),
+        picture: Arc::new(chat::Picture::default()),
+    });
+    assert_eq!(told(came), [true]);
+    assert!(told(app.apply(Event::NotifyDue("sam.png".into()))).is_empty());
+    // One that doesn't come in time goes without its picture.
+    app.apply(Event::NotifyPicture("ann.png".into()));
+    assert!(told(app.apply(from("ann.png"))).is_empty());
+    assert_eq!(told(app.apply(Event::NotifyDue("ann.png".into()))), [false]);
+    app.apply(Event::NotifyPicture("ann.png".into()));
+    assert_eq!(told(app.apply(from("ann.png"))), [false], "at once");
+}
+
 #[test]
 fn notifications_say_whether_they_mention_this_account() {
     let mut app = connected();
@@ -822,6 +1039,78 @@ fn a_reactions_tooltip_and_window_ask_for_who_reacted() {
     assert!(app.state.reactions.as_ref().unwrap().people.is_empty());
     app.dispatch(Action::CloseReactions);
     assert!(app.state.reactions.is_none());
+}
+
+/// Who gave a super reaction is asked for apart from who reacted, in the
+/// tooltip and in the window, by its own count.
+#[test]
+fn super_reactions_list_their_own_people() {
+    use crate::chat::super_key;
+    let mut app = connected();
+    let mut reacted = message("e:$bob", false);
+    reacted.reactions = vec![Reaction {
+        key: "🎉".into(),
+        burst: 2,
+        ..Default::default()
+    }];
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![reacted]),
+    });
+    let supers = super_key("🎉");
+    assert!(matches!(
+        app.dispatch(Action::HoverReaction(Some(("e:$bob".into(), supers.clone())))).as_slice(),
+        [Effect::Backend(Command::Reactors { key, .. })] if *key == supers
+    ));
+    // Nobody reacted with it otherwise: the window opens on them.
+    assert!(matches!(
+        app.dispatch(Action::ShowReactions { item: "e:$bob".into(), key: None }).as_slice(),
+        [Effect::Backend(Command::Reactors { key, after: None, .. })] if *key == supers
+    ));
+    assert!(app.state.more_reactors());
+}
+
+/// The last person listed removed while the next page is on its way: the
+/// page still comes in.
+#[test]
+fn a_page_of_reactors_comes_after_the_last_one_is_removed() {
+    use crate::chat::Reactor;
+    let mut app = connected();
+    let mut reacted = message("e:$bob", false);
+    reacted.reactions = vec![Reaction {
+        key: "🎉".into(),
+        count: 150,
+        ..Default::default()
+    }];
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![reacted]),
+    });
+    app.dispatch(Action::ShowReactions {
+        item: "e:$bob".into(),
+        key: None,
+    });
+    let page = |after: Option<&str>, ids: std::ops::Range<u32>| Event::Reactors {
+        room: "dm".into(),
+        item: "e:$bob".into(),
+        key: "🎉".into(),
+        after: after.map(str::to_owned),
+        limit: 100,
+        result: Ok(ids
+            .map(|id| Reactor {
+                id: id.to_string(),
+                me: id == 99,
+                ..Default::default()
+            })
+            .collect()),
+    };
+    app.apply(page(None, 0..100));
+    assert_eq!(app.dispatch(Action::MoreReactors).len(), 1);
+    app.dispatch(Action::RemoveReactor("99".into()));
+    app.apply(page(Some("99"), 100..150));
+    let window = app.state.reactions.as_ref().unwrap();
+    assert!(!window.loading);
+    assert_eq!(window.people.len(), 149);
 }
 
 #[test]

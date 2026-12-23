@@ -177,19 +177,16 @@ pub fn bot_command_row(prefs: &Prefs, core: &Application, user: &str) -> Option<
     })
 }
 
-/// A bot command chosen: it's written in the composer, to send with Enter.
+/// A bot command chosen: it's written in the composer before what's there,
+/// which can be its reason, to send with Enter.
 pub fn write_command(app: &mut App, command: &str) -> Task<Message> {
     if command.is_empty() || app.client.state().selected.is_none() {
         return Task::none();
     }
     // The caret is a place in bytes, as every caller of `replace_text` gives.
     let caret = command.len();
-    crate::composer::replace_text(
-        app,
-        crate::composer::Writing::Draft,
-        command.to_owned(),
-        caret,
-    );
+    let written = format!("{command}{}", app.client.state().draft());
+    crate::composer::replace_text(app, crate::composer::Writing::Draft, written, caret);
     Task::batch([app.sync(), crate::composer::refocus(app)])
 }
 
@@ -223,6 +220,8 @@ pub fn fast_delete(prefs: &Prefs, core: &Application, room: &str) -> bool {
 pub struct Scanner {
     room: Option<String>,
     seen: Vec<String>,
+    /// The rooms it last looked in: nobody joins while they stay the same.
+    looked: Option<crate::lists_seen::RoomsKey>,
 }
 
 /// Staff Scanner: someone the server makes staff joining the voice
@@ -234,6 +233,10 @@ pub fn scan(app: &mut App) {
         return;
     }
     let core = &app.client.app;
+    let looked = Some(crate::lists_seen::rooms_key(&core.state));
+    if app.scanner.looked == looked && app.scanner.room == core.state.voice.room {
+        return;
+    }
     let room = core.state.voice.room.clone();
     let people = room
         .as_deref()
@@ -241,9 +244,14 @@ pub fn scan(app: &mut App) {
         .map(|room| people_in(core, room, usize::MAX))
         .unwrap_or_default();
     if room != app.scanner.room {
-        app.scanner = Scanner { room, seen: people };
+        app.scanner = Scanner {
+            room,
+            seen: people,
+            looked,
+        };
         return;
     }
+    app.scanner.looked = looked;
     let Some(room) = room else {
         return;
     };

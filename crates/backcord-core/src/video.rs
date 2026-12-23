@@ -12,7 +12,10 @@ use std::{
 use anyhow::{Result, bail};
 
 pub use crate::chat::fit;
-use crate::chat::{Animation, AnimationReader, Picture, Pixels};
+use crate::{
+    chat::{Animation, AnimationReader, Picture, Pixels},
+    decode::CardFunctions,
+};
 
 #[repr(C)]
 struct Raw {
@@ -125,7 +128,10 @@ unsafe extern "C" {
         threads: c_uint,
         sound: c_int,
         info: *mut Info,
+        cards: *const CardFunctions,
     ) -> *mut Raw;
+    fn backcord_video_use_processor(video: *mut Raw) -> c_int;
+    fn backcord_video_shown_at(video: *mut Raw, width: c_int, height: c_int);
     fn backcord_video_next(video: *mut Raw, time_ms: *mut i64, pictures: c_int) -> c_int;
     fn backcord_video_picture(
         video: *mut Raw,
@@ -262,25 +268,56 @@ impl<'a> Video<'a> {
         Self::try_open(source, sound).ok()
     }
 
-    /// As [`Self::open`], saying why when it can't.
+    /// As [`Self::open`], saying why when it can't. Pictures up to 1080p decode
+    /// on four threads at most, larger ones on eight.
     pub fn try_open(source: impl Source + 'a, sound: bool) -> Result<Self, Unplayable> {
-        let threads = std::thread::available_parallelism().map_or(1, |cores| cores.get().min(4));
-        Self::open_as(source, c_int::from(sound), threads)
+        Self::open_on(source, sound, None)
+    }
+
+    /// As [`Self::try_open`], with `cards` decoding the pictures it takes.
+    /// When decoding then fails, [`Self::fall_back`] may go on without it.
+    pub(crate) fn open_on(
+        source: impl Source + 'a,
+        sound: bool,
+        cards: Option<&'static CardFunctions>,
+    ) -> Result<Self, Unplayable> {
+        let threads = std::thread::available_parallelism().map_or(1, |cores| cores.get().min(8));
+        Self::open_as(source, c_int::from(sound), threads, cards)
+    }
+
+    /// Says the size its next pictures will be asked for at, so the graphics
+    /// card can hand them over smaller. [`Self::picture`] takes any other too.
+    pub(crate) fn shown_at(&mut self, width: u32, height: u32) {
+        // SAFETY: raw is a live video.
+        unsafe { backcord_video_shown_at(self.raw, width as c_int, height as c_int) }
+    }
+
+    /// Puts the processor's decoder in the graphics card's place, once: false
+    /// when the card wasn't decoding, or nothing else can. The caller then
+    /// moves to where it was with [`Self::seek`].
+    pub(crate) fn fall_back(&mut self) -> bool {
+        // SAFETY: raw is a live video.
+        unsafe { backcord_video_use_processor(self.raw) == 1 }
     }
 
     /// Opens only the sound of a file, which needn't have pictures, such as
     /// an MP3 or an Ogg file; [`Self::decode_sound`] decodes it.
     pub fn open_sound(source: impl Source + 'a) -> Option<Self> {
-        Self::open_as(source, SOUND_ONLY, 1).ok()
+        Self::open_as(source, SOUND_ONLY, 1, None).ok()
     }
 
     /// As [`Self::open`], decoding on up to `threads` threads.
     fn open_with(source: impl Source + 'a, sound: bool, threads: usize) -> Option<Self> {
-        Self::open_as(source, c_int::from(sound), threads).ok()
+        Self::open_as(source, c_int::from(sound), threads, None).ok()
     }
 
     /// Opens what `sound` asks for, as video.c's `backcord_video_open` takes it.
-    fn open_as(source: impl Source + 'a, sound: c_int, threads: usize) -> Result<Self, Unplayable> {
+    fn open_as(
+        source: impl Source + 'a,
+        sound: c_int,
+        threads: usize,
+        cards: Option<&'static CardFunctions>,
+    ) -> Result<Self, Unplayable> {
         let mut source: Box<Box<dyn Source + 'a>> = Box::new(Box::new(source));
         let mut info = Info::default();
         // SAFETY: the source stays boxed in the video for as long as FFmpeg reads it.
@@ -292,6 +329,7 @@ impl<'a> Video<'a> {
                 threads as c_uint,
                 sound,
                 &mut info,
+                cards.map_or(std::ptr::null(), std::ptr::from_ref),
             )
         };
         if raw.is_null() {
@@ -717,6 +755,39 @@ mod tests {
         );
     }
 
+    /// A picture larger than BACKCORD decodes, in a file that says it's small,
+    /// ends the video before anything is allocated for it.
+    #[test]
+    fn a_picture_larger_than_its_file_says_isnt_decoded() {
+        let file = fixture("gif-vp9.webm");
+        // The first keyframe's start code, a byte into its packet.
+        let at = file
+            .windows(3)
+            .position(|bytes| bytes == [0x49, 0x83, 0x42])
+            .expect("a VP9 keyframe");
+        // 16384 by 16384: each side less one, in 16 bits, half a byte along.
+        let mut vp9 = file.clone();
+        vp9[at + 3] = vp9[at + 3] & 0xf0 | 0x3;
+        vp9[at + 4..at + 7].copy_from_slice(&[0xff, 0xf3, 0xff]);
+        vp9[at + 7] = vp9[at + 7] & 0x0f | 0xf0;
+        // 16383 by 16383, as VP8 says it.
+        let mut vp8 = file;
+        let codec = vp8
+            .windows(5)
+            .position(|bytes| bytes == b"V_VP9")
+            .expect("its codec");
+        vp8[codec + 4] = b'8';
+        vp8[at - 1..at + 9]
+            .copy_from_slice(&[0x10, 0, 0, 0x9d, 0x01, 0x2a, 0xff, 0x3f, 0xff, 0x3f]);
+        for (name, data) in [("VP9", vp9), ("VP8", vp8)] {
+            let mut video = Video::open(std::io::Cursor::new(data.as_slice()), false)
+                .unwrap_or_else(|| panic!("{name} opens"));
+            assert!(video.width < 8192 && video.height < 8192);
+            assert!(video.decode().is_err(), "{name}");
+            assert!(crate::chat::decode_picture(&data, 32, 32).is_none());
+        }
+    }
+
     #[test]
     fn keeps_a_webms_transparency() {
         // The left half of each picture is see-through, the right half solid.
@@ -727,6 +798,209 @@ mod tests {
             assert!(alpha(4, 9) < 8, "left {}", alpha(4, 9));
             assert!(alpha(28, 9) > 247, "right {}", alpha(28, 9));
         }
+    }
+
+    /// A graphics card that takes a file and fails at its first packet.
+    static BROKEN_CARD: CardFunctions = {
+        unsafe extern "C" fn open(_: c_int, _: *const c_uchar, _: c_int) -> *mut c_void {
+            std::ptr::dangling_mut::<u8>().cast()
+        }
+        unsafe extern "C" fn send(
+            _: *mut c_void,
+            _: *const c_uchar,
+            _: usize,
+            _: i64,
+            _: i64,
+            _: c_int,
+            _: c_int,
+        ) -> c_int {
+            -1
+        }
+        unsafe extern "C" fn receive(_: *mut c_void, _: *mut crate::decode::CardPlanes) -> c_int {
+            0
+        }
+        unsafe extern "C" fn shown(_: *mut c_void, _: c_int, _: c_int) {}
+        unsafe extern "C" fn nothing(_: *mut c_void) {}
+        CardFunctions {
+            least_side: 0,
+            open,
+            send,
+            receive,
+            shown,
+            flush: nothing,
+            free: nothing,
+        }
+    };
+
+    /// `file`, an MP4 or MOV, with its video track's matrix saying to turn it
+    /// a quarter clockwise, as a phone's says.
+    fn filmed_on_its_side(file: &[u8]) -> Vec<u8> {
+        let mut file = file.to_vec();
+        let upright: Vec<u8> = [0x10000u32, 0, 0, 0, 0x10000, 0, 0, 0, 0x4000_0000]
+            .iter()
+            .flat_map(|number| number.to_be_bytes())
+            .collect();
+        let turned: Vec<u8> = [0, 0x10000u32, 0, 0xffff_0000, 0, 0, 0, 0, 0x4000_0000]
+            .iter()
+            .flat_map(|number| number.to_be_bytes())
+            .collect();
+        let mut found = 0;
+        for at in 0..file.len() - 4 {
+            if &file[at..at + 4] != b"tkhd" {
+                continue;
+            }
+            // Its version says how long its times are; the matrix follows.
+            let matrix = at + if file[at + 4] == 1 { 56 } else { 44 };
+            assert_eq!(file[matrix..matrix + 36], upright);
+            file[matrix..matrix + 36].copy_from_slice(&turned);
+            found += 1;
+        }
+        assert!(found > 0, "no track");
+        file
+    }
+
+    #[test]
+    fn a_video_filmed_on_its_side_stands_upright() {
+        let data = fixture("video-aac.mp4");
+        let first = |data: &[u8]| {
+            let mut video = Video::open(std::io::Cursor::new(data.to_vec()), false).unwrap();
+            assert!(matches!(video.decode().unwrap(), Next::Picture(_)));
+            let (width, height) = (video.width as usize, video.height as usize);
+            let mut rgba = vec![0; width * height * 4];
+            video.picture(&mut rgba, video.width, video.height).unwrap();
+            (width, height, rgba)
+        };
+        let (width, height, flat) = first(&data);
+        let (turned_width, turned_height, turned) = first(&filmed_on_its_side(&data));
+        assert_eq!((turned_width, turned_height), (height, width));
+        // The top left goes to the top right, and the bottom left to the top
+        // left.
+        for (x, y) in [
+            (0, 0),
+            (0, height - 1),
+            (width - 1, 0),
+            (width / 3, height / 4),
+        ] {
+            let from = (y * width + x) * 4;
+            let to = (x * turned_width + (turned_width - 1 - y)) * 4;
+            assert_eq!(flat[from..from + 4], turned[to..to + 4], "{x},{y}");
+        }
+    }
+
+    #[test]
+    fn the_processor_goes_on_with_a_file_the_card_fails_on() {
+        let data = fixture("video-h264.mkv");
+        let mut video =
+            Video::open_on(std::io::Cursor::new(&data[..]), false, Some(&BROKEN_CARD)).unwrap();
+        assert!(video.decode().is_err());
+        assert!(video.fall_back());
+        video.seek(0).unwrap();
+        assert!(matches!(video.decode().unwrap(), Next::Picture(_)));
+        assert!(!video.fall_back(), "only once");
+    }
+
+    /// Every picture from `from` to the end: its time, and it as RGBA.
+    #[cfg(windows)]
+    fn pictures(video: &mut Video<'_>, from: Option<u64>) -> Vec<(Option<u64>, Vec<u8>)> {
+        if let Some(from) = from {
+            video.seek(from).unwrap();
+        }
+        let mut found = Vec::new();
+        loop {
+            match video.decode().unwrap() {
+                Next::Picture(time) => {
+                    let (width, height) = (video.width, video.height);
+                    let mut rgba = vec![0; (width * height * 4) as usize];
+                    video.picture(&mut rgba, width, height).unwrap();
+                    found.push((time, rgba));
+                }
+                Next::Sound(_) => {}
+                Next::End => return found,
+            }
+        }
+    }
+
+    /// Files' pictures from the graphics card are the processor's, at the
+    /// same times, from the start and after moving. On Windows, from the
+    /// test program alone:
+    /// `backcord_core-<hash>.exe the_card_plays --ignored --nocapture --test-threads=1`
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs a graphics card that decodes video"]
+    fn the_card_plays_files_as_the_processor_does() {
+        let files: [(&str, &[u8]); 4] = [
+            (
+                "video-h264.mkv",
+                include_bytes!("../../../testing/fixtures/video-h264.mkv"),
+            ),
+            (
+                "video-clip.mp4",
+                include_bytes!("../../../testing/fixtures/video-clip.mp4"),
+            ),
+            (
+                "video-aac.mp4",
+                include_bytes!("../../../testing/fixtures/video-aac.mp4"),
+            ),
+            (
+                "video-hevc.mov",
+                include_bytes!("../../../testing/fixtures/video-hevc.mov"),
+            ),
+        ];
+        let mut on_card = 0;
+        for (name, data) in files {
+            let cards = Some(crate::decode::cards_for_tests());
+            let mut card = Video::open_on(std::io::Cursor::new(data), false, cards).unwrap();
+            let mut processor = Video::open(std::io::Cursor::new(data), false).unwrap();
+            let middle = processor.duration_ms.map(|duration| duration / 2);
+            for from in [None, middle, Some(0)] {
+                let (theirs, ours) = (pictures(&mut card, from), pictures(&mut processor, from));
+                let times = |list: &[(Option<u64>, Vec<u8>)]| -> Vec<Option<u64>> {
+                    list.iter().map(|(time, _)| *time).collect()
+                };
+                assert_eq!(times(&theirs), times(&ours), "{name} from {from:?}");
+                let largest = theirs
+                    .iter()
+                    .zip(&ours)
+                    .flat_map(|((_, a), (_, b))| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)))
+                    .max();
+                eprintln!(
+                    "{name} from {from:?}: {} pictures, largest difference {largest:?}",
+                    ours.len()
+                );
+                assert!(largest.is_some_and(|most| most <= 3), "{name}");
+            }
+            // Asked for smaller, it may come smaller from the card: the same
+            // picture, but for how each takes its pixels together.
+            let half = (card.width / 2, card.height / 2);
+            let small = |video: &mut Video<'_>| {
+                video.seek(0).unwrap();
+                video.shown_at(half.0, half.1);
+                assert!(matches!(video.decode().unwrap(), Next::Picture(_)));
+                let mut rgba = vec![0; (half.0 * half.1 * 4) as usize];
+                video.picture(&mut rgba, half.0, half.1).unwrap();
+                rgba
+            };
+            let (theirs, ours) = (small(&mut card), small(&mut processor));
+            let apart: u64 = theirs
+                .iter()
+                .zip(&ours)
+                .map(|(a, b)| u64::from(a.abs_diff(*b)))
+                .sum();
+            let apart = apart as f64 / ours.len() as f64;
+            eprintln!("{name} at half its size: {apart:.2} levels apart on average");
+            assert!(apart < 4.0, "{name} at half its size");
+            let used = card.fall_back();
+            eprintln!(
+                "{name}: {}",
+                if used {
+                    "on the card"
+                } else {
+                    "NOT on the card"
+                }
+            );
+            on_card += u32::from(used);
+        }
+        assert!(on_card > 0, "the card took none of them");
     }
 
     #[test]

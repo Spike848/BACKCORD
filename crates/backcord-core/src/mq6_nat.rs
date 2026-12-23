@@ -281,7 +281,15 @@ fn own_address(socket: &UdpSocket, at: SocketAddr) -> Option<SocketAddr> {
 }
 
 /// The check over [`STUN_SERVERS`] and [`SIGNALLING`], off the async threads.
+/// Not while a proxy or tunnel is on: it reaches Discord and the servers
+/// straight.
 pub async fn run() -> Result<Report, String> {
+    if crate::discord::proxied() {
+        return Err(
+            "This check goes straight to the network, not through your proxy or tunnel, so it wasn't run."
+                .to_owned(),
+        );
+    }
     tokio::task::spawn_blocking(|| check(&STUN_SERVERS, SIGNALLING, WAIT))
         .await
         .map_err(|_| "The check stopped before it ended.".to_owned())

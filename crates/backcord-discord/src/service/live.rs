@@ -172,6 +172,34 @@ pub(super) fn live_events(
             })
             .into_iter()
             .collect(),
+        // This account's own application, which Discord sends it too, is
+        // nothing to review.
+        Event::GuildJoinRequestCreate
+        | Event::GuildJoinRequestUpdate
+        | Event::GuildJoinRequestDelete => {
+            let request = &data["request"];
+            let id = request["id"].as_str().or_else(|| data["id"].as_str());
+            let by = request["user_id"]
+                .as_str()
+                .or_else(|| data["user_id"].as_str());
+            data["guild_id"]
+                .as_str()
+                .or_else(|| request["guild_id"].as_str())
+                .zip(id)
+                .filter(|_| by != Some(me))
+                .map(|(guild, id)| Live::ServerJoinRequest {
+                    guild: guild.to_owned(),
+                    id: id.to_owned(),
+                    status: data["status"]
+                        .as_str()
+                        .or_else(|| request["application_status"].as_str())
+                        .map(str::to_owned),
+                    request: super::JoinRequest::of(request).map(Box::new),
+                    created: *event == Event::GuildJoinRequestCreate,
+                })
+                .into_iter()
+                .collect()
+        }
         Event::MessageCreate | Event::MessageUpdate => {
             let Some(message) = message.cloned() else {
                 return vec![];
@@ -261,7 +289,7 @@ pub(super) fn live_events(
             .map(|message| Live::ReactionsCleared {
                 channel: channel(),
                 message: message.to_owned(),
-                key: message::emoji(&data["emoji"]).map(|(key, _)| key),
+                emoji: message::emoji(&data["emoji"]).map(|(_, emoji)| emoji),
             })
             .into_iter()
             .collect(),
@@ -355,6 +383,15 @@ pub(super) fn live_events(
             })
             .into_iter()
             .collect(),
+        Event::FriendSuggestionCreate => super::own_people::parse_suggestion(data)
+            .map(|person| Live::FriendSuggested(Box::new(person)))
+            .into_iter()
+            .collect(),
+        Event::FriendSuggestionDelete => data["suggested_user_id"]
+            .as_str()
+            .map(|user| Live::FriendSuggestionGone(user.to_owned()))
+            .into_iter()
+            .collect(),
         Event::QuestsUserStatusUpdate if data["user_status"].is_object() => {
             vec![Live::QuestStatus(std::sync::Arc::new(
                 data["user_status"].clone(),
@@ -395,6 +432,29 @@ mod tests {
         // This account leaving goes with GUILD_DELETE.
         let own = json!({"guild_id": "10", "user": {"id": "1"}});
         assert!(live_events("1", None, &names, &Event::GuildMemberRemove, &own, None).is_empty());
+    }
+
+    #[test]
+    fn applications_to_a_server_pass_on_but_not_ones_own() {
+        let names = RwLock::default();
+        let made = |user: &str| {
+            json!({"guild_id": "10", "status": "SUBMITTED",
+                   "request": {"id": "7", "user_id": user, "application_status": "SUBMITTED",
+                               "user": {"id": user, "username": "frank"}}})
+        };
+        let on = |event: Event, data: &Value| live_events("1", None, &names, &event, data, None);
+        assert!(matches!(
+            &on(Event::GuildJoinRequestCreate, &made("2"))[..],
+            [Live::ServerJoinRequest { guild, id, status: Some(status), request: Some(request), created: true }]
+                if guild == "10" && id == "7" && status == "SUBMITTED" && request.username == "frank"
+        ));
+        assert!(on(Event::GuildJoinRequestCreate, &made("1")).is_empty());
+        let gone = json!({"guild_id": "10", "id": "7", "user_id": "2"});
+        assert!(matches!(
+            &on(Event::GuildJoinRequestDelete, &gone)[..],
+            [Live::ServerJoinRequest { id, status: None, request: None, created: false, .. }]
+                if id == "7"
+        ));
     }
 
     #[test]

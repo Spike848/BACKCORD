@@ -1,11 +1,14 @@
 //! AutoMod: the server's AutoMod rules, as Discord's client lists them,
-//! each with its switch, which goes to Discord at once, Edit and Delete
-//! (after asking). Create Rule offers the kinds the server may still add,
-//! then the rule's form: what sets it off, and what it does. Discord's
+//! each with its switch, which goes to Discord at once, and its More menu
+//! with Edit Rule and Delete Rule (after asking). A kind the server may
+//! still add opens a new rule's form: what sets it off, and what it does. Discord's
 //! refusals show on the page or the form. Its exemptions are the roles and
 //! channels it leaves alone, picked as Discord's form picks them. See
 //! "AutoMod" in docs/discord/server-settings.md.
 
+use std::collections::HashSet;
+
+use super::STOPPED;
 use crate::chat::{AutomodAction, AutomodAsk, AutomodDid, AutomodKind, AutomodRule};
 
 /// The timeouts the form offers, in seconds, with their words.
@@ -17,9 +20,12 @@ pub const AUTOMOD_TIMEOUTS: [(u32, &str); 6] = [
     (86_400, "1 day"),
     (604_800, "1 week"),
 ];
-/// Discord's keyword lists for a Preset rule, by number.
-pub const AUTOMOD_PRESETS: [(u8, &str); 3] =
-    [(1, "Profanity"), (2, "Sexual Content"), (3, "Slurs")];
+/// Discord's keyword lists for a Preset rule, by number, in its order.
+pub const AUTOMOD_PRESETS: [(u8, &str); 3] = [
+    (1, "Severe Profanity"),
+    (3, "Insults & Slurs"),
+    (2, "Sexual Content"),
+];
 /// Discord's limits on a rule's words and patterns.
 pub const KEYWORDS_LIMIT: usize = 1000;
 pub const KEYWORD_LENGTH: usize = 60;
@@ -101,15 +107,15 @@ pub enum AutomodText {
 pub enum AutomodInput {
     /// Flip a rule's switch, by its id.
     Enable(String),
-    /// Create Rule: the kinds the server may still add.
-    New,
-    /// A kind chosen, which opens a new rule's form.
+    /// Opens a rule's More menu, by its id, or closes it.
+    Menu(String),
+    /// Set Up or Create on a kind, which opens a new rule's form.
     Kind(AutomodKind),
     Edit(String),
     /// Ask before deleting a rule, then delete it.
     Delete(String),
     ConfirmDelete,
-    /// Close the kinds, the form or the question.
+    /// Close the menu, the form or the question.
     Cancel,
     Write(AutomodText, String),
     /// Flip one of a Preset rule's lists.
@@ -119,7 +125,6 @@ pub enum AutomodInput {
     Block,
     Alert,
     Timeout,
-    BlockInteraction,
     /// The channel alerts go to, by its id.
     AlertChannel(String),
     /// Seconds, one of [`AUTOMOD_TIMEOUTS`].
@@ -134,7 +139,9 @@ pub enum AutomodInput {
 #[derive(Clone, Debug, Default)]
 pub struct AutomodPage {
     pub rules: Vec<AutomodRule>,
-    /// Create Rule's kinds are showing.
+    /// The rule whose More menu is open, by its id, and whether one is,
+    /// which Escape closes before the settings.
+    pub menu: Option<String>,
     pub picking: bool,
     pub form: Option<Box<AutomodForm>>,
     /// The rule Delete asks about, by its id.
@@ -164,7 +171,6 @@ pub struct AutomodForm {
     pub alert_channel: Option<String>,
     pub timeout: bool,
     pub timeout_seconds: u32,
-    pub block_interaction: bool,
     /// The roles and channels the rule leaves alone, by id; a Member
     /// Profile rule has no channels.
     pub exempt_roles: Vec<String>,
@@ -174,6 +180,17 @@ pub struct AutomodForm {
     others: Vec<AutomodAction>,
     pub saving: bool,
     pub error: Option<String>,
+}
+
+/// How many rules are on, and how many there are, a kind without any
+/// counted as one that's off, as Discord's checklist counts them.
+pub(super) fn enabled(rules: &[AutomodRule]) -> (usize, usize) {
+    let on = rules.iter().filter(|rule| rule.enabled).count();
+    let missing = AutomodKind::ALL
+        .into_iter()
+        .filter(|kind| rules.iter().all(|rule| rule.kind != *kind))
+        .count();
+    (on, rules.len() + missing)
 }
 
 impl AutomodPage {
@@ -197,12 +214,55 @@ impl AutomodPage {
             .collect()
     }
 
+    /// What a new rule of a kind is called: the kind in words, with the
+    /// first number from 2 that no other rule has, as Discord's client
+    /// does.
+    fn new_name(&self, kind: AutomodKind) -> String {
+        let words = kind.words();
+        let taken = |name: &str| self.rules.iter().any(|rule| rule.name == name);
+        let mut name = words.to_owned();
+        let mut number = 2;
+        while taken(&name) {
+            name = format!("{words} {number}");
+            number += 1;
+        }
+        name
+    }
+
     pub fn rule(&self, id: &str) -> Option<&AutomodRule> {
         self.rules.iter().find(|rule| rule.id == id)
     }
 
+    /// Whether the open form holds something not saved, which isn't being
+    /// saved either.
+    pub(super) fn edited(&self) -> bool {
+        let Some(form) = self.form.as_deref().filter(|form| !form.saving) else {
+            return false;
+        };
+        let mut was = match &form.editing {
+            Some(id) => match self.rule(id) {
+                Some(rule) => AutomodForm::edit(rule),
+                None => return true,
+            },
+            None => AutomodForm {
+                name: self.new_name(form.kind),
+                ..AutomodForm::new(form.kind)
+            },
+        };
+        was.error.clone_from(&form.error);
+        was != *form
+    }
+
     /// Takes what was done, giving what to ask Discord.
     pub(super) fn input(&mut self, input: AutomodInput) -> Option<AutomodAsk> {
+        let before = self.menu.take();
+        if let AutomodInput::Menu(id) = &input
+            && self.form.is_none()
+            && before.as_ref() != Some(id)
+        {
+            self.menu = Some(id.clone());
+        }
+        self.picking = self.menu.is_some();
         if let Some(form) = self.form.as_mut().filter(|form| !form.saving) {
             match form.input(&input) {
                 Some(true) => {}
@@ -242,19 +302,15 @@ impl AutomodPage {
                 self.error = None;
                 Some(AutomodAsk::Enable { rule: id, enabled })
             }
-            AutomodInput::New => {
-                self.picking = !self.offered().is_empty();
-                None
-            }
-            AutomodInput::Kind(kind) if self.picking && self.offered().contains(&kind) => {
-                self.picking = false;
-                self.form = Some(Box::new(AutomodForm::new(kind)));
+            AutomodInput::Kind(kind) if self.offered().contains(&kind) => {
+                let mut form = AutomodForm::new(kind);
+                form.name = self.new_name(kind);
+                self.form = Some(Box::new(form));
                 None
             }
             AutomodInput::Edit(id) => {
                 let rule = self.rule(&id).filter(|rule| rule.kind.limit() > 0)?;
                 self.form = Some(Box::new(AutomodForm::edit(rule)));
-                self.picking = false;
                 None
             }
             AutomodInput::Delete(id) if self.rule(&id).is_some() => {
@@ -268,13 +324,28 @@ impl AutomodPage {
                 Some(AutomodAsk::Delete(id))
             }
             AutomodInput::Cancel => {
-                self.picking = false;
                 if self.sending.is_none() || self.sending != self.deleting {
                     self.deleting = None;
                 }
                 None
             }
             _ => None,
+        }
+    }
+
+    /// No answer can come any more: what was asked fails, as when Discord
+    /// refuses it, and an open form stays.
+    pub(super) fn stopped(&mut self) {
+        if self.form.as_ref().is_some_and(|form| form.saving) {
+            self.done(AutomodDid::Created, Err(STOPPED.to_owned()));
+        }
+        if let Some(id) = self.sending.clone() {
+            let did = if self.deleting.as_ref() == Some(&id) {
+                AutomodDid::Deleted(id)
+            } else {
+                AutomodDid::Enabled(id)
+            };
+            self.done(did, Err(STOPPED.to_owned()));
         }
     }
 
@@ -356,7 +427,7 @@ impl AutomodForm {
             keywords: String::new(),
             regex: String::new(),
             allowed: String::new(),
-            presets: AUTOMOD_PRESETS.iter().map(|(preset, _)| *preset).collect(),
+            presets: Vec::new(),
             mention_limit: DEFAULT_MENTIONS.to_string(),
             raid_protection: false,
             block: kind.blocks_messages(),
@@ -365,7 +436,6 @@ impl AutomodForm {
             alert_channel: None,
             timeout: false,
             timeout_seconds: AUTOMOD_TIMEOUTS[0].0,
-            block_interaction: kind == AutomodKind::MemberProfile,
             enabled: true,
             exempt_roles: Vec::new(),
             exempt_channels: Vec::new(),
@@ -389,7 +459,6 @@ impl AutomodForm {
         }
         form.raid_protection = rule.raid_protection;
         form.block = false;
-        form.block_interaction = false;
         for action in &rule.actions {
             match action {
                 AutomodAction::Block { message } => {
@@ -404,7 +473,8 @@ impl AutomodForm {
                     form.timeout = true;
                     form.timeout_seconds = *seconds;
                 }
-                AutomodAction::BlockInteraction => form.block_interaction = true,
+                // Always so for a Member Profile rule, and only there.
+                AutomodAction::BlockInteraction => {}
                 AutomodAction::Other { .. } => form.others.push(action.clone()),
             }
         }
@@ -449,9 +519,6 @@ impl AutomodForm {
             AutomodInput::Block if kind.blocks_messages() => self.block = !self.block,
             AutomodInput::Alert => self.alert = !self.alert,
             AutomodInput::Timeout if kind.times_out() => self.timeout = !self.timeout,
-            AutomodInput::BlockInteraction if kind == AutomodKind::MemberProfile => {
-                self.block_interaction = !self.block_interaction;
-            }
             AutomodInput::AlertChannel(channel) => {
                 self.alert_channel = Some(channel.clone());
                 self.alert = true;
@@ -487,7 +554,7 @@ impl AutomodForm {
         if kind.has_keywords() {
             let (keywords, regex) = (self.keyword_list(), self.regex_list());
             if keywords.is_empty() && regex.is_empty() {
-                return Some("Add a keyword or a regex pattern.");
+                return Some("Please enter at least one keyword or one regex pattern.");
             }
             if keywords.len() > KEYWORDS_LIMIT {
                 return Some("A rule can have up to 1000 keywords.");
@@ -528,7 +595,7 @@ impl AutomodForm {
             return Some("Choose at least one list.");
         }
         if kind == AutomodKind::MentionSpam && self.mentions().is_none() {
-            return Some("The mention limit is from 1 to 50.");
+            return Some("Enter a number between 1 and 50.");
         }
         if self.block
             && kind.blocks_messages()
@@ -540,7 +607,7 @@ impl AutomodForm {
             return Some("Choose a channel for the alerts.");
         }
         if self.actions().is_empty() {
-            return Some("Choose at least one action.");
+            return Some("Please add at least one action to this rule.");
         }
         None
     }
@@ -608,7 +675,7 @@ impl AutomodForm {
                 seconds: self.timeout_seconds,
             });
         }
-        if self.block_interaction && kind == AutomodKind::MemberProfile {
+        if kind == AutomodKind::MemberProfile {
             actions.push(AutomodAction::BlockInteraction);
         }
         actions.extend(self.others.iter().cloned());
@@ -669,13 +736,14 @@ fn toggle(list: &mut Vec<String>, id: &str, limit: usize) {
 /// A list typed as text: split at lines, and at commas when `commas`,
 /// each trimmed, the empty and repeated left out.
 fn items(text: &str, commas: bool) -> Vec<String> {
+    let mut seen = HashSet::new();
     let mut found: Vec<String> = Vec::new();
     for item in text
         .split(|c: char| c == '\n' || (commas && c == ','))
         .map(str::trim)
         .filter(|item| !item.is_empty())
     {
-        if !found.iter().any(|known| known == item) {
+        if seen.insert(item) {
             found.push(item.to_owned());
         }
     }
@@ -730,8 +798,10 @@ mod tests {
             !page.offered().contains(&AutomodKind::Keyword),
             "six at most"
         );
-        page.input(AutomodInput::New);
-        assert!(page.picking);
+        page.input(AutomodInput::Menu("5".into()));
+        assert!(page.picking && page.menu.as_deref() == Some("5"));
+        page.input(AutomodInput::Menu("5".into()));
+        assert!(!page.picking && page.menu.is_none());
         assert_eq!(page.input(AutomodInput::Kind(AutomodKind::Spam)), None);
         assert!(page.form.is_none(), "the server has its spam rule");
         page.input(AutomodInput::Kind(AutomodKind::Preset));
@@ -739,7 +809,6 @@ mod tests {
             page.form.as_ref().map(|form| form.kind),
             Some(AutomodKind::Preset)
         );
-        assert!(!page.picking);
         // A kind BACKCORD doesn't set up isn't edited.
         page.input(AutomodInput::Cancel);
         page.input(AutomodInput::Edit("11".into()));
@@ -749,11 +818,10 @@ mod tests {
     #[test]
     fn a_keyword_rule_is_saved_with_its_lists_and_actions() {
         let mut page = AutomodPage::new(vec![]);
-        page.input(AutomodInput::New);
         page.input(AutomodInput::Kind(AutomodKind::Keyword));
         assert_eq!(
             page.form.as_ref().and_then(|form| form.problem()),
-            Some("Add a keyword or a regex pattern.")
+            Some("Please enter at least one keyword or one regex pattern.")
         );
         write(&mut page, AutomodText::Name, " No spoilers ");
         write(
@@ -828,8 +896,10 @@ mod tests {
         assert!(!spam.raid_protection);
         // Presets: the lists and allowed words.
         let mut preset = form(AutomodKind::Preset);
-        assert_eq!(preset.presets, [1, 2, 3]);
-        preset.input(&AutomodInput::Preset(2));
+        assert_eq!(preset.problem(), Some("Choose at least one list."));
+        for list in [3, 2, 1, 2] {
+            preset.input(&AutomodInput::Preset(list));
+        }
         assert_eq!(preset.rule().presets, [1, 3]);
         assert_eq!(preset.rule().allowed, ["fine"]);
         assert!(preset.rule().keywords.is_empty());
@@ -838,10 +908,7 @@ mod tests {
         assert_eq!(mentions.rule().mention_limit, 20);
         assert!(mentions.rule().raid_protection);
         mentions.mention_limit = "51".into();
-        assert_eq!(
-            mentions.problem(),
-            Some("The mention limit is from 1 to 50.")
-        );
+        assert_eq!(mentions.problem(), Some("Enter a number between 1 and 50."));
         mentions.mention_limit = "0".into();
         assert!(mentions.problem().is_some());
         // A member's profile: interactions blocked, never a message, nor a
@@ -857,10 +924,12 @@ mod tests {
             ]
         );
         assert_eq!(profile.keywords, ["word"]);
-        let mut none = AutomodForm::new(AutomodKind::MemberProfile);
-        none.keywords = "word".into();
-        none.block_interaction = false;
-        assert_eq!(none.problem(), Some("Choose at least one action."));
+        let mut none = AutomodForm::new(AutomodKind::Spam);
+        none.block = false;
+        assert_eq!(
+            none.problem(),
+            Some("Please add at least one action to this rule.")
+        );
     }
 
     #[test]
@@ -893,6 +962,7 @@ mod tests {
         assert_eq!(form.problem(), Some("A rule can allow up to 100 words."));
         let mut preset = AutomodForm::new(AutomodKind::Preset);
         preset.allowed = form.allowed.clone();
+        preset.presets = vec![1];
         assert_eq!(preset.problem(), None, "a Preset rule allows 1000");
         form.allowed.clear();
         form.block_message = "x".repeat(151);
@@ -935,6 +1005,24 @@ mod tests {
     }
 
     #[test]
+    fn a_kinds_next_rule_is_numbered_after_the_names_taken() {
+        let mut first = rule("1", AutomodKind::Keyword);
+        first.name = AutomodKind::Keyword.words().into();
+        let mut page = AutomodPage::new(vec![first]);
+        page.input(AutomodInput::Kind(AutomodKind::Keyword));
+        assert_eq!(page.form.as_ref().unwrap().name, "Block Custom Words 2");
+        // As it opened, the form has nothing to lose.
+        assert!(!page.edited());
+        page.input(AutomodInput::Alert);
+        assert!(page.edited());
+        page.input(AutomodInput::Cancel);
+        page.input(AutomodInput::Edit("1".into()));
+        assert!(!page.edited());
+        write(&mut page, AutomodText::Keywords, "spoiler");
+        assert!(page.edited());
+    }
+
+    #[test]
     fn exemptions_are_picked_and_taken_back_within_discords_limits() {
         let mut words = rule("7", AutomodKind::Keyword);
         words.keywords = vec!["bad".into()];
@@ -955,7 +1043,6 @@ mod tests {
         assert_eq!(edited.exempt_channels, ["31"]);
 
         let mut page = AutomodPage::new(vec![]);
-        page.input(AutomodInput::New);
         page.input(AutomodInput::Kind(AutomodKind::MemberProfile));
         page.input(AutomodInput::ExemptChannel("30".into()));
         page.input(AutomodInput::ExemptRole("20".into()));

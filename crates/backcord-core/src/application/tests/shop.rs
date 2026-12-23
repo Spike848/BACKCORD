@@ -122,6 +122,19 @@ fn invoice(total: i64) -> ShopInvoice {
     }
 }
 
+#[test]
+fn an_unsure_purchase_opened_again_is_the_same_one() {
+    let mut app = shop();
+    let id = previewed(&mut app, "12", false, 609);
+    input(&mut app, ShopInput::Buy);
+    app.apply(Event::Shop(ShopAnswer::Bought {
+        load_id: id.clone(),
+        outcome: ShopOutcome::Unsure("no answer".into()),
+    }));
+    input(&mut app, ShopInput::CloseCheckout);
+    assert_eq!(previewed(&mut app, "12", false, 609), id);
+}
+
 /// A checkout for `sku` with money, its preview answered with `total`.
 fn previewed(app: &mut Application, sku: &str, gift: bool, total: i64) -> String {
     let effects = input(
@@ -151,6 +164,25 @@ fn previewed(app: &mut Application, sku: &str, gift: bool, total: i64) -> String
         result: Ok(invoice(total)),
     }));
     load_id
+}
+
+/// A purchase and the catalog under way as the backend starts again get no
+/// answer: the checkout, which can't close while it's sent, closes, and the
+/// catalog is asked for again.
+#[test]
+fn a_backend_starting_again_ends_what_the_shop_waited_for() {
+    let mut app = shop();
+    previewed(&mut app, "11", false, 599);
+    input(&mut app, ShopInput::Buy);
+    input(&mut app, ShopInput::Reload);
+    assert!(app.state.shop.catalog.loading);
+    app.apply(Event::Restarting("Tries again in 2 s.".into()));
+    let stage = &app.state.shop.checkout.as_ref().unwrap().stage;
+    assert!(matches!(stage, CheckoutStage::Failed { unsure: true, .. }));
+    input(&mut app, ShopInput::CloseCheckout);
+    assert!(app.state.shop.checkout.is_none());
+    let effects = input(&mut app, ShopInput::Reload);
+    assert_eq!(asked(&effects), Some(&ShopAsk::Load));
 }
 
 #[test]
@@ -498,6 +530,48 @@ fn kept_catalog(products: usize) -> ShopCatalog {
     found
 }
 
+/// A wishlist's item clicked before the Shop has read its catalog: its
+/// details open as the catalog comes, and one it lacks is said not to be
+/// sold; never once the Shop was left.
+#[test]
+fn an_item_opened_from_elsewhere_shows_once_the_catalog_has_it() {
+    let mut app = connected();
+    let effects = input(&mut app, ShopInput::Open("12".into()));
+    assert_eq!(asked(&effects), Some(&ShopAsk::Load));
+    assert_eq!(app.state.dm_screen, Some(DmScreen::Shop));
+    assert_eq!(app.state.shop.details, None);
+    app.apply(Event::Shop(ShopAnswer::Loaded(Ok(catalog()))));
+    assert_eq!(app.state.shop.details.as_deref(), Some("12"));
+    // With the catalog there, at once; one it lacks opens nothing.
+    input(&mut app, ShopInput::Open("21".into()));
+    assert_eq!(app.state.shop.details.as_deref(), Some("21"));
+    input(&mut app, ShopInput::Details(None));
+    input(&mut app, ShopInput::Open("404".into()));
+    assert_eq!(app.state.shop.details, None);
+    assert!(app.state.shop.not_sold);
+    input(&mut app, ShopInput::Filter(ShopFilter::Bundles));
+    assert!(!app.state.shop.not_sold, "until something else is done");
+
+    let mut app = connected();
+    input(&mut app, ShopInput::Open("12".into()));
+    app.dispatch(Action::OpenDmScreen(DmScreen::Friends));
+    app.apply(Event::Shop(ShopAnswer::Loaded(Ok(catalog()))));
+    assert_eq!(app.state.shop.details, None, "the Shop was left");
+}
+
+#[test]
+fn a_wishlists_pictures_stay_while_its_tiles_show_them() {
+    let mut app = connected();
+    let url = "https://cdn.discordapp.com/wish.png";
+    input(&mut app, ShopInput::Wished(vec![url.into()]));
+    assert!(app.state.shop.pictures(false).any(|kept| kept == url));
+    app.state.pictures.insert(url.into(), Default::default());
+    input(&mut app, ShopInput::Wished(vec![url.into()]));
+    assert!(app.state.pictures.contains_key(url));
+    input(&mut app, ShopInput::Wished(Vec::new()));
+    assert!(!app.state.pictures.contains_key(url), "gone with its tile");
+}
+
 #[test]
 fn the_catalog_read_ahead_shows_at_once_and_warms_the_first_pictures() {
     let mut app = connected();
@@ -638,9 +712,10 @@ fn a_product_plays_the_moving_version_of_its_preview() {
     );
 }
 
-/// Every product's picture stays while the Shop shows, past the trim of
-/// pictures off screen and a profile frame's layer with it, so its cards
-/// don't blink, let go of and asked for again; they go as it closes.
+/// The pictures of the cards in view and near stay while the Shop shows,
+/// past the trim of pictures off screen and a profile frame's layer with
+/// them, so its cards don't blink, let go of and asked for again; every
+/// card's go as it closes, those scrolled past too.
 #[test]
 fn the_shops_pictures_stay_while_it_shows_and_go_as_it_closes() {
     let frame = "https://cdn.discordapp.com/media/v1/collectibles-shop/31/a/static";
@@ -661,6 +736,13 @@ fn the_shops_pictures_stay_while_it_shows_and_go_as_it_closes() {
     app.dispatch(Action::OpenDmScreen(DmScreen::Shop));
     app.apply(Event::Shop(ShopAnswer::Loaded(Ok(catalog))));
     let shop = ["ghost.png", frame];
+    input(
+        &mut app,
+        ShopInput::InView {
+            cards: vec!["11".into()],
+            near: shop.map(String::from).to_vec(),
+        },
+    );
     for url in shop
         .map(String::from)
         .into_iter()
@@ -672,13 +754,19 @@ fn the_shops_pictures_stay_while_it_shows_and_go_as_it_closes() {
             picture: Arc::new(Picture::default()),
         });
     }
-    // A filter hides them; they stay all the same.
-    input(&mut app, ShopInput::Filter(ShopFilter::Bundles));
     for url in shop {
         assert!(app.state.pictures.contains_key(url), "{url} stays");
         assert!(app.picture_requested(url), "{url} isn't asked for again");
     }
     assert!(!app.state.pictures.contains_key("0.png"), "the trim ran");
+    // Scrolled past, and then closed.
+    input(
+        &mut app,
+        ShopInput::InView {
+            cards: vec![],
+            near: vec![],
+        },
+    );
     app.dispatch(Action::OpenDmScreen(DmScreen::Friends));
     for url in shop {
         assert!(!app.state.pictures.contains_key(url), "{url} goes");
@@ -709,31 +797,49 @@ fn moving_catalog(count: usize) -> ShopCatalog {
     found
 }
 
-/// As the Shop shows, the moving pictures of its first cards, in its order,
-/// go to the disk cache ahead, behind what's shown and not into memory,
-/// each once a session; so a card pointed at plays at once. Not while it
-/// doesn't show.
+/// As the Shop shows, the pictures of its next cards, in its order, then
+/// every other card's still, go to the disk cache ahead, behind what's
+/// shown and not into memory, each once a session; so what's scrolled to
+/// plays at once. Not while it doesn't show.
 #[test]
-fn the_first_cards_moving_pictures_go_to_the_disk_cache_ahead_once() {
+fn the_next_cards_pictures_go_to_the_disk_cache_ahead_once() {
     use crate::application::shop::PRECACHED_MOVING;
     let mut app = connected();
     app.dispatch(Action::OpenDmScreen(DmScreen::Shop));
     let effects = app.apply(Event::Shop(ShopAnswer::Loaded(Ok(moving_catalog(40)))));
-    let urls = prefetched(&effects).expect("moving pictures fetched ahead");
+    let urls = prefetched(&effects).expect("pictures fetched ahead");
+    let moving = |urls: &[String]| urls.iter().filter(|url| url.ends_with("/animated")).count();
     assert_eq!(
-        urls.len(),
+        moving(urls),
         PRECACHED_MOVING - 1,
         "the first screen's, but the bundle's, which has no moving art"
     );
-    assert!(urls[0].ends_with("/11/animated"), "{}", urls[0]);
-    assert!(urls.iter().all(|url| url.ends_with("/animated")));
+    assert!(urls[0].ends_with("/11/static"), "{}", urls[0]);
+    assert!(urls[1].ends_with("/11/animated"), "{}", urls[1]);
+    let catalog = app.state.shop.catalog.value.as_ref().unwrap();
+    assert!(
+        catalog
+            .pictures()
+            .all(|still| urls.iter().any(|url| url == still)),
+        "every card's still"
+    );
+    // Scrolled on, the moving pictures of the cards after go too.
+    let scrolled = ShopInput::InView {
+        cards: vec!["920".into(), "921".into()],
+        near: vec![],
+    };
+    let after = prefetched(&input(&mut app, scrolled))
+        .map(<[String]>::to_vec)
+        .unwrap_or_default();
+    assert!(after.iter().any(|url| url.ends_with("/939/animated")));
+    assert!(after.iter().all(|url| !urls.contains(url)));
     assert!(!app.picture_requested(&urls[0]), "not into memory");
     // Asked again, nothing new: each goes once.
     assert_eq!(
         prefetched(&input(&mut app, ShopInput::Search(String::new()))),
         None
     );
-    // Another order shows other cards first: theirs go.
+    // Another order shows other cards first: theirs go, once.
     let effects = input(&mut app, ShopInput::Sort(ShopSort::PriceHigh));
     let more = prefetched(&effects)
         .map(<[String]>::to_vec)
@@ -747,7 +853,7 @@ fn the_first_cards_moving_pictures_go_to_the_disk_cache_ahead_once() {
     );
 }
 
-/// The moving picture of a card pointed at, or of the open details, stays
+/// The moving picture of a card in view, or of the open details, stays
 /// past the trim of pictures off screen while it plays, so it doesn't stop
 /// to be fetched again; it's an ordinary picture once it doesn't.
 #[test]
@@ -757,10 +863,14 @@ fn a_playing_previews_moving_picture_stays_while_it_plays() {
     app.apply(Event::Shop(ShopAnswer::Loaded(Ok(moving_catalog(0)))));
     let moving = "https://cdn.discordapp.com/media/v1/collectibles-shop/22/animated";
     assert!(!app.state.shop.pictures(true).any(|url| url == moving));
-    input(&mut app, ShopInput::Point(Some("22".into())));
+    let in_view = |cards: &[&str]| ShopInput::InView {
+        cards: cards.iter().map(|sku| (*sku).to_owned()).collect(),
+        near: vec![],
+    };
+    input(&mut app, in_view(&["22"]));
     assert!(
         app.state.shop.pictures(true).any(|url| url == moving),
-        "pointed at"
+        "in view"
     );
     for url in std::iter::once(moving.to_owned())
         .chain((0..=KEPT_PICTURES).map(|index| format!("{index}.png")))
@@ -776,7 +886,7 @@ fn a_playing_previews_moving_picture_stays_while_it_plays() {
         "kept through the trim"
     );
     assert!(!app.state.pictures.contains_key("0.png"), "the trim ran");
-    input(&mut app, ShopInput::Point(None));
+    input(&mut app, in_view(&[]));
     assert!(!app.state.shop.pictures(true).any(|url| url == moving));
     // The details play it too.
     input(&mut app, ShopInput::Details(Some("22".into())));

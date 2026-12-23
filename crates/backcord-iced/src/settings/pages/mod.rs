@@ -14,6 +14,7 @@ use crate::{
 };
 
 mod about;
+pub mod accessibility;
 mod account;
 pub mod plugin_homes;
 pub(super) use account::BLOCKED_STEP;
@@ -21,6 +22,7 @@ pub mod account_security;
 pub use account_security::SecurityEvent;
 mod account_status;
 mod advanced;
+mod billing;
 mod devices;
 mod discord;
 #[cfg(test)]
@@ -39,6 +41,8 @@ pub use extras::{
 mod chatwin_page;
 mod compose_plus;
 mod composing;
+mod connection;
+mod local_access;
 pub use compose_plus::apply as apply_compose_plus;
 pub mod mp1_settings;
 pub mod sendguard_settings;
@@ -75,6 +79,7 @@ mod overlay;
 pub use overlay::OverlayEvent;
 mod linked;
 pub use linked::app_pictures;
+pub(super) mod family_center;
 pub mod look_plugins;
 mod messages;
 pub mod mp2_plugins;
@@ -98,10 +103,12 @@ pub mod mr4_plugins;
 pub mod mr5_plugins;
 mod notifications;
 mod notify_plugins;
+pub use family_center::{FamilyEvent, FamilyView};
 pub mod presence_plugins;
 pub mod purge_plugins;
 mod risky_mass;
 pub mod risky_plugins;
+mod streamer;
 pub mod tool_plugins;
 pub(crate) mod ui_tweaks;
 #[cfg(test)]
@@ -222,6 +229,8 @@ pub enum Pref {
     /// A status or rich presence plug-in's switch or setting
     /// (`presence_plugins.rs`).
     Presence(presence_plugins::Setting),
+    /// One of Accessibility's settings (`accessibility.rs`).
+    Access(accessibility::Setting),
     GameMode(bool),
     /// Leave a call when alone, by its place in [`LEAVE_ALONE`].
     LeaveAlone(usize),
@@ -246,10 +255,17 @@ pub enum Pref {
     TrimMemory(bool),
     CustomIcon(Option<String>),
     GpuEncoding(bool),
+    GpuDecoding(bool),
     CloseToTray(bool),
     MultipleWindows(bool),
     /// Allow discord.com to open links in BACKCORD.
     DiscordPages(bool),
+    /// Local access: cut off a program connected to the local RPC server,
+    /// or no longer let an application, by its id, send game invites.
+    DisconnectProgram(u64),
+    ForgetInviter(String),
+    /// An Activity's sign-ins ask again, by its key in `activity_grants`.
+    ForgetActivity(String),
     DeveloperMode(bool),
     /// The bytes the pictures kept on disk may take, from
     /// `backcord_core::media_cache::BUDGETS`.
@@ -264,6 +280,7 @@ pub enum Pref {
     StartOnSignIn(bool),
     SystemTitleBar(bool),
     PhoenixAnimations(bool),
+    MenuMotion(bool),
     ReduceMotion(bool),
     DetailedLogs(bool),
     FlamingButtons(bool),
@@ -665,7 +682,11 @@ pub enum Pref {
 pub enum AccountEvent {
     Reconnect,
     CustomStatus,
-    SignOut,
+    /// Asks what goes with the account, or, off, stays signed in.
+    AskSignOut(bool),
+    /// Signs out, keeping what's kept of the account here (true) or
+    /// deleting it.
+    SignOut(bool),
     Unlink,
     Unblock(String),
     MoreBlocked,
@@ -843,6 +864,7 @@ impl Settings {
             }
             Pref::NotifyPlugin(setting) => notify_plugins::set(setting, cx),
             Pref::Tweak(setting) => tweaks::set(setting, cx),
+            Pref::Access(setting) => accessibility::set(setting, cx),
             Pref::Risky(setting) => risky_plugins::set(setting, cx),
             Pref::Look(setting) => look_plugins::set(setting, cx),
             Pref::Mp2(setting) => mp2_plugins::set(setting, cx),
@@ -877,6 +899,18 @@ impl Settings {
                 prefs.discord_pages = Some(on);
                 cx.keep("discord_pages", on);
                 backcord_core::discord::allow_discord_pages(on);
+            }
+            Pref::DisconnectProgram(id) => {
+                backcord_core::backcord_discord::rpc_access::disconnect(id);
+            }
+            Pref::ForgetInviter(id) => {
+                prefs.rpc_inviters.remove(&id);
+                backcord_core::discord::set_inviters(prefs.rpc_inviters.keys().cloned());
+                cx.keep("rpc_inviters", &cx.layout.prefs.rpc_inviters);
+            }
+            Pref::ForgetActivity(key) => {
+                prefs.activity_grants.remove(&key);
+                cx.keep("activity_grants", &cx.layout.prefs.activity_grants);
             }
             Pref::LeaveAlone(index) => {
                 let minutes = LEAVE_ALONE.get(index).copied().unwrap_or(0);
@@ -940,10 +974,11 @@ impl Settings {
                     return;
                 };
                 let each = &mut cx.layout.voice.each_sound;
-                if value >= 100 {
+                let value = value.min(100) as u8;
+                if value == sound.default_percent() {
                     each.remove(&sound);
                 } else {
-                    each.insert(sound, value as u8);
+                    each.insert(sound, value);
                 }
                 if done {
                     cx.keep("each_sound", &cx.layout.voice.each_sound);
@@ -969,12 +1004,22 @@ impl Settings {
             }
             Pref::GpuRendering(on) => {
                 prefs.gpu_rendering = Some(on);
+                // Chosen by the person, the failures before don't count.
+                let failed = prefs.gpu_failures.take().is_some();
                 cx.keep("gpu_rendering", on);
+                if failed {
+                    cx.keep("gpu_failures", None::<u8>);
+                }
             }
             Pref::GpuEncoding(on) => {
                 cx.layout.voice.gpu_encoding = Some(on);
                 backcord_core::stream_worker::set_hardware_encoding(on);
                 cx.keep("gpu_encoding", on);
+            }
+            Pref::GpuDecoding(on) => {
+                cx.layout.voice.gpu_decoding = Some(on);
+                backcord_core::stream_worker::set_hardware_decoding(Some(on));
+                cx.keep("gpu_decoding", on);
             }
             Pref::CloseToTray(on) => {
                 prefs.close_to_tray = Some(on);
@@ -1049,6 +1094,11 @@ impl Settings {
                 prefs.phoenix_animations = Some(on);
                 backcord_iced_kit::widgets::motion::set_phoenix(on);
                 cx.keep("phoenix_animations", on);
+            }
+            Pref::MenuMotion(on) => {
+                prefs.menu_motion = Some(on);
+                backcord_iced_kit::widgets::motion::set_menus(on);
+                cx.keep("menu_motion", on);
             }
             Pref::FlamingButtons(on) => {
                 prefs.flaming_buttons = Some(on);
@@ -1314,6 +1364,9 @@ impl Settings {
                 backcord_core::security::set_private_bookmarks(on);
                 cx.keep("private_bookmarks", on);
             }
+            // With a password, turning it off asks for it (`app_lock.rs`).
+            Pref::AppLock(false)
+                if prefs.app_lock == Some(true) && prefs.app_lock_password_hash.is_some() => {}
             Pref::AppLock(on) => {
                 prefs.app_lock = Some(on);
                 cx.keep("app_lock", on);
@@ -1326,11 +1379,13 @@ impl Settings {
                 prefs.encrypted_messages = Some(on);
                 backcord_core::security::set_encrypted_messages(on);
                 cx.keep("encrypted_messages", on);
+                cx.dispatch(Action::RenderAgain);
             }
             Pref::ScamLinks(on) => {
                 prefs.scam_links = Some(on);
                 backcord_core::security::set_scam_links(on);
                 cx.keep("scam_links", on);
+                cx.dispatch(Action::RenderAgain);
             }
             Pref::SuspiciousFiles(on) => {
                 prefs.suspicious_files = Some(on);
@@ -1404,9 +1459,6 @@ impl Settings {
             Pref::VoiceNarrator(on) => {
                 prefs.voice_narrator = Some(on);
                 backcord_core::extras::set_voice_narrator(on);
-                if on {
-                    backcord_core::narrator::ensure_loquendo(cx.client.root().to_owned(), true);
-                }
                 cx.keep("voice_narrator", on);
             }
             Pref::VoiceStats(on) => {
@@ -1437,6 +1489,7 @@ impl Settings {
                 prefs.role_colors_everywhere = Some(on);
                 backcord_core::extras::set_role_colors_everywhere(on);
                 cx.keep("role_colors_everywhere", on);
+                cx.dispatch(Action::RenderAgain);
             }
             Pref::CodeColours(on) => {
                 prefs.code_colours = Some(on);
@@ -1671,11 +1724,13 @@ impl Settings {
                 prefs.local_nicknames = Some(on);
                 apply_av(prefs);
                 cx.keep("local_nicknames", on);
+                cx.dispatch(Action::RenderAgain);
             }
             Pref::MarkUsers(on) => {
                 prefs.mark_users = Some(on);
                 apply_av(prefs);
                 cx.keep("mark_users", on);
+                cx.dispatch(Action::RenderAgain);
             }
             Pref::NameHistory(on) => {
                 prefs.name_history = Some(on);

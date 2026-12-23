@@ -490,11 +490,16 @@ fn deleting_the_account_takes_the_password_and_signs_out() {
         change(input(&mut app, SecurityInput::Submit)),
         Some(AccountChange::RemoveAccount { delete: true, password }) if password == "password"
     ));
+    app.state.sending = Some("dm".into());
     app.apply(Event::AccountChanged(Ok(AccountAnswer::Done)));
     assert!(app.state.security.editor.is_none());
     assert!(
         app.state.security.notice.is_none(),
         "it signs out instead of saying so"
+    );
+    assert!(
+        app.state.sending.is_none(),
+        "a message on its way can't hold it up"
     );
 }
 
@@ -788,7 +793,15 @@ fn the_new_terms_are_agreed_to_once() {
         app.dispatch(Action::AcceptDiscordAgreements).is_empty(),
         "once"
     );
-    app.apply(Event::AccountChanged(Err("Discord is down.".into())));
+    // A dialog's answers aren't the agreement's, and a login turned down
+    // uses up no answer owed.
+    app.state.security.answer_owed = true;
+    app.apply(Event::AccountChanged(Ok(AccountAnswer::LoginTurnedDown)));
+    assert!(app.state.security.answer_owed);
+    app.apply(Event::AccountChanged(Ok(AccountAnswer::Done)));
+    assert!(!app.state.security.answer_owed);
+    assert!(app.state.accepting_agreements);
+    app.apply(Event::AgreementsAccepted(Err("Discord is down.".into())));
     assert!(!app.state.accepting_agreements);
     assert_eq!(app.state.notice.as_deref(), Some("Discord is down."));
 }

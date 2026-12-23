@@ -31,6 +31,10 @@ pub static LOW_POWER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 /// a surface is made.
 pub static PRESENTS: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
+/// BACKCORD port: the graphics card the windows draw with, by its driver's
+/// name, for Settings; empty until a surface is made.
+pub static ADAPTER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
 pub mod layer;
 pub mod primitive;
 pub mod settings;
@@ -41,10 +45,24 @@ pub use enabled::set_enabled;
 
 // BACKCORD port: the device's errors to the app's log.
 mod errors;
-pub use errors::set_error_report;
+pub use errors::{
+    device_lost, on_device_lost, panic_is_the_devices, pretend_device_lost,
+    set_error_report,
+};
+
+// BACKCORD port: the adapters looked for before the window is made.
+mod ahead;
+pub use ahead::{start_ahead, wait_for_card};
+
+mod memory;
+pub use memory::gpu_memory;
 // BACKCORD port: Appearance's corner roundness.
 mod corners;
 pub use corners::{set_corner_scale, set_round_scale};
+mod fade;
+pub use fade::set_fade;
+// BACKCORD port: what was drawn, drawn again once it's gone.
+pub mod ghost;
 
 #[cfg(feature = "geometry")]
 pub mod geometry;
@@ -197,6 +215,18 @@ impl Renderer {
         let submission = self.engine.queue.submit([encoder.finish()]);
         self.staging_belt.recall();
         submission
+    }
+
+    /// BACKCORD port: gives back what only a window that shows needs: its
+    /// pictures' textures and the buffers they were uploaded through. The
+    /// next frame uploads again what it draws.
+    pub(crate) fn release(&mut self) {
+        #[cfg(any(feature = "svg", feature = "image"))]
+        {
+            *self.image_cache.get_mut() = self.engine.create_image_cache();
+        }
+        self.staging_belt =
+            crate::belt::StagingBelt::new(buffer::MAX_WRITE_SIZE as u64);
     }
 
     /// Renders the current surface to an offscreen buffer.
@@ -699,18 +729,22 @@ impl Renderer {
 
 impl core::Renderer for Renderer {
     fn start_layer(&mut self, bounds: Rectangle) {
+        ghost::note(|| ghost::Command::StartLayer(bounds));
         self.layers.push_clip(bounds);
     }
 
     fn end_layer(&mut self) {
+        ghost::note(|| ghost::Command::EndLayer);
         self.layers.pop_clip();
     }
 
     fn start_transformation(&mut self, transformation: Transformation) {
+        ghost::note(|| ghost::Command::StartTransformation(transformation));
         self.layers.push_transformation(transformation);
     }
 
     fn end_transformation(&mut self) {
+        ghost::note(|| ghost::Command::EndTransformation);
         self.layers.pop_transformation();
     }
 
@@ -719,11 +753,14 @@ impl core::Renderer for Renderer {
         quad: core::renderer::Quad,
         background: impl Into<Background>,
     ) {
+        let background = background.into();
+        // As asked for: playing it back rounds its corners again.
+        ghost::note(|| ghost::Command::Quad(quad, background));
         // BACKCORD port: Appearance's corner roundness.
         let mut quad = quad;
         quad.border.radius = corners::corners(quad.border.radius, quad.bounds);
         let (layer, transformation) = self.layers.current_mut();
-        layer.draw_quad(quad, background.into(), transformation);
+        layer.draw_quad(quad, background, transformation);
     }
 
     fn reset(&mut self, new_bounds: Rectangle) {
@@ -773,6 +810,14 @@ impl core::text::Renderer for Renderer {
         color: Color,
         clip_bounds: Rectangle,
     ) {
+        ghost::note(|| {
+            ghost::Command::Paragraph(
+                ghost::Held::new(text),
+                position,
+                color,
+                clip_bounds,
+            )
+        });
         let (layer, transformation) = self.layers.current_mut();
 
         layer.draw_paragraph(
@@ -802,6 +847,9 @@ impl core::text::Renderer for Renderer {
         color: Color,
         clip_bounds: Rectangle,
     ) {
+        ghost::note(|| {
+            ghost::Command::Text(text.clone(), position, color, clip_bounds)
+        });
         let (layer, transformation) = self.layers.current_mut();
         layer.draw_text(text, position, color, clip_bounds, transformation);
     }
@@ -839,6 +887,9 @@ impl core::image::Renderer for Renderer {
         bounds: Rectangle,
         clip_bounds: Rectangle,
     ) {
+        ghost::note(|| {
+            ghost::Command::Image(image.clone(), bounds, clip_bounds)
+        });
         let (layer, transformation) = self.layers.current_mut();
         layer.draw_raster(image, bounds, clip_bounds, transformation);
     }

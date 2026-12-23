@@ -28,6 +28,8 @@ pub struct BrowsedChannel {
     /// What the channel is for, its first line as plain text, with whom and
     /// what it mentions by name.
     pub topic: String,
+    /// The custom emoji in it.
+    pub topic_emoji: Vec<chat::CustomEmoji>,
     pub kind: BrowsedKind,
     /// Its box is ticked, or a category's switch on.
     pub followed: bool,
@@ -111,6 +113,63 @@ impl Application {
         }
     }
 
+    /// Discord's markup `raw` from `server` as BACKCORD shows it, whom and
+    /// what it mentions by name: a scheduled event's description, which
+    /// the state keeps as written for its form.
+    pub fn server_text(&self, server: &str, raw: &str) -> chat::Topic {
+        #[cfg(feature = "discord")]
+        if let Some(snapshot) = &self.discord
+            && let Some((known, ..)) = self.discord_place(server)
+        {
+            return marked_up(&snapshot.names.read(), Some(known), raw);
+        }
+        let _ = server;
+        chat::Topic {
+            body: raw.to_owned(),
+            ..chat::Topic::default()
+        }
+    }
+
+    /// Discord's markup `raw` as a message of `guild`, or of a DM without
+    /// one, shows it: whom and what it mentions by name, and its emoji.
+    pub(super) fn shown_text(&self, guild: Option<&str>, raw: &str) -> chat::Topic {
+        #[cfg(feature = "discord")]
+        if let Some(snapshot) = &self.discord {
+            let known =
+                guild.and_then(|guild| snapshot.servers.iter().find(|server| server.id == guild));
+            let known = known.map(|server| &*server.server);
+            return marked_up(&snapshot.names.read(), known, raw);
+        }
+        let _ = guild;
+        let (body, emoji) = chat::named_emoji(raw);
+        chat::Topic {
+            body,
+            mentions: Vec::new(),
+            emoji,
+        }
+    }
+
+    /// A message's text `raw` as Discord has it, as BACKCORD shows it on a
+    /// line of plain text: its emoji, whom and what it mentions and its
+    /// times by name. For what is kept apart from the timeline, such as the
+    /// message log; `guild` is its server's id, none for a DM's.
+    pub fn written<'a>(&self, guild: Option<&str>, raw: &'a str) -> std::borrow::Cow<'a, str> {
+        // Every tag starts so: most texts go as they are.
+        if !raw.contains('<') {
+            return raw.into();
+        }
+        #[cfg(feature = "discord")]
+        if let Some(snapshot) = &self.discord {
+            let known =
+                guild.and_then(|guild| snapshot.servers.iter().find(|server| server.id == guild));
+            let known = known.map(|server| &*server.server);
+            let shown = marked_up(&snapshot.names.read(), known, raw);
+            return plain_names(shown).into();
+        }
+        let _ = guild;
+        chat::named_emoji(raw).0.into()
+    }
+
     /// A server's rows in Browse Channels: its channels this account sees,
     /// not threads, under their categories, in the order its channel list
     /// has them.
@@ -157,19 +216,27 @@ impl Application {
                         id: discord::room_id(&known.id, category),
                         name: known.categories[category].name.clone(),
                         topic: String::new(),
+                        topic_emoji: Vec::new(),
                         kind: BrowsedKind::Category,
                         followed: all || by_category,
                         by_category: false,
                     });
                 }
+                let (topic, topic_emoji) = channel
+                    .topic
+                    .as_deref()
+                    .map(|topic| {
+                        chat::reply_snippet(
+                            &names.render(Some(known), topic),
+                            crate::discord_text::emoji_in(topic),
+                        )
+                    })
+                    .unwrap_or_default();
                 rows.push(BrowsedChannel {
                     id: discord::room_id(&known.id, &channel.id),
                     name: channel.name.clone(),
-                    topic: channel
-                        .topic
-                        .as_deref()
-                        .map(|topic| chat::plain_snippet(&names.render(Some(known), topic)))
-                        .unwrap_or_default(),
+                    topic,
+                    topic_emoji,
                     kind: if voice {
                         BrowsedKind::Voice
                     } else if channel.forum.is_some() {
@@ -245,5 +312,66 @@ impl Application {
             ))];
         }
         vec![]
+    }
+}
+
+/// Discord's markup `raw` as BACKCORD shows it, by the names it knows.
+#[cfg(feature = "discord")]
+fn marked_up(
+    names: &backcord_discord::message::Names,
+    server: Option<&backcord_discord::ready::Server>,
+    raw: &str,
+) -> chat::Topic {
+    let (body, mentions) = names.render_mentions(server, raw);
+    chat::Topic {
+        body,
+        mentions: mentions
+            .into_iter()
+            .map(|mention| crate::discord_text::mentioned(server, mention, |_| None))
+            .collect(),
+        emoji: crate::discord_text::emoji_in(raw),
+    }
+}
+
+/// A text for a line that reads no Markdown: a channel's name, escaped for
+/// what does, is as it's typed.
+#[cfg(feature = "discord")]
+fn plain_names(shown: chat::Topic) -> String {
+    mention::plain(&shown.body, &shown.mentions).into_owned()
+}
+
+#[cfg(all(test, feature = "discord"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plain_line_shows_channels_names_as_typed() {
+        let server = backcord_discord::ready::server(&serde_json::json!({
+            "id": "10", "owner_id": "99", "properties": {"name": "Test"},
+            "roles": [],
+            "channels": [{"id": "11", "type": 0, "name": "off-topic", "position": 0}],
+        }))
+        .unwrap();
+        let names = backcord_discord::message::Names::default();
+        let raw = "in <#11> \\- <#11>, <:pog:5>";
+        let shown = marked_up(&names, Some(&server), raw);
+        assert_eq!(shown.body, "in #off\\-topic \\- #off\\-topic, :pog:");
+        assert_eq!(shown.emoji.len(), 1);
+        assert_eq!(plain_names(shown), "in #off-topic \\- #off-topic, :pog:");
+    }
+
+    #[test]
+    fn no_tag_shows_raw_and_an_edit_writes_each_back() {
+        let names = backcord_discord::message::Names::default();
+        let raw = "<#99> <@&98> <@$7> <id:guide> <id:linked-roles:5> <t:7:R> </role add:77>";
+        let shown = marked_up(&names, None, raw);
+        assert!(!shown.body.contains('<'), "{}", shown.body);
+        assert_eq!(
+            mention::as_typed(&shown.body, &shown.mentions, |_, _| true),
+            raw
+        );
+        let emoji = marked_up(&names, None, "<:pog:5> <a:pog:7>");
+        assert_eq!(emoji.body, ":pog: :pog~1:");
+        assert_eq!(emoji.emoji[1].text, ":pog~1:");
     }
 }

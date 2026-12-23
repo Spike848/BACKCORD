@@ -39,6 +39,7 @@ pub fn room_server<'s>(state: &'s AppState, room: &str) -> Option<&'s Arc<chat::
 pub enum Tab {
     Board,
     Activity,
+    Wishlist,
     Friends,
     Servers,
 }
@@ -203,6 +204,16 @@ impl Look {
             tabs.push(Tab::Board);
         }
         tabs.push(Tab::Activity);
+        // One's own always; else a public one, of a friend or someone in a
+        // server with this account.
+        let shared = profile
+            .wishlist_place
+            .as_ref()
+            .is_some_and(|place| !place.private)
+            && (relation == Relation::Friend || !profile.servers.is_empty());
+        if discord && (own || shared) {
+            tabs.push(Tab::Wishlist);
+        }
         if discord && !own && !bot {
             tabs.push(Tab::Friends);
         }
@@ -210,7 +221,14 @@ impl Look {
             tabs.push(Tab::Servers);
         }
         let bio = (!profile.bio.trim().is_empty()).then(|| {
-            let mut body = crate::markdown::parse(&profile.bio, &[], link, "bio", |_| true);
+            let mut body = crate::markdown::parse_among(
+                &profile.bio,
+                &[],
+                &profile.bio_emoji,
+                link,
+                "bio",
+                |_| true,
+            );
             crate::markdown::with_emoji(&mut body, &profile.bio_emoji);
             Arc::new(body)
         });
@@ -235,10 +253,7 @@ impl Look {
                     None => &profile.activities,
                 },
             ),
-            presence: live
-                .as_ref()
-                .and_then(|live| live.presence)
-                .or(profile.presence),
+            presence: around(state, profile, live.as_ref()),
             bio,
             offer: if !discord {
                 Offer::None
@@ -354,6 +369,43 @@ pub struct Live {
     pub activities: Activities,
 }
 
+/// Whether `profile`'s person is around, for the dot on their picture: one's
+/// own status, else what the DM (`live`), the friends, the DM list and the
+/// members know now, else what was known as it opened. Opened from a message
+/// or a call it knows nothing, so a Discord person nobody has seen shows
+/// offline, as in Discord, never no dot. Matrix says nothing of its own.
+pub fn around(state: &AppState, profile: &Profile, live: Option<&Live>) -> Option<Presence> {
+    let id = profile.id.as_str();
+    if id.is_empty() || id.starts_with('@') {
+        return live.and_then(|live| live.presence).or(profile.presence);
+    }
+    if !state.preview && state.discord_user.as_deref() == Some(id) {
+        return Some(match state.discord_presence.as_deref() {
+            _ if !state.discord_online => Presence::Offline,
+            Some("idle") => Presence::Idle,
+            Some("dnd") => Presence::DoNotDisturb,
+            Some("invisible") => Presence::Offline,
+            _ => Presence::Online,
+        });
+    }
+    let friend = || state.friends.iter().find(|friend| friend.id == id);
+    let direct = || {
+        let theirs =
+            |room: &&Arc<chat::ChatRoom>| room.direct && room.person.as_deref() == Some(id);
+        state.rooms.iter().find(theirs)
+    };
+    let member = || {
+        let mut members = state.members.iter().flatten().flat_map(|all| all.iter());
+        members.find(|member| member.id == id)
+    };
+    live.and_then(|live| live.presence)
+        .or_else(|| friend()?.presence)
+        .or_else(|| direct()?.presence)
+        .or_else(|| member()?.presence)
+        .or(profile.presence)
+        .or((!state.preview).then_some(Presence::Offline))
+}
+
 /// The custom status a profile shows beside the picture, with its own line
 /// breaks; a line that only names an activity goes, as its card says more.
 /// One's own says the custom status this account has set, or none.
@@ -367,7 +419,10 @@ fn thought(state: &AppState, profile: &Profile) -> Status {
                 match (&status.emoji, &status.emoji_id) {
                     (_, Some(id)) => Status {
                         words: text.to_owned(),
-                        emoji: backcord_core::discord::emoji_picture(id),
+                        emoji: backcord_core::discord::custom_emoji_picture(
+                            id,
+                            status.emoji_animated,
+                        ),
                         ..Status::default()
                     },
                     (Some(emoji), None) if text.is_empty() => Status::words(emoji.clone()),

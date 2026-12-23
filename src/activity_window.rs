@@ -13,6 +13,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use backcord_core::backcord_discord::net::WebWay;
 use backcord_iced::{ActivityPage, ActivityReply};
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
@@ -53,6 +54,8 @@ struct Open {
     /// Answers from any thread, posted to the page on this one; None closes.
     waiting: Arc<Mutex<Vec<Option<String>>>>,
     _context: WebContext,
+    /// How it connects, through the proxy if any, while it lives.
+    _way: WebWay,
 }
 
 /// The Activity's window, which goes with it.
@@ -88,6 +91,13 @@ impl HasWindowHandle for Window {
 /// opened.
 pub fn open(_owner: &dyn backcord_iced::Window, page: ActivityPage) -> bool {
     close();
+    let way = match backcord_core::backcord_discord::net::web_way() {
+        Ok(way) => way,
+        Err(error) => {
+            tracing::warn!(target: LOG, %error, "no way through the proxy for an Activity");
+            return false;
+        }
+    };
     let Some(window) = make_window(&page.title) else {
         tracing::warn!(target: LOG, "could not make a window for an Activity");
         return false;
@@ -124,7 +134,7 @@ pub fn open(_owner: &dyn backcord_iced::Window, page: ActivityPage) -> bool {
         .with_autoplay(true)
         // As Discord's own Chromium runs Activities: drawn on the GPU, and
         // never slowed while the window is behind another or unfocused.
-        .with_additional_browser_args(BROWSER_ARGS)
+        .with_additional_browser_args(format!("{BROWSER_ARGS}{}", way.arguments))
         .with_background_color((0, 0, 0, 255))
         .with_bounds(Rect {
             position: PhysicalPosition::new(0, 0).into(),
@@ -170,6 +180,7 @@ pub fn open(_owner: &dyn backcord_iced::Window, page: ActivityPage) -> bool {
         window: OwnWindow(window),
         waiting,
         _context: context,
+        _way: way,
     }));
     // SAFETY: the window is alive, just made.
     unsafe {
@@ -235,7 +246,11 @@ fn make_window(title: &str) -> Option<HWND> {
             instance,
             std::ptr::null(),
         );
-        (!window.is_null()).then_some(window)
+        if window.is_null() {
+            return None;
+        }
+        crate::window_place::size(window, 1280, 800);
+        Some(window)
     }
 }
 

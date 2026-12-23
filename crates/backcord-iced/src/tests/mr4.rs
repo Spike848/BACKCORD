@@ -63,6 +63,14 @@ fn the_bridge_keeps_its_settings_and_tells_of_bad_rules() {
     let (mut app, folder) = preview();
     open(&mut app, Section::Extras);
     set(&mut app, Setting::On(Mr4::IrcBridge, true));
+    // It listens only with a password: turning it on makes one, kept after.
+    let made = mr4_plugins::text_of(&app.layout.prefs, mr4_prefs::IRC_PASSWORD).to_owned();
+    assert_eq!(made.len(), 32);
+    set(&mut app, Setting::On(Mr4::IrcBridge, true));
+    assert_eq!(
+        mr4_plugins::text_of(&app.layout.prefs, mr4_prefs::IRC_PASSWORD),
+        made
+    );
     set(&mut app, Setting::Text(mr4_prefs::IRC_PORT, "6670".into()));
     set(
         &mut app,

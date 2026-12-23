@@ -135,6 +135,23 @@ impl Sealing {
     }
 }
 
+/// Why `body` doesn't go to a room as it is: it's in the clear, and the
+/// chats' passwords couldn't be read, so the room may be one that sends
+/// encrypted.
+#[cfg(feature = "discord")]
+pub fn unsealed_refusal(room: &str, body: &str) -> Option<&'static str> {
+    if !encrypted_messages() || body.trim().is_empty() || backcord_discord::secret::is_sealed(body)
+    {
+        return None;
+    }
+    let (_, channel) = crate::discord::parse_room(room)?;
+    backcord_discord::secret::unread(channel).then_some(PASSWORDS_UNREAD)
+}
+
+/// Why nothing goes in the clear while the encrypted chats aren't known.
+#[cfg(feature = "discord")]
+pub const PASSWORDS_UNREAD: &str = "Not sent: your encrypted chats' passwords can't be read now, and this chat may be one of them. Try again in a minute, or turn off Encrypted Messages in Settings.";
+
 /// `message` as Encrypted Messages shows it: an encrypted one opened with
 /// its channel's password, or emptied when it can't be, and which it was.
 /// None for any other, and while it's off.
@@ -667,7 +684,7 @@ fn jpeg_without_metadata(data: &[u8]) -> Option<Vec<u8>> {
             continue;
         }
         if marker == 0xDA || marker == 0xD9 {
-            out.extend_from_slice(&data[at..]);
+            out.extend_from_slice(&data[at..jpeg_end(data, at)]);
             break;
         }
         if (0xD0..=0xD7).contains(&marker) || marker == 0x01 {
@@ -691,6 +708,8 @@ fn jpeg_without_metadata(data: &[u8]) -> Option<Vec<u8>> {
                 true
             }
             0xE3..=0xED | 0xEF | 0xFE => true,
+            // It says where the pictures after this one are, which go too.
+            0xE2 => body.starts_with(b"MPF\0"),
             _ => false,
         };
         if !dropped {
@@ -709,6 +728,38 @@ fn jpeg_without_metadata(data: &[u8]) -> Option<Vec<u8>> {
         out.splice(exif_at..exif_at, exif);
     }
     Some(out)
+}
+
+/// Where the picture whose scans begin at `at` ends. Phones put more after
+/// it: a preview or depth map with an EXIF of its own, a motion photo's
+/// video with the place it was taken. The data's end when a scan can't be
+/// read through.
+fn jpeg_end(data: &[u8], mut at: usize) -> usize {
+    while let Some(&[0xFF, marker]) = data.get(at..at + 2) {
+        if marker == 0xD9 {
+            return at + 2;
+        }
+        if marker == 0xFF {
+            at += 1;
+            continue;
+        }
+        let Some(&[high, low]) = data.get(at + 2..at + 4) else {
+            break;
+        };
+        at += 2 + usize::from(u16::from_be_bytes([high, low]));
+        if marker != 0xDA {
+            continue;
+        }
+        // The scan itself, up to a marker that isn't one of its own.
+        let Some(next) = data.get(at..).and_then(|scan| {
+            scan.windows(2)
+                .position(|pair| pair[0] == 0xFF && !matches!(pair[1], 0 | 0xD0..=0xD7 | 0xFF))
+        }) else {
+            break;
+        };
+        at += next;
+    }
+    data.len()
 }
 
 /// How an EXIF block says the photo is turned, when it is.
@@ -829,6 +880,26 @@ mod file_privacy_tests {
         assert_eq!(exif_orientation(&clean[at + 6..]), Some(6));
         // The new EXIF comes after JFIF.
         assert!(clean.windows(4).position(|bytes| bytes == b"JFIF").unwrap() < at);
+    }
+
+    #[test]
+    fn a_jpeg_loses_what_a_phone_adds_after_the_picture() {
+        let mut jpeg = vec![0xFF, 0xD8];
+        jpeg.extend(segment(0xE2, b"MPF\0where the next is"));
+        // Two scans, as a progressive one has, with a table between them.
+        jpeg.extend(segment(0xDA, b"\x01\xFF\xD9"));
+        jpeg.extend_from_slice(&[0x12, 0xFF, 0x00, 0xD9, 0xFF, 0xD0, 0x34]);
+        jpeg.extend(segment(0xC4, b"table"));
+        jpeg.extend(segment(0xDA, b"\x02"));
+        jpeg.extend_from_slice(&[0x56, 0xFF, 0xD9]);
+        let picture = jpeg.clone();
+        jpeg.extend_from_slice(b"\xFF\xD8 a video taken at +45.4/+9.1");
+        let clean = without_metadata(&jpeg).unwrap();
+        let mpf = 4 + b"MPF\0where the next is".len();
+        assert_eq!(clean[2..], picture[2 + mpf..]);
+        // Cut short, all there is of it stays.
+        let cut = &picture[..picture.len() - 2];
+        assert_eq!(without_metadata(cut).unwrap()[2..], cut[2 + mpf..]);
     }
 
     #[test]

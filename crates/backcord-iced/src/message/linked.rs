@@ -132,6 +132,7 @@ fn found_card<'a>(
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let message = &laid.message;
+    let room = link.room();
     let mut words = column![
         row![
             ctx.face(Face::new(
@@ -142,8 +143,10 @@ fn found_card<'a>(
             elide(message.author.clone())
                 .size(14)
                 .font(SEMIBOLD)
-                .color(message.color.map_or(theme.text, hex)),
-            elide(laid.when.as_str()).size(12).color(theme.muted),
+                .color(crate::access::role(message.color).map_or(theme.text, hex)),
+            elide(backcord_iced_kit::i18n::t(laid.when.as_str()))
+                .size(12)
+                .color(theme.muted),
         ]
         .spacing(6)
         .align_y(Alignment::Center)
@@ -175,7 +178,12 @@ fn found_card<'a>(
                     ctx.shot(
                         Shot::new(attachment.preview.as_ref(), gallery.size)
                             .radius(PICTURE_RADIUS)
-                            .covered(attachment.spoiler && !ctx.spoilers_shown()),
+                            .cover(super::attachments::cover_in_list(
+                                ctx,
+                                Some(&room),
+                                message,
+                                attachment,
+                            )),
                     ),
                 )
                 .padding(Padding::ZERO.top(4)),

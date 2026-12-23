@@ -292,7 +292,13 @@ impl Frames {
             width.load(Ordering::Relaxed),
             height.load(Ordering::Relaxed),
         );
-        let length = capacity(width, height).min(self.mapping.capacity);
+        // The worker decodes what others send: a size that doesn't fit its
+        // slot isn't believed, and the frame is passed over.
+        let length = u64::from(width)
+            .checked_mul(u64::from(height))
+            .and_then(|pixels| pixels.checked_mul(4))
+            .and_then(|bytes| usize::try_from(bytes).ok())
+            .filter(|&bytes| bytes > 0 && bytes <= self.mapping.capacity)?;
         // SAFETY: the worker no longer writes this slot: it's the UI's front
         // until the UI swaps it back.
         let pixels = unsafe { std::slice::from_raw_parts(self.mapping.slot(*front), length) };
@@ -452,5 +458,27 @@ mod tests {
 
         drop((writer, frames));
         assert!(!path.exists(), "gone once both let go");
+    }
+
+    /// A worker taken over by what it decoded can write any size.
+    #[test]
+    fn a_frame_larger_than_its_slot_is_passed_over() {
+        let frames = Frames::create(4, 2).unwrap();
+        let path = frames.path().unwrap();
+        let mut writer = Writer::open(&path).unwrap();
+        for (width, height) in [(5, 2), (u32::MAX, u32::MAX), (0, 2)] {
+            writer.write(4, 2, |pixels| pixels.fill(1));
+            let header = frames.mapping.header();
+            let shown = header.middle.load(Ordering::Relaxed) & !FRESH;
+            let [w, h] = &header.sizes[shown as usize];
+            w.store(width, Ordering::Relaxed);
+            h.store(height, Ordering::Relaxed);
+            assert!(frames.take(|_, _, _| ()).is_none());
+        }
+        writer.write(4, 2, |pixels| pixels.fill(2));
+        assert_eq!(
+            frames.take(|_, _, pixels| pixels.to_vec()),
+            Some(vec![2; 32])
+        );
     }
 }

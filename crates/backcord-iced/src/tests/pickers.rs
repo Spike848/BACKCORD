@@ -207,6 +207,17 @@ fn ctrl_g_closes_the_gif_picker_its_search_passing_it_on() {
     );
 }
 
+/// The picker grows out of its button as Phoenix's does, and goes at once.
+#[test]
+fn the_picker_opens_as_a_popup_and_goes_at_once() {
+    let (mut app, _folder) = preview();
+    let _ = app.update(Message::OpenPicker(Target::Composer, Tab::Emoji));
+    assert_eq!(app.popups_moving().len(), 1, "opening");
+    assert!(app.win.picker.is_open());
+    let _ = app.update(Message::Picker(Event::Close));
+    assert!(app.popups_moving().is_empty(), "gone at once");
+}
+
 #[test]
 fn a_click_in_the_picker_leaves_the_keys_with_its_search() {
     let (mut app, _folder) = preview();
@@ -503,4 +514,83 @@ fn the_skin_tone_chosen_tones_the_picker_and_what_it_places() {
         "{:?}",
         app.composer.draft.text()
     );
+}
+
+#[test]
+fn the_picker_stays_inside_a_short_window() {
+    let (mut app, _folder) = preview();
+    let _ = app.update(Message::OpenPicker(Target::Composer, Tab::Emoji));
+    let picker = app.win.picker.get().expect("open");
+    let own = picker.size();
+    assert!((picker.fitted(900.0).height - own.height).abs() < 0.1);
+    assert!((picker.fitted(400.0).height - 384.0).abs() < 0.1);
+    assert!((picker.fitted(400.0).width - own.width).abs() < 0.1);
+}
+
+/// The arrows go from the search among the tiles, Enter picks the one they
+/// chose, and typing goes back to the search.
+#[test]
+fn the_arrows_choose_an_emoji_and_enter_picks_it() {
+    let (mut app, _folder) = preview();
+    let _ = app.update(Message::OpenPicker(Target::Composer, Tab::Emoji));
+    let press = |app: &mut App, named: key::Named| {
+        interact(app, |ui| {
+            ui.click(Id::new(FIELD)).expect("the picker's search");
+            ui.tap_key(keyboard::Key::Named(named));
+        });
+    };
+    let key = |app: &mut App, named: key::Named| {
+        let _ = app.update(Message::Key(
+            keyboard::Key::Named(named),
+            keyboard::Modifiers::empty(),
+        ));
+    };
+    let chosen = |app: &App| app.win.picker.get().and_then(|picker| picker.pointed());
+    // Nothing chosen, Enter with no search picks nothing.
+    press(&mut app, key::Named::Enter);
+    assert_eq!(app.composer.draft.text(), "");
+    key(&mut app, key::Named::ArrowRight);
+    assert_eq!(chosen(&app), None, "the caret's, until Down goes in");
+    key(&mut app, key::Named::ArrowDown);
+    let first = chosen(&app).expect("the first emoji");
+    key(&mut app, key::Named::ArrowRight);
+    assert!(chosen(&app) > Some(first), "on to the next");
+    key(&mut app, key::Named::ArrowLeft);
+    assert_eq!(chosen(&app), Some(first));
+    press(&mut app, key::Named::Enter);
+    assert_ne!(app.composer.draft.text(), "", "Enter picks it");
+    // Up from the top row leaves the grid.
+    key(&mut app, key::Named::ArrowDown);
+    key(&mut app, key::Named::ArrowUp);
+    key(&mut app, key::Named::ArrowUp);
+    assert_eq!(chosen(&app), None);
+}
+
+/// The search leaves Up and Down to the grid, and Left and Right only once
+/// a tile is chosen.
+#[test]
+fn the_pickers_search_leaves_the_arrows_to_the_grid() {
+    let (mut app, _folder) = preview();
+    let _ = app.update(Message::OpenPicker(Target::Composer, Tab::Emoji));
+    let taken = |app: &mut App, named: key::Named| {
+        let pressed = keyboard::Key::Named(named);
+        let mut status = Vec::new();
+        interact(app, |ui| {
+            ui.click(Id::new(FIELD)).expect("the picker's search");
+            status = ui.simulate([iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                key: pressed.clone(),
+                modified_key: pressed.clone(),
+                physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+                location: keyboard::Location::Standard,
+                modifiers: keyboard::Modifiers::empty(),
+                repeat: false,
+                text: None,
+            })]);
+        });
+        status == [iced::event::Status::Captured]
+    };
+    assert!(!taken(&mut app, key::Named::ArrowDown));
+    assert!(taken(&mut app, key::Named::ArrowLeft));
+    let _ = app.update(Message::Picker(Event::Step(crate::picker::kit::Way::Down)));
+    assert!(!taken(&mut app, key::Named::ArrowLeft));
 }

@@ -199,11 +199,14 @@ impl<'a> Page<'a> {
             .iter()
             .filter(|chat| chat.mode == mode)
             .map(|chat| {
-                format!(
-                    "{}: {}",
-                    chat.name,
+                let how = if chat.runs_for(self.cx.state.discord_user.as_deref()) {
                     crate::auto_purge::every_label(chat.every_min)
-                )
+                } else if chat.user.is_some() {
+                    tr("Paused: another account asked for it.").to_owned()
+                } else {
+                    tr("Paused until you start it again from the chat's menu.").to_owned()
+                };
+                format!("{}: {how}", chat.name)
             })
             .collect();
         if !chats.is_empty() {
@@ -214,7 +217,7 @@ impl<'a> Page<'a> {
         }
         options.push(form::note_in(
             tr("Deleting many messages from a user account goes against Discord's terms and may get your account limited or banned. BACKCORD waits for Discord's limits between deletions, but use it at your own risk."),
-            theme.danger,
+            theme.danger_text,
         ));
         (tr(mode.name()), tr(about(mode)), options)
     }

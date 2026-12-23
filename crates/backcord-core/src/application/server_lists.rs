@@ -18,6 +18,10 @@ pub struct Boosters {
 impl Application {
     /// The name a person goes by in a place: their nickname there, else
     /// their display name, else their username, else their id.
+    #[cfg_attr(
+        not(feature = "discord"),
+        allow(dead_code, reason = "only Discord uses it")
+    )]
     fn member_name(&self, place: &str, user: &str) -> String {
         let facts = self.author_facts(place, user);
         facts

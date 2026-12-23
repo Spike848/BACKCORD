@@ -63,6 +63,8 @@ fn member(id: &str, bot: bool) -> ListedMember {
         unusual_dms: false,
         spammer: false,
         quarantined: false,
+        pending: false,
+        bypassed: false,
         joined_by: JoinMethod::Unknown,
         bot,
     }

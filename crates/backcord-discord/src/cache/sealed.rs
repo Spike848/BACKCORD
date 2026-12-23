@@ -61,12 +61,29 @@ pub fn read_key(hex: &str) -> Option<Key> {
 }
 
 /// Whether `file` starts as one sealed here does. One from before BACKCORD
-/// encrypted them doesn't.
+/// encrypted them doesn't, nor one too short; one the system won't read now
+/// is taken for one, since it's deleted otherwise.
 pub fn is_sealed(file: &Path) -> bool {
     let mut start = [0; MAGIC.len()];
-    std::fs::File::open(file)
-        .and_then(|mut file| file.read_exact(&mut start))
-        .is_ok_and(|()| &start == MAGIC)
+    match std::fs::File::open(file).and_then(|mut file| file.read_exact(&mut start)) {
+        Ok(()) => &start == MAGIC,
+        Err(error) => error.kind() != std::io::ErrorKind::UnexpectedEof,
+    }
+}
+
+/// Whose `file` is: the login's hash at its start, whatever key it reads
+/// with.
+pub fn owner(file: &Path) -> std::io::Result<String> {
+    let mut start = [0; MAGIC.len() + LOGIN];
+    std::fs::File::open(file)?.read_exact(&mut start)?;
+    let (magic, login) = start.split_at(MAGIC.len());
+    if magic != MAGIC {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "not a file BACKCORD encrypted",
+        ));
+    }
+    Ok(String::from_utf8_lossy(login).into_owned())
 }
 
 /// Writes what follows to `out` sealed with `key`, as `login`'s.

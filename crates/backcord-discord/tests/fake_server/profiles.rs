@@ -93,6 +93,48 @@ async fn fetches_the_profile_effect_a_profile_names() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn reads_a_wishlist_with_what_each_item_gives() {
+    use backcord_discord::shop::ProductKind;
+    let Fixture {
+        _fake,
+        discord,
+        guild,
+        bob,
+        ..
+    } = Fixture::start("reads_a_wishlist_with_what_each_item_gives").await;
+    let place = |profile: backcord_discord::profile::Profile| profile.wishlist.unwrap();
+    let place_of = place(discord.profile(&guild, &bob, |_| {}).await.unwrap());
+    assert!(!place_of.private);
+    let items = discord.wishlist(&place_of.id).await.unwrap();
+    assert_eq!(
+        items.iter().map(|item| item.kind).collect::<Vec<_>>(),
+        [
+            ProductKind::Decoration,
+            ProductKind::Nameplate,
+            ProductKind::Effect,
+            ProductKind::Frame,
+            ProductKind::Bundle,
+            ProductKind::Decoration,
+            ProductKind::Other,
+        ]
+    );
+    assert_eq!(items[2].items[0].effect.as_ref().unwrap().layers.len(), 2);
+    assert_eq!(items[3].items[0].frame.len(), 2);
+    assert_eq!(items[4].items.len(), 2, "the bundle's parts");
+    assert!(items[5].owned && !items[0].owned);
+    // Carol's is private, and refused.
+    let carol = place(
+        discord
+            .profile(&guild, "1400000000000000003", |_| {})
+            .await
+            .unwrap(),
+    );
+    assert!(carol.private);
+    assert!(discord.wishlist(&carol.id).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
 async fn shows_decorations_and_nameplates() {
     let Fixture {
         _fake,
@@ -617,6 +659,103 @@ async fn edits_the_main_profile_as_discords_client_does() {
     assert_eq!(tag().await, None);
     post_control(server, "/_control/profile-reset", "");
     snapshot_where(discord, renamed("Alice")).await;
+}
+
+/// Her board's lists change one at a time and the rest stays, the games to
+/// put on it are found or suggested, a last avatar is worn again, and a
+/// friend suggestion is dismissed.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn the_board_the_last_avatars_and_friend_suggestions_reach_discord() {
+    use backcord_discord::widgets::{ListEdit, ListedGame};
+    let fixture =
+        Fixture::start("the_board_the_last_avatars_and_friend_suggestions_reach_discord").await;
+    let discord = &fixture.discord;
+    let suggested = discord.board_games("").await.unwrap();
+    assert_eq!(
+        suggested
+            .iter()
+            .map(|game| game.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Moss Garden", "Starfall Tactics"],
+        "each once, in Discord's order"
+    );
+    let found = discord.board_games(" moss ").await.unwrap();
+    assert_eq!(found.len(), 1);
+    let moss = found[0].id.clone();
+    let list = |kind, games: &[(&str, Option<&str>)]| ListEdit {
+        kind,
+        games: games
+            .iter()
+            .map(|(id, comment)| ListedGame {
+                id: (*id).to_owned(),
+                comment: comment.map(str::to_owned),
+                tags: comment.iter().map(|_| "expert".to_owned()).collect(),
+            })
+            .collect(),
+    };
+    discord
+        .save_board(&[list("favorite_games", &[(moss.as_str(), Some("So quiet"))])])
+        .await
+        .unwrap();
+    discord
+        .save_board(&[list("played_games", &[(suggested[1].id.as_str(), None)])])
+        .await
+        .unwrap();
+    let board = async || discord.own_profile(None).await.unwrap().fallback.widgets;
+    let widgets = board().await;
+    assert_eq!(
+        widgets
+            .iter()
+            .map(|widget| widget.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Favorite Game", "Games I Like"]
+    );
+    assert_eq!(widgets[0].games[0].comment.as_deref(), Some("So quiet"));
+    assert_eq!(widgets[0].games[0].tags, ["expert"]);
+    discord
+        .save_board(&[list("favorite_games", &[]), list("played_games", &[])])
+        .await
+        .unwrap();
+    assert!(board().await.is_empty());
+
+    let avatars = discord.recent_avatars().await.unwrap();
+    assert_eq!(avatars.len(), 2);
+    let empty = serde_json::json!({});
+    discord
+        .save_main_profile(
+            &serde_json::json!({"avatar_id": avatars[1].id}),
+            &empty,
+            None,
+        )
+        .await
+        .unwrap();
+    let own = discord.own_profile(None).await.unwrap();
+    assert_eq!(own.avatar.as_ref(), Some(&avatars[1].picture));
+    discord.delete_recent_avatar(&avatars[1].id).await.unwrap();
+    assert_eq!(discord.recent_avatars().await.unwrap().len(), 1);
+
+    let mut live = discord.live();
+    let people = discord.friend_suggestions().await.unwrap();
+    assert_eq!(people.len(), 1);
+    assert_eq!(people[0].known_as.as_deref(), Some("Frankie"));
+    discord
+        .dismiss_friend_suggestion(&people[0].user_id)
+        .await
+        .unwrap();
+    assert!(discord.friend_suggestions().await.unwrap().is_empty());
+    // Her other devices hear of it, as this one does.
+    let gone = timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(Live::FriendSuggestionGone(user)) = live.recv().await {
+                break user;
+            }
+        }
+    })
+    .await
+    .expect("FRIEND_SUGGESTION_DELETE");
+    assert_eq!(gone, people[0].user_id);
+    post_control(fixture.server, "/_control/profile-reset", "");
 }
 
 /// The rest of the main profile's styles, as Discord's client saves them:

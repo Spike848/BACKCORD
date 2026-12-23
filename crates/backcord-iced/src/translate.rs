@@ -126,6 +126,10 @@ pub struct Translations {
     shown: HashMap<String, Shown>,
     /// Auto Translate: the messages already asked for, shown or not.
     auto_asked: std::collections::HashSet<String>,
+    /// How often each that failed was tried, and how many are asked for
+    /// now.
+    auto_tries: HashMap<String, u8>,
+    auto_waiting: usize,
 }
 
 impl Translations {
@@ -153,6 +157,8 @@ pub enum Event {
     /// Auto Translate's translation came: shown unless it was already in
     /// the language wanted.
     AutoTranslated(String, String, Result<Translated, Failure>),
+    /// One that failed may be asked for again.
+    AutoAgain(String),
     /// The draft's translation came: its room and the text it was of.
     Draft(String, String, Result<Translated, Failure>),
     /// The bar over the composer: send the translation, send what was
@@ -204,7 +210,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
         Event::AutoTranslated(item, body, result) => {
+            let translations = &mut app.timeline.translations;
+            translations.auto_waiting = translations.auto_waiting.saturating_sub(1);
+            let mut again = Task::none();
             if let Ok(translated) = result {
+                translations.auto_tries.remove(&item);
                 let target = target(&app.layout.prefs);
                 let same = translated.from.as_deref() == Some(target)
                     || translated.text.trim() == body.trim();
@@ -214,8 +224,20 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                         .shown
                         .insert(item, Shown::Done(translated));
                 }
+            } else {
+                let tries = translations.auto_tries.entry(item.clone()).or_default();
+                *tries += 1;
+                if *tries < AUTO_TRIES {
+                    again = Task::perform(tokio::time::sleep(AUTO_AGAIN), move |()| {
+                        Message::Translate(Event::AutoAgain(item))
+                    });
+                }
             }
-            Task::none()
+            Task::batch([again, auto(app)])
+        }
+        Event::AutoAgain(item) => {
+            app.timeline.translations.auto_asked.remove(&item);
+            auto(app)
         }
         Event::Draft(room, original, result) => {
             if let Some(outgoing) = &mut app.composer.translation
@@ -246,6 +268,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
 
 /// How many of the newest messages Auto Translate looks at in a channel.
 const AUTO_LATEST: usize = 20;
+/// How many it asks for at once, how often it tries one that fails, and how
+/// long it waits before trying it again.
+const AUTO_AT_ONCE: usize = 4;
+const AUTO_TRIES: u8 = 3;
+const AUTO_AGAIN: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Auto Translate: the newest messages of others in the channel open, when
 /// it's on for it, each asked for once.
@@ -273,7 +300,11 @@ pub fn auto(app: &mut App) -> Task<Message> {
         return Task::none();
     };
     let target = target(prefs);
-    let asked = &mut app.timeline.translations.auto_asked;
+    let Translations {
+        auto_asked: asked,
+        auto_waiting: waiting,
+        ..
+    } = &mut app.timeline.translations;
     let mut tasks = Vec::new();
     for message in state.messages.iter().rev().take(AUTO_LATEST) {
         if message.own
@@ -283,6 +314,11 @@ pub fn auto(app: &mut App) -> Task<Message> {
         {
             continue;
         }
+        // The next ones go as these come.
+        if *waiting >= AUTO_AT_ONCE {
+            break;
+        }
+        *waiting += 1;
         asked.insert(message.item.clone());
         let (item, body, service) = (message.item.clone(), message.body.clone(), service.clone());
         tasks.push(Task::perform(

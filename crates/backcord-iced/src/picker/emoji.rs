@@ -25,6 +25,7 @@ use std::{
 use backcord_core::{
     application::Action,
     application::Application,
+    application::SettingsPage,
     chat::{CustomEmoji, EmojiSet},
     emoji as names,
 };
@@ -155,6 +156,28 @@ impl Face {
     }
 }
 
+/// How well an emoji called `names` answers the search `query`: 0 its whole
+/// name, 1 its start, 2 a word's start in it, 3 anywhere.
+fn rank<'n>(names: impl Iterator<Item = &'n str>, query: &str) -> u8 {
+    names
+        .map(|name| {
+            if name == query {
+                0
+            } else if name.starts_with(query) {
+                1
+            } else if name
+                .split(['_', '-', ' '])
+                .any(|word| word.starts_with(query))
+            {
+                2
+            } else {
+                3
+            }
+        })
+        .min()
+        .unwrap_or(3)
+}
+
 /// What a section's heading and rail button show.
 pub enum Mark {
     Star,
@@ -198,6 +221,19 @@ impl Emoji {
 
     pub fn section_top(&self, index: usize) -> Option<f32> {
         self.grid.sections.get(index).map(|section| section.top)
+    }
+
+    /// Where an arrow key goes from `from`, and how far the grid scrolls
+    /// to show it.
+    pub(super) fn step(
+        &self,
+        from: Option<usize>,
+        way: kit::Way,
+        scroll: kit::Scroll,
+    ) -> (Option<usize>, Option<f32>) {
+        let takes = |item: &Item| matches!(item, Item::Cell { .. });
+        let to = self.grid.step(from, way, scroll, false, takes);
+        (to, to.and_then(|to| self.grid.reveal(to, scroll)))
     }
 
     /// The servers' icons and first emoji the rail shows, all at once.
@@ -285,7 +321,7 @@ impl Picker {
         ) {
             sets.extend(crate::emojiplus::picker_set());
         }
-        let (favorites, frequent) = if query.is_empty() {
+        let (mut favorites, mut frequent) = if query.is_empty() {
             let by_id: HashMap<&str, &CustomEmoji> = sets
                 .iter()
                 .flat_map(|set| &set.emoji)
@@ -300,18 +336,38 @@ impl Picker {
                 | Target::Poll(..)
                 | Target::Bio(_)
                 | Target::AutoStatus(_)
-                | Target::TypingStyle(_) => &lists.frequent,
+                | Target::TypingStyle(_)
+                | Target::ServerTrait(..)
+                | Target::RoleIcon(_)
+                | Target::Expression(_)
+                | Target::PostReaction(_)
+                | Target::ForumTag(..) => &lists.frequent,
             };
             let mut frequent = names::discord_keys(used, &by_id);
             for key in app.frequent_reactions(16) {
+                // A custom emoji is locked here as in its server's section;
+                // one of a server left has nothing to show.
+                let usable = match key.rsplit_once(':') {
+                    Some((_, id)) => match by_id.get(id) {
+                        Some(emoji) => emoji.usable,
+                        None => continue,
+                    },
+                    None => true,
+                };
                 if !frequent.iter().any(|(known, _)| *known == key) {
-                    frequent.push((key, true));
+                    frequent.push((key, usable));
                 }
             }
             (names::discord_keys(&lists.favorites, &by_id), frequent)
         } else {
             Default::default()
         };
+        // No custom emoji for a role's icon: theirs are keys of ASCII.
+        if matches!(self.target, Target::RoleIcon(_)) {
+            sets.clear();
+            favorites.retain(|(key, _)| !key.is_ascii());
+            frequent.retain(|(key, _)| !key.is_ascii());
+        }
         Lists {
             query,
             favorites,
@@ -417,21 +473,36 @@ impl Picker {
         };
         let catalog = shared_catalog();
         if !query.is_empty() {
-            let mut cells: Vec<(Face, bool)> = sets
+            let mut found: Vec<(u8, Face, bool)> = sets
                 .iter()
                 .flat_map(|set| &set.emoji)
-                .filter(|emoji| emoji.text.to_lowercase().contains(&query))
-                .map(|emoji| (Face::Custom(emoji.clone()), emoji.usable))
+                .filter_map(|emoji| {
+                    let name = emoji.text.to_lowercase();
+                    name.contains(&query).then(|| {
+                        let rank = rank(std::iter::once(name.as_str()), &query);
+                        (rank, Face::Custom(emoji.clone()), emoji.usable)
+                    })
+                })
                 .collect();
-            cells.extend(
+            found.extend(
                 catalog
                     .iter()
                     .flat_map(|category| category.emoji.iter().copied())
-                    .filter(|key| {
-                        emojis::get(key).is_some_and(|emoji| names::matches(emoji, &query))
-                    })
-                    .map(|key| (Face::Unicode(tone(key)), true)),
+                    .filter_map(|key| {
+                        let emoji = emojis::get(key)?;
+                        names::matches(emoji, &query).then(|| {
+                            let called = emoji.shortcodes().chain(std::iter::once(emoji.name()));
+                            (rank(called, &query), Face::Unicode(tone(key)), true)
+                        })
+                    }),
             );
+            // The best matches first, those locked here after the rest; the
+            // servers' before Unicode's, in the grid's order, among equals.
+            found.sort_by_key(|(rank, _, usable)| (!usable, *rank));
+            let cells = found
+                .into_iter()
+                .map(|(_, face, usable)| (face, usable))
+                .collect();
             section(&mut grid, None, cells);
         } else {
             let listed = |list: &[(String, bool)]| -> Vec<(Face, bool)> {
@@ -487,6 +558,7 @@ impl Picker {
         tab.grid = grid;
         tab.headings = headings;
         picker.hover = None;
+        picker.keyed = None;
     }
 
     pub(super) fn emoji_search(&mut self, cx: &mut Cx<'_>) -> Task<Message> {
@@ -692,7 +764,7 @@ impl<'a> View<'a> {
     ) -> Element<'a, Message> {
         let handle = match face {
             Face::Unicode(key) => tab.picture(key, size),
-            Face::Custom(emoji) => self.cx.picture(&emoji.picture, size, size, false),
+            Face::Custom(emoji) => self.cx.sharp_picture(&emoji.picture, size, false),
         };
         match handle {
             Some(handle) => Pic::square(handle, size as f32)
@@ -723,7 +795,7 @@ impl<'a> View<'a> {
                 .glyph(
                     Icon::StarFilled,
                     size,
-                    crate::style::hex(crate::style::CROWN),
+                    crate::style::seen(theme, crate::style::CROWN),
                 )
                 .boxed(side)
                 .into(),
@@ -734,7 +806,7 @@ impl<'a> View<'a> {
                 .boxed(side)
                 .into(),
             Mark::Face(face) => self.face_view(tab, face, side, size, 1.0),
-            Mark::Icon(url) => match self.cx.picture(url, size, size, true) {
+            Mark::Icon(url) => match self.cx.sharp_picture(url, size, true) {
                 Some(handle) => Pic::square(handle, size as f32).boxed(side).into(),
                 None => Space::new().width(side).height(side).into(),
             },
@@ -751,6 +823,7 @@ impl<'a> View<'a> {
         let field = kit::search(
             &picker.field,
             backcord_iced_kit::i18n::tr("Find an emoji"),
+            picker.keyed.is_some(),
             theme,
         );
         let searching = !picker.field.text().trim().is_empty();
@@ -794,6 +867,20 @@ impl<'a> View<'a> {
                         Some(playing) => container(playing.opacity(fade)).center(CELL).into(),
                         None => self.face_view(tab, face, CELL, GLYPH, fade),
                     };
+                    // A custom one fades in over its blank cell once loaded.
+                    let shown = match face {
+                        Face::Custom(emoji)
+                            if self.cx.state.pictures.contains_key(&emoji.picture) =>
+                        {
+                            crate::widgets::come::reveal(
+                                shown,
+                                crate::widgets::motion::key(&("emoji", &emoji.picture)),
+                                std::time::Duration::ZERO,
+                                crate::widgets::come::Under::default(),
+                            )
+                        }
+                        _ => shown,
+                    };
                     let mut face_shown = stack![shown];
                     if !usable {
                         face_shown = face_shown.push(kit::pinned(
@@ -803,14 +890,17 @@ impl<'a> View<'a> {
                             4.0,
                         ));
                     }
-                    let cell = button(face_shown)
+                    let cell = button(crate::widgets::come::swell(face_shown, 1.12))
                         .padding(0)
                         .width(CELL)
                         .height(CELL)
                         .on_press_maybe(usable.then_some(Message::Picker(Event::Pick(index))))
                         .style(lit_style(None, wash, 6.0));
                     let mut layers = stack![cell];
-                    if *favorite || picker.hover == Some(index) {
+                    if picker.keyed == Some(index) {
+                        layers = layers.push(kit::ring(6.0, theme));
+                    }
+                    if *favorite || picker.pointed() == Some(index) {
                         layers = layers.push(kit::pinned(
                             kit::star(
                                 self.cx.look,
@@ -843,7 +933,7 @@ impl<'a> View<'a> {
         };
         // The pointed emoji, larger, with its name.
         let pointed = picker
-            .hover
+            .pointed()
             .and_then(|index| match &tab.grid.tiles.get(index)?.item {
                 Item::Cell { face, .. } => Some(face),
                 Item::Heading(_) => None,
@@ -893,6 +983,29 @@ impl<'a> View<'a> {
                     Target::TypingStyle(_) => {
                         backcord_iced_kit::i18n::tr("Pick an emoji for your typing indicator.")
                     }
+                    // Community's pages pick theirs from the same place.
+                    Target::ServerTrait(..) => {
+                        let settings = self.cx.state.server_settings.as_ref();
+                        match settings.and_then(|core| core.page.as_ref()) {
+                            Some(SettingsPage::WelcomeScreen(_)) => {
+                                backcord_iced_kit::i18n::tr("Pick an emoji for the channel.")
+                            }
+                            Some(SettingsPage::Onboarding(_)) => {
+                                backcord_iced_kit::i18n::tr("Pick an emoji for the answer.")
+                            }
+                            _ => backcord_iced_kit::i18n::tr("Pick an emoji for the trait."),
+                        }
+                    }
+                    Target::RoleIcon(_) => {
+                        backcord_iced_kit::i18n::tr("Pick an emoji for the role's icon.")
+                    }
+                    Target::Expression(_) => backcord_iced_kit::i18n::tr("Pick a related emoji."),
+                    Target::PostReaction(_) => {
+                        backcord_iced_kit::i18n::tr("Pick the emoji posts offer to react with.")
+                    }
+                    Target::ForumTag(..) => {
+                        backcord_iced_kit::i18n::tr("Pick an emoji for the tag.")
+                    }
                     Target::Poll(..) => {
                         backcord_iced_kit::i18n::tr("Pick an emoji for your message.")
                     }
@@ -920,5 +1033,20 @@ impl<'a> View<'a> {
             .borrow_mut()
             .retain(|key, _| used.contains(key));
         view.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rank;
+
+    #[test]
+    fn a_search_puts_the_closest_names_first() {
+        let rank = |names: &[&str]| rank(names.iter().copied(), "fire");
+        assert_eq!(rank(&["fire"]), 0);
+        assert_eq!(rank(&["fire_engine", "fire engine"]), 1);
+        assert_eq!(rank(&["heart_on_fire"]), 2);
+        assert_eq!(rank(&["campfire"]), 3);
+        assert_eq!(rank(&["flame", "fire"]), 0, "by its best name");
     }
 }

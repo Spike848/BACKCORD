@@ -84,3 +84,47 @@ fn bot_accounts_adds_a_bot_from_switch_accounts_and_marks_it() {
     backcord_core::backcord_discord::botlogin::listed(Default::default());
     assert!(!shows(&app, "Add a Bot Account"));
 }
+
+/// An account Discord signed out keeps its place in Switch Accounts, says to
+/// log in again, and brings the sign-in with what it signs in with typed;
+/// with as many accounts as BACKCORD keeps, another isn't added.
+#[test]
+fn switch_accounts_offers_a_signed_out_account_again_and_says_when_full() {
+    let (mut app, _folder) = preview();
+    switch_accounts(&mut app);
+    assert!(!shows(&app, "Log in again"));
+    change(&mut app, |state| {
+        state.signed_out_accounts = vec![backcord_core::chat::SignedOutAccount {
+            id: "9".into(),
+            name: "Robin".into(),
+            avatar: None,
+            sign_in_name: Some("robin@example.com".into()),
+            before: 1,
+        }];
+    });
+    assert!(shows(&app, "Robin") && shows(&app, "Log in again"));
+    interact(&mut app, |ui| {
+        ui.click("Log in again").expect("the account's row");
+    });
+    assert_eq!(app.sign_in.username, "robin@example.com");
+
+    change(&mut app, |state| {
+        state.busy = false;
+        state.notice = None;
+        let kept = state.saved_accounts[0].clone();
+        state.saved_accounts = (0..backcord_core::backcord_discord::token::MOST_SAVED)
+            .map(|index| SavedAccount {
+                id: format!("9{index}"),
+                ..kept.clone()
+            })
+            .collect();
+    });
+    let _ = app.update(Message::Status(Event::AddAccount));
+    assert!(
+        app.client
+            .state()
+            .notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("accounts at most"))
+    );
+}

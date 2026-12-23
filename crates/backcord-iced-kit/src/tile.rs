@@ -54,19 +54,34 @@ pub const WATCH_LIT: Color = Color::from_rgb8(0x38, 0x39, 0x3d);
 pub const WATCH_EDGE: Color = Color::from_rgb8(0x3e, 0x3f, 0x43);
 pub const WATCH_INK: Color = Color::from_rgb8(0xdb, 0xde, 0xe1);
 /// A tile's corners, and how far its parts sit in from its edges.
-pub const RADIUS: f32 = 12.0;
-const INSET: f32 = 10.0;
+pub const RADIUS: f32 = 8.0;
+const INSET: f32 = 12.0;
+/// The same in a tile under [`SMALL`] tall, where there's less room.
+const SMALL_INSET: f32 = 8.0;
+pub const SMALL: f32 = 160.0;
 /// The speaking ring's width.
 const RING: f32 = 3.0;
 /// Every tile's id, for the tests.
 pub const TILE: &str = "call-tile";
 /// A pill's height, and a corner button's side.
-const CHIP: f32 = 30.0;
+const CHIP: f32 = 32.0;
+/// The size of the words in one.
+const CHIP_WORDS: f32 = 16.0;
 /// The room LIVE takes after a name, with the gap before it.
 const LIVE_ROOM: f32 = 6.0 + 34.0;
 /// The corners of a pill, and of the "..." button.
 const CHIP_RADIUS: f32 = 8.0;
 pub const BUTTON: f32 = 32.0;
+
+/// How far a tile `tall` high has its parts in from its edges.
+fn inset(tall: f32) -> f32 {
+    if tall < SMALL { SMALL_INSET } else { INSET }
+}
+
+/// How far down a tile `tall` high its name's pill starts.
+pub fn chip_top(tall: f32) -> f32 {
+    tall - CHIP - inset(tall)
+}
 
 /// A tile being built.
 pub struct Tile<'a, M> {
@@ -213,6 +228,7 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
     fn from(tile: Tile<'a, M>) -> Self {
         let Size { width, height } = tile.size;
         let radius = tile.radius;
+        let inset = inset(height);
         let ground: Option<iced::Background> = match tile.gradient {
             Some((top, bottom)) => Some(
                 iced::gradient::Linear::new(iced::Degrees(180.0))
@@ -236,25 +252,25 @@ impl<'a, M: Clone + 'a> From<Tile<'a, M>> for Element<'a, M> {
             over = over.push(
                 pin(container(chip)
                     .width(Length::Shrink)
-                    .max_width((width - 2.0 * INSET).max(0.0)))
-                .x(INSET)
-                .y(height - CHIP - INSET),
+                    .max_width((width - 2.0 * inset).max(0.0)))
+                .x(inset)
+                .y(chip_top(height)),
             );
         }
         if let Some(badge) = tile.top_left {
-            over = over.push(pin(badge).x(INSET).y(INSET));
+            over = over.push(pin(badge).x(inset).y(inset));
         }
         if !tile.top_right.is_empty() {
             over = over.push(
                 container(row(tile.top_right).spacing(8).align_y(Alignment::Center))
-                    .padding(INSET)
+                    .padding(inset)
                     .align_right(width),
             );
         }
         if let Some(corner) = tile.bottom_right {
             over = over.push(
                 container(corner)
-                    .padding(INSET)
+                    .padding(inset)
                     .width(width)
                     .height(height)
                     .align_x(Alignment::End)
@@ -353,7 +369,7 @@ impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Ring {
         _style: &iced::advanced::renderer::Style,
         layout: iced::advanced::Layout<'_>,
         _cursor: iced::advanced::mouse::Cursor,
-        _viewport: &iced::Rectangle,
+        viewport: &iced::Rectangle,
     ) {
         use iced::advanced::{Renderer as _, renderer::Quad};
         let Some((top, bottom)) = self.colours else {
@@ -404,7 +420,12 @@ impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for Ring {
                     height: step,
                     ..bounds
                 };
-                renderer.with_layer(cut, |renderer| ring(renderer, at(y + step / 2.0)));
+                // A layer's clip replaces the one around it, so each band
+                // keeps to what shows of the tile, scrolled under the
+                // call's controls.
+                if let Some(cut) = cut.intersection(viewport) {
+                    renderer.with_layer(cut, |renderer| ring(renderer, at(y + step / 2.0)));
+                }
             }
         }
         let side = bounds.height - 2.0 * end;
@@ -683,7 +704,7 @@ pub fn tinted_chip<'a, M: Clone + 'a>(
         + note.map_or(0.0, |note| 6.0 + 8.0 * note.chars().count() as f32);
     face = face.push(
         crate::elide::elide(name)
-            .size(14)
+            .size(CHIP_WORDS)
             .font(font)
             .color(ink.unwrap_or(Color::WHITE))
             .reserve(reserve),
@@ -712,7 +733,11 @@ pub fn activity<'a, M: Clone + 'a>(icon: Option<Element<'a, M>>, name: &'a str) 
     if let Some(icon) = icon {
         face = face.push(icon);
     }
-    face = face.push(crate::elide::elide(name).size(14).color(Color::WHITE));
+    face = face.push(
+        crate::elide::elide(name)
+            .size(CHIP_WORDS)
+            .color(Color::WHITE),
+    );
     on_glass(face.into())
 }
 

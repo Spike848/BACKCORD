@@ -10,10 +10,10 @@ use iced::{
 };
 
 use super::View;
-use super::{expressions::answers, message, moderation::face};
+use super::{message, moderation::face};
 use crate::{
     app::Message,
-    controls::{Kind, ink_style},
+    controls::{Kind, action, ink_style},
     dialog,
     fonts::BOLD,
     form,
@@ -77,6 +77,25 @@ fn sentence<'a>(
     rich_text(spans).size(size).into()
 }
 
+/// A dialog's Cancel, off while it's sending, and what it does in red.
+fn answers<'a>(
+    theme: &crate::theme::Theme,
+    may_cancel: bool,
+    label: &'static str,
+    confirm: Option<Message>,
+) -> Element<'a, Message> {
+    dialog::buttons([
+        action(
+            theme,
+            backcord_iced_kit::i18n::tr("Cancel"),
+            Kind::Plain,
+            may_cancel.then(|| answer(OwnershipInput::Cancel)),
+        )
+        .into(),
+        action(theme, label, Kind::Danger, confirm).into(),
+    ])
+}
+
 impl<'a> View<'a> {
     /// Delete Server's or Transfer Ownership's dialog, over the settings.
     pub(super) fn ownership_dialog(
@@ -134,7 +153,7 @@ impl<'a> View<'a> {
                     .on_submit(answer(OwnershipInput::Confirm));
             }
             let mut name = column![
-                form::heading(theme, backcord_iced_kit::i18n::tr("ENTER SERVER NAME")),
+                form::label(theme, backcord_iced_kit::i18n::tr("Enter server name")),
                 field
             ]
             .spacing(6);
@@ -144,7 +163,7 @@ impl<'a> View<'a> {
                         "You didn't enter the server name correctly",
                     ))
                     .size(12)
-                    .color(theme.danger),
+                    .color(theme.danger_text),
                 );
             }
             body.push(name.into());
@@ -154,13 +173,12 @@ impl<'a> View<'a> {
         }
         body.push(answers(
             theme,
-            (!ask.sending).then(|| answer(OwnershipInput::Cancel)),
+            !ask.sending,
             if ask.sending {
                 backcord_iced_kit::i18n::tr("Deleting...")
             } else {
                 backcord_iced_kit::i18n::tr("Delete Server")
             },
-            Kind::Danger,
             (!ask.sending).then(|| answer(OwnershipInput::Confirm)),
         ));
         body
@@ -189,7 +207,7 @@ impl<'a> View<'a> {
                     .on_submit(answer(OwnershipInput::Confirm));
             }
             let mut part = column![
-                form::heading(theme, backcord_iced_kit::i18n::tr("VERIFICATION CODE")),
+                form::label(theme, backcord_iced_kit::i18n::tr("Verification Code")),
                 field
             ]
             .spacing(6);
@@ -197,13 +215,13 @@ impl<'a> View<'a> {
                 part = part.push(
                     text(backcord_iced_kit::i18n::t(error))
                         .size(12)
-                        .color(theme.danger),
+                        .color(theme.danger_text),
                 );
             }
             let resend: Element<'a, Message> = if ask.resent {
                 text(backcord_iced_kit::i18n::tr("Verification code sent."))
                     .size(14)
-                    .color(theme.live)
+                    .color(crate::style::good(theme))
                     .into()
             } else {
                 button(
@@ -308,13 +326,12 @@ impl<'a> View<'a> {
         }
         body.push(answers(
             theme,
-            (!ask.sending).then(|| answer(OwnershipInput::Cancel)),
+            !ask.sending,
             if ask.sending {
                 backcord_iced_kit::i18n::tr("Transferring...")
             } else {
                 backcord_iced_kit::i18n::tr("Transfer Ownership")
             },
-            Kind::Danger,
             ask.ready().then(|| answer(OwnershipInput::Confirm)),
         ));
         body

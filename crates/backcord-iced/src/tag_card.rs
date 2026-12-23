@@ -116,7 +116,7 @@ pub fn card(shown: &Shown, state: &AppState) -> Card {
     let count = |count: Option<u64>, one: &str, many: &str| {
         count.map(|count| {
             let words = if count == 1 { one } else { many };
-            format!("{} {words}", backcord_core::emoji::card::grouped(count))
+            format!("{} {words}", backcord_iced_kit::i18n::grouped(count))
         })
     };
     Card {
@@ -263,11 +263,13 @@ fn view<'a>(shown: &'a Shown, cx: Ctx<'a>) -> Element<'a, Message> {
     let icon: Element<'a, Message> = match picture {
         Some(picture) => cx.shot(Shot {
             picture: Some(picture),
+            placeholder: None,
             size: Size::new(ICON, ICON),
             fit: Fit::Cover,
             radius: 18.0,
-            covered: false,
+            cover: None,
             ground: true,
+            comes: None,
         }),
         None => {
             let inside: Element<'a, Message> = if card.limited || card.failed {
@@ -336,7 +338,7 @@ fn view<'a>(shown: &'a Shown, cx: Ctx<'a>) -> Element<'a, Message> {
     if card.online.is_some() || card.members.is_some() {
         let mut counts = row![].spacing(14);
         if let Some(online) = card.online.clone() {
-            counts = counts.push(count(theme.live, online));
+            counts = counts.push(count(crate::style::good(theme), online));
         }
         if let Some(members) = card.members.clone() {
             counts = counts.push(count(theme.faint, members));

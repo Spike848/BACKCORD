@@ -28,6 +28,8 @@ pub struct Keybinds {
     pub count: u64,
     /// They rest while one is recorded.
     pub paused: bool,
+    /// The programs run as administrator already warned of.
+    pub warned: Vec<String>,
 }
 
 impl Keybinds {
@@ -171,6 +173,21 @@ pub fn keybinds_told(app: &mut App, count: u64, told: Told) -> Task<Message> {
     }
     match told {
         Told::Status(status) => {
+            use backcord_core::keybinds::Reach;
+            let before = app.keybinds.status.as_ref().map(|status| &status.reach);
+            match (before, &status.reach) {
+                // The program was in front before the hooks said they work.
+                (Some(Reach::EverywhereBut(_)), Reach::Everywhere) => return Task::none(),
+                // In a call it matters now; Settings' pages say it always.
+                (_, Reach::EverywhereBut(program))
+                    if in_call(app) && !app.keybinds.warned.contains(program) =>
+                {
+                    let note = backcord_core::keybinds::administrator_note(program);
+                    app.keybinds.warned.push(program.clone());
+                    app.client.app.state.notice = Some(backcord_iced_kit::i18n::t(note));
+                }
+                _ => {}
+            }
             app.keybinds.status = Some(status);
             Task::none()
         }
@@ -188,6 +205,11 @@ pub fn keybinds_told(app: &mut App, count: u64, told: Told) -> Task<Message> {
 /// A toggling keybind went down.
 fn toggled(app: &mut App, action: Action) -> Task<Message> {
     tracing::debug!(?action, "keybind toggled");
+    if app.lock.locked
+        && !crate::app_lock::keybind(action, app.client.state().voice.sharing.is_some())
+    {
+        return Task::none();
+    }
     match action {
         // As the account card's buttons: in a call they toggle; out of
         // one they say how the next starts.

@@ -55,11 +55,19 @@ impl Default for Limiter {
 }
 
 impl Limiter {
-    /// Adds `samples`, 48 kHz interleaved stereo, at `gain` into `sum`,
-    /// held under `ceiling`, in samples' units, `LOOK_AHEAD - 1` frames late.
-    pub fn add(&mut self, samples: &[i16], gain: f32, ceiling: f32, sum: &mut [f32]) {
+    /// Adds `samples`, 48 kHz interleaved stereo, at `gain`, one for each
+    /// stereo frame, into `sum`, held under `ceiling`, in samples' units, `LOOK_AHEAD - 1` frames late.
+    pub fn add(
+        &mut self,
+        samples: &[i16],
+        gain: impl Fn(usize) -> f32,
+        ceiling: f32,
+        sum: &mut [f32],
+    ) {
         let release = 1.0 - (-1.0 / (RELEASE * 48_000.0)).exp();
-        for (pair, total) in samples.chunks_exact(2).zip(sum.chunks_exact_mut(2)) {
+        let pairs = samples.chunks_exact(2).zip(sum.chunks_exact_mut(2));
+        for (at, (pair, total)) in pairs.enumerate() {
+            let gain = gain(at);
             let (left, right) = (f32::from(pair[0]) * gain, f32::from(pair[1]) * gain);
             let peak = left.abs().max(right.abs());
             let share = if peak > ceiling { ceiling / peak } else { 1.0 };
@@ -117,7 +125,7 @@ mod tests {
 
     fn run(limiter: &mut Limiter, samples: &[i16], ceiling: f32) -> Vec<f32> {
         let mut sum = vec![0.0; samples.len()];
-        limiter.add(samples, 1.0, ceiling, &mut sum);
+        limiter.add(samples, |_| 1.0, ceiling, &mut sum);
         sum
     }
 

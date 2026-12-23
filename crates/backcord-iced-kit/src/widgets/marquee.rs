@@ -19,7 +19,7 @@ use iced::{
 };
 use std::time::Instant;
 
-use super::Renderer;
+use super::{At, Hooks, Inner, Renderer, Wrap};
 
 /// How far the pointer moves before a press becomes a box.
 const SLOP: f32 = 4.0;
@@ -256,6 +256,84 @@ impl Operation for Scroll {
             }
         }
         self.found = Some(translation);
+    }
+}
+
+/// How far out of the list's sides a pointer that carries something still
+/// scrolls it.
+const EDGE_SIDE: f32 = 28.0;
+
+/// `list`, which scrolls while `on` as the pointer nears its top or bottom
+/// edge, at a box's speeds: something in it is being carried.
+pub fn edge_scroll<'a, M: 'a>(
+    list: impl Into<Element<'a, M, Theme, Renderer>>,
+    on: bool,
+) -> Element<'a, M, Theme, Renderer> {
+    Wrap::new(list, EdgeScroll { on }).into()
+}
+
+struct EdgeScroll {
+    on: bool,
+}
+
+/// How fast it scrolls now, and when it last did.
+#[derive(Debug, Default)]
+struct EdgeState {
+    speed: f32,
+    last: Option<Instant>,
+}
+
+impl EdgeState {
+    /// How far to scroll at `now`, towards the speed `wanted`.
+    fn step(&mut self, wanted: f32, now: Instant) -> f32 {
+        let since = self.last.map_or(0.0, |last| {
+            now.saturating_duration_since(last).as_secs_f32().min(0.05)
+        });
+        self.last = Some(now);
+        self.speed += (wanted - self.speed) * (1.0 - (-since / EDGE_EASE).exp());
+        self.speed * since
+    }
+}
+
+impl<M> Hooks<M> for EdgeScroll {
+    type State = EdgeState;
+
+    fn update(
+        &mut self,
+        state: &mut EdgeState,
+        event: &iced::Event,
+        at: At,
+        shell: &mut Shell<'_, M>,
+        child: &mut Inner<'_, '_, M>,
+    ) {
+        child.update(shell);
+        if !self.on {
+            *state = EdgeState::default();
+            return;
+        }
+        let iced::Event::Window(window::Event::RedrawRequested(now)) = event else {
+            return;
+        };
+        let bounds = at.bounds;
+        let wanted = at
+            .cursor
+            .land()
+            .position()
+            .filter(|spot| {
+                spot.x >= bounds.x - EDGE_SIDE && spot.x <= bounds.x + bounds.width + EDGE_SIDE
+            })
+            .map_or(0.0, |spot| edge_speed(spot.y - bounds.y, bounds.height));
+        if wanted == 0.0 {
+            *state = EdgeState::default();
+            return;
+        }
+        let by = state.step(wanted, *now);
+        child.operate(&mut Scroll {
+            by,
+            held_down: false,
+            found: None,
+        });
+        shell.request_redraw();
     }
 }
 
@@ -522,7 +600,10 @@ impl<M> Widget<M, Theme, Renderer> for Marquee<'_, M> {
             return;
         };
         let ink = self.ink;
-        renderer.with_layer(bounds, |renderer| {
+        let Some(within) = bounds.intersection(viewport) else {
+            return;
+        };
+        renderer.with_layer(within, |renderer| {
             renderer.fill_quad(
                 renderer::Quad {
                     bounds: shown,

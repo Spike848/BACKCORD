@@ -16,7 +16,10 @@ use super::{
 
 /// Stream Deck: how long the servers' soundboard sounds are waited for.
 const SOUNDS_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
-use crate::service::{Live, RpcAsk, RpcVoice, Snapshot};
+use crate::{
+    rpc_access::{self, Inviter},
+    service::{Live, RpcAsk, RpcVoice, Snapshot},
+};
 
 /// What a client may ask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +62,8 @@ const INVALID_USER: u32 = 4010;
 const INVALID_INVITE: u32 = 4011;
 const INVALID_GUILD_TEMPLATE: u32 = 4017;
 const OAUTH2_ERROR: u32 = 5000;
+/// What a program hears when BACKCORD drops a question unanswered.
+const CLOSED: &str = "The question was closed";
 const SELECT_CHANNEL_TIMED_OUT: u32 = 5001;
 const SELECT_VOICE_FORCE_REQUIRED: u32 = 5003;
 const NO_ELIGIBLE_ACTIVITY: u32 = 5006;
@@ -76,6 +81,8 @@ pub(super) struct Session {
     /// The application, by its id, and its name.
     client: Option<String>,
     name: String,
+    /// The web page it is, by its origin; none for a program.
+    page: Option<String>,
     /// What the token the client authenticated with allows.
     scopes: Vec<String>,
     assets: Option<Assets>,
@@ -87,12 +94,17 @@ pub(super) struct Session {
     subscribed: Vec<(String, Option<String>)>,
     /// The call as last told, to tell only what changed.
     seen: voice::Seen,
+    /// Events of the call found while subscribing to another, not sent yet.
+    pending: Vec<Value>,
     live: Option<broadcast::Receiver<Live>>,
     /// The join secrets of invites accepted in the window, while subscribed
     /// to ACTIVITY_JOIN.
     joins: Option<mpsc::UnboundedReceiver<String>>,
     /// An authorization waiting for the person, with its command's nonce.
     authorizing: Option<(Value, Answer)>,
+    /// An invite waiting for the person to let the application send them:
+    /// its command's nonce and whom it's for.
+    inviting: Option<(Value, Answer)>,
 }
 
 impl Session {
@@ -102,6 +114,7 @@ impl Session {
         access: Access,
         client: Option<String>,
         name: String,
+        page: Option<String>,
     ) -> Self {
         Self {
             context,
@@ -109,6 +122,7 @@ impl Session {
             access,
             client,
             name,
+            page,
             scopes: Vec::new(),
             assets: None,
             images: Assets::new(),
@@ -116,9 +130,11 @@ impl Session {
             joinable: false,
             subscribed: Vec::new(),
             seen: voice::Seen::default(),
+            pending: Vec::new(),
             live: None,
             joins: None,
             authorizing: None,
+            inviting: None,
         }
     }
 
@@ -136,11 +152,14 @@ impl Session {
             .send(&json!({"cmd":"DISPATCH", "evt":"READY", "nonce":null,
                 "data":{"v":1,"config":{"cdn_host":"cdn.discordapp.com","api_endpoint":"//discord.com/api","environment":"production"},"user":user}}))
             .await?;
+        let connected = rpc_access::Connected::new(self.name.clone(), self.page.clone());
         let mut snapshots = self.context.snapshots.clone();
         let mut voice = self.context.bridge.voice.subscribe();
         loop {
             let watching = self.watches_voice();
             let out: Vec<Value> = tokio::select! {
+                // Settings' Disconnect.
+                () = connected.cut() => return Ok(()),
                 incoming = transport.next() => match incoming? {
                     Incoming::Closed => return Ok(()),
                     Incoming::Nothing => continue,
@@ -151,7 +170,10 @@ impl Session {
                     Incoming::Command(payload) => {
                         let packet: Value = serde_json::from_slice(&payload)?;
                         drop(payload);
-                        self.command(&packet).await.into_iter().collect()
+                        let answer = self.command(&packet).await;
+                        let mut out = std::mem::take(&mut self.pending);
+                        out.extend(answer);
+                        out
                     }
                 },
                 result = snapshots.changed(), if watching => {
@@ -173,6 +195,14 @@ impl Session {
                         Err(message) => json!({"cmd":"AUTHORIZE","nonce":nonce,"evt":"ERROR",
                             "data":{"code":OAUTH2_ERROR,"message":message}}),
                     }]
+                }
+                (asked, answer) = answered(&mut self.inviting) => {
+                    self.inviting = None;
+                    let result = match answer {
+                        Ok(_) => self.send_invite(asked["user_id"].as_str().unwrap_or_default()).await,
+                        Err(message) => Err(Refusal::new(INVALID_PERMISSIONS, message)),
+                    };
+                    vec![reply("SEND_ACTIVITY_JOIN_INVITE", &asked["nonce"], result)]
                 }
             };
             for value in &out {
@@ -197,8 +227,8 @@ impl Session {
         self.seen.changes(&snapshot, &call, &self.subscribed)
     }
 
-    /// A command's answer; none for an authorization, answered once the
-    /// person decides.
+    /// A command's answer; none for an authorization, or an application's
+    /// first invite, answered once the person decides.
     async fn command(&mut self, packet: &Value) -> Option<Value> {
         let cmd = packet["cmd"].as_str().unwrap_or_default();
         let nonce = &packet["nonce"];
@@ -240,7 +270,11 @@ impl Session {
                 .may(&VOICE_READ)
                 .map(|()| voice::settings(&self.context.bridge.voice.borrow())),
             (Access::App, "SET_VOICE_SETTINGS") => self.set_voice(args),
-            (Access::App, "SEND_ACTIVITY_JOIN_INVITE") => self.invite(args).await,
+            (Access::App, "SEND_ACTIVITY_JOIN_INVITE") => match self.invite(args, nonce).await {
+                Ok(true) => Ok(Value::Null),
+                Ok(false) => return None,
+                Err(refusal) => Err(refusal),
+            },
             (Access::App, "CLOSE_ACTIVITY_JOIN_REQUEST") => args["user_id"]
                 .as_str()
                 .filter(|user| snowflake(user))
@@ -270,11 +304,7 @@ impl Session {
                 format!("BACKCORD doesn't support {cmd}"),
             )),
         };
-        Some(match result {
-            Ok(data) => json!({"cmd":cmd,"nonce":nonce,"evt":null,"data":data}),
-            Err(Refusal { code, message }) => json!({"cmd":cmd,"nonce":nonce,"evt":"ERROR",
-                "data":{"code":code,"message":message}}),
-        })
+        Some(reply(cmd, nonce, result))
     }
 
     /// Whether the client authenticated with one of these scopes.
@@ -548,10 +578,14 @@ impl Session {
             if self.subscribed.len() >= 32 {
                 return Err(Refusal::new(4000, "Too many subscriptions"));
             }
-            self.subscribed.push(entry);
-            // Only changes from now on are told.
             let snapshot = self.context.snapshots.borrow().clone();
             let call = self.context.bridge.voice.borrow().clone();
+            // What changed for the events subscribed to before goes out
+            // first: taking the call as it is now would lose it.
+            let missed = self.seen.changes(&snapshot, &call, &self.subscribed);
+            self.pending.extend(missed);
+            self.subscribed.push(entry);
+            // Only changes from now on are told.
             self.seen.changes(&snapshot, &call, &self.subscribed);
         }
         let wants_requests = self
@@ -729,8 +763,16 @@ impl Session {
         Ok(voice::settings(&call))
     }
 
-    /// Sends someone a Rich Presence invite to the game this client set.
-    async fn invite(&self, args: &Value) -> Result<Value, Refusal> {
+    /// Sends someone a Rich Presence invite to the game this client set,
+    /// once the person let its application: true when it's sent, false
+    /// while they're asked. A web page never sends one.
+    async fn invite(&mut self, args: &Value, nonce: &Value) -> Result<bool, Refusal> {
+        if self.page.is_some() {
+            return Err(Refusal::new(
+                INVALID_PERMISSIONS,
+                "A web page can't send invites",
+            ));
+        }
         let user = args["user_id"]
             .as_str()
             .filter(|user| snowflake(user))
@@ -742,6 +784,38 @@ impl Session {
             ));
         }
         self.online()?;
+        let client = self.client.clone().unwrap_or_default();
+        match rpc_access::inviter(&client) {
+            Inviter::Allowed => self.send_invite(user).await.map(|_| true),
+            Inviter::Refused => Err(Refusal::new(
+                INVALID_PERMISSIONS,
+                "The invites weren't allowed in BACKCORD",
+            )),
+            Inviter::Unasked if self.inviting.is_some() => Err(Refusal::new(
+                INVALID_PERMISSIONS,
+                "BACKCORD is already asking about the invites",
+            )),
+            Inviter::Unasked => {
+                let answer = self
+                    .context
+                    .bridge
+                    .may_invite(client, self.name.clone())
+                    .ok_or_else(|| Refusal::new(4000, "Too many questions are open"))?;
+                self.inviting = Some((json!({"nonce": nonce, "user_id": user}), answer));
+                Ok(false)
+            }
+        }
+    }
+
+    /// Sends the invite the person's answer lets go, a few a minute.
+    async fn send_invite(&self, user: &str) -> Result<Value, Refusal> {
+        let client = self.client.as_deref().unwrap_or_default();
+        if !rpc_access::count_invite(client, std::time::Instant::now()) {
+            return Err(Refusal::new(
+                4000,
+                "Too many invites; try again in a minute",
+            ));
+        }
         let session = self
             .context
             .bridge
@@ -749,7 +823,6 @@ impl Session {
             .await
             .ok_or_else(|| Refusal::new(4000, "Discord is not connected"))?;
         let api = &self.context.api;
-        let client = self.client.as_deref().unwrap_or_default();
         tokio::time::timeout(WAIT, async {
             let channel = api.open_dm(user).await?;
             api.send_activity_invite(&channel, 1, Some(client), &session, self.party.as_deref())
@@ -778,6 +851,15 @@ impl Session {
     }
 }
 
+/// A command's answer, or its error.
+fn reply(cmd: &str, nonce: &Value, result: Result<Value, Refusal>) -> Value {
+    match result {
+        Ok(data) => json!({"cmd":cmd,"nonce":nonce,"evt":null,"data":data}),
+        Err(Refusal { code, message }) => json!({"cmd":cmd,"nonce":nonce,"evt":"ERROR",
+            "data":{"code":code,"message":message}}),
+    }
+}
+
 /// The next gateway event, while the client wants them.
 async fn next_live(live: &mut Option<broadcast::Receiver<Live>>) -> Live {
     let Some(receiver) = live else {
@@ -801,13 +883,11 @@ async fn next_join(joins: &mut Option<mpsc::UnboundedReceiver<String>>) -> Optio
     }
 }
 
-/// The person's answer to the authorization waiting, with its nonce.
+/// The person's answer to the question waiting, with its nonce.
 async fn answered(waiting: &mut Option<(Value, Answer)>) -> (Value, Result<String, String>) {
     let Some((nonce, answer)) = waiting else {
         return std::future::pending().await;
     };
-    let answer = answer
-        .await
-        .unwrap_or_else(|_| Err("The authorization was closed".to_owned()));
+    let answer = answer.await.unwrap_or_else(|_| Err(CLOSED.to_owned()));
     (nonce.clone(), answer)
 }

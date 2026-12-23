@@ -54,6 +54,8 @@ pub struct Ctx<'a> {
     pub tray: bool,
     /// That the GPU failed to start, until dismissed.
     pub gpu_notice: bool,
+    /// What became of a `layout.json` that didn't read, until dismissed.
+    pub settings_notice: Option<crate::layout::Recovered>,
     /// The last start's crash report, until its banner is dismissed.
     pub crash_report: Option<&'a std::path::Path>,
     /// Safe Mode and the culprit finder's search (`sysplus_safe.rs`).

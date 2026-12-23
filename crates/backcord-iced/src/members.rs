@@ -26,13 +26,28 @@ use crate::{
     people::{NameInk, Person},
     pictures::{Face, Icon},
     profile,
-    style::{
-        CHIP, CROWN, HEADING, MEMBER_HOVER, MEMBER_OPEN, faded, fill, hex, rounded, scrollbar,
-    },
+    style::{CHIP, CROWN, MEMBER_HOVER, MEMBER_OPEN, faded, fill, hex, rounded, scrollbar},
     sync::Scroll,
     theme::rgb,
-    widgets::{Pic, PlateRow, RightPress, Rows},
+    widgets::{
+        Pic, PlateRow, RightPress, Rows,
+        press::{Listed, Role, press},
+    },
 };
+
+/// Rows the shape of members, under what says they're loading.
+fn skeleton<'a>(theme: &crate::theme::Theme) -> Element<'a, Message> {
+    use crate::widgets::skeleton::face_row;
+    let mut rows = column![].spacing(12).padding(Padding::ZERO.left(16));
+    for name in [104.0, 76.0, 128.0, 92.0, 116.0, 70.0] {
+        rows = rows.push(
+            face_row(theme, 32.0, 16.0, &[(name, 12.0)])
+                .spacing(12)
+                .align_y(Alignment::Center),
+        );
+    }
+    rows.into()
+}
 
 /// The member list: the members as shown, which change at most once per
 /// `ROSTER_PAUSE`, their lines and what their looks were made with, the
@@ -56,6 +71,9 @@ pub struct Roster {
         Option<std::sync::Arc<[backcord_core::chat::FeedPerson]>>,
     ),
     pub scroll: crate::sync::Scroll,
+    /// The rows last asked for past a big server's first ones, as
+    /// `member_list::window` counts them; 0 at the top.
+    pub asked: usize,
     /// The header's toggle hid the list.
     pub hidden: bool,
     /// The width the list had as its edge was pressed, while it's dragged.
@@ -135,6 +153,7 @@ impl Roster {
             activity_open: false,
             activity_for: (std::sync::Arc::from([]), None),
             scroll: crate::sync::Scroll::new(height),
+            asked: 0,
             hidden: false,
             drag: None,
             voices: HashMap::new(),
@@ -165,11 +184,30 @@ fn room(app: &App, width: f32) -> f32 {
         - crate::thread::CHAT_KEPT;
     width.clamp(LEAST, most.clamp(LEAST, MOST))
 }
+
+/// The list, for the app's scroll tasks.
+const LIST: &str = "members";
+
+/// Scrolls the list back to its first line.
+pub fn to_top() -> Task<Message> {
+    iced::widget::operation::scroll_to(
+        LIST,
+        iced::widget::scrollable::AbsoluteOffset {
+            x: None,
+            y: Some(0.0),
+        },
+    )
+}
+
 /// Where each line starts after the last, and the room above the first.
-pub const PITCH: f32 = 44.0;
+pub fn pitch() -> f32 {
+    tall() + 2.0
+}
 pub const TOP: f32 = 8.0;
-/// A line's height.
-const ROW: f32 = 42.0;
+/// A line's height, as the lists' density is chosen (`access.rs`).
+fn tall() -> f32 {
+    42.0 + crate::access::list_room()
+}
 /// The counts' line pinned over the rows, "Members — N · Online — M".
 const SUMMARY: f32 = 32.0;
 /// Discord's boosting pink, the same in every theme.
@@ -239,6 +277,8 @@ pub fn activity_height(app: &App) -> f32 {
 /// many members the list has, and how many of them are online.
 pub fn summary(state: &AppState) -> Option<String> {
     let (members, online) = state.member_counts()?;
+    let members = crate::shop::grouped(members);
+    let online = online.map(crate::shop::grouped);
     Some(backcord_iced_kit::i18n::t(match online {
         Some(online) => format!("Members \u{2014} {members} \u{b7} Online \u{2014} {online}"),
         None => format!("Members \u{2014} {members}"),
@@ -286,6 +326,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Scrolled(viewport) => {
             app.roster.scroll = Scroll::of(viewport);
+            // A big server's rows come as they're scrolled to.
+            let first = ((app.roster.scroll.offset - TOP) / pitch()).max(0.0) as usize;
+            let window = backcord_core::backcord_discord::member_list::window(first);
+            if window > 0 || app.roster.asked > 0 {
+                app.roster.asked = window;
+                app.client.dispatch(Action::ScrollMembers(first));
+            }
             app.ask()
         }
         Event::Point(id, entered) => {
@@ -409,7 +456,7 @@ pub fn open_member(app: &mut App, id: &str) -> Task<Message> {
         + activity_height(app)
         + summary_height(app.client.state())
         + TOP
-        + index as f32 * PITCH
+        + index as f32 * pitch()
         - app.roster.scroll.offset;
     let left = list_left(app.window.width, &app.layout);
     let at = Point::new(left - 8.0 - profile::WIDTH, top - 16.0);
@@ -596,7 +643,7 @@ pub fn account_plate_covering<'a>(
     let size = Size::new(size.width.round().max(1.0), size.height.round().max(1.0));
     let strength = if hot { 0.6 } else { 0.4 };
     let still = ctx.fit(picture, size.width as u32, size.height as u32, true);
-    let moving = play
+    let moving = (play && ctx.state.cosmetics.moving)
         .then(|| {
             ctx.moving(
                 &looks::animated_url(url),
@@ -608,6 +655,7 @@ pub fn account_plate_covering<'a>(
         .flatten();
     let picture: Element<'a, Message> = match moving {
         Some(moving) => moving
+            .forever()
             .still(still)
             .radius_each(radius)
             .opacity(strength)
@@ -653,7 +701,7 @@ pub(crate) fn plate_picture<'a>(
     let picture = ctx.state.pictures.get(url)?;
     let width = (height * picture.width as f32 / picture.height.max(1) as f32).round();
     let size = Size::new(width, height);
-    let moving = play
+    let moving = (play && ctx.state.cosmetics.moving)
         .then(|| {
             ctx.moving(
                 &looks::animated_url(url),
@@ -684,8 +732,7 @@ pub(crate) fn plate_picture<'a>(
 }
 
 /// A nameplate's picture behind a row `height` tall whose corners are of
-/// `radius`, playing while the row is pointed at, stronger pointed at or
-/// selected.
+/// `radius`, playing, stronger pointed at or selected.
 pub fn nameplate<'a>(
     ctx: crate::ctx::Ctx<'a>,
     url: &str,
@@ -695,28 +742,29 @@ pub fn nameplate<'a>(
     opacity: f32,
 ) -> Option<Element<'a, Message>> {
     let strength = if pointed || selected { 0.9 } else { 0.6 } * opacity;
-    plate_picture(ctx, url, height, radius, strength, pointed)
+    plate_picture(ctx, url, height, radius, strength, true)
 }
 
 impl<'a> View<'a> {
     pub fn members_view(self) -> Element<'a, Message> {
-        let (first, last) = self.s.scroll.range(self.s.lines.len(), PITCH, TOP);
-        let total = TOP + self.s.lines.len() as f32 * PITCH + 10.0;
+        let (first, last) = self.s.scroll.range(self.s.lines.len(), pitch(), TOP);
+        let total = TOP + self.s.lines.len() as f32 * pitch() + 10.0;
         let mut rows = Rows::new(total);
         for (index, line) in self.s.lines.iter().enumerate().take(last).skip(first) {
-            let top = TOP + index as f32 * PITCH;
+            let top = TOP + index as f32 * pitch();
             let (id, row) = match line {
                 MemberLine::Heading { text, icon } => {
                     (text.as_str(), self.heading_row(text, icon.as_deref()))
                 }
                 MemberLine::Member(look) => (look.id.as_str(), self.member_row(look)),
             };
-            rows.push(key(id), top, ROW, container(row).padding([0, 8]));
+            rows.push(key(id), top, tall(), container(row).padding([0, 8]));
         }
         // The chat's ground, an outline down its left edge.
         let (ground, edge) = (self.cx.look.theme.chat, self.cx.look.theme.outline_chat);
-        let list = crate::widgets::Settle::new(
+        let list = crate::widgets::Settle::with(
             scroll_view(rows)
+                .id(LIST)
                 .on_scroll(|viewport| Message::Members(Event::Scrolled(viewport)))
                 .height(Length::Fill)
                 .style(scrollbar(self.cx.look.theme)),
@@ -724,6 +772,14 @@ impl<'a> View<'a> {
                 Message::Members(Event::Scrolled(viewport)) => Some(viewport),
                 _ => None,
             },
+            |message| match message {
+                Message::Members(Event::Point(id, entered)) => Some(crate::widgets::Pointed {
+                    of: key(id),
+                    entered: *entered,
+                }),
+                _ => None,
+            },
+            0.0,
         );
         // What the list is waiting for, or why it's empty, in a note over
         // it.
@@ -748,6 +804,13 @@ impl<'a> View<'a> {
             .push(self.activity_panel())
             .push(self.summary_row())
             .push(note)
+            .push(
+                self.cx
+                    .state
+                    .members
+                    .is_none()
+                    .then(|| skeleton(self.cx.look.theme)),
+            )
             .push(list)
             .push(crate::mp3::date_line(self.cx))
             .into();
@@ -785,7 +848,7 @@ impl<'a> View<'a> {
                 crate::elide::elide(summary)
                     .size(14)
                     .font(MEDIUM)
-                    .color(hex(HEADING)),
+                    .color(crate::style::heading(self.cx.look.theme)),
             )
             .padding(Padding {
                 top: 12.0,
@@ -815,12 +878,12 @@ impl<'a> View<'a> {
                 self.cx.look.theme.text,
             ))
             .padding(Padding::ZERO.top(12.0).left(4.0))
-            .height(ROW)
+            .height(tall())
             .align_y(Alignment::Center)
             .into();
         }
         let mut line = row![].spacing(8).align_y(Alignment::Center);
-        if let Some(icon) = icon.and_then(|icon| self.cx.picture(icon, 20, 20, false)) {
+        if let Some(icon) = icon.and_then(|icon| self.cx.sharp_picture(icon, 20, false)) {
             line = line.push(Pic::square(icon, 20.0));
         }
         line = line.push(
@@ -828,7 +891,7 @@ impl<'a> View<'a> {
             crate::elide::elide(heading.to_owned())
                 .size(14)
                 .font(MEDIUM)
-                .color(hex(HEADING)),
+                .color(crate::style::heading(self.cx.look.theme)),
         );
         container(line)
             .padding(Padding {
@@ -837,13 +900,13 @@ impl<'a> View<'a> {
                 bottom: 4.0,
                 left: 8.0,
             })
-            .height(ROW)
+            .height(tall())
             .align_y(Alignment::Center)
             .into()
     }
 
-    /// A member's row: the face with its decoration (playing while pointed
-    /// at) and presence, the name in its style's font and its role's
+    /// A member's row: the face with its decoration, both playing, and
+    /// presence, the name in its style's font and its role's
     /// colour, the role icon, server tag, APP tag, crown, boosting gem and
     /// timeout's clock, the activity line, and the nameplate behind it all.
     fn member_row(self, look: &'a MemberLook) -> Element<'a, Message> {
@@ -861,7 +924,7 @@ impl<'a> View<'a> {
         let (avatar_opacity, opacity) = if offline { (0.4, 0.5) } else { (1.0, 1.0) };
         let face = Face::new(look.avatar.as_deref(), &look.name, 32.0)
             .opacity(avatar_opacity)
-            .decoration(look.decoration.as_deref(), pointed)
+            .decoration(look.decoration.as_deref(), true)
             .dot(
                 look.presence
                     .filter(|presence| *presence != Presence::Offline)
@@ -869,23 +932,30 @@ impl<'a> View<'a> {
             );
         let own_color = crate::user_colors::of(&self.cx.layout.prefs, &look.id);
         let color = faded(
-            own_color.or(look.color).map_or(theme.secondary, hex),
+            own_color
+                .or(crate::access::role(look.color))
+                .map_or(theme.secondary, hex),
             opacity,
         );
         // A gradient or holographic role draws the name in its colours, as
         // the chat does; a colour of your own for them comes first.
-        let gradient = look.gradient.filter(|_| own_color.is_none());
+        let gradient = crate::access::role_gradient(look.gradient).filter(|_| own_color.is_none());
         let name = self.cx.person_name(
             &look.name,
             NameInk::new(16.0, 500, color)
                 .style(look.style.as_ref())
-                .gradient(gradient),
+                .gradient(gradient)
+                .flowing(pointed),
         );
-        let mut name_line = row![name].spacing(4).align_y(Alignment::Center);
+        let mut name_line = row![]
+            .push(crate::access::role_dot(look.color))
+            .push(name)
+            .spacing(4)
+            .align_y(Alignment::Center);
         if let Some(icon) = look
             .role_icon
             .as_deref()
-            .and_then(|icon| self.cx.picture(icon, 16, 16, false))
+            .and_then(|icon| self.cx.sharp_picture(icon, 16, false))
         {
             name_line = name_line.push(Pic::square(icon, 16.0).opacity(opacity));
         }
@@ -922,7 +992,8 @@ impl<'a> View<'a> {
             }
         }
         if look.owner {
-            let crown = self.cx.look.icon(Icon::Crown, 14, CROWN);
+            let gold = crate::theme::rgb(crate::style::seen(self.cx.look.theme, CROWN));
+            let crown = self.cx.look.icon(Icon::Crown, 14, gold);
             name_line = name_line.push(Pic::square(crown, 14.0).opacity(opacity));
         } else if let Some(staff) = look.staff {
             name_line = name_line.push(crate::name_tags::staff_mark(
@@ -935,7 +1006,8 @@ impl<'a> View<'a> {
         if let Some(boosting) = &look.boosting
             && self.cx.layout.prefs.boost_gems.unwrap_or(true)
         {
-            let gem = Pic::square(self.cx.look.icon(Icon::Gem, 14, BOOST), 14.0);
+            let pink = crate::theme::rgb(crate::style::seen(self.cx.look.theme, BOOST));
+            let gem = Pic::square(self.cx.look.icon(Icon::Gem, 14, pink), 14.0);
             name_line = name_line.push(
                 tooltip(
                     gem,
@@ -946,7 +1018,12 @@ impl<'a> View<'a> {
             );
         }
         // Its tooltip says how long is left, as Discord's moderator view does.
-        if look.timed_out {
+        // One that ended since the list was made is over.
+        let timed_out = look.timed_out
+            && look
+                .timed_out_until
+                .is_none_or(|until| until > backcord_core::clock::now_ms());
+        if timed_out {
             let clock: iced::Element<'_, crate::app::Message> =
                 self.cx.look.glyph(Icon::Clock, 14, theme.danger).into();
             let left = look
@@ -985,7 +1062,7 @@ impl<'a> View<'a> {
         let mut person = None;
         if terminal {
             let dot = match look.presence {
-                Some(Presence::Online | Presence::Mobile) => theme.live,
+                Some(Presence::Online | Presence::Mobile) => crate::style::good(theme),
                 Some(Presence::Idle) => theme.idle,
                 Some(Presence::DoNotDisturb) => theme.dnd,
                 _ => iced::Color::TRANSPARENT,
@@ -994,7 +1071,7 @@ impl<'a> View<'a> {
             if !look.status.is_empty() {
                 lines = lines.push(self.cx.status_line(
                     &look.status,
-                    StatusInk::under_name(self.cx.look.theme, opacity).playing(pointed),
+                    StatusInk::under_name(self.cx.look.theme, opacity),
                 ));
             }
             terminal_row = Some(
@@ -1005,15 +1082,14 @@ impl<'a> View<'a> {
             if !look.status.is_empty() {
                 made = made.sub(self.cx.status_line(
                     &look.status,
-                    StatusInk::under_name(self.cx.look.theme, opacity).playing(pointed),
+                    StatusInk::under_name(self.cx.look.theme, opacity),
                 ));
             }
             person = Some(made);
         }
-        let plate = look
-            .nameplate
-            .as_ref()
-            .and_then(|(url, _)| nameplate(self.cx, url, (ROW, 8.0), pointed, selected, opacity));
+        let plate = look.nameplate.as_ref().and_then(|(url, _)| {
+            nameplate(self.cx, url, (tall(), 8.0), pointed, selected, opacity)
+        });
         let content = match (person, terminal_row) {
             (Some(person), _) => container(self.cx.person(person)),
             (None, Some(line)) => container(line),
@@ -1026,7 +1102,7 @@ impl<'a> View<'a> {
             bottom: 0.0,
             left: 8.0,
         })
-        .height(ROW);
+        .height(tall());
         // The ground the nameplate fades into.
         let ground = if selected {
             theme.active
@@ -1055,7 +1131,7 @@ impl<'a> View<'a> {
         let area = mouse_area(
             container(plated)
                 .width(Length::Fill)
-                .height(ROW)
+                .height(tall())
                 .clip(true)
                 .style(move |_| container::Style {
                     background: if selected {
@@ -1070,11 +1146,17 @@ impl<'a> View<'a> {
         .interaction(iced::mouse::Interaction::Pointer)
         .on_enter(Message::Members(Event::Point(id.clone(), true)))
         .on_exit(Message::Members(Event::Point(id, false)))
-        .on_press(Message::Members(Event::Open(open_id)));
-        RightPress::new(area, move |at| {
-            Message::PersonMenu(menu_id.clone(), at + origin)
-        })
-        .into()
+        .on_press(Message::Members(Event::Open(open_id.clone())));
+        let keyed = Message::Members(Event::Open(open_id));
+        let role = Role::Row {
+            list: Listed::Members,
+            selected,
+        };
+        press(look.name.as_str(), role, theme.accent, Some(keyed))
+            .round(8.0, -1.0)
+            .wrap(RightPress::new(area, move |at| {
+                Message::PersonMenu(menu_id.clone(), at + origin)
+            }))
     }
 
     /// Where the member list's rows start in the window, which a right
@@ -1204,7 +1286,7 @@ impl<'a> View<'a> {
         let mut body = row![words].spacing(8).align_y(Alignment::Center);
         if let Some(thumb) = &card.thumb {
             let raised = theme.raised;
-            body = body.push(match self.cx.picture(thumb, 48, 48, true) {
+            body = body.push(match self.cx.sharp_picture(thumb, 48, true) {
                 Some(picture) => Element::from(Pic::square(picture, 48.0).radius(8.0)),
                 None => container(Space::new())
                     .width(48)

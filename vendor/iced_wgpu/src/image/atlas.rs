@@ -10,7 +10,11 @@ pub use layer::Layer;
 
 use allocator::Allocator;
 
-pub const DEFAULT_SIZE: u32 = 2048;
+/// BACKCORD port: the width and height of the shared atlas's layers. Every
+/// window has an atlas, from its first frame: 4 MiB a layer at 1024 by 1024,
+/// where stock's 2048 took 16. Pictures larger than a layer have a texture
+/// of their own (`frames.rs`).
+pub const DEFAULT_SIZE: u32 = 1024;
 
 /// BACKCORD port: where each picture's pixels start in the staging belt, in
 /// bytes. DX12 copies a buffer to a texture only from a multiple of 512
@@ -30,11 +34,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// BACKCORD port: how long the layers at the end must stay empty before
-/// the atlas gives them back. A watched stream wider than 2048 (4K, or
-/// 3440 by 1440) is cut into pieces of a layer each, and the next frame's
-/// pieces are uploaded before the last frame's leave: with no wait, the
-/// atlas grew and shrank, rebuilding a texture of 64 to 80 MB, about every
-/// frame.
+/// the atlas gives them back. Moving pictures' next frames are uploaded
+/// before the last ones leave: with no wait, an atlas they fill would grow
+/// and shrink, rebuilding its texture, about every frame.
 const SHRINK_AFTER: Duration = Duration::from_secs(3);
 
 #[derive(Debug)]
@@ -77,7 +79,25 @@ impl Atlas {
         width: u32,
         height: u32,
     ) -> Self {
-        let size = Size::new(width.clamp(1, MAX_SIZE), height.clamp(1, MAX_SIZE));
+        Self::exactly(
+            device,
+            backend,
+            texture_layout,
+            width.clamp(1, MAX_SIZE),
+            height.clamp(1, MAX_SIZE),
+        )
+    }
+
+    /// BACKCORD port: with layers of `width` by `height`, neither nothing
+    /// nor past what the device takes.
+    pub fn exactly(
+        device: &wgpu::Device,
+        backend: wgpu::Backend,
+        texture_layout: wgpu::BindGroupLayout,
+        width: u32,
+        height: u32,
+    ) -> Self {
+        let size = Size::new(width, height);
 
         let layers = match backend {
             // On the GL backend we start with 2 layers, to help wgpu figure
@@ -197,6 +217,12 @@ impl Atlas {
         }
 
         Some(entry)
+    }
+
+    /// BACKCORD port: every picture in it is gone; its texture stays.
+    #[cfg(feature = "image")]
+    pub fn clear(&mut self) {
+        self.layers.fill_with(|| Layer::Empty);
     }
 
     pub fn remove(&mut self, entry: &Entry) {
@@ -491,9 +517,9 @@ impl Atlas {
     /// once pictures left the cache (a channel full of pictures scrolled
     /// through, then closed), keeping one empty layer for the next
     /// picture. Stock, the atlas only grew: every layer is 16 MiB of video
-    /// memory at 2048 by 2048, held until the window closed. Only once the
-    /// spare layers stayed spare for `SHRINK_AFTER`, so a stream whose
-    /// frames take several layers doesn't rebuild the texture each frame.
+    /// memory at its 2048 by 2048, held until the window closed. Only once
+    /// the spare layers stayed spare for `SHRINK_AFTER`, so moving pictures
+    /// don't have the texture rebuilt each frame.
     pub fn shrink(
         &mut self,
         device: &wgpu::Device,
@@ -675,9 +701,9 @@ mod tests {
         assert_eq!(layers_kept(&[full(), full()], Dx12), 3);
     }
 
-    /// BACKCORD port: a picture of two layers (a 4K frame's pieces)
-    /// uploaded and freed in turn, frame after frame, leaves the atlas
-    /// alone; once the layers stay empty for `SHRINK_AFTER`, it shrinks.
+    /// BACKCORD port: pictures filling two layers, uploaded and freed in
+    /// turn, frame after frame, leave the atlas alone; once the layers stay
+    /// empty for `SHRINK_AFTER`, it shrinks.
     #[test]
     fn an_atlas_shrinks_only_after_its_spare_layers_stayed_spare() {
         use wgpu::Backend::Dx12;

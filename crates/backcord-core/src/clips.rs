@@ -164,6 +164,27 @@ pub fn quality() -> Quality {
     *lock(&QUALITY)
 }
 
+/// `path`, a name given for the time now, or with a number when the last
+/// one given was the same: two clips in one second are two files.
+pub fn unused(path: PathBuf) -> PathBuf {
+    static GIVEN: Mutex<Option<(PathBuf, u32)>> = Mutex::new(None);
+    let mut given = lock(&GIVEN);
+    let number = match &*given {
+        Some((last, number)) if *last == path => number + 1,
+        _ => 1,
+    };
+    *given = Some((path.clone(), number));
+    if number == 1 {
+        return path;
+    }
+    let part = |part: Option<&std::ffi::OsStr>| {
+        part.map(|part| part.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let (stem, extension) = (part(path.file_stem()), part(path.extension()));
+    path.with_file_name(format!("{stem} ({number}).{extension}"))
+}
+
 /// A clip's file name, as Discord titles a clip ("Clip from ..."), at the
 /// local time `now`, which sorts by when it was taken.
 pub fn file_name(now: chrono::DateTime<chrono::Local>) -> String {
@@ -350,6 +371,8 @@ pub struct Recorder {
     /// The account's voice for the next clip, handed over by the process
     /// with the microphone ([`Self::give_voice`]).
     voice: Mutex<Option<voice::Frames>>,
+    /// The threads saving, waited for as the stream ends ([`Self::finish`]).
+    saving: Mutex<Vec<std::thread::JoinHandle<()>>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -373,7 +396,30 @@ impl Recorder {
             ring: Mutex::default(),
             results: Mutex::default(),
             voice: Mutex::default(),
+            saving: Mutex::default(),
         })
+    }
+
+    /// Notes the thread a save goes on, or why it couldn't start.
+    fn started(&self, thread: std::io::Result<std::thread::JoinHandle<()>>) {
+        match thread {
+            Ok(thread) => {
+                let mut saving = lock(&self.saving);
+                saving.retain(|thread| !thread.is_finished());
+                saving.push(thread);
+            }
+            Err(error) => lock(&self.results).push(Err(error.to_string())),
+        }
+    }
+
+    /// Waits for what's still being saved, then gives what came of it, as
+    /// [`Self::results`]: the stream ended, and its worker with it.
+    pub fn finish(&self) -> Vec<Outcome> {
+        let saving = std::mem::take(&mut *lock(&self.saving));
+        for thread in saving {
+            let _ = thread.join();
+        }
+        self.results()
     }
 
     /// Keeps `seconds` from now on; 0 lets go of what it held.
@@ -473,6 +519,16 @@ impl Recorder {
                 ring.sound.pop_front();
             }
         }
+        // Pictures that stopped coming no longer trim it: past any clip's
+        // length it goes by itself.
+        let most = Duration::from_secs(self.seconds().into()) * 3;
+        while ring
+            .sound
+            .front()
+            .is_some_and(|(heard, _)| at.saturating_duration_since(*heard) > most)
+        {
+            ring.sound.pop_front();
+        }
         ring.sound.push_back((at, opus.into()));
     }
 
@@ -543,16 +599,14 @@ impl Recorder {
             .spawn(move || {
                 let result = still(&taken, &path)
                     .map(|()| path)
-                    .map_err(|error| format!("{error:#}"));
+                    .map_err(|error| told(&error));
                 match &result {
                     Ok(path) => tracing::info!(path = %path.display(), "saved a screenshot"),
                     Err(error) => tracing::warn!(error, "could not save a screenshot"),
                 }
                 lock(&recorder.results).push(result);
             });
-        if let Err(error) = spawned {
-            lock(&self.results).push(Err(error.to_string()));
-        }
+        self.started(spawned);
     }
 
     /// Saves what it holds to `path`, on a thread of its own; what came
@@ -584,21 +638,41 @@ impl Recorder {
                 };
                 let result = write(&taken, &path)
                     .map(|()| path)
-                    .map_err(|error| format!("{error:#}"));
+                    .map_err(|error| told(&error));
                 match &result {
                     Ok(path) => tracing::info!(path = %path.display(), "saved a clip"),
                     Err(error) => tracing::warn!(error, "could not save a clip"),
                 }
                 lock(&recorder.results).push(result);
             });
-        if let Err(error) = spawned {
-            lock(&self.results).push(Err(error.to_string()));
-        }
+        self.started(spawned);
     }
 
     /// The clips saved, or that failed, since last asked.
     pub fn results(&self) -> Vec<Outcome> {
         std::mem::take(&mut *lock(&self.results))
+    }
+}
+
+/// Why a clip or a screenshot wasn't saved, as a person reads it: the
+/// causes, with their paths and numbers, go to the log.
+fn told(error: &anyhow::Error) -> String {
+    use std::io::ErrorKind;
+    tracing::warn!(
+        error = format!("{error:#}"),
+        "a clip or a screenshot failed"
+    );
+    let kind = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<std::io::Error>())
+        .map(std::io::Error::kind);
+    match kind {
+        Some(ErrorKind::StorageFull) => "The disk is full. Free some space, then try again.".into(),
+        Some(ErrorKind::PermissionDenied) => {
+            "BACKCORD can't write in the clips' folder. Choose another one in Settings.".into()
+        }
+        Some(_) => "The file couldn't be written. Try again.".into(),
+        None => error.to_string(),
     }
 }
 
@@ -622,7 +696,7 @@ fn still(taken: &Taken, path: &Path) -> Result<()> {
             .with_context(|| format!("could not make {}", folder.display()))?;
     }
     let partial = path.with_extension("png.part");
-    image::save_buffer_with_format(
+    let written = image::save_buffer_with_format(
         &partial,
         &rgba,
         width,
@@ -630,8 +704,21 @@ fn still(taken: &Taken, path: &Path) -> Result<()> {
         image::ColorType::Rgba8,
         image::ImageFormat::Png,
     )
-    .with_context(|| format!("could not write {}", partial.display()))?;
-    std::fs::rename(&partial, path).with_context(|| format!("could not write {}", path.display()))
+    .with_context(|| format!("could not write {}", partial.display()));
+    name_whole(&partial, path, written)
+}
+
+/// Gives a file `written` at `partial` its name, or deletes what's there of
+/// one that couldn't be: a full disk would keep each try's.
+fn name_whole(partial: &Path, path: &Path, written: Result<()>) -> Result<()> {
+    let named = written.and_then(|()| {
+        std::fs::rename(partial, path)
+            .with_context(|| format!("could not write {}", path.display()))
+    });
+    if named.is_err() {
+        let _ = std::fs::remove_file(partial);
+    }
+    named
 }
 
 /// The frames a second `frames` came at, from the first to the last.
@@ -791,11 +878,7 @@ fn write_with(
         Ok(())
     });
     drop(out);
-    if let Err(error) = written {
-        let _ = std::fs::remove_file(&partial);
-        return Err(error);
-    }
-    std::fs::rename(&partial, path).with_context(|| format!("could not write {}", path.display()))
+    name_whole(&partial, path, written)
 }
 
 #[cfg(test)]
@@ -1083,6 +1166,17 @@ mod tests {
         assert!((1400..=1600).contains(&duration), "{duration} ms");
     }
 
+    /// A stream that ends while its clip is saved waits for it.
+    #[test]
+    fn finishing_waits_for_the_clip_being_saved() {
+        let recorder = record(Codec::H264, 30);
+        let path = tempfile::tempdir().unwrap().keep().join("clip.mp4");
+        recorder.save(path.clone());
+        assert_eq!(recorder.finish(), vec![Ok(path.clone())]);
+        assert!(path.exists());
+        assert!(recorder.finish().is_empty(), "said once");
+    }
+
     #[test]
     fn off_it_keeps_nothing_and_saves_nothing() {
         let recorder = record(Codec::H264, 0);
@@ -1295,6 +1389,12 @@ mod tests {
             .with_ymd_and_hms(2026, 12, 2, 9, 5, 7)
             .unwrap();
         assert_eq!(file_name(at), "Clip 2026-12-02 09-05-07.mp4");
+        let path = PathBuf::from("/clips").join(file_name(at));
+        assert_eq!(unused(path.clone()), path);
+        assert_eq!(
+            unused(path.clone()),
+            path.with_file_name("Clip 2026-12-02 09-05-07 (2).mp4")
+        );
         let folder = tempfile::tempdir().unwrap();
         std::fs::write(folder.path().join("Clip a.mp4"), b"12").unwrap();
         std::thread::sleep(Duration::from_millis(20));

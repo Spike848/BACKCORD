@@ -37,6 +37,7 @@ pub mod automate;
 mod badge_farm;
 #[cfg(test)]
 mod bench;
+mod billing;
 mod botlogin_members;
 mod client_state;
 mod community;
@@ -48,6 +49,7 @@ mod member_lists;
 mod member_search;
 pub mod mq9_auto;
 mod new_servers;
+pub mod own_people;
 mod publisher;
 mod quests;
 mod read_acks;
@@ -61,6 +63,7 @@ pub use auto_delete::{arm_timed, disarm_timed, set_auto_delete, set_edit_before_
 pub use client_state::ClientState;
 pub use keep_nick::set_keep_nickname;
 pub use new_servers::{NewServerSettings, set_new_server_settings};
+pub use publisher::set_window_hidden;
 
 use member_lists::MemberLists;
 use session::Shared;
@@ -85,6 +88,9 @@ pub struct VoiceMember {
     pub name: String,
     /// The address of the avatar Discord shows for them on this server.
     pub avatar: String,
+    /// The address of the decoration they wear around it: the one they set
+    /// for this server, else their own.
+    pub decoration: Option<Arc<str>>,
     /// Muted or deafened, by themselves or by the server.
     pub muted: bool,
     pub deafened: bool,
@@ -334,6 +340,10 @@ pub struct Preview {
     pub id: String,
     /// Discord Markdown, its mentions as names.
     pub text: String,
+    /// The custom emoji its text names as `:name:`: name, id and whether it
+    /// moves.
+    #[serde(default)]
+    pub emoji: Vec<(String, String, bool)>,
     /// How many files it carries, said when it has no text.
     pub files: usize,
     /// This account wrote it, which Message Peek says.
@@ -850,6 +860,14 @@ pub enum RpcAsk {
         id: u64,
         query: String,
     },
+    /// Ask whether this application, by its id and name, may send game
+    /// invites from the account, and answer with [`Discord::rpc_answer`]
+    /// and `id`: any answer but an error lets it.
+    Invites {
+        id: u64,
+        application: String,
+        name: String,
+    },
     /// Join this voice channel, in this server or none for a DM's call;
     /// with no channel, leave the call.
     SelectVoice {
@@ -892,7 +910,9 @@ pub(crate) fn snapshot_of_ready(ready: &Value) -> Snapshot {
 /// and the call's state.
 pub(crate) struct RpcBridge {
     live: broadcast::Sender<Live>,
-    requests: mpsc::UnboundedSender<Request>,
+    /// Weak, so the session ends once its `Discord`s are gone: the RPC
+    /// tasks keep the bridge until the session does.
+    requests: mpsc::WeakUnboundedSender<Request>,
     answers: Mutex<HashMap<u64, oneshot::Sender<Result<String, String>>>>,
     next: std::sync::atomic::AtomicU64,
     pub(crate) voice: watch::Sender<RpcVoice>,
@@ -902,7 +922,7 @@ pub(crate) struct RpcBridge {
 }
 
 impl RpcBridge {
-    /// The most authorizations waiting for an answer at once.
+    /// The most questions waiting for an answer at once.
     const WAITING: usize = 16;
 
     pub(crate) fn ask(&self, ask: RpcAsk) {
@@ -915,6 +935,28 @@ impl RpcBridge {
         &self,
         query: String,
     ) -> Option<oneshot::Receiver<Result<String, String>>> {
+        self.question(|id| RpcAsk::Authorize { id, query })
+    }
+
+    /// Asks the person whether an application may send game invites; none
+    /// when too many questions wait already.
+    pub(crate) fn may_invite(
+        &self,
+        application: String,
+        name: String,
+    ) -> Option<oneshot::Receiver<Result<String, String>>> {
+        self.question(|id| RpcAsk::Invites {
+            id,
+            application,
+            name,
+        })
+    }
+
+    /// Asks what `ask` makes of the question's id, answered with it.
+    fn question(
+        &self,
+        ask: impl FnOnce(u64) -> RpcAsk,
+    ) -> Option<oneshot::Receiver<Result<String, String>>> {
         let (reply, answer) = oneshot::channel();
         let id = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         {
@@ -925,7 +967,7 @@ impl RpcBridge {
             }
             answers.insert(id, reply);
         }
-        self.ask(RpcAsk::Authorize { id, query });
+        self.ask(ask(id));
         Some(answer)
     }
 
@@ -966,13 +1008,20 @@ impl RpcBridge {
     /// Stream Deck: asks for these servers' soundboard sounds, which come
     /// as [`Live::SoundboardSounds`]; false with no server or no session.
     pub(crate) fn request_soundboard(&self, guilds: Vec<String>) -> bool {
-        !guilds.is_empty() && self.requests.send(Request::Soundboard { guilds }).is_ok()
+        !guilds.is_empty()
+            && self
+                .requests
+                .upgrade()
+                .is_some_and(|requests| requests.send(Request::Soundboard { guilds }).is_ok())
     }
 
     /// The gateway session's id, which a Rich Presence invite names.
     pub(crate) async fn session(&self) -> Option<String> {
         let (reply, answer) = oneshot::channel();
-        self.requests.send(Request::Session(reply)).ok()?;
+        self.requests
+            .upgrade()?
+            .send(Request::Session(reply))
+            .ok()?;
         answer.await.ok().flatten()
     }
 }
@@ -1025,6 +1074,9 @@ pub enum Live {
     /// here or on another of the account's devices: Discord's saved
     /// message, its `message` and `save_data`.
     SavedMessage(Value),
+    /// USER_UPDATE carried Family Center's links, one of which may have
+    /// changed: the page reads them again if it's open.
+    FamilyLinks,
     /// SAVED_MESSAGE_DELETE: a bookmark or reminder was taken away.
     SavedMessageDeleted {
         channel: String,
@@ -1077,11 +1129,12 @@ pub enum Live {
         me: bool,
         added: bool,
     },
-    /// Every reaction, or every one with `key`, was removed.
+    /// Every reaction, or every one with `emoji`, was removed.
     ReactionsCleared {
         channel: String,
         message: String,
-        key: Option<String>,
+        /// The one cleared, in the API's form; none for them all.
+        emoji: Option<String>,
     },
     /// Someone else started typing; it lasts about ten seconds unless they type on.
     Typing {
@@ -1118,6 +1171,10 @@ pub enum Live {
         viewers: Vec<String>,
         paused: bool,
     },
+    /// FRIEND_SUGGESTION_CREATE: Discord suggests someone as a friend.
+    FriendSuggested(Box<own_people::FriendSuggestion>),
+    /// FRIEND_SUGGESTION_DELETE: it no longer suggests them, by user id.
+    FriendSuggestionGone(String),
     /// QUESTS_USER_STATUS_UPDATE: this account's progress in a quest, its
     /// `user_status` as Discord sends it.
     QuestStatus(Arc<Value>),
@@ -1188,6 +1245,17 @@ pub enum Live {
         guild: String,
         ban: Box<server_settings::Ban>,
         banned: bool,
+    },
+    /// An application to join a server changed, as GUILD_JOIN_REQUEST_*
+    /// say, for Member Applications while it's open: its status, and
+    /// itself; neither for one taken back.
+    ServerJoinRequest {
+        guild: String,
+        id: String,
+        status: Option<String>,
+        request: Option<Box<JoinRequest>>,
+        /// It was just made.
+        created: bool,
     },
     /// Someone left a server, was kicked or was banned, as
     /// GUILD_MEMBER_REMOVE says, for what lists its members to leave them out.
@@ -1297,6 +1365,11 @@ enum Request {
         guild: String,
         channel: Option<String>,
     },
+    /// The member list on screen is scrolled to its row `first`.
+    ScrollMembers {
+        guild: String,
+        first: usize,
+    },
     /// Asks for these members' server profiles; with `reply`, says when
     /// they arrived.
     Members {
@@ -1398,6 +1471,8 @@ pub struct Webhook {
     pub kind: u8,
     /// The link that posts with it, for an incoming one.
     pub url: Option<String>,
+    /// Its avatar's address, or the default one Discord gives it.
+    pub avatar: String,
     /// Who made it, by the name Discord shows.
     pub creator: Option<String>,
     /// When it was made, in Unix milliseconds, from its id.
@@ -1429,6 +1504,7 @@ impl Webhook {
                 .and_then(|kind| u8::try_from(kind).ok())
                 .unwrap_or(1),
             url,
+            avatar: ready::avatar(&id, hook["avatar"].as_str()),
             creator: user["global_name"]
                 .as_str()
                 .or_else(|| user["username"].as_str())
@@ -1447,15 +1523,22 @@ pub struct JoinRequest {
     pub user_id: String,
     /// The name Discord shows for them.
     pub user: String,
+    pub username: String,
+    /// Their avatar's address.
+    pub avatar: String,
     /// When they applied, in Unix milliseconds.
     pub created_ms: u64,
     /// Their answers to the server's questions: each question and answer.
     pub answers: Vec<(String, String)>,
     pub rejection_reason: Option<String>,
+    /// When it was approved or rejected, in Unix milliseconds, 0 while it
+    /// waits, and by whom.
+    pub reviewed_ms: u64,
+    pub reviewed_by: Option<String>,
 }
 
 impl JoinRequest {
-    fn of(request: &Value) -> Option<Self> {
+    pub(crate) fn of(request: &Value) -> Option<Self> {
         let user = &request["user"];
         let answers = request["form_responses"]
             .as_array()
@@ -1474,12 +1557,22 @@ impl JoinRequest {
                 Some((label, answer))
             })
             .collect();
+        let user_id = request["user_id"]
+            .as_str()
+            .or_else(|| user["id"].as_str())?;
+        // The review is a snowflake of when it was, or a date.
+        let reviewed_ms = request["actioned_at"].as_str().and_then(|at| {
+            at.parse::<u64>()
+                .ok()
+                .map(|id| (id >> 22) + 1_420_070_400_000)
+                .or_else(|| crate::message::iso_ms(at))
+        });
+        let reviewer = &request["actioned_by_user"];
         Some(Self {
             id: request["id"].as_str()?.to_owned(),
-            user_id: request["user_id"]
-                .as_str()
-                .or_else(|| user["id"].as_str())?
-                .to_owned(),
+            user_id: user_id.to_owned(),
+            username: user["username"].as_str().unwrap_or_default().to_owned(),
+            avatar: crate::ready::avatar(user_id, user["avatar"].as_str()),
             user: user["global_name"]
                 .as_str()
                 .or_else(|| user["username"].as_str())
@@ -1491,6 +1584,11 @@ impl JoinRequest {
                 .unwrap_or_default(),
             answers,
             rejection_reason: request["rejection_reason"].as_str().map(str::to_owned),
+            reviewed_ms: reviewed_ms.unwrap_or_default(),
+            reviewed_by: reviewer["global_name"]
+                .as_str()
+                .or_else(|| reviewer["username"].as_str())
+                .map(str::to_owned),
         })
     }
 }
@@ -1505,9 +1603,9 @@ pub struct GuildSound {
     /// Its emoji: a custom one's id and name, or a Unicode one's name.
     pub emoji_id: Option<String>,
     pub emoji_name: Option<String>,
-    /// Who added it: their id, and the name Discord shows.
+    /// Who added it: their id, and as a user when Discord says.
     pub user_id: Option<String>,
-    pub user: Option<String>,
+    pub user: Option<crate::server_settings::BannedUser>,
 }
 
 impl GuildSound {
@@ -1524,10 +1622,7 @@ impl GuildSound {
                 .as_str()
                 .or_else(|| user["id"].as_str())
                 .map(str::to_owned),
-            user: user["global_name"]
-                .as_str()
-                .or_else(|| user["username"].as_str())
-                .map(str::to_owned),
+            user: crate::server_settings::parse_banned_user(user),
         })
     }
 }
@@ -1550,6 +1645,10 @@ pub struct ChannelSettings {
     pub video_quality: u8,
     /// `default_auto_archive_duration`, in minutes; 0 without one.
     pub archive_after: u32,
+    /// Its `flags`, sent whole when one changes.
+    pub flags: u64,
+    /// What a forum chooses for its posts; none for another channel.
+    pub forum: Option<crate::forum::Defaults>,
 }
 
 /// A voice region a voice channel's Region Override may name, from
@@ -1592,6 +1691,8 @@ impl ChannelSettings {
                 .as_u64()
                 .and_then(|minutes| u32::try_from(minutes).ok())
                 .unwrap_or_default(),
+            flags: channel["flags"].as_u64().unwrap_or_default(),
+            forum: crate::forum::Defaults::of(channel),
         }
     }
 
@@ -1629,6 +1730,12 @@ impl ChannelSettings {
         // None of its own stays none until one is chosen.
         if self.archive_after != was.archive_after && self.archive_after != 0 {
             body["default_auto_archive_duration"] = json!(self.archive_after);
+        }
+        if self.flags != was.flags {
+            body["flags"] = json!(self.flags);
+        }
+        if let (Some(forum), Some(was)) = (&self.forum, &was.forum) {
+            forum.changes(was, &mut body);
         }
         body
     }
@@ -1810,6 +1917,10 @@ fn keep_note(notes: &Notes, user: &str, note: &str) {
     notes.insert(user.to_owned(), note.to_owned());
 }
 
+/// What's told of a download as it comes: its bytes so far, and how many
+/// there are in all when the server said.
+type Coming<'a> = dyn FnMut(&[u8], Option<u64>) + Send + 'a;
+
 impl Discord {
     /// Connects on the current Tokio runtime and keeps reconnecting until
     /// Discord rejects the token.
@@ -1817,6 +1928,8 @@ impl Discord {
         crate::botlogin::started(&token);
         let api = Arc::new(Api::new(token.clone())?);
         let (requests, receiver) = mpsc::unbounded_channel();
+        // What this account's last login left here is this one's.
+        crate::token::claim(None, &token);
         // The account as last seen shows while BACKCORD connects.
         let key = crate::token::cache_key()
             .inspect_err(|error| tracing::warn!(%error, "Discord's files won't be kept"))
@@ -1847,7 +1960,7 @@ impl Discord {
         let (show_game, shown) = watch::channel(watcher.borrow().show_game);
         let rpc = Arc::new(RpcBridge {
             live: live.clone(),
-            requests: requests.clone(),
+            requests: requests.downgrade(),
             answers: Mutex::default(),
             next: std::sync::atomic::AtomicU64::new(1),
             voice: watch::Sender::default(),
@@ -1892,7 +2005,8 @@ impl Discord {
         // The cache asks the session for what it keeps for the next
         // IDENTIFY as it saves.
         let (asks, asked) = mpsc::unbounded_channel();
-        tokio::spawn(cache::keep(watcher.clone(), names.clone(), asks));
+        let (last, left) = tokio::sync::oneshot::channel();
+        tokio::spawn(cache::keep(watcher.clone(), names.clone(), asks, left));
         tokio::spawn(session::run(
             token,
             receiver,
@@ -1919,6 +2033,7 @@ impl Discord {
                 beside: None,
                 kept,
                 asked,
+                last: Some(last),
             },
         ));
         let kept_commands = commands::Kept::watching(live.subscribe());
@@ -1971,7 +2086,8 @@ impl Discord {
         self.snapshots.clone()
     }
 
-    /// Answers the authorization [`RpcAsk::Authorize`] asked with `id`.
+    /// Answers what [`RpcAsk::Authorize`] or [`RpcAsk::Invites`] asked with
+    /// `id`.
     pub fn rpc_answer(&self, id: u64, answer: Result<String, String>) {
         let waiting = self
             .rpc
@@ -2072,6 +2188,15 @@ impl Discord {
         let _ = self.requests.send(Request::View {
             guild: guild.into(),
             channel: channel.map(str::to_owned),
+        });
+    }
+
+    /// The member list of `guild` on screen is scrolled to its row `first`:
+    /// Discord is asked for the rows about it.
+    pub fn scroll_members(&self, guild: &str, first: usize) {
+        let _ = self.requests.send(Request::ScrollMembers {
+            guild: guild.into(),
+            first,
         });
     }
 
@@ -2224,7 +2349,28 @@ impl Discord {
         after: Option<&str>,
         limit: u32,
     ) -> Result<Vec<Reactor>> {
-        let users = self.api.reactors(channel, id, emoji, after, limit).await?;
+        let users = self
+            .api
+            .reactors(channel, id, emoji, false, after, limit)
+            .await?;
+        Ok(self.people(guild, &users).await)
+    }
+
+    /// Who gave the message `id` a super reaction with `emoji`, as
+    /// [`Self::reactors`] lists who reacted.
+    pub async fn super_reactors(
+        &self,
+        guild: &str,
+        channel: &str,
+        id: &str,
+        emoji: &str,
+        after: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<Reactor>> {
+        let users = self
+            .api
+            .reactors(channel, id, emoji, true, after, limit)
+            .await?;
         Ok(self.people(guild, &users).await)
     }
 
@@ -2668,23 +2814,24 @@ impl Discord {
     }
 
     /// Export Chat: a channel's or DM's messages as Discord sends them,
-    /// oldest first, asked for [`crate::api::EXPORT_PAGE`] at a time, each
-    /// page before the last one's oldest, within Discord's limits; a 429,
+    /// asked for [`crate::api::EXPORT_PAGE`] at a time, each page before the
+    /// last one's oldest, within Discord's limits; a 429,
     /// or a failure of Discord's own, waits and goes again, up to
     /// [`PURGE_PATIENCE`] times in a row. It takes the `most` newest, or
-    /// all, and none older than the snowflake `since`. `progress` hears
-    /// how many came so far after each page, and `stop` ends it after the
-    /// page going on, with none.
+    /// all, and none older than the snowflake `since`. Each page goes to
+    /// `take` as it comes, newest first, so none stays in memory; a failure
+    /// of its ends it. Gives how many came; `stop` ends it after the page
+    /// going on, with none.
     pub async fn export_history(
         &self,
         channel: &str,
         most: Option<usize>,
         since: Option<u64>,
         stop: &std::sync::atomic::AtomicBool,
-        progress: &(dyn Fn(usize) + Send + Sync),
-    ) -> Result<Option<Vec<Value>>> {
+        take: &mut (dyn FnMut(Vec<Value>) -> Result<()> + Send),
+    ) -> Result<Option<usize>> {
         use std::sync::atomic::Ordering;
-        let mut found: Vec<Value> = Vec::new();
+        let mut found = 0;
         let mut before: Option<String> = None;
         let mut waits = 0;
         loop {
@@ -2692,13 +2839,12 @@ impl Discord {
                 return Ok(None);
             }
             let wanted = most.map_or(crate::api::EXPORT_PAGE, |most| {
-                most.saturating_sub(found.len())
-                    .min(crate::api::EXPORT_PAGE)
+                most.saturating_sub(found).min(crate::api::EXPORT_PAGE)
             });
             if wanted == 0 {
                 break;
             }
-            let page = match self
+            let mut page = match self
                 .api
                 .messages_before(channel, before.as_deref(), wanted)
                 .await
@@ -2715,29 +2861,30 @@ impl Discord {
                 Err(error) => return Err(error),
             };
             let whole = page.len() >= wanted;
-            let mut reached = false;
-            for value in page {
+            let older = page.iter().position(|value| {
                 let id = value["id"].as_str().and_then(|id| id.parse::<u64>().ok());
-                if let (Some(id), Some(since)) = (id, since)
-                    && id < since
-                {
-                    reached = true;
-                    break;
-                }
-                found.push(value);
+                matches!((id, since), (Some(id), Some(since)) if id < since)
+            });
+            if let Some(at) = older {
+                page.truncate(at);
             }
-            progress(found.len());
             // Newest first, so the last is the oldest.
-            let oldest = found.last().and_then(|value| value["id"].as_str());
+            let oldest = page
+                .last()
+                .and_then(|value| value["id"].as_str())
+                .map(str::to_owned);
+            if !page.is_empty() {
+                found += page.len();
+                take(page)?;
+            }
             match oldest {
-                Some(oldest) if whole && !reached => before = Some(oldest.to_owned()),
+                Some(oldest) if whole && older.is_none() => before = Some(oldest),
                 _ => break,
             }
         }
         if stop.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        found.reverse();
         Ok(Some(found))
     }
 
@@ -3013,7 +3160,8 @@ impl Discord {
     /// up to [`PURGE_PATIENCE`] times in a row. `progress` hears the
     /// count after each deletion, and `stop` ends it after the deletion
     /// going on. Messages in a thread are the thread's channel's, so a run
-    /// over a channel never reaches them.
+    /// over a channel never reaches them. A link sent just now is left to the
+    /// next run ([`crate::purge_kind::unsettled`]), which reads from it.
     pub async fn purge_kind(
         &self,
         channel: &str,
@@ -3034,6 +3182,8 @@ impl Discord {
             ..KindPurged::default()
         };
         let mut waits = 0;
+        // The oldest message left to the next run, which reads from there.
+        let mut left: Option<u64> = None;
         loop {
             if stop.load(Ordering::Relaxed) {
                 return Ok(ran);
@@ -3071,12 +3221,23 @@ impl Discord {
                 .as_deref()
                 .and_then(|id| id.parse::<u64>().ok())
                 .unwrap_or(0);
-            if *newest > known {
-                ran.newest = Some(newest.to_string());
+            let now = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default();
+            left = page
+                .iter()
+                .filter(|message| crate::purge_kind::unsettled(message, now))
+                .filter_map(|message| message["id"].as_str()?.parse().ok())
+                .chain(left)
+                .min();
+            let read = known.max(*newest);
+            let read = left.map_or(read, |id| read.min(id.saturating_sub(1)));
+            if read != known {
+                ran.newest = Some(read.to_string());
             }
             cursor = Some(if forward { newest } else { oldest }.to_string());
             for message in &page {
-                if !crate::purge_kind::due(message, keep, &me, others) {
+                if crate::purge_kind::unsettled(message, now)
+                    || !crate::purge_kind::due(message, keep, &me, others)
+                {
                     continue;
                 }
                 let Some(id) = message["id"].as_str() else {
@@ -3225,7 +3386,7 @@ impl Discord {
             }
             Err(error) => {
                 message_failed(channel, &error);
-                return Err(error);
+                return Err(crate::api::unposted(error));
             }
         };
         let sent = self
@@ -3269,7 +3430,8 @@ impl Discord {
         let mut upload = self
             .api
             .upload(channel, crate::api::VOICE_MESSAGE_FILE, recording, None)
-            .await?;
+            .await
+            .map_err(crate::api::unposted)?;
         upload.voice = Some(clip);
         let uploads = [upload];
         let sent = self
@@ -3679,9 +3841,7 @@ impl Discord {
             });
             match answered.await {
                 Ok(mfa::Answer::Token(confirmed)) => token = Some(confirmed),
-                Ok(mfa::Answer::Cancelled) | Err(_) => {
-                    bail!("Two-factor authentication was cancelled.")
-                }
+                Ok(mfa::Answer::Cancelled) | Err(_) => return Err(mfa::Cancelled.into()),
             }
         }
     }
@@ -3941,8 +4101,11 @@ impl Discord {
         before: Option<&str>,
         user: Option<&str>,
         action: Option<u16>,
+        target: Option<&str>,
     ) -> Result<Value> {
-        self.api.audit_log(guild, before, user, action).await
+        self.api
+            .audit_log(guild, before, user, action, target)
+            .await
     }
 
     /// A chunk of Members' search; see [`crate::api::Api::search_members`].
@@ -4046,13 +4209,15 @@ impl Discord {
     }
 
     /// Pauses invites and DMs for `hours`, or resumes them; gives back when
-    /// each pause ends, in Unix seconds.
+    /// each pause ends, in Unix seconds. A pause whose end is in `kept`
+    /// (invites', then DMs') keeps it, `u64::MAX` being none.
     pub async fn pause_server(
         &self,
         guild: &str,
         invites: bool,
         dms: bool,
         hours: u8,
+        kept: (Option<u64>, Option<u64>),
     ) -> Result<(Option<u64>, Option<u64>)> {
         // Pause Invites Forever: hours 0 turns on the server's old
         // INVITES_DISABLED, which has no end; any other choice takes it
@@ -4067,7 +4232,7 @@ impl Discord {
                 .map(str::to_owned)
                 .collect();
             let had = features.iter().any(|known| known == "INVITES_DISABLED");
-            let wanted = invites && hours == 0;
+            let wanted = invites && kept.0.map_or(hours == 0, |end| end == u64::MAX);
             if had != wanted {
                 features.retain(|known| known != "INVITES_DISABLED");
                 if wanted {
@@ -4081,34 +4246,44 @@ impl Discord {
                 // DMs can't pause for ever: a day. Not through pause_server
                 // again, which with invites off would take the pause off.
                 // DMs unticked still go through: it lifts a DM pause.
-                let (_, dms_until) = self.pause_incidents(guild, false, dms, 24).await?;
+                let hours = if hours == 0 { 24 } else { hours };
+                let (_, dms_until) = self
+                    .pause_incidents(guild, false, dms, hours, (None, kept.1))
+                    .await?;
                 return Ok((Some(u64::MAX), dms_until));
             }
         }
         // Forever with DMs alone: DMs pause for a day, as above, not for
         // no time at all.
         let hours = if hours == 0 && dms { 24 } else { hours };
-        self.pause_incidents(guild, invites, dms, hours).await
+        self.pause_incidents(guild, invites, dms, hours, kept).await
     }
 
     /// Pauses invites and DMs for `hours` with Discord's incident actions,
-    /// or resumes them; gives back when each pause ends, in Unix seconds.
+    /// or resumes them, each until its end in `kept` while that's ahead;
+    /// gives back when each pause ends, in Unix seconds.
     async fn pause_incidents(
         &self,
         guild: &str,
         invites: bool,
         dms: bool,
         hours: u8,
+        kept: (Option<u64>, Option<u64>),
     ) -> Result<(Option<u64>, Option<u64>)> {
-        let until = (invites || dms).then(|| {
-            let end = std::time::SystemTime::now()
-                + std::time::Duration::from_secs(u64::from(hours) * 3600);
-            chrono::DateTime::<chrono::Utc>::from(end)
+        let now = chrono::Utc::now();
+        let until = |on: bool, kept: Option<u64>| {
+            on.then(|| {
+                kept.and_then(|end| {
+                    chrono::DateTime::<chrono::Utc>::from_timestamp(i64::try_from(end).ok()?, 0)
+                })
+                .filter(|end| *end > now)
+                .unwrap_or_else(|| now + chrono::Duration::hours(i64::from(hours)))
                 .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-        });
+            })
+        };
         let body = serde_json::json!({
-            "invites_disabled_until": until.as_ref().filter(|_| invites),
-            "dms_disabled_until": until.as_ref().filter(|_| dms),
+            "invites_disabled_until": until(invites, kept.0),
+            "dms_disabled_until": until(dms, kept.1),
             "lockdown_duration_hours": (invites || dms).then_some(hours),
         });
         let incidents = self.api.incident_actions(guild, &body).await?;
@@ -5133,6 +5308,24 @@ impl Discord {
         self.api.submit_report(&path, body).await
     }
 
+    /// Family Center's links and the week's activity.
+    pub async fn family_center(&self) -> Result<crate::family_center::Overview> {
+        Ok(crate::family_center::overview(
+            &self.api.family_center().await?,
+        ))
+    }
+
+    /// The code a parent links this teen's account with.
+    pub async fn family_link_code(&self) -> Result<crate::family_center::Code> {
+        crate::family_center::code(&self.api.family_link_code().await?)
+            .context("Discord's answer had no code")
+    }
+
+    /// Changes a Family Center link, or asks for one.
+    pub async fn change_family_link(&self, change: &crate::family_center::Change) -> Result<()> {
+        self.api.change_family_link(change).await
+    }
+
     /// The account's standing and violations.
     pub async fn safety_hub(&self) -> Result<crate::safety_hub::SafetyHub> {
         Ok(crate::safety_hub::safety_hub(&self.api.safety_hub().await?))
@@ -5313,10 +5506,22 @@ impl Discord {
             let sent = self.snapshots.borrow().status_settings.clone();
             let mut pending = self.status_writes.lock();
             // Discord's settings start it, unless this session's changes
-            // are still on their way or newer than what Discord last sent.
-            if pending.writing == 0 && (pending.status.is_none() || pending.seen != sent) {
+            // are still on their way or newer than what Discord last sent:
+            // told by whether it sent them anew, since another device may
+            // have put them back just as they were.
+            let same = match (&pending.seen, &sent) {
+                (Some(seen), Some(sent)) => Arc::ptr_eq(seen, sent),
+                (None, None) => true,
+                _ => false,
+            };
+            if pending.writing == 0 && (pending.status.is_none() || !same) {
                 pending.status = sent.as_deref().map(<[u8]>::to_vec);
                 pending.seen = sent;
+                // Another device changed them since the last PATCH: the same
+                // change again is to go, not be taken for one already there.
+                if pending.sent != pending.status {
+                    pending.sent = None;
+                }
             }
             match pending.status.as_deref().map(change) {
                 Some(status) => {
@@ -6017,10 +6222,17 @@ impl Discord {
         self.api.create_webhook(channel, name).await.map(drop)
     }
 
-    /// Renames a webhook and sets the channel it posts in.
-    pub async fn edit_webhook(&self, webhook: &str, name: &str, channel: &str) -> Result<()> {
+    /// Changes a webhook's name, the channel it posts in and its avatar (a
+    /// data URI, or null for the default): those given.
+    pub async fn edit_webhook(
+        &self,
+        webhook: &str,
+        name: Option<&str>,
+        channel: Option<&str>,
+        avatar: Option<&Value>,
+    ) -> Result<()> {
         self.api
-            .edit_webhook(webhook, name, channel)
+            .edit_webhook(webhook, name, channel, avatar)
             .await
             .map(drop)
     }
@@ -6124,21 +6336,22 @@ impl Discord {
     }
 
     /// Adds a sound (`sound` none, `file` its data URI) or changes one:
-    /// its name, volume from 0 to 1, and emoji, a Unicode one or none.
+    /// its name, volume from 0 to 1, and emoji: a custom one's id, else a
+    /// Unicode one or none.
     pub async fn save_guild_sound(
         &self,
         guild: &str,
         sound: Option<&str>,
         name: &str,
         volume: f32,
-        emoji: Option<&str>,
+        (emoji_id, emoji): (Option<&str>, Option<&str>),
         file: Option<&str>,
     ) -> Result<()> {
         let mut body = json!({
             "name": name,
             "volume": volume,
-            "emoji_id": null,
-            "emoji_name": emoji,
+            "emoji_id": emoji_id,
+            "emoji_name": emoji.filter(|_| emoji_id.is_none()),
         });
         if let Some(file) = file {
             body["sound"] = Value::String(file.to_owned());
@@ -6552,11 +6765,13 @@ impl Discord {
         Ok(ChannelSettings::of(&channel))
     }
 
-    /// Makes a channel of `kind`, `0` for text, `2` for voice or `4` for a
-    /// category, in a server, in the category `parent`, or copying the
-    /// permissions, topic, slowmode, age restriction and voice settings of
-    /// `copy_of`, as Discord's Duplicate Channel does; its id. Snapshots
-    /// show it once its CHANNEL_CREATE comes.
+    /// Makes a channel of `kind`, `0` for text, `2` for voice, `4` for a
+    /// category, `5` for announcement, `13` for a stage or `15` for a
+    /// forum, in a server, in the category `parent` and with
+    /// `overwrites`, or copying the permissions, topic, slowmode, age
+    /// restriction, voice settings and a forum's tags, default reaction,
+    /// sort order and layout of `copy_of`, as Discord's Duplicate Channel
+    /// does; its id. Snapshots show it once its CHANNEL_CREATE comes.
     pub async fn create_channel(
         &self,
         guild: &str,
@@ -6564,8 +6779,11 @@ impl Discord {
         parent: Option<&str>,
         copy_of: Option<&str>,
         settings: &ChannelSettings,
+        overwrites: &[ready::Overwrite],
     ) -> Result<String> {
-        let mut body = json!({"name": settings.name, "type": kind, "permission_overwrites": []});
+        let overwrites: Vec<Value> = overwrites.iter().map(overwrite_body).collect();
+        let mut body =
+            json!({"name": settings.name, "type": kind, "permission_overwrites": overwrites});
         if let Some(source) = copy_of {
             let source = self.api.channel(source).await?;
             for key in [
@@ -6579,9 +6797,22 @@ impl Discord {
                 "bitrate",
                 "user_limit",
                 "rtc_region",
+                "available_tags",
+                "default_reaction_emoji",
+                "default_sort_order",
+                "default_forum_layout",
+                "default_tag_setting",
+                "default_thread_rate_limit_per_user",
             ] {
                 if !source[key].is_null() {
                     body[key] = source[key].clone();
+                }
+            }
+            // The tags' ids are the source's: the copy's are new ones.
+            let tags = body.get_mut("available_tags").and_then(Value::as_array_mut);
+            for tag in tags.into_iter().flatten() {
+                if let Some(tag) = tag.as_object_mut() {
+                    tag.remove("id");
                 }
             }
         } else if kind == 0 {
@@ -6883,8 +7114,11 @@ impl Discord {
         let starters = self.starters(
             guild,
             posts.iter().map(|post| {
-                let message =
-                    Some(&found[*post]["first_message"]).filter(|first| first.is_object());
+                // One deleted meanwhile isn't in the answer.
+                let message = found
+                    .get(*post)
+                    .map(|data| &data["first_message"])
+                    .filter(|first| first.is_object());
                 (*post, message)
             }),
         );
@@ -7342,14 +7576,26 @@ impl Discord {
 
     /// Downloads a file from Discord's CDN, or a picture kept on disk.
     pub async fn download(&self, url: &str, limit: usize) -> Result<Vec<u8>> {
-        self.fetch(url, limit, true).await
+        self.fetch(url, limit, true, None).await
+    }
+
+    /// Downloads a file as [`Self::download`] does, handing `coming` all
+    /// that came of it so far as each part arrives, and the length told. One
+    /// kept on disk comes whole, and `coming` hears nothing of it.
+    pub async fn download_coming(
+        &self,
+        url: &str,
+        limit: usize,
+        coming: &mut (dyn FnMut(&[u8], Option<u64>) + Send),
+    ) -> Result<Vec<u8>> {
+        self.fetch(url, limit, true, Some(coming)).await
     }
 
     /// Downloads a file as [`Self::download`] does, without waiting behind
     /// the pictures downloading: one someone opened, saved or copied, or
     /// one whose caller keeps turns of its own, as avatars and icons do.
     pub async fn download_now(&self, url: &str, limit: usize) -> Result<Vec<u8>> {
-        self.fetch(url, limit, false).await
+        self.fetch(url, limit, false, None).await
     }
 
     /// The picture at `url` as it was kept on disk, if it was and it's
@@ -7358,7 +7604,13 @@ impl Discord {
         cache::picture(url).await.filter(|kept| kept.len() <= limit)
     }
 
-    async fn fetch(&self, url: &str, limit: usize, queued: bool) -> Result<Vec<u8>> {
+    async fn fetch(
+        &self,
+        url: &str,
+        limit: usize,
+        queued: bool,
+        coming: Option<&mut Coming<'_>>,
+    ) -> Result<Vec<u8>> {
         // Local Edits: a server's icon or banner chosen from this PC;
         // LarpCord: a picture chosen from it for one's own profile.
         if url.starts_with(crate::localedit::FILE) {
@@ -7387,10 +7639,10 @@ impl Discord {
             return Ok(kept);
         }
         tracing::trace!(%url, queued, "fetching a Discord picture from network");
-        let data = if queued {
-            self.api.download(url, limit).await?
-        } else {
-            self.api.download_now(url, limit).await?
+        let data = match (queued, coming) {
+            (true, Some(coming)) => self.api.download_coming(url, limit, coming).await?,
+            (true, None) => self.api.download(url, limit).await?,
+            (false, _) => self.api.download_now(url, limit).await?,
         };
         cache::keep_picture(url, data)
             .await
@@ -7430,6 +7682,16 @@ impl Discord {
         limit: u64,
     ) -> Result<u64> {
         self.api.download_into(url, file, limit).await
+    }
+
+    /// An attachment's link signed anew, as [`Api::renew_attachment`] has it.
+    pub async fn renew_attachment(&self, url: &str) -> Result<String> {
+        self.api.renew_attachment(url).await
+    }
+
+    /// Several links signed anew at once, as [`Api::renew_attachments`] has it.
+    pub async fn renew_attachments(&self, urls: &[String]) -> Result<Vec<(String, String)>> {
+        self.api.renew_attachments(urls).await
     }
 
     /// Asks Discord's CDN for a file's bytes from `from`, up to `to`, as
@@ -7718,6 +7980,18 @@ impl Discord {
         self.read_names().render_mentions(server, content)
     }
 
+    /// [`Discord::render_mentions`] for one of a message's several texts,
+    /// as [`Names::render_mentions_among`] says.
+    pub fn render_mentions_among(
+        &self,
+        server: Option<&Server>,
+        content: &str,
+        known: &[(String, String)],
+    ) -> (String, Vec<message::Mention>) {
+        self.read_names()
+            .render_mentions_among(server, content, known)
+    }
+
     /// The members known to hold `role` in a server, by user id.
     pub fn members_with_role(&self, guild: &str, role: &str) -> Vec<String> {
         self.read_names().members_with_role(guild, role)
@@ -7738,6 +8012,13 @@ impl Discord {
         self.names
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Chooses the key a call about to connect shows in end-to-end
+    /// encryption; see [`crate::dave_keys`].
+    pub async fn prepare_dave_key(&self) {
+        let user = self.snapshots.borrow().user_id.clone();
+        crate::dave_keys::prepare(self.api.clone(), user).await;
     }
 
     /// Asks Discord to join a voice channel, muted like every BACKCORD call at
@@ -8056,6 +8337,9 @@ fn purchase_outcome(answer: Result<Value>) -> crate::shop::Outcome {
         Ok(answer) => crate::shop::outcome(Ok(&answer)),
         Err(error) => match error.downcast_ref::<crate::shop::Refusal>() {
             Some(refusal) => crate::shop::outcome(Err(refusal)),
+            None if crate::api::slow_down(&error).is_some() => {
+                crate::shop::Outcome::Refused(error.to_string())
+            }
             None => crate::shop::Outcome::Unsure(format!("{error:#}")),
         },
     }

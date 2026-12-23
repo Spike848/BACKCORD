@@ -285,16 +285,15 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Splitter<'_, M> {
             shell.request_redraw();
         }
         match event {
-            iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
-                let Some(position) = cursor.position() else {
-                    return;
-                };
-                let pointed = reach.contains(position);
+            iced::Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft) => {
+                // Under something that covers it, or with the pointer out
+                // of the window, it isn't lit.
+                let pointed = cursor.is_over(reach);
                 if pointed != state.pointed {
                     state.pointed = pointed;
                     shell.request_redraw();
                 }
-                if let Some(from) = state.from {
+                if let (Some(from), Some(position)) = (state.from, moved_to(event, cursor)) {
                     shell.publish((self.dragged)(position.x - from));
                 }
             }

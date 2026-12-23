@@ -29,7 +29,7 @@ fn standing(note: &AltNote) -> String {
         AltNote::Joining(_) => tr("Joining the server...").to_owned(),
         AltNote::Captcha(..) => tr("Waiting for the captcha").to_owned(),
         AltNote::InCall(_) => tr("In the call").to_owned(),
-        AltNote::Ended(None) => tr("Left").to_owned(),
+        AltNote::Ended(None) => tr("Left the call").to_owned(),
         AltNote::Ended(Some(why)) => t(why),
         AltNote::Refused(_, why) => tr(why.label()).to_owned(),
         AltNote::WaitingCall(_) | AltNote::WaitingStream(_) | AltNote::Watching(_) => {

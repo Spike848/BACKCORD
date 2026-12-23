@@ -52,6 +52,9 @@ pub fn raise_priority(priority: super::Priority) -> Result<&'static str, String>
 #[cfg(feature = "discord")]
 pub fn full_speed(_: bool) {}
 
+#[cfg(feature = "discord")]
+pub fn fine_timer(_: bool) {}
+
 pub struct Output(Simple);
 
 impl Output {
@@ -309,6 +312,13 @@ fn list(sinks: bool) -> Result<Vec<Listed>> {
     });
     while !*done.borrow() {
         iterate(&mut mainloop)?;
+        // A server gone as it lists says nothing more.
+        if matches!(
+            context.get_state(),
+            context::State::Failed | context::State::Terminated
+        ) {
+            bail!("the sound server connection ended");
+        }
     }
     context.disconnect();
     Ok(found.take())

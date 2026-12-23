@@ -47,7 +47,7 @@ pub(super) fn activity_card<'a>(
     let icon = |application: Option<&str>| -> Element<'a, Message> {
         let picture = application
             .and_then(backcord_core::chat::application_icon)
-            .and_then(|icon| ctx.picture(&icon, ICON as u32, ICON as u32, false));
+            .and_then(|icon| ctx.sharp_picture(&icon, ICON as u32, false));
         match picture {
             Some(handle) => iced::widget::image(handle)
                 .width(Length::Fixed(ICON))

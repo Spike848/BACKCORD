@@ -1,24 +1,24 @@
 //! The video playing in the conversation view: its file downloading to disk,
 //! the worker playing it as it does ([`crate::video_player`]), and what the
-//! UI shows of it. One plays at a time; dropping it stops it and deletes
-//! the file.
+//! UI shows of it. One plays at a time; dropping it stops it, and what came of
+//! its file stays for a while to play again ([`crate::played`]).
 //!
-//! The file downloads in parts, with HTTP Range requests, as a browser
-//! plays a video: from its start, and from wherever the worker waits for
-//! bytes far from those arriving. An MP4 whose index comes after its
+//! The file, a video's as a sound's ([`crate::voice_message`]), downloads in
+//! parts, with HTTP Range requests, as a browser plays a video: from its start,
+//! and from wherever the worker waits for bytes far from those arriving. An MP4 whose index comes after its
 //! pictures, as OBS and many recorders write them, opens once its last bytes
-//! arrive instead of the whole file; moving ahead plays from there. The gaps
-//! fill in after.
+//! arrive instead of the whole file, asked for as soon as its first bytes tell;
+//! moving ahead plays from there. The gaps fill in after. A connection lost, or
+//! gone quiet, is asked again for what's missing.
 
 use std::{
     future::Future,
     io::{Seek, SeekFrom, Write},
-    path::Path,
     sync::Arc,
 };
 
 use anyhow::{Context, Result, bail};
-use backcord_discord::api::FilePart;
+use backcord_discord::api::{FilePart, Refused, Stalled, may_work_later};
 use futures_util::{Stream, StreamExt};
 use tokio::{
     sync::mpsc::{self, UnboundedReceiver, UnboundedSender},
@@ -27,17 +27,21 @@ use tokio::{
 
 use crate::{
     chat::{Video, VideoCommand},
+    played::{HEAD, Played, Reach, VIDEO, index_at},
     stream_worker::{Control, Report, WATCH_HEIGHT, WATCH_WIDTH, Worker},
     video_player::Ranges,
 };
 
-/// A byte the worker waits for this far ahead of the part arriving comes
-/// with it, rather than from a part of its own.
-const NEAR: u64 = 4 << 20;
-/// A part asked for where the worker waited runs at least this far before
-/// another wait moves the download, so a file whose sound lies far from its
-/// pictures still downloads.
-const LEAST_RUN: u64 = 1 << 20;
+/// A download that brings nothing for this long is asked for again: sooner than
+/// a file nobody waits for, as what plays stops meanwhile.
+const QUIET: Duration = Duration::from_secs(10);
+/// How many times in a row a part that failed is asked for again, waiting
+/// twice as long each time from this.
+const TRIES: u32 = 5;
+const FIRST_WAIT: Duration = Duration::from_millis(500);
+/// How long the download waits for what readies the file to end: its bytes are
+/// the ones it would ask for.
+const WARMING_WAIT: Duration = Duration::from_millis(1500);
 /// The worker hears of bytes that arrived this often, or once this many
 /// wait to be told: often, as a video opening waits on each of its first
 /// reads.
@@ -56,7 +60,7 @@ pub struct Playback {
     /// Where a screen BACKCORD shares takes the video's sound, as sharing
     /// starts and stops ([`crate::stream_media`]).
     media: tokio::sync::watch::Receiver<Option<std::path::PathBuf>>,
-    _file: tempfile::TempPath,
+    _file: Arc<Played>,
 }
 
 /// What woke a playing video.
@@ -67,17 +71,26 @@ pub enum Wake {
     Media,
 }
 
+impl Wake {
+    /// Whether it changes what the window knows of the video, rather than
+    /// passing between the download and the worker.
+    pub fn shows(&self) -> bool {
+        !matches!(
+            self,
+            Self::Arrival(_) | Self::Media | Self::Report(Some(Report::Needs { .. }))
+        )
+    }
+}
+
 impl Playback {
-    /// Starts downloading a video into a file in `directory`, and playing it
-    /// as it arrives. `fetch(from, to)` asks for its bytes from `from`, up
-    /// to `to` when given. `size` is the file's, when known before.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the video, where it goes, and the callbacks that fetch and show it"
-    )]
+    /// Starts downloading a video into `file`, where some of it may be
+    /// already, and playing it as it arrives, once `warming`, which readies the
+    /// file, ends. `fetch(from, to)` asks for its bytes from `from`, up to
+    /// `to` when given. `size` is the file's, when known before.
     pub fn start<F, P, S, B>(
         video: Video,
-        directory: &Path,
+        file: Arc<Played>,
+        warming: Option<tokio::task::JoinHandle<()>>,
         size: Option<u64>,
         frame: (u32, u32),
         speakers: Option<String>,
@@ -89,36 +102,14 @@ impl Playback {
         S: Stream<Item = Result<B>> + Unpin + Send,
         B: std::ops::Deref<Target = [u8]> + Send,
     {
-        std::fs::create_dir_all(directory).context("could not keep the video")?;
-        let file = tempfile::Builder::new()
-            .prefix("video-")
-            .tempfile_in(directory)
-            .context("could not keep the video")?;
-        let (handle, path) = file.into_parts();
+        let size = file.size().or(size);
+        let path = file.path().to_path_buf();
         let mut media = crate::stream_media::follow();
         media.mark_unchanged();
-        let (worker, frames, reports) =
-            Worker::play(path.to_path_buf(), size, frame, speakers, gain(&video))?;
+        let (worker, frames, reports) = Worker::play(path, size, frame, speakers, gain(&video))?;
         let (tell, arrivals) = mpsc::unbounded_channel();
         let (needs, needed) = mpsc::unbounded_channel();
-        let download = tokio::spawn(async move {
-            let mut download = Download {
-                file: handle,
-                ranges: Ranges::default(),
-                size,
-                tell,
-                told: None,
-                told_at: Instant::now(),
-            };
-            let downloaded = download
-                .run(fetch, needed)
-                .await
-                .inspect_err(|error| {
-                    tracing::warn!(error = format!("{error:#}"), "could not download a video");
-                })
-                .ok();
-            let _ = download.tell.send(Control::Downloaded { size: downloaded });
-        });
+        let download = download(file.clone(), warming, size, VIDEO, fetch, (needed, tell))?;
         Ok(Self {
             video: Video {
                 frames: Some(Arc::new(frames)),
@@ -130,7 +121,7 @@ impl Playback {
             needs,
             download,
             media,
-            _file: path,
+            _file: file,
         })
     }
 
@@ -285,14 +276,97 @@ async fn next<T>(messages: &mut Option<UnboundedReceiver<T>>) -> Option<T> {
     receiver.recv().await
 }
 
-/// The video's file as it downloads, in parts, into the file the worker
-/// reads.
+/// Downloads a file into `file`, what of it isn't there yet, going where
+/// `needed` says someone waits for a byte. `tell` hears what's there and what
+/// arrives ([`Control::Arrived`]), then how it ended ([`Control::Downloaded`]).
+pub(crate) fn download<F, P, S, B>(
+    file: Arc<Played>,
+    warming: Option<tokio::task::JoinHandle<()>>,
+    size: Option<u64>,
+    reach: Reach,
+    fetch: F,
+    (needed, tell): (UnboundedReceiver<u64>, UnboundedSender<Control>),
+) -> Result<tokio::task::JoinHandle<()>>
+where
+    F: FnMut(u64, Option<u64>) -> P + Send + 'static,
+    P: Future<Output = Result<FilePart<S>>> + Send,
+    S: Stream<Item = Result<B>> + Unpin + Send,
+    B: std::ops::Deref<Target = [u8]> + Send,
+{
+    let writer = file.writer()?;
+    Ok(tokio::spawn(async move {
+        if let Some(warming) = warming {
+            warmed(warming, &file, &tell).await;
+        }
+        let mut download = Download::new(writer, file, size, reach, tell);
+        let downloaded = download
+            .run(fetch, needed)
+            .await
+            .inspect_err(|error| {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "could not download what plays"
+                );
+            })
+            .ok();
+        let _ = download.tell.send(Control::Downloaded { size: downloaded });
+    }))
+}
+
+/// Waits for what readies `file` to end, telling `tell` what it brings as it
+/// comes; it stops when it takes too long.
+async fn warmed(
+    mut warming: tokio::task::JoinHandle<()>,
+    file: &Played,
+    tell: &UnboundedSender<Control>,
+) {
+    let until = Instant::now() + WARMING_WAIT;
+    while tokio::time::timeout(TELL_EVERY, &mut warming)
+        .await
+        .is_err()
+    {
+        if Instant::now() >= until {
+            warming.abort();
+            return;
+        }
+        for (from, to) in file.ranges().iter() {
+            let size = file.size();
+            let _ = tell.send(Control::Arrived { from, to, size });
+        }
+    }
+}
+
+/// Waits before a part that failed is asked for again, or gives the error back
+/// when asking again wouldn't help, or didn't. A server that asks to be asked
+/// less isn't asked again.
+async fn wait_to_retry(error: anyhow::Error, failures: &mut u32) -> Result<()> {
+    let limited = error
+        .downcast_ref::<Refused>()
+        .is_some_and(Refused::rate_limited);
+    if limited || !may_work_later(&error) || *failures >= TRIES {
+        return Err(error);
+    }
+    tracing::debug!(
+        error = format!("{error:#}"),
+        failures = *failures,
+        "asking again for what plays"
+    );
+    tokio::time::sleep(FIRST_WAIT * 2u32.pow(*failures)).await;
+    *failures += 1;
+    Ok(())
+}
+
+/// A file as it downloads, in parts, into the file whoever plays it reads.
 struct Download {
     file: std::fs::File,
+    played: Arc<Played>,
+    reach: Reach,
     /// What arrived.
     ranges: Ranges,
     /// The file's size, once known.
     size: Option<u64>,
+    /// Its first bytes, up to [`HEAD`], which say where an MP4's index is.
+    head: Vec<u8>,
     tell: UnboundedSender<Control>,
     /// Bytes that arrived the worker hasn't heard of, and when it last did.
     told: Option<(u64, u64)>,
@@ -300,8 +374,28 @@ struct Download {
 }
 
 impl Download {
-    /// Downloads the whole file, going where the worker waits, and returns
-    /// its size.
+    fn new(
+        file: std::fs::File,
+        played: Arc<Played>,
+        size: Option<u64>,
+        reach: Reach,
+        tell: UnboundedSender<Control>,
+    ) -> Self {
+        Self {
+            file,
+            reach,
+            ranges: played.ranges(),
+            size: played.size().or(size),
+            head: played.head().unwrap_or_default(),
+            played,
+            tell,
+            told: None,
+            told_at: Instant::now(),
+        }
+    }
+
+    /// Downloads what's missing of the file, going where the worker waits,
+    /// and returns its size.
     async fn run<F, P, S, B>(
         &mut self,
         mut fetch: F,
@@ -313,6 +407,17 @@ impl Download {
         S: Stream<Item = Result<B>> + Unpin,
         B: std::ops::Deref<Target = [u8]>,
     {
+        // What's there already plays while the rest comes.
+        for (from, to) in self.ranges.iter() {
+            let _ = self.tell.send(Control::Arrived {
+                from,
+                to,
+                size: self.size,
+            });
+        }
+        let mut failures = 0;
+        // Whether the file's start was read for where its end is needed.
+        let mut looked = false;
         // Where the next part starts, and whether the worker waits there.
         let mut next = Some((0, false));
         // Whether the server sends parts; until it doesn't, it's asked to.
@@ -323,7 +428,14 @@ impl Download {
                 next = self.next_gap(0);
                 continue;
             }
-            let mut part = fetch(from, to).await?;
+            let answer = tokio::time::timeout(QUIET, fetch(from, to)).await;
+            let mut part = match answer.unwrap_or_else(|_| Err(Stalled.into())) {
+                Ok(part) => part,
+                Err(error) => {
+                    wait_to_retry(error, &mut failures).await?;
+                    continue;
+                }
+            };
             if part.start != from {
                 if part.start != 0 {
                     bail!("the server sent another part of the video");
@@ -341,31 +453,67 @@ impl Download {
             let jumps = ranged && self.size.is_some();
             let mut at = part.start;
             let mut wanted = None;
-            let finished = loop {
+            let mut heard = Instant::now();
+            let ended = loop {
                 let tell_at = self.told_at + TELL_EVERY;
                 tokio::select! {
                     biased;
-                    Some(need) = needs.recv(), if jumps => wanted = Some(need),
+                    Some(need) = needs.recv(), if jumps => {
+                        // The worker waits in one place: any it moved on
+                        // from meanwhile aren't gone to first.
+                        let mut last = need;
+                        while let Ok(later) = needs.try_recv() {
+                            last = later;
+                        }
+                        wanted = Some(last);
+                    }
                     () = tokio::time::sleep_until(tell_at), if self.told.is_some() => self.tell_worker(),
                     chunk = part.chunks.next() => match chunk {
-                        Some(chunk) => {
-                            let chunk = chunk?;
+                        Some(Ok(chunk)) => {
                             self.write(at, &chunk)?;
                             at += chunk.len() as u64;
+                            heard = Instant::now();
                         }
-                        None => break true,
+                        Some(Err(error)) => break Err(error),
+                        None => break Ok(true),
                     },
+                    () = tokio::time::sleep_until(heard + QUIET) => break Err(Stalled.into()),
+                }
+                // Its first bytes say what opening it reads at its end, which
+                // comes before the worker gets to ask.
+                if jumps && !looked && self.head.len() == HEAD {
+                    looked = true;
+                    wanted = wanted.or_else(|| self.end_needed());
                 }
                 // A wait far from what's arriving moves the download there,
                 // once this part has run far enough, if it's for a wait.
                 if let Some(need) = wanted
                     && (self.ranges.run(need) > 0
-                        || (at <= need && need < at + NEAR && to.is_none_or(|to| need < to)))
+                        || (at <= need
+                            && need < at + self.reach.near
+                            && to.is_none_or(|to| need < to)))
                 {
                     wanted = None;
                 }
-                if wanted.is_some() && (!waited || at.saturating_sub(from) >= LEAST_RUN) {
-                    break false;
+                if wanted.is_some() && (!waited || at.saturating_sub(from) >= self.reach.least_run)
+                {
+                    break Ok(false);
+                }
+            };
+            // Only bytes that were missing count: a server that always sends
+            // the whole file and always drops it would be asked without end.
+            if self.ranges.run(from) > 0 {
+                failures = 0;
+            }
+            let finished = match ended {
+                Ok(finished) => finished,
+                Err(error) => {
+                    drop(part);
+                    self.tell_worker();
+                    wait_to_retry(error, &mut failures).await?;
+                    // What came stays; the rest is asked for from there.
+                    next = Some(wanted.map_or((at, waited), |need| (need, true)));
+                    continue;
                 }
             };
             if finished {
@@ -388,6 +536,14 @@ impl Download {
         self.size.context("the video's size is unknown")
     }
 
+    /// Where opening the file reads next, near its end: an MP4's index after its
+    /// pictures, or what [`Reach::tail`] says.
+    fn end_needed(&self) -> Option<u64> {
+        let size = self.size?;
+        index_at(&self.head, size)
+            .or_else(|| (self.reach.tail > 0).then(|| size.saturating_sub(self.reach.tail)))
+    }
+
     /// The next bytes to fetch after `at`, then from the start; none once
     /// the file is whole.
     fn next_gap(&self, at: u64) -> Option<(u64, bool)> {
@@ -407,6 +563,11 @@ impl Download {
             .write_all(chunk)
             .context("could not keep the video")?;
         self.ranges.add(at, to);
+        self.played.arrived(at, to, self.size);
+        if at == self.head.len() as u64 {
+            let room = HEAD - self.head.len();
+            self.head.extend(chunk.iter().take(room));
+        }
         self.told = match self.told {
             Some((from, end)) if end == at => Some((from, to)),
             Some(_) => {
@@ -478,20 +639,14 @@ mod tests {
         needs: &[u64],
     ) -> (Vec<(u64, Option<u64>)>, Vec<Control>, Vec<u8>) {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("video");
+        let played = Arc::new(Played::create(directory.path()).unwrap());
         let (tell, mut told) = mpsc::unbounded_channel();
         let (need, needed) = mpsc::unbounded_channel();
         for &at in needs {
             need.send(at).unwrap();
         }
-        let mut download = Download {
-            file: std::fs::File::create(&path).unwrap(),
-            ranges: Ranges::default(),
-            size: None,
-            tell,
-            told: None,
-            told_at: Instant::now(),
-        };
+        let mut download =
+            Download::new(played.writer().unwrap(), played.clone(), None, VIDEO, tell);
         let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
         let size = download
             .run(served(file.clone(), ranged, asked.clone()), needed)
@@ -504,7 +659,7 @@ mod tests {
             controls.push(control);
         }
         let asked = asked.lock().unwrap().clone();
-        (asked, controls, std::fs::read(&path).unwrap())
+        (asked, controls, std::fs::read(played.path()).unwrap())
     }
 
     /// What the worker heard arrived, joined.
@@ -547,9 +702,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_the_last_place_the_worker_moved_to_is_gone_to() {
+        let file = file(16 << 20);
+        let end = file.len() as u64;
+        let (asked, _, written) = download(&file, true, &[end / 2, end - 100_000]).await;
+        assert_eq!(asked[..2], [(0, None), (end - 100_000, None)]);
+        assert_eq!(written, *file);
+    }
+
+    #[tokio::test]
     async fn a_wait_close_ahead_waits_for_the_part_arriving() {
         let file = file(3 << 20);
-        let (asked, _, written) = download(&file, true, &[NEAR / 2]).await;
+        let (asked, _, written) = download(&file, true, &[VIDEO.near / 2]).await;
         assert_eq!(asked, [(0, None)]);
         assert_eq!(written, *file);
     }
@@ -559,10 +723,107 @@ mod tests {
         let file = file(8 << 20);
         let end = file.len() as u64;
         // Asked for the end, it sends it all, from the start.
-        let (asked, controls, written) = download(&file, false, &[end - 100, 10]).await;
+        let (asked, controls, written) = download(&file, false, &[10, end - 100]).await;
         assert_eq!(asked, [(0, None), (end - 100, None)]);
         assert_eq!(written, *file);
         assert_eq!(heard(&controls).run(0), end);
+    }
+
+    #[tokio::test]
+    async fn an_index_at_the_end_comes_before_the_worker_asks() {
+        // ftyp, then 6 MB of pictures, then the index.
+        let mut file = vec![0, 0, 0, 16];
+        file.extend_from_slice(b"ftyp");
+        file.resize(16, 0);
+        file.extend_from_slice(&(6u32 << 20).to_be_bytes());
+        file.extend_from_slice(b"mdat");
+        file.resize(16 + (6 << 20), 7);
+        let index = file.len() as u64;
+        file.resize(file.len() + 9_000, 9);
+        let file = Arc::new(file);
+        let (asked, controls, written) = download(&file, true, &[]).await;
+        assert_eq!(asked[..2], [(0, None), (index, None)]);
+        assert_eq!(asked.len(), 3, "then the pictures: {asked:?}");
+        assert_eq!(written, *file);
+        assert_eq!(heard(&controls).run(0), file.len() as u64);
+    }
+
+    #[tokio::test]
+    async fn what_was_played_before_isnt_downloaded_again() {
+        let file = file(2 << 20);
+        let size = file.len() as u64;
+        let directory = tempfile::tempdir().unwrap();
+        let played = Arc::new(Played::create(directory.path()).unwrap());
+        let half = size / 2;
+        let mut writer = played.writer().unwrap();
+        writer.write_all(&file[..half as usize]).unwrap();
+        played.arrived(0, half, Some(size));
+        let asks: [Vec<(u64, Option<u64>)>; 2] = [vec![(half, None)], vec![]];
+        for expected in asks {
+            let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let (tell, mut told) = mpsc::unbounded_channel();
+            let (_need, needed) = mpsc::unbounded_channel();
+            let mut download =
+                Download::new(played.writer().unwrap(), played.clone(), None, VIDEO, tell);
+            let ran = download
+                .run(served(file.clone(), true, asked.clone()), needed)
+                .await;
+            assert_eq!(ran.unwrap(), size);
+            assert_eq!(*asked.lock().unwrap(), expected);
+            assert!(matches!(
+                told.try_recv(),
+                Ok(Control::Arrived { from: 0, to, .. }) if to >= half
+            ));
+        }
+        assert_eq!(std::fs::read(played.path()).unwrap(), *file);
+    }
+
+    #[tokio::test]
+    async fn a_lost_connection_is_asked_again_for_the_rest() {
+        let file = file(1 << 20);
+        let size = file.len() as u64;
+        let directory = tempfile::tempdir().unwrap();
+        let played = Arc::new(Played::create(directory.path()).unwrap());
+        let (tell, _told) = mpsc::unbounded_channel();
+        let (_need, needed) = mpsc::unbounded_channel();
+        let mut download =
+            Download::new(played.writer().unwrap(), played.clone(), None, VIDEO, tell);
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (sent, asks) = (file.clone(), asked.clone());
+        let size_read = download
+            .run(
+                move |from, _| {
+                    let mut asked = asks.lock().unwrap();
+                    asked.push(from);
+                    // The first is cut off; the second isn't answered.
+                    let answer = match asked.len() {
+                        1 => Ok(vec![Ok(sent[..1000].to_vec()), Err(Stalled.into())]),
+                        2 => Err(anyhow::Error::from(Stalled)),
+                        _ => Ok(vec![Ok(sent[from as usize..].to_vec())]),
+                    };
+                    std::future::ready(answer.map(|chunks: Vec<Result<Vec<u8>>>| FilePart {
+                        start: from,
+                        size: Some(sent.len() as u64),
+                        chunks: futures_util::stream::iter(chunks),
+                    }))
+                },
+                needed,
+            )
+            .await
+            .unwrap();
+        assert_eq!(size_read, size);
+        assert_eq!(*asked.lock().unwrap(), [0, 1000, 1000]);
+        assert_eq!(std::fs::read(played.path()).unwrap(), *file);
+    }
+
+    #[tokio::test]
+    async fn a_file_that_is_gone_isnt_asked_for_again() {
+        let mut failures = 0;
+        let gone = anyhow::anyhow!("not a Discord file");
+        assert!(wait_to_retry(gone, &mut failures).await.is_err());
+        assert_eq!(failures, 0);
+        let mut failures = TRIES;
+        assert!(wait_to_retry(Stalled.into(), &mut failures).await.is_err());
     }
 
     #[test]

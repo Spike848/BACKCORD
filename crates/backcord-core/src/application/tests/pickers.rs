@@ -182,12 +182,15 @@ fn favourite_gifs_show_from_disk_and_stars_wait_for_discords() {
             dimensions: Some((200, 100)),
             preview: None,
             preview_failed: false,
+            placeholder: None,
+            shown_size: None,
             placement: crate::chat::Placement::Message,
             gif: Some(gif.clone()),
             spoiler: false,
             video: false,
             url: None,
             description: None,
+            ..Default::default()
         }],
         ..message("e:$1", false)
     };
@@ -378,6 +381,23 @@ fn the_gif_picker_searches_sends_and_keeps_favorites() {
         .is_empty()
     );
     assert_eq!(app.state.gifs.pictures.len(), 1, "cat's picture goes");
+    // Another coming into sight asks again for the one still on its way,
+    // which only moves it up beside it.
+    let asked = backend(app.dispatch(Action::GifsShown {
+        shown: shown(&["dog", "cat"]),
+        near_end: true,
+    }));
+    assert!(matches!(
+        asked.as_slice(),
+        [
+            Command::Discord(DiscordCommand::GifPicture { url: dog, .. }),
+            Command::Discord(DiscordCommand::GifPicture { url: cat, .. }),
+        ] if dog.contains("dog") && cat.contains("cat")
+    ));
+    app.dispatch(Action::GifsShown {
+        shown: shown(&["dog"]),
+        near_end: true,
+    });
 
     // A picture whose tile grows past a tenth, as the picker widens, is
     // fetched again larger, once; the smaller one shows until it comes.
@@ -1047,7 +1067,7 @@ fn the_sticker_picker_lists_the_servers_own_stickers_from_discord() {
         "the server's own stickers list: {:?}",
         server.stickers
     );
-    // The picker lists them before Discord's packs.
+    // The picker lists them before Discord's packs, after those used most.
     let names: Vec<String> = app
         .state
         .stickers
@@ -1056,9 +1076,12 @@ fn the_sticker_picker_lists_the_servers_own_stickers_from_discord() {
         .map(|collection| collection.name.clone())
         .collect();
     assert_eq!(
-        names.first().map(String::as_str),
+        names
+            .iter()
+            .map(String::as_str)
+            .find(|name| *name != "Frequently Used"),
         Some("Server"),
-        "the server's stickers come first: {names:?}"
+        "the server's stickers come before the packs: {names:?}"
     );
 }
 

@@ -38,7 +38,13 @@ pub enum EmojiInput {
         id: String,
         name: String,
     },
+    /// Takes the emoji off the list; it goes from Discord a few seconds
+    /// later, so [`EmojiInput::Undo`] can put it back till then.
     Delete(String),
+    Undo,
+    /// The seconds are over for the one deleted then
+    /// ([`HeldDelete::since`]).
+    DeleteHeld(u64),
     /// The new emoji's name, as typed.
     Name(String),
     /// Emoji Studio: the picture dragged, by thousandths of the square shown
@@ -51,6 +57,8 @@ pub enum EmojiInput {
     /// Emoji Studio's Rotate, a quarter turn clockwise, and Flip.
     Rotate,
     Flip,
+    /// Emoji Studio's Reset: the picture as it was chosen.
+    Reset,
     Finish,
     Cancel,
 }
@@ -66,7 +74,54 @@ pub enum StickerInput {
     Description(String),
     Save,
     Cancel,
+    /// Deleted, put back and gone for good as an emoji is.
     Delete(String),
+    Undo,
+    DeleteHeld(u64),
+}
+
+/// An emoji or a sticker just deleted: off its list, and not deleted on
+/// Discord until a few seconds pass, another is deleted, or the page is
+/// left.
+#[derive(Clone, Debug)]
+pub struct HeldDelete<T> {
+    pub item: T,
+    /// Its place in the list.
+    at: usize,
+    /// When it was deleted, in Unix milliseconds, which tells its seconds
+    /// from an earlier one's.
+    pub since: u64,
+}
+
+impl<T> HeldDelete<T> {
+    /// Takes the one `chosen` out of `list`.
+    fn take(list: &mut Vec<T>, chosen: impl Fn(&T) -> bool) -> Option<Self> {
+        let at = list.iter().position(chosen)?;
+        Some(Self {
+            item: list.remove(at),
+            at,
+            since: crate::clock::now_ms(),
+        })
+    }
+
+    fn put_back(self, list: &mut Vec<T>) {
+        list.insert(self.at.min(list.len()), self.item);
+    }
+
+    /// Keeps what's held out of a `list` Discord sent, and holds nothing
+    /// once it's gone from there too.
+    fn keep_out(held: &mut Option<Self>, list: &mut Vec<T>, same: impl Fn(&T, &T) -> bool) {
+        let Some(waiting) = held else {
+            return;
+        };
+        let at = list.iter().position(|item| same(item, &waiting.item));
+        if let Some(at) = at {
+            waiting.item = list.remove(at);
+            waiting.at = at;
+        } else {
+            *held = None;
+        }
+    }
 }
 
 /// A new emoji, as its dialog has it.
@@ -134,6 +189,8 @@ pub struct EmojiPage {
     pub emojis: Vec<ServerEmoji>,
     pub settings: GuildSettings,
     pub upload: Option<EmojiUpload>,
+    /// The emoji deleted last, while Undo can put it back.
+    pub held: Option<HeldDelete<ServerEmoji>>,
     /// Requests sent whose answers haven't come: the list waits for the
     /// last, so one answer doesn't undo another's change.
     pending: usize,
@@ -149,6 +206,7 @@ impl EmojiPage {
             emojis,
             settings,
             upload: None,
+            held: None,
             pending: 0,
             #[cfg(feature = "discord")]
             seen: None,
@@ -169,9 +227,12 @@ impl EmojiPage {
         base.max(boosted)
     }
 
+    /// How many of a kind the server has, one held to be deleted too:
+    /// Discord still counts it.
     pub fn count(&self, animated: bool) -> usize {
         self.emojis
             .iter()
+            .chain(self.held.as_ref().map(|held| &held.item))
             .filter(|emoji| emoji.animated == animated)
             .count()
     }
@@ -180,10 +241,30 @@ impl EmojiPage {
         self.slots().saturating_sub(self.count(animated))
     }
 
+    /// No answer can come any more: an upload's dialog stays, saying so.
+    /// An emoji held to be deleted is back in the list. Whether something
+    /// else than the upload was waited for, which the page says.
+    pub(super) fn stopped(&mut self) -> bool {
+        let mut waited = std::mem::take(&mut self.pending) > 0;
+        if let Some(held) = self.held.take() {
+            held.put_back(&mut self.emojis);
+            waited = true;
+        }
+        match self.upload.as_mut().filter(|upload| upload.saving) {
+            Some(upload) => {
+                upload.saving = false;
+                upload.error = Some(STOPPED.to_owned());
+                false
+            }
+            None => waited,
+        }
+    }
+
     /// A list Discord sent, unless more answers are still to come.
     fn answered(&mut self, emojis: Option<Vec<ServerEmoji>>) {
         self.pending = self.pending.saturating_sub(1);
-        if let Some(emojis) = emojis.filter(|_| self.pending == 0) {
+        if let Some(mut emojis) = emojis.filter(|_| self.pending == 0) {
+            HeldDelete::keep_out(&mut self.held, &mut emojis, |a, b| a.id == b.id);
             self.emojis = emojis;
         }
     }
@@ -239,6 +320,8 @@ pub struct StickersPage {
     pub stickers: Vec<ServerSticker>,
     pub settings: GuildSettings,
     pub draft: Option<StickerDraft>,
+    /// The sticker deleted last, while Undo can put it back.
+    pub held: Option<HeldDelete<ServerSticker>>,
     pending: usize,
 }
 
@@ -260,6 +343,7 @@ impl StickersPage {
             stickers,
             settings,
             draft: None,
+            held: None,
             pending: 0,
         }
     }
@@ -274,7 +358,7 @@ impl StickersPage {
     }
 
     /// The slots up to `level`.
-    fn up_to(&self, level: usize) -> usize {
+    pub fn up_to(&self, level: usize) -> usize {
         if level == 3 && self.settings.has("MORE_STICKERS") {
             MORE_STICKER_SLOTS
         } else {
@@ -286,8 +370,15 @@ impl StickersPage {
         self.up_to(self.level())
     }
 
+    /// The slots the next boost level adds, none at the last.
+    pub fn next_slots(&self) -> Option<usize> {
+        let level = self.level();
+        (level < 3).then(|| self.up_to(level + 1) - self.up_to(level))
+    }
+
+    /// Whether no slot is left; one held to be deleted keeps its own.
     pub fn full(&self) -> bool {
-        self.stickers.len() >= self.slots()
+        self.stickers.len() + usize::from(self.held.is_some()) >= self.slots()
     }
 
     /// Discord's four cards, Free Slots and Levels 1 to 3, each holding the
@@ -311,10 +402,42 @@ impl StickersPage {
             .collect()
     }
 
+    /// Whether the open form holds something not saved, which isn't being
+    /// saved either.
+    pub(super) fn edited(&self) -> bool {
+        let Some(draft) = self.draft.as_ref().filter(|draft| !draft.saving) else {
+            return false;
+        };
+        match &draft.editing {
+            Some(id) => !self
+                .stickers
+                .iter()
+                .any(|sticker| sticker.id == *id && sticker.form == draft.form),
+            None => draft.file.is_some() || draft.form != StickerForm::default(),
+        }
+    }
+
     /// A field of the open form, as typed, cut to its field's length.
     fn write(&mut self, field: fn(&mut StickerForm) -> &mut String, text: String, limit: usize) {
         if let Some(draft) = self.draft.as_mut().filter(|draft| !draft.saving) {
             *field(&mut draft.form) = text.chars().take(limit).collect();
+        }
+    }
+
+    /// As `EmojiPage::stopped`, for a sticker's form.
+    pub(super) fn stopped(&mut self) -> bool {
+        let mut waited = std::mem::take(&mut self.pending) > 0;
+        if let Some(held) = self.held.take() {
+            held.put_back(&mut self.stickers);
+            waited = true;
+        }
+        match self.draft.as_mut().filter(|draft| draft.saving) {
+            Some(draft) => {
+                draft.saving = false;
+                draft.error = Some(STOPPED.to_owned());
+                false
+            }
+            None => waited,
         }
     }
 
@@ -332,11 +455,17 @@ impl StickersPage {
             .iter_mut()
             .filter(|sticker| sticker.user_id.is_none())
         {
-            if let Some(known) = self.stickers.iter().find(|known| known.id == sticker.id) {
+            let known = self
+                .stickers
+                .iter()
+                .chain(self.held.as_ref().map(|held| &held.item))
+                .find(|known| known.id == sticker.id);
+            if let Some(known) = known {
                 sticker.user_id = known.user_id.clone();
                 sticker.user = known.user.clone();
             }
         }
+        HeldDelete::keep_out(&mut self.held, &mut stickers, |a, b| a.id == b.id);
         self.stickers = stickers;
     }
 }
@@ -372,6 +501,14 @@ impl Application {
         let Some(server) = self.settings_server() else {
             return vec![];
         };
+        // A new change puts away why the last was refused.
+        if matches!(
+            input,
+            EmojiInput::Rename { .. } | EmojiInput::Delete(_) | EmojiInput::Finish
+        ) && let Some(settings) = &mut self.state.server_settings
+        {
+            settings.error = None;
+        }
         let owners = |page: &EmojiPage, id: &str| {
             page.emojis
                 .iter()
@@ -392,6 +529,8 @@ impl Application {
             return vec![];
         };
         let action = match input {
+            // An emptied name isn't one: the emoji keeps its own.
+            EmojiInput::Rename { name, .. } if name.trim().is_empty() => return vec![],
             EmojiInput::Rename { id, name } => {
                 let name = emoji_name(name.trim());
                 let Some(emoji) = page
@@ -411,10 +550,25 @@ impl Application {
                 if !may(owners(page, &id)) {
                     return vec![];
                 }
-                // Gone at once, as in Discord's client.
-                page.emojis.retain(|emoji| emoji.id != id);
-                EmojiAction::Delete(id)
+                // Gone from the list at once, as in Discord's client; the
+                // one deleted before it can't be put back any more.
+                let earlier = page.held.take();
+                page.held = HeldDelete::take(&mut page.emojis, |emoji| emoji.id == id);
+                match earlier {
+                    Some(earlier) => EmojiAction::Delete(earlier.item.id),
+                    None => return vec![],
+                }
             }
+            EmojiInput::Undo => {
+                if let Some(held) = page.held.take() {
+                    held.put_back(&mut page.emojis);
+                }
+                return vec![];
+            }
+            EmojiInput::DeleteHeld(since) => match page.held.take_if(|held| held.since == since) {
+                Some(held) => EmojiAction::Delete(held.item.id),
+                None => return vec![],
+            },
             EmojiInput::Name(name) => {
                 if let Some(upload) = page.upload.as_mut().filter(|upload| !upload.saving) {
                     // Discord's field makes spaces `_` as they're typed.
@@ -457,6 +611,12 @@ impl Application {
             EmojiInput::Flip => {
                 if let Some(upload) = page.upload.as_mut().filter(|upload| !upload.saving) {
                     upload.reframe(|source, framing| source.flip(framing));
+                }
+                return vec![];
+            }
+            EmojiInput::Reset => {
+                if let Some(upload) = page.upload.as_mut().filter(|upload| !upload.saving) {
+                    upload.reframe(|_, _| Framing::default());
                 }
                 return vec![];
             }
@@ -523,17 +683,20 @@ impl Application {
         result: Result<(), String>,
         emojis: Option<Vec<ServerEmoji>>,
     ) {
-        if self.settings_server().as_deref() != Some(&server) {
+        if self.settings_server().as_deref() != Some(&server) || self.emoji_page().is_none() {
+            // What was sent as the page was left has nowhere else to say it.
+            self.refused_after_leaving(result);
             return;
         }
         #[cfg(feature = "discord")]
         let seen = self
             .discord_place(&server)
             .map(|(known, _, _)| known.emojis.clone());
-        let mut error = None;
         let Some(page) = self.emoji_page() else {
             return;
         };
+        // One that went through leaves an earlier refusal shown.
+        let mut error = None;
         #[cfg(feature = "discord")]
         if emojis.is_some() {
             page.seen = seen;
@@ -549,7 +712,9 @@ impl Application {
             }
             (false, result) => error = result.err(),
         }
-        if let Some(settings) = &mut self.state.server_settings {
+        if error.is_some()
+            && let Some(settings) = &mut self.state.server_settings
+        {
             settings.error = error;
         }
     }
@@ -559,6 +724,15 @@ impl Application {
         let Some(server) = self.settings_server() else {
             return vec![];
         };
+        // Its seconds passing isn't something done.
+        if !matches!(input, StickerInput::DeleteHeld(_))
+            && let Some(settings) = &mut self.state.server_settings
+        {
+            settings.edited();
+            if matches!(input, StickerInput::Save | StickerInput::Delete(_)) {
+                settings.error = None;
+            }
+        }
         let rules = self.expression_rules(&server);
         let (manage, create, me) = (rules.manage, rules.create, rules.me.map(str::to_owned));
         let rules = ExpressionRules {
@@ -644,8 +818,24 @@ impl Application {
                 if !owner(page, &id).is_some_and(|owner| rules.may_change(owner.as_deref())) {
                     return vec![];
                 }
-                page.stickers.retain(|sticker| sticker.id != id);
-                StickerAction::Delete(id)
+                let earlier = page.held.take();
+                page.held = HeldDelete::take(&mut page.stickers, |sticker| sticker.id == id);
+                match earlier {
+                    Some(earlier) => StickerAction::Delete(earlier.item.id),
+                    None => return vec![],
+                }
+            }
+            StickerInput::Undo => {
+                if let Some(held) = page.held.take() {
+                    held.put_back(&mut page.stickers);
+                }
+                return vec![];
+            }
+            StickerInput::DeleteHeld(since) => {
+                match page.held.take_if(|held| held.since == since) {
+                    Some(held) => StickerAction::Delete(held.item.id),
+                    None => return vec![],
+                }
             }
         };
         page.pending += 1;
@@ -664,13 +854,14 @@ impl Application {
         result: Result<(), String>,
         stickers: Option<Vec<ServerSticker>>,
     ) {
-        if self.settings_server().as_deref() != Some(&server) {
+        if self.settings_server().as_deref() != Some(&server) || self.stickers_page().is_none() {
+            self.refused_after_leaving(result);
             return;
         }
-        let mut error = None;
         let Some(page) = self.stickers_page() else {
             return;
         };
+        let mut error = None;
         page.answered(stickers);
         match (form, result) {
             (true, Ok(())) => page.draft = None,
@@ -682,9 +873,43 @@ impl Application {
             }
             (false, result) => error = result.err(),
         }
-        if let Some(settings) = &mut self.state.server_settings {
+        if error.is_some()
+            && let Some(settings) = &mut self.state.server_settings
+        {
             settings.error = error;
         }
+    }
+
+    /// Why Discord refused a change whose page was left meanwhile, as a
+    /// notice.
+    fn refused_after_leaving(&mut self, result: Result<(), String>) {
+        if let Err(why) = result {
+            self.state.notice = Some(why);
+        }
+    }
+
+    /// What was deleted on Emoji or Stickers and still waits, sent as the
+    /// page is left.
+    pub(super) fn leave_expressions(&mut self) -> Vec<Effect> {
+        let Some(settings) = &mut self.state.server_settings else {
+            return vec![];
+        };
+        let server = settings.server.clone();
+        let command = match &mut settings.page {
+            Some(Page::Emoji(page)) => page.held.take().map(|held| DiscordCommand::Emoji {
+                server,
+                action: EmojiAction::Delete(held.item.id),
+            }),
+            Some(Page::Stickers(page)) => page.held.take().map(|held| DiscordCommand::Stickers {
+                server,
+                action: Box::new(StickerAction::Delete(held.item.id)),
+            }),
+            _ => None,
+        };
+        command
+            .map(|command| Effect::Backend(Command::Discord(command)))
+            .into_iter()
+            .collect()
     }
 
     /// A server's stickers changed elsewhere, or by this account.

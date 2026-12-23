@@ -12,17 +12,21 @@
 //! shaped again only when it, its size or its room changes; operations
 //! that look for text find what shows of it.
 
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    time::{Duration, Instant},
+};
 
 use iced::{
-    Color, Element, Font, Length, Pixels, Rectangle, Size, Theme,
+    Color, Element, Event, Font, Length, Pixels, Rectangle, Size, Theme,
     advanced::{
-        Layout, Widget,
+        Clipboard, Layout, Shell, Widget,
         graphics::text::Paragraph,
         layout, mouse, renderer,
         text::{self, LineHeight, Paragraph as _, Renderer as _, Shaping, Wrapping},
         widget::{Operation, Tree, tree},
     },
+    window,
 };
 
 use crate::fonts::REGULAR;
@@ -31,6 +35,13 @@ type Renderer = iced::Renderer;
 
 /// What ends a cut line.
 const ELLIPSIS: &str = "…";
+
+/// How long a flowing gradient's colours take to run through the text and
+/// back.
+const FLOW: Duration = Duration::from_secs(3);
+
+/// The time between a flowing gradient's frames.
+const FLOW_FRAME: Duration = Duration::from_millis(33);
 
 /// A line of text that ends in "…" where it doesn't fit.
 pub struct Elide<'a> {
@@ -42,6 +53,9 @@ pub struct Elide<'a> {
     width: Length,
     centred: bool,
     shade: Option<Color>,
+    /// Its colour is what it's in's: a button's, which changes under the
+    /// pointer.
+    inherits: bool,
     /// Room left for what follows it in a row as wide as its content,
     /// which lays it out first.
     reserve: f32,
@@ -56,6 +70,8 @@ pub struct Elide<'a> {
     /// Colours the letters run through from its start to its end, as a
     /// gradient or holographic role's name: two or more, or none.
     stops: Vec<Color>,
+    /// Those colours run through the letters and back.
+    flows: bool,
 }
 
 /// One line of `content`, cut to its room: its line breaks show as spaces.
@@ -69,12 +85,14 @@ pub fn elide<'a>(content: impl Into<Cow<'a, str>>) -> Elide<'a> {
         width: Length::Fill,
         centred: false,
         shade: None,
+        inherits: false,
         reserve: 0.0,
         glow: 0.0,
         glow_ink: None,
         marks: &[],
         mark_ink: Color::WHITE,
         stops: Vec::new(),
+        flows: false,
     }
 }
 
@@ -91,6 +109,12 @@ impl<'a> Elide<'a> {
 
     pub fn color(mut self, color: Color) -> Self {
         self.color = color;
+        self
+    }
+
+    /// In the colour of what it's in, as a button's text.
+    pub fn inherit(mut self) -> Self {
+        self.inherits = true;
         self
     }
 
@@ -146,6 +170,14 @@ impl<'a> Elide<'a> {
         self
     }
 
+    /// The gradient's colours running through the letters and back while
+    /// `flows` and it's in view, as its row is pointed at; still, it asks
+    /// for no frames.
+    pub fn flowing(mut self, flows: bool) -> Self {
+        self.flows = flows;
+        self
+    }
+
     /// The glow in `ink` rather than the text's own colour.
     pub fn glow_ink(mut self, ink: Color) -> Self {
         self.glow_ink = Some(ink);
@@ -185,6 +217,9 @@ struct State {
     plain_baseline: f32,
     /// The ellipsis' width, shaped once per text.
     tail: Option<f32>,
+    /// When its gradient began to flow, and how far through a run it is.
+    began: Option<Instant>,
+    phase: f32,
 }
 
 impl State {
@@ -228,6 +263,14 @@ fn along_stops(stops: &[Color], along: f32) -> Color {
     Color::from_rgba(mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b), mix(a.a, b.a))
 }
 
+/// Where along the stops (0 to 1) a letter `along` the text takes its
+/// colour with the flow `phase` (0 to 1) through a run: there and back, so
+/// the colours never jump, and at 0 as they stand still.
+fn flowed(along: f32, phase: f32) -> f32 {
+    let at = (along + 2.0 * phase) % 2.0;
+    if at > 1.0 { 2.0 - at } else { at }
+}
+
 /// Where to cut `content`, shaped in `whole`, so that it and an ellipsis
 /// `tail` wide fit in `room`: the end of the last glyph that does.
 fn cut_at(whole: &Paragraph, room: f32, tail: f32) -> usize {
@@ -267,6 +310,8 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
             natural: 0.0,
             plain_baseline: 0.0,
             tail: None,
+            began: None,
+            phase: 0.0,
         })
     }
 
@@ -353,12 +398,38 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
         layout::Node::new(Size::new(width, height))
     }
 
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _renderer: &Renderer,
+        _clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        viewport: &Rectangle,
+    ) {
+        let Event::Window(window::Event::RedrawRequested(now)) = event else {
+            return;
+        };
+        let state = tree.state.downcast_mut::<State>();
+        if !self.flows || self.stops.len() < 2 || !layout.bounds().intersects(viewport) {
+            state.began = None;
+            state.phase = 0.0;
+            return;
+        }
+        let began = *state.began.get_or_insert(*now);
+        let run = now.saturating_duration_since(began).as_secs_f32() / FLOW.as_secs_f32();
+        state.phase = run.fract();
+        shell.request_redraw_at(*now + crate::widgets::paced(FLOW_FRAME));
+    }
+
     fn draw(
         &self,
         tree: &Tree,
         renderer: &mut Renderer,
         _theme: &Theme,
-        _style: &renderer::Style,
+        style: &renderer::Style,
         layout: Layout<'_>,
         _cursor: mouse::Cursor,
         viewport: &Rectangle,
@@ -411,7 +482,12 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
             );
         }
         if self.stops.len() < 2 {
-            renderer.fill_paragraph(&state.shown, iced::Point::new(x, y), self.color, clip);
+            let ink = if self.inherits {
+                style.text_color
+            } else {
+                self.color
+            };
+            renderer.fill_paragraph(&state.shown, iced::Point::new(x, y), ink, clip);
         } else {
             // Each glyph in the colour where its middle falls, the text drawn
             // again clipped across to it.
@@ -421,7 +497,7 @@ impl<M> Widget<M, Theme, Renderer> for Elide<'_> {
                     let along = ((glyph.x + glyph.w / 2.0) / width).clamp(0.0, 1.0);
                     let ink = Color {
                         a: self.color.a,
-                        ..along_stops(&self.stops, along)
+                        ..along_stops(&self.stops, flowed(along, state.phase))
                     };
                     let part = Rectangle {
                         x: x + glyph.x,
@@ -496,6 +572,24 @@ mod tests {
 
     use super::elide;
     use crate::testing::Message;
+
+    #[test]
+    fn a_flowing_gradient_starts_as_it_stands_and_never_jumps() {
+        for along in [0.0, 0.25, 0.5, 1.0] {
+            assert!((super::flowed(along, 0.0) - along).abs() < 1e-6);
+            let mut last = along;
+            for step in 1..=100 {
+                let at = super::flowed(along, step as f32 / 100.0);
+                assert!((0.0..=1.0).contains(&at));
+                assert!(
+                    (at - last).abs() < 0.021,
+                    "{along} at {step}: {last} to {at}"
+                );
+                last = at;
+            }
+            assert!((last - along).abs() < 1e-3, "a run ends where it began");
+        }
+    }
 
     #[test]
     fn text_with_line_breaks_is_cut_on_one_line_at_any_room() {

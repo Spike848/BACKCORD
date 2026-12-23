@@ -6,7 +6,7 @@
 //! give.
 
 use backcord_core::{
-    application::MembershipStep,
+    application::{MembershipStep, Navigation},
     chat::{MemberAnswer, MemberField, MemberFieldKind, MemberOption, MemberQuestion},
 };
 use backcord_iced_kit::{i18n::tr, widgets::scroll_view};
@@ -18,7 +18,7 @@ use iced::{
 use super::{Event, NARROW, View, message};
 use crate::{
     app::Message,
-    controls::{Kind, action},
+    controls::{Kind, action, bar},
     dialog::buttons,
     form,
     style::rounded,
@@ -38,6 +38,24 @@ const CHOICES_HEIGHT: f32 = 360.0;
 /// A choice's emoji.
 const EMOJI: u32 = 24;
 
+/// How far through `count` steps: a piece for each, those `done` lit.
+pub(super) fn steps<'a>(
+    theme: &crate::theme::Theme,
+    done: usize,
+    count: usize,
+) -> Element<'a, Message> {
+    let mut line = row![].spacing(4).width(Length::Fill);
+    for at in 0..count {
+        let ink = if at < done {
+            crate::style::good(theme)
+        } else {
+            theme.wash(0.12)
+        };
+        line = line.push(bar(ink, Length::Fill, 4).style(move |_| rounded(ink, 2.0)));
+    }
+    line.into()
+}
+
 impl<'a> View<'a> {
     pub(super) fn membership_view(self) -> Option<Element<'a, Message>> {
         // `open` draws this only while the dialog is shown.
@@ -56,7 +74,7 @@ impl<'a> View<'a> {
         let gate = dialog.gate.as_ref();
         let mut row_: Vec<Element<'a, Message>> = vec![];
         if dialog.loading {
-            body.push(form::note(theme, tr("Loading...")));
+            body.push(form::coming(theme, tr("Loading...")));
         } else if let Some(gate) = gate {
             match dialog.step {
                 MembershipStep::Form => {
@@ -139,6 +157,11 @@ impl<'a> View<'a> {
                 MembershipStep::Question(at) => {
                     let count = gate.questions.len();
                     let question = gate.questions.get(at)?;
+                    // Each question passed, and this one once answered.
+                    if count > 1 {
+                        let done = at + usize::from(dialog.answered(at));
+                        body.push(steps(theme, done, count));
+                    }
                     body.push(form::heading(
                         theme,
                         backcord_iced_kit::i18n::t(format!("QUESTION {} OF {count}", at + 1)),
@@ -231,7 +254,7 @@ impl<'a> View<'a> {
         if let Some(error) = &dialog.error {
             body.push(form::note_in(
                 backcord_iced_kit::i18n::t(error),
-                theme.danger,
+                theme.danger_text,
             ));
             if gate.is_none() {
                 row_.push(action(theme, tr("Close"), Kind::Ghost, Some(close.clone())).into());
@@ -245,6 +268,27 @@ impl<'a> View<'a> {
                     .into(),
                 );
             }
+        }
+        // Browse Channels, which such a server's list has no row for, as
+        // Discord's page has it beside the questions.
+        if dialog.asked
+            && gate.is_some()
+            && matches!(
+                dialog.step,
+                MembershipStep::Question(_) | MembershipStep::Nothing
+            )
+            && matches!(&self.cx.state.navigation, Navigation::Server(open) if *open == dialog.server)
+        {
+            row_.insert(
+                0,
+                action(
+                    theme,
+                    tr("Browse channels"),
+                    Kind::Ghost,
+                    Some(Message::Side(crate::sidebar::Event::Browse)),
+                )
+                .into(),
+            );
         }
         if !row_.is_empty() {
             body.push(buttons(row_));
@@ -351,11 +395,11 @@ impl<'a> View<'a> {
             MemberFieldKind::Verification => {
                 let verified = dialog.is_some_and(|dialog| dialog.email_verified);
                 parts = parts.push(if verified {
-                    form::note_in(tr("Email Verified"), theme.live)
+                    form::note_in(tr("Email Verified"), crate::style::good(theme))
                 } else {
                     form::note_in(
                         tr("Verify your email address in Discord's settings first."),
-                        theme.danger,
+                        theme.danger_text,
                     )
                 });
             }
@@ -413,6 +457,8 @@ impl<'a> View<'a> {
             } else {
                 backcord_iced_kit::i18n::t(format!("{count} selected"))
             });
+        } else if !picked.contains(&true) {
+            list = list.face(tr("Make a selection").to_owned());
         }
         list.view(self.cx.look)
     }
@@ -522,13 +568,18 @@ impl<'a> View<'a> {
                 .and_then(emojis::get)
                 .and_then(|found| ctx.emoji_picture(found.as_str(), EMOJI)),
         };
+        let playing = option
+            .emoji_picture
+            .as_deref()
+            .and_then(|url| ctx.playing_emoji(url, EMOJI, &ctx.pictures.players));
         let mut line = row![container(self.cx.look.checkbox(chosen, single))]
             .spacing(12)
             .align_y(iced::Alignment::Center);
         if option.emoji.is_some() || option.emoji_picture.is_some() {
-            line = line.push(match handle {
-                Some(handle) => Element::from(Pic::square(handle, EMOJI as f32)),
-                None => Space::new().width(EMOJI as f32).height(EMOJI as f32).into(),
+            line = line.push(match (playing, handle) {
+                (Some(playing), _) => Element::from(playing),
+                (None, Some(handle)) => Element::from(Pic::square(handle, EMOJI as f32)),
+                (None, None) => Space::new().width(EMOJI as f32).height(EMOJI as f32).into(),
             });
         }
         let mut words = column![

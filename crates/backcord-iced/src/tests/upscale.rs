@@ -327,16 +327,11 @@ fn options_are_for_one_video_and_kept_wherever_it_shows() {
     // the whole window: still on.
     super::change(&mut app, |_| {});
     let _ = crate::call::update(&mut app, crate::call::Event::PopOut(stream.into()));
-    assert!(app.call.popout.is_some(), "popped out");
+    assert_eq!(app.call.popouts.len(), 1, "popped out");
     let _ = app.sync();
     assert_eq!(app.call.upscaled.get(stream), Some(&Kind::Ai));
     assert!(app.call.smoothed.contains(stream));
-    let id = app
-        .call
-        .popout
-        .as_ref()
-        .map(|popout| popout.id)
-        .expect("popped out");
+    let id = app.call.popouts[0].id;
     let _ = app.update(crate::app::Message::Shell(
         crate::shell::Event::CloseRequested(id),
     ));

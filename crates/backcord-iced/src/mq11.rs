@@ -27,8 +27,6 @@ pub const VLESS_SAID: &str = "~vless_said";
 
 /// The settings file the integrity check keeps a copy of.
 const LAYOUT: &str = "layout.json";
-/// VLESS Tunnel's Xray config, in the data folder.
-const VLESS_CONFIG: &str = "vless-tunnel.json";
 
 /// How a later start's command reaches the running BACKCORD: as a link
 /// under this, the action's name after it. Only BACKCORD's own flags make
@@ -100,10 +98,42 @@ static HARD_SET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 
 /// Sets the hard ceiling as Memory Ceiling asks, or lifts one set.
 pub fn apply_ceiling(prefs: &Prefs) {
+    CEILING_TYPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    set_ceiling(hard_mb(prefs));
+}
+
+/// Counts the changes to the ceiling, so one typed is set only if it's the
+/// last.
+static CEILING_TYPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// How long a ceiling being typed stays as it is before it's set.
+const CEILING_SETTLES: Duration = Duration::from_millis(1500);
+
+/// As [`apply_ceiling`], once the typing stops: "2000" passes through 200,
+/// a ceiling BACKCORD may be over already.
+pub fn settle_ceiling(prefs: &Prefs) {
     use std::sync::atomic::Ordering;
-    let wanted = ceiling_mb(prefs).filter(|_| {
-        on(prefs, Mq11::MemoryCeiling) && plugins::text_of(prefs, plugins::MEMORY_HARD) == "on"
+    let typed = CEILING_TYPED.fetch_add(1, Ordering::Relaxed) + 1;
+    let wanted = hard_mb(prefs);
+    if wanted.is_none() && !HARD_SET.load(Ordering::Relaxed) {
+        return;
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(CEILING_SETTLES);
+        if CEILING_TYPED.load(Ordering::Relaxed) == typed {
+            set_ceiling(wanted);
+        }
     });
+}
+
+/// The hard ceiling Memory Ceiling asks for, in MB.
+fn hard_mb(prefs: &Prefs) -> Option<u64> {
+    ceiling_mb(prefs).filter(|_| {
+        on(prefs, Mq11::MemoryCeiling) && plugins::text_of(prefs, plugins::MEMORY_HARD) == "on"
+    })
+}
+
+fn set_ceiling(wanted: Option<u64>) {
+    use std::sync::atomic::Ordering;
     match wanted {
         Some(mb) => match mq11_memory::hard_ceiling(Some(mb.saturating_mul(1024 * 1024))) {
             Ok(()) => HARD_SET.store(true, Ordering::Relaxed),
@@ -119,9 +149,9 @@ pub fn apply_ceiling(prefs: &Prefs) {
 }
 
 /// As the window opens, before Discord connects: the integrity check's
-/// copy made, the memory ceiling set, and VLESS Tunnel's Xray started,
-/// whose proxy it gives.
-pub fn start(root: &Path, prefs: &mut Prefs) -> Option<String> {
+/// copy made, the memory ceiling set, and VLESS Tunnel's Xray started when
+/// it's on: the proxy it gives, or why it didn't start.
+pub fn start(root: &Path, prefs: &mut Prefs) -> Option<Result<String, String>> {
     if crate::chatwin::is_child() {
         return None;
     }
@@ -130,39 +160,25 @@ pub fn start(root: &Path, prefs: &mut Prefs) -> Option<String> {
         say(prefs, INTEGRITY_SAID, said);
     }
     apply_ceiling(prefs);
-    if !on(prefs, Mq11::VlessTunnel) {
+    // Connect directly, on the banner of a tunnel that didn't start.
+    if !on(prefs, Mq11::VlessTunnel) || backcord_core::discord::direct() {
         return None;
     }
-    let (proxy, said) = match tunnel(root, prefs) {
-        Ok(proxy) => (
-            Some(proxy),
-            tr("Xray is running; Discord goes through it.").to_owned(),
-        ),
+    let opened = mq11_vless::open(
+        root,
+        plugins::text_of(prefs, plugins::VLESS_LINK),
+        plugins::text_of(prefs, plugins::VLESS_PORT),
+        plugins::text_of(prefs, plugins::VLESS_XRAY),
+    );
+    let said = match &opened {
+        Ok(_) => tr("Xray is running; Discord goes through it.").to_owned(),
         Err(error) => {
             tracing::warn!(%error, "VLESS Tunnel didn't start");
-            (None, t(format!("Xray didn't start: {error}")))
+            t(format!("Xray didn't start: {error}"))
         }
     };
     say(prefs, VLESS_SAID, said);
-    proxy
-}
-
-fn tunnel(root: &Path, prefs: &Prefs) -> Result<String, String> {
-    let link = mq11_vless::parse(plugins::text_of(prefs, plugins::VLESS_LINK))?;
-    let port = match plugins::text_of(prefs, plugins::VLESS_PORT).trim() {
-        "" => mq11_vless::DEFAULT_PORT,
-        port => port
-            .parse::<u16>()
-            .ok()
-            .filter(|port| *port > 0)
-            .ok_or("the local port isn't a number from 1 to 65535")?,
-    };
-    let xray = match plugins::text_of(prefs, plugins::VLESS_XRAY).trim() {
-        "" => "xray",
-        path => path.trim_matches('"'),
-    };
-    let config = mq11_vless::xray_config(&link, port);
-    mq11_vless::start(Path::new(xray), &root.join(VLESS_CONFIG), &config, port)
+    Some(opened)
 }
 
 fn integrity_backup(root: &Path) -> String {
@@ -222,7 +238,8 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
-        Event::Copy(words) => iced::clipboard::write(words),
+        // An Authenticator's code.
+        Event::Copy(words) => crate::copy_secret(words),
         Event::Tick => Task::none(),
         Event::TotpAdd => {
             let prefs = &mut app.layout.prefs;

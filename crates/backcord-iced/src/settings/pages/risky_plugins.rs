@@ -534,7 +534,7 @@ impl Risky {
             Risky::SharePerms => &[(
                 "share_permissions_grants",
                 "123456789012345678 987654321098765432 until:2026-12-31 uses:5 perms:kick,timeout",
-                "One grant a line: the user ID, the server ID, then as you wish channel:ID (there only), until:YYYY-MM-DD, uses:N (each command; 0 for no limit) and perms: all, timeout, kick, ban, rename, addrole, mute, disconnect, move.",
+                "One grant a line: the user ID, the server ID and perms: with what it allows, from timeout, kick, ban, rename, addrole, mute, disconnect, move, or all. Then, if you like, channel:ID (there only), until:YYYY-MM-DD and uses:N (each command; 0 for no limit). Without perms: a grant does nothing, and nobody can give themselves a role.",
             )],
             Risky::GodMode
             | Risky::FreeWill
@@ -726,6 +726,18 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
     }
 }
 
+/// What to say as BACKCORD starts when a grant of Share Permissions does
+/// nothing: one without `perms:` allowed everything once.
+pub fn idle_shares_notice(prefs: &Prefs) -> Option<&'static str> {
+    (is_on(prefs, Risky::SharePerms)
+        && !automate::idle_shares(text(prefs, "share_permissions_grants")).is_empty())
+    .then(|| {
+        tr(
+            "Some Share Permissions grants no longer work: each must now say what it allows, with perms:. Its settings show which.",
+        )
+    })
+}
+
 /// Hands Discord's side the risky plug-ins as `prefs` has them.
 pub fn apply(prefs: &Prefs) {
     let on = |risky| is_on(prefs, risky);
@@ -827,8 +839,24 @@ impl<'a> Page<'a> {
             );
             options.push(form::note(theme, tr(note)));
         }
-        options.extend(super::risky_mass::buttons(&self.cx, risky));
+        options.extend(super::risky_mass::buttons(
+            &self.cx,
+            &self.s.mass_word,
+            risky,
+        ));
         if risky == Risky::SharePerms {
+            let idle = automate::idle_shares(text(prefs, "share_permissions_grants"));
+            if !idle.is_empty() {
+                options.push(form::note(
+                    theme,
+                    tr(
+                        "These grants do nothing: each needs perms: with what it allows, and a channel:, until: or uses: that can be read.",
+                    ),
+                ));
+                for line in idle {
+                    options.push(form::note(theme, line.to_owned()));
+                }
+            }
             let notes = automate::share_notes();
             if !notes.is_empty() {
                 options.push(form::heading(theme, tr("LAST COMMANDS")));

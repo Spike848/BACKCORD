@@ -43,7 +43,8 @@ pub use applications::{ApplicationInput, ApplicationsPage};
 use audit_log::Known;
 pub use audit_log::{
     AUDIT_ACTIONS, AUDIT_PAGE, AuditInput, AuditKind, AuditLine, AuditLogPage, AuditRow,
-    Span as AuditSpan, Words as AuditWords,
+    Span as AuditSpan, Target as AuditTarget, Words as AuditWords, kind as audit_kind,
+    target as audit_target,
 };
 pub use automod::{
     AUTOMOD_PRESETS, AUTOMOD_TIMEOUTS, AutomodForm, AutomodInput, AutomodPage, AutomodText,
@@ -61,9 +62,9 @@ pub use community::{
 };
 pub use engagement::{AFK_TIMEOUTS, BOOSTED, EngagementPage, SETUP_TIPS, WELCOME, WELCOME_STICKER};
 pub use expressions::{
-    EMOJI_NAME_LIMIT, EmojiInput, EmojiPage, EmojiUpload, ExpressionRules, LEVEL_BOOSTS,
-    STICKER_DESCRIPTION_LIMIT, STICKER_NAME_LIMIT, StickerCard, StickerDraft, StickerInput,
-    StickersPage, emoji_name,
+    EMOJI_NAME_LIMIT, EmojiInput, EmojiPage, EmojiUpload, ExpressionRules, HeldDelete,
+    LEVEL_BOOSTS, STICKER_DESCRIPTION_LIMIT, STICKER_NAME_LIMIT, StickerCard, StickerDraft,
+    StickerInput, StickersPage, emoji_name,
 };
 pub use insights::{InsightsInput, InsightsPage};
 pub use invites::{InviteInput, InvitesPage, PAUSE_HOURS, SecurityDraft};
@@ -75,7 +76,7 @@ pub use members::{
 pub use official::{OFFICIAL_DEFAULT_COLOR, OfficialPage};
 pub use ownership::{DeleteAsk, Ownership, OwnershipInput, TransferAsk};
 pub use permissions::{PermissionGroup, PermissionInfo, ROLE_PERMISSIONS, elevated_permissions};
-pub use profile::{DESCRIPTION_LIMIT, ProfilePage, SettingsText};
+pub use profile::{BANNERS, DESCRIPTION_LIMIT, ProfilePage, SettingsText};
 pub use role_input::RoleInput;
 pub use roles::{
     ADD_MEMBERS_LIMIT, AddMembers, DEFAULT_ROLE_COLOR, HOLOGRAPHIC, PermissionLock, ROLE_COLORS,
@@ -107,7 +108,8 @@ pub struct ServerSettings {
     pub nudge: u32,
     /// Leaving refused in a row for unsaved changes. Past [`LEAVE_TRIES`]
     /// the settings close anyway, dropping the draft, so a draft that can't
-    /// be saved or reset never keeps them open.
+    /// be saved or reset never keeps them open; a change to the draft
+    /// starts the count again.
     pub refused: u8,
     /// Delete Server's or Transfer Ownership's dialog, while open.
     pub ownership: Option<Ownership>,
@@ -116,6 +118,10 @@ pub struct ServerSettings {
 /// How many times in a row leaving with unsaved changes shakes the bar
 /// before the settings close anyway, without them.
 pub const LEAVE_TRIES: u8 = 2;
+
+/// What a page without the bar says as leaving it is held back for its
+/// draft, once.
+const UNSAVED: &str = "You have unsaved changes. Save them, or try again to leave without them.";
 
 /// A page of the settings, holding what Discord has and the draft.
 #[derive(Clone, Debug)]
@@ -144,6 +150,17 @@ pub enum Page {
     Insights(Box<InsightsPage>),
 }
 
+/// What kind a server's channel is, which its icon shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListedKind {
+    Text,
+    Announcement,
+    Forum,
+    Media,
+    Voice,
+    Stage,
+}
+
 /// A switch of a settings page: one of Engagement's system messages, by
 /// its bit, or Boost Perks' progress bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,6 +171,8 @@ pub enum SettingsToggle {
     Widget,
     /// Enable Server Tag.
     ServerTag,
+    /// Server Profile's Private Profile.
+    PrivateProfile,
 }
 
 /// A choice from a settings page's lists.
@@ -175,8 +194,16 @@ pub enum SettingsChoice {
     /// place in [`TAG_PALETTES`].
     TagBadge(u8),
     TagColors(usize),
+    /// Its badge's own colours, or any two (primary, secondary), 0xrrggbb.
+    TagDefaultColors,
+    TagCustomColors(u32, u32),
+    /// The server's tag worn on this account's profile, saved as it's made.
+    AdoptTag,
     /// Official Messages' colour, 0xrrggbb, or Default.
     OfficialColor(Option<u32>),
+    /// Server Profile's banner colour, by its place in [`BANNERS`], or the
+    /// icon's own.
+    ProfileBanner(Option<usize>),
 }
 
 impl ServerSettings {
@@ -219,6 +246,167 @@ impl ServerSettings {
         }
     }
 
+    /// Whether a page without the bar holds a draft that isn't saved: an
+    /// open webhook, AutoMod's, a sticker's or a sound's form, or Server
+    /// Template's texts. One Discord is taking isn't.
+    pub fn unsaved(&self) -> bool {
+        !self.saving
+            && match &self.page {
+                Some(Page::Webhooks(page)) => !page.busy && page.edited(),
+                Some(Page::AutoMod(page)) => page.edited(),
+                Some(Page::Stickers(page)) => page.edited(),
+                Some(Page::Soundboard(page)) => !page.busy && page.edited(),
+                Some(Page::Template(page)) => page.unsaved(),
+                _ => false,
+            }
+    }
+
+    /// No answer can come any more: what Discord was taking fails with why,
+    /// the drafts and dialogs stay to be sent again, and what was being
+    /// fetched can be asked for again.
+    pub(super) fn stopped(&mut self) {
+        let error = || STOPPED.to_owned();
+        let mut failed = self.loading();
+        failed |= std::mem::take(&mut self.saving);
+        failed |= self.reading.take().is_some();
+        match &mut self.page {
+            Some(Page::Safety(page)) => page.choosing = None,
+            Some(Page::ServerTag(page)) if page.adopting => {
+                page.adopting = false;
+                page.adopt_error = Some(error());
+            }
+            Some(Page::Emoji(page)) => failed |= page.stopped(),
+            Some(Page::Stickers(page)) => failed |= page.stopped(),
+            Some(Page::Bans(page)) => page.stopped(),
+            Some(Page::AutoMod(page)) => page.stopped(),
+            Some(Page::AuditLog(page)) => page.refused(),
+            Some(Page::Members(page)) => {
+                page.refused(error());
+                if let Some(dialog) = page.bulk.as_mut().filter(|dialog| dialog.sending) {
+                    dialog.sending = false;
+                    dialog.error = Some(error());
+                }
+                if let Some(dialog) = page.prune.as_mut().filter(|dialog| dialog.pruning) {
+                    dialog.pruning = false;
+                    dialog.error = Some(error());
+                }
+            }
+            Some(Page::Roles(page)) => {
+                if let Some(draft) = &mut page.open {
+                    failed |= std::mem::take(&mut draft.clearing_links);
+                    if draft.tab == RoleTab::Members && draft.members.is_none() {
+                        draft.members = Some(Err(error()));
+                    }
+                    if draft.tab == RoleTab::Links && draft.links.is_none() {
+                        draft.links = Some(Err(error()));
+                    }
+                }
+                if let Some(Ok(())) = page.searching()
+                    && let Some(draft) = &mut page.open
+                {
+                    let query = draft.member_search.trim().to_owned();
+                    draft.searched = Some((query, Err(error())));
+                }
+                if let Some(adding) = page.adding.as_mut().filter(|adding| adding.finding) {
+                    adding.finding = false;
+                    adding.failed = Some(error());
+                }
+            }
+            Some(Page::Invites(page))
+                if page.security.as_ref().is_some_and(|draft| draft.saving) =>
+            {
+                page.paused_now(Err(error()));
+            }
+            Some(Page::Webhooks(page)) => {
+                if page.busy {
+                    page.removing = false;
+                    page.loaded(Err(error()));
+                }
+                if let Some(commands) = &mut page.commands
+                    && (commands.busy || (commands.data.is_none() && commands.error.is_none()))
+                {
+                    commands.loaded(Err(error()));
+                }
+            }
+            Some(Page::Soundboard(page)) if page.busy => page.loaded(Err(error())),
+            Some(Page::Applications(page)) if page.busy => {
+                page.busy = false;
+                page.error = Some(error());
+            }
+            Some(Page::Insights(page)) => {
+                let waited = page.asked.take().is_some();
+                if waited && page.shown().is_none() {
+                    page.error = Some(error());
+                }
+            }
+            _ => {}
+        }
+        if failed {
+            *self.page_error() = Some(error());
+        }
+        match &mut self.ownership {
+            Some(Ownership::Delete(ask)) if ask.sending => {
+                ask.sending = false;
+                ask.error = Some(error());
+            }
+            Some(Ownership::Transfer(ask)) if ask.sending || ask.resending => {
+                ask.sending = false;
+                ask.resending = false;
+                ask.error = Some(error());
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether Escape would drop an open form's draft that leaving is still
+    /// to be held back for: it then leaves the page, which says so.
+    pub fn holds_form(&self) -> bool {
+        let form = match &self.page {
+            Some(Page::AutoMod(page)) => page.form.is_some(),
+            Some(Page::Stickers(page)) => page.draft.is_some(),
+            Some(Page::Soundboard(page)) => page.form.is_some() && page.deleting.is_none(),
+            _ => false,
+        };
+        form && self.ownership.is_none() && self.refused == 0 && self.unsaved()
+    }
+
+    /// Holds back what would drop the draft of a page without the bar, the
+    /// first time, saying so where the page shows its errors.
+    fn held(&mut self) -> bool {
+        if self.refused > 0 || !self.unsaved() {
+            return false;
+        }
+        self.refused = 1;
+        *self.page_error() = Some(UNSAVED.to_owned());
+        true
+    }
+
+    /// The draft changed: leaving is held back from the start again.
+    fn edited(&mut self) {
+        self.refused = 0;
+        let error = self.page_error();
+        if error.as_deref() == Some(UNSAVED) {
+            *error = None;
+        }
+    }
+
+    /// Where the page, or the form open on it, shows what went wrong.
+    fn page_error(&mut self) -> &mut Option<String> {
+        match &mut self.page {
+            Some(Page::Webhooks(page)) => &mut page.error,
+            Some(Page::Soundboard(page)) => &mut page.error,
+            Some(Page::AutoMod(page)) => match &mut page.form {
+                Some(form) => &mut form.error,
+                None => &mut page.error,
+            },
+            Some(Page::Stickers(page)) => match &mut page.draft {
+                Some(draft) => &mut draft.error,
+                None => &mut self.error,
+            },
+            _ => &mut self.error,
+        }
+    }
+
     /// Whether the page saves each change as it's made, without the bar.
     pub fn immediate(&self) -> bool {
         matches!(
@@ -247,10 +435,10 @@ impl ServerSettings {
             Page::Official(page) => page.problem(),
             Page::BoostPerks(page) => page.problem(),
             Page::Roles(page) => page.problem(),
-            Page::Community(page) => page.problem(),
             Page::WelcomeScreen(page) => page.problem(),
             Page::Onboarding(page) => page.problem(),
-            Page::Template(_)
+            Page::Community(_)
+            | Page::Template(_)
             | Page::Engagement(_)
             | Page::Emoji(_)
             | Page::Stickers(_)
@@ -288,11 +476,7 @@ impl Application {
             if self.guild_tags(server) {
                 sections.push(SettingsSection::ServerTag);
             }
-            sections.extend([
-                SettingsSection::Engagement,
-                SettingsSection::BoostPerks,
-                SettingsSection::Template,
-            ]);
+            sections.extend([SettingsSection::Engagement, SettingsSection::BoostPerks]);
         }
         // Discord's Expression.
         if self.may(server, Permission::ManageExpressions)
@@ -303,6 +487,10 @@ impl Application {
                 SettingsSection::Stickers,
                 SettingsSection::Soundboard,
             ]);
+        }
+        // Official Messages, on a verified server.
+        if manage && self.server_verified(server) {
+            sections.push(SettingsSection::Official);
         }
         // Discord's People.
         if crate::application::mod_view::MODERATES
@@ -321,8 +509,14 @@ impl Application {
         }
         if manage {
             sections.push(SettingsSection::Invites);
-            // Discord's Moderation.
-            sections.extend([SettingsSection::Safety, SettingsSection::AutoMod]);
+        }
+        // Discord's Apps: Integrations, its Webhooks.
+        if self.may(server, Permission::ManageWebhooks) {
+            sections.push(SettingsSection::Webhooks);
+        }
+        // Discord's Moderation.
+        if manage {
+            sections.push(SettingsSection::Safety);
         }
         if self.may(server, Permission::ViewAuditLog) {
             sections.push(SettingsSection::AuditLog);
@@ -330,17 +524,12 @@ impl Application {
         if self.may(server, Permission::Ban) || self.may(server, Permission::ViewAuditLog) {
             sections.push(SettingsSection::Bans);
         }
-        // Discord's Apps: Official Messages, on a verified server, and
-        // Integrations, its Webhooks.
-        if manage && self.server_verified(server) {
-            sections.push(SettingsSection::Official);
+        // On a Community server it's reached from Safety Setup.
+        if manage {
+            sections.push(SettingsSection::AutoMod);
         }
-        if self.may(server, Permission::ManageWebhooks) {
-            sections.push(SettingsSection::Webhooks);
-        }
-        // Discord's Community: Enable Community, which takes
-        // Administrator, or once it's on, its Overview, Onboarding and
-        // Welcome Screen.
+        // Enable Community, which takes Administrator, or once it's on, its
+        // Overview, Onboarding, Server Insights and Welcome Screen.
         let community = self.community_server(server);
         // Server Insights, read-only, for those who may view them.
         let insights = self.may(server, Permission::ViewInsights);
@@ -348,10 +537,16 @@ impl Application {
             sections.push(SettingsSection::Community);
         }
         if community && manage {
-            sections.extend([SettingsSection::Onboarding, SettingsSection::WelcomeScreen]);
+            sections.push(SettingsSection::Onboarding);
         }
         if insights {
             sections.push(SettingsSection::Insights);
+        }
+        if community && manage {
+            sections.push(SettingsSection::WelcomeScreen);
+        }
+        if manage {
+            sections.push(SettingsSection::Template);
         }
         sections
     }
@@ -373,6 +568,7 @@ impl Application {
         let Some(&section) = self.settings_sections(&server).first() else {
             return vec![];
         };
+        let mut effects = self.leave_expressions();
         self.state.server_settings = Some(ServerSettings {
             server: server.clone(),
             section,
@@ -384,11 +580,51 @@ impl Application {
             refused: 0,
             ownership: None,
         });
-        load(server, section)
+        effects.extend(load(server, section));
+        effects
+    }
+
+    /// Opens a server's Audit Log with only what was done to `user`, by
+    /// their id, called `name`. Settings already open under Mod View stay
+    /// on their page while it holds unsaved changes.
+    pub(super) fn open_audit_log_of(
+        &mut self,
+        server: String,
+        user: String,
+        name: String,
+    ) -> Vec<Effect> {
+        if let Some(settings) = self.state.server_settings.as_mut() {
+            if settings.changed() || settings.saving {
+                settings.nudge = settings.nudge.wrapping_add(1);
+                return vec![];
+            }
+            if settings.ownership.is_some() || settings.held() {
+                return vec![];
+            }
+        }
+        let mut effects = self.leave_expressions();
+        let mut page = AuditLogPage::of(user, name);
+        let query = page.ask(None);
+        self.state.server_settings = Some(ServerSettings {
+            server: server.clone(),
+            section: SettingsSection::AuditLog,
+            page: Some(Page::AuditLog(Box::new(page))),
+            reading: None,
+            saving: false,
+            error: None,
+            nudge: 0,
+            refused: 0,
+            ownership: None,
+        });
+        effects.extend(query.map(|query| {
+            Effect::Backend(Command::Discord(DiscordCommand::AuditLog { server, query }))
+        }));
+        effects
     }
 
     /// Goes to another page, unless the draft has changes, which the bar
-    /// asks to reset or save first.
+    /// asks to reset or save first; a page without the bar holds its draft
+    /// back once.
     pub(super) fn server_settings_section(&mut self, section: SettingsSection) -> Vec<Effect> {
         let Some(server) = self
             .state
@@ -405,38 +641,58 @@ impl Application {
             return vec![];
         };
         if settings.section == section {
+            // A page Discord didn't send is asked for again.
+            if settings.page.is_none() && settings.error.take().is_some() {
+                return load(server, section);
+            }
             return vec![];
         }
         if settings.changed() || settings.saving {
             settings.nudge = settings.nudge.wrapping_add(1);
             return vec![];
         }
+        if settings.held() {
+            return vec![];
+        }
+        let mut effects = self.leave_expressions();
+        let Some(settings) = self.state.server_settings.as_mut() else {
+            return effects;
+        };
+        settings.refused = 0;
         settings.section = section;
         settings.ownership = None;
         settings.page = None;
         settings.reading = None;
         settings.error = None;
-        load(server, section)
+        effects.extend(load(server, section));
+        effects
     }
 
     /// Closes the settings, unless the draft has changes: those shake the
-    /// bar, and past [`LEAVE_TRIES`] the settings close without them.
-    pub(super) fn close_server_settings(&mut self) {
+    /// bar, and past [`LEAVE_TRIES`] the settings close without them. A
+    /// page without the bar holds its draft back once. What Undo could
+    /// still put back on Emoji or Stickers is deleted.
+    pub(super) fn close_server_settings(&mut self) -> Vec<Effect> {
         let Some(settings) = self.state.server_settings.as_mut() else {
-            return;
+            return vec![];
         };
+        if settings.held() {
+            return vec![];
+        }
         if (settings.changed() || settings.saving) && settings.refused < LEAVE_TRIES {
             settings.refused += 1;
             settings.nudge = settings.nudge.wrapping_add(1);
-            return;
+            return vec![];
         }
         // Not while Discord deletes the server or gives it away.
         if let Some(Ownership::Delete(DeleteAsk { sending: true, .. }))
         | Some(Ownership::Transfer(TransferAsk { sending: true, .. })) = &settings.ownership
         {
-            return;
+            return vec![];
         }
+        let effects = self.leave_expressions();
         self.state.server_settings = None;
+        effects
     }
 
     pub(super) fn server_settings_loaded(
@@ -445,6 +701,17 @@ impl Application {
         section: SettingsSection,
         result: Result<ServerSettingsPage, String>,
     ) -> Vec<Effect> {
+        // A Community server's Safety Setup counts AutoMod's rules on its
+        // checklist.
+        if section == SettingsSection::AutoMod
+            && let Ok(ServerSettingsPage::AutoMod(rules)) = &result
+            && let Some(settings) = self.state.server_settings.as_mut()
+            && settings.server == server
+            && let Some(Page::Safety(page)) = &mut settings.page
+        {
+            page.automod = Some(automod::enabled(rules));
+            return vec![];
+        }
         let waiting = |settings: &ServerSettings| {
             settings.server == server && settings.section == section && settings.loading()
         };
@@ -477,8 +744,12 @@ impl Application {
             Ok(page) => settings.page = page,
             Err(error) => settings.error = Some(error),
         }
+        let counted = matches!(&settings.page, Some(Page::Safety(page)) if page.community());
         #[cfg(feature = "discord")]
         self.follow_emojis();
+        if counted {
+            return load(server, SettingsSection::AutoMod);
+        }
         if !apps {
             return vec![];
         }
@@ -503,6 +774,8 @@ impl Application {
             AuditInput::User(user) => page.filter(user, page.action),
             AuditInput::Action(action) => page.filter(page.user.clone(), action),
             AuditInput::More => page.more(),
+            AuditInput::Retry => page.retry(),
+            AuditInput::Anyone => page.anyone(),
             AuditInput::Toggle(row) => {
                 page.toggle(row);
                 None
@@ -514,6 +787,13 @@ impl Application {
             })
             .into_iter()
             .collect()
+    }
+
+    /// The rows Audit Log would show of `log`, newest first, for Mod View.
+    pub(super) fn audit_rows(&self, server: &str, log: AuditLog) -> Vec<AuditRow> {
+        let mut page = AuditLogPage::default();
+        page.take(&AuditQuery::default(), log, &Known { app: self, server });
+        page.rows
     }
 
     /// The audit log page asked for, unless another was asked for since.
@@ -528,6 +808,14 @@ impl Application {
                 && matches!(&settings.page, Some(Page::AuditLog(page))
                     if page.asking.as_ref() == Some(&query))
         };
+        // What was done to one member, unless the page asks it, is Mod
+        // View's.
+        if let Some(user) = &query.target
+            && !self.state.server_settings.as_ref().is_some_and(asked)
+        {
+            self.mod_view_audited(&server, user, result);
+            return;
+        }
         let Some(settings) = self.state.server_settings.as_mut().filter(|s| asked(s)) else {
             return;
         };
@@ -552,13 +840,24 @@ impl Application {
 
     /// Changes a text of the page's draft.
     pub(super) fn write_server_setting(&mut self, field: SettingsText, text: String) {
+        // Whether a trait's custom emoji moves, which its key doesn't say.
+        let animated = matches!(field, SettingsText::TraitEmoji(_))
+            && text.rsplit_once(':').is_some_and(|(_, id)| {
+                self.emoji_by_id(&std::collections::HashSet::from([id]))
+                    .iter()
+                    .any(|emoji| emoji.animated)
+            });
         match (self.editable_page(), field) {
+            (Some(Page::Profile(page)), SettingsText::TraitEmoji(index)) => {
+                page.choose_emoji(index, &text, animated);
+            }
             (Some(Page::ServerTag(page)), SettingsText::Tag) => page.write(&text),
             (Some(Page::Official(page)), SettingsText::OfficialColor) => page.write(&text),
-            (Some(Page::BoostPerks(page)), SettingsText::Vanity) => page.vanity = text,
-            (Some(Page::Profile(page)), SettingsText::Name | SettingsText::Description) => {
-                page.write(field, text);
-            }
+            (Some(Page::BoostPerks(page)), SettingsText::Vanity) => page.write_vanity(&text),
+            (
+                Some(Page::Profile(page)),
+                SettingsText::Name | SettingsText::Description | SettingsText::Trait(_),
+            ) => page.write(field, text),
             _ => {}
         }
     }
@@ -571,6 +870,9 @@ impl Application {
                 page.progress_bar = !page.progress_bar;
             }
             (Some(Page::ServerTag(page)), SettingsToggle::ServerTag) => page.toggle(),
+            (Some(Page::Profile(page)), SettingsToggle::PrivateProfile) if page.may_hide() => {
+                page.private = !page.private;
+            }
             (Some(Page::Engagement(page)), SettingsToggle::Widget) => {
                 if let Some(widget) = &mut page.widget {
                     widget.enabled = !widget.enabled;
@@ -592,8 +894,23 @@ impl Application {
             page.choose(*color);
             return vec![];
         }
+        if let (Some(Page::Profile(page)), SettingsChoice::ProfileBanner(color)) =
+            (self.editable_page(), &choice)
+        {
+            page.banner = color
+                .and_then(|index| BANNERS.get(index))
+                .map(|color| (*color).to_owned());
+            return vec![];
+        }
+        if matches!(choice, SettingsChoice::AdoptTag) {
+            return self.adopt_server_tag();
+        }
         if let Some(Page::ServerTag(page)) = self.editable_page() {
             match choice {
+                SettingsChoice::TagDefaultColors => page.default_colors(),
+                SettingsChoice::TagCustomColors(primary, secondary) => {
+                    page.custom_colors(primary, secondary);
+                }
                 SettingsChoice::TagBadge(badge) => page.choose_badge(badge),
                 SettingsChoice::TagColors(palette) => page.choose_colors(palette),
                 _ => {}
@@ -645,6 +962,65 @@ impl Application {
         }
         let _ = server;
         MfaRule::NotOwner
+    }
+
+    /// How many of the channels an onboarding setup counts everyone sees, and
+    /// in how many of those @everyone may send messages.
+    pub fn onboarding_reach(
+        &self,
+        server: &str,
+        setup: &crate::chat::OnboardingSetup,
+    ) -> (usize, usize) {
+        #[cfg(feature = "discord")]
+        if let Some((known, _, _)) = self.discord_place(server) {
+            let seen: Vec<_> = setup
+                .counted()
+                .into_iter()
+                .filter_map(|id| known.channel(id))
+                .filter(|channel| !known.private(channel))
+                .collect();
+            let writable = seen
+                .iter()
+                .filter(|channel| known.may_send(channel, "", &[]))
+                .count();
+            return (seen.len(), writable);
+        }
+        let _ = (server, setup);
+        (0, 0)
+    }
+
+    /// The permissions Discord calls risky that a server's @everyone has, by
+    /// the names their switches have.
+    pub fn everyone_risks(&self, server: &str) -> Vec<&'static str> {
+        #[cfg(feature = "discord")]
+        if let Some((known, _, _)) = self.discord_place(server) {
+            use backcord_discord::ready::permission::*;
+            const RISKY: u64 = ADMINISTRATOR
+                | KICK_MEMBERS
+                | BAN_MEMBERS
+                | MANAGE_GUILD
+                | MANAGE_CHANNELS
+                | MANAGE_ROLES
+                | MANAGE_MESSAGES
+                | MANAGE_GUILD_EXPRESSIONS
+                | CREATE_GUILD_EXPRESSIONS
+                | MANAGE_EVENTS
+                | CREATE_EVENTS
+                | MODERATE_MEMBERS
+                | MENTION_EVERYONE;
+            // @everyone's role has the server's own id.
+            let held = discord::parse_server(server)
+                .and_then(|guild| known.roles.get(guild))
+                .map_or(0, |held| held & RISKY);
+            return ROLE_PERMISSIONS
+                .iter()
+                .flat_map(|group| group.permissions)
+                .filter(|permission| held & (1u64 << permission.bit) != 0)
+                .map(|permission| permission.title)
+                .collect();
+        }
+        let _ = server;
+        vec![]
     }
 
     /// Sends a choice on Safety Setup, which shows while Discord takes it.
@@ -699,6 +1075,7 @@ impl Application {
                 None
             }
             BanInput::Search => page.search().map(BansAction::Search),
+            BanInput::Retry => page.retry(),
             BanInput::Page(to) => page.go(to).map(BansAction::More),
             BanInput::Open(user) => {
                 if page.bans.iter().any(|ban| ban.user.id == user) {
@@ -734,6 +1111,7 @@ impl Application {
             return vec![];
         };
         let server = settings.server.clone();
+        settings.edited();
         let Some(Page::AutoMod(page)) = settings.page.as_mut() else {
             return vec![];
         };
@@ -785,13 +1163,7 @@ impl Application {
         };
         let next = match result {
             Ok(bans) => page.take(bans, searched),
-            Err(error) => {
-                let next = page.fetched();
-                if let Some(settings) = self.state.server_settings.as_mut() {
-                    settings.error = Some(error);
-                }
-                next
-            }
+            Err(error) => page.refused(searched, error),
         };
         next.map(|query| {
             Effect::Backend(Command::Discord(DiscordCommand::Bans {
@@ -859,14 +1231,15 @@ impl Application {
             .unwrap_or_default()
     }
 
-    /// The open page, unless Discord is taking its changes.
+    /// The open page to change, unless Discord is taking its changes.
     fn editable_page(&mut self) -> Option<&mut Page> {
-        self.state
+        let settings = self
+            .state
             .server_settings
             .as_mut()
-            .filter(|settings| !settings.saving)?
-            .page
-            .as_mut()
+            .filter(|settings| !settings.saving)?;
+        settings.edited();
+        settings.page.as_mut()
     }
 
     /// Reads a picture chosen for the server: its icon on Server Profile,
@@ -896,6 +1269,9 @@ impl Application {
                 page.unlocked(kind)
             }
             (Some(Page::Roles(page)), ServerPicture::RoleIcon) => page.icon_editable(&rules),
+            (Some(Page::Webhooks(page)), ServerPicture::Webhook) => {
+                page.open.is_some() && !page.busy
+            }
             (Some(Page::Emoji(page)), ServerPicture::Emoji) => {
                 creates && page.upload.is_none() && (page.free(false) > 0 || page.free(true) > 0)
             }
@@ -908,6 +1284,7 @@ impl Application {
         if !fits {
             return vec![];
         }
+        settings.edited();
         settings.reading = Some((kind, path.clone()));
         settings.error = None;
         vec![Effect::Backend(Command::Discord(
@@ -995,6 +1372,15 @@ impl Application {
                 }
                 None
             }
+            (Some(Page::Webhooks(_)), ServerPicture::Webhook) if gif => {
+                Some("A webhook's avatar can't be animated.".to_owned())
+            }
+            (Some(Page::Webhooks(page)), ServerPicture::Webhook) => {
+                if let Some(draft) = &mut page.open {
+                    draft.avatar = PictureEdit::New(picked);
+                }
+                None
+            }
             // The dialog opens with the picture, named after its file.
             (Some(Page::Emoji(page)), ServerPicture::Emoji) => {
                 let stem = path.file_stem().unwrap_or_default().to_string_lossy();
@@ -1040,6 +1426,7 @@ impl Application {
         {
             settings.reading = None;
         }
+        settings.edited();
         let (edit, kept) = match (&mut settings.page, kind) {
             (Some(Page::Profile(page)), ServerPicture::Icon) => {
                 (&mut page.icon, page.original.icon.is_some())
@@ -1062,6 +1449,12 @@ impl Application {
                 };
                 draft.emoji = None;
                 (&mut draft.icon, kept)
+            }
+            (Some(Page::Webhooks(page)), ServerPicture::Webhook) if !page.busy => {
+                let Some(draft) = &mut page.open else {
+                    return;
+                };
+                (&mut draft.avatar, true)
             }
             _ => return,
         };
@@ -1087,7 +1480,9 @@ impl Application {
         settings.refused = 0;
         match &mut settings.page {
             Some(Page::Profile(page)) => page.undo(),
-            Some(Page::ServerTag(page)) => *page = TagPage::new(page.original.clone()),
+            Some(Page::ServerTag(page)) => {
+                *page = TagPage::new(page.original.clone()).carry(page);
+            }
             Some(Page::Official(page)) => *page = OfficialPage::new(page.original),
             Some(Page::Engagement(page)) => *page = EngagementPage::new(page.original.clone()),
             Some(Page::BoostPerks(page)) => *page = BoostPage::new(page.original.clone()),
@@ -1111,6 +1506,16 @@ impl Application {
                 | Page::Insights(_),
             )
             | None => {}
+        }
+    }
+
+    /// The open settings and Events dialog wait for no answer any more.
+    pub(super) fn server_dialogs_stopped(&mut self) {
+        if let Some(settings) = &mut self.state.server_settings {
+            settings.stopped();
+        }
+        if let Some(dialog) = &mut self.state.events_dialog {
+            dialog.stopped();
         }
     }
 
@@ -1172,6 +1577,11 @@ impl Application {
                         new.follow_uses(&was.original);
                         Some(Page::BoostPerks(new))
                     }
+                    // AutoMod's rules on the checklist stay counted.
+                    (Some(Page::Safety(mut new)), Some(Page::Safety(was))) => {
+                        new.automod = was.automod;
+                        Some(Page::Safety(new))
+                    }
                     (new, _) => new,
                 };
             }
@@ -1191,22 +1601,31 @@ impl Application {
             .state
             .server_settings
             .as_mut()
-            .filter(|settings| settings.server == server && !settings.saving)
+            .filter(|settings| settings.server == server)
         else {
             return;
         };
+        // While a save is under way too: one that then fails on a later part
+        // leaves what Discord did take, which isn't a change any more.
+        let saving = settings.saving;
         match &mut settings.page {
             Some(Page::Engagement(page)) => page.follow(changed),
-            Some(Page::BoostPerks(page)) => page.follow(changed),
+            Some(Page::BoostPerks(page)) => {
+                if saving {
+                    page.landed(&changed);
+                }
+                page.follow(changed);
+            }
             Some(Page::Safety(page)) => page.settings = changed,
+            // The slots follow the boost level.
+            Some(Page::Emoji(page)) => page.settings = changed,
+            Some(Page::Stickers(page)) => page.settings = changed,
             Some(Page::Invites(page)) => page.settings = changed,
             Some(Page::Community(page)) => page.follow(changed),
             Some(Page::ServerTag(page)) => page.follow(&changed.features),
             Some(Page::Official(page)) => page.follow(changed.official_color),
             Some(
                 Page::Profile(_)
-                | Page::Emoji(_)
-                | Page::Stickers(_)
                 | Page::Members(_)
                 | Page::Roles(_)
                 | Page::AutoMod(_)
@@ -1230,6 +1649,11 @@ impl Application {
     /// elsewhere that the draft didn't.
     #[cfg(feature = "discord")]
     pub(super) fn follow_server_settings(&mut self) -> Vec<Effect> {
+        // While Discord is away the draft waits for it, rather than closing
+        // with the settings.
+        if !self.state.discord_online {
+            return vec![];
+        }
         let Some(server) = self
             .state
             .server_settings
@@ -1264,6 +1688,40 @@ impl Application {
             page.follow(name, icon);
         }
         self.follow_emojis()
+    }
+
+    /// Every text and voice channel of a server with what kind it is, which
+    /// AutoMod's exemptions list: the text ones first, in the sidebar's
+    /// order.
+    pub fn settings_kinds(&self, server: &str) -> Vec<(String, String, ListedKind)> {
+        #[cfg(feature = "discord")]
+        if let Some((known, _, _)) = self.discord_place(server) {
+            let mut found = Vec::new();
+            for (voice, channels) in [(false, &known.text_channels), (true, &known.voice_channels)]
+            {
+                let mut channels: Vec<_> = channels.iter().collect();
+                channels.sort_by_key(|channel| (channel.position, channel.id.clone()));
+                found.extend(channels.into_iter().map(|channel| {
+                    let kind = if voice && channel.stage {
+                        ListedKind::Stage
+                    } else if voice {
+                        ListedKind::Voice
+                    } else if channel.media {
+                        ListedKind::Media
+                    } else if channel.forum.is_some() {
+                        ListedKind::Forum
+                    } else if channel.announcement {
+                        ListedKind::Announcement
+                    } else {
+                        ListedKind::Text
+                    };
+                    (channel.id.clone(), channel.name.clone(), kind)
+                }));
+            }
+            return found;
+        }
+        let _ = server;
+        vec![]
     }
 
     /// The text channels a server's system messages may go to, or its
@@ -1437,6 +1895,16 @@ impl Application {
         false
     }
 
+    /// Whether a Discord server has onboarding on, as its snapshot says.
+    pub fn server_onboarding(&self, server: &str) -> bool {
+        #[cfg(feature = "discord")]
+        if let Some((known, _, _)) = self.discord_place(server) {
+            return known.server.onboarding;
+        }
+        let _ = server;
+        false
+    }
+
     /// Something done on a Community page or Server Template: the draft
     /// changes, or what acts at once goes to Discord, waiting as a save
     /// does.
@@ -1449,6 +1917,11 @@ impl Application {
         else {
             return vec![];
         };
+        // Sync gives the title and description back as Discord has them.
+        if matches!(input, CommunityInput::TemplateSync) && settings.held() {
+            return vec![];
+        }
+        settings.edited();
         let change = match settings.page.as_mut() {
             Some(Page::Community(page)) => page.input(input),
             Some(Page::WelcomeScreen(page)) => {

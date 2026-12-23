@@ -90,6 +90,10 @@ events! {
     /// Someone was banned from a server, or unbanned.
     GuildBanAdd = "GUILD_BAN_ADD",
     GuildBanRemove = "GUILD_BAN_REMOVE",
+    /// An application to join a server made, reviewed or taken back.
+    GuildJoinRequestCreate = "GUILD_JOIN_REQUEST_CREATE",
+    GuildJoinRequestUpdate = "GUILD_JOIN_REQUEST_UPDATE",
+    GuildJoinRequestDelete = "GUILD_JOIN_REQUEST_DELETE",
     GuildRoleCreate = "GUILD_ROLE_CREATE",
     GuildRoleUpdate = "GUILD_ROLE_UPDATE",
     GuildRoleDelete = "GUILD_ROLE_DELETE",
@@ -186,6 +190,10 @@ events! {
     UserConnectionsUpdate = "USER_CONNECTIONS_UPDATE",
     /// This account's progress in a quest changed: `user_status`.
     QuestsUserStatusUpdate = "QUESTS_USER_STATUS_UPDATE",
+    /// Discord suggests someone as a friend: the suggestion.
+    FriendSuggestionCreate = "FRIEND_SUGGESTION_CREATE",
+    /// It no longer does: `suggested_user_id`.
+    FriendSuggestionDelete = "FRIEND_SUGGESTION_DELETE",
     /// When this account may accept quests again changed:
     /// `quest_enrollment_blocked_until`.
     QuestsUserCompletionUpdate = "QUESTS_USER_COMPLETION_UPDATE",
@@ -241,6 +249,9 @@ mod tests {
             ("GUILD_MEMBER_LIST_UPDATE", Event::GuildMemberListUpdate),
             ("GUILD_BAN_ADD", Event::GuildBanAdd),
             ("GUILD_BAN_REMOVE", Event::GuildBanRemove),
+            ("GUILD_JOIN_REQUEST_CREATE", Event::GuildJoinRequestCreate),
+            ("GUILD_JOIN_REQUEST_UPDATE", Event::GuildJoinRequestUpdate),
+            ("GUILD_JOIN_REQUEST_DELETE", Event::GuildJoinRequestDelete),
             ("GUILD_ROLE_CREATE", Event::GuildRoleCreate),
             ("GUILD_ROLE_UPDATE", Event::GuildRoleUpdate),
             ("GUILD_ROLE_DELETE", Event::GuildRoleDelete),
@@ -356,6 +367,8 @@ mod tests {
             ("USER_GUILD_SETTINGS_UPDATE", Event::UserGuildSettingsUpdate),
             ("USER_CONNECTIONS_UPDATE", Event::UserConnectionsUpdate),
             ("QUESTS_USER_STATUS_UPDATE", Event::QuestsUserStatusUpdate),
+            ("FRIEND_SUGGESTION_CREATE", Event::FriendSuggestionCreate),
+            ("FRIEND_SUGGESTION_DELETE", Event::FriendSuggestionDelete),
             (
                 "QUESTS_USER_COMPLETION_UPDATE",
                 Event::QuestsUserCompletionUpdate,

@@ -47,16 +47,21 @@ SolidCompression=yes
 ; uninstall closes it rather than asking.
 CloseApplications=force
 RestartApplications=no
+; In Windows' language when it's one of these, asking only otherwise.
+ShowLanguageDialog=auto
 #ifdef LicenseFile
 LicenseFile={#LicenseFile}
 #endif
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "italian"; MessagesFile: "compiler:Languages\Italian.isl"
 
 [CustomMessages]
 english.StartOnSignIn=Start BACKCORD automatically when Windows starts
 english.StartOnSignInGroup=Startup:
+italian.StartOnSignIn=Avvia BACKCORD automaticamente all'avvio di Windows
+italian.StartOnSignInGroup=Avvio:
 
 [Tasks]
 Name: "startonsignin"; Description: "{cm:StartOnSignIn}"; GroupDescription: "{cm:StartOnSignInGroup}"
@@ -71,9 +76,11 @@ Name: "{autoprograms}\BACKCORD"; Filename: "{app}\backcord.exe"
 Name: "{autodesktop}\BACKCORD"; Filename: "{app}\backcord.exe"; Tasks: desktopicon
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "BACKCORD"; ValueData: """{app}\backcord.exe"" --background"; Tasks: startonsignin
+; Not in a silent run, as an update from inside BACKCORD is: Setup ticks the
+; first install's tasks again, which would undo turning it off in Settings.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "BACKCORD"; ValueData: """{app}\backcord.exe"" --background"; Tasks: startonsignin; Check: not WizardSilent
 ; Chosen here, it starts even if Task Manager had turned it off before.
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"; ValueType: none; ValueName: "BACKCORD"; Flags: deletevalue dontcreatekey; Tasks: startonsignin
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"; ValueType: none; ValueName: "BACKCORD"; Flags: deletevalue dontcreatekey; Tasks: startonsignin; Check: not WizardSilent
 ; BACKCORD's own links open here; claiming Discord's stays the person's choice.
 Root: HKCU; Subkey: "Software\Classes\backcord"; ValueType: string; ValueName: ""; ValueData: "URL:BACKCORD Protocol"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\backcord"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Flags: uninsdeletekey

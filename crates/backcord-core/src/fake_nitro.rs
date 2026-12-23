@@ -73,18 +73,19 @@ pub fn sticker_message(sticker: &Sticker, settings: FakeNitro) -> Option<String>
 
 /// `text`, as [`crate::chat::wire_emoji`] left it, with each `:name:` of an
 /// emoji among `locked` as the link to its picture, apart from what's
-/// around it. Code keeps its text.
+/// around it. Code and web addresses keep their text.
 pub fn wire(text: &str, locked: &[CustomEmoji], settings: FakeNitro) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut code = false;
     let mut rest = text;
     while let Some(next) = rest.chars().next() {
-        if next == '`' {
-            code = !code;
+        if let Some(end) = crate::links::as_written(rest, 0) {
+            out.push_str(&rest[..end]);
+            rest = &rest[end..];
+            continue;
         }
         // One picked into the field is in Discord's form, which names it by
         // id; one written by hand, by its `:name:`.
-        let picked = (!code && next == '<')
+        let picked = (next == '<')
             .then(|| {
                 locked.iter().find_map(|emoji| {
                     let tag = crate::emoji::tag(emoji);
@@ -93,7 +94,7 @@ pub fn wire(text: &str, locked: &[CustomEmoji], settings: FakeNitro) -> String {
             })
             .flatten();
         let written = || {
-            if code || next != ':' || out.ends_with('<') || out.ends_with("<a") {
+            if next != ':' || out.ends_with('<') || out.ends_with("<a") {
                 return None;
             }
             let end = rest[1..].find(':')?;
@@ -168,6 +169,10 @@ pub fn linked_emoji(link: &str) -> Option<Linked<'_>> {
 
 /// The id of the emoji whose picture an embedded picture's address shows:
 /// Discord's, or its media proxy's copy of one, which keeps the path.
+#[cfg_attr(
+    not(feature = "discord"),
+    allow(dead_code, reason = "only Discord uses it")
+)]
 fn embedded_emoji(url: &str) -> Option<&str> {
     let (_, rest) = url.split_once("/emojis/")?;
     let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
@@ -194,14 +199,16 @@ pub fn shown(content: &str) -> Cow<'_, str> {
         return Cow::Borrowed(content);
     }
     let mut out = String::with_capacity(content.len());
-    let mut code = false;
     let mut rest = content;
     let mut changed = false;
     while let Some(next) = rest.chars().next() {
         if next == '`' {
-            code = !code;
+            let end = crate::blocks::past_code(rest, 0);
+            out.push_str(&rest[..end]);
+            rest = &rest[end..];
+            continue;
         }
-        if !code && next == '[' {
+        if next == '[' {
             // `[label](link)`
             if let Some((label, after)) = rest[1..].split_once("](")
                 && !label.contains(['[', '\n'])
@@ -218,8 +225,7 @@ pub fn shown(content: &str) -> Cow<'_, str> {
                 continue;
             }
         }
-        if !code
-            && (rest.starts_with("https://") || rest.starts_with("http://"))
+        if (rest.starts_with("https://") || rest.starts_with("http://"))
             && !out.ends_with('<')
             && !out.ends_with("](")
         {
@@ -452,12 +458,15 @@ mod tests {
             preview_url: Some(url.into()),
             view_url: None,
             still_url: None,
+            placeholder: None,
+            shown_size: None,
             video_url: None,
             link_url: None,
             animated: false,
             shown,
             spoiler: false,
             description: None,
+            ..Default::default()
         };
         let link = "https://cdn.discordapp.com/emojis/5.webp?size=48&name=talk";
         let proxied = "https://media.discordapp.net/emojis/5.webp?size=48&name=talk";

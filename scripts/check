@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Formatting, doc links, Clippy, tests and a smoke run of the default build,
-# the window with Discord; --matrix adds the builds with Matrix.
+# Formatting, doc links, the crates' security advisories (where cargo-audit is
+# installed), Clippy, tests and a smoke run of the default build, the window
+# with Discord; --matrix adds the builds with Matrix.
 # Usage: scripts/check [--fast] [--matrix]
 # --fast builds with the `fast` profile, which local work uses. Each step
 # prints `=== step` and `rc=N` when it ends; its full output is in
@@ -54,10 +55,18 @@ run() {
 }
 
 clippy=(cargo clippy --locked "${profile[@]}" --all-targets)
-steps=(fmt doc-links clippy test build smoke)
+steps=(fmt doc-links font-notices audit clippy test build smoke)
 
 run fmt cargo fmt --all -- --check
 run doc-links scripts/check-doc-links
+run font-notices python3 testing/test_font_notices.py
+# The crates in Cargo.lock with a known hole; .cargo/audit.toml has the
+# exceptions.
+if command -v cargo-audit >/dev/null; then
+  run audit cargo audit
+else
+  echo "=== audit: skipped, as cargo-audit isn't installed"
+fi
 run clippy "${clippy[@]}" --workspace -- -D warnings
 run test cargo test --locked "${profile[@]}" --workspace
 run build cargo build --locked "${profile[@]}" --workspace

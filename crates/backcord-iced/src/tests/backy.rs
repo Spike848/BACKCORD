@@ -246,6 +246,11 @@ fn purge_selected_keeps_what_is_protected_and_deletes_the_rest() {
     assert!(shows(&app, "3 SELECTED"));
     app.client.sent.clear();
     backy(&mut app, Event::Purge);
+    assert_eq!(purged(&app), None, "it asks first");
+    backy(&mut app, Event::ConfirmPurge(false));
+    assert_eq!(purged(&app), None);
+    backy(&mut app, Event::Purge);
+    backy(&mut app, Event::ConfirmPurge(true));
     assert_eq!(
         purged(&app).expect("the purge goes to the core"),
         ["1", "4"],
@@ -298,17 +303,20 @@ fn purge_selected_keeps_what_is_protected_and_deletes_the_rest() {
     set(&mut app, Setting::Target(2));
     backy(&mut app, Event::PickShown(true));
     backy(&mut app, Event::Purge);
+    backy(&mut app, Event::ConfirmPurge(true));
     assert_eq!(purged(&app).unwrap(), ["1"]);
     change(&mut app, |state| state.sent_purge = None);
     set(&mut app, Setting::Target(1));
     backy(&mut app, Event::PickShown(true));
     backy(&mut app, Event::Purge);
+    backy(&mut app, Event::ConfirmPurge(true));
     assert_eq!(purged(&app).unwrap(), ["5"], "DMs only");
     change(&mut app, |state| state.sent_purge = None);
     set(&mut app, Setting::ProtectDms(true));
     app.client.sent.clear();
     backy(&mut app, Event::PickShown(true));
     backy(&mut app, Event::Purge);
+    backy(&mut app, Event::ConfirmPurge(true));
     assert_eq!(purged(&app), None, "nothing left to purge");
 }
 

@@ -52,35 +52,27 @@ impl Compositor {
         compatible_window: Option<W>,
         shell: Shell,
     ) -> Result<Self, Error> {
-        // BACKCORD port: on Windows, DX12 presents through DirectComposition,
-        // whose swap chains carry their alpha to the desktop, so a
-        // transparent window (the game overlay) shows what's under it. A
-        // swap chain made on the window's handle, as stock does, is opaque.
-        #[cfg(windows)]
-        let backend_options = wgpu::BackendOptions {
-            dx12: wgpu::Dx12BackendOptions {
-                presentation_system: wgpu::wgt::Dx12SwapchainKind::DxgiFromVisual
-                    .with_env(),
-                ..wgpu::Dx12BackendOptions::default()
-            },
-            ..wgpu::BackendOptions::default()
-        };
-        #[cfg(not(windows))]
-        let backend_options = wgpu::BackendOptions::default();
+        Self::request_from(settings, compatible_window, shell, None).await
+    }
 
-        let instance = wgpu::util::new_instance_with_webgpu_detection(
-            &wgpu::InstanceDescriptor {
-                backends: settings.backends,
-                flags: if cfg!(feature = "strict-assertions") {
-                    wgpu::InstanceFlags::debugging()
-                } else {
-                    wgpu::InstanceFlags::empty()
-                },
-                backend_options,
-                ..Default::default()
-            },
-        )
-        .await;
+    /// BACKCORD port: [`Self::request`], with the instance and adapters
+    /// `ready` holds when they were found before.
+    async fn request_from<W: compositor::Window>(
+        settings: Settings,
+        compatible_window: Option<W>,
+        shell: Shell,
+        ready: Option<crate::ahead::Ready>,
+    ) -> Result<Self, Error> {
+        let (instance, adapters) = match ready {
+            Some(ready) => (ready.instance, ready.adapters),
+            None => (
+                wgpu::util::new_instance_with_webgpu_detection(&instance(
+                    settings.backends,
+                ))
+                .await,
+                Vec::new(),
+            ),
+        };
 
         log::info!("{settings:#?}");
 
@@ -115,9 +107,19 @@ impl Compositor {
         #[cfg(windows)]
         let preferred = compatible_surface
             .as_ref()
-            .and_then(|surface| dx12_adapter(&instance, surface, &adapter_options));
+            .and_then(|surface| {
+                let adapters = if adapters.is_empty() {
+                    instance.enumerate_adapters(wgpu::Backends::DX12)
+                } else {
+                    adapters
+                };
+                dx12_adapter(adapters, surface, &adapter_options)
+            });
         #[cfg(not(windows))]
-        let preferred = None;
+        let preferred = {
+            drop(adapters);
+            None
+        };
 
         let adapter = match preferred {
             Some(adapter) => adapter,
@@ -127,6 +129,19 @@ impl Compositor {
         };
 
         log::info!("Selected: {:#?}", adapter.get_info());
+
+        // BACKCORD port: Windows' WARP, a GPU played by the processor, is
+        // slower than tiny-skia: better no adapter, and the app draws with
+        // that. Chosen with `WGPU_BACKEND`, it's taken.
+        if cfg!(windows)
+            && adapter.get_info().device_type == wgpu::DeviceType::Cpu
+            && wgpu::Backends::from_env().is_none()
+        {
+            return Err(Error::NoAdapterFound(format!(
+                "only {}, which draws on the processor",
+                adapter.get_info().name
+            )));
+        }
 
         let (format, alpha_mode) = compatible_surface
             .as_ref()
@@ -191,6 +206,10 @@ impl Compositor {
             "{:?} {format:?} {alpha_mode:?}",
             adapter.get_info().backend
         );
+        *crate::ADAPTER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            adapter.get_info().name;
 
         #[cfg(target_arch = "wasm32")]
         let limits = [wgpu::Limits::downlevel_webgl2_defaults()
@@ -226,7 +245,7 @@ impl Compositor {
             match result {
                 Ok((device, queue)) => {
                     // BACKCORD port: its errors logged, not a panic.
-                    crate::errors::watch(&device);
+                    crate::errors::watch_window(&device);
                     let engine = Engine::new(
                         &adapter,
                         device,
@@ -255,11 +274,42 @@ impl Compositor {
     }
 }
 
-/// BACKCORD port: a DX12 adapter that can draw on `surface`, of the kind
-/// the power preference asks for first, as wgpu ranks them.
+/// BACKCORD port: how every instance for a window is made, for `backends`.
+pub(crate) fn instance(backends: wgpu::Backends) -> wgpu::InstanceDescriptor {
+    // On Windows, DX12 presents through DirectComposition, whose swap
+    // chains carry their alpha to the desktop, so a transparent window (the
+    // game overlay) shows what's under it. A swap chain made on the
+    // window's handle, as stock does, is opaque.
+    #[cfg(windows)]
+    let backend_options = wgpu::BackendOptions {
+        dx12: wgpu::Dx12BackendOptions {
+            presentation_system: wgpu::wgt::Dx12SwapchainKind::DxgiFromVisual
+                .with_env(),
+            ..wgpu::Dx12BackendOptions::default()
+        },
+        ..wgpu::BackendOptions::default()
+    };
+    #[cfg(not(windows))]
+    let backend_options = wgpu::BackendOptions::default();
+
+    wgpu::InstanceDescriptor {
+        backends,
+        flags: if cfg!(feature = "strict-assertions") {
+            wgpu::InstanceFlags::debugging()
+        } else {
+            wgpu::InstanceFlags::empty()
+        },
+        backend_options,
+        ..Default::default()
+    }
+}
+
+/// BACKCORD port: the DX12 adapter that can draw on `surface`, of the kind
+/// the power preference asks for first, as wgpu ranks them; never WARP,
+/// which draws on the processor.
 #[cfg(windows)]
 fn dx12_adapter(
-    instance: &wgpu::Instance,
+    adapters: Vec<wgpu::Adapter>,
     surface: &wgpu::Surface<'_>,
     options: &wgpu::RequestAdapterOptions<'_, '_>,
 ) -> Option<wgpu::Adapter> {
@@ -271,28 +321,13 @@ fn dx12_adapter(
         wgpu::DeviceType::Other => 3,
         wgpu::DeviceType::Cpu => 4,
     };
-    instance
-        .enumerate_adapters(wgpu::Backends::DX12)
+    adapters
         .into_iter()
+        .filter(|adapter| {
+            adapter.get_info().device_type != wgpu::DeviceType::Cpu
+        })
         .filter(|adapter| adapter.is_surface_supported(surface))
         .min_by_key(|adapter| rank(adapter.get_info().device_type))
-}
-
-/// BACKCORD port: whether this machine has a Direct3D 12 adapter, asked of
-/// an instance of that backend alone.
-fn dx12_present() -> bool {
-    #[cfg(windows)]
-    {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::DX12,
-            ..Default::default()
-        });
-        !instance.enumerate_adapters(wgpu::Backends::DX12).is_empty()
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
 }
 
 /// Creates a [`Compositor`] with the given [`Settings`] and window.
@@ -324,6 +359,17 @@ pub fn present(
                 view,
                 viewport,
             );
+
+            // BACKCORD port: found lost as the frame was drawn, the device
+            // presents nothing, and wgpu panics if asked to, or as the
+            // frame is let go. Let go it must be: it holds the device, and
+            // Direct3D 12 makes no new one on that card while it's held.
+            if crate::errors::device_lost() {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                    move || drop(frame),
+                ));
+                return Ok(());
+            }
 
             // Present the frame
             on_pre_present();
@@ -373,11 +419,13 @@ impl graphics::Compositor for Compositor {
 
                 if let Some(backends) = wgpu::Backends::from_env() {
                     settings.backends = backends;
-                } else if cfg!(windows) && dx12_present() {
-                    // BACKCORD port: Direct3D 12 alone, which Windows draws
-                    // with (`dx12_adapter`): an instance of every backend
-                    // also starts Vulkan's and OpenGL's drivers, about 40 MB
-                    // and a second of the start's work for nothing.
+                }
+                // BACKCORD port: Direct3D 12 alone, which Windows draws
+                // with (`dx12_adapter`): an instance of every backend
+                // also starts Vulkan's and OpenGL's drivers, about 40 MB
+                // and a second of the start's work for nothing.
+                let ready = crate::ahead::take();
+                if ready.is_some() {
                     settings.backends = wgpu::Backends::DX12;
                 }
 
@@ -385,7 +433,13 @@ impl graphics::Compositor for Compositor {
                     settings.present_mode = present_mode;
                 }
 
-                Ok(new(settings, compatible_window, shell).await?)
+                Ok(Compositor::request_from(
+                    settings,
+                    Some(compatible_window),
+                    shell,
+                    ready,
+                )
+                .await?)
             }
             Some(backend) => Err(graphics::Error::GraphicsAdapterNotFound {
                 backend: "wgpu",
@@ -428,6 +482,10 @@ impl graphics::Compositor for Compositor {
         width: u32,
         height: u32,
     ) {
+        // BACKCORD port: a lost device shows nothing more.
+        if crate::errors::device_lost() {
+            return;
+        }
         surface.configure(
             &self.engine.device,
             &wgpu::SurfaceConfiguration {
@@ -460,13 +518,36 @@ impl graphics::Compositor for Compositor {
         background_color: Color,
         on_pre_present: impl FnOnce(),
     ) -> Result<(), compositor::SurfaceError> {
-        present(
-            renderer,
-            surface,
-            viewport,
-            background_color,
-            on_pre_present,
-        )
+        // BACKCORD port: a lost device draws nothing: the window keeps what
+        // it showed until the app makes it again. Told of an error, iced
+        // would ask for another frame at once, over and over.
+        if crate::errors::device_lost() {
+            return Ok(());
+        }
+
+        // BACKCORD port: a device lost, or out of memory, in the middle of
+        // a frame isn't BACKCORD's end.
+        let drawn = crate::errors::guarded(|| {
+            // BACKCORD port: what the renderer holds, once asked for.
+            crate::memory::read(&self.engine.device);
+
+            present(
+                renderer,
+                surface,
+                viewport,
+                background_color,
+                on_pre_present,
+            )
+        });
+        match drawn {
+            // Told of this one, iced would panic.
+            Some(Err(compositor::SurfaceError::OutOfMemory)) => {
+                crate::errors::lose_for_memory();
+                Ok(())
+            }
+            Some(drawn) => drawn,
+            None => Ok(()),
+        }
     }
 
     fn screenshot(
@@ -475,6 +556,22 @@ impl graphics::Compositor for Compositor {
         viewport: &Viewport,
         background_color: Color,
     ) -> Vec<u8> {
-        renderer.screenshot(viewport, background_color)
+        // BACKCORD port: nothing is drawn with a lost device; the picture
+        // comes back empty.
+        if crate::errors::device_lost() {
+            return Vec::new();
+        }
+        // BACKCORD port: a minimized window has no pixels. Its picture is
+        // asked for once it has been minimized a while: what the renderer
+        // holds is given back.
+        let size = viewport.physical_size();
+        if size.width == 0 || size.height == 0 {
+            renderer.release();
+            return Vec::new();
+        }
+        crate::errors::guarded(|| {
+            renderer.screenshot(viewport, background_color)
+        })
+        .unwrap_or_default()
     }
 }

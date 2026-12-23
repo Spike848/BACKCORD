@@ -307,7 +307,7 @@ impl<'a> Page<'a> {
                 );
                 options.push(form::note(
                     theme,
-                    tr("Left empty, BACKCORD's own background picture if Appearance has one, else your desktop's wallpaper. The colours are read again every few minutes, so a new wallpaper is followed."),
+                    tr("Left empty, BACKCORD's own background picture if Themes has one, else your desktop's wallpaper. The colours are read again every few minutes, so a new wallpaper is followed."),
                 ));
                 if let Some(colour) = mq10::wall_colour() {
                     options.push(small(t(format!("Found: #{colour:06X}"))));

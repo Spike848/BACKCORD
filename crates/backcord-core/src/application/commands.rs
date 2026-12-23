@@ -37,6 +37,14 @@ impl AppCommands {
             .map(|(_, index)| index)
     }
 
+    /// No answer can come any more: the index under way fails, so the next
+    /// `/` asks for it again.
+    pub(super) fn stopped(&mut self) {
+        if self.asked.take().is_some() {
+            self.error = Some(STOPPED.into());
+        }
+    }
+
     /// Whether `room`'s index was asked for and hasn't come yet.
     pub fn loading(&self, room: &str) -> bool {
         self.asked.as_deref() == Some(room)
@@ -127,8 +135,16 @@ impl Application {
                 commands.asked = None;
                 match index {
                     Ok(index) => {
-                        commands.kept = Some((room, index));
+                        commands.kept = Some((room.clone(), index));
                         commands.error = None;
+                        // A command written whole while they loaded is read
+                        // again: left as text, Enter posted it for all.
+                        if self.state.selected.as_ref() == Some(&room)
+                            && self.state.slash_query().is_some()
+                        {
+                            let draft = self.state.draft().to_owned();
+                            return self.slash_draft(&room, &draft).unwrap_or_default();
+                        }
                     }
                     Err(why) => commands.error = Some(why),
                 }

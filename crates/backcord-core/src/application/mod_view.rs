@@ -11,6 +11,9 @@
 use super::*;
 use crate::chat::{ListedMember, ModViewMessages, Permission};
 
+/// How many of the newest things moderators did to them Mod View lists.
+const ACTIONS_SHOWN: usize = 10;
+
 /// The permissions this account needs in a server for Mod View, as for its
 /// Members: any of them.
 pub(super) const MODERATES: [Permission; 6] = [
@@ -36,6 +39,9 @@ pub struct ModView {
     pub member: Fetched<Option<ListedMember>>,
     /// Their messages in the server, newest first.
     pub messages: Fetched<ModViewMessages>,
+    /// What moderators did to them lately, newest first, as Audit Log words
+    /// it; none without View Audit Log.
+    pub actions: Option<Fetched<Vec<AuditRow>>>,
 }
 
 /// Something Mod View asked Discord for.
@@ -63,6 +69,38 @@ impl<T> From<Result<T, String>> for Fetched<T> {
             Ok(found) => Fetched::Found(found),
             Err(why) => Fetched::Failed(why),
         }
+    }
+}
+
+impl<T> Fetched<T> {
+    /// No answer can come any more.
+    fn stopped(&mut self) {
+        if matches!(self, Fetched::Loading) {
+            *self = Fetched::Failed(STOPPED.into());
+        }
+    }
+
+    fn failed(&self) -> bool {
+        matches!(self, Fetched::Failed(_))
+    }
+}
+
+impl ModView {
+    /// No answer can come any more: what was on its way says why, and may
+    /// be tried again.
+    pub(super) fn stopped(&mut self) {
+        self.member.stopped();
+        self.messages.stopped();
+        if let Some(actions) = &mut self.actions {
+            actions.stopped();
+        }
+    }
+
+    /// Something didn't come, so Try Again shows.
+    pub fn failed(&self) -> bool {
+        self.member.failed()
+            || self.messages.failed()
+            || self.actions.as_ref().is_some_and(Fetched::failed)
     }
 }
 
@@ -105,23 +143,74 @@ impl Application {
                 return vec![];
             };
             let server = discord::server_id(&server.id);
+            let audits = self.may_in_server(&place, Permission::ViewAuditLog);
             self.state.mod_view = Some(ModView {
                 server: server.clone(),
                 place,
                 user: user.clone(),
                 member: Fetched::Loading,
                 messages: Fetched::Loading,
+                actions: audits.then_some(Fetched::Loading),
             });
-            vec![Effect::Backend(Command::Discord(DiscordCommand::ModView {
-                server,
-                user,
-            }))]
+            let mut effects = vec![Effect::Backend(Command::Discord(DiscordCommand::ModView {
+                server: server.clone(),
+                user: user.clone(),
+            }))];
+            if audits {
+                effects.push(Effect::Backend(Command::Discord(
+                    DiscordCommand::AuditLog {
+                        server,
+                        query: chat::AuditQuery {
+                            target: Some(user),
+                            ..chat::AuditQuery::default()
+                        },
+                    },
+                )));
+            }
+            effects
         }
         #[cfg(not(feature = "discord"))]
         {
             let _ = (place, user);
             vec![]
         }
+    }
+
+    /// Mod View's Try Again: asks for everything anew, once something in it
+    /// didn't come.
+    pub(super) fn retry_mod_view(&mut self) -> Vec<Effect> {
+        let asked = self
+            .state
+            .mod_view
+            .as_ref()
+            .filter(|shown| shown.failed())
+            .map(|shown| (shown.place.clone(), shown.user.clone()));
+        asked.map_or_else(Vec::new, |(place, user)| self.open_mod_view(place, user))
+    }
+
+    /// Show All in Audit Log: Mod View closes for the server's Audit Log,
+    /// showing only what was done to its member.
+    pub(super) fn mod_view_audit_log(&mut self) -> Vec<Effect> {
+        let Some(shown) = self.state.mod_view.clone() else {
+            return vec![];
+        };
+        if !self
+            .settings_sections(&shown.server)
+            .contains(&chat::SettingsSection::AuditLog)
+        {
+            return vec![];
+        }
+        let name = self
+            .state
+            .person(&shown.user)
+            .map(|person| person.name)
+            .or_else(|| {
+                let member = shown.member.found()?.as_ref()?;
+                Some(member.person.name.clone())
+            })
+            .unwrap_or_else(|| shown.user.clone());
+        self.state.mod_view = None;
+        self.open_audit_log_of(shown.server, shown.user, name)
     }
 
     /// What Discord found for Mod View, if it's still open on them.
@@ -140,6 +229,46 @@ impl Application {
         {
             shown.member = member.into();
             shown.messages = messages.into();
+        }
+    }
+
+    /// What the audit log has of `user`, if Mod View is still open on them.
+    pub(super) fn mod_view_audited(
+        &mut self,
+        server: &str,
+        user: &str,
+        result: Result<crate::chat::AuditLog, String>,
+    ) {
+        let open = self
+            .state
+            .mod_view
+            .as_ref()
+            .is_some_and(|shown| shown.server == server && shown.user == user);
+        if !open {
+            return;
+        }
+        let rows = result.map(|log| {
+            let mut rows = self.audit_rows(server, log);
+            rows.truncate(ACTIONS_SHOWN);
+            rows
+        });
+        if let Some(shown) = self.state.mod_view.as_mut() {
+            shown.actions = Some(rows.into());
+        }
+    }
+
+    /// Whether new members of a server agree to its rules before talking,
+    /// so Mod View says whether one did.
+    pub fn asks_rules(&self, server: &str) -> bool {
+        #[cfg(feature = "discord")]
+        {
+            self.discord_place(server)
+                .is_some_and(|(server, _, _)| server.rules_gate)
+        }
+        #[cfg(not(feature = "discord"))]
+        {
+            let _ = server;
+            false
         }
     }
 

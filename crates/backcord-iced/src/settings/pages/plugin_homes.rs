@@ -1,6 +1,6 @@
 //! Where plugin cards show besides Plugins' search: those about another
 //! page's subject are on that page, under its own Plugins heading (Themes,
-//! Messages, Voice & Video, Notifications, Privacy & Safety, Security and
+//! Messages, Voice & Video, Notifications, Content & Social, Security and
 //! Advanced), and the tools on Tools.
 //! Plugins keeps the rest, and its search still finds every card. Each card
 //! is known by its switch's preference without what it sets

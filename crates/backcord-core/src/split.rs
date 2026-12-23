@@ -8,6 +8,8 @@
 /// How many characters a code block's repair can add to a part: the
 /// closing fence, and the opening one with a language.
 const FENCE_ROOM: usize = 24;
+/// The longest word after a fence that's taken for its language.
+const LANGUAGE_MOST: usize = 16;
 
 /// `body` in parts of at most `limit` characters, in order. A body that
 /// fits is its one part.
@@ -43,7 +45,14 @@ pub fn split_message(body: &str, limit: usize) -> Vec<String> {
             parts.push(part);
         }
         reopen = open;
-        after.trim_start_matches([' ', '\n']).clone_into(&mut rest);
+        // Inside a code block the next line keeps its indentation: only the
+        // line's end goes. Nothing but blanks left is nothing to send.
+        let after = if reopen.is_some() && !after.trim().is_empty() {
+            after.strip_prefix('\n').unwrap_or(after)
+        } else {
+            after.trim_start_matches([' ', '\n'])
+        };
+        after.clone_into(&mut rest);
     }
     parts
 }
@@ -60,7 +69,7 @@ fn byte_at(text: &str, chars: usize) -> usize {
 /// `<...>` or a link.
 fn cut_at(text: &str, end: usize, from: usize) -> usize {
     let head = &text[..end];
-    let half = from + (end - from) / 2;
+    let half = text.floor_char_boundary(from + (end - from) / 2);
     let found = |pattern: &str, after: usize| {
         head[after..]
             .rfind(pattern)
@@ -83,11 +92,14 @@ fn cut_at(text: &str, end: usize, from: usize) -> usize {
 fn unbroken(text: &str, cut: usize, from: usize) -> usize {
     let head = &text[..cut];
     let word = head
-        .rfind(|c: char| c.is_whitespace())
-        .map_or(0, |at| at + 1);
+        .char_indices()
+        .rev()
+        .find(|(_, c)| c.is_whitespace())
+        .map_or(0, |(at, c)| at + c.len_utf8());
     let mut start = cut;
     if let Some(open) = head.rfind('<')
         && !head[open..].contains('>')
+        && may_be_mention(&head[open..])
     {
         start = start.min(open);
     }
@@ -95,6 +107,17 @@ fn unbroken(text: &str, cut: usize, from: usize) -> usize {
         start = start.min(word);
     }
     if start > from { start } else { cut }
+}
+
+/// Whether `text`, from its `<`, can be the start of a `<...>`: those
+/// hold no spaces, but for a slash command's (`</name sub:id>`). A `<` in
+/// a sentence ("I <3 you") isn't one.
+fn may_be_mention(text: &str) -> bool {
+    let command = text
+        .strip_prefix("</")
+        .is_some_and(|name| name.starts_with(char::is_alphabetic))
+        && text.chars().count() <= 120;
+    command || !text.contains(char::is_whitespace)
 }
 
 /// The language of the code block `text` leaves open, as its opening
@@ -111,8 +134,12 @@ fn open_fence(text: &str) -> Option<String> {
                     .split(|c: char| c.is_whitespace())
                     .next()
                     .filter(|word| {
-                        word.chars()
-                            .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-')
+                        // A longer word is text, and the fence opened again
+                        // with it wouldn't fit `FENCE_ROOM`.
+                        word.len() <= LANGUAGE_MOST
+                            && word
+                                .chars()
+                                .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-')
                     })
                     .unwrap_or_default()
                     .to_owned(),
@@ -185,6 +212,37 @@ mod tests {
     }
 
     #[test]
+    fn a_code_block_cut_in_two_keeps_its_indentation() {
+        let code = "    let x = 1;\n".repeat(300);
+        let parts = split_message(&format!("```rust\n{code}```"), 2000);
+        assert!(parts.len() > 1);
+        fits(&parts, 2000);
+        for part in &parts {
+            assert!(part.starts_with("```rust\n    let"), "{part}");
+        }
+    }
+
+    #[test]
+    fn a_less_than_sign_is_not_a_mention() {
+        let body = format!("I <3 you {}", "word ".repeat(600));
+        let parts = split_message(&body, 2000);
+        fits(&parts, 2000);
+        assert!(parts[0].len() > 1000, "cut at the end, not at the <");
+    }
+
+    /// A long word right after a fence isn't its language: opened again with
+    /// it, the next part would have no room for anything else.
+    #[test]
+    fn a_huge_word_after_a_fence_is_not_its_language() {
+        let body = format!("```{}", "a".repeat(4500));
+        let parts = split_message(&body, 2000);
+        fits(&parts, 2000);
+        let letters: usize = parts.iter().map(|part| part.matches('a').count()).sum();
+        assert_eq!(letters, 4500, "nothing lost");
+        assert!(parts[1].starts_with("```\n"));
+    }
+
+    #[test]
     fn mentions_and_links_are_not_cut() {
         let filler = "a".repeat(1990);
         let body = format!("{filler} <@123456789012345678> https://example.com/a/long/path rest");
@@ -200,5 +258,19 @@ mod tests {
                 .iter()
                 .any(|part| part.contains("https://example.com/a/long/path"))
         );
+    }
+
+    #[test]
+    fn letters_of_several_bytes_are_not_cut_inside() {
+        for body in [
+            format!("xx{}", "è".repeat(4500)),
+            format!("a{}", "😀".repeat(4500)),
+            "日本\u{3000}語".repeat(1200),
+            format!("{}\u{a0}{}", "a".repeat(1900), "b".repeat(1900)),
+        ] {
+            let parts = split_message(&body, 2000);
+            assert!(parts.len() > 1);
+            fits(&parts, 2000);
+        }
     }
 }

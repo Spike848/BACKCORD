@@ -135,7 +135,7 @@ fn icon<'a>(
     match badge
         .icon
         .as_deref()
-        .and_then(|url| ctx.picture(url, px, px, false))
+        .and_then(|url| ctx.sharp_picture(url, px, false))
     {
         Some(picture) => Pic::square(picture, size)
             .opacity(if faded { 0.35 } else { 1.0 })
@@ -216,12 +216,15 @@ pub(super) fn view<'a>(ctx: crate::ctx::Ctx<'a>, draft: &'a Draft) -> Element<'a
             body = body.push(
                 text(backcord_iced_kit::i18n::t(error))
                     .size(14)
-                    .color(theme.danger),
+                    .color(theme.danger_text),
             );
             &[]
         }
         _ => {
-            body = body.push(note("Loading..."));
+            body = body.push(crate::form::coming(
+                theme,
+                backcord_iced_kit::i18n::tr("Loading..."),
+            ));
             &[]
         }
     };
@@ -336,7 +339,7 @@ pub(super) fn view<'a>(ctx: crate::ctx::Ctx<'a>, draft: &'a Draft) -> Element<'a
             side = side.push(
                 text(backcord_iced_kit::i18n::t(error))
                     .size(14)
-                    .color(theme.danger),
+                    .color(theme.danger_text),
             );
         }
         Some(Ok(())) if !draft.changed(badges) => {
@@ -415,6 +418,8 @@ pub(super) fn view<'a>(ctx: crate::ctx::Ctx<'a>, draft: &'a Draft) -> Element<'a
     };
     let backdrop = mouse_area(
         container(Space::new())
+            // Tab stays in the window over it (`app::focus`).
+            .id(iced::widget::Id::new(controls::DIMMED))
             .width(Length::Fill)
             .height(Length::Fill)
             .style(move |_| crate::style::fill(dim)),

@@ -356,6 +356,9 @@ pub fn route(method: &Method, path: &str) -> String {
             segment
         } else if previous == "reactions" {
             ":emoji"
+        } else if previous == "gift-codes" {
+            // One limit for them all, and no code in the log.
+            ":code"
         } else if segment.bytes().all(|byte| byte.is_ascii_digit()) {
             ":id"
         } else {
@@ -398,6 +401,10 @@ mod tests {
         assert_eq!(
             route(&Method::GET, "/users/56/profile"),
             "GET /users/:id/profile"
+        );
+        assert_eq!(
+            route(&Method::POST, "/entitlements/gift-codes/AbCdEfGh/redeem"),
+            "POST /entitlements/gift-codes/:code/redeem"
         );
     }
 

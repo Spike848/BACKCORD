@@ -54,8 +54,9 @@ whole path.
    panel that opens over the window is a screen, which
    [Adding a screen](../client/structure.md#adding-a-screen) takes step by
    step. The rail, the sidebar and the header are made again only when
-   `sync::lists_key` changes, and a member list row only when its member or
-   `looks::LooksMadeWith` does: what a new row shows joins those, or its
+   `sync::lists_key` changes, the rail and the sidebar only when their part
+   of `lists_seen.rs` does too, and a member list row only when its member
+   or `looks::LooksMadeWith` does: what a new row shows joins those, or its
    rows never refresh. Test it in `crates/backcord-iced/src/tests/`, which
    drives the window on the core's preview ([tests](../client/tests.md)).
    `docs/architecture.md` has the path in full; `scripts/ui-session` shows

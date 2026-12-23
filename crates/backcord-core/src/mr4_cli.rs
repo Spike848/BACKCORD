@@ -169,7 +169,10 @@ pub fn run(runtime: &BackgroundRuntime, arguments: &[String]) -> i32 {
             }
         },
     };
-    runtime.block_on(run_in(&root, &asked, &mut Printer::Terminal))
+    let code = runtime.block_on(run_in(&root, &asked, &mut Printer::Terminal));
+    // VLESS Tunnel's Xray, started for this command.
+    crate::mq11_vless::stop();
+    code
 }
 
 /// Where the lines go.
@@ -179,16 +182,19 @@ pub enum Printer {
 }
 
 impl Printer {
-    fn out(&mut self, line: &str) {
+    /// Prints a line; whether anyone still reads them.
+    fn out(&mut self, line: &str) -> bool {
         match self {
             Printer::Terminal => {
                 let mut stdout = std::io::stdout().lock();
-                let _ = writeln!(stdout, "{line}");
-                let _ = stdout.flush();
+                writeln!(stdout, "{line}")
+                    .and_then(|()| stdout.flush())
+                    .is_ok()
             }
             Printer::Kept(output) => {
                 output.out.extend_from_slice(line.as_bytes());
                 output.out.push(b'\n');
+                true
             }
         }
     }
@@ -268,8 +274,10 @@ pub async fn run_in(root: &Path, asked: &Asked, printer: &mut Printer) -> i32 {
         printer.err("Scriptable Mode is off: turn it on in Settings → Plugins, or run backcord cli enable cli.");
         return OFF;
     }
-    let (proxy, dns) = mr4_prefs::network(&mr4_prefs::layout(root));
-    crate::discord::set_network(proxy, dns);
+    if let Err(why) = mr4_prefs::connect(root, &mr4_prefs::layout(root)) {
+        printer.err(&why);
+        return FAILED;
+    }
     let api = match backcord_discord::token::load().and_then(Api::new) {
         Ok(api) => api,
         Err(error) => {
@@ -314,7 +322,12 @@ fn switch(root: &Path, asked: &Asked, printer: &mut Printer) -> i32 {
     };
     match mr4_prefs::set_on(root, key, on) {
         Ok(()) => {
-            printer.out(&json!({ name: on }).to_string());
+            let mut said = json!({ name: on });
+            // IRC Bridge listens only with a password: a client needs it.
+            if on && key == mr4_prefs::IRC {
+                said["password"] = json!(mr4_prefs::read(root).text(mr4_prefs::IRC_PASSWORD));
+            }
+            printer.out(&said.to_string());
             OK
         }
         Err(error) => {
@@ -492,7 +505,10 @@ async fn watch(api: &Api, asked: &Asked, printer: &mut Printer) -> Result<(), Pr
                     continue;
                 }
                 *last = Some(id.to_owned());
-                printer.out(&line(&message).to_string());
+                // `watch ... | head -1`: once nobody reads, it ends.
+                if !printer.out(&line(&message).to_string()) {
+                    return Ok(());
+                }
                 printed += 1;
                 if asked.count.is_some_and(|count| printed >= count) {
                     return Ok(());

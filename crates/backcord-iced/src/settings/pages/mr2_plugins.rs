@@ -5,7 +5,7 @@
 //! `mr2_text`, by key; what's only for the moment (a key starting with
 //! `~`) isn't kept.
 
-use backcord_core::{mr2_eyes, mr2_webshare, mr2_youtube};
+use backcord_core::{backcord_discord::kept_secrets, mr2_eyes, mr2_webshare, mr2_youtube};
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{
     Element,
@@ -160,11 +160,13 @@ pub fn apply(prefs: &mut Prefs) {
     mr2_webshare::set(share.then(|| share_config(prefs)).flatten());
 }
 
-/// Share to a Browser's configuration as written; none without a key or
-/// with a port that isn't one.
+/// Share to a Browser's configuration as written; none without a key, with
+/// a key or password that didn't open, or with a port that isn't one.
 pub fn share_config(prefs: &Prefs) -> Option<mr2_webshare::Config> {
     let key = text_of(prefs, SHARE_KEY).trim();
-    if key.is_empty() {
+    let password = text_of(prefs, SHARE_PASSWORD);
+    // One that didn't open is what a copy of the settings' file says.
+    if key.is_empty() || [key, password].into_iter().any(kept_secrets::is_sealed) {
         return None;
     }
     let port = match text_of(prefs, SHARE_PORT).trim() {
@@ -178,7 +180,7 @@ pub fn share_config(prefs: &Prefs) -> Option<mr2_webshare::Config> {
     Some(mr2_webshare::Config {
         port,
         key: key.to_owned(),
-        password: text_of(prefs, SHARE_PASSWORD).to_owned(),
+        password: password.to_owned(),
         fps,
     })
 }
@@ -324,6 +326,10 @@ impl<'a> Page<'a> {
                     theme,
                     tr("The link works while you share with Go Live, for up to three people at once, at up to 1280×720 as a picture that keeps changing (Motion JPEG), without sound. It's plain HTTP: on the same network, or from the internet with the port forwarded on your router to this PC. Windows may ask to let BACKCORD through its firewall the first time. Anyone with the link (and the password) can watch: New Link stops the old one working. Changes take effect at the next share."),
                 ));
+                options.push(form::note(
+                    theme,
+                    tr("Nothing is encrypted on the way: someone on the same Wi-Fi, or between the two of you, could see the picture, the link and the password. Don't use a password you have elsewhere."),
+                ));
             }
             Mr2::YoutubeAdBlock => {
                 options.push(form::note(
@@ -367,6 +373,12 @@ mod tests {
         prefs.mr2_text.insert(SHARE_KEY.into(), "k".into());
         let config = share_config(&prefs).unwrap();
         assert_eq!((config.port, config.fps), (mr2_webshare::DEFAULT_PORT, 10));
+        // A password from another computer, which didn't open.
+        prefs
+            .mr2_text
+            .insert(SHARE_PASSWORD.into(), "bck-sealed-1:AAAA".into());
+        assert_eq!(share_config(&prefs), None);
+        prefs.mr2_text.remove(SHARE_PASSWORD);
         prefs.mr2_text.insert(SHARE_PORT.into(), "9000".into());
         prefs.mr2_text.insert(SHARE_FPS.into(), "99".into());
         let config = share_config(&prefs).unwrap();

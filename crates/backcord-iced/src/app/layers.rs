@@ -5,6 +5,7 @@
 use std::{cell::Cell, time::Instant};
 
 use backcord_core::application::Action;
+use backcord_iced_kit::{i18n::tr, widgets::press};
 use iced::{
     Task,
     keyboard::{self, key},
@@ -14,7 +15,10 @@ use iced::{
 use crate::{
     app::{App, Message},
     field, mfa, picker,
-    widgets::motion,
+    widgets::{
+        ghost::{self, Leave},
+        motion,
+    },
 };
 
 /// Something open over the window. [`LAYERS`] holds them in the order they
@@ -163,6 +167,13 @@ const LAYERS: [Layer; 80] = [
     Layer::Mfa,
     Layer::ConfirmDelete,
     Layer::AskMessage,
+    // Asked from over a screen, a dialog or a card, and drawn over them.
+    Layer::PersonDialog,
+    Layer::Reactions,
+    Layer::AddFriend,
+    Layer::FriendGroup,
+    Layer::Leaving,
+    Layer::TooLong,
     Layer::SelectMenu,
     Layer::Modal,
     Layer::Viewer,
@@ -211,12 +222,6 @@ const LAYERS: [Layer; 80] = [
     Layer::Forwarding,
     Layer::SwitchVoice,
     Layer::CameraPreview,
-    Layer::PersonDialog,
-    Layer::Reactions,
-    Layer::AddFriend,
-    Layer::FriendGroup,
-    Layer::Leaving,
-    Layer::TooLong,
     Layer::Menu,
     Layer::CallPopup,
     Layer::ClipFull,
@@ -257,6 +262,10 @@ impl Popup {
             // What opens from the call's controls: only the soundboard's
             // panel grows (`call_popup_view`), the menus show at once.
             Some(Layer::CallPopup) => motion::Kind::Panel,
+            Some(Layer::Picker) => motion::Kind::Picker,
+            Some(Layer::Viewer) => motion::Kind::Picture,
+            // The full profile's bit is past the layers'.
+            Some(Layer::Card) | None => motion::Kind::Profile,
             _ => motion::Kind::Popup,
         }
     }
@@ -283,6 +292,8 @@ pub struct Opening {
     open: Mask,
     leaving: Mask,
     moving: Vec<Moving>,
+    /// The dialog or screen a screen reader was last told of.
+    told: Option<Layer>,
 }
 
 /// [`Opening`]'s mask of popups, a bit each ([`Popup::bit`]): wide enough
@@ -348,6 +359,8 @@ impl Layer {
                 | Layer::AppPurchase
                 | Layer::StatusEditor
                 | Layer::HeaderPopover
+                | Layer::Picker
+                | Layer::Viewer
                 | Layer::ProfileEditor
                 | Layer::Permissions
                 | Layer::ModView
@@ -425,6 +438,42 @@ impl Layer {
                 self,
                 Layer::Menu | Layer::SwitchVoice | Layer::CameraPreview
             )
+    }
+
+    /// Whether it's a dialog or a screen whose fields and controls Tab goes
+    /// among, or a popover of buttons (the account's, a profile card); the
+    /// switcher's moves its rows instead, the header's popovers have the one
+    /// field, and Delete's confirmation has its own two buttons.
+    fn tabs_fields(self) -> bool {
+        matches!(
+            self,
+            Layer::Mfa
+                | Layer::AskMessage
+                | Layer::Leaving
+                | Layer::TooLong
+                | Layer::Sendguard
+                | Layer::Combos
+                | Layer::Badges
+                | Layer::Shop
+                | Layer::AppLauncher
+                | Layer::AppPurchase
+                | Layer::Permissions
+                | Layer::ModView
+                | Layer::Reactions
+                | Layer::Gallery
+                | Layer::SwitchVoice
+                | Layer::CameraPreview
+                | Layer::AccountPopover
+                | Layer::Card
+        ) || (self.field_keeps_escape()
+            && !matches!(
+                self,
+                Layer::TtsPanel
+                    | Layer::Switcher
+                    | Layer::HeaderPopover
+                    | Layer::Search
+                    | Layer::TagsMenu
+            ))
     }
 
     /// Whether a field in it keeps Escape to itself, only letting go of the
@@ -505,7 +554,9 @@ impl App {
             Layer::MessageLog => self.message_log.is_some(),
             Layer::Combos => self.combos,
             Layer::ModifyAttachment => {
-                self.modify_attachment.is_some() || self.mq1.markup.is_some()
+                self.modify_attachment.is_some()
+                    || self.mq1.markup.is_some()
+                    || self.file_view.is_some()
             }
             Layer::LinkCheck => self.link_check.is_some(),
             Layer::MetadataScan => self.look.scan.is_some(),
@@ -572,11 +623,14 @@ impl App {
     /// Notes the popups that opened and closed since the last message: one
     /// that opened starts its motion as it's first drawn, one closed that's
     /// drawn going starts closing, and the rest forget theirs. Nothing
-    /// changes while the same popups stay open and the same go.
-    pub(super) fn follow_popups(&mut self) {
+    /// changes while the same popups stay open and the same go. Says whether
+    /// one opened, and whether one closed.
+    pub(super) fn follow_popups(&mut self) -> (bool, bool) {
         let mut open: Mask = 0;
         for (at, layer) in LAYERS.iter().enumerate() {
-            if layer.moves() && self.is_open(*layer) {
+            // The viewer isn't over a menu open on it, but it's still there.
+            let viewed = *layer == Layer::Viewer && self.client.state().viewer.is_some();
+            if layer.moves() && (viewed || self.is_open(*layer)) {
                 open |= mask(at as u32);
             }
         }
@@ -591,8 +645,16 @@ impl App {
         let leaving = self.popups_leaving();
         let opening = &mut self.opening;
         if open == opening.open && leaving == opening.leaving {
-            return;
+            return (false, false);
         }
+        // The picker's search takes the keys as it opens, and the viewer has
+        // no control under it to give them back to.
+        let keyed =
+            !(mask(Popup::Layer(Layer::Picker).bit()) | mask(Popup::Layer(Layer::Viewer).bit()));
+        let changed = (
+            open & !opening.open & keyed != 0,
+            opening.open & !open & keyed != 0,
+        );
         opening.moving.retain_mut(|moving| {
             let bit = mask(moving.bit);
             if open & bit != 0 || moving.closing {
@@ -627,6 +689,63 @@ impl App {
         }
         opening.open = open;
         opening.leaving = leaving;
+        changed
+    }
+
+    /// The keys after a message: a control under what just opened lets them
+    /// go, one that opened what just closed has them again, and a screen
+    /// reader is told of the dialog or screen that's now on top.
+    pub(super) fn follow_keys(&mut self, (opened, closed): (bool, bool)) -> Task<Message> {
+        let keys = if opened {
+            super::focus::settled(false)
+        } else if closed && self.dialog_holds_keys() {
+            super::focus::back()
+        } else {
+            Task::none()
+        };
+        if self.lock.locked || !crate::desktop::desktop().reader_listens() {
+            return keys;
+        }
+        let top = self.layers().find(|layer| {
+            layer.takes_keys()
+                && !matches!(
+                    layer,
+                    // Settings says its section's name itself; the rest are
+                    // no dialogs.
+                    Layer::Settings
+                        | Layer::TtsPanel
+                        | Layer::Viewer
+                        | Layer::IconViewer
+                        | Layer::ClipFull
+                        | Layer::Switcher
+                        | Layer::HeaderPopover
+                        | Layer::AccountPopover
+                        | Layer::Menu
+                )
+        });
+        if top == self.opening.told {
+            return keys;
+        }
+        self.opening.told = top;
+        let Some(top) = top else {
+            return keys;
+        };
+        let name = match top {
+            Layer::ServerSettings => Some(tr("Server settings")),
+            Layer::ChannelSettings => Some(tr("Channel settings")),
+            Layer::ProfileEditor => Some(tr("Edit Profile")),
+            _ => None,
+        };
+        // Those whose last button is what Enter does (`layer_key`).
+        let enter = matches!(
+            top,
+            Layer::ConfirmDelete
+                | Layer::AskMessage
+                | Layer::Leaving
+                | Layer::SwitchVoice
+                | Layer::CameraPreview
+        );
+        keys.chain(super::focus::opened(name, enter))
     }
 
     /// The popups closed and still drawn going, by their bits: the
@@ -690,13 +809,19 @@ impl App {
     ) -> iced::Element<'a, Message> {
         let bit = popup.bit();
         let kind = Popup::kind(bit);
-        match self.opening.moving.iter().find(|each| each.bit == bit) {
+        let layer = match self.opening.moving.iter().find(|each| each.bit == bit) {
             Some(moving) if moving.closing => {
                 motion::leave(layer, &moving.start, Message::PopupGone(popup), kind)
             }
             Some(moving) => motion::motion(layer, &moving.start, kind),
             None => layer,
+        };
+        // These two are kept, and close by themselves; the rest are gone at
+        // once, and their last drawing fades out.
+        if matches!(popup, Popup::Layer(Layer::Settings | Layer::TagCard)) {
+            return layer;
         }
+        ghost::leaves(layer, "popup", u64::from(bit), 0, Leave::Fade)
     }
 
     /// What's open, in the order they take keys and Escape.
@@ -710,19 +835,53 @@ impl App {
         self.layers().any(Layer::takes_keys)
     }
 
+    /// Whether a dialog or a screen that takes every key is open: not a
+    /// popover from the header or the account's panel, a page that shows in
+    /// the window, nor a menu, which closes as something else opens.
+    pub fn dialog_holds_keys(&self) -> bool {
+        self.layers().any(|layer| {
+            layer.takes_keys()
+                && !matches!(
+                    layer,
+                    Layer::HeaderPopover | Layer::AccountPopover | Layer::Gallery | Layer::Menu
+                )
+        })
+    }
+
     /// Whether an open layer's field keeps Escape, which the window then
     /// takes as captured (`App::subscription`).
     pub fn field_keeps_escape(&self) -> bool {
         self.layers().any(Layer::field_keeps_escape)
     }
 
-    /// Keys no field took: the first open layer that takes every key has
-    /// them; else Discord's shortcuts (`shortcuts.rs`), a voice message's
-    /// volume open has its own, as has the video under the pointer
-    /// playing, then the keyboard's steps through messages, Ctrl+C for the
-    /// timeline's selection, Escape for the first thing it closes, and
-    /// typing and Ctrl+V for the composer.
+    /// Whether Tab goes from field to field ([`super::focus`]): on the
+    /// sign-in screen, and while the topmost thing open is a dialog or a
+    /// screen of settings with fields; not under a menu or the picker, nor
+    /// while a keybind is recorded, which may be Tab.
+    fn tabs_fields(&self) -> bool {
+        if !crate::signin::workspace(self) {
+            return true;
+        }
+        !self.recording_keybind()
+            && !self.is_open(Layer::Menu)
+            && !self.is_open(Layer::Picker)
+            && self
+                .layers()
+                .find(|layer| layer.floats())
+                .is_some_and(Layer::tabs_fields)
+    }
+
+    /// Keys no field took: Tab goes among a dialog's fields; the first open
+    /// layer that takes every key has them; else Discord's shortcuts
+    /// (`shortcuts.rs`), a voice message's volume open has its own, as has
+    /// the video under the pointer playing, then the keyboard's steps
+    /// through messages, Ctrl+C for the timeline's selection, Escape for the
+    /// first thing it closes, and typing and Ctrl+V for the composer.
     pub fn key(&mut self, key: keyboard::Key, modifiers: keyboard::Modifiers) -> Task<Message> {
+        // An Escape that closed a dropdown closes nothing else.
+        if key == keyboard::Key::Named(key::Named::Escape) && press::took_escape() {
+            return Task::none();
+        }
         self.key_writing(key, modifiers, None)
     }
 
@@ -734,6 +893,11 @@ impl App {
         modifiers: keyboard::Modifiers,
         text: Option<&str>,
     ) -> Task<Message> {
+        // App Lock: what's typed goes to the password's field, never to what
+        // the lock hides.
+        if self.lock.locked {
+            return operation::focus(crate::app_lock::FIELD);
+        }
         let named = match &key {
             keyboard::Key::Named(named) => Some(*named),
             _ => None,
@@ -744,9 +908,71 @@ impl App {
         if ctrl_c && let Some(copied) = crate::timeline::selection::copied_bio(self) {
             return iced::clipboard::write(copied);
         }
+        if named == Some(key::Named::Tab)
+            && !modifiers.command()
+            && !modifiers.control()
+            && !modifiers.alt()
+            && self.tabs_fields()
+        {
+            return super::focus::step(!modifiers.shift());
+        }
+        // The arrows go through an open dropdown's rows and a screen's pages.
+        if matches!(named, Some(key::Named::ArrowDown | key::Named::ArrowUp))
+            && modifiers.is_empty()
+            && press::held().is_some_and(press::Role::arrows)
+            && self.tabs_fields()
+        {
+            return super::focus::step_rows(named == Some(key::Named::ArrowDown));
+        }
+        // The arrows the picker's search left go among its tiles, over what
+        // it was opened from: the chat, or a screen of settings.
         let taker = self.layers().find(|layer| layer.takes_keys());
+        let under = taker.is_none_or(|layer| {
+            matches!(
+                layer,
+                Layer::ProfileEditor
+                    | Layer::Settings
+                    | Layer::ServerSettings
+                    | Layer::ChannelSettings
+                    | Layer::StatusEditor
+            )
+        });
+        if under && let Some(task) = crate::picker::step_key(self, named, modifiers) {
+            return task;
+        }
         if let Some(layer) = taker {
+            // A menu opened from a screen has the keys until it closes.
+            if self.is_open(Layer::Menu)
+                && matches!(
+                    layer,
+                    Layer::ProfileEditor
+                        | Layer::ModView
+                        | Layer::Settings
+                        | Layer::ServerSettings
+                        | Layer::ChannelSettings
+                )
+            {
+                return crate::menus::menu_key(self, named);
+            }
             return self.layer_key(layer, &key, named, modifiers);
+        }
+        // F6 goes among the window's parts; in one of its lists the arrows
+        // step through the rows, and Escape goes back to the composer.
+        if named == Some(key::Named::F6)
+            && (modifiers.is_empty() || modifiers == keyboard::Modifiers::SHIFT)
+            && crate::signin::workspace(self)
+        {
+            return super::focus::next_place(self, !modifiers.shift());
+        }
+        if modifiers.is_empty()
+            && let Some(press::Role::Row { list, .. }) = press::held()
+        {
+            match named {
+                Some(key::Named::ArrowDown) => return super::focus::step_list(list, true),
+                Some(key::Named::ArrowUp) => return super::focus::step_list(list, false),
+                Some(key::Named::Escape) => return crate::composer::refocus(self),
+                _ => {}
+            }
         }
         if let Some(shortcut) = crate::shortcuts::of(&key, modifiers) {
             return self.shortcut(shortcut);
@@ -796,7 +1022,26 @@ impl App {
             }
             (Layer::AskMessage, Some(key::Named::Escape | key::Named::Enter)) => {
                 let yes = named == Some(key::Named::Enter);
+                // A program's or an Activity's question can come while
+                // typing: Enter isn't
+                // its yes.
+                let program = matches!(
+                    self.client.state().asked.as_ref().map(|asked| &asked.ask),
+                    Some(
+                        backcord_core::application::MessageAsk::GameInvites { .. }
+                            | backcord_core::application::MessageAsk::Activity(_)
+                    )
+                );
+                if yes && program {
+                    return Task::none();
+                }
                 self.update(Message::Dialog(crate::dialogs::Event::Answer(yes)))
+            }
+            (Layer::Viewer, Some(key::Named::ArrowLeft)) => {
+                self.image_event(crate::image_viewer::Event::Step(-1))
+            }
+            (Layer::Viewer, Some(key::Named::ArrowRight)) => {
+                self.image_event(crate::image_viewer::Event::Step(1))
             }
             (Layer::Viewer, _) => {
                 let mut cx = crate::ctx::cx!(self);
@@ -861,6 +1106,10 @@ impl App {
 
     /// Escape where nothing else took it: the first open thing it closes.
     pub fn escape(&mut self) -> Task<Message> {
+        // A server dragged on the rail goes back to its place.
+        if self.rail.drag.take().is_some() {
+            return Task::none();
+        }
         let first = self.layers().find(|layer| layer.closes_on_escape());
         match first {
             Some(layer) => self.shut(layer),
@@ -871,8 +1120,12 @@ impl App {
                 self.timeline.picked.clear();
                 Task::none()
             }
-            // With nothing to close, Escape marks the channel read.
-            None => self.mark_channel_read(),
+            // With nothing to close, Escape marks the channel read and goes
+            // to its newest messages, as Discord's does.
+            None => {
+                let read = self.mark_channel_read();
+                Task::batch([read, crate::timeline::scroll::to_present(self)])
+            }
         }
     }
 
@@ -904,6 +1157,9 @@ impl App {
                 self.icon = None;
                 Task::none()
             }
+            // A file's whole text shares its layer: neither opens over the
+            // other.
+            Layer::ModifyAttachment if self.file_view.is_some() => crate::file_view::escape(self),
             // Image Markup's dialog is Modify Attachment's next step.
             Layer::ModifyAttachment if self.mq1.markup.is_some() => {
                 crate::mq1_markup::update(self, crate::mq1_markup::Event::Close)
@@ -1084,6 +1340,71 @@ mod tests {
     fn every_layer_is_listed_once() {
         for (at, layer) in LAYERS.iter().enumerate() {
             assert!(!LAYERS[at + 1..].contains(layer), "{layer:?} twice");
+        }
+    }
+
+    /// The account's popover and the profile card hold buttons Tab goes
+    /// among; a menu's rows are the arrows'.
+    #[test]
+    fn tab_goes_among_the_buttons_of_the_account_popover_and_the_card() {
+        assert!(Layer::AccountPopover.tabs_fields());
+        assert!(Layer::Card.tabs_fields());
+        assert!(!Layer::Menu.tabs_fields());
+    }
+
+    /// What's drawn over a screen of settings has the keys and Escape before
+    /// it, or they'd go to what's behind.
+    #[test]
+    fn what_is_drawn_over_a_settings_screen_takes_the_keys_first() {
+        let view = include_str!("view.rs");
+        let drawn = |layer: Layer| {
+            let last = |end: char| view.rfind(&format!("Layer::{layer:?}{end}"));
+            last(')').max(last(','))
+        };
+        let listed = |layer: Layer| LAYERS.iter().position(|each| *each == layer);
+        let screens = [
+            Layer::Settings,
+            Layer::ServerSettings,
+            Layer::ChannelSettings,
+        ];
+        let mut compared = 0;
+        for under in screens {
+            let at = drawn(under);
+            assert!(at.is_some(), "{under:?} isn't drawn");
+            for over in LAYERS {
+                if screens.contains(&over) || !over.takes_keys() || drawn(over) <= at {
+                    continue;
+                }
+                compared += 1;
+                assert!(
+                    listed(over) < listed(under),
+                    "{over:?} is drawn over {under:?}, which takes its keys"
+                );
+            }
+        }
+        assert!(compared > 60, "only {compared} compared");
+    }
+
+    #[test]
+    fn dialogs_over_other_windows_take_the_keys_first() {
+        let listed = |layer: Layer| LAYERS.iter().position(|each| *each == layer);
+        for over in [
+            Layer::PersonDialog,
+            Layer::Reactions,
+            Layer::AddFriend,
+            Layer::FriendGroup,
+            Layer::Leaving,
+            Layer::TooLong,
+        ] {
+            for under in [
+                Layer::StatusEditor,
+                Layer::ModView,
+                Layer::ProfileEditor,
+                Layer::HeaderPopover,
+                Layer::SearchFilters,
+            ] {
+                assert!(listed(over) < listed(under), "{over:?} over {under:?}");
+            }
         }
     }
 

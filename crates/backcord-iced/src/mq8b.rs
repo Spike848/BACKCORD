@@ -50,8 +50,8 @@ const SONG_LIMIT: usize = 20 * 1024 * 1024;
 pub enum Event {
     Close,
     /// Channel Preview read a channel's kept messages: its room, and each
-    /// message's author and words.
-    Previewed(String, Vec<(String, String)>),
+    /// message's author, words as Discord has them and count of files.
+    Previewed(String, Vec<(String, String, usize)>),
     /// Profile Music's song was read and decoded: from where, and what.
     SongLoaded(String, Result<Arc<[i16]>, String>),
 }
@@ -840,6 +840,15 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
         Event::Previewed(room, messages) => {
+            let guild = discord::parse_room(&room).map(|(guild, _)| guild);
+            let messages = messages
+                .into_iter()
+                .map(|(author, words, files)| {
+                    let words = app.client.app.written(guild, &words);
+                    let words = backcord_core::spoiler::hide(&words);
+                    (author, one_line(&words, files))
+                })
+                .collect();
             PREVIEWS.with_borrow_mut(|previews| {
                 if previews.len() >= PREVIEWS_KEPT
                     && let Some(oldest) = previews
@@ -900,6 +909,44 @@ fn one_line(words: &str, files: usize) -> String {
     short
 }
 
+/// Whether the channel `id` asks before it shows its messages
+/// (`age_gate.rs`), which Channel Preview leaves to it.
+fn asks_first(
+    state: &backcord_core::application::AppState,
+    layout: &crate::layout::Layout,
+    id: &str,
+) -> bool {
+    state
+        .rooms
+        .iter()
+        .find(|room| room.id == id)
+        .is_some_and(|room| crate::age_gate::asks(state, room, layout))
+}
+
+/// What a kept message says, or a notice's words in the server named
+/// `server`, whom and what they name in place, without the author's name
+/// that leads them: the preview has it on a line of its own.
+fn preview_words(
+    message: &backcord_core::backcord_discord::message::Message,
+    server: Option<&str>,
+) -> String {
+    let time = |ms: u64| {
+        backcord_core::clock::timestamp(i64::try_from(ms / 1000).unwrap_or_default(), 'f')
+    };
+    let reader = backcord_core::backcord_discord::message::Reader {
+        server,
+        me: None,
+        time: &time,
+    };
+    match message.said(&message.author, None, &reader) {
+        Some(line) => line
+            .strip_prefix(message.author.as_str())
+            .map_or(line.as_str(), str::trim_start)
+            .to_owned(),
+        None => message.content.clone(),
+    }
+}
+
 /// The row `id` of the sidebar was pointed at: Channel Preview reads the
 /// channel's kept messages, unless read a moment ago.
 pub fn pointed(app: &App, id: &str) -> Task<Message> {
@@ -910,7 +957,7 @@ pub fn pointed(app: &App, id: &str) -> Task<Message> {
     let Some((guild, channel)) = discord::parse_room(id) else {
         return Task::none();
     };
-    if guild == discord::DM_GUILD {
+    if guild == discord::DM_GUILD || asks_first(app.client.state(), &app.layout, id) {
         return Task::none();
     }
     let fresh = PREVIEWS.with_borrow(|previews| {
@@ -921,6 +968,14 @@ pub fn pointed(app: &App, id: &str) -> Task<Message> {
     if fresh {
         return Task::none();
     }
+    let server = discord::server_id(guild);
+    let server = app
+        .client
+        .state()
+        .servers
+        .iter()
+        .find(|listed| listed.id == server)
+        .map(|listed| listed.name.clone());
     let (room, channel, count) = (id.to_owned(), channel.to_owned(), preview_count(prefs));
     Task::perform(
         async move {
@@ -929,13 +984,10 @@ pub fn pointed(app: &App, id: &str) -> Task<Message> {
                 kept[kept.len().saturating_sub(count)..]
                     .iter()
                     .map(|message| {
-                        let words = message
-                            .system
-                            .as_deref()
-                            .unwrap_or(message.content.as_str());
                         (
                             message.author.clone(),
-                            one_line(words, message.attachments.len()),
+                            preview_words(message, server.as_deref()),
+                            message.attachments.len(),
                         )
                     })
                     .collect::<Vec<_>>()
@@ -949,7 +1001,10 @@ pub fn pointed(app: &App, id: &str) -> Task<Message> {
 
 /// Channel Preview's card beside the pointed row `id`, once read.
 pub fn preview_card<'a>(ctx: Ctx<'a>, id: &str) -> Option<Element<'a, Message>> {
-    if !on(&ctx.layout.prefs, Mq8b::ChannelPreview) || ctx.state.selected.as_deref() == Some(id) {
+    if !on(&ctx.layout.prefs, Mq8b::ChannelPreview)
+        || ctx.state.selected.as_deref() == Some(id)
+        || asks_first(ctx.state, ctx.layout, id)
+    {
         return None;
     }
     let messages =
@@ -1351,6 +1406,31 @@ mod tests {
         assert_eq!(
             (set.volume, set.start, set.fade, set.looping),
             (1.0, 12.5, 30.0, false)
+        );
+    }
+
+    /// A boost's notice showed "{server}", and one naming someone "{}".
+    #[test]
+    fn a_previews_notice_names_who_and_where() {
+        use backcord_core::backcord_discord::message::{Message, Notice};
+        let notice = |words: &str, notice| Message {
+            author: "Ann".into(),
+            system: Some(words.into()),
+            notice: Some(notice),
+            ..Message::default()
+        };
+        let boost = notice(
+            "just boosted the server! {server} has achieved Level 1!",
+            Notice::Boosted(Some(1)),
+        );
+        assert_eq!(
+            preview_words(&boost, Some("Town")),
+            "just boosted the server! Town has achieved Level 1!"
+        );
+        let flagged = notice("AutoMod flagged a message from {}", Notice::AutoMod);
+        assert_eq!(
+            preview_words(&flagged, Some("Town")),
+            "AutoMod flagged a message from Ann"
         );
     }
 

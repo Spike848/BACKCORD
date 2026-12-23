@@ -13,7 +13,8 @@ has is open to this account. Each page shows only with its own
 permission:
 
 - Server Profile, with Manage Server: the server's name (2 to 100
-  characters), icon and description (up to 300).
+  characters), icon, banner colour, up to 5 traits (24 characters each),
+  description (up to 300) and whether only members see it all.
 - [Server Tag](#server-tag), with Manage Server, on a server whose boosts
   unlock one (`GUILD_TAGS`): the tag its members may wear, its badge and
   colours.
@@ -24,13 +25,13 @@ permission:
 - Boost Perks, with Manage Server: the server's banner and invite
   background, each locked until its boost level, the boost progress
   bar, and the [Custom Invite Link](#custom-invite-link).
-- [Server Template](#server-template), with Manage Server: the server's
-  template, made, synced, renamed and deleted, and its link.
 - [Emoji](#emoji) and [Stickers](#stickers), under Expression, with
   Manage Expressions or Create Expressions: the server's custom emoji and
   stickers.
 - [Soundboard](#soundboard), under Expression, with the same: the
   server's soundboard sounds.
+- [Official Messages](#official-messages), under Expression, with Manage
+  Server, on a verified or partnered server: their colour.
 - [Members](#members), under People, with any of Manage Server, Kick, Ban
   or Time Out Members, Manage Roles and Manage Nicknames: the server's
   members, found by name or id.
@@ -58,16 +59,21 @@ permission:
   Community Overview, with Manage Server.
 - [Onboarding](#onboarding) and [Welcome Screen](#welcome-screen), under
   Community, with Manage Server, on a Community server.
-- [Delete Server](#delete-server-and-transfer-ownership), last, in red
-  after a line, for the owner: deleting the server.
+- [Server Template](#server-template), after a line, with Manage Server:
+  the server's template, made, synced, renamed and deleted, and its link.
+- [Server Insights](#server-insights), under Insights, with View Server
+  Insights: how the server is doing.
+- [Delete Server](#delete-server-and-transfer-ownership), last, in red,
+  for the owner: deleting the server.
 
 A heading with no page under it doesn't show, so someone who may only
-manage roles sees People alone.
+manage roles sees People, and Apps with App Directory, which leaves the
+settings for BACKCORD's App Directory. Discord's Access page isn't there:
+BACKCORD has no calls that change how members join.
 
 Discord's other pages, such as Discovery, are left out on
-purpose; the plan is kept outside the repository. Server Insights isn't
-a page of Discord's client either: its link opens Discord's web dashboard,
-and its API isn't one a user account is given, so BACKCORD has none.
+purpose; the plan is kept outside the repository. Server Insights is a page
+here, where Discord's client has a link to its web dashboard.
 
 Only the open page's settings are held, from when it opens to when it
 closes: opening a page asks Discord for it, and leaving it drops it. Each
@@ -76,18 +82,37 @@ act at once as Discord's do, edits a draft against what Discord sent. Once the d
 Discord's bar shows over the bottom of the page, "Careful — you have
 unsaved changes!", with Reset and Save Changes; until one is chosen,
 choosing another page, Escape and the close button shake the bar red
-instead, as Discord's does. Save Changes sends only what changed, and
+instead, as Discord's does; the third try in a row leaves without the
+changes, and a change to the draft starts that count again. A page without
+the bar holds back what's written on it too, once, saying there are unsaved
+changes: an open webhook, AutoMod's, a sticker's or a sound's form, and
+Server Template's title and description, which Sync would replace. The next
+try goes on without them. Save Changes sends only what changed, and
 Discord's answer replaces the page, so the bar goes. A refusal keeps the
 draft, with Discord's words: a field it refused reads "Name: Must be
-between 2 and 100 in length.", from the `errors` of its 50035. A new
+between 2 and 100 in length.", from the `errors` of its 50035. Where a save
+takes more than one call (the widget, the Custom Invite Link, Community)
+and Discord takes only the first, what it took is no longer unsaved, and
+the page names what wasn't saved.
+
+A page, or a list on one, that Discord doesn't send says why, with Try
+Again, and is never shown as empty. A new
 snapshot closes the settings once this account may change none of their
-pages, or isn't in the server, and a change elsewhere, which GUILD_UPDATE
+pages, or isn't in the server (not while Discord reconnects), and a change elsewhere, which GUILD_UPDATE
 brings, shows unless the draft changed the same field.
 
 Server Profile reads `GET /guilds/{id}/profile` and saves with `PATCH
 /guilds/{id}/profile`, as Discord's page does, with `name`,
-`description` and `icon`, a data URI or `null` to remove it; Discord
-answers with the profile and sends GUILD_UPDATE. Change Server Icon reads
+`description`, `icon`, a data URI or `null` to remove it,
+`brand_color_primary`, `#rrggbb` or `null` for the icon's (with
+`custom_banner: null`, as a colour takes a picture's place), `traits`,
+each `{label, position, emoji_id, emoji_name, emoji_animated}`, a Unicode
+emoji by its shortcode's name, and `visibility`, 1 for anyone and 2 for
+members (3, anyone with recruiting on, is read as 1); a server in Server
+Discovery stays public. Discord
+answers with the profile and sends GUILD_UPDATE. A trait's emoji is
+picked in its field, a Unicode one without its skin tone; the games the
+server plays aren't shown. Change Server Icon reads
 the picture off the UI thread as the [profile
 editor](people.md#editing-ones-server-profile) reads an avatar: the middle square,
 at most 1024 pixels, with a 128-pixel preview. An animated icon takes boost
@@ -107,8 +132,8 @@ announcement channels, and its voice channels, each in the sidebar's
 order. Boost Perks sends `banner`, `splash` and
 `premium_progress_bar_enabled`: the banner opens at level 2 (`BANNER`), an
 animated one at level 3 (`ANIMATED_BANNER`), and the invite background at
-level 1 (`INVITE_SPLASH`), and below its level each reads "Unlocks at
-Level N", as Discord's do. Both pictures are read as the icon is, cut to
+level 1 (`INVITE_SPLASH`), and below its level each reads "Level N" with
+Unlock with Boosting, as Discord's do. Both pictures are read as the icon is, cut to
 16:9, at most 1920 by 1080, with a 480 by 270 preview. GUILD_UPDATE, which
 follows each save, reaches the open page, so a level reached elsewhere
 unlocks its pictures; it keeps the snapshot's banner and owner current too.
@@ -118,8 +143,9 @@ unlocks its pictures; it keeps the snapshot's banner and owner current too.
 Boost Perks ends with Invite URL, as Discord's page does: `discord.gg/` and
 the code in a field, how many joined by it ("12 uses"), and Remove Custom
 Invite Link, which empties the field. A server without `VANITY_URL`, which
-Discord gives at boost level 3 or to a partnered or verified server, reads
-"Unlocks at Level 3" there. With it, the page reads `GET
+Discord gives at boost level 3 or to a partnered or verified server, has
+"Level 3" and Unlock with Boosting there. A space typed becomes a dash,
+and the code stops at 25 characters. With it, the page reads `GET
 /guilds/{id}/vanity-url` (`code` and `uses`) after the guild, and the
 bar's Save Changes sends a changed code after the rest with `PATCH
 /guilds/{id}/vanity-url`, `{"code": "..."}` or `{"code": null}` to take
@@ -137,18 +163,21 @@ server whose boosts unlock it, `GUILD_TAGS` among the features READY and
 GUILD_UPDATE give. It reads `tag`, `badge`, `badge_color_primary`,
 `badge_color_secondary` and `badge_hash` from `GET /guilds/{id}/profile`,
 and the guild's features for its badge packs. Discord's words head it,
-then Enable Server Tag; while it's on, the tag as members will wear it
-(the badge Discord drew shows until another badge or colours are chosen),
+then Enable Server Tag, the rest faint until it's on; beside them the tag
+as members will wear it (the badge Discord drew shows until another badge
+or colours are chosen); and
 Choose Name (2 to 4 letters or numbers: "You may use max 4 characters,
-alphabet and numbers."), Choose Badge, a dropdown of Discord's badges, 0
-to 9 always and each pack's five (21 to 40) only with its
+alphabet and numbers."), Choose Badge, a grid of Discord's badges, 0 to 9
+always and each pack's five (21 to 40) locked without its
 `GUILD_TAGS_BADGE_PACK_PETS`, `_FLEX`, `_PLANT` or `_CREEPY_CRAWLIES`,
-and Choose Color, Discord's 13 pairs of colours, named in their tips.
+and Choose Color: Discord's 13 pairs of colours, named in their tips, the
+badge's own, and any two. A profile whose `visibility` is 2 is private,
+which the page warns of.
 Save Changes sends `PATCH /guilds/{id}/profile` with all four fields, as
 Discord's page does, or `{"tag": null}` once the switch is off; the
-answer gives the new `badge_hash`. Custom colours, which Discord's page
-offers beside the pairs, aren't there; a tag already in other colours
-keeps them until a pair is chosen.
+answer gives the new `badge_hash`. The badge's own colours go as `null`
+for both. Adopt Tag puts the saved tag on this account as the profile
+editor's Server Tag does, then reads the profile again.
 
 The fake's "Server" is the one to test these pages on; its comments say
 what each route takes and refuses. `scripts/ui-session do 'pick ...'`
@@ -167,22 +196,25 @@ A role an integration manages, a bot's or the boosters', can't be copied,
 deleted or given by hand. Dragging a row by its handle, or its menu's
 Move Up and Move Down, reorders the roles below the locked ones.
 
-A role opens on four tabs, as Discord's editor has them:
+A role opens beside the list of them all, @everyone last, where another is
+picked or created, on four tabs, as Discord's editor has them:
 
 - Display: the name, up to 100 characters; Role Style, Discord's Solid,
   Gradient and Holographic tiles, the last two only where the server has
   `ENHANCED_ROLE_COLORS` (else "Unlock new role styles with Boosting.");
-  a colour from Discord's 20 swatches, any other written as `#rrggbb` in
-  place of Discord's colour picker, or none (Discord's grey, saved as 0).
+  a colour from Discord's 20 swatches, any other from the last swatch's pad
+  or written as `#rrggbb`, or none (Discord's grey, saved as 0).
   A gradient has a Primary Color and a Secondary Color, picked in turn
   (`colors.secondary_color`); Holographic is Discord's one three-colour
   set (11127295, 16759788, 16761760), which picks no colours, and a colour
-  picked for it makes the role solid again. Under them, Discord's preview:
-  Wumpus, in the role's colours, saying "rocks are really old". The icon, from boost level 2 (`ROLE_ICONS`),
+  picked for it makes the role solid again. The icon, from boost level 2 (`ROLE_ICONS`),
   an image up to 256 KB and not animated, read at most 128 pixels square,
-  or a Unicode emoji typed or pasted in place of Discord's emoji picker,
-  each taking the other's place; "Display role members separately" and
-  "Allow anyone to @mention this role".
+  or a Unicode emoji from the emoji picker, which leaves out the servers'
+  own, each taking the other's place. Discord's preview under them: Wumpus,
+  in the role's colours and with its icon, saying "rocks are really old" on
+  the grounds of Discord's four themes; then "Display role members
+  separately", "Allow anyone to @mention this role" and View Server As
+  Role.
 - Permissions: Discord's 49 permissions in its eight groups, with its
   titles and descriptions (51 on a Community server, with Stage's), a
   search box, and Clear permissions. Once the role holds any permission
@@ -211,8 +243,11 @@ A role opens on four tabs, as Discord's editor has them:
   offered: Discord picks them from the connections' and apps' metadata,
   which BACKCORD doesn't read.
 - Manage Members: the role's members, with a search box, Remove for each,
-  after "Remove member", and Add Members, which searches the server's
-  members and adds up to 30 at once.
+  after "Remove member" (at once with Shift held), and Add Members, which searches the server's
+  members and adds up to 30 at once, and says while it searches and why a
+  search failed. The search box looks through the members listed; for a
+  role with more holders than the 100 listed, 2 characters or more search
+  all of them, and a refusal says why with Try Again.
 
 The draft is the order and the open role. Save Changes sends the order
 first, then the role whole, as Discord's client does; opening another role
@@ -230,7 +265,8 @@ open; members come by id, with names from those BACKCORD already knows or
 asks the gateway for. It saves with:
 
 - `PATCH /guilds/{id}/roles`, `[{id, position}]`, only the roles that
-  move; @everyone stays at 0.
+  move, on the positions the span moved held, so gaps that deleted roles
+  left stay and roles above aren't sent; @everyone stays at 0.
 - `PATCH /guilds/{id}/roles/{role}`: `name`, `permissions` as a decimal
   string, `color`, `colors` (`primary_color`, `secondary_color`,
   `tertiary_color`), `hoist`, `mentionable`, `unicode_emoji`, and `icon`,
@@ -241,6 +277,9 @@ asks the gateway for. It saves with:
 - `DELETE /guilds/{id}/roles/{role}`.
 - `GET /guilds/{id}/roles/{role}/member-ids`, up to 100, then the members
   by id over the gateway.
+- `POST /guilds/{id}/members-search` with the role in
+  `and_query.role_ids`, for a search among more than those, up to 100
+  found, 300 ms after typing stops.
 - `PATCH /guilds/{id}/roles/{role}/members`, `{member_ids}`, to add.
 - `PATCH /guilds/{id}/members/{user}`, `{roles}`, with the role left out,
   to remove, as Discord's client does; BACKCORD first asks the gateway for
@@ -267,38 +306,52 @@ still apply.
 
 Emoji lists the server's custom emoji from `GET /guilds/{id}/emojis`, in
 two tables, Emoji and Animated Emoji, newest first, each headed with the
-slots it has left, "49 slots available", as Discord's page has them: the
-picture, the name and who uploaded it. Each kind has 50 slots, or 200
+slots it has left, "49 slots available", as Discord's page has them, in a
+frame: the picture, which moves if the emoji does, the name between colons,
+and who uploaded it with their username. An
+empty table says None once the other has any, and an emoji past the slots a
+server lost is dimmed, with "Requires higher Server Boost Level". Once a
+kind is full, below level 3, Get Boosted shows over them, whose Boost Server
+closes the settings and opens User Settings' Server Boost. Each kind has 50 slots, or 200
 with `MORE_EMOJI`, or 50 more than `premium_features.
 additional_emoji_slots` gives, whichever is most; without
 `premium_features`, boost levels 1 to 3 give 100, 150 and 250. Manage
 Expressions changes any emoji, Create Expressions only those its account
 uploaded, as Discord's does. A name changes in place, sent with `PATCH
-{name}` on Enter or once the field loses the keys, and the X deletes the
-emoji at once with `DELETE`, without asking; both show before Discord
+{name}` on Enter or once the field loses the keys, and the trash takes the
+emoji off the list without asking; both show before Discord
 answers, and the list Discord then gives is taken once no other answer is
-still to come. A name keeps only letters, digits and `_`, at most 32, and
-at least 2, padded with `_`, as Discord's client makes it.
+still to come. Changes go one after another, in the order they were made.
+The `DELETE` goes 6 seconds later, or as another emoji is
+deleted, another page is chosen or the settings close; till then a bar over
+the page's foot has Undo, which Discord's client hasn't, and the emoji keeps
+its slot. Quitting BACKCORD or losing the connection before that leaves the
+emoji on the server. A refusal stays on the page until the next change; one
+that comes once the page was left is a notice. A name keeps only letters, digits and `_`, at most 32, and
+at least 2, padded with `_`, as Discord's client makes it; one emptied
+isn't sent, and the emoji keeps the name it has.
 
 Upload Emoji chooses a file (PNG, JPEG, GIF or WebP, up to the profile
 pictures' limit) and opens Emoji Studio's dialog on it
 (`core/src/emoji_studio.rs`): the picture in a square that is dragged to
 move it, with Zoom out, a zoom slider and Zoom in (down to the whole of a
 long picture, with see-through margins, and up to 4 times), Rotate (a
-quarter turn clockwise) and Flip, and under it the emoji as chat shows it
-large (48 px) and as a reaction (22 px). The dialog works on a copy of at
+quarter turn clockwise), Flip and Reset all edits, and beside it the emoji
+as a reaction (20 px) and as chat shows it large (48 px). The dialog works on a copy of at
 most 1024 px and a `Framing` (zoom, middle as fractions of the picture,
 turns, flip), so the square shown is the one sent. Upload cuts a still
 picture to 128 by 128 and sends it as a PNG; a moving one (GIF, animated PNG
 or animated WebP, told by its file) shows its first frame in the dialog and
-is cut frame by frame as it's sent, on a thread of its own, into a GIF with
+is cut frame by frame as Finish sends it, on a thread of its own, into a GIF with
 its delays, dropping every other frame up to three times to get under
 256 KB; over that it's refused with "That emoji was too big! Emoji must be
 under 256 KB." and a file that can't be cut says "Failed to crop the animated
 image. Please try again." The dialog has the file's name made valid, where
 spaces turn to `_` as they're typed; Upload sends `POST {name, image}`.
-There's no Discard Changes question on Cancel, and the picker has no
-upload of its own. With no
+There's no Discard Changes question on closing it, and the picker has no
+upload of its own. Unlike Discord's page, a file can't be dropped on it,
+several can't go at once, an uploaded emoji's picture can't be edited, and
+the dialog has no other server to upload to. With no
 slot of its kind left it says "This server does not have any open emoji
 slots!", as it does for Discord's 30008 and 30018. GUILD_EMOJIS_UPDATE
 changes the snapshot's emoji, and the open page then asks Discord again,
@@ -311,16 +364,21 @@ Discord's four cards: Free Slots, with 5, and Levels 1 to 3, with 10, 15
 and 30 more, or 90 at level 3 with `MORE_STICKERS`, which makes 120. The
 stickers fill the cards in the list's order. An open card says "3 of 5
 slots available", one the server's level hasn't reached the boosts it
-takes, "2 Boosts", with a lock. Upload Sticker shows on the card where
-the next goes, with Create Expressions, while a slot is left. A tile has
-the sticker's picture, name and uploader; its pencil and X show on hover
+takes, "2 Boosts", with a lock, and Buy Level while it's empty, which opens
+Server Boost. Upload Sticker shows on the card where
+the next goes, with Create Expressions, while a slot is left, and the slots
+left in its row show dashed and open the form too. A server with neither a
+level nor a sticker has Discord's card on boosting on top, and a full one
+below level 3 its banner. A tile has
+the sticker's picture, a Lottie one's too, its name and uploader; its pencil
+and X show on hover
 for those this account may change, by the same rule as Emoji's. The X
-deletes the sticker at once with `DELETE`; a Lottie sticker has no
-picture.
+deletes the sticker with `DELETE`, with Undo as Emoji has it.
 
 Upload Sticker and the pencil open Discord's form: the file, chosen with
-Browse, PNG, APNG, JPEG or GIF, which an edit can't change; Related Emoji,
-an emoji typed or pasted, without Discord's emoji picker; the Sticker
+Browse, PNG, APNG, JPEG or GIF, which an edit can't change, shown on a dark
+and a light ground; Related Emoji, from the emoji picker, a custom one sent
+as its id in `tags`; the Sticker
 Name, 2 to 30 characters; and the Description, empty or 2 to 100. A GIF,
 an APNG, or a PNG of 512 KB or less goes as it is; another picture is made
 a PNG within 320 pixels; over 512 KB is "That sticker was too big!
@@ -336,21 +394,27 @@ doesn't say.
 Soundboard is Discord's page of that name: its words, Upload Sound for
 those with either expressions permission, and the server's sounds, oldest
 first, from `GET /guilds/{id}/soundboard-sounds` (`{items}`), each with its
-emoji, name and who added it. Edit and Delete show on any sound with Manage
+emoji, name and who added it, under the slots left, "Level 1 - 22 Slots of 24
+available" beside the level's gem: 8, 24, 36 and 48 by boost level, taken as 200 (`MORE_SOUNDBOARD`)
+for a server with more sounds than 48. Upload Sound waits for a free one. Edit and Delete show on any sound with Manage
 Expressions, and on this account's own with Create Expressions, as with
-emoji. Upload Sound opens Upload a Sound: File with Browse (MP3 or Ogg),
+emoji. A click on a sound's name plays it here, from Discord's CDN with
+nothing of the account, and one on who added it opens their profile. With
+two slots left or fewer, below level 3, Get Boosted shows over the list.
+Upload Sound opens Upload a Sound: Preview, which plays the file at the
+volume chosen (without Discord's waveform or its trimmer), File with Browse
+(MP3 or Ogg),
 Sound Name (2 to 32 characters, a new one named after its file), Related
-Emoji (a Unicode emoji, or none) and Sound Volume, 0 to 100%; Edit opens
+Emoji (from the emoji picker, or none) and Sound Volume, 0 to 100%; Edit opens
 Edit Sound, the same without the file. The file goes as `sound`, a data
 URI of at most 512 KB read when Upload is pressed, in `POST
 /guilds/{id}/soundboard-sounds` with `name`, `volume` (0 to 1),
-`emoji_name` and `emoji_id` null; Save sends the same but the file with
+`emoji_name` and `emoji_id`; Save sends the same but the file with
 `PATCH .../soundboard-sounds/{sound}`. Delete asks "Are you sure you want
 to delete {name}? This action cannot be undone." and sends `DELETE`. Each
 may wait for [two-factor authentication](#two-factor-authentication),
 then the list is asked for again; a refusal shows in the form or the
-question. A custom emoji can't be chosen for a sound, and the boost slots
-Discord's page shows aren't.
+question. A custom emoji goes as `emoji_id` and shows as its picture.
 
 ## Members
 
@@ -383,10 +447,9 @@ chunk, `after` the last member's join time and id. While Discord indexes
 the server it answers 202; BACKCORD says "Before searching, we need to
 index this server. Give us a bit.", waits the `retry_after` it gives and
 asks again, three times at most. With no match the page says "No members
-match these search results."; a refused search shows nothing new, as in
-Discord's client.
+match these search results."; a refused search says why, with Try Again.
 
-Filters over the list narrow the search, as Discord's do, each change
+Filters in the columns' headings narrow the search, as Discord's do, each change
 searching again from the start: Member Since and Joined Discord, one of
 All, Past 1 hr, 24 hrs, 7 days, 2 weeks, 4 weeks or 3 months, sent as
 `and_query.guild_joined_at` and an `and_query.user_id` range from the id
@@ -402,7 +465,8 @@ members" says when more are asked for. Select by List opens "Select
 Members by List": up to 200 ids or usernames, split at commas, spaces and
 new lines; Find Members looks ids up ten at a time with `user_id` and
 each name with `usernames`, keeping only an exact username, display name
-or nickname, and says "Found 3 members. Not matched: bob (no member
+or nickname, whatever its capitals (a display name counts under a nickname
+too), and says "Found 3 members. Not matched: bob (no member
 found)", "(not a member of this server)" or "(matches more than one
 member)"; Select adds those found. While members are selected, a bar
 says how many, with Edit Roles (Manage Roles), Timeout and Remove Timeout
@@ -427,8 +491,9 @@ a time as their menus send them, roles added with `PATCH
 `DELETE .../members/{user}/roles/{role}`, each confirmed with
 [two-factor authentication](#two-factor-authentication) where Discord
 asks. The page then says what came of it in Discord's words, "Kicked 3
-members, 1 failed" or "Kick failed", lets the selection go and searches
-again.
+members, 1 failed" or "Kick failed", with why, lets go of those it was
+done to and searches again; those refused stay selected, to be tried again.
+When it was done to none the dialog stays open with the reason.
 
 The page holds the members fetched and those selected, and only the page
 shown has rows and asks for avatars.
@@ -479,28 +544,43 @@ menu offers there: Message, Change Nickname with Reset Nickname (which
 sends an empty `nick`), Timeout or Remove Timeout, Kick and Ban, each
 asking first as the menu does, and Copy ID. Their roles, permissions and
 timeout are read as it's drawn, so a change shows at once; what the
-searches found is asked for once, as it opens. Discord's Moderator
-Action Log tab, Passed Verification Level and Agreed to Rules, and the
-media count aren't shown.
+searches found is asked for once, as it opens. In a server whose new members agree to its rules
+(`MEMBER_VERIFICATION_GATE_ENABLED`) Account ends with Agreed to Rules:
+Yes, "Not yet" (`pending`) or "Let in by a moderator" (the member flag
+`BYPASSES_VERIFICATION`). With View Audit Log, the Moderator Action Log
+follows: `GET /guilds/{id}/audit-logs` with `target_id` their id, asked
+for with the rest, its ten newest entries in [Audit Log](#audit-log)'s
+words with their reasons and changes; Show All in Audit Log opens that page
+with the same `target_id` on every request, until Show Everyone there. When
+something didn't come, Try Again asks for it all anew. Passed Verification Level isn't
+shown, as Discord tells nobody but the member whether their email or phone
+is verified, nor is the media count.
 
 ## Member Applications
 
 Member Applications is Discord's Review Applications, which its client
 shows as a tab beside Members; BACKCORD gives it its own page under People,
 for those with Kick Members. Its tabs are Pending (with how many wait),
-Approved and Rejected, each `GET
+Rejected and Approved, each `GET
 /guilds/{id}/requests?status=SUBMITTED&limit=100` (`APPROVED`,
 `REJECTED`), giving `guild_join_requests` and `total`. Each application
-shows who applied and when; a click opens their answers, each question
-with its answer, a multiple choice by the choice's words (an agreement to
-the rules isn't shown), and a rejected one's reason. On Pending, Approve and
+shows who applied, with their avatar and username, and when, or on the
+other tabs when it was reviewed (`actioned_at`, a snowflake), the newest
+first until the heading is pressed (of the newest 100, which is all it
+asks for: with more, it says "The newest 100 of 340"); a click opens
+their answers, each question with its answer, a multiple choice by the choice's words (an agreement to
+the rules isn't shown), since when they're on Discord, and who reviewed it
+(`actioned_by_user`), with a rejected one's reason. On Pending, Approve and
 Reject send `PATCH /guilds/{id}/requests/id/{request}` with `action`
 `APPROVED` or `REJECTED`, which may wait for
 [two-factor authentication](#two-factor-authentication), then Pending is
 asked for again. Discord's words show for an empty tab. A rejection's
 reason can't be written, and the interview channel, Ban User and turning
-applications on or off (Member Verification) aren't offered; the list
-doesn't follow GUILD_JOIN_REQUEST_* while open.
+applications on or off (Member Verification) aren't offered. While open,
+the page follows GUILD_JOIN_REQUEST_CREATE, _UPDATE and _DELETE: one made
+or reviewed anywhere joins its tab and leaves the other, with Pending's
+count (`ApplicationsPage::changed`); this account's own, which Discord
+sends it too, are left out.
 
 ## Invites
 
@@ -508,17 +588,23 @@ Invites lists the server's invites from `GET /guilds/{id}/invites`, by
 their inviter's username, as Discord's page does: the inviter's avatar
 and username with the channel under it, the code, the uses, "3" or "3/10",
 when it expires, counting down each second as "DD:HH:MM:SS", or "∞" for
-never, and the first role it gives with "+2" for more. A row's X revokes
+never, and the first role it gives with "+2" for more. One that lets
+people in without an application says "Bypass Join Applications" under its
+code. A row's X revokes
 the invite at once with `DELETE /invites/{code}`, without asking, as
 Discord's does. Create Invite Link opens BACKCORD's invite dialog for the
 server, and the list asks Discord again once it makes the invite.
 
 Pause Invites, or Enable Invites while they're paused, opens Security
-Actions: a duration of 1 to 24 hours, 2 at first, and the Pause Invites
+Actions: a duration of 1 to 24 hours, 2 at first (Forever, with Pause
+Invites Forever on, while they're paused with no end), and the Pause Invites
 and Pause DMs switches as the server has them; Save waits for a change,
 then sends `PUT /guilds/{id}/incident-actions` with
 `invites_disabled_until` and `dms_disabled_until`, the same time that many
-hours on, or `null`, and `lockdown_duration_hours`. Invites are paused
+hours on, or `null`, and `lockdown_duration_hours`. What was paused
+already keeps its own end unless a duration is chosen, so pausing DMs
+doesn't move when the invites come back. Chips over the list say "Invites
+paused" and "DMs paused" with the time left. Invites are paused
 while the server's `incidents_data` says so, or it has `INVITES_DISABLED`;
 their rows dim. GUILD_UPDATE keeps it current. The questions Discord's
 client asks after resuming go only to its analytics, and are left out.
@@ -551,24 +637,32 @@ puts back what Discord has, with its words.
   with `PATCH /guilds/{id}`, `{explicit_content_filter}`.
 - **Activity Alerts**: a switch with Discord's description, and under it
   the Safety Notifications Channel, any text channel. They are on while
-  the server has a channel for them (`safety_alerts_channel_id`) and not
-  the `RAID_ALERTS_DISABLED` feature. Without a channel the switch is
+  a Community server doesn't have the `RAID_ALERTS_DISABLED` feature,
+  and while another has `NON_COMMUNITY_RAID_ALERTS`; without a channel of
+  their own (`safety_alerts_channel_id`) they go to the community updates
+  channel. Without a channel the switch is
   locked, saying "Select a channel to turn on Activity Alerts."; choosing
   one sends `PATCH /guilds/{id}`, `{safety_alerts_channel_id}`, and the
-  switch sends `{features}`, the server's own with
-  `RAID_ALERTS_DISABLED` taken off or put on. Discord's Report Raid isn't
+  switch sends `{features}`, the server's own with that feature taken off
+  or put on. Discord's Report Raid isn't
   offered: no endpoint for it could be confirmed.
 
 On a Community server Discord's client spreads these over its own Safety
-Setup pages; BACKCORD keeps them on one, with Discord's Community wording.
+Setup pages, and so does BACKCORD, with Discord's Community wording. Their
+checklist counts AutoMod's rules that are on, of those there are and one for
+each kind without any, so AutoMod's rules are fetched once, after the
+server's settings. Under Permissions the risky permissions @everyone has are
+named, with Edit Roles, which opens Roles for an account that may see it.
 
 Discord's DM and Spam Protection switches (Hide DMs from suspicious users,
 Filter DMs from unknown users, Warn members before they visit outbound
 links, Hide all messages from and delete suspected spammers) and its two
 CAPTCHA switches (CAPTCHA suspicious accounts before they are able to
 join, CAPTCHA all accounts before they can join during a suspected raid)
-aren't offered: no server field or endpoint that holds them could be
-confirmed. DMs can still be paused during a raid with Security Actions
+show on and locked on a Community server, "This feature is on by default",
+as in Discord's client; no server field holds them. **Restrict member
+prune to admins** is the `PRUNE_REQUIRES_ADMIN` feature, the owner's to
+change. DMs can still be paused during a raid with Security Actions
 (see [Invites](#invites)), and mention raids are caught by AutoMod's
 Block Mention Spam rule.
 
@@ -577,28 +671,33 @@ Block Mention Spam rule.
 AutoMod, with Manage Server, under Moderation after Safety Setup, lists
 the server's AutoMod rules from `GET /guilds/{id}/auto-moderation/rules`
 (`application/server_settings/automod.rs`, read in
-`discord_text/automod.rs`): each row is the rule's name, its kind in
-Discord's words ("Block Custom Words" for a keyword rule, "Block Commonly
-Flagged Words", "Block Suspected Spam Content", "Block Mention Spam",
-"Block Words in Member Profile Names"), its switch, Edit and Delete. The
-switch shows at once and sends `PATCH .../rules/{rule}` with
+`discord_text/automod.rs`) by kind, as Discord's page does: under Members
+"Block Words in Member Profile Names", and under Content "Block Mention
+Spam", "Block Suspected Spam Content", "Block Commonly Flagged Words" and
+"Block Custom Words". A kind the server has no rule of is a card saying
+what it does, with Set Up (Create for custom words); a rule is a card with
+its name, how many words and patterns it has, what it does, its switch and
+More, with Edit Rule and Delete Rule. The switch
+shows at once and sends `PATCH .../rules/{rule}` with
 `{"enabled"}`, one rule at a time; a refusal puts it back and shows
-Discord's words over the list. Delete asks "Delete the rule ...? This
-can't be undone." and sends `DELETE .../rules/{rule}`. A rule of a kind
-BACKCORD doesn't set up, such as a server policy's, is listed as "Other
-rule", with its switch and Delete but no Edit.
+Discord's words over the list. Delete Rule asks Discord's "Remove Rule"
+question and sends `DELETE .../rules/{rule}`; a Community server's Mention
+Spam rule can't be deleted, only turned off, as Discord says there. A rule
+of a kind BACKCORD doesn't set up, such as a server policy's, is listed
+last as "Other rule", with its switch and Delete Rule but no Edit Rule.
 
-Create Rule lists the kinds the server may still add, as Discord limits
-them: 6 keyword rules and 1 of each other kind; with every kind at its
-limit it's greyed. A kind opens the rule's form in the page's place:
+Discord allows 6 custom word rules, whose cards are followed by one to
+create another while there's room, and 1 of each other kind. A rule's form
+opens in its card's place:
 
-- **Name**, up to 100 characters, which starts as the kind's words.
+- **Name**, up to 100 characters, which starts as the kind's words, with a
+  number after them when another rule has them.
 - **Keywords** and **Regex patterns** (keyword and member profile rules):
   keywords separated by commas or lines, up to 1000 of up to 60
   characters; patterns one a line, up to 10 of up to 260. One of either
   is needed. Repeats and blank entries are left out.
-- **Lists** (commonly flagged words): Profanity, Sexual Content and
-  Slurs, all ticked at first, at least one needed.
+- **Lists** (commonly flagged words): Severe Profanity, Insults & Slurs
+  and Sexual Content, none ticked at first, at least one needed.
 - **Allowed words**: up to 100 (keyword and member profile rules) or 1000
   (commonly flagged words), separated as keywords are.
 - **Mention limit**, 1 to 50, 20 at first, and **Mention raid
@@ -607,8 +706,9 @@ limit it's greyed. A kind opens the rule's form in the page's place:
   to 150 characters (not for a member's profile); Send an alert to a
   channel, picked from the server's text channels; Time out the member for
   60 seconds, 5 or 10 minutes, an hour, a day or a week (keyword and
-  mention spam rules only, as Discord allows); Block member interactions
-  (a member's profile). At least one is needed.
+  mention spam rules only, as Discord allows; a length set elsewhere, from 1
+  second to 4 weeks, shows too and stays until another is chosen); Block member interactions
+  (a member's profile, always on). At least one is needed.
 - **Allow certain roles or channels (optional)**: the rule's exemptions,
   as Discord's form has them, a list of the server's roles and one of its
   text and voice channels, each ticked while exempt, with the names picked
@@ -626,7 +726,7 @@ only the trigger metadata its kind has, and leaves out
 for it. Discord's answer replaces the rule in the list and closes the
 form; a refusal stays on the form, with Discord's field errors in words
 ("Regex patterns: Invalid regex"), to try again. Escape closes Delete's
-question, then the form or the kinds.
+question, then a More menu, then the form.
 
 The exemptions go as `exempt_roles` and `exempt_channels`, by id; an
 exempt role or channel the lists don't show, such as a category, stays
@@ -648,9 +748,10 @@ scrolled to its end or Load More is pressed, while the last page was full.
 Filter by User and Filter by Action ask again from the newest, with
 `user_id` and `action_type`; the actions are Discord's 68, in its order.
 Discord's client waits on a filter while a page is coming, and so does
-BACKCORD. With no entries the page says "No Logs Yet"; a refused first page
-says "This is Awkward", and a refused older one only stops loading, as in
-Discord's client.
+BACKCORD. With no entries the page says "No Logs Yet", or with a filter that
+nothing matches it; a refused first page says "This is Awkward" with why
+and Try Again, and a refused older one "Discord didn't send the older
+entries." at the list's end, with Try Again.
 
 Each page Discord sends is put into words once, as it arrives
 (`application/server_settings/audit_log.rs`), and only the words are kept.
@@ -667,7 +768,9 @@ They are Discord's, from its web client's templates:
   to" a server to AutoMod's and Server Guide's, with each channel's kind
   for a new channel or thread, and Discord's four forms for members moved
   or disconnected from voice. An action Discord's client has no sentence
-  for reads "{user} made changes".
+  for reads "{user} made changes", and one that only says a harmful link was
+  blocked (180) has BACKCORD's words, "A message with a harmful link was
+  blocked".
 - **Names.** A channel is `#name` where it holds messages; a role, emoji or
   channel by the server's names, a user, webhook, integration, thread,
   event, AutoMod rule or app command by the names Discord sends with the
@@ -685,14 +788,19 @@ They are Discord's, from its web client's templates:
   override's granted, denied or reset, list each permission by Discord's
   name under their line ("Manage Channel" and "View Channel" for a
   channel's); a member's roles added or removed list each role; a timeout
-  gives its end as the times above. A deletion shows only its reason, but
+  gives its end as the times above, and so does an occurrence of a
+  recurring event. Names stay as they are; the log's own words, in bold
+  too ("3 members", "Granted", "never"), are kept apart from them
+  (`AuditSpan::Own`), so the window writes them, and the permissions
+  listed, in its language. A deletion shows only its reason, but
   for a kick, prune or ban, and keys Discord's client hides, such as a
   channel's overwrites or a sticker's asset, stay hidden.
 
 BACKCORD differs where Discord's client needs what it doesn't hold: Filter
 by User lists the moderators the fetched entries name, where Discord's
-lists the loaded members with moderation permissions; a row has no action
-icon beside the avatar; a channel's type reads as its kind, where
+lists the loaded members with moderation permissions; the icon before the
+avatar is what the row was done to, in the colour of what was done, in
+BACKCORD's own icons; a channel's type reads as its kind, where
 Discord's client shows its number; and an app's, an emoji's or a forum
 tag's picture is left out of its line, as are the answers under a changed
 onboarding question and the Server Guide's changed items. Load More shows
@@ -713,8 +821,10 @@ while the last batch was full, a page past those fetched asks for the next
 batch after its last user's id, as Discord's client does. Search, or Enter
 in its box, asks `GET /guilds/{id}/bans/search` with the first name typed
 as `query` and every user id, 17 to 19 digits, as `user_ids`, split at
-commas, and shows those fetched that match; emptying the box shows them
-all again.
+commas, and shows those fetched that match, or that none does; emptying the
+box shows them all again. A list Discord refuses says why, with Try Again.
+Copy List copies the bans fetched, and is called Copy Loaded Bans while
+Discord has more.
 
 A ban opens a dialog with the username, its reason or "No reason
 provided", and, with Ban Members, Revoke Ban and Done. Revoke Ban sends
@@ -733,25 +843,36 @@ them, shown by id, the oldest first, each with its name and "Created on
 {date} by {user}". New Webhook sends `POST /channels/{id}/webhooks` to the
 first text channel, named as Discord's client names them, Captain Hook
 then Spidey Bot. A webhook opens to its name (up to 80 characters) and
-channel, any text channel; Save Changes sends `PATCH /webhooks/{id}` with
-`name` and `channel_id`, and Copy Webhook URL copies its URL, or
-`https://discord.com/api/webhooks/{id}/{token}` made from its token. Delete
+channel, any text or voice channel; Save Changes sends `PATCH /webhooks/{id}` with
+those of `name`, `channel_id` and `avatar`, a data URI or `null`, that
+changed (a picture that isn't animated, read at most 256 pixels square),
+and Copy Webhook URL copies its URL, or
+`https://discord.com/api/webhooks/{id}/{token}` made from its token. Whoever
+has it may post there, so it's copied as a secret: kept out of the
+desktop's clipboard history where it can be, and cleared from the clipboard
+after a minute. Delete
 Webhook asks Discord's question, then sends `DELETE /webhooks/{id}`. Each
 may wait for [two-factor authentication](#two-factor-authentication), and
-after each the list is asked for again; a refusal shows on the page. The
-avatar isn't offered. Integrations' parts are tabs over the page, as
-Discord's are its sections: Webhooks, which leaves out the followed
-channels' webhooks (type 2), Channels Followed, and Bots and Apps once
-Discord has listed an app.
+after each the list is asked for again; a refusal shows on the page, which
+tells a change Discord refused ("Couldn't change the webhooks") from a list
+it didn't send after one that went through ("Discord didn't send the
+webhooks"), so nothing is made twice.
+Integrations opens on Discord's first page: a row
+for Webhooks, which leaves out the followed channels' webhooks (type 2),
+and one for Channels Followed, each with how many it has and opening its
+own page, headed "Integrations › Webhooks", whose first part goes back;
+with no webhooks the row has Create Webhook instead. Bots and Apps follow
+once Discord has listed them.
 
 ## Channels Followed
 
 Channels Followed lists the webhooks of type 2 among the server's, those
 Discord made when an announcement channel was
 [followed](servers.md#following-channels) into one of its channels: each
-with its `source_guild`'s and `source_channel`'s names and "Posting to
-#channel", in Discord's words, or "You're not following any channels".
-Unfollow asks Discord's question ("Unfollow {name}"), then sends `DELETE
+with its name over its `source_channel`'s and "from {server}", its
+`source_guild`'s, or "You're not following any channels". One opens to its
+Announcement Name and Post To, the channel it posts in, saved as a
+webhook's are, and Unfollow, which asks Discord's question ("Unfollow {name}"), then sends `DELETE
 /webhooks/{id}` as Delete Webhook does, and the list is asked for again.
 
 ## Bots and Apps
@@ -761,16 +882,17 @@ loaded page asks `GET /guilds/{id}/integrations` beside `GET
 /guilds/{id}` for the roles; the integrations of type `discord` are the
 apps (Twitch and YouTube aren't), oldest first. Each shows its
 application's icon and name and "Added on {date} by {user}", the date
-from the integration's id and the user who added it. One opens to
-"Granted permissions", those of the role Discord made for its bot (the
-role whose `tags.bot_id` is the bot's) by the Roles editor's names, or
+from the integration's id and the user who added it, and whether it has a
+bot and commands; over four are searched by name. One opens on its own page
+to "Granted permissions", those of the role Discord made for its bot (the
+role whose `tags.bot_id` is the bot's) by the Roles editor's names, and
+"Denied permissions", the rest, or
 Discord's "This application does not have a bot in this server.", the
 OAuth2 scopes it was added with, and Remove App. Remove App asks Discord's
 question, then sends `DELETE /guilds/{id}/integrations/{id}`, which
 removes the app, kicks its bot and deletes its webhooks; it may wait for
 [two-factor authentication](#two-factor-authentication), and the apps and
-webhooks are listed again. Discord's search of the apps, Denied
-permissions and an app's own webhooks aren't offered. With Manage Roles as
+webhooks are listed again. An app's own webhooks aren't told apart. With Manage Roles as
 well (or Administrator), an opened app also shows its
 [Command Permissions](#command-permissions).
 
@@ -785,7 +907,8 @@ app's commands and `GET /guilds/{id}` for the roles. The app's own entry,
 under its application's id, holds the overrides of all its commands;
 each command may hold its own, which win over it. "Has Overrides" marks an
 entry with any. An app without commands says "This application has no
-commands." and the commands are searched by name.
+commands." and the commands are searched by name. When Discord doesn't send
+them the page says why, with Try Again.
 
 An entry opens to Modify Command Permissions: Required Permissions, for a
 command with `default_member_permissions`, in Discord's words, by the
@@ -793,14 +916,15 @@ Roles page's names; Role & Member Overrides and Channel Overrides, each
 override with Allow, Deny and Remove, and Add Roles or Members (@everyone,
 the server's roles, and members found by the server's own member search, as
 Roles' Add Members does) or Add Channels (All Channels, which is the
-server's id less one, and the text channels); a ticked row is added allowed.
+server's id less one, and the text and voice channels); a ticked row is added allowed.
 Save sends `PUT /applications/{app}/guilds/{guild}/commands/{command}/
 permissions` with `{"permissions": [{id, type, permission}]}` (type 1 role,
 2 user, 3 channel) for the whole entry, up to 100 overrides, which Discord
 takes only with Manage Server and Manage Roles and which replaces what
 was there; the app's own entry goes to its application's id. The entries
 are asked for again and the entry closes. Discord's index update then
-refreshes the commands for the slash menu.
+refreshes the commands for the slash menu. A click beside the dialog closes
+it only while nothing in it has changed.
 
 What the account may change follows Discord's client. An entry is locked, in
 Discord's words, when this account couldn't use the app's commands (the
@@ -818,7 +942,7 @@ refusals, then Required Permissions. Channels don't count toward it.
 Deny of a member with a higher role than this account ("...a user with a
 higher role than you!") isn't checked: a member's roles aren't known.
 Phoenix's separate Required Permissions dialog is shown in the editor
-instead, and the picker has no avatars.
+instead.
 
 ## Official Messages
 
@@ -832,9 +956,10 @@ the client's default 0x3498db), set with `PATCH /guilds/{id}`; the list
 styling). The call that marks or unmarks a message is not documented
 anywhere checkable, so BACKCORD does not send it.
 
-BACKCORD shows "Official Messages" under Apps, to those with Manage
-Server on a server whose features hold `VERIFIED` or `PARTNERED`: a
-preview, Default, the role palette's swatches and six hex digits, saved
+BACKCORD shows "Official Messages" under Expression, to those with Manage
+Server on a server whose features hold `VERIFIED` or `PARTNERED`: the
+default's swatch, the role palette's and six hex digits, over a message in
+the colour on each of Discord's four themes, saved
 by the bar with `PATCH /guilds/{id}` and `official_message_color` (null
 for the default). The colour comes with READY's guild and GUILD_UPDATE.
 Not done: marking from a message's menu, the list of official messages,
@@ -844,11 +969,13 @@ and the permission's own toggle.
 
 Engagement reads `GET /guilds/{id}/widget` beside the guild, and its
 Server Widget block shows Discord's "Enable Server Widget" switch and the
-invite channel, any text channel or No Invite, which waits for the
-switch. Save Changes sends `PATCH /guilds/{id}/widget` with `enabled`
+invite channel, any text or voice channel or No Invite, which waits for
+the switch. Save Changes sends `PATCH /guilds/{id}/widget` with `enabled`
 and `channel_id`, after the guild's own PATCH when that changed too; a
-guild change alone sends no widget. The widget's JSON and HTML embeds
-aren't shown.
+guild change alone sends no widget. While it's on, the server's id, the
+address of its JSON (`https://discord.com/api/guilds/{id}/widget.json`) and
+the HTML that embeds it (`https://discord.com/widget?id={id}`) can be
+copied; BACKCORD asks neither for anything.
 
 ## Server Template
 
@@ -857,7 +984,7 @@ one. Without one it shows Discord's lists of what a template copies and
 doesn't, Template Title (1 to 100 characters) and Template Description
 (up to 120), and Generate Template, `POST /guilds/{id}/templates` with
 `name` and `description`. With one it shows its link,
-`https://discord.new/{code}`, with Copy, when it was last synced and how
+`https://discord.new/{code}`, with Copy, which then says Copied!, when it was last synced and how
 many used it, and its title and description, which Save Changes sends
 with `PATCH /guilds/{id}/templates/{code}`. Sync Template, while
 `is_dirty` says the server changed since, sends `PUT
@@ -870,7 +997,7 @@ gives it a page. Preview Template isn't offered.
 ## Community
 
 Enable Community reads the guild as Engagement does. Off, it shows
-Discord's intro and its three cards with Get Started, which opens
+Discord's intro and its three cards with Enable Community, which opens
 Discord's three steps over the settings: "Keep your community safe", the
 verification level at least Low ("Verified email required") and the
 content filter scanning everyone's media, each ticked by the server
@@ -885,10 +1012,12 @@ Messages and Mention Everyone off @everyone with `PATCH
 with `features` plus COMMUNITY, `verification_level`,
 `explicit_content_filter`, `rules_channel_id` and
 `public_updates_channel_id` (`"1"` for a channel Discord makes), and
-`default_message_notifications`. On, the page is Community Overview: the
-rules channel, the updates channel and the server's primary language
-(`preferred_locale`, Discord's 32), a draft saved with `PATCH
-/guilds/{id}`; and Disable Community, which asks "Are you sure?" and
+`default_message_notifications`. On, the page is Community Overview,
+titled Community Settings: the rules channel and the updates channel, each
+or None, the channel of Discord's safety notifications
+(`safety_alerts_channel_id`), the server's primary language
+(`preferred_locale`, Discord's 32) and its `description`, up to 300
+characters, a draft saved with `PATCH /guilds/{id}`; and Disable Community, which asks "Are you sure?" and
 sends `features` without COMMUNITY.
 
 ## Onboarding
@@ -900,15 +1029,20 @@ with `PUT /guilds/{id}/onboarding`: `enabled`, `mode`,
 `in_onboarding` and `options`, each with `id`, `title`, `description`,
 `channel_ids`, `role_ids` and its emoji as `emoji_id`, `emoji_name` and
 `emoji_animated`. A new question or answer takes a snowflake of now, as
-Discord's client makes them. The page has the switch, the default
-channels as a dropdown ticking several, and the questions as cards, each
-opening to its title, switches (multiple answers, Required, asked before
+Discord's client makes them. The page has the switch over two parts: the
+default channels, a list to tick, and the questions as cards, those asked
+before joining (`in_onboarding`, at most 4, whether added or moved there) and those after, each
+opening to its title, boxes (multiple answers, Required, asked before
 joining, dropdown) and answers (emoji, title, description, the channels
-and roles it gives, Remove), with Move Up, Move Down and Delete, and Add a
-Question (up to 15) and Add an answer (up to 50). Save waits for a default
+and roles it gives, Remove), dragged into another order or deleted, with
+Add a Question (up to 15) and Add an answer (up to 50). It counts the
+channels @everyone may see that the default channels and the answers give. Save waits for a default
 channel while it's on, and a title and an answer for each question.
-Discord's client also checks that @everyone can see enough default
-channels; BACKCORD leaves that to Discord's refusal.
+Turning it on also takes 7 channels: the default ones, and with `mode` 1
+those the answers give too. Under the parts a checklist says what Discord
+wants before it's on: those 7, seen by @everyone; 5 where @everyone may send
+messages; and a title and answers for every question. What @everyone may
+see and send is only shown there, and left to Discord to enforce.
 
 ## Welcome Screen
 
@@ -917,7 +1051,10 @@ from the guild's `WELCOME_SCREEN_ENABLED` (Discord refuses one never set up
 with code 10069, which reads as off and empty); Save Changes sends `PATCH
 /guilds/{id}/welcome-screen` with `enabled`, `description` (up to 140)
 and `welcome_channels`, up to five, each a channel with its `description`
-(1 to 50) and a Unicode emoji's `emoji_name`, moved up and down or removed.
+(1 to 50) and its emoji, a Unicode one's `emoji_name` or a custom one's
+`emoji_id` and `emoji_name`, dragged into another order or removed. Discord
+may refuse changes to it now that Onboarding is its newer version, which
+the page says.
 Members don't see the Welcome Screen in BACKCORD.
 
 ## Server Insights
@@ -944,8 +1081,9 @@ the tab first opens; a tab read is kept while the page is open.
 - Audience: the members as they are now by platform, by country and by
   time in the server, and new members by time on Discord.
 
-A chart shows its figure (in all, now, or a day on average) and a bar a
-day, its first and last day under it; a table its rows, the largest
+A chart shows its figure (in all, now, or a day on average), how its last
+two weeks compare with the two before when it has both, and a bar a day
+whose tooltip says that day's figure, its first and last day under it; a table its rows, the largest
 first where the order isn't Discord's own buckets, at most 20. A list
 Discord doesn't answer leaves its chart saying it has no figures; if none
 of a tab's lists comes, the tab says why with Reload. The tabs' names, the
@@ -1012,25 +1150,43 @@ menu's Delete channel does. Leaving a page or the settings with unsaved
 changes shakes the bar, and the settings close once this account may
 change neither, or the channel is gone.
 
-Overview is the name, and for a text channel its topic, slowmode, one of
-Discord's from 0 to 6 hours, Hide After Inactivity
+Overview is the name, and for a text channel, in Discord's order, its
+topic, several lines high; slowmode, a list of Discord's from off to 6
+hours; Content Visibility, one of Default, Spoiler Channel
+(`flags` bit 21, sent with the channel's other flags as they were) and
+Age-Restricted Channel (`nsfw`); and Hide After Inactivity
 (`default_auto_archive_duration`, 1 Hour, 24 Hours, 3 Days or 1 Week, in
 minutes; shown as 3 Days, Discord's default, while the channel has none,
-and sent only once chosen), which new threads take, and age restriction;
-Duplicate Channel copies it too. In a Community server
+and sent only once chosen), which new threads take and
+Duplicate Channel copies too. In a Community server
 a text or announcement channel also has Discord's Announcement Channel
-switch, which saves its `type`, 0 or 5; a forum has none. A voice
-channel (not a stage) has Discord's User Limit (a slider from No Limit to
-99), Bitrate (from 8 kbps to the server's limit: 96 kbps, 128 at boost
+switch before the last, which saves its `type`, 0 or 5; a forum has none.
+A spoiler channel asks before it shows its messages
+([servers](servers.md)). A
+voice channel (not a stage) has Discord's Bitrate (from 8 kbps to the
+server's limit: 96 kbps, 128 at boost
 level 1, 256 at level 2, 384 at level 3 or with `VIP_REGIONS`), Video
-Quality (Auto or 720p, `video_quality_mode` 1 or 2) and Region Override
+Quality (Auto or 720p, `video_quality_mode` 1 or 2), User Limit (a slider
+from No Limit to 99) and Region Override
 (Automatic, `rtc_region` null, or one of `GET /guilds/{id}/regions`,
-deprecated ones left out). A category or a stage has only its name. A
+deprecated ones left out). A forum's or media channel's topic is its Post
+Guidelines, its slowmode is between posts, and after Content Visibility it
+has what its posts start with: the slowmode in new posts
+(`default_thread_rate_limit_per_user`), the default reaction
+(`default_reaction_emoji`, an `emoji_id` or an `emoji_name`, or null), from
+the emoji picker; whether posts need a tag (`flags` bit 4, sent with the
+others as they were), beside Edit Tags, the forum's
+[tags](servers.md) saved on their own; the default sort order (`default_sort_order`, 0 for
+Recent Activity or 1 for Creation Date) and, but for a media channel, the
+default layout (`default_forum_layout`, 1 a list or 2 a gallery). A
+category or a stage has only its name. A
 text or voice channel's are read with `GET /channels/{id}` as Overview
-opens, and saved with `PATCH /channels/{id}` carrying only the fields
+opens (asked for again with Try Again, or on coming back to the page, when
+Discord didn't send them), and saved with `PATCH /channels/{id}` carrying only the fields
 that changed, as Discord's client sends them.
 Names are 1 to 100 characters, a text channel's lower case with dashes
-for spaces, and topics up to 1024, checked before asking.
+for spaces, and topics up to 1024 (a forum's or media channel's guidelines
+4096, as Discord documents), checked before asking.
 
 With Manage Channels, a channel (not a category) also has Invites: its
 active invites, `GET /channels/{id}/invites`, with the server's Invites
@@ -1038,7 +1194,7 @@ rows, each revoked with `DELETE /invites/{code}` (asking for two-factor
 when the server wants it), and the list read again. With Manage Webhooks,
 a text channel has Integrations: the server's Webhooks page for the
 channel's own, `GET /channels/{id}/webhooks`, New Webhook making one in
-it, each changed or deleted as the server's are.
+it, each changed (but for its avatar) or deleted as the server's are.
 
 Permissions is Discord's Channel Permissions page:
 
@@ -1077,7 +1233,7 @@ denied View Channel takes Manage Permissions with it, so those that only
 give go first, then this account's own, and @everyone's last: Private
 Channel's deny before the account's own allow would lock it out of the
 channel halfway. A role or member added from the picker is put at once with nothing
-set and shown. Remove, after "Delete Permission Settings", sends `DELETE
+set and shown; a member search Discord refuses says why there. Remove, after "Delete Permission Settings", sends `DELETE
 /channels/{id}/permissions/{overwrite}`. Sync Now sends `PATCH
 /channels/{id}` with the category's `permission_overwrites`, and an empty
 one for @everyone if the category has none. Discord sends CHANNEL_UPDATE
@@ -1115,8 +1271,9 @@ with `POST /auth/mfa/sms/send`, and "Resend Code" sends another. A
 passkey needs a browser, so BACKCORD asks to confirm in Discord's app
 instead. A confirmation Discord refuses (60008) leaves the prompt open to
 try again; Cancel fails the request, "Two-factor authentication was
-cancelled." Requests held back at once each get a prompt, one after
-another.
+cancelled.", and ends what's being done to several members there, those
+not reached counted as failed. Requests held back at once each get a
+prompt, one after another.
 
 `POST /_control/mfa` has the fake hold these requests back; its comment
 gives the codes it takes.

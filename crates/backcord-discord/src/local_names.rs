@@ -40,7 +40,7 @@ fn marked_file() -> Option<std::path::PathBuf> {
 
 fn read(file: Option<std::path::PathBuf>, into: &Names) {
     let read: HashMap<String, String> = file
-        .and_then(|file| std::fs::read(file).ok())
+        .and_then(|file| crate::cache::read_own(&file))
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
     let names = read
@@ -163,7 +163,7 @@ fn change(
     GENERATION.fetch_add(1, Ordering::Relaxed);
     if let Some(file) = file
         && let Ok(json) = serde_json::to_vec_pretty(&kept)
-        && let Err(error) = crate::cache::write_bytes(&file, &json)
+        && let Err(error) = crate::cache::write_own(&file, &json)
     {
         tracing::warn!(%error, "could not keep the {what}");
     }

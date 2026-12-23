@@ -4,6 +4,76 @@ use super::*;
 
 #[test]
 #[cfg(feature = "discord")]
+fn a_programs_game_invites_wait_for_the_persons_answer() {
+    use crate::{application::MessageAsk, chat::RpcAsk};
+    let mut app = discord_server();
+    app.state.discord_online = true;
+    let asks = |app: &mut Application, id: u64| {
+        app.apply(Event::Rpc(RpcAsk::Invites {
+            id,
+            application: "test-links-invites".into(),
+            name: "Factorio".into(),
+        }))
+    };
+    let answered = |effects: &[Effect], id: u64, yes: bool| {
+        matches!(effects, [Effect::Backend(Command::Discord(
+            DiscordCommand::RpcAnswer { id: answered, answer },
+        ))] if *answered == id && answer.is_ok() == yes)
+    };
+    let effects = asks(&mut app, 7);
+    assert!(matches!(effects.as_slice(), [Effect::ShowWindow(None)]));
+    assert!(matches!(
+        app.state.asked.as_ref().map(|asked| &asked.ask),
+        Some(MessageAsk::GameInvites { id: 7, .. })
+    ));
+    // One question at a time: another program hears no at once.
+    let effects = asks(&mut app, 8);
+    assert!(answered(&effects, 8, false));
+    let effects = app.dispatch(Action::AnswerAboutMessage(false));
+    assert!(answered(&effects, 7, false));
+    assert!(app.state.asked.is_none());
+    asks(&mut app, 9);
+    let effects = app.dispatch(Action::AnswerAboutMessage(true));
+    assert!(answered(&effects, 9, true));
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn an_activitys_question_never_takes_anothers_place() {
+    use crate::application::{ActivityConsent, MessageAsk};
+    let mut app = discord_server();
+    app.state.discord_online = true;
+    let consent = |id: u64| ActivityConsent {
+        id,
+        account: "1".into(),
+        application: "77".into(),
+        name: "Putt Party".into(),
+        scopes: vec!["identify".into()],
+    };
+    let shown = |app: &Application| match app.state.asked.as_ref().map(|asked| &asked.ask) {
+        Some(MessageAsk::Activity(consent)) => Some(consent.id),
+        _ => None,
+    };
+    // Ids no Activity's own question has here.
+    let (first, second) = (u64::MAX, u64::MAX - 1);
+    let effects = app.dispatch(Action::AskActivity(consent(first)));
+    assert!(matches!(effects.as_slice(), [Effect::ShowWindow(None)]));
+    assert!(
+        app.dispatch(Action::AskActivity(consent(second)))
+            .is_empty()
+    );
+    assert_eq!(shown(&app), Some(first));
+    app.dispatch(Action::WithdrawActivity(Some(second)));
+    assert_eq!(shown(&app), Some(first), "another's");
+    app.dispatch(Action::WithdrawActivity(Some(first)));
+    assert_eq!(shown(&app), None);
+    app.dispatch(Action::AskActivity(consent(first)));
+    app.dispatch(Action::AnswerAboutMessage(true));
+    assert_eq!(shown(&app), None);
+}
+
+#[test]
+#[cfg(feature = "discord")]
 fn discord_links_backcord_cant_show_are_left_to_the_browser() {
     use discord::DiscordRoute;
     let channel = |guild: &str, channel: &str| DiscordRoute::Channel {
@@ -65,6 +135,9 @@ fn invite_to(code: &str, guild: &str, channel: &str) -> chat::InvitePreview {
         online: Some(7),
         expires: None,
         inviter: None,
+        description: None,
+        background: None,
+        verified: false,
     }
 }
 
@@ -148,6 +221,43 @@ fn join_a_server_shows_the_invite_and_joins_on_the_click() {
         app.state.navigation,
         Navigation::Server("discord:20".into())
     );
+}
+
+/// An invite to a channel this account can't see opens its server.
+#[test]
+#[cfg(feature = "discord")]
+fn an_invite_whose_channel_never_lists_opens_its_server() {
+    let mut app = discord_server();
+    app.dispatch(Action::OpenInviteLink("new".into()));
+    app.apply(Event::InviteResolved {
+        code: "new".into(),
+        result: Ok(invite_to("new", "30", "31")),
+    });
+    app.dispatch(Action::JoinServer);
+    app.apply(Event::ServerJoined {
+        code: "new".into(),
+        result: Ok(chat::JoinedServer {
+            server: "discord:30".into(),
+            room: "discord:30:31".into(),
+            form: false,
+        }),
+    });
+    let mut snapshot = backcord_discord::service::Snapshot::clone(app.discord.as_ref().unwrap());
+    let joined = backcord_discord::ready::server(&serde_json::json!({
+        "id": "30", "owner_id": "99",
+        "properties": {"name": "Builders"},
+        "roles": [{"id": "30", "name": "@everyone", "position": 0,
+                   "permissions": backcord_discord::ready::permission::VIEW_CHANNEL.to_string()}],
+        "channels": [{"id": "32", "type": 0, "name": "general", "position": 0}],
+    }))
+    .unwrap();
+    snapshot.servers.push(MarkedServer::from(joined));
+    app.apply(discord_event(snapshot));
+    assert_eq!(
+        app.state.navigation,
+        Navigation::Server("discord:30".into())
+    );
+    assert!(app.pending_open.is_none(), "nor does it jump there later");
 }
 
 #[test]
@@ -521,6 +631,7 @@ fn a_servers_rules_then_questions() {
                 options: vec![option("a"), option("b")],
             }],
             chosen: vec![],
+            defaults: vec![],
         }),
     });
     let dialog = app.state.membership.clone().unwrap();
@@ -567,6 +678,80 @@ fn a_servers_rules_then_questions() {
 
 #[test]
 #[cfg(feature = "discord")]
+fn a_server_just_joined_lists_its_default_channels_and_those_picked() {
+    use chat::{MemberOption, MemberQuestion};
+    let mut app = discord_server();
+    let option = |id: &str, channel: &str| MemberOption {
+        id: id.into(),
+        title: id.into(),
+        description: None,
+        emoji: None,
+        emoji_picture: None,
+        channels: vec![channel.into()],
+        roles: vec![],
+    };
+    let gate = |questions: bool, chosen: &[&str]| chat::Membership {
+        questions: if questions {
+            vec![MemberQuestion {
+                id: "1".into(),
+                title: "Games?".into(),
+                single: false,
+                required: false,
+                dropdown: false,
+                options: vec![option("a", "12"), option("b", "13")],
+            }]
+        } else {
+            vec![]
+        },
+        chosen: chosen.iter().map(|id| (*id).to_owned()).collect(),
+        defaults: vec!["11".into()],
+        ..chat::Membership::default()
+    };
+    let load = |app: &mut Application, gate| {
+        app.apply(Event::Membership {
+            server: "discord:10".into(),
+            result: Ok(gate),
+        })
+    };
+    // No questions: its default channels alone, at once.
+    app.ask_membership("discord:10".into(), false, false);
+    assert!(matches!(
+        load(&mut app, gate(false, &[])).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::ShowAllChannels { server, flags: 16384, follow }))]
+            if server == "discord:10" && *follow == [("11".into(), 4096)]
+    ));
+    assert!(app.state.membership.is_none());
+    // Its questions: those of the choices picked too.
+    app.ask_membership("discord:10".into(), false, false);
+    assert!(load(&mut app, gate(true, &[])).is_empty());
+    app.dispatch(Action::ToggleMemberChoice {
+        question: 0,
+        option: "b".into(),
+    });
+    assert!(matches!(
+        app.dispatch(Action::FinishOnboarding).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::AnswerOnboarding { follow: Some((16384, follow)), .. }))]
+            if *follow == [("11".into(), 4096), ("13".into(), 4096)]
+    ));
+    // Channels & Roles, in a server that shows every channel: the list
+    // stays as it is.
+    app.state.membership = None;
+    app.dispatch(Action::OpenMembership("discord:10".into()));
+    load(&mut app, gate(true, &["a"]));
+    app.dispatch(Action::ToggleMemberChoice {
+        question: 0,
+        option: "b".into(),
+    });
+    assert!(matches!(
+        app.dispatch(Action::FinishOnboarding).as_slice(),
+        [Effect::Backend(Command::Discord(
+            DiscordCommand::AnswerOnboarding { follow: None, .. }
+        ))]
+    ));
+}
+
+#[test]
+#[cfg(feature = "discord")]
 fn an_application_in_review_can_be_withdrawn() {
     let mut app = discord_server();
     app.dispatch(Action::OpenMembership("discord:30".into()));
@@ -585,6 +770,7 @@ fn an_application_in_review_can_be_withdrawn() {
             }],
             questions: vec![],
             chosen: vec![],
+            defaults: vec![],
         }),
     });
     app.dispatch(Action::AnswerMemberField {
@@ -652,9 +838,69 @@ fn the_server_guide_opens_its_channels() {
     });
     let dialog = app.state.server_guide.clone().unwrap();
     assert!(!dialog.loading);
-    assert_eq!(dialog.guide, Some(guide));
-    app.dispatch(Action::GuideChannel("11".into()));
+    assert_eq!(dialog.guide, Some(guide.clone()));
+    // Discord names its authors a moment later, which changes only them.
+    app.apply(Event::ServerGuide {
+        server: "discord:10".into(),
+        result: Ok(Some(chat::ServerGuide {
+            welcome: "Another".into(),
+            authors: vec![chat::RoleMember {
+                id: "5".into(),
+                name: "Bob".into(),
+                ..chat::RoleMember::default()
+            }],
+            ..guide
+        })),
+    });
+    let shown = app
+        .state
+        .server_guide
+        .as_ref()
+        .and_then(|dialog| dialog.guide.as_ref())
+        .unwrap();
+    assert_eq!(
+        (shown.welcome.as_str(), shown.authors[0].name.as_str()),
+        ("Hi [@username]", "Bob")
+    );
+    let done = |effects: &[Effect]| {
+        effects.iter().any(|effect| {
+            matches!(effect, Effect::Backend(Command::Discord(
+                DiscordCommand::GuideTaskDone { server, channel }
+            )) if server == "discord:10" && channel == "11")
+        })
+    };
+    // A task to visit a channel is done as it opens.
+    let effects = app.dispatch(Action::GuideChannel("11".into()));
     assert!(app.state.server_guide.is_none());
+    assert!(done(&effects));
+
+    // One to talk there, once a message goes, and once.
+    app.dispatch(Action::OpenServerGuide("discord:10".into()));
+    app.apply(Event::ServerGuide {
+        server: "discord:10".into(),
+        result: Ok(Some(chat::ServerGuide {
+            actions: vec![chat::GuideAction {
+                channel: "11".into(),
+                chat: true,
+                ..chat::GuideAction::default()
+            }],
+            ..chat::ServerGuide::default()
+        })),
+    });
+    let effects = app.dispatch(Action::GuideChannel("11".into()));
+    assert!(!done(&effects));
+    assert_eq!(app.state.guide_task.as_deref(), Some("discord:10:11"));
+    let mut sent = vec![Effect::Backend(Command::Send {
+        room: "discord:10:11".into(),
+        body: "Hi".into(),
+        reply: None,
+        options: chat::SendOptions::default(),
+        files: vec![],
+    })];
+    app.guide_talked("discord:10:12", &mut sent);
+    assert!(!done(&sent), "elsewhere");
+    app.guide_talked("discord:10:11", &mut sent);
+    assert!(done(&sent) && app.state.guide_task.is_none());
 }
 
 #[test]
@@ -791,6 +1037,89 @@ fn an_event_link_shows_the_event_and_marks_interest_on_the_click() {
         shown.error.as_deref(),
         Some("Unknown Guild Scheduled Event")
     );
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn an_event_linked_in_a_message_has_a_card_that_marks_interest() {
+    use crate::application::EventCard;
+    let resolved = |effects: &[Effect]| -> Vec<String> {
+        effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Backend(Command::Discord(DiscordCommand::ResolveEvent {
+                    guild,
+                    event,
+                })) if guild == "10" => Some(event.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut app = discord_server();
+    app.dispatch(Action::Open("discord:10:11".into()));
+    let mut linking = message("a", false);
+    linking.body = "https://discord.com/events/10/11 and https://discord.com/events/10/12 \
+                    `https://discord.com/events/10/13`"
+        .into();
+    app.apply(Event::Timeline {
+        room: "discord:10:11".into(),
+        messages: timeline(vec![linking]),
+    });
+    let visible = || Action::VisibleMessages {
+        room: "discord:10:11".into(),
+        items: vec!["a".into()],
+        at_end: false,
+    };
+    assert_eq!(resolved(&app.dispatch(visible())), ["11", "12"]);
+    assert_eq!(app.state.event_cards.get("11"), Some(&EventCard::Loading));
+    app.apply(Event::EventResolved {
+        event: "11".into(),
+        result: Ok(chat::EventPreview {
+            event: "11".into(),
+            guild: "10".into(),
+            name: "Alien meetup".into(),
+            description: None,
+            starts_at: 1_800_000_000,
+            ends_at: None,
+            room: Some("discord:10:13".into()),
+            location: None,
+            creator: None,
+            interested_count: Some(7),
+            active: false,
+            over: false,
+            interested: false,
+        }),
+    });
+    app.apply(Event::EventResolved {
+        event: "12".into(),
+        result: Err("Unknown Guild Scheduled Event".into()),
+    });
+    assert_eq!(
+        app.state.event_cards.get("12"),
+        Some(&EventCard::Unavailable)
+    );
+    assert!(
+        app.state.scheduled_event.is_none(),
+        "a card opens no dialog"
+    );
+    // Interested, once at a time; the card shows it once Discord took it.
+    let toggle = || Action::ToggleEventCard("11".into());
+    assert!(matches!(
+        app.dispatch(toggle()).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::SetEventInterest { preview, interested: true }))]
+            if preview.event == "11"
+    ));
+    assert!(app.dispatch(toggle()).is_empty());
+    app.apply(Event::EventInterestSet {
+        event: "11".into(),
+        interested: true,
+        result: Ok(()),
+    });
+    let Some(EventCard::Found { preview, marking }) = app.state.event_cards.get("11") else {
+        panic!("no card");
+    };
+    assert!(preview.interested && !marking);
+    assert_eq!(preview.interested_count, Some(8));
 }
 
 #[test]
@@ -1266,6 +1595,24 @@ fn explore_servers_finds_sorts_and_joins_by_the_public_invite() {
         &app.state.explore.as_ref().unwrap().joining["40"],
         ExploreJoin::Failed(error) if error.ends_with("full.")
     ));
+
+    // Closed while a join waits for its captcha, it lets go of the join.
+    app.dispatch(Action::ExploreJoin("40".into()));
+    app.apply(Event::ExploreInvite {
+        guild: "40".into(),
+        result: Ok(Some("beta".into())),
+    });
+    app.apply(Event::InviteResolved {
+        code: "beta".into(),
+        result: Ok(invite_to("beta", "40", "41")),
+    });
+    app.apply(Event::JoinCaptcha {
+        code: "beta".into(),
+        page: "http://127.0.0.1:1/".into(),
+    });
+    assert!(app.state.join.is_some());
+    app.dispatch(Action::CloseExplore);
+    assert!(app.state.join.is_none());
 }
 
 #[test]
@@ -1345,4 +1692,35 @@ fn the_quick_switcher_goes_where_a_pasted_discord_link_does() {
     app.state.discord_online = false;
     app.dispatch(Action::ToggleSwitcher);
     assert_eq!(link(&mut app, "discord.gg/abc"), None);
+}
+
+/// An attachment whose link ran out is used by a new one Discord signs, for
+/// what was asked; any other as it is.
+#[test]
+#[cfg(feature = "discord")]
+fn an_attachment_whose_link_ran_out_is_signed_anew_to_open() {
+    let mut app = discord_server();
+    let old = "https://cdn.discordapp.com/attachments/1/2/a.png?ex=1&is=2&hm=3";
+    let effects = app.dispatch(Action::AttachmentLink(old.into(), chat::LinkUse::Copy));
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::AttachmentLink(url, chat::LinkUse::Copy)))
+            if url == old
+    )));
+    let new = "https://cdn.discordapp.com/attachments/1/2/a.png?ex=ffffffff&is=2&hm=4";
+    let used = |effects: &[Effect], wanted: chat::LinkUse| {
+        effects.iter().any(|effect| {
+            matches!(effect, Effect::AttachmentLink(link, to) if link == new && *to == wanted)
+        })
+    };
+    let copy = chat::LinkUse::Copy;
+    assert!(used(
+        &app.apply(Event::AttachmentLink(new.into(), copy)),
+        copy
+    ));
+    let search = chat::LinkUse::Search(1);
+    assert!(used(
+        &app.dispatch(Action::AttachmentLink(new.into(), search)),
+        search
+    ));
 }

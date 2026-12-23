@@ -118,6 +118,8 @@ pub enum MemberInput {
     ClearFilters,
     /// A member selected, or no longer.
     Select(String),
+    /// Ask again for what Discord didn't send.
+    Retry,
     /// Every member on the page selected, or none of them if all were.
     SelectPage,
     ClearSelection,
@@ -252,6 +254,8 @@ pub struct MembersPage {
     pub asking: Option<MembersQuery>,
     /// Discord is indexing the server first.
     pub indexing: bool,
+    /// What Discord didn't answer, and why, until it's asked again.
+    failed: Option<(MembersQuery, String)>,
     pub filters: MemberFilters,
     /// The members selected, as they were listed, in the order chosen.
     pub selected: Vec<ListedMember>,
@@ -260,6 +264,8 @@ pub struct MembersPage {
     pub prune: Option<PruneDialog>,
     /// What the last action on the selection came to, in Discord's words.
     pub notice: Option<String>,
+    /// Why Discord refused some of it, under the notice.
+    pub notice_why: Option<String>,
 }
 
 impl MembersPage {
@@ -275,12 +281,14 @@ impl MembersPage {
             page_size: MEMBER_PAGE_SIZES[0],
             asking: None,
             indexing: false,
+            failed: None,
             filters: MemberFilters::default(),
             selected: Vec::new(),
             bulk: None,
             list: None,
             prune: None,
             notice: None,
+            notice_why: None,
         };
         page.take(&MembersQuery::default(), members, total);
         page
@@ -288,6 +296,36 @@ impl MembersPage {
 
     pub fn fetching(&self) -> bool {
         self.asking.is_some()
+    }
+
+    /// Why Discord didn't send the members last asked for.
+    pub fn failed(&self) -> Option<&str> {
+        self.failed.as_ref().map(|(_, why)| why.as_str())
+    }
+
+    /// Discord didn't send what was asked, which [`Self::retry`] asks for
+    /// again.
+    pub(super) fn refused(&mut self, why: String) {
+        self.indexing = false;
+        if let Some(query) = self.asking.take() {
+            self.failed = Some((query, why));
+        }
+    }
+
+    /// Asks again for what Discord didn't send.
+    pub(super) fn retry(&mut self) -> Option<MembersQuery> {
+        if self.fetching() {
+            return None;
+        }
+        let (query, _) = self.failed.take()?;
+        self.asking = Some(query.clone());
+        Some(query)
+    }
+
+    /// Says what an action came to, and why Discord refused part of it.
+    pub(super) fn say(&mut self, words: String, why: Option<String>) {
+        self.notice = Some(words);
+        self.notice_why = why;
     }
 
     /// Whether a search or an order is chosen, which Discord's client
@@ -324,7 +362,7 @@ impl MembersPage {
             return;
         };
         if self.selected.len() >= SELECT_LIMIT {
-            self.notice = Some(format!("Select {SELECT_LIMIT} or fewer members"));
+            self.say(format!("Select {SELECT_LIMIT} or fewer members"), None);
             return;
         }
         self.selected.push(member.clone());
@@ -343,7 +381,7 @@ impl MembersPage {
                 continue;
             }
             if self.selected.len() >= SELECT_LIMIT {
-                self.notice = Some(format!("Select {SELECT_LIMIT} or fewer members"));
+                self.say(format!("Select {SELECT_LIMIT} or fewer members"), None);
                 break;
             }
             self.selected.push(member);
@@ -354,7 +392,7 @@ impl MembersPage {
     pub(super) fn select_found(&mut self, found: Vec<ListedMember>) {
         for member in found {
             if self.selected.len() >= SELECT_LIMIT {
-                self.notice = Some(format!("Select {SELECT_LIMIT} or fewer members"));
+                self.say(format!("Select {SELECT_LIMIT} or fewer members"), None);
                 break;
             }
             if !self.is_selected(&member.person.id) {
@@ -422,6 +460,7 @@ impl MembersPage {
     ) {
         self.asking = None;
         self.indexing = false;
+        self.failed = None;
         self.more = members.len() >= query.chunk();
         self.total = total;
         if let Some(last) = members.last() {
@@ -464,7 +503,8 @@ impl MembersPage {
     pub(super) fn search(&mut self, text: String) -> Option<MembersQuery> {
         let text = text.trim().to_owned();
         if text == self.text {
-            return None;
+            // Searching for the same again asks again when it failed.
+            return self.retry();
         }
         self.text = text;
         self.restart()
@@ -533,6 +573,7 @@ impl MembersPage {
             filter: Box::new(self.filters.query(crate::clock::now_ms())),
         };
         self.asking = Some(query.clone());
+        self.failed = None;
         query
     }
 }

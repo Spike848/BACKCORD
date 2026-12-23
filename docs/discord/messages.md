@@ -6,7 +6,7 @@ and DM is visible without copying anything into Matrix.
 BACKCORD lists the linked account's Discord servers in the rail with their
 channels. Channels the account's roles and channel overwrites keep it out of
 show greyed out with a lock, as in Discord; channels hidden from it appear the
-same way only with Extra Features' Show Hidden Channels, which is off by
+same way only with Plugins' Show Hidden Channels, which is off by
 default. Discord obfuscates such channels: it sends them named `___hidden___`
 with little else, so BACKCORD shows the name it saw before, when the account
 could see them, which its cache keeps, and else "Hidden channel". Server text channels are listed under their Discord categories and
@@ -26,7 +26,8 @@ timestamps (`<t:SECONDS:STYLE>`) as Discord's client writes each style (`t`,
 `T`, `d`, `D`, `f`, `F`, `s`, `S`, `R`), with the app's date format and
 12-hour clock where Discord's follows the locale. `R` counts as Discord's
 does (seconds under a minute, minutes up to 59, then hours, days, months
-and years). A timestamp is a mention of its own (`MentionTarget::Time`):
+and years), in Italian when the app's dates are ("tra 5 minuti", "2 giorni
+fa"). A timestamp is a mention of its own (`MentionTarget::Time`):
 the window writes it again each time it lays the message's text out, in
 the text's colour on a faint pill of it, with its full date (`F`) over it
 while the pointer is on it, as Discord's client does, and lays out again
@@ -34,11 +35,19 @@ each minute the messages loaded with an `R` one, so "in 5 minutes" counts
 down. A tag with another style, or a time it can't place, shows as
 written. A slash command's mention (`</name sub:id>`) shows as
 `/name sub` on a pill, as a mention does, and a click writes the command
-in the channel's composer for its list to find, as a click on "used
+in the channel's composer for its list to find (editing a message keeps
+the command's id), as a click on "used
 /name" does; the server's
-pages (`<id:customize>`, `browse`, `guide`, `linked-roles`) by their
-names, and a game's profile (`<@$id>`) as `@game`. The profile
-editor's preview writes its bio's the same way. Custom emoji and
+pages (`<id:customize>`, `browse`, `guide`, `linked-roles`) show by their
+names, the first three on a pill that opens the page, and a game's profile
+(`<@$id>`) as `@game`, or by its name with Game Mentions on. These, and a
+channel or role the server doesn't have ("#unknown", "@unknown-role"), are
+`MentionTarget::Tag`, which keeps the whole tag, so editing a message
+writes each back as it was. The profile
+editor's preview writes its bio's the same way. Two custom emoji of one name
+are told apart across a message's text, embeds, components, reactions and
+poll, the later as `:name~1:` (`render::custom_emoji`), and its reactions
+are matched by the emoji's id, not its name. Custom emoji and
 stickers show as pictures, every attachment shows, images with previews
 scaled by Discord's media proxy, and channels the account can't send in are
 read-only. Reacting follows Add Reactions instead, as in Discord's
@@ -48,7 +57,7 @@ already on a message or take its own back. A timeout, or an archived thread
 it couldn't open again, takes reacting away. A click on a reaction waits for
 the one before it on the same reaction to reach Discord, and the account's own
 reaction counts once however its events arrive, so clicking fast can't push a
-count past the real one. Bots and webhooks have an APP tag after their name. An
+count past the real one. Bots and webhooks have an APP tag after their name, with a tick in it for an app Discord verified (`public_flags` 1 << 16). An
 author's name takes their highest coloured role's colour, once their roles are
 known: live messages carry them, and for history BACKCORD asks Discord for the
 authors' member profiles. A profile that's opened and a member list that
@@ -68,18 +77,43 @@ events. Otherwise it loads the latest page in the background and fits it
 in: messages kept within the page's
 span that it lacks were deleted meanwhile, and when a full page starts after
 everything kept, more came than a page holds, so only the page stays. The UI
-keeps the same 40 channels' last timeline and member list, so going back shows
+keeps the same 40 channels' last timeline and member list (the newest 200
+messages of the eight closed last, 100 of the others), so going back shows
 them before the chat side answers, without "Loading messages...". Channels also
 go to disk, as the startup cache below describes, so a channel opened after a
 restart shows its saved messages while the latest page loads and fits in the
 same way.
 
-All channels share one 8 MiB cache for decoded preview pixels, with least
-recently used eviction. Only messages in or near the timeline viewport
+All channels share one cache for decoded preview pixels, with least
+recently used eviction: 8 MiB, and on a display sharper than one to one twice
+that times the square of the scale previews are asked for at (below), up to
+48 MiB. Only messages in or near the timeline viewport
 request previews, and previews show as loading until then; evicted previews
 can be decoded again from the disk cache. The UI drops decoded preview
 handles when closing a channel, so remembered UI timelines do not pin pixels
 outside the shared cache.
+
+A preview is asked for at the size it shows times the display's scale and the
+zoom (`message::set_picture_scale`), rounded up to a quarter and at most 2, as
+Discord's client asks at the display's pixels, a moving one too. A moving GIF,
+PNG or WebP shows its first frame once that much of its file came, looked for at
+64 KiB and at each doubling (`EarlyFrame` in `discord_text/render.rs`), and plays
+when the rest is in. When the window moves to a sharper display or zooms in,
+the messages loaded ask for theirs again at the new scale
+(`OpenChannel::sharpen`), those on screen showing as they are until then.
+Two to four decode at once, by half the computer's cores. Until it comes, its place shows the thumbhash Discord sends with the
+picture (`placeholder`, version 1), decoded to at most 32 px a side
+(`backcord-core/src/thumbhash.rs`) and drawn large. Eight previews download at
+once, those in the middle of the view first and a GIF's still before its video
+(`in_view_first` in `discord_text/render.rs`); at most five are GIFs' videos, which
+show nothing until they're whole. One whose row leaves the view, or whose channel closes, is called off, so
+it holds no turn; but up to two of 1 MiB or more that are over half in go on out of
+view (`FINISHING` in `discord_text/open_channel.rs`), so coming back doesn't download
+them again. One that fails but may work later goes again after 1, 2 and 4
+seconds, and those that still failed again once the connection is back
+(`OpenChannel::retry_failed`). The GIF picker's pictures have eight turns of their own, the tiles that
+came into sight last going first; one asked for again while on its way moves
+ahead rather than downloading twice.
 
 The open channel renders each message for the timeline once, with its
 author's name, colour and avatar and its mentions as names, and keeps it. A
@@ -115,7 +149,7 @@ BACKCORD acknowledges it on Discord within a second; reads still waiting
 that second when the connection drops or BACKCORD closes go then
 (`ReadAcks`' `Drop`), so they reach the account's other devices.
 Reads within that second go together: one channel as its own
-acknowledgement, several, as when a server is marked read from its menu, in
+acknowledgement (sent once more after 2 s when the network failed), several, as when a server is marked read from its menu, in
 one `POST /read-states/ack-bulk` of up to 100 channels, as the official
 client does. More than 100 go as batches one after another, 300 ms apart,
 each sent again after 2, 4, 6 and 8 s when Discord turns it down, and a
@@ -168,8 +202,17 @@ BACKCORD starts from Discord as it last saw it, kept in the data directory by
   people by, and the member lists shown lately. Every message Discord sends
   from any server teaches BACKCORD its author, so it keeps the 20,000 people it
   learned most lately and forgets a quarter of them, those learned longest
-  ago, once there are more. It's written at most every 20
-  seconds while connected. Calls and who is in voice aren't saved. Beside the
+  ago, once there are more. It's compressed with zstd before it's encrypted
+  (`cache/packed.rs`), and written at most every 20 seconds while connected,
+  and less often when it's large: 20 seconds for each MiB it takes, up to
+  two minutes. It's saved once more as BACKCORD closes, after its window is
+  gone, which waits for that at most a second (`cache::finish_saving`): a
+  save that takes longer stops, and as each is written beside the file and
+  then put in its place, the file stays as the last one left it. When
+  Windows signs out or shuts down, which ends BACKCORD without closing its
+  window, a hidden window hears it and the same is saved first
+  (`src/session_end.rs`). While it's written the names are held one list at a time, so
+  nothing that shows a name waits for the whole file. Calls and who is in voice aren't saved. Beside the
   servers it keeps each server's version, and the unread state with the
   versions of the read states and notification settings. On the next start
   BACKCORD shows it all at once and identifies with the saved status and those
@@ -197,6 +240,11 @@ BACKCORD starts from Discord as it last saw it, kept in the data directory by
   picture decodes to the size its place draws, so a larger file shows the
   same. The previews' `width` and `height` stay part of the name: they decode
   at the size they come.
+  A still picture (JPEG, or a WebP or PNG that says it doesn't move) decodes
+  as soon as it's downloaded, its file written meanwhile, and until that ends
+  whoever asks for it gets it from memory (`keep_picture` in `cache.rs`, up to
+  8 MiB at once). One that moves waits for its file, as its frames are read
+  from there.
   Files of 64 KiB or less go in `small/`, the rest in `large/`, each with
   its own budget: a quarter of the cache's size for the small tier, the rest
   for the large, so the few large previews and animated stickers that take
@@ -214,7 +262,9 @@ BACKCORD starts from Discord as it last saw it, kept in the data directory by
   Pictures BACKCORD kept before in `discord-pictures/` and
   `discord-previews/` move in as they're asked for, and 14 days after the
   first start that found them the rest go. Clear in Settings › Advanced moves
-  the folder aside and deletes it on a thread of its own. Attachments' own
+  the folder aside and deletes it on a thread of its own. A moving picture
+  whose file a larger one replaced reads that one, and a preview whose file
+  went downloads again when it next shows. Attachments' own
   files aren't kept.
 - `discord-build-number` holds the web client's build number as its page
   last gave it, which BACKCORD sends with every request and the gateway's
@@ -228,8 +278,26 @@ BACKCORD starts from Discord as it last saw it, kept in the data directory by
 
 The files are readable only by the user and aren't encrypted. Each names its
 login by a SHA-256 hash of the token, so another linked account starts empty,
-and unlinking deletes them all. A file is written beside its own and then
-swapped in; when its folder is gone, as when a cleaner deletes the data folder
+and unlinking deletes that login's; the other accounts', set aside in
+`discord-logins/`, stay. A login Discord refused, or one signed out of keeping
+its data, has its files set aside too, and the account's next login takes them
+back and relabels them (`token::claim`): those noted with the saved account,
+and those of a login nobody noted whose account file names the same user. A
+refreshed login is saved first, then the files are relabelled, so BACKCORD
+closing in between leaves them to be taken back the same way. Several
+BACKCORDs on one folder may be on different accounts: each reads, writes and
+deletes only files labelled with its own login, in place or, while another's
+is there, in `discord-logins/` (`cache::place_of`), and what was written for
+an account switched away from meanwhile goes there too. A small file is on the disk (`sync_all`) before it takes
+the place of the last. What couldn't be read when it was wanted is moved to
+`<name>.unread-…` before anything is written there, and joined back in once it
+reads; one that reads but holds no JSON is kept as `<name>.unreadable-…`.
+A file is written beside its own and then
+swapped in; a write that fails deletes what it wrote, and one cut short by
+BACKCORD closing goes at a start an hour or more later. A file the system
+won't read when it's wanted (an antivirus holding it) is asked for again for
+a moment, then left as it is, neither written nor deleted, until it reads or
+BACKCORD starts again. When its folder is gone, as when a cleaner deletes the data folder
 while BACKCORD runs, the write makes the folder again. While Discord is
 unreachable, an open channel shows what was saved, waits, and loads once
 BACKCORD is back, rather than showing an error.
@@ -274,9 +342,13 @@ BACKCORD is back, rather than showing an error.
   Custom emoji stay, since the picker asks for hundreds at once.
   Initials show until a picture arrives or when it fails. A download that
   may work later, when the CDN is out of reach, fails or answers 429, is
-  tried up to six times; every download then waits together, 10 seconds
+  tried up to eight times, one that got no answer without counting; every
+  download then waits together, 2 seconds
   and doubling up to five minutes, so a CDN in trouble hears from BACKCORD
-  rarely. One Discord refuses, such as a 404, isn't tried again. A server
+  rarely. After a server error (5xx) only that picture waits, as the others
+  may be fine. The connection coming back ends every wait and tries those given
+  up again (`Pictures::came_back`), as does asking for others five minutes
+  later. One Discord refuses, such as a 404, isn't tried again. A server
   without an icon keeps its initials, and a person without
   an avatar gets Discord's default avatar for their account.
 - Who reacted comes as Discord's client asks for it: `GET
@@ -286,7 +358,7 @@ BACKCORD is back, rather than showing an error.
   server are asked for over the gateway first, so the names are server
   nicknames, as Discord's client shows them. A moderator removes someone's
   reaction with `DELETE …/reactions/{emoji}/0/{user}?location=Message&burst=false`.
-  Super reactions aren't listed apart yet.
+  Super reactions are listed apart: the same request with `type=1`.
 - Super reactions (Discord's burst) are with Nitro. The reaction picker has
   Discord's Super Reaction toggle beside its search (Enable Super Reactions;
   without Nitro it's greyed, its tooltip offering Nitro); with it on, a pick
@@ -301,8 +373,8 @@ BACKCORD is back, rather than showing an error.
   account's. There are no burst credits to count: Discord's own help says
   Nitro makes Super Reactions unlimited, and no endpoint of the user API
   (docs.discord.food) gives credits, so BACKCORD has no "no Super
-  Reactions left" message. Who gave a super reaction (`type=1` in the
-  reactors list) isn't asked for yet. A super reaction that arrives, or
+  Reactions left" message. The chip's tooltip names who gave it, and the
+  Reactions window lists them (`chat::super_key`). A super reaction that arrives, or
   this account's own, plays its burst over the message, as described
   under reactions in [the timeline](../client/timeline.md).
 - A moderator (Manage Messages) clears a message's reactions as Discord's
@@ -322,7 +394,9 @@ BACKCORD is back, rather than showing an error.
   are deleted. The `PUT`s go as bodies counted in 64 KiB pieces
   (`backcord_discord::upload_progress`), so the message says how far its
   files went: "Processing (n/total)..." until each has its upload URL,
-  then the share of their bytes sent. Each file is limited as
+  then the share of their bytes sent. A `PUT` whose connection takes no bytes
+  for 90 seconds, or gets no answer 5 minutes after the last, fails. Each file
+  is limited as
   Discord limits it: 20 MB without Nitro, 50 MB with
   Nitro Basic or the old Nitro Classic, and 500 MB with Nitro, by the
   account's `premium_type`. A server boosted to level 2 allows 50 MB and one
@@ -339,22 +413,34 @@ BACKCORD is back, rather than showing an error.
   of its colour, the author after its round 24px icon and the footer after
   its 20px one (`author.proxy_icon_url`, `footer.proxy_icon_url`: the media
   proxy's copies, none without one), with its picture large for articles and videos and small
-  beside the text otherwise. In the iced client the card on a dark theme is a
+  beside the text otherwise. The rules are Discord's client's: the card is as
+  wide as its text and pictures need, up to 520px, but one with a video, or
+  a picture 300px wide or more, is as wide as that and its padding; a picture fits
+  400 by 300 (400 by 450 for a TikTok or an upright YouTube video), on the
+  whole card's width under the thumbnail, as the footer is; inline fields
+  share a row by three, thumbnail or not; the site, the author and the title
+  each open their address; a white `color` is no colour; the `timestamp` reads
+  after the footer as a message's time does; and every embed under the
+  address of an earlier one adds only its picture to that one's card. The
+  title and the fields' names are bold, and write a person's or a role's
+  mention as typed. `||spoilers||` in a card are covered until clicked, apart
+  from the message's own. In the iced client the card on a dark theme is a
   darker ground (#242429) with a 1px line (#313137) round it that its 4px bar
   covers at the left, the bar #3a3a40 when the embed gives no colour; the
   padding is 10px above, 16px below, 12px at the left and 16px at the right,
-  the site 1px and the title 2px above what follows, the description, fields
-  and footer in the text colour, a large picture 5px under a title (8px with
-  none), and 3px under the card as measured against the next message. A video the media proxy has (`video.proxy_url`),
+  each part 8px under the one before, the description, fields
+  and footer in the text colour, a large picture 16px under the text,
+  and 3px under the card as measured against the next message. A video the media proxy has (`video.proxy_url`),
   or a file on Discord's own CDN (`video.url` on `cdn.discordapp.com` or
   `media.discordapp.net`),
   plays in place, as an attached one does, under the card's thumbnail as its
   poster, whatever the card's type: vxtwitter's posts come as `rich` cards
-  with one. A card with no thumbnail or image takes the proxy's first frame
+  with one. A gallery's or thumbnail's file from another site saves and
+  plays from the proxy's copy too, never from the site itself. A card with no thumbnail or image takes the proxy's first frame
   of the video (`format=webp`) as its poster, and plays on black while it
-  has none. A link to a video file alone, a `video` embed with no title,
-  description, site, author or fields (another site's MP4, a message's
-  attachment linked), shows as an attached video does, without a card, its
+  has none. A `video` or `article` embed with no title or author (another
+  site's MP4, a message's attachment linked) shows its video or picture as
+  an attached one, without a card, a video's its
   link left out of the text when it's all the message says, as an image's
   is. Others, such as YouTube's, show a play mark on the poster and
   open in the browser. Other pictures, the thumbnail beside the text too,
@@ -402,14 +488,17 @@ BACKCORD is back, rather than showing an error.
   as no link in a message starts another program (`links::openable`).
 - Animated GIFs, APNGs and animated WebPs play, in messages, as stickers and in
   the image viewer. The media proxy keeps GIFs as GIFs; other pictures come as
-  WebP, asked for with `animated=true` as Discord's client does, so an animated
+  WebP, a still PNG without loss (`quality=lossless`), and otherwise asked for
+  with `animated=true` as Discord's client does, so an animated
   one, such as vxtwitter's AVIF GIFs, stays animated rather than turning into
   its first frame. An animation keeps its first frame in memory, and its file
   in `discord-media/`, or in memory when it isn't kept there, as one over 8
-  MB isn't. Its frames decode one at a time on the UI thread as they show,
-  reading the file, and a second after it last showed, as when its row scrolls
-  away, it lets its decoder go. Decoded whole, a few seconds of a GIF take tens
-  of megabytes. Frames shorter than 20 ms play at 100 ms, as browsers do. Tenor
+  MB isn't. Its frames decode a few ahead of the one showing, on threads all
+  moving pictures share, reading the file, and it lets its decoder go once a
+  view no longer shows it. Decoded whole, a few seconds of a GIF take tens
+  of megabytes, so only a small one (1 MiB as drawn) is kept to replay. Frames of
+  10 ms or less play at 100 ms, as browsers do; any other keeps its own time, and
+  a redraw that comes late skips to the frame due rather than play slower. Tenor
   and Giphy links arrive as MP4 "gifv" embeds, which play the same way, silent
   and looping, from the proxy's copy of the MP4 (`video.proxy_url`), as do
   Imgur's `.gifv` links, a GIF's video with no still its own first frame: up to a
@@ -459,23 +548,54 @@ BACKCORD is back, rather than showing an error.
   the decoder fails before a first picture. Under it Download saves the
   file and Open in Browser opens its link, as Discord's player offers when
   it can't play one; a click elsewhere on it tries again. A
-  download that fails says nothing of the file.
+  download that fails says so instead: "BACKCORD couldn't download this
+  video."
+  A video filmed on its side stands upright, turned as its file says
+  (`native/video.c`); one its file says to mirror isn't mirrored. An HDR video,
+  as recent phones film (PQ or HLG), is drawn for an ordinary screen: its
+  brightness, up to 1000 nits with white at 203, is pressed into the screen's,
+  and its BT.2020 colours become BT.709's.
+  Dragging along the bar shows the keyframe before each place at once, while
+  the picture there is decoded; a single click waits for the picture itself.
   A WebM's transparency shows, at 8 bits: it's a second video, in each block's
   BlockAdditional, whose brightness is the picture's alpha, which
   `native/video.c` decodes with a second libvpx decoder when a packet has one.
   The file downloads into `discord-videos/` beside the account file, and
   plays as it arrives. It downloads in parts, with HTTP Range requests, as
   a browser plays a video (`playback.rs`): from its start, and from any byte
-  the worker waits for more than 4 MB past the part arriving, which the
+  the worker waits for more than 1 MB past the part arriving, which the
   worker reports (`Report::Needs`) and is told of as bytes arrive
   (`Control::Arrived`). An MP4 whose index comes after its pictures, as OBS
   and many recorders write them, so opens once its last bytes arrive rather
-  than the whole file, and moving ahead plays from there; the gaps fill in
-  after. A part asked for where the worker waited runs at least 1 MB before
+  than the whole file, asked for as soon as the boxes in its first 4 KB say
+  where they are (`played::index_at`), and moving ahead plays from there; the
+  gaps fill in after. A part asked for where the worker waited runs at least 1 MB before
   another wait moves the download. A server that ignores ranges sends the
-  whole file, which then downloads from its start as it comes. It goes
-  when the video stops, as when its channel, or its thread beside the
-  channel, closes. Sound plays on the
+  whole file, which then downloads from its start as it comes. A part that
+  fails, or brings nothing for 10 seconds, is asked for again from where it
+  stopped, up to five times in a row, waiting half a second and then twice as
+  long each time; a file Discord refuses, or a 429, isn't asked for again. An
+  attachment's link that ran out (its `ex`), or that Discord answers is gone,
+  is renewed once (`discord_text/link.rs`, `POST
+  /attachments/refresh-urls`), as it is to save, copy, view or preview the
+  file. A preview whose link ran out and that isn't on disk is asked for
+  anew before it downloads, those that come on screen within 40 ms in one
+  request of 50 at most, and the last 512 signatures given are kept in
+  memory, by file, for its other links. Opening, copying or searching a
+  picture's link, a link's Open Link and Copy Link, and a click on a link,
+  masked or not, take a new one too when it ran out
+  (`links::use_link`, `Action::AttachmentLink`), waiting 5 seconds at most
+  before the old one is used. Saving an attachment streams it to disk, 500 MB at most, beside the
+  file chosen, which changes only once all of it came. The video stops when its channel, or its
+  thread beside the channel, closes; its file stays (`played.rs`), so
+  playing it again downloads only what's missing. The files of the last 64
+  videos and sounds, 512 MB at most, are kept until BACKCORD closes, the least
+  lately played going first; they're known by their links without the
+  signature. After running out of what arrived, the clock waits for half a
+  second of sound with a picture, or a full queue, so it doesn't stop again at
+  once; pictures over 100 ms late aren't converted, three in a row at most.
+  Sound at another rate than 48 kHz goes through a windowed sinc filter
+  (`video_player::Resampler`). Sound plays on the
   call's speakers through `audio_io.rs`, on Linux and Windows. Over the
   mute button a slider sets how loud, as does the wheel; its travel is
   squared, so its middle sounds about half as loud. Turning it to nothing
@@ -502,9 +622,12 @@ BACKCORD is back, rather than showing an error.
   Once pressed it takes the keys: Up and Down turn it 5%, Page Up and Page
   Down 20%, and Escape closes it. Moving it unmutes, and 0 mutes.
   All of them apply to the one playing at once and to the next, until
-  BACKCORD closes. The recording downloads whole, up to 16
-  MiB, and is kept in memory while it's the last one played; it decodes a
-  packet at a time on a thread of its own (`voice_message.rs`), is sped up
+  BACKCORD closes. The recording, as a sound file sent, plays as it
+  downloads, as a video does and by the same code
+  (`playback::download`): from its first bytes, from wherever it's moved
+  to before the rest arrives, and from disk when it was played lately. A
+  voice message's length comes from its message, so its file's end isn't
+  read for it first. It decodes a packet at a time on a thread of its own (`voice_message.rs`), is sped up
   at the same pitch by WSOLA, as FFmpeg's `atempo` does (BACKCORD's FFmpeg
   has no filters), and plays on the call's speakers through `audio_io.rs`,
   on Linux and Windows. One plays at a time: playing another stops it, as
@@ -525,12 +648,57 @@ BACKCORD is back, rather than showing an error.
   the composer holds one. BACKCORD offers it in DMs, and in channels where
   this account may attach files and send voice messages (`ChatRoom::voice_messages`);
   [the composer](../client/writing.md#voice-messages) records it.
-- Markdown shows as Discord's client shows it. Bold, italics, strikethrough,
-  inline code, lists and links are runs of styled text
-  (`crates/backcord-iced/src/markdown.rs`, which reads them with
-  pulldown-cmark, and the same in bios). A space before the star that
-  closes italics, `*like this *`, still makes them, as in Discord, where
-  CommonMark wouldn't. Headings (`#` to `###`),
+- A message that finds no connection shows "Not sent yet" and goes by itself
+  once there's one again (`Offline` in `discord_text/open_channel.rs`), for up
+  to an hour, after which it shows as not sent, with Retry. It keeps its turn,
+  so those written after it wait behind it and go in order; Cancel takes any
+  of them out. Only a request nothing answered waits (`api::lost`): one Discord
+  refused never goes again by itself. When the connection broke with the
+  request on its way, or an answer came cut short, Discord may have it, so it
+  goes again only within two minutes, under the same nonce, which
+  `enforce_nonce` has Discord answer with the message it took. When it broke
+  while files went, no message was posted (`Lost::Upload`): they go again, up
+  to five times.
+- A message to a channel not on screen, as a reply from a notification or a
+  scheduled one, goes through that channel all the same
+  (`Channels::sending_in`), in its order, and shows there on opening it. The
+  application hears of every message not sent yet as that changes
+  (`Event::Unsent`), and lists those of other conversations over the composer
+  with Go to, Retry and Cancel (`unsent.rs`), each a line of plain text
+  that names people, roles and channels as its own server does
+  (`render::said_in`), as its notification does. A text behind one whose files
+  are going, or that Send Queue holds, says "Goes after the message before
+  it" and can be cancelled.
+- What waits outlives quitting (`discord_text/waiting.rs`): a message with
+  no connection, those behind it and one Send Queue holds back are kept in
+  `discord-waiting.json`, encrypted for the login as the drafts are, as they
+  start waiting. The next start shows them in their channels as "Not sent
+  yet" and sends them in order once Discord connects, still at most an hour
+  after they were written, or after the slowmode they waited out; one past it
+  shows as not sent, with Retry, and is notified. Those that failed are kept
+  too, with why, until Retry or Cancel. A message is no longer in the file as
+  one to send before it goes to Discord. One that waited, or goes with files,
+  is there as failed, "It may have been sent", while it's on its way, and any
+  other is as BACKCORD closes, so none goes twice by itself, unless the file
+  can't be written. Switching accounts leaves them to the account they're
+  from. Of a message with files, the files' paths, sizes and times are kept,
+  not copies: one changed or gone by then has it show as not sent. Of several BACKCORDs on one
+  folder, such as chat windows, the one holding `discord-waiting.lock` keeps
+  and sends them; the others' wait in memory.
+- Markdown shows as Discord's client shows it. Bold, italics, underline,
+  strikethrough, inline code, lists and links are runs of styled text
+  (`crates/backcord-iced/src/markdown.rs`, and the same in bios), read by
+  Discord's own rules, not CommonMark's (`markdown/inline.rs`): styles open
+  and close inside words, `*like this *` is italic, of two styles that open
+  together the longer wins, and what doesn't close shows as typed. A list is
+  lines of `- `, `* ` or `1. `, two spaces more nest one, and its first item
+  says whether it's numbered. A masked link shows as typed when its text
+  holds an address or a mention or is blank, or when it goes anywhere but to
+  a web page. The underscores in a custom emoji's name are none of it,
+  `:__:` and `:_name_:` too (`parse_among`), nor in the plain text of quotes
+  and notifications (`chat::held_names`), where a name's own marks are
+  escaped (`Names::render`). A tag in code, or after a backslash, shows as typed
+  (`read_tags` in `backcord-discord/src/message.rs`). Headings (`#` to `###`),
   subtext (`-# `), quotes (`> ` lines, or `>>> ` and the rest) and code fenced
   by three backticks are blocks that `blocks.rs` in `backcord-core` splits out
   by Discord's rules, read from its web client, before anything else changes
@@ -541,15 +709,27 @@ BACKCORD is back, rather than showing an error.
   (`---`) and lines under a line (`===`), which Discord doesn't have, show as
   typed. Embeds' descriptions and field values, pinned messages and search
   results show blocks too, a found message's up to 8 lines each. A reply's
-  quote of the message above shows it on one line.
+  quote of the message above shows it on one line. A quote's and a
+  notification's plain text keeps as typed what only CommonMark would read:
+  `<tags>`, `&amp;`, a `---` line and the shrug's arm
+  (`plain_pieces` in `backcord-core/src/chat.rs`). Texts kept apart from the
+  timeline as Discord sent them (the message log, Backy's history, Channel
+  Preview, the data package's found messages) show their emoji, mentions and
+  times by name too (`Application::written`).
 - Spoilers, `||like this||`, show under an opaque cover that a click lifts.
   A covered run is drawn blank on a ground of its own colour, with a link to
   `backcord:spoiler/{item}/{n}` that the click follows
   (`Ctx::run_span` in `crates/backcord-iced/src/markdown.rs`). A spoiler in
-  a reply
+  a reply, a forward's or a deletion's dialog
   or a notification reads "(spoiler)". Attachments named `SPOILER_...` or
   flagged as spoilers, and pictures linked inside a spoiler, show blurred with
-  a "Spoiler" label until clicked. Revealing lasts while BACKCORD runs. The eye
+  a "Spoiler" label until clicked. Revealing lasts while BACKCORD runs. Media
+  Discord marked as sensitive (`flags` of an attachment, an embed or an
+  embed's media: 1 << 4 explicit, 1 << 6 gore, 1 << 7 self-harm;
+  `message::Sensitive`) is covered or blocked as the account's own filters say
+  (`AppState::redaction`, or `redaction_in` for one from another
+  conversation, see [people](people.md)): "Sensitive" until clicked,
+  or "Blocked", which no click lifts. One's own is never covered. The eye
   on a file waiting in the composer marks it as a spoiler, which blurs its
   thumbnail; BACKCORD uploads it as `SPOILER_` and its name, as Discord's client
   does. Matrix has no spoiler for a file, so its rooms don't offer the eye.
@@ -559,6 +739,11 @@ BACKCORD is back, rather than showing an error.
   Discord's emoji shortcuts). It follows the account's own setting,
   `text_and_images.convert_emoticons` in its settings protobuf (on unless
   turned off), read as it changes; BACKCORD doesn't write it.
+  What goes is trimmed, and shows at once as the message that will come
+  back: the same renderer lays it out (`OpenChannel::publish`), with its
+  emoji, times, name style and silent mark. An edit starts from the text as
+  sent (`AppState::as_typed`): a time as its tag, and a mention no name finds
+  as its tag too, so saving keeps both.
   The pencil on a waiting file opens Discord's Modify Attachment: its
   Filename, which it's uploaded under, a picture's Description (Alt Text),
   up to 1,024 characters, and Mark as spoiler where the room has spoilers.
@@ -585,9 +770,11 @@ BACKCORD is back, rather than showing an error.
   it as typed, as the composer's draft does, draws Twemoji's picture too,
   and a sequence, such as a flag or a skin tone, is joined into its one
   picture by the font's ligatures. A
-  `:shortcode:` sent without taking its completion draws as its emoji. A
+  `:shortcode:` sent without taking its completion goes out as its emoji, as
+  from Discord's client, and one that comes unexpanded draws as it. A
   picture is 22px in the 16px text, and 48px in the large text a message of
-  emoji alone shows. Each bitmap has a transparent margin, so a picture that
+  emoji alone shows (its custom ones are asked for at 128px rather than 64
+  where the display's scale passes 1.25): up to 30, none styled, quoted, escaped or in a list. Each bitmap has a transparent margin, so a picture that
   reaches its edge keeps its own fading edge when the renderer scales it.
   A click on an emoji, custom or Unicode, opens its card: its name
   between colons, a line saying what it is, and, for a server's, the server it
@@ -747,7 +934,9 @@ BACKCORD is back, rather than showing an error.
   and member requests), each opening their card in turn.
 - Typing `@` suggests who to mention: the channel's listed members, those who
   wrote lately, and server members a search by name finds (the gateway's
-  member request with a query, as Discord's client does), then the roles
+  member request with a query, as Discord's client does), matched without
+  regard to accents or fancy letters, names that start with it before those
+  that hold it, and of those alike whoever wrote last first; then the roles
   anyone may mention, and every role with @everyone and @here for those
   allowed to mention everyone. Sending turns each `@Name` into Discord's
   `<@id>` or `<@&id>`.
@@ -757,7 +946,9 @@ BACKCORD is back, rather than showing an error.
   of channels whose names differ only in case, the one written so, and of two
   written alike, the first listed. A `<#id>` of a channel in the message's
   server shows as a mention, and clicking it opens the channel, a voice
-  channel's chat without joining its call. Any other shows as `#channel`.
+  channel's chat without joining its call. Any other shows as
+  `#unknown`, a role the server doesn't have as `@unknown-role`, and someone
+  unknown as the `<@id>` it is, as in Discord's client.
 - Who else is typing shows above the composer, for ten seconds after Discord
   last said so or until their message arrives. Writing tells Discord Alice is
   typing, at most every eight seconds, unless a setting turns it off.
@@ -816,7 +1007,10 @@ BACKCORD is back, rather than showing an error.
   is left out, and an update whose `status` has no custom status clears it,
   as when another device clears it or it runs out there. Each session shows the status to others itself, so BACKCORD sends it with
   opcode 3 once connected, whenever the settings change, and clears it when
-  it ends. A custom emoji in a status needs Nitro.
+  it ends. The settings don't say whether its custom emoji moves, so
+  `Tracker::own_custom` looks it up among the servers' emoji and the
+  presence says so, or everyone else would see it still. A custom emoji in a
+  status needs Nitro.
 
 ## Bots' buttons, menus and forms
 
@@ -981,7 +1175,8 @@ composer offers the slash commands:
   while it says the commands are coming or that none match. A
   command's whole name and a space picks it, as in Discord's client, what
   follows going to its first option; text that names no command goes as a
-  message. Enter sends nothing while the room's commands are still coming,
+  message. A command written whole before they came is picked as they do.
+  Enter sends nothing while the room's commands are still coming,
   and Up doesn't edit the last message while the picker or a command is
   open.
 - With nothing typed after the `/`, the five commands used most lately
@@ -1030,7 +1225,7 @@ writes its name and a space, which stays the composer's text, the picker
 closed, while it starts with that name. Enter on one written out sends:
 
 - `/shrug`, `/tableflip` and `/unflip`: what follows, a space and
-  `¯\\_(ツ)_/¯` (its backslash doubled, so Markdown shows it),
+  `¯\_(ツ)_/¯` (which Discord's Markdown shows whole, backslash and all),
   `(╯°□°)╯︵ ┻━┻` or `┬─┬ノ( º _ ºノ)`; the face alone with nothing
   after the name.
 - `/me`: what follows in italics, `_text_`; `/spoiler`: `||text||`;
@@ -1192,7 +1387,8 @@ its desktop client does:
   the next start, and the log counts what it came to.
 - The first GIF of each of the home's trending terms is kept in
   `discord-gif-home/`, fetched when the home's answer comes and pruned to what it
-  then offers, so those tiles animate from the disk. Nothing else of the home is
+  then offers, so those tiles animate from the disk; a tile and the fetching
+  ahead that want the same one download it once. Nothing else of the home is
   kept: the Favorites tile shows a favourite, which `discord-gifs/` holds, and
   the Trending GIFs tile loads as it shows. The answer itself is kept beside
   those pictures in `discord-gif-home.json` with the time it came, and a start
@@ -1203,7 +1399,7 @@ its desktop client does:
   Discord gives at once" — so trending and search show one page, as Discord's own
   picker does, and there is nothing further to scroll for.
 - Only the GIFs in sight, and a screen either side, load and play; they come
-  from Klipy's or Tenor's media hosts, at the size they show, and go when the
+  from Klipy's or Tenor's media hosts, decoded at the display's pixels, and go when the
   picker closes. Dragging the picker wider moves and stretches the tiles
   already shown; a quarter second after the width stops changing, a picture
   whose tile grew by more than a tenth, and that filled its old tile, is
@@ -1318,7 +1514,7 @@ as a pin's do. `AppState::message_cards` keeps what came of it by the
 message's id: still loading (a grey placeholder card), the message, or
 unavailable, for one gone (Discord answers with another around it) or in a
 channel this account can't read, which Discord refuses (a grey "Message not
-available" card). Extra Features' Message Link Previews, on by default,
+available" card). Plugins' Message Link Previews, on by default,
 turns the cards off (`Action::HideMessageLinks`): then none shows and none
 is looked up.
 
@@ -1448,9 +1644,22 @@ the width is the same for all three tabs and comes back at the next start
 - A sticker sent closes the picker as closing it does, and the renderer's
   caches go a second later.
 
+## Sounds in messages
+
+A message can carry soundboard sounds: Discord lists them in its
+`soundboard_sounds`, and its text names each in a tag,
+`<sound:GUILD:SOUND>` (`message::sound_tags`). Each shows as a button with
+its emoji and name in place of its tag; one the list leaves out is called
+Sound. A click downloads it from Discord's CDN, as the soundboard does, and
+plays it on the calls' speakers as loud as voice messages, times its own
+volume; nobody else hears it, and it needs no call. Editing the message keeps
+the tags. A notification of a message that is only sounds says "Sent a
+sound", and a reply quotes a sound by its name. BACKCORD doesn't write them yet: Discord doesn't document the tag, nor
+who may send another server's sounds.
+
 ## Fake Nitro
 
-Extra Features' Fake Nitro, off by default, does what Vencord's fakeNitro
+Plugins' Fake Nitro, off by default, does what Vencord's fakeNitro
 does with messages, in the core's `fake_nitro.rs`, and nothing that tells
 Discord this account has Nitro (no better stream quality, no fake
 `premium_type`):
@@ -1853,17 +2062,25 @@ one of them at a time: choosing the other stops the run going on and
 starts the other from the whole history. **Stop Media Only** or **Stop Text
 Only** forgets the chat, and says how many the run going on deleted. The
 chat's header shows which runs and how often. A DM or group that Backy
-Send Trail protects (all DMs, its channel or its person) offers them
-greyed, "Protected in Backy". The chats asked for are kept in
+Send Trail protects (all DMs, its channel, its person or anyone in the
+group) offers them greyed, "Protected in Backy", and one protected after it
+was asked for stops at once and is forgotten. The chats asked for are kept in
 `layout.json` (`auto_purges`) and run again after a restart; turning a
 plug-in off stops its runs and keeps its chats for when it's on again.
+Each is kept with the account that asked for it and runs with that one's
+login alone: with another account it waits, and so does one kept from
+before accounts were told apart, until it's started again, which makes it
+this account's and reads its whole history. The menu's Stop and the
+plug-in's dialog say it's paused.
 
 What counts as media is `backcord_discord::purge_kind::has_media`: an
 attachment, a sticker (`sticker_items`), an embed of type `image`,
 `video` or `gifv`, or a forward (`message_snapshots`) carrying one.
 **A message with words and media counts as media**: Media Only keeps it,
 Text Only deletes it. A link's card (`article`, `rich`) and a poll are
-text. Only `DEFAULT` (0) and `REPLY` (19) messages are deleted, never a
+text. A message with a link and no media sent less than a minute ago is left
+to the next run, as Discord adds the link's embed a moment later. Only
+`DEFAULT` (0) and `REPLY` (19) messages are deleted, never a
 pinned one; a thread's messages are its own channel's, so a run over a
 channel never reaches them, and a thread asked for is a chat of its own.
 By default only this account's messages go; "Others' messages too, where I
@@ -1871,8 +2088,8 @@ may" deletes others' as well, only in a server channel where the account
 has Manage Messages, never in a DM or group.
 
 The core (`application/auto_purge.rs`) ticks every 15 s while a chat has
-a plug-in on, and starts each run due while Discord is connected and the
-account knows the chat. A run (`Discord::purge_kind`, through
+a plug-in on, and starts each run due while the account that asked for it is
+connected and knows the chat. A run (`Discord::purge_kind`, through
 `discord_text/delete_all.rs`) reads the chat with `GET
 /channels/{id}/messages`: the first time the whole history, 100 at a time
 with `before`, newest first; after that only the messages `after` the
@@ -2104,7 +2321,7 @@ DMs, the protected DM channels and people, the activity button), then
 grouped on cards by where each went (`server › #channel` or the DM, its
 count), searched by words and filtered by one destination, a kind (text,
 with media, forwarded, replies) and a period (today, 7 days, 30 days, all
-time). **Purge selected** hands the picked messages to the same deletion
+time). **Purge selected** asks first, then hands the picked messages to the same deletion
 Cancella tutto uses (`Discord::delete_listed_messages` shares its
 `DELETE /channels/{id}/messages/{id}`, its waits on a 429 or a 5xx and its
 skips), one at a time and 850 ms apart, with a live card and Cancel. What
@@ -2133,10 +2350,11 @@ a deleted message's files after a while, so one deleted long after it came
 may log none. One whose `mentions` hold this account, or with
 `mention_everyone`, not its own, deleted, is a ghost ping: a notification
 (`Event::Notify`, "Ghost ping: …") and a mark in the log. Role mentions
-aren't counted. The fake's `/_control/ghost-ping` makes Bob post a
+aren't counted. The files kept that no entry names go only once the whole
+log was read; Clear log takes them all. The fake's `/_control/ghost-ping` makes Bob post a
 mention with a picture and delete it at once
 (`message_logger_logs_a_ghost_ping_and_tells_of_it`). The log's settings
-and window: [Extra Features](../client/settings.md#extra-features).
+and window: [Plugins](../client/settings.md#plugins).
 
 ## Auto Delete
 
@@ -2151,8 +2369,11 @@ message's Delete; one Discord no longer has is as good as deleted. A delete
 that fails is tried again a minute later, and given up after the third
 time. The queue goes to disk as it changes, `discord-auto-delete.json`,
 encrypted for the login as the account is, so the messages due while
-BACKCORD was closed go as it next starts. Turning Auto Delete off forgets
-the queue: the messages still waiting stay.
+BACKCORD was closed go as it next starts. The queue is one account's: on a
+switch, what isn't on disk yet goes with that account's files and waits for
+it. Turning Auto Delete off forgets
+the queue: the messages still waiting stay, those due and not yet asked for
+too.
 
 ## Auto-bump
 
@@ -2216,22 +2437,28 @@ Discord's limits ([`crate::limits`]); a 429 after the API's own retry, or a
 the first message older than the day's snowflake. The dialog shows how many
 came so far with **Stop**, which ends it after the page going on and writes
 nothing; closing the dialog leaves it going, and the notice then tells how
-it ended. One runs at a time.
+it ended. One runs at a time. Switching accounts, signing out or unlinking
+stops it.
 
 The file is written once it's all there, oldest first. TXT is a line a
 message, `[dd/mm/yyyy hh:mm] Author: text` in the local time zone, with
-mentions as `@name`, custom emoji as `:name:` and `<t:…>` timestamps as
-times; a notice (a pin, a join, a call) reads after the author's name, or
+mentions as `@name`, or `#name` for a channel (its server's names,
+`Spool::know`), commands and the server's pages by name, custom emoji as
+`:name:` and `<t:…>` timestamps as times; a notice (a pin, a join, a call) reads after the author's name, or
 as its whole line where the name goes elsewhere or the server's own has none, and
 each file is a line under it, indented, `name: url`. HTML is the same in a
 page with a simple dark style, text escaped and files (pictures too) as
 links, never embedded. JSON is Discord's message objects as it sent them,
-without `attachments` when files are left out.
+without `attachments` when files are left out. It replaces a file already
+there only once it's whole. When files are saved beside it, each is named by
+its message's id and its own name, with a number between them when a message
+has two of one name.
 
 The service's `Discord::export_history` fetches the pages;
-`discord_text/export.rs` runs it, keeps its stop and writes the file;
-`chat_export.rs` in the core makes the file's contents (`render`) and
-names it; the core's `application/chat_export.rs` holds the dialog and the
+`discord_text/export.rs` runs it, keeps its stop and puts the file in place;
+`chat_export.rs` in the core keeps the pages in a temporary file beside the
+export as they come (`Spool`), so a long history never fills the memory,
+makes the file's contents from it and names it; the core's `application/chat_export.rs` holds the dialog and the
 count, and the window's `chat_export.rs` draws the dialog.
 
 ## Dates

@@ -54,6 +54,16 @@ pub struct Saved {
     pub lines: Vec<Line>,
 }
 
+impl Saved {
+    pub fn key(&self) -> Key {
+        (self.account.clone(), self.id.clone())
+    }
+
+    fn is(&self, (account, id): &Key) -> bool {
+        self.account == *account && self.id == *id
+    }
+}
+
 /// A group DM in the list, and its messages as last seen open.
 struct Seen {
     name: String,
@@ -68,6 +78,13 @@ struct Groups {
     seen: BTreeMap<String, Seen>,
     /// The copies, newest first, once read from the file.
     saved: Option<Vec<Saved>>,
+    /// What the list was last looked through for: its rooms, the open one
+    /// and the messages loaded.
+    looked: Option<(
+        crate::lists_seen::RoomsKey,
+        Option<String>,
+        crate::app::Messages,
+    )>,
 }
 
 thread_local! {
@@ -76,28 +93,53 @@ thread_local! {
 
 #[derive(Clone, Debug)]
 pub enum Event {
-    /// A copy opens, by its place; it's forgotten; its text is copied.
-    Open(usize),
-    Forget(usize),
-    Copy(usize),
+    /// A copy opens; it's forgotten; its text is copied.
+    Open(Key),
+    Forget(Key),
+    Copy(Key),
 }
+
+/// Which copy: its account and its group's room, as one saved meanwhile
+/// moves the others' places.
+pub type Key = (String, String);
 
 fn message(event: Event) -> Message {
     Message::Mq3(crate::mq3::Event::Group(event))
 }
 
-fn read(root: &Path) -> Vec<Saved> {
-    std::fs::read(root.join(FILE))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+/// The copies in the file, none without one. Nothing when the file is
+/// there but couldn't be read now: saved over, its copies would be lost. One
+/// that doesn't read as copies is set aside.
+fn read(root: &Path) -> Option<Vec<Saved>> {
+    let file = root.join(FILE);
+    let bytes = match std::fs::read(&file) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
+        Err(error) => {
+            tracing::warn!(%error, "Saved Groups couldn't read its copies");
+            return None;
+        }
+    };
+    match serde_json::from_slice(&bytes) {
+        Ok(saved) => Some(saved),
+        Err(error) => {
+            tracing::warn!(%error, "Saved Groups' copies don't read: the file is set aside");
+            std::fs::rename(&file, file.with_extension("json.broken"))
+                .is_ok()
+                .then(Vec::new)
+        }
+    }
 }
 
 fn keep(root: &Path, saved: &[Saved]) {
+    // Beside first, so a write cut off leaves the copies there were.
+    let beside = root.join(FILE).with_extension("json.part");
     let written = serde_json::to_vec(saved)
         .map_err(|error| error.to_string())
         .and_then(|bytes| {
-            std::fs::write(root.join(FILE), bytes).map_err(|error| error.to_string())
+            std::fs::write(&beside, bytes)
+                .and_then(|()| std::fs::rename(&beside, root.join(FILE)))
+                .map_err(|error| error.to_string())
         });
     if let Err(error) = written {
         tracing::warn!(%error, "Saved Groups couldn't keep its copies");
@@ -126,12 +168,15 @@ pub fn sync(app: &App) {
     // The copies kept, read once for the card's settings, which show them
     // with the plug-in off or offline as well.
     GROUPS.with_borrow_mut(|groups| {
-        groups.saved.get_or_insert_with(|| read(root));
+        if groups.saved.is_none() {
+            groups.saved = read(root);
+        }
     });
     if !plugins::is_on(&app.layout.prefs, Mq3::SavedGroups) {
         GROUPS.with_borrow_mut(|groups| {
             groups.account = None;
             groups.seen.clear();
+            groups.looked = None;
         });
         return;
     }
@@ -141,6 +186,23 @@ pub fn sync(app: &App) {
         return;
     }
     let account = state.discord_user.clone().unwrap_or_default();
+    // Nothing it looks at changed since.
+    let rooms = crate::lists_seen::rooms_key(state);
+    let same = GROUPS.with_borrow(|groups| {
+        groups.saved.is_some()
+            && groups.account.as_deref() == Some(account.as_str())
+            && groups
+                .looked
+                .as_ref()
+                .is_some_and(|(seen, open, messages)| {
+                    *seen == rooms
+                        && *open == state.selected
+                        && Arc::ptr_eq(messages, &app.timeline.messages)
+                })
+    });
+    if same {
+        return;
+    }
     let now: BTreeMap<&str, (&str, u64)> = state
         .rooms
         .iter()
@@ -165,11 +227,14 @@ pub fn sync(app: &App) {
                 .cloned()
                 .collect();
             for id in gone {
+                // The file couldn't be read yet: the group stays noted, and
+                // is saved once it can.
+                let Some(saved) = &mut groups.saved else {
+                    break;
+                };
                 let Some(seen) = groups.seen.remove(&id) else {
                     continue;
                 };
-                // Read at the top of `sync`.
-                let saved = groups.saved.get_or_insert_default();
                 saved.retain(|kept| !(kept.id == id && kept.account == account));
                 saved.insert(
                     0,
@@ -212,12 +277,18 @@ pub fn sync(app: &App) {
                 seen.messages = loaded[from..].to_vec();
             }
         }
+        groups.looked = Some((rooms, state.selected.clone(), app.timeline.messages.clone()));
     });
 }
 
-/// The copies of the account's groups, with their places among them all.
+/// The copies kept, read from the file if they haven't been.
 fn listed<R>(root: &Path, with: impl FnOnce(&[Saved]) -> R) -> R {
-    GROUPS.with_borrow_mut(|groups| with(groups.saved.get_or_insert_with(|| read(root))))
+    GROUPS.with_borrow_mut(|groups| {
+        if groups.saved.is_none() {
+            groups.saved = read(root);
+        }
+        with(groups.saved.as_deref().unwrap_or_default())
+    })
 }
 
 fn when(at: u64) -> String {
@@ -233,7 +304,7 @@ pub fn settings<'a>(ctx: Ctx<'a>) -> Vec<Element<'a, Message>> {
         if saved.is_empty() {
             options.push(form::note(theme, tr("No group saved yet.")));
         }
-        for (place, group) in saved.iter().enumerate() {
+        for group in saved {
             options.push(
                 column![
                     text(group.name.clone()).size(15).color(theme.text),
@@ -254,14 +325,14 @@ pub fn settings<'a>(ctx: Ctx<'a>) -> Vec<Element<'a, Message>> {
                     theme,
                     tr("Open"),
                     Kind::Plain,
-                    Some(message(Event::Open(place))),
+                    Some(message(Event::Open(group.key()))),
                 )
                 .into(),
                 action(
                     theme,
                     tr("Forget"),
                     Kind::Plain,
-                    Some(message(Event::Forget(place))),
+                    Some(message(Event::Forget(group.key()))),
                 )
                 .into(),
             ]));
@@ -293,19 +364,20 @@ fn transcript(group: &Saved) -> String {
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     let root = app.client.root().to_owned();
     match event {
-        Event::Open(place) => {
-            if listed(&root, |saved| saved.get(place).is_none()) {
+        Event::Open(key) => {
+            if !listed(&root, |saved| saved.iter().any(|group| group.is(&key))) {
                 return Task::none();
             }
             // Over the conversation: Settings, which it opens from, closes.
             let closed = app.update(Message::Settings(crate::settings::Event::Close));
-            app.mq3.group = Some(place);
+            app.mq3.group = Some(key);
             closed
         }
-        Event::Forget(place) => {
+        Event::Forget(key) => {
             GROUPS.with_borrow_mut(|groups| {
-                let saved = groups.saved.get_or_insert_with(|| read(&root));
-                if place < saved.len() {
+                if let Some(saved) = &mut groups.saved
+                    && let Some(place) = saved.iter().position(|group| group.is(&key))
+                {
                     saved.remove(place);
                     keep(&root, saved);
                 }
@@ -313,21 +385,28 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.mq3.group = None;
             Task::none()
         }
-        Event::Copy(place) => listed(&root, |saved| {
-            saved.get(place).map_or_else(Task::none, |group| {
-                iced::clipboard::write(transcript(group))
-            })
+        Event::Copy(key) => listed(&root, |saved| {
+            saved
+                .iter()
+                .find(|group| group.is(&key))
+                .map_or_else(Task::none, |group| {
+                    iced::clipboard::write(transcript(group))
+                })
         }),
     }
 }
 
 /// A saved group's copy, read-only, over everything.
-pub fn view<'a>(place: usize, ctx: Ctx<'a>) -> Element<'a, Message> {
+pub fn view<'a>(key: &Key, ctx: Ctx<'a>) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let close = || Message::Mq3(crate::mq3::Event::Close);
     let mut body: Vec<Element<'a, Message>> = Vec::new();
     GROUPS.with_borrow(|groups| {
-        let Some(group) = groups.saved.as_ref().and_then(|saved| saved.get(place)) else {
+        let Some(group) = groups
+            .saved
+            .as_ref()
+            .and_then(|saved| saved.iter().find(|group| group.is(key)))
+        else {
             body.push(ctx.look.dialog_head(tr("Saved Groups"), close()));
             return;
         };
@@ -364,14 +443,14 @@ pub fn view<'a>(place: usize, ctx: Ctx<'a>) -> Element<'a, Message> {
                 theme,
                 tr("Copy All"),
                 Kind::Plain,
-                (!group.lines.is_empty()).then(|| message(Event::Copy(place))),
+                (!group.lines.is_empty()).then(|| message(Event::Copy(group.key()))),
             )
             .into(),
             action(
                 theme,
                 tr("Forget"),
                 Kind::Plain,
-                Some(message(Event::Forget(place))),
+                Some(message(Event::Forget(group.key()))),
             )
             .into(),
             action(theme, tr("Close"), Kind::Primary, Some(close())).into(),

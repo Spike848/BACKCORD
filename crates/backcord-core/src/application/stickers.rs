@@ -111,6 +111,14 @@ impl<'a> ListedCollection<'a> {
 }
 
 impl StickerPicker {
+    /// No answer can come any more: what was asked for may be asked again,
+    /// as the picker opens or its tiles show.
+    pub(super) fn stopped(&mut self) {
+        self.loading = false;
+        self.pictures
+            .retain(|_, picture| !matches!(picture, StickerPicture::Loading));
+    }
+
     /// The collections the picker lists: Favorites, Frequently Used, then
     /// every server's own stickers — the open server's first — and Discord's
     /// default packs. A search keeps the stickers whose names hold it. A

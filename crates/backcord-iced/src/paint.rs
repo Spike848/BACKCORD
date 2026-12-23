@@ -608,7 +608,28 @@ pub struct NamePicture {
     /// The text box's size, and the picture's with its margins.
     pub width: f32,
     pub height: f32,
+    /// How far its letters reach past the text box, above and below, as a
+    /// tall font's do.
+    pub above: f32,
+    pub below: f32,
     full: iced::Size,
+}
+
+/// How far a name's letters reach past its text box, `line` tall and
+/// `margin` in from the picture's edges, above and below it. A halo's
+/// faint light doesn't count.
+fn reach(pixels: &[u8], width: u32, height: u32, margin: u32, line: u32) -> (f32, f32) {
+    let inked = |row: &[u8]| row.chunks_exact(4).any(|pixel| pixel[3] >= 128);
+    let mut rows = pixels.chunks_exact((width as usize * 4).max(4));
+    let first = rows.clone().position(inked);
+    let Some((first, last)) = first.zip(rows.rposition(inked)) else {
+        return (0.0, 0.0);
+    };
+    let end = (margin + line).min(height);
+    (
+        margin.saturating_sub(first as u32) as f32,
+        (last as u32 + 1).saturating_sub(end) as f32,
+    )
 }
 
 impl NamePicture {
@@ -624,11 +645,20 @@ impl NamePicture {
         let mut pixels = std::mem::take(&mut picture.canvas.pixels);
         finish(&mut pixels);
         let (width, height) = (picture.canvas.width, picture.canvas.height);
+        let (above, below) = reach(
+            &pixels,
+            width,
+            height,
+            picture.margin,
+            picture.height as u32,
+        );
         Self {
             image: iced::advanced::image::Handle::from_rgba(width, height, pixels),
             margin: picture.margin as f32,
             width: picture.width,
             height: picture.height,
+            above,
+            below,
             full: iced::Size::new(width as f32, height as f32),
         }
     }
@@ -825,6 +855,25 @@ fn averaged(source: &[u8], from: (u32, u32), whole: u32, straight: bool) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tall font's name says how far its letters pass its line; one within
+    /// it, or with only a halo past it, takes no more room.
+    #[test]
+    fn a_names_letters_past_its_line_are_measured() {
+        // 1 by 10: a line of 4 with 3 round it.
+        let picture = |rows: &[(usize, u8)]| {
+            let mut pixels = vec![0u8; 10 * 4];
+            for (row, alpha) in rows {
+                pixels[row * 4 + 3] = *alpha;
+            }
+            pixels
+        };
+        let of = |rows: &[(usize, u8)]| reach(&picture(rows), 1, 10, 3, 4);
+        assert_eq!(of(&[(3, 255), (6, 255)]), (0.0, 0.0));
+        assert_eq!(of(&[(1, 255), (8, 255)]), (2.0, 2.0));
+        assert_eq!(of(&[(0, 60), (4, 255), (9, 60)]), (0.0, 0.0), "a halo");
+        assert_eq!(of(&[]), (0.0, 0.0));
+    }
 
     /// A picture or a box with no size fits as see-through, never a panic.
     #[test]

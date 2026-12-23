@@ -307,6 +307,19 @@ fn scale(pcm: &mut [i16], volume: f32) {
     }
 }
 
+/// Sets `pcm`, stereo, to a volume that goes from `from` to `to` over it,
+/// so a fade makes no steps.
+fn fade(pcm: &mut [i16], from: f32, to: f32) {
+    if from == to {
+        scale(pcm, to);
+        return;
+    }
+    let frames = (pcm.len() / CHANNELS).max(1) as f32;
+    for (index, frame) in pcm.chunks_exact_mut(CHANNELS).enumerate() {
+        scale(frame, from + (to - from) * (index + 1) as f32 / frames);
+    }
+}
+
 impl Player {
     /// Plays `sounds` on `speakers`, or the default output, at `volume`.
     /// Being muted or deafened in the call doesn't silence a watched
@@ -375,6 +388,11 @@ fn play(
             };
             // Opus's longest frame, 120 ms.
             let mut pcm = vec![0i16; RATE as usize / 1000 * 120 * CHANNELS];
+            // Attenuation: down while people in the call talk.
+            let mut lowered = crate::attenuation::Fade::default();
+            // The volume the last sound played at, which a new one is
+            // reached from over the next.
+            let mut played = volume.get();
             while !stop.load(Ordering::Relaxed) {
                 let opus = match sounds.recv_timeout(Duration::from_millis(100)) {
                     Ok(opus) => opus,
@@ -387,7 +405,11 @@ fn play(
                 match decoder.decode(&opus, &mut pcm, false) {
                     Ok(samples) => {
                         let pcm = &mut pcm[..samples * CHANNELS];
-                        scale(pcm, volume.get());
+                        let length =
+                            Duration::from_micros(samples as u64 * 1_000_000 / u64::from(RATE));
+                        let from = played * lowered.gain();
+                        played = volume.get();
+                        fade(pcm, from, played * lowered.stream(length));
                         output.write(pcm);
                     }
                     Err(error) => tracing::debug!(%error, "a stream sound frame didn't decode"),
@@ -561,6 +583,10 @@ mod tests {
             [2000, -2000, i16::MAX],
             "louder clips at full scale"
         );
+        // Fading, each stereo frame a step further.
+        let mut faded = [1000i16; 8];
+        fade(&mut faded, 1.0, 0.6);
+        assert_eq!(faded, [900, 900, 800, 800, 700, 700, 600, 600]);
     }
 
     /// With `BACKCORD_TEST_AUDIO=1`, on a private PulseAudio.

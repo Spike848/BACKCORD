@@ -15,7 +15,7 @@ use iced::{
 };
 
 use super::{
-    Event, MESSAGE_FIELD, Mode, NOTE_FIELD, Shown, StyledName, WIDTH, frame_style,
+    Event, MESSAGE_FIELD, Mode, NOTE_FIELD, Shown, StyledName, WIDTH,
     look::{Inks, Offer, Tab},
 };
 use crate::settings::profile_plugins::{self, Plugin};
@@ -28,7 +28,11 @@ use crate::{
     pictures::{Icon, Mark},
     style::{corners, faded, hex, rounded},
     theme::rgb,
-    widgets::{Above, Fold, Pic},
+    widgets::{
+        Above, Fold, Pic,
+        come::{self, How},
+        press::key_button,
+    },
 };
 
 /// The selection row the bio's pieces say they're in: none of the
@@ -160,7 +164,40 @@ pub(crate) fn thought<'a>(
     .into()
 }
 
-/// A profile's card in `mode`; `pointed` plays its decoration.
+/// What's under a card's top, each part coming in after the one before.
+///
+/// Each is kept by its id: a game started, a call joined or Discord's answer
+/// puts parts in between, and by its place alone the message box or the note
+/// under them would lose what's selected in it and stop taking the keys.
+struct Parts<'a> {
+    column: iced::widget::keyed::Column<'a, u32, Message>,
+    shown: &'a Shown,
+    order: u32,
+}
+
+impl<'a> Parts<'a> {
+    /// Adds `what`, the part `id`: the same one whatever else shows. The
+    /// top's have those under 4.
+    fn push(mut self, id: u32, what: impl Into<Element<'a, Message>>) -> Self {
+        let part = self.apart(id, what);
+        self.column = self.column.push(id, part);
+        self.order += 1;
+        self
+    }
+
+    /// `what`, the part `id`, coming in after the others but not in their
+    /// column.
+    fn apart(&self, id: u32, what: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+        match self.shown.came {
+            Some(_) => self.shown.part(what, id, self.order, How::Rise(8.0)),
+            // As it is, in a wrapper like the other parts': the column takes
+            // its parts to be of one kind.
+            None => come::enters(what, None, How::Rise(0.0)),
+        }
+    }
+}
+
+/// A profile's card in `mode`, its decoration playing.
 /// `width` is the profile's across: the card's, the docked panel's
 /// inside its inset, or the full profile's side column's, which grows
 /// with the window.
@@ -169,21 +206,27 @@ pub(super) fn profile_body<'a>(
     shown: &'a Shown,
     mode: Mode,
     width: f32,
-    pointed: bool,
 ) -> Element<'a, Message> {
     let look = &shown.look;
     let profile = look.profile();
     let inks = crate::profile::inks(ctx, look, mode);
     let metrics = mode.metrics();
     let theme = ctx.look.theme;
-    let mut body = column![].spacing(12).padding([0.0, metrics.pad]);
+    // Its parts come in one after the other, the top's first.
+    let mut body = Parts {
+        column: iced::widget::keyed::Column::new()
+            .spacing(12)
+            .padding([0.0, metrics.pad]),
+        shown,
+        order: 2,
+    };
     // Discord's panel beside a DM names a private profile in a bar above
     // the banner, and says why the rest is bare.
     let private = mode == Mode::Docked && profile.private && !look.own;
     // A plain name selects, to copy, as in Discord; a styled one is a
     // picture, which opens the full profile as the avatar does.
     let room = width - 2.0 * metrics.pad;
-    let name = match styled_name(ctx, shown, metrics.name, room) {
+    let name = match styled_name(ctx, shown, &profile.name, metrics.name, room) {
         Some(name) if !mode.large() => mouse_area(name)
             .on_press(Message::Profile(Event::Enlarge(None, mode == Mode::Docked)))
             .interaction(iced::mouse::Interaction::Pointer)
@@ -202,32 +245,44 @@ pub(super) fn profile_body<'a>(
         && profile.pronouns.is_empty()
         && profile.tag.is_none();
     let under = mode == Mode::Card && !ctx.state.preview && !beside && !look.badges.is_empty();
+    // What Discord's profile will say holds its place until it comes.
+    let waiting = look.view.loading && !look.view.kept;
+    // A link names someone only by their id.
+    let name = if waiting && profile.name == profile.id {
+        let bone = crate::widgets::skeleton::bone(theme, 140.0, 16.0, 8.0);
+        shown.bone(container(bone).padding([4, 0]), 4)
+    } else {
+        name
+    };
     let mut names = column![name].spacing(2);
     if let Some(line) = handle_line(ctx, shown, &inks, mode, beside) {
         names = names.push(line);
+    } else if waiting {
+        let bone = crate::widgets::skeleton::bone(theme, 100.0, 10.0, 5.0);
+        names = names.push(shown.bone(container(bone).padding([4, 0]), 5));
     }
     if under {
         names = names.push(badge_rows(ctx, shown));
     }
-    body = body.push(names);
+    body = body.push(4, names);
     // The badges, then what to do: the friend button, Message and More, or
     // one's own Edit Profile.
     if !look.badges.is_empty() && !beside && !under {
-        body = body.push(badge_rows(ctx, shown));
+        body = body.push(5, badge_rows(ctx, shown));
     }
     if mode.large()
         && let Some(actions) = profile_actions(ctx, shown, &inks)
     {
-        body = body.push(actions);
+        body = body.push(6, actions);
     }
     let live = (!mode.large())
         .then(|| stream_card(ctx, shown, &inks, room))
         .flatten();
     let live_game = live.as_ref().and_then(|(_, game)| game.clone());
     if let Some((card, _)) = live {
-        body = body.push(card);
+        body = body.push(7, card);
     } else if let Some(card) = voice_card(ctx, shown, &inks, room) {
-        body = body.push(card);
+        body = body.push(8, card);
     }
     if !mode.large() && !look.activities.is_empty() {
         let mut activities = column![].spacing(12);
@@ -241,23 +296,36 @@ pub(super) fn profile_body<'a>(
                 ctx, activity, &inks, menu,
             ));
         }
-        body = body.push(activities);
+        body = body.push(9, activities);
     }
     if !mode.large() && !look.own && (!profile.friends.is_empty() || !profile.servers.is_empty()) {
-        body = body.push(mutual_line(ctx, shown, &inks, mode));
+        body = body.push(10, mutual_line(ctx, shown, &inks, mode));
     }
     if private {
-        body = body.push(private_note(profile, &inks));
+        body = body.push(11, private_note(profile, &inks));
     }
     if let Some(bio) = &look.bio {
         let row = bio_row(ctx.profiles, shown);
-        body = body.push(bio_view(ctx, bio, &inks, mode, row, &profile.id));
+        body = body.push(12, bio_view(ctx, bio, &inks, mode, row, &profile.id));
+    } else if waiting {
+        body = body.push(
+            13,
+            shown.bone(
+                column![
+                    crate::widgets::skeleton::bone(theme, room * 0.8, 10.0, 5.0),
+                    crate::widgets::skeleton::bone(theme, room * 0.55, 10.0, 5.0),
+                ]
+                .spacing(8),
+                13,
+            ),
+        );
     }
     if mode.full() && (profile.created.is_some() || profile.joined.is_some()) {
         // The DM's panel writes the account's date as plain text in the
         // card's ink, 7 px under its title.
         let panel = mode == Mode::Docked;
         body = body.push(
+            14,
             column![
                 title(backcord_iced_kit::i18n::tr("Member Since"), inks.ink),
                 member_since(ctx, shown, &inks, panel)
@@ -277,6 +345,7 @@ pub(super) fn profile_body<'a>(
                 .join(", ")
         };
         body = body.push(
+            15,
             column![
                 title(backcord_iced_kit::i18n::tr("Account Flags"), inks.ink),
                 text(format!("{shown_flags} ({})", profile.flags))
@@ -301,6 +370,7 @@ pub(super) fn profile_body<'a>(
             since = since.push(friendship_badge(ctx, days, &inks));
         }
         body = body.push(
+            16,
             column![
                 title(backcord_iced_kit::i18n::tr("Friends Since"), inks.ink),
                 since
@@ -315,7 +385,7 @@ pub(super) fn profile_body<'a>(
         if mode.full() {
             roles = roles.push(title(backcord_iced_kit::i18n::tr("Roles"), inks.ink));
         }
-        body = body.push(roles.push(role_chips(ctx, shown, &inks, managing)));
+        body = body.push(17, roles.push(role_chips(ctx, shown, &inks, managing)));
     }
     // Show Connections: on the small card too.
     // Fake Connections: one's own profile always has those made up.
@@ -324,13 +394,13 @@ pub(super) fn profile_body<'a>(
     if (mode.large() || plugin_on(ctx, Plugin::ShowConnections))
         && (!profile.connections.is_empty() || fakes)
     {
-        body = body.push(connections(ctx, shown, &inks));
+        body = body.push(18, connections(ctx, shown, &inks));
     }
     // Mutual Group DMs: the group DMs shared with them, a click opening one.
     if mode.full() && !look.own && plugin_on(ctx, Plugin::MutualGroupDms) {
         let groups = ctx.app.mutual_groups(&profile.id);
         if !groups.is_empty() {
-            body = body.push(mutual_groups(groups, &inks));
+            body = body.push(19, mutual_groups(groups, &inks, ctx.look.theme.accent));
         }
     }
     // User Notes: the note kept on this PC.
@@ -339,6 +409,7 @@ pub(super) fn profile_body<'a>(
         && let Some(note) = backcord_core::backcord_discord::local_notes::NOTES.of(&profile.id)
     {
         body = body.push(
+            20,
             column![
                 title(backcord_iced_kit::i18n::tr("Local Note"), inks.ink),
                 text(note).size(14).color(inks.ink2),
@@ -347,14 +418,30 @@ pub(super) fn profile_body<'a>(
         );
     }
     if mode.large() && look.note_editable {
-        body = body.push(note_editor(ctx, &inks));
+        body = body.push(21, note_editor(ctx, &inks));
     }
-    if !look.note.is_empty() {
-        body = body.push(text(look.note.as_str()).size(14).color(inks.ink3));
+    if !waiting && !look.note.is_empty() {
+        body = body.push(
+            22,
+            column![
+                text(backcord_iced_kit::i18n::t(&look.note))
+                    .size(14)
+                    .color(inks.ink3),
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Try Again"),
+                    Kind::Plain,
+                    Some(Message::Profile(Event::Retry(mode == Mode::Docked))),
+                )
+                .small(),
+            ]
+            .spacing(8),
+        );
     }
     if mode == Mode::Card && look.own && !shown.popover {
         let pencil = ctx.look.icon(Icon::Pencil, 18, rgb(theme.on_accent));
         body = body.push(
+            23,
             action(
                 theme,
                 backcord_iced_kit::i18n::tr("Edit Profile"),
@@ -365,19 +452,34 @@ pub(super) fn profile_body<'a>(
             .wide(36.0),
         );
     }
-    if mode != Mode::Side && !look.message_hint.is_empty() {
-        body = body.push(message_box(ctx, shown, &inks));
-    }
+    // Under the column, not in it: iced's keyed column starts the parts after
+    // one that comes late over, and a message being written lost the keys.
+    let message = (mode != Mode::Side && !look.message_hint.is_empty())
+        .then(|| body.apart(24, message_box(ctx, shown, &inks)));
     let mut content = column![].padding(Padding {
-        bottom: metrics.pad,
+        bottom: match mode {
+            // [`super::FOOT`] is under what scrolls already.
+            Mode::Card | Mode::Side => metrics.pad - super::FOOT,
+            Mode::Docked => metrics.pad,
+        },
         ..Padding::ZERO
     });
     if private {
         content = content.push(private_bar(ctx, &inks));
     }
     let content = content
-        .push(profile_top(ctx, shown, mode, width, pointed, &inks))
-        .push(body);
+        .push(profile_top(ctx, shown, mode, width, &inks))
+        .push(body.column);
+    let content = match message {
+        Some(message) => content.push(container(message).padding(Padding {
+            top: 12.0,
+            right: metrics.pad,
+            bottom: 0.0,
+            left: metrics.pad,
+        })),
+        None => content,
+    };
+    let content = shown.melts(content);
     // A press on its blank space clears a selection, as the timeline's
     // does, and letting go ends a drag through its bio.
     let timeline = ctx.lanes.timeline;
@@ -387,10 +489,9 @@ pub(super) fn profile_body<'a>(
         timeline.selecting.then_some(Message::SelectEnd),
     );
     match mode {
-        Mode::Card => container(content)
-            .width(WIDTH)
-            .style(frame_style(inks, theme.edge, 12.0, true))
-            .into(),
+        // Its frame is its caller's, round what scrolls: a card taller than
+        // the window keeps its round foot at every place it's scrolled to.
+        Mode::Card => container(content).width(WIDTH).into(),
         Mode::Side | Mode::Docked => content.into(),
     }
 }
@@ -434,14 +535,13 @@ fn stream_card<'a>(
     .style(move |_| rounded(red, 4));
     let head = row![
         container(
-            text(heading)
+            crate::elide::elide(heading)
                 .size(14)
                 .font(BOLD)
-                .color(inks.ink)
-                .wrapping(text::Wrapping::None),
+                .color(inks.ink),
         )
-        .max_width(inner - 48.0)
-        .clip(true),
+        .width(Length::Shrink)
+        .max_width(inner - 48.0),
         live,
     ]
     .spacing(6)
@@ -557,11 +657,10 @@ fn call_place<'a>(
     };
     place = place.push(
         container(
-            text(room.name.as_str())
+            crate::elide::elide(room.name.as_str())
                 .size(14)
                 .font(MEDIUM)
-                .color(ink2)
-                .wrapping(text::Wrapping::None),
+                .color(ink2),
         )
         .width(Length::Fill)
         .clip(true),
@@ -719,7 +818,6 @@ fn profile_top<'a>(
     shown: &'a Shown,
     mode: Mode,
     width: f32,
-    pointed: bool,
     inks: &Inks,
 ) -> Element<'a, Message> {
     let look = &shown.look;
@@ -758,7 +856,13 @@ fn profile_top<'a>(
     if let Some(moving) = moving {
         banner = banner.push(moving.forever().radius_each(top_corners).still(still));
     } else if let Some(still) = still {
-        banner = banner.push(Pic::new(still, banner_size).radius_each(top_corners));
+        let still: Element<'a, Message> = come::reveal(
+            Pic::new(still, banner_size).radius_each(top_corners),
+            crate::widgets::motion::key(&("profile-banner", &profile.banner)),
+            std::time::Duration::ZERO,
+            come::Under::default(),
+        );
+        banner = banner.push(still);
     }
     // View Icons: the banner opens large.
     let view_icons = ctx.layout.prefs.view_icons.unwrap_or(true);
@@ -772,31 +876,45 @@ fn profile_top<'a>(
             .into(),
         None => banner.into(),
     };
-    let face = mouse_area(profile_avatar(
-        ctx,
-        shown,
-        avatar,
-        pointed,
-        inks.ground,
-        mode,
-    ))
-    .interaction(if mode.large() && !view_icons {
-        iced::mouse::Interaction::default()
-    } else {
-        iced::mouse::Interaction::Pointer
-    });
+    let banner = shown.part(banner, 0, 0, How::Rise(0.0));
+    let face = mouse_area(profile_avatar(ctx, shown, avatar, true, inks.ground, mode)).interaction(
+        if mode.large() && !view_icons {
+            iced::mouse::Interaction::default()
+        } else {
+            iced::mouse::Interaction::Pointer
+        },
+    );
     // The picture opens the full profile; there, with View Icons, the
     // picture itself large.
-    let face = if !mode.large() {
-        face.on_press(Message::Profile(Event::Enlarge(None, mode == Mode::Docked)))
-    } else if let Some(url) = profile.avatar.clone().filter(|_| view_icons) {
-        face.on_press(Message::Icon(crate::icon_viewer::Event::Open {
-            url,
-            title: backcord_iced_kit::i18n::tr("Avatar").to_owned(),
-        }))
+    let (label, opens) = if !mode.large() {
+        (
+            backcord_iced_kit::i18n::tr("View Full Profile"),
+            Some(Message::Profile(Event::Enlarge(None, mode == Mode::Docked))),
+        )
     } else {
-        face
+        let label = backcord_iced_kit::i18n::tr("Avatar");
+        let url = profile.avatar.clone().filter(|_| view_icons);
+        let opens = url.map(|url| {
+            Message::Icon(crate::icon_viewer::Event::Open {
+                url,
+                title: label.to_owned(),
+            })
+        });
+        (label, opens)
     };
+    let face = match &opens {
+        Some(opens) => face.on_press(opens.clone()),
+        None => face,
+    };
+    let face = key_button(
+        label,
+        ctx.look.theme.accent,
+        avatar / 2.0 + 6.0,
+        opens,
+        face,
+    );
+    // It pops in, its decoration with it.
+    let face = shown.part(face, 1, 1, How::Pop(0.8));
     let mut top = stack![
         Space::new()
             .width(Length::Fill)
@@ -809,15 +927,15 @@ fn profile_top<'a>(
         }),
     ];
     if !look.thought.is_empty() {
-        top = top.push(thought_bubble(ctx, shown, mode, width, inks));
+        let thought = thought_bubble(ctx, shown, mode, width, inks);
+        top = top.push(shown.part(thought, 2, 4, How::Rise(6.0)));
     }
     if mode != Mode::Side && (look.offer != Offer::None || !profile.id.is_empty()) {
-        top = top.push(
-            container(banner_buttons(ctx, shown))
-                .width(Length::Fill)
-                .align_x(Alignment::End)
-                .padding(10),
-        );
+        let buttons = container(banner_buttons(ctx, shown))
+            .width(Length::Fill)
+            .align_x(Alignment::End)
+            .padding(10);
+        top = top.push(shown.part(buttons, 3, 3, How::Rise(0.0)));
     }
     top.into()
 }
@@ -866,10 +984,12 @@ pub(super) fn profile_avatar<'a>(
         .and_then(|url| ctx.moving(&url, ring_size, face_at, true));
     let face: Element<'a, Message> = match (moving, still) {
         (Some(moving), still) => moving.forever().radius(face_radius).still(still).into(),
-        (None, Some(picture)) => Pic::new(picture, ring_size)
-            .at(face_at)
-            .radius(face_radius)
-            .into(),
+        (None, Some(picture)) => come::reveal(
+            Pic::new(picture, ring_size).at(face_at).radius(face_radius),
+            crate::widgets::motion::key(&("profile-avatar", &profile.avatar)),
+            std::time::Duration::ZERO,
+            come::Under::default(),
+        ),
         (None, None) => container(ctx.avatar(None, &profile.name, size, face_radius, 1.0))
             .padding(6)
             .into(),
@@ -879,21 +999,26 @@ pub(super) fn profile_avatar<'a>(
         let side = (size * 1.2).round();
         let inset = 6.0 - (side - size) / 2.0;
         let at = Rectangle::new(Point::new(inset, inset), Size::new(side, side));
-        let moving = pointed
+        // With Animate decorations and nameplates; its still shows until
+        // its first frame.
+        let moving = (pointed && ctx.state.cosmetics.moving)
             .then(|| ctx.moving(&looks::animated_url(decoration), ring_size, at, false))
             .flatten();
+        let still = crate::profile::profile_picture(
+            ctx,
+            shown,
+            decoration,
+            side as u32,
+            side as u32,
+            false,
+        );
         if let Some(moving) = moving {
-            avatar = avatar.push(moving.forever());
-        } else if let Some(still) =
-            crate::profile::profile_picture(ctx, shown, decoration, side as u32, side as u32, false)
-        {
+            avatar = avatar.push(moving.forever().still(still));
+        } else if let Some(still) = still {
             avatar = avatar.push(Pic::new(still, ring_size).at(at));
         }
     }
-    if let Some(presence) = shown
-        .look
-        .presence
-        .filter(|presence| *presence != Presence::Offline)
+    if let Some(presence) = shown.look.presence
         && let Some(dot) = ctx.mark(Mark::Dot(presence, rgb(ground)))
     {
         // The phone stands 5 px taller than the dot.
@@ -954,13 +1079,13 @@ fn thought_bubble<'a>(
     let room = width - at.x - 12.0;
     let room = if large { room.min(180.0) } else { room };
     let status = &shown.look.thought;
-    let mut words = row![].spacing(4);
+    let mut words = row![].spacing(4).align_y(Alignment::Center);
     if let Some(emoji) = &status.emoji {
         let side = (size + 3.0_f32).round();
         // An animated custom emoji plays on a profile, as in Discord.
         if let Some(playing) = ctx.playing_emoji(emoji, side as u32, &ctx.pictures.players) {
-            words = words.push(playing);
-        } else if let Some(picture) = ctx.picture(emoji, side as u32, side as u32, false) {
+            words = words.push(playing.forever());
+        } else if let Some(picture) = ctx.sharp_picture(emoji, side as u32, false) {
             words = words.push(Pic::square(picture, side));
         }
     }
@@ -1013,7 +1138,7 @@ fn banner_buttons<'a>(ctx: crate::ctx::Ctx<'a>, shown: &'a Shown) -> Element<'a,
             .padding(0)
             .width(32)
             .height(32)
-            .on_press_maybe(message)
+            .on_press_maybe(message.clone())
             .style(move |_, status| iced::widget::button::Style {
                 background: Some(
                     if enabled && controls::lights(status) {
@@ -1026,6 +1151,7 @@ fn banner_buttons<'a>(ctx: crate::ctx::Ctx<'a>, shown: &'a Shown) -> Element<'a,
                 border: crate::style::round(16),
                 ..Default::default()
             });
+        let face = key_button(label, ctx.look.theme.accent, 16.0, message, face);
         Element::from(
             tooltip(
                 face,
@@ -1057,7 +1183,7 @@ pub(crate) fn profile_name<'a>(
     size: f32,
     ink: Color,
 ) -> Element<'a, Message> {
-    styled_name(ctx, shown, size, f32::INFINITY).unwrap_or_else(|| {
+    styled_name(ctx, shown, &shown.look.profile().name, size, f32::INFINITY).unwrap_or_else(|| {
         text(shown.look.profile().name.clone())
             .size(size)
             .font(BOLD)
@@ -1071,13 +1197,14 @@ pub(crate) fn profile_name<'a>(
 pub(crate) fn profile_name_cut<'a>(
     ctx: crate::ctx::Ctx<'a>,
     shown: &Shown,
+    name: &str,
     size: f32,
     ink: Color,
     room: f32,
 ) -> Element<'a, Message> {
-    styled_name(ctx, shown, size, room).unwrap_or_else(|| {
+    styled_name(ctx, shown, name, size, room).unwrap_or_else(|| {
         container(
-            crate::elide::elide(shown.look.profile().name.clone())
+            crate::elide::elide(name.to_owned())
                 .size(size)
                 .font(BOLD)
                 .color(ink),
@@ -1093,6 +1220,7 @@ pub(crate) fn profile_name_cut<'a>(
 fn styled_name<'a>(
     ctx: crate::ctx::Ctx<'a>,
     shown: &Shown,
+    name: &str,
     size: f32,
     room: f32,
 ) -> Option<Element<'a, Message>> {
@@ -1100,7 +1228,7 @@ fn styled_name<'a>(
     let profile = shown.look.profile();
     let style = state.cosmetics.style(profile.style.as_deref());
     let dark = ctx.look.theme.dark;
-    let style = looks::name_look(style, &profile.name, false, dark)?;
+    let style = looks::name_look(style, name, false, dark)?;
     let key = (
         profile
             .style
@@ -1110,19 +1238,34 @@ fn styled_name<'a>(
         font_system().read().expect("font system").version(),
         dark,
     );
-    let mut cached = shown.name.borrow_mut();
-    if cached
-        .as_ref()
-        .is_none_or(|made| made.name != profile.name || made.key != key)
-    {
-        *cached = Some(StyledName {
-            name: profile.name.clone(),
+    let mut drawn = shown.name.borrow_mut();
+    let known = drawn
+        .iter()
+        .position(|made| made.name == name && made.key == key);
+    let at = known.unwrap_or_else(|| {
+        // The oldest goes: no profile shows its name at more sizes.
+        if drawn.len() >= 3 {
+            drawn.remove(0);
+        }
+        drawn.push(StyledName {
+            name: name.to_owned(),
             key,
-            picture: paint::NamePicture::new(&style, &profile.name, size, 700),
+            picture: paint::NamePicture::new(&style, name, size, 700),
         });
-    }
-    let picture = &cached.as_ref().expect("made above").picture;
-    (picture.width <= room).then(|| picture.view())
+        drawn.len() - 1
+    });
+    let picture = &drawn[at].picture;
+    // A tall font's name keeps the room its letters take past its line, so
+    // the username under it doesn't lie over them.
+    (picture.width <= room).then(|| {
+        container(picture.view())
+            .padding(Padding {
+                top: picture.above,
+                bottom: picture.below,
+                ..Padding::ZERO
+            })
+            .into()
+    })
 }
 
 /// Text on a profile that selects, to copy, as its plain name and its
@@ -1271,13 +1414,52 @@ fn profile_actions<'a>(
     }
     let ink = inks.ink;
     let (rest, lit) = (Color { a: 0.12, ..ink }, Color { a: 0.2, ..ink });
+    let square = |icon: Icon, label: &'static str, message: Message| {
+        let face = button(ctx.look.glyph(icon, 18, ink).boxed(32))
+            .padding(0)
+            .width(32)
+            .height(32)
+            .on_press(message.clone())
+            .style(lit_style(Some(rest), lit, 8.0));
+        iced::widget::tooltip(
+            key_button(label, theme.accent, 8.0, Some(message), face),
+            crate::controls::tip(ctx.look.theme, label),
+            iced::widget::tooltip::Position::Top,
+        )
+        .gap(6)
+    };
     let mut row = row![].spacing(8).align_y(Alignment::Center);
-    if let Some((icon, label, message)) = look.offer.button(&id) {
+    // A friend's leads with Message, their friendship a square beside it;
+    // for anyone else what to do about it comes first, in words.
+    let friends = look.offer == Offer::Friends && look.can_message;
+    if friends {
+        let bubble = ctx.look.icon(Icon::MessageCircle, 16, rgb(theme.on_accent));
+        row = row.push(
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Message"),
+                Kind::Primary,
+                Some(Message::Profile(Event::Message(id.clone()))),
+            )
+            .icon(bubble)
+            .small()
+            .height(32.0),
+        );
+        if let Some((icon, label, Some(message))) = look.offer.button(&id) {
+            row = row.push(square(icon, label, message));
+        }
+    } else if let Some((icon, label, message)) = look.offer.button(&id) {
         let accept = look.offer == Offer::Accept;
         let (accent, on_accent) = (theme.accent, theme.on_accent);
         let face_ink = if accept { on_accent } else { ink };
         let enabled = message.is_some();
-        row = row.push(
+        // Accept is in the accent: its ring in the ink on it.
+        let ring = if accept { on_accent } else { accent };
+        row = row.push(key_button(
+            label,
+            ring,
+            4.0,
+            message.clone(),
             button(
                 container(
                     row![
@@ -1309,31 +1491,17 @@ fn profile_actions<'a>(
                 border: crate::style::round(4),
                 ..Default::default()
             }),
-        );
+        ));
     }
-    let round = |icon: Icon, label: &'static str, message: Message| {
-        let face = button(ctx.look.glyph(icon, 18, ink).boxed(32))
-            .padding(0)
-            .width(32)
-            .height(32)
-            .on_press(message)
-            .style(lit_style(Some(rest), lit, 16.0));
-        iced::widget::tooltip(
-            face,
-            crate::controls::tip(ctx.look.theme, label),
-            iced::widget::tooltip::Position::Top,
-        )
-        .gap(6)
-    };
-    if look.can_message {
-        row = row.push(round(
+    if look.can_message && !friends {
+        row = row.push(square(
             Icon::MessageCircle,
             backcord_iced_kit::i18n::tr("Message"),
             Message::Profile(Event::Message(id.clone())),
         ));
     }
     if !id.is_empty() {
-        row = row.push(round(
+        row = row.push(square(
             Icon::Ellipsis,
             backcord_iced_kit::i18n::tr("More"),
             Message::Profile(Event::More(id)),
@@ -1481,11 +1649,13 @@ fn mutual_line<'a>(
         inks.ink3
     };
     let mut line = row![].spacing(4).align_y(Alignment::Center);
-    let link = |label: Element<'a, Message>, tab: Tab| {
-        button(label)
+    let link = |words: &str, label: Element<'a, Message>, tab: Tab| {
+        let opens = Message::Profile(Event::Enlarge(Some(tab), panel));
+        let face = button(label)
             .padding(0)
-            .on_press(Message::Profile(Event::Enlarge(Some(tab), panel)))
-            .style(|_, _| iced::widget::button::Style::default())
+            .on_press(opens.clone())
+            .style(|_, _| iced::widget::button::Style::default());
+        key_button(words, ctx.look.theme.accent, 4.0, Some(opens), face)
     };
     if !profile.friends.is_empty() {
         let shown_faces = profile.friends.len().min(3);
@@ -1505,6 +1675,7 @@ fn mutual_line<'a>(
             ));
         }
         line = line.push(link(
+            &look.mutual_friends,
             row![
                 faces,
                 text(look.mutual_friends.as_str())
@@ -1547,12 +1718,12 @@ fn mutual_line<'a>(
                 .font(REGULAR)
                 .color(ink2),
         );
-        line = line.push(link(servers.into(), Tab::Servers));
+        line = line.push(link(&look.mutual_servers, servers.into(), Tab::Servers));
     }
     line.wrap().vertical_spacing(4).into()
 }
 
-/// The Terminal theme's profile's bio, whole, as the panel's: its
+/// The Terminal theme's profile's bio, whole, as the full profile's: its
 /// markdown and animated emoji as anywhere, in the text's ink.
 pub(crate) fn terminal_bio<'a>(
     ctx: crate::ctx::Ctx<'a>,
@@ -1565,7 +1736,7 @@ pub(crate) fn terminal_bio<'a>(
         ctx,
         bio,
         &inks,
-        Mode::Docked,
+        Mode::Side,
         row,
         &shown.look.profile().id,
     ))
@@ -1578,14 +1749,14 @@ pub(crate) fn status_emoji<'a>(
     side: f32,
 ) -> Option<Element<'a, Message>> {
     if let Some(playing) = ctx.playing_emoji(emoji, side as u32, &ctx.pictures.players) {
-        return Some(playing.into());
+        return Some(playing.forever().into());
     }
-    ctx.picture(emoji, side as u32, side as u32, false)
+    ctx.sharp_picture(emoji, side as u32, false)
         .map(|picture| Pic::square(picture, side).into())
 }
 
-/// The bio: three lines and "View full bio" on the card, whole
-/// elsewhere. In selection row `row` it selects, as a message's text
+/// The bio: three lines and "View full bio" on the card and beside a DM,
+/// whole on the full profile. In selection row `row` it selects, as a message's text
 /// does, and a right click on it offers Copy and Copy Text, with Copy Link
 /// and Open Link on a link.
 pub(super) fn bio_view<'a>(
@@ -1615,23 +1786,30 @@ pub(super) fn bio_view<'a>(
         .into(),
         None => ctx.body_view(bio, BIO_ROW, 0, look),
     };
-    if mode.full() {
+    if mode.large() {
         return shown;
     }
+    let opens = Message::Profile(Event::Enlarge(None, mode == Mode::Docked));
     // Cut to three lines as laid out, with the link under them only
     // when the whole bio is taller than the three lines.
     let three = line_height * 3.0;
     Fold::new(
         shown,
-        button(
-            text(backcord_iced_kit::i18n::tr("View full bio"))
-                .size(12)
-                .font(BOLD)
-                .color(inks.ink),
-        )
-        .padding(0)
-        .on_press(Message::Profile(Event::Enlarge(None, false)))
-        .style(|_, _| iced::widget::button::Style::default()),
+        key_button(
+            backcord_iced_kit::i18n::tr("View full bio"),
+            ctx.look.theme.accent,
+            4.0,
+            Some(opens.clone()),
+            button(
+                text(backcord_iced_kit::i18n::tr("View full bio"))
+                    .size(12)
+                    .font(BOLD)
+                    .color(inks.ink),
+            )
+            .padding(0)
+            .on_press(opens)
+            .style(|_, _| iced::widget::button::Style::default()),
+        ),
         true,
         (three + 2.0, three, 6.0),
     )
@@ -1705,7 +1883,11 @@ fn friendship_badge<'a>(ctx: crate::ctx::Ctx<'a>, days: u64, inks: &Inks) -> Ele
 }
 
 /// Mutual Group DMs' list: each shared group's name, a click opening it.
-fn mutual_groups<'a>(groups: Vec<(String, String)>, inks: &Inks) -> Element<'a, Message> {
+fn mutual_groups<'a>(
+    groups: Vec<(String, String)>,
+    inks: &Inks,
+    accent: Color,
+) -> Element<'a, Message> {
     let ink = inks.ink2;
     let hover = inks.hover;
     let heading = backcord_iced_kit::i18n::t(format!("Mutual Group DMs \u{2014} {}", groups.len()));
@@ -1716,18 +1898,23 @@ fn mutual_groups<'a>(groups: Vec<(String, String)>, inks: &Inks) -> Element<'a, 
         } else {
             name
         };
-        list = list.push(
+        let opens = Message::Profile(Event::OpenGroup(room));
+        list = list.push(key_button(
+            name.clone(),
+            accent,
+            4.0,
+            Some(opens.clone()),
             button(text(name).size(14).color(ink))
                 .padding([4, 6])
                 .width(Length::Fill)
-                .on_press(Message::Profile(Event::OpenGroup(room)))
+                .on_press(opens)
                 .style(move |_, status| iced::widget::button::Style {
                     background: matches!(status, iced::widget::button::Status::Hovered)
                         .then_some(iced::Background::Color(hover)),
                     border: Border::default().rounded(4),
                     ..Default::default()
                 }),
-        );
+        ));
     }
     list.into()
 }
@@ -1876,9 +2063,15 @@ fn role_chips<'a>(
             .style(move |_| rounded(dot, 6));
         let dot_face: Element<'a, Message> = match role.color.filter(|_| copies_colour) {
             Some(color) => tooltip(
-                mouse_area(dot_face)
-                    .on_press(Message::Profile(Event::Copy(role_colour(color))))
-                    .interaction(iced::mouse::Interaction::Pointer),
+                key_button(
+                    backcord_iced_kit::i18n::tr("Copy colour"),
+                    ctx.look.theme.accent,
+                    6.0,
+                    Some(Message::Profile(Event::Copy(role_colour(color)))),
+                    mouse_area(dot_face)
+                        .on_press(Message::Profile(Event::Copy(role_colour(color))))
+                        .interaction(iced::mouse::Interaction::Pointer),
+                ),
                 controls::tip(ctx.look.theme, backcord_iced_kit::i18n::tr("Copy colour")),
                 tooltip::Position::Top,
             )
@@ -1889,13 +2082,14 @@ fn role_chips<'a>(
         let chip = container(
             row![
                 dot_face,
-                // One line, cut at the chip's edge where a long name is wider
-                // than the card.
-                text(role.name.as_str())
-                    .size(12)
-                    .font(SEMIBOLD)
-                    .color(ink)
-                    .wrapping(text::Wrapping::None)
+                // One line, cut where a long name is wider than the card.
+                container(
+                    crate::elide::elide(role.name.as_str())
+                        .size(12)
+                        .font(SEMIBOLD)
+                        .color(ink)
+                )
+                .width(Length::Shrink)
             ]
             .spacing(6)
             .align_y(Alignment::Center),
@@ -1913,7 +2107,11 @@ fn role_chips<'a>(
             ..Default::default()
         });
         let chip = if clickable && !role.id.is_empty() {
-            Element::from(
+            key_button(
+                role.name.as_str(),
+                ctx.look.theme.accent,
+                8.0,
+                Some(Message::Profile(Event::Role(role.id.clone()))),
                 button(chip)
                     .padding(0)
                     .on_press(Message::Profile(Event::Role(role.id.clone())))
@@ -1952,10 +2150,16 @@ fn role_chips<'a>(
             });
         chips = chips.push(
             tooltip(
-                button(face)
-                    .padding(0)
-                    .on_press(Message::Profile(Event::Roles))
-                    .style(|_, _| iced::widget::button::Style::default()),
+                key_button(
+                    backcord_iced_kit::i18n::tr("View All Roles"),
+                    ctx.look.theme.accent,
+                    8.0,
+                    Some(Message::Profile(Event::Roles)),
+                    button(face)
+                        .padding(0)
+                        .on_press(Message::Profile(Event::Roles))
+                        .style(|_, _| iced::widget::button::Style::default()),
+                ),
                 controls::tip(
                     ctx.look.theme,
                     backcord_iced_kit::i18n::tr("View All Roles"),
@@ -1975,12 +2179,19 @@ fn role_chips<'a>(
                 border: crate::style::edge(faded(ink, 0.2), 8.0),
                 ..Default::default()
             });
+        let add = Message::Profile(Event::AddRole(profile.id.clone()));
         chips = chips.push(
             tooltip(
-                button(face)
-                    .padding(0)
-                    .on_press(Message::Profile(Event::AddRole(profile.id.clone())))
-                    .style(|_, _| iced::widget::button::Style::default()),
+                key_button(
+                    backcord_iced_kit::i18n::tr("Add Role"),
+                    ctx.look.theme.accent,
+                    8.0,
+                    Some(add.clone()),
+                    button(face)
+                        .padding(0)
+                        .on_press(add)
+                        .style(|_, _| iced::widget::button::Style::default()),
+                ),
                 controls::tip(ctx.look.theme, backcord_iced_kit::i18n::tr("Add Role")),
                 tooltip::Position::Top,
             )
@@ -2006,14 +2217,18 @@ fn remove_role<'a>(
         .align_x(Alignment::Center)
         .align_y(Alignment::Center)
         .style(move |_| rounded(dot, 6));
+    let remove = Message::Profile(Event::RemoveRole(user.to_owned(), role.to_owned()));
     tooltip(
-        button(face)
-            .padding(0)
-            .on_press(Message::Profile(Event::RemoveRole(
-                user.to_owned(),
-                role.to_owned(),
-            )))
-            .style(|_, _| iced::widget::button::Style::default()),
+        key_button(
+            backcord_iced_kit::i18n::tr("Remove Role"),
+            ctx.look.theme.accent,
+            6.0,
+            Some(remove.clone()),
+            button(face)
+                .padding(0)
+                .on_press(remove)
+                .style(|_, _| iced::widget::button::Style::default()),
+        ),
         controls::tip(ctx.look.theme, backcord_iced_kit::i18n::tr("Remove Role")),
         tooltip::Position::Top,
     )
@@ -2037,12 +2252,17 @@ fn connections<'a>(
         Vec::new()
     };
     for connection in profile.connections.iter().chain(&fakes) {
+        // The marks after it keep their room.
+        let marks = u8::from(connection.verified) + u8::from(connection.url.is_some());
         let mut name = row![
-            text(connection.name.clone())
-                .size(14)
-                .font(MEDIUM)
-                .color(inks.ink)
-                .wrapping(text::Wrapping::None)
+            container(
+                crate::elide::elide(connection.name.clone())
+                    .size(14)
+                    .font(MEDIUM)
+                    .color(inks.ink)
+                    .reserve(18.0 * f32::from(marks))
+            )
+            .width(Length::Shrink)
         ]
         .spacing(4)
         .align_y(Alignment::Center);
@@ -2073,7 +2293,11 @@ fn connections<'a>(
         };
         let entry = row![logo, words].spacing(8).align_y(Alignment::Center);
         list = list.push(match &connection.url {
-            Some(url) => Element::from(
+            Some(url) => key_button(
+                connection.name.clone(),
+                ctx.look.theme.accent,
+                4.0,
+                Some(Message::Link(url.clone(), Point::ORIGIN)),
                 button(entry)
                     .padding(0)
                     .on_press(Message::Link(url.clone(), Point::ORIGIN))
@@ -2114,14 +2338,17 @@ fn note_editor<'a>(ctx: crate::ctx::Ctx<'a>, inks: &Inks) -> Element<'a, Message
         value: ink,
         selection: Color { a: 0.35, ..accent },
     });
-    column![
-        title(
-            backcord_iced_kit::i18n::tr("Note (only visible to you)"),
-            inks.ink
-        ),
-        field
-    ]
-    .spacing(6)
+    container(
+        column![
+            title(
+                backcord_iced_kit::i18n::tr("Note (only visible to you)"),
+                inks.ink
+            ),
+            field
+        ]
+        .spacing(6),
+    )
+    .id(iced::widget::Id::new(super::NOTE_BOX))
     .into()
 }
 

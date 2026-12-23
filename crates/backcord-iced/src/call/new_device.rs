@@ -89,9 +89,18 @@ impl NewDevices {
             id.as_ref()
                 .is_none_or(|id| list.iter().any(|device| &device.id == id))
         };
+        let shown = self.shown().cloned();
         self.offered.retain(|offer| {
             here(&offer.microphone, &found.microphones) && here(&offer.speakers, &found.speakers)
         });
+        // The one shown stays so, whichever went before it.
+        if let Some(at) = self
+            .offered
+            .iter()
+            .position(|offer| Some(offer) == shown.as_ref())
+        {
+            self.picked = at;
+        }
         fn new<'a>(
             list: &'a [Endpoint],
             before: &[String],
@@ -429,6 +438,18 @@ mod tests {
             &none,
         );
         assert!(devices.offered.is_empty(), "unplugged, it goes");
+        // One going before the one shown leaves that one showing.
+        let [first, second, third] =
+            ["First Mic", "Second Mic", "Third Mic"].map(|name| device(name, name, None));
+        let all = listing(&[first, second.clone(), third.clone()], &[]);
+        let mut devices = NewDevices::default();
+        devices.listed(&listing(&[], &[]), (None, None), &none);
+        devices.listed(&all, (None, None), &none);
+        devices.picked = 1;
+        let shown = devices.shown().cloned();
+        assert!(shown.is_some());
+        devices.listed(&listing(&[second, third], &[]), (None, None), &none);
+        assert_eq!(devices.shown().cloned(), shown);
         let mut devices = NewDevices::default();
         devices.listed(
             &listing(std::slice::from_ref(&desk), &[]),

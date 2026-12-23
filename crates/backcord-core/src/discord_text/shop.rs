@@ -40,42 +40,47 @@ pub(super) fn command(
     None
 }
 
-/// How long after the start the catalog is read ahead: after what the
-/// start itself asks Discord for, so it takes nothing from it.
-const PRECACHE_AFTER: std::time::Duration = std::time::Duration::from_secs(20);
+/// How long after the start the catalog kept on disk is read.
+const KEPT_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long after that Discord's is asked for: after what the start itself
+/// asks for, so it takes nothing from it.
+const PRECACHE_AFTER: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// The categories alone, as [`ShopAnswer::Kept`].
+fn send_kept(events: &UnboundedSender<Event>, categories: Vec<shop::Category>) {
+    let found = shop::Shop {
+        categories,
+        ..shop::Shop::default()
+    };
+    let _ = events.send(Event::Shop(ShopAnswer::Kept(catalog(found))));
+}
 
 /// Reads the Shop's catalog ahead, in the background: what's kept on disk
 /// at once, then Discord's unless that's recent, each as
 /// [`ShopAnswer::Kept`]. Nothing of the account's (what it owns, its Orbs,
 /// how it pays) is asked: that's read as the Shop opens.
 async fn precache(discord: &Discord, events: &UnboundedSender<Event>) {
-    tokio::time::sleep(PRECACHE_AFTER).await;
+    tokio::time::sleep(KEPT_AFTER).await;
     let kept = discord.kept_shop_catalog().await;
     let fresh = kept.as_ref().is_some_and(|(_, fresh)| *fresh);
-    let send = |categories: Vec<shop::Category>| {
-        let found = shop::Shop {
-            categories,
-            ..shop::Shop::default()
-        };
-        let _ = events.send(Event::Shop(ShopAnswer::Kept(catalog(found))));
-    };
     if let Some((categories, _)) = kept {
         tracing::debug!(
             categories = categories.len(),
             "the Shop's catalog kept on disk"
         );
-        send(categories);
+        send_kept(events, categories);
     }
     if fresh {
         return;
     }
+    tokio::time::sleep(PRECACHE_AFTER).await;
     match discord.shop_catalog().await {
         Ok(categories) => {
             tracing::debug!(
                 categories = categories.len(),
                 "read the Shop's catalog ahead"
             );
-            send(categories);
+            send_kept(events, categories);
         }
         Err(error) => {
             tracing::debug!(
@@ -119,10 +124,20 @@ async fn run(ask: ShopAsk, discord: &Discord, events: &UnboundedSender<Event>) -
         let _ = events.send(Event::Shop(ShopAnswer::Captcha(page.to_owned())));
     };
     match ask {
-        ShopAsk::Load => ShopAnswer::Loaded(discord.shop().await.map(catalog).map_err(|error| {
-            tracing::warn!(error = format!("{error:#}"), "could not open the shop");
-            format!("Couldn't load the Shop: {error}")
-        })),
+        ShopAsk::Load => {
+            // What's kept on disk shows while Discord answers: the core
+            // takes it only until the Shop has been read once.
+            let kept = async {
+                if let Some((categories, _)) = discord.kept_shop_catalog().await {
+                    send_kept(events, categories);
+                }
+            };
+            let (found, ()) = tokio::join!(discord.shop(), kept);
+            ShopAnswer::Loaded(found.map(catalog).map_err(|error| {
+                tracing::warn!(error = format!("{error:#}"), "could not open the shop");
+                format!("Couldn't load the Shop: {error}")
+            }))
+        }
         // Carried out by [`precache`], which answers as it goes.
         ShopAsk::Precache => ShopAnswer::Kept(ShopCatalog::default()),
         ShopAsk::Preview {
@@ -237,17 +252,43 @@ fn catalog(found: shop::Shop) -> ShopCatalog {
     }
 }
 
+fn kind(kind: shop::ProductKind) -> ShopKind {
+    match kind {
+        shop::ProductKind::Decoration => ShopKind::Decoration,
+        shop::ProductKind::Effect => ShopKind::Effect,
+        shop::ProductKind::Nameplate => ShopKind::Nameplate,
+        shop::ProductKind::Frame => ShopKind::Frame,
+        shop::ProductKind::Bundle => ShopKind::Bundle,
+        shop::ProductKind::Other => ShopKind::Other,
+    }
+}
+
+/// A wishlist's item as the Shop's product, which the Shop's previews draw;
+/// the list says no price.
+pub(super) fn wished(item: backcord_discord::wishlist::Item) -> ShopProduct {
+    ShopProduct {
+        sku: item.sku,
+        kind: kind(item.kind),
+        name: item.name,
+        summary: String::new(),
+        items: item
+            .items
+            .into_iter()
+            .map(super::own_profile::collectible)
+            .collect(),
+        picture: item.picture,
+        animated: None,
+        standard: ShopTier::default(),
+        nitro: None,
+        nitro_only: false,
+        ends: None,
+    }
+}
+
 fn product(product: shop::Product) -> ShopProduct {
     ShopProduct {
         sku: product.sku,
-        kind: match product.kind {
-            shop::ProductKind::Decoration => ShopKind::Decoration,
-            shop::ProductKind::Effect => ShopKind::Effect,
-            shop::ProductKind::Nameplate => ShopKind::Nameplate,
-            shop::ProductKind::Frame => ShopKind::Frame,
-            shop::ProductKind::Bundle => ShopKind::Bundle,
-            shop::ProductKind::Other => ShopKind::Other,
-        },
+        kind: kind(product.kind),
         name: product.name,
         summary: product.summary,
         items: product

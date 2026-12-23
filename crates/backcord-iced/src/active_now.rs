@@ -497,7 +497,8 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     .padding(Padding {
         top: 13.0,
         left: 17.0,
-        right: 16.0,
+        // The list's bar runs in the room beside its cards.
+        right: if ctx.active_now.is_empty() { 16.0 } else { 0.0 },
         bottom: 16.0,
     })
     .height(Length::Fill);
@@ -531,7 +532,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             cards = cards.push(active_card(ctx, card, now));
         }
         page = page.push(
-            scroll_view(cards)
+            scroll_view(cards.padding(Padding::ZERO.right(16)))
                 .height(Length::Fill)
                 .style(scrollbar(theme)),
         );
@@ -674,7 +675,7 @@ fn row_icon<'a>(
     side: f32,
 ) -> Element<'a, Message> {
     let radius = if round { side / 2.0 } else { 8.0 };
-    if let Some(picture) = url.and_then(|url| ctx.picture(url, side as u32, side as u32, true)) {
+    if let Some(picture) = url.and_then(|url| ctx.sharp_picture(url, side as u32, true)) {
         return Pic::square(picture, side).radius(radius).into();
     }
     if named.is_empty() {

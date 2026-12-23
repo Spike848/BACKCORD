@@ -98,15 +98,11 @@ impl Application {
         if Network::of(&forwarding.room) != Network::Discord || self.state.preview {
             return None;
         }
-        if to.mark.age_restricted && !self.sees_age_restricted() {
+        let to_restricted = self.channel_nsfw(&to.id);
+        if to_restricted && !self.sees_age_restricted() {
             return Some(FORWARD_TO_AGE_RESTRICTED);
         }
-        let from_restricted = self
-            .state
-            .rooms
-            .iter()
-            .any(|room| room.id == forwarding.room && room.mark.age_restricted);
-        if from_restricted && !to.mark.age_restricted {
+        if self.channel_nsfw(&forwarding.room) && !to_restricted {
             return Some(FORWARD_FROM_AGE_RESTRICTED);
         }
         let disabled = self.disabled_in(&to.id);

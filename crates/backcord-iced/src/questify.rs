@@ -207,6 +207,10 @@ pub enum Event {
     CardMenu(String),
     /// Questify's auto-complete ticks.
     AutoTick,
+    /// The Quest bar (`quest_bar.rs`) clicked, for this quest: the page on
+    /// it; or closed.
+    OpenBar(String),
+    CloseBar(String),
 }
 
 /// Questify is on (Extra Features), whether or not all of it is disabled.
@@ -255,10 +259,15 @@ pub fn apply(client: &mut crate::client::Client, prefs: &Prefs) {
     client.dispatch(Action::Quests(QuestInput::Questify(core.map(Box::new))));
 }
 
-/// At start: Questify's settings, and the page's last sort and filters
+/// At start: Questify's settings, the quests closed on the bar, and the page's last sort and filters
 /// when they're remembered.
 pub fn start(client: &mut crate::client::Client, prefs: &Prefs) {
     apply(client, prefs);
+    if !prefs.quest_bar_closed.is_empty() {
+        client.dispatch(Action::Quests(QuestInput::BarClosed(
+            prefs.quest_bar_closed.clone(),
+        )));
+    }
     if !active(prefs) {
         return;
     }
@@ -494,8 +503,23 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::CardMenu(quest) => return card_menu(app, &quest),
         Event::AutoTick => app.client.dispatch(Action::Quests(QuestInput::AutoTick)),
+        Event::OpenBar(quest) => app.client.dispatch(Action::Quests(QuestInput::Show(quest))),
+        Event::CloseBar(quest) => close_bar(app, quest),
     }
     app.sync()
+}
+
+/// The Quest bar closed for `quest`, for the next starts too; those Discord
+/// no longer lists aren't kept.
+fn close_bar(app: &mut App, quest: String) {
+    let mut closed = std::mem::take(&mut app.layout.prefs.quest_bar_closed);
+    let page = &app.client.state().quests;
+    closed.retain(|id| *id != quest && page.quest(id).is_some());
+    closed.push(quest);
+    crate::layout::store(app.client.root(), "quest_bar_closed", &closed);
+    app.client
+        .dispatch(Action::Quests(QuestInput::BarClosed(closed.clone())));
+    app.layout.prefs.quest_bar_closed = closed;
 }
 
 /// The Quests button's menu: Mark All Ignored, Reset Ignored List and

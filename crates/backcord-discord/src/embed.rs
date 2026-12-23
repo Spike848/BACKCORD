@@ -5,7 +5,9 @@
 
 use serde_json::Value;
 
-use crate::message::{Attachment, Shown, VIEW_HEIGHT, VIEW_WIDTH, date, iso_ms, scaled_url};
+use crate::message::{
+    Attachment, Sensitive, Shown, fitted, iso_ms, placeholder, scaled_url, shown_url, viewed_url,
+};
 
 /// The size thumbnails beside an embed's text are downloaded at: twice what
 /// they show at, for high-DPI displays.
@@ -19,7 +21,13 @@ pub struct Embed {
     pub color: Option<u32>,
     /// The site, such as "YouTube".
     pub provider: Option<String>,
+    /// Where the site's name leads.
+    #[serde(default)]
+    pub provider_url: Option<String>,
     pub author: Option<String>,
+    /// Where the author's name leads.
+    #[serde(default)]
+    pub author_url: Option<String>,
     /// The picture beside the author's name, through Discord's media proxy.
     #[serde(default)]
     pub author_icon: Option<String>,
@@ -29,8 +37,11 @@ pub struct Embed {
     /// Discord Markdown with mentions still as `<@id>`.
     pub description: Option<String>,
     pub fields: Vec<Field>,
-    /// The footer, with the embed's date after it.
     pub footer: Option<String>,
+    /// When it says it is from, in Unix seconds: shown after the footer, as
+    /// a message's own time is.
+    #[serde(default)]
+    pub timestamp: Option<u64>,
     /// The picture before the footer, through Discord's media proxy.
     #[serde(default)]
     pub footer_icon: Option<String>,
@@ -92,23 +103,33 @@ fn sources(embed: &Value) -> Vec<String> {
 }
 
 /// The most an embed's picture shows at; Discord keeps these smaller than an
-/// attached picture.
-const EMBED_WIDTH: u64 = 360;
-const EMBED_HEIGHT: u64 = 270;
+/// attached picture, but a TikTok's or a YouTube Short's taller.
+const EMBED_SIZE: (u64, u64) = (400, 300);
+const TALL_SIZE: (u64, u64) = (400, 450);
+
+/// The most `embed`'s large picture shows at.
+fn media_size(embed: &Value) -> (u64, u64) {
+    let video = &embed["video"];
+    let upright = video["height"].as_u64() > video["width"].as_u64();
+    match embed["provider"]["name"].as_str() {
+        Some("TikTok") => TALL_SIZE,
+        Some("YouTube") if upright => TALL_SIZE,
+        _ => EMBED_SIZE,
+    }
+}
 
 /// A picture of an embed as an attachment, when Discord's proxy has it.
-fn picture(value: &Value, shown: Shown, thumbnail: bool) -> Option<Attachment> {
+fn picture(value: &Value, shown: Shown, (width, height): (u64, u64)) -> Option<Attachment> {
     let proxy = value["proxy_url"].as_str()?;
     let side = |name: &str| u32::try_from(value[name].as_u64()?).ok();
     let dimensions = side("width").zip(side("height"));
-    let (width, height) = if thumbnail {
-        (THUMBNAIL_SIZE, THUMBNAIL_SIZE)
-    } else {
-        (EMBED_WIDTH, EMBED_HEIGHT)
-    };
     // A video's poster is its first frame alone.
     let animated = !matches!(shown, Shown::Poster(_));
-    let preview_url = scaled_url(value, width, height, animated)?;
+    let preview_url = if matches!(shown, Shown::Thumbnail(_)) {
+        scaled_url(value, width, height, animated)?
+    } else {
+        shown_url(value, width, height, animated)?
+    };
     let name = file_name(value["url"].as_str().unwrap_or(proxy)).unwrap_or("image");
     Some(Attachment {
         name: name.to_owned(),
@@ -117,14 +138,17 @@ fn picture(value: &Value, shown: Shown, thumbnail: bool) -> Option<Attachment> {
         image: !matches!(shown, Shown::Poster(_)),
         dimensions,
         preview_url: Some(preview_url),
-        view_url: scaled_url(value, VIEW_WIDTH, VIEW_HEIGHT, animated),
+        view_url: viewed_url(value, animated),
         still_url: None,
+        placeholder: placeholder(value),
+        shown_size: fitted(value, width, height),
         video_url: None,
         link_url: None,
         animated: crate::message::animated(value),
         shown,
         spoiler: false,
         description: None,
+        sensitive: Sensitive::of(value),
     })
 }
 
@@ -132,16 +156,19 @@ fn picture(value: &Value, shown: Shown, thumbnail: bool) -> Option<Attachment> {
 /// a file on Discord's own CDN, which it may name without one. Never the
 /// linked site itself.
 fn playable(video: &Value) -> Option<&str> {
-    video["proxy_url"].as_str().or_else(|| {
-        video["url"].as_str().filter(|url| {
-            [
-                "https://cdn.discordapp.com/",
-                "https://media.discordapp.net/",
-            ]
-            .iter()
-            .any(|host| url.starts_with(host))
-        })
-    })
+    video["proxy_url"]
+        .as_str()
+        .or_else(|| video["url"].as_str().filter(|url| on_discord(url)))
+}
+
+/// Whether the file at `url` is on Discord's own CDN.
+pub(crate) fn on_discord(url: &str) -> bool {
+    [
+        "https://cdn.discordapp.com/",
+        "https://media.discordapp.net/",
+    ]
+    .iter()
+    .any(|host| url.starts_with(host))
 }
 
 /// A video embed's file, to play in BACKCORD's player at most `size`: its
@@ -154,7 +181,7 @@ fn linked_video(embed: &Value, shown: Shown, (width, height): (u64, u64)) -> Opt
     let side = |value: &Value, name: &str| u32::try_from(value[name].as_u64()?).ok();
     let sides = |value: &Value| side(value, "width").zip(side(value, "height"));
     let thumbnail = &embed["thumbnail"];
-    let preview_url = scaled_url(thumbnail, width, height, false).or_else(|| {
+    let preview_url = shown_url(thumbnail, width, height, false).or_else(|| {
         // The proxy's copy, or the CDN's file through the media proxy.
         let mut proxied = video.clone();
         proxied["proxy_url"] = url
@@ -164,7 +191,7 @@ fn linked_video(embed: &Value, shown: Shown, (width, height): (u64, u64)) -> Opt
                 1,
             )
             .into();
-        scaled_url(&proxied, width, height, false)
+        shown_url(&proxied, width, height, false)
     });
     Some(Attachment {
         name: file_name(source).unwrap_or("video").to_owned(),
@@ -175,6 +202,8 @@ fn linked_video(embed: &Value, shown: Shown, (width, height): (u64, u64)) -> Opt
         preview_url,
         view_url: None,
         still_url: None,
+        placeholder: placeholder(thumbnail).or_else(|| placeholder(video)),
+        shown_size: fitted(thumbnail, width, height).or_else(|| fitted(video, width, height)),
         video_url: Some(url.to_owned()),
         link_url: embed["url"]
             .as_str()
@@ -184,16 +213,14 @@ fn linked_video(embed: &Value, shown: Shown, (width, height): (u64, u64)) -> Opt
         shown,
         spoiler: false,
         description: None,
+        sensitive: Sensitive::of(video),
     })
 }
 
-/// Whether an embed is only its file, with nothing for a card to say.
+/// Whether a link's embed is only its file: Discord draws no card for one
+/// without a title or an author, whatever else it says.
 fn bare(embed: &Value) -> bool {
-    text(&embed["title"]).is_none()
-        && text(&embed["description"]).is_none()
-        && text(&embed["provider"]["name"]).is_none()
-        && text(&embed["author"]["name"]).is_none()
-        && embed["fields"].as_array().is_none_or(Vec::is_empty)
+    text(&embed["title"]).is_none() && text(&embed["author"]["name"]).is_none()
 }
 
 /// A GIF link's picture, which plays from the GIF's video. Tenor, Giphy
@@ -245,12 +272,15 @@ fn audio(value: &Value, embed: &Value) -> Option<Attachment> {
         preview_url: None,
         view_url: None,
         still_url: None,
+        placeholder: None,
+        shown_size: None,
         video_url: None,
         link_url: Some(source.into()),
         animated: false,
         shown: Shown::Message,
         spoiler: false,
         description: text(&value["description"]),
+        ..Default::default()
     })
 }
 
@@ -279,6 +309,20 @@ pub fn parse(embeds: &Value) -> Parsed {
         hides: Vec::new(),
     };
     for embed in embeds.as_array().into_iter().flatten() {
+        let first = parsed.pictures.len();
+        parsed.add(embed);
+        // An embed's marks go for each picture it brought.
+        let marks = Sensitive::of(embed);
+        for picture in &mut parsed.pictures[first..] {
+            picture.sensitive = picture.sensitive.or(marks);
+        }
+    }
+    parsed
+}
+
+impl Parsed {
+    /// Takes in one embed: its card and its pictures.
+    fn add(&mut self, embed: &Value) {
         let kind = embed["type"].as_str().unwrap_or("rich");
         let url = text(&embed["url"]);
         match kind {
@@ -292,7 +336,7 @@ pub fn parse(embeds: &Value) -> Parsed {
                     // A GIF's video alone, its first frame its still.
                     &embed["video"]
                 };
-                if let Some(mut picture) = picture(source, Shown::Message, false) {
+                if let Some(mut picture) = picture(source, Shown::Message, EMBED_SIZE) {
                     if kind == "gifv" {
                         gif(&mut picture, embed);
                     } else if picture.animated {
@@ -303,18 +347,18 @@ pub fn parse(embeds: &Value) -> Parsed {
                             .or(embed["url"].as_str())
                             .map(Into::into);
                     }
-                    parsed.pictures.push(picture);
-                    parsed.hides.extend(url);
+                    self.pictures.push(picture);
+                    self.hides.extend(url);
                 }
-                continue;
+                return;
             }
             // A linked audio file plays inline, as an attached one does.
             "audio" => {
                 if let Some(sound) = audio(&embed["audio"], embed) {
-                    parsed.pictures.push(sound);
-                    parsed.hides.extend(url);
+                    self.pictures.push(sound);
+                    self.hides.extend(url);
                 }
-                continue;
+                return;
             }
             // A link to a video file alone, a message's own on Discord's
             // CDN or another site's: its player shows without a card, as
@@ -329,38 +373,50 @@ pub fn parse(embeds: &Value) -> Parsed {
                         crate::message::PREVIEW_HEIGHT,
                     ),
                 ) {
-                    parsed.pictures.push(clip);
-                    parsed.hides.extend(url);
-                    continue;
+                    self.pictures.push(clip);
+                    self.hides.extend(url);
+                    return;
+                }
+            }
+            // A page that gives a picture and no title: the picture alone.
+            "article" if bare(embed) => {
+                let source = if embed["image"].is_object() {
+                    &embed["image"]
+                } else {
+                    &embed["thumbnail"]
+                };
+                if let Some(picture) = picture(source, Shown::Message, EMBED_SIZE) {
+                    self.pictures.push(picture);
+                    return;
                 }
             }
             "rich" | "article" | "link" | "video" => {}
             // Automod notices, poll results and the like.
-            _ => continue,
+            _ => return,
         }
-        // A post with several pictures comes as one embed per picture, the
-        // later ones only a picture under the same address; they share a card.
-        let joins = parsed.embeds.last().filter(|last| {
-            url.is_some()
-                && last.url == url
-                && text(&embed["title"]).is_none()
-                && text(&embed["description"]).is_none()
-        });
-        if joins.is_some() {
-            let index = parsed.embeds.len() - 1;
-            parsed
-                .pictures
-                .extend(picture(&embed["image"], Shown::Embed(index), false));
-            continue;
+        let large = media_size(embed);
+        // A post with several pictures comes as one embed per picture under
+        // the same address: the first keeps its card, wherever the others
+        // are, and they add only their picture to it, as in Discord.
+        let shared = url
+            .as_ref()
+            .and_then(|_| self.embeds.iter().position(|card| card.url == url));
+        if let Some(index) = shared {
+            let source = if kind == "article" && !embed["image"].is_object() {
+                &embed["thumbnail"]
+            } else {
+                &embed["image"]
+            };
+            self.pictures
+                .extend(picture(source, Shown::Embed(index), large));
+            return;
         }
-        let index = parsed.embeds.len();
+        let index = self.embeds.len();
         // A video file the media proxy has plays in BACKCORD, whatever the
         // embed's kind: vxtwitter's posts come as rich cards with one. Other
         // videos, such as YouTube's, open in the browser.
         let playable = playable(&embed["video"]);
         let video = embed["video"].is_object() && (kind == "video" || playable.is_some());
-        // Articles and videos show their thumbnail large, as Discord does.
-        let large_thumbnail = video || kind == "article";
         let image = embed["image"].is_object();
         if video {
             // A video's poster is its thumbnail, or its image without one.
@@ -369,36 +425,41 @@ pub fn parse(embeds: &Value) -> Parsed {
             } else {
                 &embed["image"]
             };
-            let mut poster = picture(source, Shown::Poster(index), false);
+            let mut poster = picture(source, Shown::Poster(index), large);
             if let Some(poster) = poster.as_mut() {
                 poster.video_url = playable.map(str::to_owned);
             }
             // Without a picture, a video that plays here still does.
-            let poster = poster
-                .or_else(|| linked_video(embed, Shown::Poster(index), (EMBED_WIDTH, EMBED_HEIGHT)));
-            parsed.pictures.extend(poster);
+            let poster = poster.or_else(|| linked_video(embed, Shown::Poster(index), large));
+            self.pictures.extend(poster);
         } else if image {
-            parsed
-                .pictures
-                .extend(picture(&embed["image"], Shown::Embed(index), false));
-        } else if large_thumbnail {
-            parsed
-                .pictures
-                .extend(picture(&embed["thumbnail"], Shown::Embed(index), false));
+            self.pictures
+                .extend(picture(&embed["image"], Shown::Embed(index), large));
+        } else if kind == "article" {
+            // An article shows its thumbnail large.
+            self.pictures
+                .extend(picture(&embed["thumbnail"], Shown::Embed(index), large));
         }
-        if !large_thumbnail || (image && !video) {
-            parsed
-                .pictures
-                .extend(picture(&embed["thumbnail"], Shown::Thumbnail(index), true));
+        // A bot's card has a thumbnail beside a large picture; a link's has
+        // one or the other.
+        if !video && (kind == "rich" || (kind != "article" && !image)) {
+            self.pictures.extend(picture(
+                &embed["thumbnail"],
+                Shown::Thumbnail(index),
+                (THUMBNAIL_SIZE, THUMBNAIL_SIZE),
+            ));
         }
-        let footer = text(&embed["footer"]["text"]);
-        let when = embed["timestamp"].as_str().and_then(iso_ms).map(date);
-        parsed.embeds.push(Embed {
+        self.embeds.push(Embed {
             color: embed["color"]
                 .as_u64()
-                .and_then(|color| u32::try_from(color).ok()),
+                .and_then(|color| u32::try_from(color).ok())
+                // White is no colour of its own: Discord's bar takes the
+                // plain one.
+                .filter(|&color| color != 0xff_ffff),
             provider: text(&embed["provider"]["name"]),
+            provider_url: text(&embed["provider"]["url"]),
             author: text(&embed["author"]["name"]),
+            author_url: text(&embed["author"]["url"]),
             author_icon: icon(&embed["author"]),
             title: text(&embed["title"]),
             url,
@@ -415,16 +476,16 @@ pub fn parse(embeds: &Value) -> Parsed {
                     })
                 })
                 .collect(),
-            footer: match (footer, when) {
-                (Some(footer), Some(when)) => Some(format!("{footer} • {when}")),
-                (footer, when) => footer.or(when),
-            },
+            footer: text(&embed["footer"]["text"]),
+            timestamp: embed["timestamp"]
+                .as_str()
+                .and_then(iso_ms)
+                .map(|ms| ms / 1000),
             footer_icon: icon(&embed["footer"]),
             video,
             sources: sources(embed),
         });
     }
-    parsed
 }
 
 #[cfg(test)]
@@ -665,6 +726,20 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_brings_its_placeholder() {
+        let hash = "1QcSHQRnh493V4dIh4eXh1h4kJUI";
+        let of = |version: u64| {
+            let mut picture = proxied("one.jpg", 800, 600);
+            picture["placeholder"] = json!(hash);
+            picture["placeholder_version"] = json!(version);
+            let parsed = parse(&json!([{"type": "rich", "title": "A", "image": picture}]));
+            parsed.pictures[0].placeholder.clone()
+        };
+        assert_eq!(of(1).as_deref(), Some(hash));
+        assert_eq!(of(2), None, "a version BACKCORD can't read");
+    }
+
+    #[test]
     fn moving_pictures_come_animated() {
         // vxtwitter's GIFs: an animated AVIF, which Discord's proxy sends as
         // an animated WebP when asked, as its client asks.
@@ -677,7 +752,7 @@ mod tests {
         let picture = &parsed.pictures[0];
         assert_eq!(
             picture.preview_url.as_deref(),
-            Some(format!("{proxy}?animated=true&format=webp&width=312&height=270").as_str())
+            Some(format!("{proxy}?animated=true&format=webp&width=347&height=300").as_str())
         );
         assert!(
             picture
@@ -719,7 +794,8 @@ mod tests {
         let card = &parsed.embeds[0];
         assert_eq!(card.fields.len(), 2);
         assert!(card.fields[0].inline && !card.fields[1].inline);
-        assert_eq!(card.footer.as_deref(), Some("Bot • 6 Oct 2026"));
+        assert_eq!(card.footer.as_deref(), Some("Bot"));
+        assert_eq!(card.timestamp, Some(1_791_288_000));
         assert!(
             parsed
                 .pictures
@@ -727,5 +803,52 @@ mod tests {
                 .all(|picture| picture.shown == Shown::Embed(0))
         );
         assert_eq!(parsed.pictures.len(), 2);
+    }
+
+    #[test]
+    fn cards_follow_discords_rules_for_their_colour_links_and_media() {
+        let parsed = parse(&json!([
+            {"type": "rich", "url": "https://example.com/post", "title": "Post", "color": 0xffffff,
+             "provider": {"name": "Example", "url": "https://example.com"},
+             "author": {"name": "Ann", "url": "https://example.com/ann"},
+             "thumbnail": proxied("small.png", 64, 64), "image": proxied("one.png", 800, 600)},
+            {"type": "rich", "title": "Another"},
+            // Under the first's address, its own title is left out.
+            {"type": "rich", "url": "https://example.com/post", "title": "Again",
+             "image": proxied("two.png", 800, 600)},
+            // A page's picture with no title or author has no card.
+            {"type": "article", "url": "https://example.com/p", "description": "A picture",
+             "thumbnail": proxied("page.png", 800, 600)},
+            {"type": "video", "url": "https://youtube.com/shorts/1", "title": "A short",
+             "provider": {"name": "YouTube"}, "thumbnail": proxied("short.jpg", 720, 1280),
+             "video": {"url": "https://youtube.com/embed/1", "width": 720, "height": 1280}},
+        ]));
+        assert_eq!(parsed.embeds.len(), 3);
+        let card = &parsed.embeds[0];
+        assert_eq!(card.color, None, "white is the plain bar");
+        assert_eq!(card.provider_url.as_deref(), Some("https://example.com"));
+        assert_eq!(card.author_url.as_deref(), Some("https://example.com/ann"));
+        let shown: Vec<_> = parsed
+            .pictures
+            .iter()
+            .map(|picture| (picture.name.as_str(), picture.shown))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("one.png", Shown::Embed(0)),
+                ("small.png", Shown::Thumbnail(0)),
+                ("two.png", Shown::Embed(0)),
+                ("page.png", Shown::Message),
+                ("short.jpg", Shown::Poster(2)),
+            ]
+        );
+        assert!(
+            parsed.pictures[4]
+                .preview_url
+                .as_deref()
+                .unwrap()
+                .ends_with("width=253&height=450")
+        );
     }
 }

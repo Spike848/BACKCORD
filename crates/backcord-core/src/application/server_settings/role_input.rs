@@ -102,6 +102,7 @@ impl Application {
         let server = settings.server.clone();
         let changed = settings.changed();
         let saving = settings.saving;
+        settings.edited();
         let Some(Page::Roles(page)) = settings.page.as_mut() else {
             return vec![];
         };
@@ -128,8 +129,18 @@ impl Application {
             RoleInput::Search(text) => page.search = text,
             RoleInput::PermissionSearch(text) => page.permission_search = text,
             RoleInput::MemberSearch(text) => {
+                let held = page.open_role().map_or(0, |role| role.members);
                 if let Some(draft) = &mut page.open {
                     draft.member_search = text;
+                    if let Some(query) = draft.search_all(held)
+                        && !matches!(&draft.searched, Some((known, Ok(_))) if *known == query)
+                    {
+                        draft.searched = None;
+                        return action(RoleAction::FindHolders {
+                            role: draft.id.clone(),
+                            query,
+                        });
+                    }
                 }
             }
             RoleInput::Open(id) => {
@@ -137,6 +148,8 @@ impl Application {
                     settings.nudge = settings.nudge.wrapping_add(1);
                     return vec![];
                 }
+                // An icon still being read was for the role left.
+                settings.reading = None;
                 page.adding = None;
                 page.confirm = None;
                 page.permission_search.clear();
@@ -164,6 +177,8 @@ impl Application {
                     return vec![];
                 }
                 draft.clearing_links = true;
+                // Why the last try didn't go through.
+                settings.error = None;
                 return action(RoleAction::ClearLinks(id));
             }
             RoleInput::Tab(tab) => {
@@ -178,6 +193,9 @@ impl Application {
                     return vec![];
                 }
                 draft.tab = tab;
+                // What didn't come is asked for again, by Try Again too.
+                draft.members.take_if(|members| members.is_err());
+                draft.links.take_if(|links| links.is_err());
                 if tab == RoleTab::Members && draft.members.is_none() {
                     return action(RoleAction::Members(draft.id.clone()));
                 }
@@ -227,6 +245,11 @@ impl Application {
                     }
                     RoleInput::Style(style) if !everyone => match style {
                         RoleStyle::Solid => {
+                            // A gradient starts from the default colour,
+                            // which a solid role has as none.
+                            if draft.color == DEFAULT_ROLE_COLOR {
+                                draft.color = 0;
+                            }
                             draft.secondary_color = None;
                             draft.tertiary_color = None;
                         }
@@ -380,6 +403,10 @@ impl Application {
                         return vec![];
                     };
                     draft.members = None;
+                    // The search's own list loses them too.
+                    if let Some((_, Ok(found))) = &mut draft.searched {
+                        found.retain(|known| known.id != member.id);
+                    }
                     return action(RoleAction::RemoveMember {
                         role: draft.id.clone(),
                         member: member.id,
@@ -392,13 +419,18 @@ impl Application {
                     return vec![];
                 };
                 if assignable(page, &id) {
-                    page.adding = Some(AddMembers::default());
+                    page.adding = Some(AddMembers {
+                        finding: true,
+                        ..AddMembers::default()
+                    });
                     return action(RoleAction::FindMembers(String::new()));
                 }
             }
             RoleInput::FindCandidates(query) => {
                 if let Some(adding) = &mut page.adding {
                     adding.query.clone_from(&query);
+                    adding.finding = true;
+                    adding.failed = None;
                     return action(RoleAction::FindMembers(query));
                 }
             }
@@ -425,6 +457,9 @@ impl Application {
                     return vec![];
                 }
                 draft.members = None;
+                // Those added show, whoever was searched for before.
+                draft.member_search.clear();
+                draft.searched = None;
                 return action(RoleAction::AddMembers {
                     role: draft.id.clone(),
                     members: adding.chosen.into_iter().map(|member| member.id).collect(),
@@ -464,6 +499,39 @@ impl Application {
         }
         if let Some(draft) = page.open.as_mut().filter(|draft| draft.id == role) {
             draft.members = Some(result);
+        }
+    }
+
+    /// The members holding a role that a search of all of them found, or
+    /// why not, unless something else was typed since.
+    pub(crate) fn role_searched(
+        &mut self,
+        server: &str,
+        role: &str,
+        query: String,
+        result: Result<Vec<RoleMember>, String>,
+    ) {
+        if let Some(settings) = self.state.server_settings.as_mut()
+            && settings.server == server
+            && let Some(Page::Roles(page)) = settings.page.as_mut()
+            && let Some(draft) = page.open.as_mut()
+            && draft.id == role
+            && draft.member_search.trim() == query
+        {
+            draft.searched = Some((query, result));
+        }
+    }
+
+    /// Discord didn't search for Add Members' text, which says why.
+    pub(crate) fn role_find_failed(&mut self, server: &str, query: &str, why: String) {
+        if let Some(settings) = self.state.server_settings.as_mut()
+            && settings.server == server
+            && let Some(Page::Roles(page)) = settings.page.as_mut()
+            && let Some(adding) = page.adding.as_mut()
+            && adding.query == query
+        {
+            adding.finding = false;
+            adding.failed = Some(why);
         }
     }
 
@@ -521,6 +589,8 @@ impl Application {
             _ => vec![],
         };
         if let Some(adding) = page.adding.as_mut().filter(|adding| adding.query == query) {
+            adding.finding = false;
+            adding.failed = None;
             adding.found = found
                 .into_iter()
                 .filter(|member| !holding.contains(&member.id))

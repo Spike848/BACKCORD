@@ -14,7 +14,7 @@ Three Nix shells cover the work:
   [Windows beta guide](windows-beta.md).
 
 The repository's own `flake.nix` builds no shell, only the package that
-`nix profile add github:backcord/backcord#backcord` installs: the Discord-only
+`nix profile add github:Spike848/BACKCORD#backcord` installs: the Discord-only
 release build, from `nix/package.nix`. It shares libwebrtc and the
 system libraries with the development shell through `nix/native.nix`, and pins
 the same nixpkgs in its own `flake.lock`. `nix build` puts it in `result`.
@@ -64,9 +64,10 @@ that crate requires updating the archive URL and checksum in `nix/native.nix`
 The Linux environment includes ALSA, PulseAudio, fontconfig, FreeType, GLib,
 Wayland, X11, Vulkan, OpenGL, OpenSSL, Clang 21, CMake, pkg-config, Protobuf
 and NASM. It uses the host's graphics driver under `/run/opengl-driver/lib`. A
-real display session is required to open the window. It draws on the CPU, with
-tiny-skia, by default; `--renderer gpu` or the GPU setting draws with wgpu, and
-a GPU that can't start falls back to the CPU. See [the
+real display session is required to open the window. It draws on the
+GPU, with wgpu, by default; `--renderer software`, or turning the GPU setting
+off, draws on the CPU with tiny-skia, and a GPU that can't start falls back to
+the CPU. See [the
 window](client/window.md#building-and-running).
 
 The first build downloads dependencies and compiles native C++. Cargo uses every
@@ -127,11 +128,14 @@ dependency in Cargo.toml:
   out of memory for it ended BACKCORD); on Windows an instance of Direct3D
   12 alone when the machine has an adapter for it, so Vulkan's and OpenGL's
   drivers aren't started too (about 35 MB less memory and a third less of
-  the start's CPU on an NVIDIA card); a staging belt that drops the chunks
+  the start's CPU on an NVIDIA card), its adapters found once, ahead of the
+  window; the pipelines made at once, on three threads; a staging belt that drops the chunks
   unused for five seconds, and the image worker's chunks made for one large
   picture as soon as it is uploaded, where wgpu's kept every chunk mapped
   until the window closed; each picture the image worker uploads in a
-  texture of its own shape, where stock made a square of its longer side; and the device's errors logged, not a panic.
+  texture of its own shape, where stock made a square of its longer side; the device's errors logged, not a panic,
+  and its loss told to the client, which makes its windows again; and WARP,
+  which draws on the processor, never taken for a GPU.
 - `cosmic-text`: cosmic-text 0.15.0, the text shaper, telling
   the client which characters no loaded font has, so it can load a system
   font that covers them.
@@ -205,9 +209,12 @@ or Intel's driver.
 uses the tools already installed otherwise. `scripts/check --fast`
 builds with the `fast` profile, as local work does. It runs, in order:
 formatting; `scripts/check-doc-links`, which fails on a Markdown link to a
-missing file or heading; Clippy with warnings denied and the tests for the
+missing file or heading; `cargo audit`, which looks `Cargo.lock`'s crates up
+in the RustSec advisories, only where [cargo-audit](https://crates.io/crates/cargo-audit)
+is installed (it fetches the advisories; `.cargo/audit.toml` lists those let
+through, each with why); Clippy with warnings denied and the tests for the
 whole workspace; a build; and the smoke test, which runs
-`target/<profile>/backcord` from that build. These build the default features,
+`target/<profile>/BACKCORD` from that build. These build the default features,
 the release's: the window with Discord (see [Networks](#networks)).
 
 Clippy checks more than its defaults: the root `Cargo.toml`'s
@@ -266,7 +273,7 @@ scripts/ui-session relaunch   # rebuild and restart BACKCORD on the same display
 scripts/ui-session stop
 ```
 
-`start` builds the default build, the release's, into `target/fast/backcord`
+`start` builds the default build, the release's, into `target/fast/BACKCORD`
 and runs a copy of it: on the preview, or with `--discord` against the fake
 Discord. Screenshots go to `.local/ui-session/shots/`, and `scripts/ui-session
 --help` lists every option and command. `start --tray` adds a stand-in tray on
@@ -296,7 +303,7 @@ another refresh rate, and `steps` records every repaint's row sums instead
 of a video:
 
 ```sh
-scripts/ui-session start --discord --size 1920x1080 --refresh 180 --bin target/fast/backcord
+scripts/ui-session start --discord --size 1920x1080 --refresh 180 --bin target/fast/BACKCORD
 scripts/ui-session do 'move 900 500' 'steps start notch 400 1300' 'wheel -1' 'sleep 1' 'steps stop'
 testing/frame_steps.py .local/ui-session/videos/notch.rows --from 60 --to 1000
 ```
@@ -334,7 +341,9 @@ the account linked on the device from then on. Voice calls
 still need LiveKit's libwebrtc, which provides the audio processing and the
 device list for both networks. A build without `desktop`, such as
 `--no-default-features --features matrix,discord`, has no window: it runs only
-the commands that need none.
+the commands that need none. A build with Matrix alone still compiles
+`crates/backcord-discord`, whose types the chat model shares, but nothing in it
+connects to Discord.
 
 `BACKCORD_DISCORD_TEST_SERVER=http://127.0.0.1:18400` points Discord at
 `testing/fake_discord.ts` (`bun testing/fake_discord.ts --port 18400`). It uses
@@ -464,7 +473,7 @@ and its source line say where it was.
 ## Initial resource measurement
 
 After a `measure` build with the release's features (see
-[Networks](#networks)), open `target/measure/backcord` inside the Nix shell;
+[Networks](#networks)), open `target/measure/BACKCORD` inside the Nix shell;
 measure `release` only for the shipped build's absolute numbers. Leave it
 inactive for at least 15 seconds, then sample its PID on Linux.
 `scripts/ui-session` writes the PID of the BACKCORD it runs to

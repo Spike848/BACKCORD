@@ -1003,6 +1003,20 @@ async fn shows_embeds_and_media() {
     assert!(!clip.image && clip.dimensions == Some((480, 270)));
     let poster = clip.preview_url.as_deref().unwrap();
     assert!(!discord.download(poster, 1 << 20).await.unwrap().is_empty());
+    // A link that ran out is signed anew; one that isn't a Discord file's
+    // isn't taken.
+    let signed = clip.video_url.as_deref().unwrap();
+    assert_eq!(discord.renew_attachment(signed).await.unwrap(), signed);
+    // Several go in one request, each beside its new one.
+    let several = [signed.to_owned(), poster.to_owned()];
+    let renewed = discord.renew_attachments(&several).await.unwrap();
+    assert_eq!(renewed[0], (signed.to_owned(), signed.to_owned()));
+    assert!(
+        discord
+            .renew_attachment("https://example.com/bike.png")
+            .await
+            .is_err()
+    );
     // It downloads in parts, as a browser asks for a video's: the whole
     // file from its start, or its last bytes alone, where an MP4's index
     // may be.
@@ -1488,6 +1502,29 @@ async fn exports_a_channels_history_a_page_at_a_time() {
         Mutex,
         atomic::{AtomicBool, Ordering},
     };
+    /// What an export takes, oldest first; none when stopped. `counts`
+    /// gets how many came after each page.
+    async fn exported(
+        discord: &Discord,
+        channel: &str,
+        most: Option<usize>,
+        since: Option<u64>,
+        stop: &AtomicBool,
+        counts: &Mutex<Vec<usize>>,
+    ) -> Option<Vec<serde_json::Value>> {
+        let mut all = vec![];
+        let count = discord
+            .export_history(channel, most, since, stop, &mut |page| {
+                all.extend(page);
+                counts.lock().unwrap().push(all.len());
+                Ok(())
+            })
+            .await
+            .unwrap()?;
+        assert_eq!(count, all.len());
+        all.reverse();
+        Some(all)
+    }
     let Fixture {
         _fake,
         discord,
@@ -1512,14 +1549,11 @@ async fn exports_a_channels_history_a_page_at_a_time() {
     }
     post_control(server, "/_control/history", "");
     let counts = Mutex::new(vec![]);
-    let progress = |count: usize| counts.lock().unwrap().push(count);
     let stop = AtomicBool::new(false);
 
     // All of it: a whole page, then the rest before its oldest, oldest first.
-    let all = discord
-        .export_history(&general, None, None, &stop, &progress)
+    let all = exported(&discord, &general, None, None, &stop, &counts)
         .await
-        .unwrap()
         .unwrap();
     assert_eq!(all.len(), 105);
     assert!(
@@ -1547,10 +1581,8 @@ async fn exports_a_channels_history_a_page_at_a_time() {
 
     // The newest thirty, in one page of thirty.
     post_control(server, "/_control/history", "");
-    let newest = discord
-        .export_history(&general, Some(30), None, &stop, &progress)
+    let newest = exported(&discord, &general, Some(30), None, &stop, &counts)
         .await
-        .unwrap()
         .unwrap();
     assert_eq!(newest, all[75..]);
     let asked: Vec<String> =
@@ -1558,20 +1590,16 @@ async fn exports_a_channels_history_a_page_at_a_time() {
     assert_eq!(asked, ["?limit=30"]);
 
     // From a snowflake on: the messages from it, and no page more.
-    let since = discord
-        .export_history(&general, None, Some(ids[90]), &stop, &progress)
+    let since = exported(&discord, &general, None, Some(ids[90]), &stop, &counts)
         .await
-        .unwrap()
         .unwrap();
     assert_eq!(since, all[90..]);
 
     // Stopped, it gives nothing.
     stop.store(true, Ordering::Relaxed);
     assert!(
-        discord
-            .export_history(&general, None, None, &stop, &progress)
+        exported(&discord, &general, None, None, &stop, &counts)
             .await
-            .unwrap()
             .is_none()
     );
 }

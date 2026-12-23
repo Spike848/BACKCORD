@@ -426,6 +426,7 @@ async fn connected(
                     connected,
                     problem: problem.map(str::to_owned),
                     avatar: None,
+                    decoration: None,
                     streaming: false,
                     video,
                     audience: false,

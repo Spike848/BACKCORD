@@ -44,6 +44,7 @@ impl Application {
         event: String,
         result: Result<EventPreview, String>,
     ) -> Vec<Effect> {
+        self.event_card_resolved(&event, &result);
         let Some(dialog) = self
             .state
             .scheduled_event
@@ -93,6 +94,7 @@ impl Application {
         interested: bool,
         result: Result<(), String>,
     ) -> Vec<Effect> {
+        self.card_interest_set(&event, interested, &result);
         let Some(dialog) = self
             .state
             .scheduled_event
@@ -105,14 +107,7 @@ impl Application {
         match result {
             Ok(()) => {
                 if let Some(preview) = dialog.preview.as_mut() {
-                    preview.interested = interested;
-                    if let Some(count) = preview.interested_count.as_mut() {
-                        *count = if interested {
-                            count.saturating_add(1)
-                        } else {
-                            count.saturating_sub(1)
-                        };
-                    }
+                    preview.set_interested(interested);
                 }
             }
             Err(error) => dialog.error = Some(error),

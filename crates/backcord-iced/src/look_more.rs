@@ -448,6 +448,25 @@ fn qr_in_file(path: &std::path::Path) -> Result<String, String> {
 
 /// The login link in the QR code of a picture copied to the clipboard.
 fn qr_in_clipboard() -> Result<String, String> {
+    qr_link(&clipboard_picture()?)
+}
+
+/// The Family Center link in the QR code of a picture copied to the
+/// clipboard.
+pub fn family_qr_in_clipboard() -> Result<String, String> {
+    family_qr(&clipboard_picture()?)
+}
+
+/// The Family Center link a QR code in `picture` carries.
+fn family_qr(picture: &image::GrayImage) -> Result<String, String> {
+    qr_content(picture, |content| {
+        backcord_core::chat::read_family_link(content).is_some()
+    })
+    .ok_or_else(|| "No Family Center QR code was found in the picture.".to_owned())
+}
+
+/// The picture copied to the clipboard.
+fn clipboard_picture() -> Result<image::GrayImage, String> {
     let mut clipboard =
         arboard::Clipboard::new().map_err(|_| "The clipboard can't be read.".to_owned())?;
     let copied = clipboard
@@ -459,20 +478,26 @@ fn qr_in_clipboard() -> Result<String, String> {
         copied.bytes.into_owned(),
     )
     .ok_or_else(|| "There's no picture in the clipboard.".to_owned())?;
-    qr_link(&image::DynamicImage::ImageRgba8(rgba).into_luma8())
+    Ok(image::DynamicImage::ImageRgba8(rgba).into_luma8())
 }
 
 /// The Discord login link a QR code in `picture` carries.
 pub fn qr_link(picture: &image::GrayImage) -> Result<String, String> {
+    qr_content(picture, |content| {
+        backcord_core::backcord_discord::remote_auth::fingerprint(content).is_some()
+    })
+    .ok_or_else(|| "No Discord login QR code was found in the picture.".to_owned())
+}
+
+/// The first of the QR codes in `picture` that carries what's `wanted`.
+fn qr_content(picture: &image::GrayImage, wanted: impl Fn(&str) -> bool) -> Option<String> {
     let mut prepared = rqrr::PreparedImage::prepare(picture.clone());
-    for grid in prepared.detect_grids() {
-        if let Ok((_, content)) = grid.decode()
-            && backcord_core::backcord_discord::remote_auth::fingerprint(&content).is_some()
-        {
-            return Ok(content);
-        }
-    }
-    Err("No Discord login QR code was found in the picture.".to_owned())
+    prepared
+        .detect_grids()
+        .into_iter()
+        .filter_map(|grid| grid.decode().ok())
+        .map(|(_, content)| content)
+        .find(|content| wanted(content))
 }
 
 /// Whether Password Protect locks the open room for `app` now.
@@ -756,5 +781,15 @@ mod tests {
         };
         assert_eq!(qr_link(&picture(link.as_bytes())).as_deref(), Ok(link));
         assert!(qr_link(&picture(b"https://example.com/hello")).is_err());
+        let family = "https://discord.com/feature/family-center/my-family/42/aB-9";
+        assert_eq!(
+            family_qr(&picture(family.as_bytes())).as_deref(),
+            Ok(family)
+        );
+        assert!(
+            family_qr(&picture(link.as_bytes())).is_err(),
+            "a login's code is never taken for one"
+        );
+        assert!(qr_link(&picture(family.as_bytes())).is_err());
     }
 }

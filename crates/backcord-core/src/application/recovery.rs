@@ -354,6 +354,10 @@ impl Application {
     }
 
     /// Where the reset's code was texted, or what went wrong asking.
+    #[cfg_attr(
+        not(feature = "discord"),
+        allow(dead_code, reason = "only Discord uses it")
+    )]
     pub(super) fn reset_texted(&mut self, texted: Result<String, String>) {
         if let Some(DiscordLink::Recover(Recover::Mfa(mfa))) = &mut self.state.discord_link
             && mfa.method == Some(MfaMethod::Sms)
@@ -363,22 +367,6 @@ impl Application {
                 Err(error) => mfa.error = Some(error),
             }
         }
-    }
-
-    /// Opens a link from one of Discord's emails handed to BACKCORD (a
-    /// `discord://` link, or `https://discord.com/reset#token=...`) on the
-    /// recovery screens, as if pasted there: a reset link asks for the new
-    /// password. Nothing while an account is linked.
-    pub(super) fn open_email_link(&mut self, link: String) -> Vec<Effect> {
-        if self.state.preview || self.state.discord_linked || !cfg!(feature = "discord") {
-            return vec![];
-        }
-        self.state.discord_link = Some(DiscordLink::Checking);
-        vec![Effect::LinkDiscordStep(LinkStep::Link {
-            intent: LinkIntent::Any,
-            phone: None,
-            text: Secret::new(link),
-        })]
     }
 
     /// Asks Discord to review a violation of the suspended account.
@@ -405,6 +393,10 @@ impl Application {
     }
 
     /// How a code sent again went.
+    #[cfg_attr(
+        not(feature = "discord"),
+        allow(dead_code, reason = "only Discord uses it")
+    )]
     pub(super) fn code_resent(&mut self, failed: Option<String>) {
         if let Some(
             DiscordLink::Location { error, sent, .. }

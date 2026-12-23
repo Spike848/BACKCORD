@@ -28,7 +28,8 @@ const HIDDEN: &str = "[hidden]";
 
 /// Writes every panic to the log, and a panic on the window's thread, which
 /// ends BACKCORD, to a report in `folder` too; then does what Rust does
-/// anyway (prints it, for a console started from).
+/// anyway (prints it, for a console started from). wgpu's panics as a frame
+/// finds the GPU lost end nothing, so they leave no report.
 pub fn install(folder: &Path, build: String) {
     let folder = folder.to_owned();
     let usual = std::panic::take_hook();
@@ -38,7 +39,7 @@ pub fn install(folder: &Path, build: String) {
         let backtrace = Backtrace::force_capture();
         let report = report(info, thread, &build, &backtrace.to_string());
         tracing::error!("BACKCORD panicked\n{report}");
-        if thread == "main" {
+        if thread == "main" && !backcord_iced::gpu_panic() {
             match write(&folder, &report) {
                 Ok(path) => tracing::error!(path = %path.display(), "crash report written"),
                 Err(error) => tracing::error!(%error, "could not write the crash report"),

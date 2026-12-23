@@ -41,6 +41,10 @@ const GROUNDS: [Color; 3] = [
 const PAUSE: std::time::Duration = std::time::Duration::from_millis(250);
 /// Discord's client suggests other terms within this of the grid's end.
 const NEAR_END: f32 = 1180.0;
+/// How far over what shows the pictures are asked for and kept, and how
+/// many screens under it: a fast scroll down finds them come.
+const ABOVE: f32 = 600.0;
+const BELOW: f32 = 2.0;
 
 pub enum Item {
     Gif {
@@ -83,6 +87,21 @@ pub struct Gifs {
     /// tile's button puts GIFs in.
     pub collection: Option<usize>,
     pub last_collection: Option<usize>,
+}
+
+impl Gifs {
+    /// Where an arrow key goes from `from`, and how far the grid scrolls
+    /// to show it.
+    pub(super) fn step(
+        &self,
+        from: Option<usize>,
+        way: kit::Way,
+        scroll: kit::Scroll,
+    ) -> (Option<usize>, Option<f32>) {
+        let takes = |item: &Item| !matches!(item, Item::Placeholder | Item::Suggestions);
+        let to = self.grid.step(from, way, scroll, true, takes);
+        (to, to.and_then(|to| self.grid.reveal(to, scroll)))
+    }
 }
 
 /// GIF Collections' collections, while it's on.
@@ -253,11 +272,12 @@ impl Picker {
         tab.grid = grid;
         tab.note = note;
         picker.hover = None;
+        picker.keyed = None;
     }
 
-    /// Asks for the pictures of the tiles in sight and a screen either
-    /// side, letting go of the rest, and says whether the grid is near its
-    /// end.
+    /// Asks for the pictures of the tiles in sight, then of those a scroll
+    /// comes to, the nearest first ([`ABOVE`], [`BELOW`]), letting go of the
+    /// rest, and says whether the grid is near its end.
     pub(super) fn ask_gifs(&mut self, cx: &mut Cx<'_>) {
         let picker = &mut *self;
         let scroll = picker.scroll;
@@ -265,7 +285,9 @@ impl Picker {
             return;
         };
         let mut asked: Vec<(String, u32, u32)> = Vec::new();
-        for (_, tile) in tab.grid.in_sight(scroll) {
+        let mut away: Vec<f32> = Vec::new();
+        let below = BELOW * scroll.height;
+        for (_, tile) in tab.grid.within(scroll, ABOVE, below) {
             let src = tile.item.src();
             if src.is_empty() || asked.iter().any(|(known, _, _)| known == src) {
                 continue;
@@ -276,6 +298,11 @@ impl Picker {
                 _ => tile.at.height.max(tile.at.width),
             };
             asked.push((src.to_owned(), tile.at.width as u32, height as u32));
+            away.push(
+                (scroll.top - tile.at.y - tile.at.height)
+                    .max(tile.at.y - scroll.top - scroll.height)
+                    .max(0.0),
+            );
         }
         let near_end = scroll.top + scroll.height >= tab.grid.height - NEAR_END;
         if asked == tab.asked && near_end == tab.near_end {
@@ -283,8 +310,11 @@ impl Picker {
         }
         tab.asked.clone_from(&asked);
         tab.near_end = near_end;
+        // Stable, so those in sight keep the grid's order.
+        let mut shown: Vec<_> = away.into_iter().zip(asked).collect();
+        shown.sort_by(|(a, _), (b, _)| a.total_cmp(b));
         cx.client.dispatch(Action::GifsShown {
-            shown: asked,
+            shown: shown.into_iter().map(|(_, asked)| asked).collect(),
             near_end,
         });
     }
@@ -293,7 +323,7 @@ impl Picker {
     pub(super) fn gifs_typed(&mut self, text: String, cx: &mut Cx<'_>) -> Task<Message> {
         if cx.state().gifs.view == GifView::Favorites {
             cx.dispatch(Action::SearchGifs(text));
-            return Task::none();
+            return self.scroll_grid(0.0);
         }
         let picker = &mut *self;
         picker.typed += 1;
@@ -360,12 +390,16 @@ impl Picker {
             Some(Item::Term { name, .. }) => Action::SearchGifCategory(name.clone()),
             _ => return Task::none(),
         };
+        // A search typed and still waiting would replace what was chosen.
+        self.typed += 1;
+        self.field.reset("");
         cx.dispatch(action);
         self.scroll_grid(0.0)
     }
 
     /// A trending term, or one suggested: search for it at once.
     pub(super) fn gif_term(&mut self, term: String, cx: &mut Cx<'_>) -> Task<Message> {
+        self.typed += 1;
         cx.dispatch(Action::SearchGifCategory(term));
         self.scroll_grid(0.0)
     }
@@ -441,7 +475,7 @@ impl<'a> View<'a> {
                 _ => backcord_iced_kit::i18n::tr("Search Klipy"),
             }
         };
-        let field = kit::search_field(&picker.field, placeholder, theme);
+        let field = kit::search_field(&picker.field, placeholder, picker.keyed.is_some(), theme);
         if view == GifView::Trending {
             let raised = theme.raised;
             let title = container(
@@ -485,7 +519,7 @@ impl<'a> View<'a> {
                 } else {
                     (theme.sunken, theme.hover)
                 };
-                let ink = if on { Color::WHITE } else { theme.text };
+                let ink = if on { theme.on_accent } else { theme.text };
                 button(
                     container(text(label).size(13).font(MEDIUM).color(ink))
                         .height(Length::Fill)
@@ -538,7 +572,16 @@ impl<'a> View<'a> {
         let body: Element<'a, Message> = if tab.note.is_empty() {
             kit::grid(rows, theme)
         } else {
-            stack![kit::note(tab.note.clone(), theme), kit::grid(rows, theme)].into()
+            // The home keeps its first tiles when the terms don't come: why
+            // is said under them, not behind.
+            let over = if view == GifView::Home {
+                tab.grid.height
+            } else {
+                0.0
+            };
+            let note =
+                container(kit::note(tab.note.clone(), theme)).padding(Padding::ZERO.top(over));
+            stack![note, kit::grid(rows, theme)].into()
         };
         column![header, body].height(Length::Fill).into()
     }
@@ -568,11 +611,16 @@ impl<'a> View<'a> {
         ];
         if shown.is_some() {
             layers = layers.push(
-                self.cx
-                    .shot(Shot::new(shown, size).fit(Fit::Cover).radius(5.0).bare()),
+                self.cx.shot(
+                    Shot::new(shown, size)
+                        .fit(Fit::Cover)
+                        .radius(5.0)
+                        .bare()
+                        .comes_after(&("gif", item.src()), index),
+                ),
             );
         }
-        let hovered = picker.hover == Some(index);
+        let hovered = picker.pointed() == Some(index);
         // The home's tiles are labelled over a dimmed picture, dimmer under
         // the pointer.
         let label = match item {
@@ -603,11 +651,13 @@ impl<'a> View<'a> {
                 line = line.push(self.cx.look.glyph(icon, 20, Color::WHITE));
             }
             line = line.push(
-                text(words)
-                    .size(16)
-                    .font(SEMIBOLD)
-                    .color(Color::WHITE)
-                    .wrapping(text::Wrapping::None),
+                container(
+                    crate::elide::elide(words)
+                        .size(16)
+                        .font(SEMIBOLD)
+                        .color(Color::WHITE),
+                )
+                .width(Length::Shrink),
             );
             layers = layers.push(
                 container(line)
@@ -623,7 +673,10 @@ impl<'a> View<'a> {
             .height(size.height)
             .on_press_maybe(pressable.then_some(Message::Picker(Event::Pick(index))))
             .style(|_, _| button::Style::default());
-        let mut layers = stack![tile];
+        let mut layers = stack![crate::widgets::come::swell(tile, 1.03)];
+        if picker.keyed == Some(index) {
+            layers = layers.push(kit::ring(5.0, theme));
+        }
         if let Item::Gif { favorite, .. } = item
             && hovered
         {

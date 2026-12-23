@@ -104,6 +104,116 @@ fn secret_guard_asks_before_a_token_goes() {
     assert!(sent(&app, "nothing to see"));
 }
 
+/// Send Anyway answers for the room it asked about: another showing by then
+/// keeps its own text, never looked in.
+#[test]
+fn send_anyway_sends_nothing_from_another_room() {
+    use backcord_core::application::Action;
+    let (mut app, _folder) = preview();
+    app.layout.prefs.secret_guard = Some(true);
+    enter(&mut app, &format!("here {TOKEN}"));
+    assert!(app.sendguard.ask.is_some());
+    let state = app.client.state();
+    let other = state
+        .rooms
+        .iter()
+        .find(|room| room.has_text() && !room.voice && Some(&room.id) != state.selected.as_ref())
+        .map(|room| room.id.clone())
+        .expect("another room");
+    app.client.dispatch(Action::SwitchTo(other));
+    app.client
+        .dispatch(Action::SetDraft("not asked about".into()));
+    let _ = app.sync();
+    let _ = app.update(Message::Sendguard(Event::Proceed));
+    assert!(app.sendguard.ask.is_none());
+    assert!(!sent(&app, "not asked about"));
+    assert_eq!(app.client.state().draft(), "not asked about");
+}
+
+/// Quit waits for what Undo Send held to go, a second Quit changes nothing,
+/// and what's still on its way at the end is back as its room's draft.
+#[test]
+fn quit_waits_for_what_was_held_and_keeps_what_doesnt_go() {
+    use backcord_core::chat::{ChatMessage, Delivery};
+    use std::{sync::Arc, time::Duration};
+    let (mut app, _folder) = in_general(0);
+    enter(&mut app, "see you");
+    assert_eq!(held(&app), ["see you"]);
+    let _ = app.quit();
+    assert!(held(&app).is_empty(), "on its way");
+    let since = app.sendguard.leaving.as_ref().expect("waiting").since;
+    let _ = app.quit();
+    let leaving = app.sendguard.leaving.as_mut().expect("still waiting");
+    assert_eq!(leaving.since, since, "a second Quit changes nothing");
+    leaving.since = since
+        .checked_sub(Duration::from_secs(60))
+        .expect("a minute ago");
+    app.client.app.state.messages = Arc::new(vec![Arc::new(ChatMessage {
+        item: "n:1".into(),
+        delivery: Delivery::Sending,
+        ..ChatMessage::default()
+    })]);
+    let _ = app.update(Message::Sendguard(Event::Leave));
+    assert_eq!(app.client.state().draft(), "see you");
+}
+
+/// Quit waits for an ordinary message on its way too; what the next start
+/// shows again isn't put back as a draft, which would send it twice.
+#[test]
+fn quit_waits_for_what_is_on_its_way_and_puts_back_nothing_kept() {
+    use backcord_core::chat::{Delivery, Event as Told, UnsentMessage};
+    use std::{sync::Arc, time::Duration};
+    let unsent = |delivery| {
+        Told::Unsent(Arc::new(vec![UnsentMessage {
+            room: "discord:10:11".into(),
+            item: "n:1".into(),
+            body: "see you".into(),
+            delivery,
+            kept: true,
+            editable: true,
+            report: None,
+        }]))
+    };
+    let (mut app, _folder) = in_general(0);
+    app.client.apply(unsent(Delivery::Waiting));
+    let _ = app.quit();
+    assert!(app.sendguard.leaving.is_none(), "the next start sends it");
+    app.client.apply(unsent(Delivery::Sending));
+    let _ = app.quit();
+    assert!(app.sendguard.leaving.is_some());
+
+    let (mut app, _folder) = in_general(0);
+    enter(&mut app, "see you");
+    let _ = app.quit();
+    app.client.apply(unsent(Delivery::Waiting));
+    let leaving = app.sendguard.leaving.as_mut().expect("waiting");
+    leaving.since = leaving
+        .since
+        .checked_sub(Duration::from_secs(60))
+        .expect("a minute ago");
+    let _ = app.update(Message::Sendguard(Event::Leave));
+    assert_eq!(app.client.state().draft(), "");
+}
+
+/// A message not sent in a conversation left behind shows over the composer.
+#[test]
+fn what_didnt_go_elsewhere_shows_over_the_composer() {
+    use backcord_core::chat::{Delivery, Event as Told, UnsentMessage};
+    let (mut app, _folder) = preview();
+    app.client
+        .apply(Told::Unsent(std::sync::Arc::new(vec![UnsentMessage {
+            room: "discord:10:99".into(),
+            item: "n:1".into(),
+            body: "left behind".into(),
+            delivery: Delivery::Failed,
+            kept: true,
+            editable: true,
+            report: None,
+        }])));
+    let _ = app.sync();
+    assert!(shows(&app, "left behind") && shows(&app, "Retry"));
+}
+
 #[test]
 fn secret_guard_set_to_block_only_goes_back() {
     let (mut app, _folder) = preview();

@@ -10,6 +10,7 @@ use crate::widgets::scroll_view;
 use backcord_core::application::{Action, ThreadFrom};
 use iced::{
     Element, Length, Padding, Point, Task,
+    advanced::layout,
     keyboard::key,
     widget::{Space, column, container, mouse_area, opaque, operation, row},
 };
@@ -22,7 +23,7 @@ use crate::{
     picker::{Tab, Target},
     pictures::Icon,
     style::blend,
-    widgets::{Anchor, Place},
+    widgets::{Anchor, Hooks, Place, Stateless, Wrap, motion},
 };
 
 /// How far a menu stays in from the window's edges.
@@ -69,6 +70,13 @@ pub struct Menu {
     /// How far down its rows are scrolled, when it's taller than the
     /// window: a submenu opens beside its row where it shows.
     pub scrolled: f32,
+    /// How far down the open submenu is.
+    pub sub_scrolled: f32,
+    /// How tall someone's volumes over its rows were laid out.
+    pub volumes_tall: std::cell::Cell<f32>,
+    /// The keys scrolled it just now, which moved a row under a still
+    /// pointer: that row coming under it doesn't take the light.
+    pub key_scrolled: bool,
     /// How wide its rows need it, and each row's submenu, measured once
     /// as it first shows: the words don't change while it's open, and its
     /// folded rows count, so it keeps its width as they unfold.
@@ -100,6 +108,9 @@ impl Menu {
             sub: None,
             sub_lit: None,
             scrolled: 0.0,
+            sub_scrolled: 0.0,
+            volumes_tall: std::cell::Cell::new(0.0),
+            key_scrolled: false,
             fits: Default::default(),
             folds: None,
         }
@@ -306,6 +317,8 @@ pub enum MenuAct {
     SetAsBanner,
     CopyMediaLink,
     OpenMediaLink,
+    /// A picture uncovered with a click, covered again.
+    CoverMedia,
     /// Reverse Image Search: the picture searched with the engine at this
     /// place of `image_viewer::IMAGE_SEARCHES`.
     SearchImage(u8),
@@ -498,6 +511,30 @@ const SUB_GAP: f32 = 4.0;
 /// A menu's padding, which lifts a submenu so its first row is level with
 /// the row that opened it.
 const PAD: f32 = 9.0;
+/// The menu's rows and its submenu's, as they scroll.
+const ROWS: &str = "menu-rows";
+const SUB_ROWS: &str = "submenu-rows";
+/// The quick reactions' height over the rows, and the gap under someone's
+/// volumes.
+const REACTIONS: f32 = 48.0;
+const VOLUMES_GAP: f32 = 8.0;
+
+/// Its child, noting how tall it's laid out.
+struct Tall<'a>(&'a std::cell::Cell<f32>);
+
+impl Hooks<Message> for Tall<'_> {
+    type State = Stateless;
+
+    fn layout(
+        &mut self,
+        limits: &layout::Limits,
+        child: &mut dyn FnMut(&layout::Limits) -> layout::Node,
+    ) -> layout::Node {
+        let node = child(limits);
+        self.0.set(node.size().height);
+        node
+    }
+}
 
 /// What's done in the open menu, its submenu and a message's hover bar.
 #[derive(Clone, Debug)]
@@ -507,6 +544,8 @@ pub enum Event {
     Choose(usize),
     /// A menu taller than the window was scrolled this far down.
     Scrolled(f32),
+    /// As was the open submenu.
+    SubScrolled(f32),
     /// The open submenu's row under the pointer, or chosen.
     SubLight(usize),
     SubChoose(usize),
@@ -528,7 +567,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Light(index) => menu_light(app, index),
         Event::SubLight(index) => {
-            if let Some(menu) = &mut app.win.menu {
+            if let Some(menu) = &mut app.win.menu
+                && !std::mem::take(&mut menu.key_scrolled)
+            {
                 menu.sub_lit = Some(index);
             }
             Task::none()
@@ -559,6 +600,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Scrolled(down) => {
             if let Some(menu) = &mut app.win.menu {
                 menu.scrolled = down;
+                menu.key_scrolled = false;
+            }
+            Task::none()
+        }
+        Event::SubScrolled(down) => {
+            if let Some(menu) = &mut app.win.menu {
+                menu.sub_scrolled = down;
+                menu.key_scrolled = false;
             }
             Task::none()
         }
@@ -679,7 +728,12 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
     let row = MenuRow::new;
     let mut rows = Vec::new();
     let state = app.client.state();
-    let writes = crate::composer::composer_look(app.ctx()).enabled;
+    // In the thread beside, its own composer says.
+    let writes = if index >= crate::timeline::ASIDE {
+        crate::thread::aside_writes(app.ctx())
+    } else {
+        crate::composer::composer_look(app.ctx()).enabled
+    };
     let sent = message.delivery == backcord_core::chat::Delivery::default();
     let reacts = message.can_react && adds_reactions(app, index);
     if reacts {
@@ -935,7 +989,8 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
             )
         });
     }
-    if message.can_delete && writes {
+    // Where this account can't write too, as in a channel it moderates.
+    if message.can_delete {
         rows.push(MenuRow {
             danger: true,
             separated: !moderates,
@@ -950,7 +1005,7 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
     if state.may_report_message(&message.item) {
         rows.push(MenuRow {
             danger: true,
-            separated: !moderates && !(message.can_delete && writes),
+            separated: !moderates && !message.can_delete,
             ..row(
                 MenuAct::ReportMessage,
                 backcord_iced_kit::i18n::tr("Report Message"),
@@ -1169,7 +1224,9 @@ pub fn menu_apps_sync(app: &mut App) -> Task<Message> {
 /// The pointer came onto a row: it's lit, and its submenu opens, or
 /// another's closes.
 pub fn menu_light(app: &mut App, index: usize) -> Task<Message> {
-    if let Some(menu) = &mut app.win.menu {
+    if let Some(menu) = &mut app.win.menu
+        && !std::mem::take(&mut menu.key_scrolled)
+    {
         menu.lit = Some(index);
         let opens = menu
             .rows
@@ -1178,6 +1235,10 @@ pub fn menu_light(app: &mut App, index: usize) -> Task<Message> {
         if menu.sub != Some(index) {
             menu.sub = opens.then_some(index);
             menu.sub_lit = None;
+            // One scrolled down doesn't leave the next so.
+            if std::mem::take(&mut menu.sub_scrolled) > 0.0 {
+                return scrolled_to(SUB_ROWS, 0.0);
+            }
         }
     }
     Task::none()
@@ -1332,6 +1393,7 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
         | MenuAct::SetAsBanner
         | MenuAct::CopyMediaLink
         | MenuAct::OpenMediaLink
+        | MenuAct::CoverMedia
         | MenuAct::Mp6PickColour
         | MenuAct::Mq4ReadText
         | MenuAct::Mq5ComparePick
@@ -1344,9 +1406,11 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
                 crate::image_viewer::media_act(app, row.act, item, index),
             ])
         }
-        MenuAct::CopyTextLink | MenuAct::CopyWords => {
-            Task::batch([focus, iced::clipboard::write(row.key.clone())])
-        }
+        MenuAct::CopyTextLink => Task::batch([
+            focus,
+            crate::links::use_link(app, &row.key, backcord_core::chat::LinkUse::Copy),
+        ]),
+        MenuAct::CopyWords => Task::batch([focus, iced::clipboard::write(row.key.clone())]),
         MenuAct::VoiceAll(which) => {
             Task::batch([focus, crate::mod_tools::voice_all(app, which, &row.key)])
         }
@@ -1410,15 +1474,16 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
                 .dispatch(backcord_core::application::Action::SearchSort(sort));
             Task::batch([focus, app.sync(), crate::search::to_top()])
         }
-        MenuAct::OpenTextLink => {
-            crate::browser::open(&row.key);
-            focus
-        }
+        MenuAct::OpenTextLink => Task::batch([
+            focus,
+            crate::links::use_link(app, &row.key, backcord_core::chat::LinkUse::Open),
+        ]),
         MenuAct::DownloadVideo => {
-            app.client.dispatch(Action::Notice(format!(
-                "Downloading the video of {}…",
-                row.key
-            )));
+            app.client
+                .dispatch(Action::Notice(backcord_iced_kit::i18n::t(format!(
+                    "Downloading the video of {}…",
+                    row.key
+                ))));
             Task::batch([
                 focus,
                 app.sync(),
@@ -1616,7 +1681,7 @@ pub fn act(
                 .client
                 .state()
                 .message(&item)
-                .map(|message| message.body.clone())
+                .map(|message| message.as_text())
                 .unwrap_or_default();
             Task::batch([iced::clipboard::write(body), focus])
         }
@@ -1834,7 +1899,7 @@ pub fn act(
         MenuAct::InviteListenAlong => {
             app.client
                 .dispatch(backcord_core::application::Action::InviteToListenAlong);
-            app.sync()
+            Task::batch([focus, app.sync()])
         }
         // Server Info's card opens where the server's menu was.
         MenuAct::Place(backcord_core::application::MenuChoice::ServerInfo) => {
@@ -1892,6 +1957,7 @@ pub fn act(
         | MenuAct::SetAsBanner
         | MenuAct::CopyMediaLink
         | MenuAct::OpenMediaLink
+        | MenuAct::CoverMedia
         | MenuAct::SearchImage(_)
         | MenuAct::Mp6PickColour
         | MenuAct::Mq4ReadText
@@ -1964,7 +2030,7 @@ pub fn menu_key(app: &mut App, named: Option<key::Named>) -> Task<Message> {
                 }
                 _ => {}
             }
-            return Task::none();
+            return show_lit(app);
         }
         if named == Some(key::Named::Escape) || named == Some(key::Named::ArrowLeft) {
             menu.sub = None;
@@ -1987,8 +2053,14 @@ pub fn menu_key(app: &mut App, named: Option<key::Named>) -> Task<Message> {
             menu.lit = step(rows, from, count - 1).or(lit);
             menu.sub = None;
         }
-        Some(key::Named::Home) => menu.lit = step(rows, 0, 1),
-        Some(key::Named::End) => menu.lit = step(rows, count - 1, count - 1),
+        Some(key::Named::Home) => {
+            menu.lit = step(rows, 0, 1);
+            menu.sub = None;
+        }
+        Some(key::Named::End) => {
+            menu.lit = step(rows, count - 1, count - 1);
+            menu.sub = None;
+        }
         // Left folds the section lit, or the one the lit row is in.
         Some(key::Named::ArrowLeft) => {
             let header = lit.and_then(|lit| {
@@ -2012,6 +2084,10 @@ pub fn menu_key(app: &mut App, named: Option<key::Named>) -> Task<Message> {
                     crate::menu_folds::toggle(menu, &mut app.win.menu_open, lit);
                 }
             } else if !rows[lit].submenu.is_empty() && !rows[lit].disabled {
+                // Not shown yet, it opens at its top.
+                if menu.sub != Some(lit) {
+                    menu.sub_scrolled = 0.0;
+                }
                 menu.sub = Some(lit);
                 menu.sub_lit = step(&rows[lit].submenu, 0, 1);
             } else if named != Some(key::Named::ArrowRight) {
@@ -2021,7 +2097,102 @@ pub fn menu_key(app: &mut App, named: Option<key::Named>) -> Task<Message> {
         Some(key::Named::Escape) => return app.escape(),
         _ => {}
     }
-    Task::none()
+    show_lit(app)
+}
+
+/// Scrolls the menu, or its submenu while the keys are in it, just as far
+/// as shows the row they lit, when it's taller than the window.
+fn show_lit(app: &mut App) -> Task<Message> {
+    let Some(menu) = &app.win.menu else {
+        return Task::none();
+    };
+    let (rows, lit, over, offset, id) = match (menu.sub, menu.sub_lit, menu.lit) {
+        (Some(sub), Some(lit), _) => (
+            &menu.rows[sub].submenu,
+            lit,
+            0.0,
+            menu.sub_scrolled,
+            SUB_ROWS,
+        ),
+        (_, _, Some(lit)) => {
+            let quick = !menu.reactions.is_empty() && menu.item.is_some();
+            let mut over = if quick { REACTIONS } else { 0.0 };
+            if menu.volumes.is_some() {
+                over += menu.volumes_tall.get() + VOLUMES_GAP;
+            }
+            (&menu.rows, lit, over, menu.scrolled, ROWS)
+        }
+        _ => return Task::none(),
+    };
+    let cx = app.ctx();
+    let height = cx.look.window.height - 2.0 * MENU_MARGIN;
+    let mut foot = PAD + over;
+    let mut top = foot;
+    for (index, row) in rows.iter().enumerate().take(lit + 1) {
+        if row.separated && index > 0 {
+            foot += SEPARATOR;
+        }
+        top = foot;
+        foot += row_height(&View { s: menu, cx }.menu_entry(row, false));
+    }
+    // The first row with what's over it, where both fit, and any with the
+    // padding past it.
+    let head = if lit == 0 && foot + PAD <= height {
+        0.0
+    } else {
+        top - PAD
+    };
+    let Some(next) = shown_from(offset, height, head, foot + PAD) else {
+        return Task::none();
+    };
+    if let Some(menu) = &mut app.win.menu {
+        menu.key_scrolled = true;
+        if id == ROWS {
+            menu.scrolled = next;
+        } else {
+            menu.sub_scrolled = next;
+        }
+    }
+    scrolled_to(id, next)
+}
+
+/// How far down a view `height` tall, now at `offset`, goes to show what's
+/// from `top` to `foot`; `None` when it shows already.
+fn shown_from(offset: f32, height: f32, top: f32, foot: f32) -> Option<f32> {
+    if top < offset {
+        Some(top.max(0.0))
+    } else if foot > offset + height {
+        Some((foot - height).max(0.0))
+    } else {
+        None
+    }
+}
+
+fn scrolled_to(id: &'static str, down: f32) -> Task<Message> {
+    operation::scroll_to(
+        id,
+        iced::widget::scrollable::AbsoluteOffset {
+            x: None,
+            y: Some(down),
+        },
+    )
+}
+
+/// The line's between groups of rows, and a row's, as
+/// `controls::menu_separator` and `Look::context_item` draw them.
+const SEPARATOR: f32 = 17.0;
+
+fn row_height(item: &Item<'_>) -> f32 {
+    use crate::controls::Check;
+    let iconic = item.icon.is_some()
+        || item.picture.is_some()
+        || matches!(item.check, Check::Current | Check::Box(_));
+    match item.subtitle {
+        Some(_) if iconic => 51.0,
+        Some(_) => 53.0,
+        None if iconic || matches!(item.check, Check::Submenu | Check::Fold(_)) => 36.0,
+        None => crate::controls::ITEM + 2.0,
+    }
 }
 
 /// The menu open, at its place, with its submenu beside its row.
@@ -2119,24 +2290,31 @@ impl<'a> View<'a> {
         // Someone's volumes, in a panel of their own over their rows.
         let panel: Element<'a, Message> = match volumes {
             Some(volumes) => column![
-                backcord_iced_kit::widgets::frost::Frost::new(
-                    [8.0; 4],
-                    container(volumes).width(width).style(menu_panel(theme)),
+                Wrap::new(
+                    backcord_iced_kit::widgets::frost::Frost::new(
+                        [8.0; 4],
+                        container(volumes).width(width).style(menu_panel(theme)),
+                    ),
+                    Tall(&menu.volumes_tall),
                 ),
                 panel
             ]
-            .spacing(8)
+            .spacing(VOLUMES_GAP)
             .into(),
             None => panel,
         };
         // A menu taller than the window scrolls.
         let panel = container(
             scroll_view(panel)
+                .id(ROWS)
                 .height(Length::Shrink)
                 .on_scroll(|viewport| Message::Menu(Event::Scrolled(viewport.absolute_offset().y)))
                 .style(crate::style::scrollbar(theme)),
         )
         .max_height(self.cx.look.window.height - 2.0 * MENU_MARGIN);
+        // Another place is another menu, which opens anew.
+        let key = motion::key(&(menu.at.x.to_bits(), menu.at.y.to_bits()));
+        let panel: Element<'a, Message> = motion::pop(panel, key, Some(menu.at));
         let mut place = Place::new(opaque(panel), menu.at, MENU_MARGIN).anchor(menu.anchor);
         if let (Some(sub), Some(child)) = (menu.sub, sub_child) {
             // Through the frame, the scrollable and the frosted glass under
@@ -2149,7 +2327,9 @@ impl<'a> View<'a> {
             path.push(child);
             // The layout's places are the rows' unscrolled ones.
             let lift = PAD + menu.scrolled;
-            place = place.beside(opaque(self.submenu_view(menu, sub)), path, lift, SUB_GAP);
+            let rows: Element<'a, Message> =
+                motion::pop(self.submenu_view(menu, sub), sub as u64, Some(menu.at));
+            place = place.beside(opaque(rows), path, lift, SUB_GAP);
         }
         Some(place.into())
     }
@@ -2208,7 +2388,9 @@ impl<'a> View<'a> {
                     .width(menu.fit(Some(sub)))
                     .style(menu_panel(theme)),
             ))
+            .id(SUB_ROWS)
             .height(Length::Shrink)
+            .on_scroll(|viewport| Message::Menu(Event::SubScrolled(viewport.absolute_offset().y)))
             .style(crate::style::scrollbar(theme)),
         )
         .max_height(self.cx.look.window.height - 2.0 * MENU_MARGIN)
@@ -2302,4 +2484,17 @@ fn step(rows: &[MenuRow], from: usize, step: usize) -> Option<usize> {
     (0..count)
         .map(|offset| (from + offset * step) % count)
         .find(|&index| !rows[index].disabled)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_menu_taller_than_the_window_scrolls_just_to_the_row_lit() {
+        assert_eq!(shown_from(0.0, 200.0, 40.0, 80.0), None, "in view");
+        assert_eq!(shown_from(0.0, 200.0, 190.0, 226.0), Some(26.0));
+        assert_eq!(shown_from(100.0, 200.0, 60.0, 96.0), Some(60.0));
+        assert_eq!(shown_from(100.0, 200.0, 0.0, 45.0), Some(0.0), "the top");
+    }
 }

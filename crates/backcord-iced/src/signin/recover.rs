@@ -6,7 +6,7 @@
 //! violations with the way to ask a review. Discord's links open its own
 //! pages, which BACKCORD has no window for: the person copies the link
 //! from the email and pastes it here (or BACKCORD is handed it, as the
-//! `discord://` handler). A password reset for an account with two-factor
+//! `discord://` handler: it waits in the field until Continue). A password reset for an account with two-factor
 //! authentication asks for its code, as Discord's "Multi-Factor
 //! Authentication" step does. They are phases of
 //! [`DiscordLink`](backcord_core::application::DiscordLink).
@@ -235,7 +235,7 @@ pub(super) fn panel<'a>(cx: Ctx<'a>) -> Option<Element<'a, Message>> {
                     ),
                 };
                 column![
-                    cx.look.glyph(Icon::Check, 40, theme.live),
+                    cx.look.glyph(Icon::Check, 40, crate::style::good(theme)),
                     text(title).size(18).font(BOLD).color(theme.text),
                     text(body)
                         .size(14)
@@ -315,6 +315,17 @@ fn entry<'a>(cx: Ctx<'a>, entry: Entry<'a>) -> Element<'a, Message> {
         );
         !form.recover.trim().is_empty()
     };
+    // What a link that acts at once does, before Continue.
+    if let Some(does) = backcord_core::discord::email_link_does(&form.recover)
+        && !entry.password
+    {
+        panel = panel.push(
+            text(tr(does))
+                .size(14)
+                .color(theme.text)
+                .width(Length::Fill),
+        );
+    }
     if let Some(error) = entry.error {
         panel = panel
             .push(crate::form::error(theme, backcord_iced_kit::i18n::t(error)).width(Length::Fill));
@@ -323,7 +334,7 @@ fn entry<'a>(cx: Ctx<'a>, entry: Entry<'a>) -> Element<'a, Message> {
         panel = panel.push(
             text(tr("We sent you a new code."))
                 .size(14)
-                .color(theme.live),
+                .color(crate::style::good(theme)),
         );
     }
     panel = panel.push(
@@ -496,7 +507,7 @@ fn suspended<'a>(cx: Ctx<'a>, suspension: &'a Suspension) -> Element<'a, Message
         panel = panel.push(
             text(backcord_iced_kit::i18n::t(notice))
                 .size(14)
-                .color(theme.live)
+                .color(crate::style::good(theme))
                 .width(Length::Fill),
         );
     }

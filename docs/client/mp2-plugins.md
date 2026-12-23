@@ -29,4 +29,6 @@ question at once, or holds the action until the plug-in's own dialog is
 answered. Auto-Save Files looks at each `Event::Timeline` of a direct room
 in `Client::apply` and asks the core to save the files of other people's
 messages sent since BACKCORD started or it was turned on, through `Action::SaveAttachment`; it
-doesn't tell of each file saved.
+doesn't tell of each file saved. A file Suspicious Files would warn of (a
+program, a document with macros, a name that hides what it is) is left for
+the person to save, whether that switch is on or not.

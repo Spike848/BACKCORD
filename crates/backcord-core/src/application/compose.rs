@@ -30,7 +30,7 @@ impl Application {
                 .state
                 .mention_suggestions()
                 .iter()
-                .filter(|candidate| !candidate.group)
+                .filter(|candidate| !candidate.group && crate::mention::starts(candidate, &query))
                 .count()
                 >= MENTION_SUGGESTIONS
             || !self.searched.insert(query.to_lowercase())
@@ -94,7 +94,7 @@ impl Application {
         if !message.can_reply || !self.state.can_write_in(&id) {
             return vec![];
         }
-        let (body, emoji) = chat::reply_snippet(&message.body, message.emoji.clone());
+        let (body, emoji) = chat::reply_snippet(&message.quoted(), message.emoji.clone());
         let reply = Compose::Reply {
             item,
             author: message.author.clone(),
@@ -110,6 +110,44 @@ impl Application {
         vec![]
     }
 
+    /// A message that didn't go, back in its room's composer to be changed:
+    /// its text before what's written there, and its reply unless another is
+    /// open. It's cancelled, so it doesn't go too.
+    pub(super) fn take_back(&mut self, item: String) -> Vec<Effect> {
+        let waits = self.state.unsent.iter().any(|unsent| {
+            unsent.item == item && unsent.editable && unsent.delivery != chat::Delivery::Sending
+        });
+        let (Some(room), Some(message)) = (
+            self.state.room_of(&item).cloned(),
+            self.state.message(&item),
+        ) else {
+            return vec![];
+        };
+        let text = self.state.as_typed(message);
+        if !waits || text.trim().is_empty() || !self.state.can_write_in(&room) {
+            return vec![];
+        }
+        // Discord's flag of a message sent without a notification.
+        let text = if message.flags & (1 << 12) != 0 {
+            format!("@silent {text}")
+        } else {
+            text
+        };
+        let original = message.reply.as_ref().and_then(|reply| reply.item.clone());
+        let mut effects = self.queue_action(item, |room, item| Command::Cancel { room, item });
+        if let Some(original) = original
+            && !self.state.compose.contains_key(&room)
+        {
+            effects.extend(self.reply(original));
+        }
+        let text = match self.state.drafts.get(&room) {
+            Some(written) if !written.trim().is_empty() => format!("{text}\n{written}"),
+            _ => text,
+        };
+        effects.extend(self.set_draft_in(room, text));
+        effects
+    }
+
     /// Opens a message of this account's for editing in place, in a field of
     /// its own: the room's draft and any reply stay as they are.
     pub(super) fn begin_edit(&mut self, item: String) -> Vec<Effect> {
@@ -122,7 +160,7 @@ impl Application {
         if !message.can_edit || !self.state.can_write_in(&room) {
             return vec![];
         }
-        let text = as_typed(message);
+        let text = self.state.as_typed(message);
         self.state.edit = Some(Editing {
             room,
             item,
@@ -147,8 +185,10 @@ impl Application {
             self.state.notice = Some("Silent Edit can't resend a message's files.".into());
             return vec![];
         }
-        let effects = self.begin_edit(item);
-        if let Some(edit) = &mut self.state.edit {
+        let effects = self.begin_edit(item.clone());
+        // One that couldn't open leaves another message's edit as it was:
+        // made silent, saving that one would send it again and delete it.
+        if let Some(edit) = self.state.edit.as_mut().filter(|edit| edit.item == item) {
             edit.silent = true;
         }
         effects
@@ -252,12 +292,15 @@ impl Application {
                     dimensions: None,
                     preview: None,
                     preview_failed: false,
+                    placeholder: None,
+                    shown_size: None,
                     placement: chat::Placement::default(),
                     spoiler: file.spoiler,
                     video: false,
                     gif: None,
                     url: None,
                     description: (!file.description.is_empty()).then(|| file.description.clone()),
+                    ..Default::default()
                 });
                 message.attachments.splice(at..at, added);
                 message.own_files += edit.added.len();
@@ -267,11 +310,7 @@ impl Application {
         }
         // Encrypted Messages: an edit in a chat that sends encrypted goes
         // encrypted too.
-        #[cfg(feature = "discord")]
-        let body = match crate::security::Sealing::of(&edit.room) {
-            Some(sealing) => sealing.seal(&body),
-            None => body,
-        };
+        let body = Self::sealed_body(&edit.room, body);
         self.state.sending = Some(edit.room.clone());
         self.state.notice = None;
         self.state.mention_query = None;
@@ -282,24 +321,39 @@ impl Application {
                 .message(&edit.item)
                 .and_then(|message| message.reply.as_ref())
                 .and_then(|reply| reply.item.clone());
-            return vec![
-                Effect::Backend(Command::Send {
-                    room: edit.room.clone(),
-                    body,
-                    options: chat::SendOptions {
-                        quiet_reply: true,
-                        silent: true,
-                        ..Default::default()
-                    },
-                    reply,
-                    files: Vec::new(),
-                }),
-                Effect::Backend(Command::Delete {
+            // Discord's side deletes the old one once Discord took the new
+            // one: sent together, a new one refused lost both.
+            let replaces = edit
+                .item
+                .strip_prefix("d:")
+                .and_then(|id| id.parse::<u64>().ok());
+            self.silent_edit_sent = true;
+            // It's sent beside the composer, whose draft, files and reply
+            // its answer leaves alone.
+            self.sent_draft = None;
+            self.sent_reply = None;
+            self.sent_parts = 1;
+            self.sent_files.clear();
+            let mut effects = vec![Effect::Backend(Command::Send {
+                room: edit.room.clone(),
+                body,
+                options: chat::SendOptions {
+                    quiet_reply: true,
+                    silent: true,
+                    replaces,
+                    ..Default::default()
+                },
+                reply,
+                files: edit.added.iter().map(outgoing_file).collect(),
+            })];
+            if replaces.is_none() {
+                effects.push(Effect::Backend(Command::Delete {
                     room: edit.room,
                     item: edit.item,
                     scrub: false,
-                }),
-            ];
+                }));
+            }
+            return effects;
         }
         let added = edit.added.iter().map(outgoing_file).collect();
         vec![Effect::Backend(Command::Edit {
@@ -340,11 +394,7 @@ impl Application {
             });
             return vec![];
         }
-        #[cfg(feature = "discord")]
-        let body = match crate::security::Sealing::of(&room) {
-            Some(sealing) => sealing.seal(&body),
-            None => body,
-        };
+        let body = Self::sealed_body(&room, body);
         vec![Effect::Backend(Command::Edit {
             room,
             item,
@@ -414,11 +464,27 @@ impl Application {
         vec![]
     }
 
+    /// `body` as it goes out in a room: encrypted in a chat Encrypted
+    /// Messages sends encrypted.
+    #[cfg_attr(
+        not(feature = "discord"),
+        allow(unused_variables, reason = "only Discord's chats are encrypted here")
+    )]
+    pub(super) fn sealed_body(room: &str, body: String) -> String {
+        #[cfg(feature = "discord")]
+        if let Some(sealing) = crate::security::Sealing::of(room) {
+            return sealing.seal(&body);
+        }
+        body
+    }
+
     /// What a message carries on the wire for text as typed in a room: links
-    /// without tracking, mentions and custom emoji written as Discord has them.
+    /// without tracking, mentions and emoji written as Discord has them.
+    /// Whatever is typed to be sent goes through here: a message, an edit, a
+    /// forum post's first message, and what's added to a forward.
     /// With Fake Nitro, an emoji this account may not use goes as a link to its
     /// picture.
-    fn outgoing_body(&self, room: &str, text: &str) -> String {
+    pub(super) fn outgoing_body(&self, room: &str, text: &str) -> String {
         // Text Replace, in Extra Features: the text as its rules change it,
         // before anything else reads it.
         let replaced = crate::text_replace::apply(text);
@@ -455,15 +521,20 @@ impl Application {
         // The people mentions are wired to are those of the room on
         // screen: a room elsewhere, written to from a notification, has
         // its names left as typed rather than wired to someone else.
-        let wired = if self.state.shows_room(room) {
+        let wired = if self.state.shows_room(room) && text.contains(['@', '#']) {
             mention::wire(&text, &self.state.mention_candidates())
         } else {
             text.into_owned()
         };
         if Network::of(room) == Network::Discord {
             let fake = crate::extras::fake_nitro();
-            let (usable, locked): (Vec<chat::CustomEmoji>, Vec<chat::CustomEmoji>) = self
-                .emoji_sets_in(Some(room), false)
+            // An emoji is written with colons, by its name or its tag.
+            let sets = if wired.contains(':') {
+                self.emoji_sets_in(Some(room), false)
+            } else {
+                Vec::new()
+            };
+            let (usable, locked): (Vec<chat::CustomEmoji>, Vec<chat::CustomEmoji>) = sets
                 .into_iter()
                 .flat_map(|set| set.emoji)
                 .partition(|emoji| emoji.usable);
@@ -475,15 +546,36 @@ impl Application {
             } else {
                 wired
             };
-            if fake.on {
+            let wired = if fake.on {
                 crate::fake_nitro::wire(&wired, &locked, fake)
             } else {
                 wired
-            }
+            };
+            // As Discord keeps it, so what shows while it goes is what comes
+            // back.
+            crate::emoji::unicode(&wired).trim().to_owned()
         } else {
             // A Discord emoji picked into the field, elsewhere by its name.
             chat::named_emoji(&wired).0
         }
+    }
+
+    /// Message Preview: `text` as it'll show once sent in a room, going out
+    /// and coming back as a message does.
+    pub fn preview_text(&self, room: &str, text: &str) -> chat::Topic {
+        let silent = text
+            .strip_prefix("@silent")
+            .filter(|rest| rest.starts_with(char::is_whitespace))
+            .filter(|_| Network::of(room) == Network::Discord);
+        let body = self.outgoing_body(room, silent.unwrap_or(text));
+        if Network::of(room) != Network::Discord {
+            return chat::Topic {
+                body,
+                ..chat::Topic::default()
+            };
+        }
+        let guild = discord::parse_room(room).map(|(guild, _)| guild);
+        self.shown_text(guild, &crate::fake_nitro::shown_text(&body))
     }
 
     /// Whether the Discord account's settings convert emoticons to emoji,
@@ -715,7 +807,9 @@ impl Application {
         if !self.state.can_send_in(&id) {
             return vec![];
         }
-        self.send_made(id)
+        let mut effects = self.send_made(id.clone());
+        self.guide_talked(&id, &mut effects);
+        effects
     }
 
     /// Sends what the composer of a room holds, as the message it makes:
@@ -919,6 +1013,7 @@ impl Application {
                     silent,
                     tts,
                     not_before: self.send_hold,
+                    ..Default::default()
                 },
                 reply: reply.take(),
                 files: if at == last {
@@ -1084,7 +1179,7 @@ impl Application {
         ) else {
             return vec![];
         };
-        let text = as_typed(message);
+        let text = self.state.as_typed(message);
         if text.trim().is_empty() || !self.state.can_write_in(&room) {
             return vec![];
         }
@@ -1168,7 +1263,12 @@ impl Application {
         {
             return Some(crate::discord_text::MAX_CHARS_NITRO);
         }
-        Some(crate::discord_text::MAX_CHARS)
+        #[cfg(feature = "discord")]
+        {
+            Some(crate::discord_text::MAX_CHARS)
+        }
+        #[cfg(not(feature = "discord"))]
+        None
     }
 
     /// Adds files to the selected room's next message, saying why any can't go.
@@ -1191,6 +1291,33 @@ impl Application {
         }
         if let Some(id) = self.state.selected.clone() {
             self.stage_in(id, paths);
+        }
+    }
+
+    /// Adds files to `room`'s next message, where they were chosen, though
+    /// another room may show by now: a notice then says where they wait.
+    pub(super) fn stage_for(&mut self, room: String, paths: Vec<PathBuf>) {
+        if self.state.selected.as_deref() == Some(room.as_str()) {
+            self.stage(paths);
+            return;
+        }
+        if self.state.preview || paths.is_empty() {
+            return;
+        }
+        let Some(name) = self
+            .state
+            .rooms
+            .iter()
+            .find(|listed| listed.id == room && self.state.writable(listed))
+            .map(|listed| listed.name.clone())
+        else {
+            return;
+        };
+        self.stage_in(room, paths);
+        if self.state.notice.is_none() {
+            self.state.notice = Some(format!(
+                "Your files are ready in {name}, for its next message."
+            ));
         }
     }
 
@@ -1255,17 +1382,44 @@ impl AppState {
             .find(|message| message.own && message.can_edit && !message.deleted)
             .map(|message| message.item.clone())
     }
-}
 
-/// A message's text as the composer has it written: its mentions by name,
-/// and its own custom emoji in Discord's form, which the field shows as
-/// their pictures and which names the very ones it had.
-fn as_typed(message: &ChatMessage) -> String {
-    let mut text = mention::as_typed(&message.body, &message.mentions);
-    for emoji in &message.emoji {
-        text = text.replace(&emoji.text, &crate::emoji::tag(emoji));
+    /// A message's text as the composer has it written: its mentions by
+    /// name, and its own custom emoji in Discord's form, which the field
+    /// shows as their pictures and which names the very ones it had.
+    fn as_typed(&self, message: &ChatMessage) -> String {
+        let discord = discord::sender_user(&message.sender).is_some();
+        let candidates = if discord && !message.mentions.is_empty() {
+            self.mention_candidates()
+        } else {
+            Vec::new()
+        };
+        let body = mention::as_typed(&message.body, &message.mentions, |name, tag| {
+            !discord || mention::wire(name, &candidates) == tag
+        });
+        let mut text = String::with_capacity(body.len());
+        let mut at = 0;
+        while let Some(next) = body[at..].chars().next() {
+            // Code, addresses and what a tag was kept from being stay.
+            let kept = crate::links::as_written(&body, at)
+                .or_else(|| crate::emoji::tag_length(&body[at..]).map(|length| at + length));
+            if let Some(end) = kept {
+                text.push_str(&body[at..end]);
+                at = end;
+            } else if next == ':'
+                && let Some(emoji) = message
+                    .emoji
+                    .iter()
+                    .find(|emoji| !emoji.text.is_empty() && body[at..].starts_with(&emoji.text))
+            {
+                text.push_str(&crate::emoji::tag(emoji));
+                at += emoji.text.len();
+            } else {
+                text.push(next);
+                at += next.len_utf8();
+            }
+        }
+        text
     }
-    text
 }
 
 /// A file waiting to go, as the network is handed it.

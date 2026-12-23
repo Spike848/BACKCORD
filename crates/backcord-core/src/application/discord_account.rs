@@ -63,12 +63,16 @@ impl Application {
         if text.is_empty() && emoji.is_none() {
             return self.dispatch(Action::ClearCustomStatus);
         }
+        let mut emoji_animated = false;
         let (emoji, emoji_id) = match emoji {
             Some(name) if name.contains(':') => match self.status_emoji(&name) {
-                Ok(found) => (
-                    Some(found.text.trim_matches(':').to_owned()),
-                    Some(found.id),
-                ),
+                Ok(found) => {
+                    emoji_animated = found.animated;
+                    (
+                        Some(found.text.trim_matches(':').to_owned()),
+                        Some(found.id),
+                    )
+                }
                 Err(error) => {
                     if let Some(editor) = &mut self.state.status_editor {
                         editor.error = Some(error.into());
@@ -82,6 +86,7 @@ impl Application {
             text,
             emoji,
             emoji_id,
+            emoji_animated,
             expires_at_ms: clear_after.at(chrono::Local::now()),
         };
         self.save_status(Some(status))
@@ -121,6 +126,7 @@ impl Application {
         let (room, profile) = (room.id.clone(), dm_profile(room, person.clone()));
         self.state.panel_profile = Some(Arc::new(ProfileView {
             profile,
+            room: Some(room.clone()),
             large: false,
             loading: fetch,
             kept: false,
@@ -207,7 +213,7 @@ impl Application {
                         friend: None,
                         event: false,
                         notice: None,
-                        english_body: false,
+                        english_body: true,
                     }));
                 }
             }
@@ -576,6 +582,17 @@ impl Application {
         ))]
     }
 
+    /// The messages shown made again with what changed here; in the
+    /// preview they're the window's own.
+    pub(super) fn render_again(&self) -> Vec<Effect> {
+        if self.state.preview {
+            return vec![];
+        }
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::RenderAgain,
+        ))]
+    }
+
     /// Mark User: marks `user`, holding the name they show by now (their
     /// local nickname, or a friend's, over theirs), or unmarks them.
     pub(super) fn mark_user(&mut self, user: &str, on: bool) -> Vec<Effect> {
@@ -601,7 +618,7 @@ impl Application {
         #[cfg(not(feature = "discord"))]
         let _ = (user, on);
         self.state.people_changed();
-        vec![]
+        self.render_again()
     }
 
     /// Opens a dialog about a Discord user, from their DM's menu, their
@@ -728,7 +745,7 @@ impl Application {
                 backcord_discord::local_names::set(&user, &text);
                 self.state.person_dialog = None;
                 self.state.people_changed();
-                return vec![];
+                return self.render_again();
             }
             PersonAsk::LocalNote | PersonAsk::LocalFlag => {
                 #[cfg(feature = "discord")]
@@ -745,7 +762,7 @@ impl Application {
                 crate::people_plus::keep(look, &user, &text);
                 self.state.person_dialog = None;
                 self.state.people_changed();
-                return vec![];
+                return self.render_again();
             }
             PersonAsk::Note => DiscordCommand::SetNote { user, note: text },
             PersonAsk::Nickname => DiscordCommand::SetNickname {
@@ -898,6 +915,11 @@ impl Application {
                     .account_decoration
                     .clone_from(&account.decoration);
                 self.state.account_nameplate = account.nameplate.clone().map(Into::into);
+                self.state.account_style = snapshot
+                    .user_id
+                    .as_deref()
+                    .and_then(|me| snapshot.names.read().style(None, me))
+                    .map(Into::into);
             }
             self.state.account_status = Some(match &snapshot.status {
                 Status::Online => "Online".into(),
@@ -906,6 +928,9 @@ impl Application {
             });
         }
         self.state.discord_linked = true;
+        if self.state.discord_user != snapshot.user_id {
+            self.ask_pictures_again();
+        }
         self.state.discord_user.clone_from(&snapshot.user_id);
         self.state.discord_presence =
             Some(snapshot.presence.clone()).filter(|presence| !presence.is_empty());
@@ -958,6 +983,8 @@ impl Application {
                     .map(Effect::Notify)
                     .collect();
             }
+            let same_people = earlier
+                .is_some_and(|earlier| same_friends(&earlier.friend_list, &snapshot.friend_list));
             self.state.friends = snapshot
                 .friend_list
                 .iter()
@@ -973,7 +1000,11 @@ impl Application {
                     since: friend.since,
                 })
                 .collect();
-            self.state.people_changed();
+            if same_people {
+                self.state.friends_moved();
+            } else {
+                self.state.people_changed();
+            }
         }
         self.state.custom_status =
             snapshot
@@ -983,6 +1014,7 @@ impl Application {
                     text: custom.text.clone(),
                     emoji: custom.emoji_name.clone(),
                     emoji_id: custom.emoji_id.clone(),
+                    emoji_animated: custom.emoji_animated,
                     expires_at_ms: custom.expires_at_ms,
                 });
         self.state.discord_show_game = snapshot.show_game;
@@ -1272,6 +1304,7 @@ impl Application {
         // deletions stop, and what Undo Send held waits in its composer.
         let mut effects = self.stop_every_deletion();
         effects.extend(self.sendguard_put_back());
+        self.leave_place(to.is_some());
         self.state.busy = true;
         self.state.notice = Some("Switching accounts...".into());
         effects.push(Effect::Backend(Command::Discord(DiscordCommand::Switch {
@@ -1357,7 +1390,9 @@ impl Application {
         }
         self.state.discord_linked = false;
         self.state.discord_online = false;
-        self.state.discord_user = None;
+        if let Some(user) = self.state.discord_user.take() {
+            self.account_places.forget(&user);
+        }
         // Linked again, its Delete all DMs goes on.
         self.wipe_asked = None;
         self.state.discord_friends = Arc::default();
@@ -1374,6 +1409,7 @@ impl Application {
         self.state.browse = None;
         self.state.mfa.clear();
         self.state.linked = Linked::default();
+        self.state.family = Family::default();
         self.state.bookmarks = Bookmarks::default();
         self.state.friends.clear();
         self.state.friend_requests.clear();
@@ -1390,6 +1426,9 @@ impl Application {
         self.state.discord_activities = Default::default();
         self.state.join_sounds.clear();
         self.state.sound_catalog = None;
+        // Developer Portal's applications and teams, and a change whose
+        // answer won't come now.
+        self.state.mr5_dev.clear();
         // My Account's pages, and what the account was asked to do. They
         // used to stay: after unlinking, or a login Discord refused, My
         // Account showed the old account's email and devices, and an
@@ -1397,8 +1436,84 @@ impl Application {
         self.state.security = Default::default();
         self.state.update_password = false;
         self.state.accepting_agreements = false;
+        self.forget_discord_work();
         effects.extend(self.show_lists());
         effects
+    }
+
+    /// What was written in Discord's rooms and waited to go, and the pages
+    /// and dialogs only its answers fill: with Matrix signed in the window
+    /// stays, and the next account linked would send and show them as its
+    /// own.
+    fn forget_discord_work(&mut self) {
+        let other = |room: &str| Network::of(room) != Network::Discord;
+        self.sendguard_forget_discord();
+        self.scheduled_hold = Default::default();
+        let state = &mut self.state;
+        state.drafts.retain(|room, _| other(room));
+        state.compose.retain(|room, _| other(room));
+        state.staged.retain(|room, _| other(room));
+        // Only Discord's channels have these.
+        state.new_posts.clear();
+        state.channel_dialog = None;
+        state.edit.take_if(|edit| !other(&edit.room));
+        state.sending.take_if(|room| !other(room));
+        state.scheduled = Default::default();
+        state.unsent = Arc::default();
+        state.pending_server_voice.clear();
+        state.slash = Default::default();
+        state.app_commands = Default::default();
+        state.places_used = PlacesUsed {
+            visited: std::mem::take(&mut state.places_used.visited)
+                .into_iter()
+                .filter(|room| other(room))
+                .collect(),
+            ..Default::default()
+        };
+        state.gifs = Default::default();
+        state.favorite_gifs = None;
+        state.favorite_gifs_changed = state.favorite_gifs_changed.wrapping_add(1);
+        state.shop = Default::default();
+        state.inventory = Default::default();
+        state.billing = Default::default();
+        // The Quests page's sort, filters and Questify's settings are this
+        // device's, as in `reset`.
+        let quests = std::mem::take(&mut state.quests);
+        state.quests.sort = quests.sort;
+        state.quests.filters = quests.filters;
+        state.quests.questify = quests.questify.map(|questify| Questify {
+            auto_enroll: false,
+            auto_complete: false,
+            ..questify
+        });
+        state.invite = None;
+        state.join = None;
+        state.explore = None;
+        state.membership = None;
+        state.server_guide = None;
+        state.guide_task = None;
+        state.oauth = None;
+        state.scheduled_event = None;
+        state.events_dialog = None;
+        state.gift = None;
+        state.leave = None;
+        state.group_member = None;
+        state.delete_all = None;
+        state.clean_up = None;
+        state.profile_editor = None;
+        state.report = None;
+        state.app_purchase = None;
+        // The inbox, and the channels shown lately, were the old account's.
+        state.inbox = Inbox::default();
+        state.keyword_hits.retain(|hit| other(&hit.room));
+        self.shown.retain(|shown| other(&shown.room));
+        self.known_channels = None;
+        self.pending_aside = None;
+        self.pending_join = None;
+        self.pending_open.take_if(|room| !other(room));
+        self.starting_dm = false;
+        self.pending_call = None;
+        self.pending_message = None;
     }
 }
 
@@ -1464,6 +1579,23 @@ impl Application {
             self.state.discord_privacy = snapshot.privacy.clone();
         }
     }
+}
+
+/// Whether two lists hold the same friends, looks and all, whatever each
+/// is up to.
+#[cfg(feature = "discord")]
+fn same_friends(
+    before: &[backcord_discord::service::Friend],
+    now: &[backcord_discord::service::Friend],
+) -> bool {
+    before.len() == now.len()
+        && before.iter().zip(now).all(|(was, is)| {
+            was.user_id == is.user_id
+                && was.name == is.name
+                && was.nickname == is.nickname
+                && was.avatar == is.avatar
+                && was.decoration == is.decoration
+        })
 }
 
 /// Each friend playing a game now that they weren't before, while their

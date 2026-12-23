@@ -12,19 +12,29 @@ fn videos_play_in_the_open_room_until_it_closes() {
         dimensions: None,
         preview: None,
         preview_failed: false,
+        placeholder: None,
+        shown_size: None,
         placement: chat::Placement::Message,
         gif: None,
         spoiler: false,
         video,
         url: None,
         description: None,
+        ..Default::default()
     };
     app.apply(Event::Timeline {
         room: "dm".into(),
         messages: timeline(vec![ChatMessage {
             id: "m".into(),
             item: "e:m".into(),
-            attachments: vec![file("notes.txt", false), file("clip.mp4", true)],
+            attachments: vec![
+                file("notes.txt", false),
+                file("clip.mp4", true),
+                chat::Attachment {
+                    url: Some("https://cdn.discordapp.com/attachments/1/2/song.mp3".into()),
+                    ..file("song.mp3", false)
+                },
+            ],
             ..Default::default()
         }]),
     });
@@ -45,6 +55,13 @@ fn videos_play_in_the_open_room_until_it_closes() {
         app.dispatch(warm(1)).as_slice(),
         [Effect::Backend(Command::WarmVideo { room, index: 1, .. })] if room == "dm"
     ));
+    assert!(
+        matches!(
+            app.dispatch(warm(2)).as_slice(),
+            [Effect::Backend(Command::WarmVideo { index: 2, .. })]
+        ),
+        "a sound file is readied too"
+    );
     assert!(matches!(
         app.dispatch(play(1)).as_slice(),
         [Effect::Backend(Command::PlayVideo { room, index: 1, width: 720, .. })] if room == "dm"
@@ -213,12 +230,15 @@ fn a_sound_file_sent_plays_in_place_and_moves_once_its_length_is_known() {
         dimensions: None,
         preview: None,
         preview_failed: false,
+        placeholder: None,
+        shown_size: None,
         placement: chat::Placement::Message,
         spoiler: false,
         video: false,
         gif: None,
         url: Some(format!("https://cdn/{name}").into()),
         description: None,
+        ..Default::default()
     };
     app.apply(Event::Timeline {
         room: "dm".into(),
@@ -270,12 +290,15 @@ fn an_image_under_the_pointer_is_fetched_ahead_for_the_viewer() {
         dimensions: Some((800, 600)),
         preview: None,
         preview_failed: false,
+        placeholder: None,
+        shown_size: None,
         placement: chat::Placement::Message,
         spoiler: false,
         video: false,
         gif: None,
         url: None,
         description: None,
+        ..Default::default()
     };
     app.apply(Event::Timeline {
         room: "dm".into(),
@@ -316,8 +339,49 @@ fn an_image_under_the_pointer_is_fetched_ahead_for_the_viewer() {
             index: 0
         })
         .is_empty(),
-        "the viewer is open"
+        "the viewer has it"
     );
+    // The viewer fetches the next of its message's pictures ahead.
+    let mut messages = (*app.state.messages).clone();
+    let message = Arc::make_mut(&mut messages[0]);
+    let second = message.attachments[0].clone();
+    message.attachments.push(second);
+    app.state.messages = Arc::new(messages);
+    assert!(matches!(
+        app.dispatch(Action::ImageAhead {
+            item: "d:1".into(),
+            index: 1
+        })
+        .as_slice(),
+        [Effect::Backend(Command::ViewImage {
+            ahead: true,
+            index: 1,
+            ..
+        })]
+    ));
+}
+
+/// The viewer lets go of the pictures furthest from the one shown once
+/// they take too much, and never of the one shown.
+#[test]
+fn the_viewer_keeps_a_few_large_pictures() {
+    let large = || {
+        let bytes = 40 * 1024 * 1024;
+        Ok(Arc::new(chat::Picture {
+            rgba: chat::Pixels::new(0, 0, vec![0; bytes]),
+            ..Default::default()
+        }))
+    };
+    let mut viewer = Viewer {
+        index: 2,
+        ..Default::default()
+    };
+    for index in [0, 1, 2, 3] {
+        viewer.keep(index, large());
+    }
+    let mut kept: Vec<usize> = viewer.pictures.keys().copied().collect();
+    kept.sort_unstable();
+    assert_eq!(kept, [1, 2, 3]);
 }
 
 #[test]
@@ -330,12 +394,15 @@ fn the_viewer_steps_through_a_messages_images() {
         dimensions: None,
         preview: None,
         preview_failed: false,
+        placeholder: None,
+        shown_size: None,
         placement: chat::Placement::Message,
         gif: None,
         spoiler: false,
         video: false,
         url: None,
         description: None,
+        ..Default::default()
     };
     app.apply(Event::Timeline {
         room: "dm".into(),
@@ -412,12 +479,15 @@ fn a_picture_with_an_address_is_copied_to_the_clipboard() {
         dimensions: None,
         preview: None,
         preview_failed: false,
+        placeholder: None,
+        shown_size: None,
         placement: chat::Placement::Message,
         gif: None,
         spoiler: false,
         video: false,
         url: url.map(Into::into),
         description: None,
+        ..Default::default()
     };
     app.apply(Event::Timeline {
         room: "dm".into(),
@@ -479,6 +549,7 @@ fn asks_once_for_the_pictures_on_screen() {
                 user_id: member.into(),
                 name: member.into(),
                 avatar: format!("{member}.png"),
+                decoration: None,
                 muted: false,
                 deafened: false,
                 streaming: false,
@@ -548,12 +619,15 @@ fn a_text_files_preview_loads_once_shown_and_goes_when_hidden() {
         dimensions: None,
         preview: None,
         preview_failed: false,
+        placeholder: None,
+        shown_size: None,
         placement: chat::Placement::Message,
         gif: None,
         spoiler: false,
         video: false,
         url: Some(format!("https://cdn.example/{name}").into()),
         description: None,
+        ..Default::default()
     };
     app.apply(Event::Timeline {
         room: "dm".into(),

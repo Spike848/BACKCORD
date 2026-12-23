@@ -68,8 +68,20 @@ pub enum Event {
     Front,
     /// A chat window: the BACKCORD that opened it ended.
     ParentGone,
+    /// A chat window: the main window is on another account now.
+    Close,
     /// A chat window's Stay on Top, or Remove From Top.
     OnTop(bool),
+    /// A chat window: App Lock locked the main window, with its settings as
+    /// they are there now. `idle` when it was for the time without use,
+    /// which this window has its own of.
+    Lock {
+        idle: bool,
+        after: usize,
+        hash: String,
+    },
+    /// A chat window: the main window's lock was opened with its password.
+    Unlock,
 }
 
 /// A chat window's place as `chatwin.json` keeps it: its size in the
@@ -109,9 +121,94 @@ impl Open {
 
     /// Asks it to come to the front.
     fn front(&mut self) {
+        self.tell("front");
+    }
+
+    /// Writes it a line, which [`told_line`] reads there.
+    fn tell(&mut self, line: &str) {
+        #[cfg(test)]
+        TOLD.with_borrow_mut(|told| told.push(line.to_owned()));
         if let Some((_, pipe)) = &mut self.process {
-            writeln!(pipe, "front").and_then(|()| pipe.flush()).ok();
+            writeln!(pipe, "{line}").and_then(|()| pipe.flush()).ok();
         }
+    }
+}
+
+/// App Lock locked this window: the chat windows lock too, or with
+/// `idle`, each that was idle as long.
+pub fn tell_locked(prefs: &Prefs, idle: bool) {
+    let Some(hash) = &prefs.app_lock_password_hash else {
+        return;
+    };
+    let after = prefs
+        .app_lock_after
+        .unwrap_or(crate::app_lock::AFTER_DEFAULT);
+    let word = if idle { "idle" } else { "lock" };
+    tell_all(&format!("{word} {after} {hash}"));
+}
+
+/// The lock was opened here with its password: the chat windows' too.
+pub fn tell_unlocked() {
+    tell_all("unlock");
+}
+
+fn tell_all(line: &str) {
+    WINDOWS.with_borrow_mut(|windows| {
+        for open in windows.values_mut() {
+            open.tell(line);
+        }
+    });
+}
+
+/// The main window's account changed: its chat windows, which are the one's
+/// before, close, and don't open again as the next one's.
+fn close_others(app: &App) {
+    let Some(user) = &app.client.state().discord_user else {
+        return;
+    };
+    let before = ACCOUNT.with_borrow_mut(|account| {
+        if account.as_ref() == Some(user) {
+            None
+        } else {
+            account.replace(user.clone())
+        }
+    });
+    if before.is_none() {
+        return;
+    }
+    tell_all("close");
+    let windows = WINDOWS.with_borrow_mut(std::mem::take);
+    for (child, pipe) in windows.into_values().filter_map(|open| open.process) {
+        // Its pipe closed, it ends whether or not it read that. Waited for,
+        // or it stays listed as a process.
+        drop(pipe);
+        let waited = std::thread::Builder::new()
+            .name("backcord-chatwin".into())
+            .stack_size(64 * 1024)
+            .spawn(move || {
+                let mut child = child;
+                child.wait().ok();
+            });
+        if let Err(error) = waited {
+            tracing::warn!(%error, "a chat window's end isn't waited for");
+        }
+    }
+    update_kept(app.client.root(), |kept| kept.open.clear());
+}
+
+/// What a line from the main window asks of a chat window.
+fn told_line(line: &str) -> Option<Event> {
+    let mut words = line.trim().splitn(3, ' ');
+    match words.next()? {
+        "front" => Some(Event::Front),
+        "unlock" => Some(Event::Unlock),
+        "close" => Some(Event::Close),
+        word @ ("lock" | "idle") => Some(Event::Lock {
+            idle: word == "idle",
+            after: words.next()?.parse().ok()?,
+            hash: words.next()?.to_owned(),
+        }),
+        _ => None,
     }
 }
 
@@ -133,6 +230,8 @@ thread_local! {
     /// The main window's chat windows, by conversation, and whether those
     /// kept were opened again at this start.
     static WINDOWS: RefCell<HashMap<String, Open>> = RefCell::new(HashMap::new());
+    /// The Discord account the main window was last on, by user id.
+    static ACCOUNT: RefCell<Option<String>> = const { RefCell::new(None) };
     static RESTORED_ONCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -154,6 +253,7 @@ pub fn set_child(room: Option<&str>) {
 #[cfg(test)]
 pub fn forget_start() {
     RESTORED_ONCE.set(false);
+    ACCOUNT.set(None);
     WINDOWS.with_borrow_mut(HashMap::clear);
 }
 
@@ -443,6 +543,11 @@ fn spawn(root: &Path, room: &str, preview: bool) -> std::io::Result<Open> {
             "software"
         },
     ]);
+    // It goes the way this one does (`tunnel.rs`).
+    match backcord_core::discord::network_env() {
+        Some((name, network)) => command.env(name, network),
+        None => command.env_remove("BACKCORD_WORKER_NETWORK"),
+    };
     let mut child = command
         .arg("--data-dir")
         .arg(root)
@@ -494,6 +599,8 @@ fn spawn(root: &Path, room: &str, preview: bool) -> std::io::Result<Open> {
 
 #[cfg(test)]
 thread_local! {
+    /// The lines this test's thread wrote its chat windows.
+    pub static TOLD: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     /// The chat windows this test's thread asked for.
     pub static SPAWNED: RefCell<Vec<(PathBuf, String, bool)>> = const { RefCell::new(Vec::new()) };
 }
@@ -548,6 +655,7 @@ pub fn sync(app: &App) -> Task<Message> {
         }
         return Task::none();
     }
+    close_others(app);
     if !ready || !on(&app.layout.prefs) || RESTORED_ONCE.replace(true) {
         return Task::none();
     }
@@ -584,7 +692,27 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             tracing::info!("the BACKCORD that opened this chat window ended");
             app.quit()
         }
-        Event::Front | Event::ParentGone => Task::none(),
+        Event::Close if is_child() => {
+            tracing::info!("the main window is on another account; this chat window closes");
+            app.quit()
+        }
+        Event::Lock { idle, after, hash } if is_child() => {
+            // This window's settings are those of when it opened.
+            let prefs = &mut app.layout.prefs;
+            prefs.app_lock = Some(true);
+            prefs.app_lock_after = Some(after);
+            prefs.app_lock_password_hash = Some(hash);
+            let event = if idle {
+                crate::app_lock::Event::Check
+            } else {
+                crate::app_lock::Event::LockNow
+            };
+            crate::app_lock::update(app, event)
+        }
+        Event::Unlock if is_child() => crate::app_lock::open(app),
+        Event::Front | Event::ParentGone | Event::Close | Event::Lock { .. } | Event::Unlock => {
+            Task::none()
+        }
         Event::OnTop(on_top) => {
             if !is_child() {
                 return Task::none();
@@ -667,6 +795,7 @@ pub fn start_child(app: &mut App) -> Task<Message> {
     let zoom = app.shell.zoom;
     app.shell.own_title_bar = false;
     app.shell.gpu_notice = false;
+    app.shell.settings_notice = None;
     app.shell.maximized = false;
     app.shell.position = kept.and_then(|place| place.position);
     app.shell.size = Some(match kept.filter(|_| !app.shell.fixed_size) {
@@ -695,7 +824,9 @@ pub fn start_child(app: &mut App) -> Task<Message> {
         .spawn(move || {
             for line in std::io::stdin().lock().lines() {
                 let Ok(line) = line else { break };
-                if line.trim() == "front" && sender.send(Event::Front).is_err() {
+                if let Some(event) = told_line(&line)
+                    && sender.send(event).is_err()
+                {
                     return;
                 }
             }
@@ -808,6 +939,22 @@ mod tests {
         assert_eq!(focus_line("focus 1"), Some(true));
         assert_eq!(focus_line("focus 0\r"), Some(false));
         assert_eq!(focus_line("2026-12-08 INFO starting"), None);
+    }
+
+    #[test]
+    fn a_chat_window_reads_what_the_main_one_tells_it() {
+        assert!(matches!(told_line("front\r"), Some(Event::Front)));
+        assert!(matches!(told_line("unlock"), Some(Event::Unlock)));
+        assert!(matches!(told_line("close"), Some(Event::Close)));
+        assert!(matches!(
+            told_line("idle 2 a$b"),
+            Some(Event::Lock { idle: true, after: 2, hash }) if hash == "a$b"
+        ));
+        assert!(matches!(
+            told_line("lock 0 a$b"),
+            Some(Event::Lock { idle: false, .. })
+        ));
+        assert!(told_line("lock").is_none() && told_line("other").is_none());
     }
 
     #[test]

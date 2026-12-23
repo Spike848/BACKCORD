@@ -428,6 +428,152 @@ fn a_voice_channel_this_account_isnt_in_offers_to_join() {
     assert!(shows(&app, &description));
 }
 
+/// A channel offered to join shows who is in it, counting those whose faces
+/// don't fit, and says when it's full.
+#[test]
+fn a_voice_channels_join_shows_who_is_there_and_when_its_full() {
+    let (mut app, _folder, room) = in_call();
+    let _ = crate::call::update(&mut app, Event::Leave);
+    let fill = |app: &mut App, count: usize| {
+        change(app, |state| {
+            let lounge = state.rooms.iter_mut().find(|found| found.id == room);
+            let lounge = std::sync::Arc::make_mut(lounge.expect("the Lounge"));
+            lounge.voice_limit = 20;
+            lounge.people = (0..count)
+                .map(|at| backcord_core::chat::VoicePerson {
+                    id: at.to_string(),
+                    name: format!("Person {at}"),
+                    ..Default::default()
+                })
+                .collect();
+        });
+    };
+    fill(&mut app, 3);
+    assert!(shows(&app, "Join voice"));
+    assert!(!shows(&app, "This voice channel is full."));
+    fill(&mut app, 20);
+    assert!(shows(&app, "+13"), "seven faces, and the others counted");
+    assert!(shows(&app, "This voice channel is full."));
+}
+
+/// A DM's call ringing while Settings covers the window shows over it, also
+/// the open DM's, whose own panel is under it; it's answered with the
+/// camera too.
+#[test]
+fn a_call_ringing_shows_over_settings() {
+    use crate::app::Message;
+    let (mut app, _folder) = preview();
+    app.client.dispatch(Action::Open("riley".into()));
+    let _ = app.sync();
+    change(&mut app, |state| {
+        let riley = state.rooms.iter_mut().find(|room| room.id == "riley");
+        let riley = std::sync::Arc::make_mut(riley.expect("Riley's DM"));
+        riley.capabilities.dm_calls = true;
+        riley.incoming = true;
+    });
+    assert!(crate::call::dm::incoming_view(&app).is_none(), "its panel");
+    assert!(shows(&app, "Accept"));
+    let _ = app.update(Message::Settings(crate::settings::Event::Open(
+        crate::settings::Section::Appearance,
+    )));
+    assert!(crate::call::dm::incoming_view(&app).is_some());
+    for label in ["Incoming call", "Decline", "Accept", "Video"] {
+        assert!(shows(&app, label), "{label}");
+    }
+    // Offline it can't be answered, nor known to ring still.
+    change(&mut app, |state| {
+        state.preview = false;
+        state.discord_online = false;
+    });
+    assert!(crate::call::ringing(app.client.state()).next().is_none());
+}
+
+/// While the call's connection comes back, the line over its stage says so
+/// and its people stay, rather than say this account is alone.
+#[test]
+fn a_call_coming_back_says_so_over_its_stage() {
+    let (mut app, _folder, _) = in_call();
+    change(&mut app, |state| {
+        state.voice.participants.truncate(1);
+        state.voice.phase = voice::Phase::Reconnecting;
+    });
+    let line = crate::call::stage::voice_description(&app);
+    assert_eq!(line, "Reconnecting voice...");
+    assert!(shows(&app, &line));
+    change(&mut app, |state| {
+        state.voice.phase = voice::Phase::Connected;
+    });
+    assert!(crate::call::stage::voice_description(&app).starts_with("You're here alone."));
+}
+
+/// With several streams watched, the bar's "..." opens the menu of the one
+/// shown large, not the first watched.
+#[test]
+fn the_bars_stream_menu_is_of_the_stream_shown_large() {
+    use crate::app::Message;
+    use crate::call::stage::{Slot, on_stage, stage};
+    let (mut app, _folder, _) = in_call();
+    change(&mut app, |state| {
+        for id in ["bob", "carl"] {
+            let mut other = state.voice.participants[0].clone();
+            other.id = id.into();
+            other.person = id.into();
+            other.user = id.into();
+            other.local = false;
+            other.streaming = true;
+            state.voice.participants.push(other);
+            state.voice.watching.push(voice::Watching {
+                user: id.into(),
+                name: id.into(),
+                opening: false,
+                frames: None,
+                viewers: Vec::new(),
+                quality: None,
+                paused: false,
+            });
+        }
+    });
+    let place = stage(&app).0.iter().position(|slot| match slot {
+        Slot::Stream(index) => on_stage(&app.client.state().voice)[*index].id == "carl",
+        _ => false,
+    });
+    let _ = app.update(Message::Call(Event::Focus(place)));
+    let _ = app.update(Message::Call(Event::Theatre(true)));
+    let frame = app.shell.frame;
+    let mut ui = iced_test::Simulator::with_size(Default::default(), frame, app.view());
+    let mut x = 4.0;
+    while x < frame.width {
+        ui.point_at(Point::new(x, frame.height - 16.0 - 26.0));
+        let _ = ui.simulate(iced_test::simulator::click());
+        x += 12.0;
+    }
+    let menus: Vec<String> = ui
+        .into_messages()
+        .filter_map(|message| match message {
+            Message::Call(Event::StreamMenu(user)) => Some(user),
+            _ => None,
+        })
+        .collect();
+    assert!(!menus.is_empty(), "the bar has the stream's menu");
+    assert!(menus.iter().all(|user| user == "carl"), "{menus:?}");
+}
+
+/// The stream ending while its Switch window is open: what's picked then
+/// goes live anew, rather than switch a stream that isn't there.
+#[test]
+fn a_stream_ended_while_switching_goes_live_anew() {
+    use crate::call::ShareEvent;
+    let (mut app, _folder, _) = in_call();
+    let _ = crate::call::update(&mut app, Event::Open(Popup::Share));
+    let count = app.call.share_listing.expect("listing");
+    let _ = crate::call::update(&mut app, listed(count));
+    app.call.share.as_mut().expect("the window").switching = true;
+    app.call.shared_before = false;
+    let _ = crate::call::update(&mut app, Event::Share(ShareEvent::Go));
+    assert!(app.call.shared_before, "it went live");
+    assert!(app.call.share.is_none());
+}
+
 #[test]
 fn someones_tile_right_clicked_sets_their_volume_and_keeps_it() {
     let (mut app, folder, room) = in_call();
@@ -474,6 +620,116 @@ fn someones_tile_right_clicked_sets_their_volume_and_keeps_it() {
         backcord_core::volume::to_slider(backcord_core::volume::Kind::Voice.default_gain());
     let _ = crate::call::update(&mut app, Event::Volume(false, default.round() as u32, true));
     assert!(stored().is_empty());
+}
+
+/// Someone else in the preview's call, by a name of the test's own: the
+/// volumes are one table for every window.
+fn with_person(person: &str) -> (App, tempfile::TempDir) {
+    let (mut app, folder, room) = in_call();
+    super::change(&mut app, |state| {
+        let mut other = state.voice.participants[0].clone();
+        other.id = format!("preview-{person}");
+        other.person = person.into();
+        other.user = "Carla".into();
+        other.local = false;
+        state.voice.participants.push(other);
+    });
+    let at = Point::new(400.0, 300.0);
+    let _ = crate::call::update(&mut app, Event::Person(room, person.into(), at));
+    assert!(app.win.menu.is_some());
+    (app, folder)
+}
+
+#[test]
+fn someones_volume_at_0_100_and_the_top_holds_after_a_restart() {
+    use backcord_core::volume::{Kind, MAX, get, set};
+    let person = "volume-ends";
+    let (mut app, folder) = with_person(person);
+    let stored = || crate::layout::Layout::read(folder.path()).voice.volumes;
+    let _ = crate::call::update(&mut app, Event::Volume(false, 100, true));
+    assert_eq!(get(Kind::Voice, person), 1.0, "as they come");
+    assert!(stored().is_empty());
+    // Over the top is the top.
+    let _ = crate::call::update(&mut app, Event::Volume(false, 9999, true));
+    assert!((get(Kind::Voice, person) - 3.991).abs() < 1e-3);
+    assert!(get(Kind::Voice, person) <= MAX);
+    let shown = app.win.menu.as_ref().and_then(|menu| menu.volumes.as_ref());
+    assert_eq!(shown.map(|volumes| volumes.voice), Some(400));
+    let _ = crate::call::update(&mut app, Event::Volume(false, 0, true));
+    assert_eq!(get(Kind::Voice, person), 0.0, "silent");
+    assert_eq!(stored().get(person), Some(&0.0));
+    // The stream's is its own.
+    assert_eq!(get(Kind::Stream, person), Kind::Stream.default_gain());
+    // Started again, before they join.
+    drop(app);
+    set(Kind::Voice, person, 1.0);
+    let _app = super::start(&folder, true);
+    assert_eq!(get(Kind::Voice, person), 0.0, "still silent");
+}
+
+#[test]
+fn a_volume_still_moving_as_its_menu_goes_is_kept() {
+    let person = "volume-left";
+    let (mut app, folder) = with_person(person);
+    let stored = || crate::layout::Layout::read(folder.path()).voice.volumes;
+    let _ = crate::call::update(&mut app, Event::Volume(false, 0, false));
+    let _ = app.settle();
+    assert!(stored().is_empty(), "its menu shows: the drag goes on");
+    // Escape, or the call going, with the handle held.
+    app.win.menu = None;
+    let _ = app.settle();
+    assert_eq!(stored().get(person), Some(&0.0), "as it's heard");
+    // The button lifts after: nothing more to say.
+    let _ = crate::call::update(&mut app, Event::Volume(false, 80, true));
+    assert_eq!(stored().get(person), Some(&0.0));
+}
+
+#[test]
+fn both_of_someones_volumes_moved_at_once_are_kept_also_as_it_quits() {
+    use backcord_core::volume::{Kind, get};
+    let person = "volume-both";
+    let (mut app, folder) = with_person(person);
+    let stored = || {
+        let voice = crate::layout::Layout::read(folder.path()).voice;
+        let of = |kept: &std::collections::BTreeMap<String, f32>| kept.get(person).copied();
+        (of(&voice.volumes), of(&voice.stream_volumes))
+    };
+    // The wheel over one, then the other before the first was still.
+    let _ = crate::call::update(&mut app, Event::Volume(false, 0, false));
+    let _ = crate::call::update(&mut app, Event::Volume(true, 200, false));
+    assert_eq!(stored(), (Some(0.0), None));
+    // Quit with the second still held, its menu open.
+    let _ = app.quit();
+    assert_eq!(stored(), (Some(0.0), Some(get(Kind::Stream, person))));
+}
+
+/// A stream's default isn't a whole number: the slider's nearest is it, and
+/// the numbers beside that are themselves.
+#[test]
+fn a_streams_volume_beside_its_default_is_its_own() {
+    use backcord_core::volume::{Kind, get, to_slider};
+    let person = "volume-beside";
+    let (mut app, _folder) = with_person(person);
+    let default = Kind::Stream.default_gain();
+    let shown = to_slider(default).round() as u32;
+    for (value, own) in [(shown, false), (shown + 1, true), (shown - 1, true)] {
+        let _ = crate::call::update(&mut app, Event::Volume(true, value, true));
+        assert_eq!(get(Kind::Stream, person) != default, own, "{value}");
+        assert_eq!(to_slider(get(Kind::Stream, person)).round() as u32, value);
+    }
+}
+
+#[test]
+fn a_devices_volume_still_moving_as_its_menu_goes_is_kept() {
+    let (mut app, folder) = preview();
+    let _volumes = crate::layout::tests::hold_volumes();
+    let stored = || crate::layout::Layout::read(folder.path()).voice;
+    let _ = crate::call::update(&mut app, Event::DeviceVolume(false, 0, false));
+    assert_eq!(backcord_core::volume::speakers(), 0.0);
+    assert_eq!(stored().speaker_volume, None);
+    crate::call::popups::close_popup(&mut app);
+    assert_eq!(stored().speaker_volume, Some(0));
+    crate::layout::Voice::default().play_volumes();
 }
 
 /// The call's details are at most `width` wide and inside the window, and
@@ -567,6 +823,7 @@ fn the_signal_opens_the_connections_details_with_their_tabs() {
                 round_trip_ms: Some(48),
                 lowest_ms: Some(40),
             }),
+            privacy_code: Some("999998888877777666665555544444".into()),
         }),
         incoming: vec![voice::IncomingVideo {
             user: "8".into(),
@@ -736,12 +993,26 @@ fn the_signal_opens_the_connections_details_with_their_tabs() {
     assert_eq!(app.call.details.tab, LinkTab::Privacy);
     assert!(shows(&app, "Voice Privacy Code"));
     assert!(shows(&app, "67890"));
+    // The shared screen's, which its viewers see too.
+    assert!(shows(&app, "Stream Privacy Code"));
+    assert!(shows(&app, "Your screen"));
+    assert!(shows(&app, "88888"));
     let _ = crate::call::update(&mut app, Event::Link(LinkEvent::Copy));
     assert!(shows(&app, "Copied"));
     let _ = crate::call::update(&mut app, Event::Link(LinkEvent::CopiedDone));
     assert!(shows(&app, "Copy"));
     // Each other person's code, to verify them by, remembered with their
-    // key; a key changed since says so.
+    // key; a key changed since says so. Under the stream's codes, a scroll
+    // down; without a stream, at once.
+    if let Some(stream) = app
+        .call
+        .details
+        .stats
+        .as_mut()
+        .and_then(|stats| stats.stream.as_mut())
+    {
+        stream.privacy_code = None;
+    }
     assert!(shows(&app, "Verify People"));
     assert!(shows(
         &app,
@@ -1064,7 +1335,7 @@ fn a_camera_pops_out_into_its_own_window_and_back() {
     app.video.put("preview-bob", (64, 36));
     let frame = app.shell.frame;
     let _ = crate::call::update(&mut app, Event::PopOut("preview-bob".into()));
-    let id = app.call.popout.as_ref().expect("popped out").id;
+    let id = app.call.popouts[0].id;
     assert_ne!(Some(id), app.shell.window, "a window of its own");
     assert_eq!(app.title(id), "Bob - BACKCORD");
     assert!(crate::call::stage::corner(&app) == crate::call::stage::Pip::None);
@@ -1089,23 +1360,42 @@ fn a_camera_pops_out_into_its_own_window_and_back() {
     );
     assert!(ui.find("Bob").is_ok(), "its name, under the pointer");
     drop(ui);
-    let _ = crate::call::update(&mut app, Event::PopoutOnTop(true));
-    assert!(app.call.popout.as_ref().unwrap().on_top);
+    let _ = crate::call::update(&mut app, Event::PopoutOnTop(id, true));
+    assert!(app.call.popouts[0].on_top);
+    // Asked for again, it comes to the front; another has its own window.
+    let _ = crate::call::update(&mut app, Event::PopOut("preview-bob".into()));
+    assert_eq!(app.call.popouts.len(), 1);
+    super::change(&mut app, |state| {
+        let mut amy = state.voice.participants[0].clone();
+        amy.id = "preview-amy".into();
+        amy.person = "amy".into();
+        amy.user = "Amy".into();
+        amy.local = false;
+        amy.video = Some(backcord_core::picture::Feed::new());
+        state.voice.participants.push(amy);
+    });
+    let _ = crate::call::update(&mut app, Event::PopOut("preview-amy".into()));
+    assert_eq!(app.call.popouts.len(), 2);
+    let amy = app.call.popouts[1].id;
+    assert_eq!(app.title(amy), "Amy - BACKCORD");
+    assert_eq!(app.title(id), "Bob - BACKCORD");
+    let _ = crate::call::update(&mut app, Event::PopIn(amy));
+    assert!(!crate::call::popout::is_popout(&app, amy), "hers alone");
     // Its close button returns it.
     let _ = app.update(crate::app::Message::Shell(
         crate::shell::Event::CloseRequested(id),
     ));
-    assert!(app.call.popout.is_none());
+    assert!(app.call.popouts.is_empty());
     // Out again, it closes by itself as the camera goes.
     let _ = crate::call::update(&mut app, Event::PopOut("preview-bob".into()));
-    assert!(app.call.popout.is_some());
+    assert_eq!(app.call.popouts.len(), 1);
     super::change(&mut app, |state| {
         state
             .voice
             .participants
             .retain(|person| person.id != "preview-bob");
     });
-    assert!(app.call.popout.is_none());
+    assert!(app.call.popouts.is_empty());
 }
 
 #[test]
@@ -1190,6 +1480,63 @@ fn a_camera_stays_steady_as_people_come_and_go() {
     assert_eq!(app.call.scrolled, 0.0, "nothing to scroll");
 }
 
+/// The decorations of those in the call show round their avatars and play
+/// while it's in sight, one picture for all who wear the same; Reduce
+/// motion holds them still, and hidden ones aren't asked for.
+#[test]
+fn decorations_play_on_the_calls_tiles_one_picture_for_all_who_share_it() {
+    let (mut app, _folder, _) = in_call();
+    let still = "https://cdn.discordapp.com/media/v1/collectibles-shop/9/static";
+    let playing = crate::looks::animated_url(still);
+    let moves = super::animated_emoji();
+    let (at, picture) = (playing.clone(), moves.clone());
+    super::change(&mut app, move |state| {
+        let mut you = state.voice.participants[0].clone();
+        you.video = None;
+        you.decoration = Some(still.into());
+        // Five people, so the grid has more than one row: one a bot, who
+        // wears none.
+        state.voice.participants = (0..5)
+            .map(|index| {
+                let mut person = you.clone();
+                if index > 0 {
+                    person.id = format!("preview-{index}");
+                    person.person = format!("someone-{index}");
+                    person.user = format!("Someone {index}");
+                    person.local = false;
+                }
+                if index == 4 {
+                    person.decoration = None;
+                }
+                person
+            })
+            .collect();
+        state.pictures.insert(at, picture);
+    });
+    assert_eq!(
+        crate::call::stage::decorations(&app),
+        [still; 4],
+        "all but the bot's"
+    );
+    let asked = |app: &App, url: &str| app.pictures_shown(false).iter().any(|got| got == url);
+    assert!(asked(&app, still) && asked(&app, &playing));
+    let players = |app: &App| {
+        super::redraw(app);
+        let address = std::sync::Arc::as_ptr(&moves) as usize;
+        let keys = app.win.pictures.players.keys();
+        keys.iter().filter(|key| key.0 == address).count()
+    };
+    app.layout.prefs.animate = crate::layout::Animate::Always;
+    assert_eq!(players(&app), 1, "one for the four who wear it");
+    app.layout.prefs.reduce_motion = Some(true);
+    assert_eq!(players(&app), 0, "still");
+    assert!(asked(&app, still) && !asked(&app, &playing));
+    app.layout.prefs.reduce_motion = None;
+    super::change(&mut app, |state| state.cosmetics.decorations = false);
+    assert!(!asked(&app, still) && !asked(&app, &playing));
+    assert_eq!(players(&app), 0, "turned off");
+}
+
 /// Whether a camera's placeholder shows on the stage.
 fn loading(app: &App) -> bool {
     let mut ui =
@@ -1239,6 +1586,7 @@ fn the_call_this_account_is_in_lists_it_first_under_its_channel() {
         id: id.into(),
         name: name.into(),
         avatar: None,
+        decoration: None,
         muted: false,
         deafened: false,
         server_muted: false,
@@ -1343,6 +1691,7 @@ fn switching_with_only_the_systems_dialog_opens_it_with_no_menu() {
         gear: false,
         notify: false,
         in_server: true,
+        glancing: None,
     };
     assert!(share(true, true, &[]).dialog_alone());
     assert!(
@@ -1403,6 +1752,7 @@ fn go_lives_gear_offers_hiding_the_preview_and_telling_friends() {
             gear: true,
             notify: false,
             in_server,
+            glancing: None,
         });
         app.call.popup = Some(Popup::Share);
     };
@@ -1523,7 +1873,7 @@ fn a_voice_channels_call_goes_full_screen_with_its_chat_beside_it() {
 #[test]
 fn the_full_screen_calls_controls_show_while_the_pointer_moves() {
     use crate::app::Message;
-    use crate::call::stage::controls_awake;
+    use crate::call::stage::{controls_awake, controls_away};
     use iced::{Settings, mouse};
     use iced_test::Simulator;
     use std::time::{Duration, Instant};
@@ -1537,6 +1887,7 @@ fn the_full_screen_calls_controls_show_while_the_pointer_moves() {
     app.call.stirred = still();
     let _ = app.update(Message::Call(Event::Rest));
     assert!(!controls_awake(&app), "gone once the pointer is still");
+    assert!(controls_away(&app), "and the pointer with them");
     // The pointer moving over the call brings them back.
     let frame = app.shell.frame;
     interact(&mut app, |ui| {
@@ -1817,6 +2168,7 @@ fn a_stage_shows_its_topic_speakers_and_audience() {
             streaming: false,
             video: None,
             avatar: None,
+            decoration: None,
             audience,
             requested_to_speak: hand.then_some(1),
         };
@@ -1901,6 +2253,7 @@ fn a_stages_audience_searches_counts_hands_and_welcomes() {
             streaming: false,
             video: None,
             avatar: None,
+            decoration: None,
             audience,
             requested_to_speak: hand.then_some(1),
         };
@@ -2045,6 +2398,8 @@ fn flaming_buttons_burn_hold_still_and_keep_their_states() {
     const WIDTH: f32 = 300.0;
     const ROOM: f32 = 320.0;
     let (mut app, _folder, _) = in_call();
+    // The theme's own orange would pass for fire.
+    super::green_rings(&mut app);
     // The account row as it is without Mic Test Button, on until turned off.
     app.layout.prefs.mic_test_button = Some(false);
     // Call Timer's clock ticks in the dock, still or not: off here.
@@ -2488,7 +2843,13 @@ fn typing_in_the_soundboards_search_lists_the_sounds_that_match() {
     assert!(shows(&app, "Toot") && shows(&app, "DEFAULT"));
     assert!(!shows(&app, "CAFE CREW") && !shows(&app, "Crème Brûlée"));
     // The rail's group alone, while it matches.
-    let _ = crate::call::update(&mut app, Event::BoardGroup(Some("Cafe Crew".into())));
+    let groups = app.client.state().voice.soundboard.as_deref().unwrap();
+    let crew = groups
+        .iter()
+        .find(|group| group.name == "Cafe Crew")
+        .map(crate::call::popups::soundboard::group_key);
+    assert!(crew.is_some());
+    let _ = crate::call::update(&mut app, Event::BoardGroup(crew));
     assert!(shows(&app, "Toot"), "Cafe Crew matches nothing: all show");
     app.call.board_query.reset("qu");
     assert!(shows(&app, "Quack") && !shows(&app, "Toot"));
@@ -3426,6 +3787,7 @@ fn a_speaking_tiles_glow_fades_out_and_is_never_cut() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let (mut app, _folder, _) = in_call();
+    super::green_rings(&mut app);
     // After the window, which sets it as Appearance keeps it.
     backcord_iced_kit::style::set_glow(100);
     // Two rows of three in a wide window, as tall as the stage lets them.
@@ -3539,9 +3901,12 @@ fn a_speaking_avatars_glow_fades_out_in_the_list_and_on_the_card() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let (mut app, _folder, room) = in_call();
+    super::green_rings(&mut app);
     // After the window, which sets it as Appearance keeps it.
     backcord_iced_kit::style::set_glow(100);
     let you = app.client.state().voice.participants[0].clone();
+    // Their row is there at once: gliding in, it wouldn't be drawn yet.
+    crate::widgets::motion::set_reduce_motion(true);
     super::change(&mut app, |state| {
         let lounge = state
             .rooms
@@ -3554,6 +3919,7 @@ fn a_speaking_avatars_glow_fades_out_in_the_list_and_on_the_card() {
             ..Default::default()
         }];
     });
+    crate::widgets::motion::set_reduce_motion(false);
     let speak = |app: &mut App, speaking: bool| {
         super::change(app, |state| {
             for person in &mut state.voice.participants {
@@ -3645,6 +4011,7 @@ fn a_speaking_avatars_glow_fades_out_in_the_list_and_on_the_card() {
 #[test]
 fn speaking_lights_take_their_profile_colours() {
     let (mut app, _folder, room) = in_call();
+    super::green_rings(&mut app);
     assert_eq!(app.layout.prefs.avatar_glow, None, "off unless turned on");
     // This account, listed under its voice channel as Discord lists it.
     let you = app.client.state().voice.participants[0].clone();
@@ -3900,6 +4267,8 @@ fn backy_burns_beside_noise_suppression_and_takes_no_click() {
     const WIDTH: f32 = 300.0;
     const ROOM: f32 = 320.0;
     let (mut app, _folder, _) = in_call();
+    // The theme's own orange would pass for fire.
+    super::green_rings(&mut app);
     // The call in a Discord server's voice channel, where the toggle shows.
     app.client.app.state.voice.room = Some(backcord_core::discord::room_id("10", "20"));
     app.layout.prefs.flaming_buttons = Some(true);
@@ -4004,6 +4373,8 @@ fn neon_icons_glow_round_the_cards_icons_and_leave_its_layout_be() {
     // The account row as it is without Mic Test Button, on until turned off.
     app.layout.prefs.mic_test_button = Some(false);
     app.layout.prefs.neon_icons = Some(true);
+    // As strong as in a theme that brings no strength of its own.
+    app.layout.prefs.neon_icons_glow = Some(crate::pictures::NEON_ICONS);
     assert_eq!(
         crate::pictures::neon(&app.layout.prefs),
         crate::pictures::NEON_ICONS
@@ -4087,6 +4458,7 @@ fn neon_icons_glow_round_the_cards_icons_and_leave_its_layout_be() {
 #[test]
 fn neon_lights_only_the_voice_channel_this_account_is_in_and_the_call_views_header() {
     let (mut app, _folder, room) = in_call();
+    app.layout.prefs.neon_icons_glow = Some(crate::pictures::NEON_ICONS);
     app.shell.focused = false;
     assert_eq!(
         app.client.state().selected.as_deref(),

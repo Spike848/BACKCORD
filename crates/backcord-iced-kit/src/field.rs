@@ -494,6 +494,7 @@ pub struct Field<'a, M> {
     placeholder: String,
     /// Mention suggestions show: the arrows, Tab, Enter and Escape go to them.
     suggesting: bool,
+    stepping: bool,
     font: Font,
     size: f32,
     line: f32,
@@ -627,6 +628,7 @@ impl<'a, M: Clone> Field<'a, M> {
             id,
             placeholder,
             suggesting: false,
+            stepping: false,
             font: REGULAR,
             size: 16.0,
             line: 24.0,
@@ -753,6 +755,13 @@ impl<'a, M: Clone> Field<'a, M> {
 
     pub fn suggesting(mut self, suggesting: bool) -> Self {
         self.suggesting = suggesting;
+        self
+    }
+
+    /// Up, Down and Enter go to a list the field's search found, as to
+    /// suggestions; Tab still leaves the field.
+    pub fn stepping(mut self, stepping: bool) -> Self {
+        self.stepping = stepping;
         self
     }
 
@@ -1358,7 +1367,9 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                 return;
             }
             iced::Event::Mouse(mouse::Event::CursorMoved { .. }) if state.dragging => {
-                if let Some(at) = cursor.position() {
+                // Past the edge of a list it's in too, where a scrollable
+                // lifts the pointer.
+                if let Some(at) = cursor.land().position() {
                     let mut inner = self.draft.0.borrow_mut();
                     let at = at - (self.origin(&inner, text_bounds) - Point::ORIGIN);
                     inner.editor.perform(Action::Drag(at));
@@ -1462,11 +1473,14 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                     shell.publish((self.on)(event));
                     shell.capture_event();
                 };
-                if self.suggesting {
+                if self.suggesting || self.stepping {
                     match named {
                         Some(key::Named::ArrowUp) => return publish(shell, Event::Step(-1)),
                         Some(key::Named::ArrowDown) => return publish(shell, Event::Step(1)),
-                        Some(key::Named::Enter | key::Named::Tab) if !modifiers.shift() => {
+                        Some(key::Named::Enter) if !modifiers.shift() => {
+                            return publish(shell, Event::Choose);
+                        }
+                        Some(key::Named::Tab) if self.suggesting && !modifiers.shift() => {
                             return publish(shell, Event::Choose);
                         }
                         Some(key::Named::Escape) => return publish(shell, Event::Escape),

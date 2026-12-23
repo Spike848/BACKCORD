@@ -17,7 +17,11 @@ use iced::{
     widget::{column, container, mouse_area, row, slider, text},
 };
 
-use crate::{controls, ctx::Cx};
+use crate::{
+    controls,
+    ctx::Cx,
+    widgets::press::{Role, press},
+};
 
 /// A banner's shape, as Discord shows it: 680 by 240.
 const BANNER: f32 = 680.0 / 240.0;
@@ -78,8 +82,23 @@ pub struct Crop {
     saving: bool,
     remember: bool,
     /// The picture's number, one more for each chosen: a picture replaced
-    /// may still answer its read or its cut, which count for nothing.
-    round: u32,
+    /// may still answer its read or its cut, and a framing closed its file
+    /// dialog too, which count for nothing.
+    pub(crate) round: u32,
+}
+
+/// Where the arrows take the zoom, less and more: none past its ends.
+fn zoom_steps(zoom: f32, most: f32) -> (Option<f32>, Option<f32>) {
+    (
+        (zoom > 1.0).then(|| (zoom - 0.1).max(1.0)),
+        (zoom < most).then(|| (zoom + 0.1).min(most)),
+    )
+}
+
+/// The next picture's number, never one another framing has.
+fn next_round() -> u32 {
+    static ROUNDS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    ROUNDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// What's done in it.
@@ -92,9 +111,10 @@ pub enum Event {
     Pointer(Point),
     Press,
     Release,
-    /// Another picture: the file dialog, and what it chose.
+    /// Another picture: the file dialog, and what it chose in place of the
+    /// picture of that number.
     Another,
-    Chosen(Option<PathBuf>),
+    Chosen(u32, Option<PathBuf>),
     /// Send the picture as it is, uncut (a GIF keeps moving).
     Original,
     Done,
@@ -114,6 +134,7 @@ impl Crop {
         most: f32,
         remember: bool,
     ) -> (Self, Task<Event>) {
+        let round = next_round();
         let same = kept.filter(|kept| std::path::Path::new(&kept.path) == path);
         let crop = Self {
             kind,
@@ -129,9 +150,9 @@ impl Crop {
             failed: false,
             saving: false,
             remember,
-            round: 0,
+            round,
         };
-        (crop, load(path, 0))
+        (crop, load(path, round))
     }
 
     fn aspect(&self) -> f32 {
@@ -276,7 +297,8 @@ pub fn update(slot: &mut Option<Crop>, event: Event, cx: &mut Cx<'_>) -> Task<Ev
         return Task::none();
     };
     match event {
-        Event::Loaded(round, _) | Event::Saved(round, _) if round != crop.round => {}
+        Event::Loaded(round, _) | Event::Saved(round, _) | Event::Chosen(round, _)
+            if round != crop.round => {}
         Event::Loaded(_, Some(source)) => {
             crop.source = Some(source);
             crop.failed = false;
@@ -316,6 +338,7 @@ pub fn update(slot: &mut Option<Crop>, event: Event, cx: &mut Cx<'_>) -> Task<Ev
                 ProfilePicture::Avatar => tr("Change Avatar"),
                 ProfilePicture::Banner => tr("Change Banner"),
             };
+            let round = crop.round;
             return Task::perform(
                 async move {
                     rfd::AsyncFileDialog::new()
@@ -325,10 +348,10 @@ pub fn update(slot: &mut Option<Crop>, event: Event, cx: &mut Cx<'_>) -> Task<Ev
                         .await
                         .map(|file| file.path().to_owned())
                 },
-                Event::Chosen,
+                move |path| Event::Chosen(round, path),
             );
         }
-        Event::Chosen(Some(path)) => {
+        Event::Chosen(_, Some(path)) => {
             crop.path.clone_from(&path);
             crop.zoom = 1.0;
             crop.center = (0.5, 0.5);
@@ -337,10 +360,10 @@ pub fn update(slot: &mut Option<Crop>, event: Event, cx: &mut Cx<'_>) -> Task<Ev
             // The last picture's failure isn't this one's, nor its cut.
             crop.failed = false;
             crop.saving = false;
-            crop.round = crop.round.wrapping_add(1);
+            crop.round = next_round();
             return load(path, crop.round);
         }
-        Event::Chosen(None) => {}
+        Event::Chosen(_, None) => {}
         Event::Original => {
             let (kind, path) = (crop.kind, crop.path.clone());
             *slot = None;
@@ -412,9 +435,8 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>, crop: &'a Crop) -> Element<'a, Event> 
     };
     let framed = mouse_area(
         container(picture)
-            .width(frame_width)
-            .height(frame_height)
-            .center(Length::Fixed(frame_width))
+            .center_x(frame_width)
+            .center_y(frame_height)
             .style(move |_| crate::style::rounded(ground, radius)),
     )
     .on_move(Event::Pointer)
@@ -422,9 +444,19 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>, crop: &'a Crop) -> Element<'a, Event> 
     .on_release(Event::Release)
     .on_scroll(Event::Scroll)
     .interaction(iced::mouse::Interaction::Grab);
+    // The arrows zoom by a tenth.
+    let (less, more) = zoom_steps(crop.zoom, crop.most);
+    let zoom_keys = press(
+        format!("{}, {:.1}×", tr("Zoom"), crop.zoom),
+        Role::Slider,
+        theme.accent,
+        None,
+    )
+    .choices(less.map(Event::Zoom), more.map(Event::Zoom))
+    .round(4.0, 2.0);
     let zoom = row![
         text(tr("Zoom")).size(14).color(theme.secondary),
-        slider(1.0..=crop.most, crop.zoom, Event::Zoom).step(0.01_f32),
+        zoom_keys.wrap(slider(1.0..=crop.most, crop.zoom, Event::Zoom).step(0.01_f32)),
         text(format!("{:.1}×", crop.zoom))
             .size(14)
             .color(theme.muted),
@@ -478,6 +510,14 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>, crop: &'a Crop) -> Element<'a, Event> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_arrows_zoom_by_a_tenth_up_to_the_ends() {
+        assert_eq!(zoom_steps(1.0, 4.0), (None, Some(1.1)));
+        assert_eq!(zoom_steps(1.05, 4.0).0, Some(1.0));
+        assert_eq!(zoom_steps(3.95, 4.0).1, Some(4.0));
+        assert_eq!(zoom_steps(4.0, 4.0).1, None);
+    }
 
     #[test]
     fn the_part_kept_has_the_shape_and_stays_in_the_picture() {

@@ -17,6 +17,102 @@ fn press(app: &mut App, named: key::Named) {
     ));
 }
 
+/// A program's question about game invites: Enter, which may be typed as it
+/// comes, isn't its yes; Allow is kept for the next start.
+#[test]
+fn a_programs_game_invites_are_let_by_allow_alone() {
+    use backcord_core::application::{Asked, MessageAsk};
+    let (mut app, _folder) = discord_server(0, |_, _| {});
+    let ask = |app: &mut App| {
+        change(app, |state| {
+            state.asked = Some(Asked {
+                item: String::new(),
+                ask: MessageAsk::GameInvites {
+                    id: 1,
+                    application: "test-dialog-invites".into(),
+                    name: "Factorio".into(),
+                },
+            });
+        });
+    };
+    ask(&mut app);
+    assert!(shows(&app, "Let it send game invites?") && shows(&app, "Factorio"));
+    press(&mut app, key::Named::Enter);
+    assert!(app.client.state().asked.is_some(), "Enter leaves it");
+    press(&mut app, key::Named::Escape);
+    assert!(app.client.state().asked.is_none());
+    assert!(app.layout.prefs.rpc_inviters.is_empty());
+    ask(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("Allow").expect("Allow");
+    });
+    assert!(app.client.state().asked.is_none());
+    assert_eq!(
+        app.layout
+            .prefs
+            .rpc_inviters
+            .get("test-dialog-invites")
+            .map(String::as_str),
+        Some("Factorio")
+    );
+}
+
+/// An Activity asks before it's authorized, saying for what: Enter isn't its
+/// yes, Allow is kept for the account and those scopes, and nothing is asked
+/// or let under App Lock.
+#[test]
+fn an_activity_uses_the_account_by_allow_alone() {
+    use backcord_core::{activity_host::Asking, application::ActivityConsent};
+    let (mut app, _folder) = discord_server(0, |_, _| {});
+    change(&mut app, |state| state.discord_online = true);
+    let ask = |app: &mut App, account: &str, scopes: &[&str]| {
+        let consent = ActivityConsent {
+            id: u64::MAX,
+            account: account.into(),
+            application: "77".into(),
+            name: "Putt Party".into(),
+            scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),
+        };
+        let _ = app.update(Message::Call(crate::call::Event::Activities(
+            crate::call::activities::Event::Asks(Asking::Question(consent)),
+        )));
+        app.client.state().asked.is_some()
+    };
+    assert!(ask(&mut app, "1", &["identify", "guilds"]));
+    for words in [
+        "Let this Activity use your account?",
+        "Putt Party",
+        "• Know what servers you're in",
+        "Don't Allow",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    press(&mut app, key::Named::Enter);
+    assert!(app.client.state().asked.is_some(), "Enter leaves it");
+    press(&mut app, key::Named::Escape);
+    assert!(app.client.state().asked.is_none());
+    assert!(app.layout.prefs.activity_grants.is_empty());
+    assert!(ask(&mut app, "1", &["identify", "guilds"]));
+    interact(&mut app, |ui| {
+        ui.click("Allow").expect("Allow");
+    });
+    assert!(app.client.state().asked.is_none());
+    assert_eq!(
+        app.layout.prefs.activity_grants["1/77"].scopes,
+        ["identify", "guilds"]
+    );
+    assert!(!ask(&mut app, "1", &["identify"]), "allowed before");
+    assert!(ask(&mut app, "1", &["identify", "rpc.voice.read"]), "more");
+    press(&mut app, key::Named::Escape);
+    assert!(ask(&mut app, "2", &["identify"]), "another account");
+    // Locked, the question goes, and no other comes.
+    app.layout.prefs.app_lock = Some(true);
+    app.layout.prefs.app_lock_password_hash = backcord_core::security::lock_hash("open sesame");
+    let _ = app.update(Message::AppLock(crate::app_lock::Event::LockNow));
+    assert!(app.client.state().asked.is_none());
+    assert!(!ask(&mut app, "2", &["identify"]));
+}
+
 #[test]
 fn authorizing_an_app_says_what_it_asks_for_and_where_it_goes() {
     let (mut app, _folder) = discord_server(0, |_, _| {});

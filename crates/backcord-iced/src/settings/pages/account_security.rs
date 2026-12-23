@@ -6,7 +6,7 @@
 //! account. Password & Security: the password, two-factor authentication
 //! (security keys, which only Discord's own apps add, an authenticator app
 //! turned on with its secret's QR code or off, texted codes, the backup
-//! codes) and the devices signed in. Each change is a dialog, most with the
+//! codes). Each change is a dialog, most with the
 //! current password. The core keeps what Discord said and the dialogs
 //! (`AppState::security`); this is their view and what their controls do.
 //! Discord may confirm a change with two-factor authentication first,
@@ -146,7 +146,8 @@ impl Settings {
                 SecurityInput::CheckUsername
             }
             SecurityEvent::Submit => SecurityInput::Submit,
-            SecurityEvent::Copy(words) => return iced::clipboard::write(words),
+            // The two-factor key, or the backup codes.
+            SecurityEvent::Copy(words) => return crate::copy_secret(words),
             SecurityEvent::LoadAccount => SecurityInput::LoadAccount,
             SecurityEvent::LoadStanding => SecurityInput::LoadStanding,
             SecurityEvent::EditFor(dialog, target) => {
@@ -741,7 +742,6 @@ impl<'a> Page<'a> {
                 )]),
             ]));
         }
-        parts.extend(self.devices_parts());
         form::page(parts)
     }
 
@@ -810,7 +810,7 @@ impl<'a> Page<'a> {
                     body.push(
                         text(tr("Username is available!"))
                             .size(14)
-                            .color(theme.live)
+                            .color(crate::style::good(theme))
                             .into(),
                     );
                 }

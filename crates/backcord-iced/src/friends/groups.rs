@@ -58,7 +58,9 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     }
     let mut friends: Vec<&backcord_core::chat::Friend> = ctx.state.friends.iter().collect();
     friends.sort_by_cached_key(|friend| friend.name.to_lowercase());
-    let tall = (friends.len() as f32 * ROW).min(LIST_HEIGHT);
+    // In a short window the list gives way, so the buttons stay in sight.
+    let most = LIST_HEIGHT.min(ctx.look.window.height - 240.0).max(ROW);
+    let tall = (friends.len() as f32 * ROW).min(most);
     let mut list = column![].spacing(2);
     for friend in friends {
         let ticked = draft.users.contains(&friend.id);
@@ -116,7 +118,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         .font(BOLD)
         .color(theme.text),
         name,
-        crate::widgets::scroll_view(list)
+        crate::widgets::scroll_view(list.padding(iced::Padding::ZERO.right(12)))
             .height(tall)
             .style(scrollbar(theme)),
         buttons,

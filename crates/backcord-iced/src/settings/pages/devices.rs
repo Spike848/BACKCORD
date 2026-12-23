@@ -1,4 +1,4 @@
-//! Devices, as Discord's Password & Security page nests them: every device
+//! Devices, a page of its own as in Discord's settings: every device
 //! signed in to this account, this one apart, each with its system,
 //! client, rough place and when it was last used; each other one signed out
 //! after asking, or all of them at once. Discord may confirm it with
@@ -40,20 +40,34 @@ fn mobile(device: &Device) -> bool {
 }
 
 impl<'a> Page<'a> {
-    /// Password & Security's devices, under its heading.
-    pub(in crate::settings) fn devices_parts(self) -> Vec<Element<'a, Message>> {
+    pub(in crate::settings) fn devices_page(self) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let mut parts = vec![form::title(theme, backcord_iced_kit::i18n::tr("Devices"))];
+        if let Some(note) = self.needs_discord() {
+            parts.push(note);
+            return form::page(parts);
+        }
+        // How the last change went, a login approved among them.
+        if let Some(notice) = &self.cx.state.security.notice {
+            parts.push(form::note(
+                theme,
+                backcord_iced_kit::i18n::t(notice.clone()),
+            ));
+        }
+        parts.extend(self.devices_parts());
+        form::page(parts)
+    }
+
+    fn devices_parts(self) -> Vec<Element<'a, Message>> {
         let theme = self.cx.look.theme;
         let devices = &self.cx.state.security.devices;
         let tr = backcord_iced_kit::i18n::tr;
-        let mut parts = vec![
-            form::heading(theme, tr("DEVICES")),
-            form::note(
-                theme,
-                tr(
-                    "Here are all the devices that are currently logged in with your Discord account. You can log out of each one individually or all other known devices.",
-                ),
+        let mut parts = vec![form::note(
+            theme,
+            tr(
+                "Here are all the devices that are currently logged in with your Discord account. You can log out of each one individually or all other known devices.",
             ),
-        ];
+        )];
         // Another device's login QR code, approved from here.
         parts.push(form::beside(
             form::note(
@@ -81,7 +95,7 @@ impl<'a> Page<'a> {
             ));
         }
         let Some(list) = devices.list.as_deref() else {
-            parts.push(form::note(theme, tr("Loading...")));
+            parts.push(form::coming(theme, tr("Loading...")));
             return parts;
         };
         let now = backcord_core::clock::now_ms();
@@ -99,12 +113,12 @@ impl<'a> Page<'a> {
                     at, now,
                 )));
                 // The exact time too, as BetterSessions shows it.
-                detail.push(backcord_core::clock::sent(
+                detail.push(backcord_iced_kit::i18n::t(backcord_core::clock::sent(
                     at / 1000,
                     now / 1000,
                     self.cx.layout.prefs.twelve_hour_clock,
                     false,
-                ));
+                )));
             }
             let words = column![
                 text(device_name(device).to_uppercase())

@@ -204,6 +204,32 @@ pub(super) fn onboarding_body(setup: &OnboardingSetup) -> Value {
     })
 }
 
+/// The Unicode emoji of a Server Guide's task or resource page.
+fn guide_emoji(item: &Value) -> Option<String> {
+    item["emoji"]["id"]
+        .is_null()
+        .then(|| some_text(&item["emoji"]["name"]))
+        .flatten()
+}
+
+/// The address of the picture of a Server Guide's task or resource page:
+/// its own, which Discord keeps under `kind` by its channel, else its custom
+/// emoji's.
+fn guide_picture(item: &Value, kind: &str, channel: &str) -> Option<String> {
+    use backcord_discord::ready;
+    match item["icon"].as_str() {
+        Some(icon) => Some(format!(
+            "{}/{kind}/{channel}/{icon}.png?size=64",
+            ready::cdn()
+        )),
+        None => {
+            let emoji = &item["emoji"];
+            let animated = emoji["animated"].as_bool().unwrap_or_default();
+            Some(ready::custom_emoji(emoji["id"].as_str()?, animated, 48))
+        }
+    }
+}
+
 /// A Server Guide from `GET /guilds/{id}/new-member-welcome` and this
 /// account's progress from `GET /guilds/{id}/new-member-actions`; none
 /// when the server has none or it's off.
@@ -220,7 +246,13 @@ pub(super) fn guide(guide: &Value, progress: &Value) -> Option<ServerGuide> {
     let message = &guide["welcome_message"];
     Some(ServerGuide {
         welcome: text(&message["message"]),
-        authors: ids(&message["author_ids"]),
+        authors: ids(&message["author_ids"])
+            .into_iter()
+            .map(|id| crate::chat::RoleMember {
+                id,
+                ..Default::default()
+            })
+            .collect(),
         actions: guide["new_member_actions"]
             .as_array()
             .into_iter()
@@ -231,10 +263,8 @@ pub(super) fn guide(guide: &Value, progress: &Value) -> Option<ServerGuide> {
                     chat: action["action_type"].as_u64() == Some(1),
                     title: text(&action["title"]),
                     description: text(&action["description"]),
-                    emoji: action["emoji"]["id"]
-                        .is_null()
-                        .then(|| some_text(&action["emoji"]["name"]))
-                        .flatten(),
+                    emoji: guide_emoji(action),
+                    picture: guide_picture(action, "new-member-actions", &channel),
                     done: done(&channel),
                     channel,
                 })
@@ -245,10 +275,13 @@ pub(super) fn guide(guide: &Value, progress: &Value) -> Option<ServerGuide> {
             .into_iter()
             .flatten()
             .filter_map(|resource| {
+                let channel = resource["channel_id"].as_str()?.to_owned();
                 Some(GuideResource {
-                    channel: resource["channel_id"].as_str()?.to_owned(),
                     title: text(&resource["title"]),
                     description: text(&resource["description"]),
+                    emoji: guide_emoji(resource),
+                    picture: guide_picture(resource, "resource-channels", &channel),
+                    channel,
                 })
             })
             .collect(),
@@ -267,6 +300,12 @@ pub(super) fn community_body(change: &CommunityChange) -> Value {
     }
     if let Some(channel) = &change.updates_channel {
         body.insert("public_updates_channel_id".into(), json!(channel));
+    }
+    if let Some(channel) = &change.safety_channel {
+        body.insert("safety_alerts_channel_id".into(), json!(channel));
+    }
+    if let Some(description) = &change.description {
+        body.insert("description".into(), json!(description));
     }
     if let Some(locale) = &change.locale {
         body.insert("preferred_locale".into(), json!(locale));
@@ -319,7 +358,8 @@ pub(super) async fn save_widget(
     };
     let saved = discord
         .stepping_up(|| discord.save_guild_widget(guild, wanted.enabled, wanted.channel.as_deref()))
-        .await?;
+        .await
+        .map_err(|error| anyhow::anyhow!("the server widget wasn't saved: {error}"))?;
     settings.widget = Some(widget_of(&saved, &wanted));
     Ok(ServerSettingsPage::Guild(settings))
 }
@@ -426,6 +466,15 @@ pub(super) async fn community(
     discord
         .stepping_up(|| discord.save_guild_settings(guild, &body))
         .await
+        .map_err(|error| {
+            if change.remove_risky {
+                anyhow::anyhow!(
+                    "@everyone's risky permissions are off, but Community isn't on: {error}"
+                )
+            } else {
+                error
+            }
+        })
         .map(|settings| ServerSettingsPage::Guild(super::server_settings::guild_settings(settings)))
 }
 
@@ -500,14 +549,23 @@ mod tests {
                 "welcome_message": {"author_ids": ["5"], "message": "Hi [@username]!"},
                 "new_member_actions": [{"channel_id": "7", "action_type": 1, "title": "Say hi",
                     "description": "In #general", "emoji": {"id": null, "name": "👋"}}],
-                "resource_channels": [{"channel_id": "8", "title": "Rules", "description": ""}]}),
+                "resource_channels": [
+                    {"channel_id": "8", "title": "Rules", "description": "", "icon": "abc"},
+                    {"channel_id": "9", "title": "FAQ", "description": "",
+                     "emoji": {"id": "77", "name": "faq", "animated": false}}]}),
             &json!({"channel_actions": {"7": {"completed": true}}}),
         )
         .unwrap();
         assert_eq!(guide.welcome, "Hi [@username]!");
+        assert_eq!(guide.authors[0].id, "5");
         assert!(guide.actions[0].chat && guide.actions[0].done);
         assert_eq!(guide.actions[0].emoji.as_deref(), Some("👋"));
+        assert!(guide.actions[0].picture.is_none());
         assert_eq!(guide.resources[0].title, "Rules");
+        let picture = |at: usize| guide.resources[at].picture.clone().unwrap();
+        assert!(picture(0).contains("/resource-channels/8/abc.png"));
+        assert!(picture(1).contains("/emojis/77."));
+        assert!(guide.resources[1].emoji.is_none());
         assert!(super::guide(&Value::Null, &Value::Null).is_none());
     }
 
@@ -516,12 +574,15 @@ mod tests {
         let change = CommunityChange {
             features: Some(vec!["COMMUNITY".into()]),
             rules_channel: Some(Some("1".into())),
+            safety_channel: Some("3".into()),
+            description: Some("Hi".into()),
             verification_level: Some(1),
             ..CommunityChange::default()
         };
         assert_eq!(
             community_body(&change),
-            json!({"features": ["COMMUNITY"], "rules_channel_id": "1", "verification_level": 1})
+            json!({"features": ["COMMUNITY"], "rules_channel_id": "1",
+                "safety_alerts_channel_id": "3", "description": "Hi", "verification_level": 1})
         );
     }
 

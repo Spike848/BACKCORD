@@ -22,11 +22,14 @@ use crate::{
     app::{App, Message},
     controls::{Kind, action},
     ctx::Ctx,
+    elide::elide,
     fonts::{BOLD, SEMIBOLD},
     friends::sections::FriendGroup,
     layout::Prefs,
     mr3::{Event, NUDGE},
+    pictures::Icon,
     settings::mr3_plugins::{self as plugins, Mr3},
+    widgets::press::{Listed, Role, press},
 };
 
 /// Someone on the list.
@@ -117,7 +120,7 @@ pub fn sections(state: &AppState, groups: &[FriendGroup]) -> Vec<Section> {
             unread: room.unread > 0 || room.mentions > 0,
         });
     }
-    let by_name = |a: &Buddy, b: &Buddy| a.name.to_lowercase().cmp(&b.name.to_lowercase());
+    let by_name = |buddy: &Buddy| buddy.name.to_lowercase();
     let mut sections = Vec::new();
     let mut grouped = HashSet::new();
     for group in groups {
@@ -129,7 +132,7 @@ pub fn sections(state: &AppState, groups: &[FriendGroup]) -> Vec<Section> {
         if inside.is_empty() {
             continue;
         }
-        inside.sort_by(by_name);
+        inside.sort_by_cached_key(by_name);
         grouped.extend(inside.iter().map(|buddy| buddy.user.clone()));
         sections.push(Section {
             title: group.name.clone(),
@@ -155,7 +158,7 @@ pub fn sections(state: &AppState, groups: &[FriendGroup]) -> Vec<Section> {
         if inside.is_empty() {
             continue;
         }
-        inside.sort_by(by_name);
+        inside.sort_by_cached_key(by_name);
         sections.push(Section {
             title: title.to_owned(),
             group: false,
@@ -163,7 +166,7 @@ pub fn sections(state: &AppState, groups: &[FriendGroup]) -> Vec<Section> {
         });
     }
     if !group_chats.is_empty() {
-        group_chats.sort_by(by_name);
+        group_chats.sort_by_cached_key(by_name);
         sections.push(Section {
             title: "Group Chats".to_owned(),
             group: false,
@@ -173,9 +176,48 @@ pub fn sections(state: &AppState, groups: &[FriendGroup]) -> Vec<Section> {
     sections
 }
 
+/// With more people than this Offline starts folded: hundreds of rows for
+/// people who aren't there would bury the group chats under them.
+const OFFLINE_OPEN: usize = 25;
+
+impl Section {
+    /// Its name among the folds kept: a friend group may be called Online.
+    pub fn key(&self) -> String {
+        format!("{}{}", if self.group { "@" } else { "" }, self.title)
+    }
+}
+
+/// Whether `section` is folded shut: as chosen in `kept` (a line each, its
+/// key after `-` for shut or `+` for open), else only a long Offline.
+pub fn folded(kept: &str, section: &Section) -> bool {
+    let key = section.key();
+    kept.lines()
+        .find_map(|line| {
+            line.strip_prefix('-')
+                .map(|name| (name, true))
+                .or_else(|| line.strip_prefix('+').map(|name| (name, false)))
+                .filter(|(name, _)| *name == key)
+                .map(|(_, shut)| shut)
+        })
+        .unwrap_or(
+            !section.group && section.title == "Offline" && section.buddies.len() > OFFLINE_OPEN,
+        )
+}
+
+/// `kept` with the section `key` folded shut, or opened.
+pub fn fold(kept: &str, key: &str, shut: bool) -> String {
+    let mut lines: Vec<String> = kept
+        .lines()
+        .filter(|line| line.get(1..) != Some(key))
+        .map(str::to_owned)
+        .collect();
+    lines.push(format!("{}{key}", if shut { "-" } else { "+" }));
+    lines.join("\n")
+}
+
 fn dot(presence: Option<Presence>, theme: &crate::theme::Theme) -> Color {
     match presence {
-        Some(Presence::Online | Presence::Mobile) => theme.live,
+        Some(Presence::Online | Presence::Mobile) => crate::style::good(theme),
         Some(Presence::Idle) => theme.idle,
         Some(Presence::DoNotDisturb) => theme.dnd,
         _ => theme.faint,
@@ -197,36 +239,64 @@ pub fn buddy_list(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
                 .color(theme.muted),
         );
     }
-    let (hover, ground, ink, faint) = (theme.row_hover, theme.sidebar, theme.text, theme.muted);
+    let (hover, active, ground, ink, faint) = (
+        theme.row_hover,
+        theme.active,
+        theme.sidebar,
+        theme.text,
+        theme.muted,
+    );
+    let folds = plugins::text_of(&cx.layout.prefs, plugins::MSN_FOLDS);
     for section in sections {
         let title = if section.group {
             section.title.clone()
         } else {
             t(&section.title)
         };
+        let shut = folded(folds, &section);
+        // Shut, its heading says that someone in it wrote.
+        let waiting = shut && section.buddies.iter().any(|buddy| buddy.unread);
+        let heading = row![
+            cx.look.glyph(
+                if shut {
+                    Icon::ChevronRight
+                } else {
+                    Icon::ChevronDown
+                },
+                12,
+                theme.muted,
+            ),
+            elide(t(format!(
+                "{} ({})",
+                title.to_uppercase(),
+                section.buddies.len()
+            )))
+            .size(12)
+            .font(BOLD)
+            .color(if waiting { theme.text } else { theme.secondary }),
+        ]
+        .spacing(4)
+        .align_y(Alignment::Center);
         list = list.push(
-            container(
-                text(t(format!(
-                    "{} ({})",
-                    title.to_uppercase(),
-                    section.buddies.len()
-                )))
-                .size(12)
-                .font(BOLD)
-                .color(theme.secondary),
-            )
-            .padding([8, 4]),
+            button(heading)
+                .width(Length::Fill)
+                .padding([8, 4])
+                .on_press(Message::Mr3(Event::Fold(section.key(), !shut)))
+                .style(crate::controls::lit_style(None, theme.wash(0.06), 4.0)),
         );
+        if shut {
+            continue;
+        }
         for buddy in section.buddies {
             let colour = dot(buddy.presence, theme);
             let mut words = column![
-                text(buddy.name.clone())
+                elide(buddy.name.clone())
                     .size(14)
                     .font(if buddy.unread { BOLD } else { SEMIBOLD })
                     .color(ink)
             ];
             if let Some(line) = buddy.line.clone().filter(|line| !line.is_empty()) {
-                words = words.push(text(line).size(12).color(faint));
+                words = words.push(elide(line).size(12).color(faint));
             }
             let face = row![
                 container(text(""))
@@ -241,25 +311,35 @@ pub fn buddy_list(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
             ]
             .spacing(8)
             .align_y(Alignment::Center);
+            let opens = Message::Mr3(Event::Buddy {
+                user: buddy.user.clone(),
+                room: buddy.room.clone(),
+            });
+            let selected = buddy.room.is_some() && cx.state.selected == buddy.room;
             let open = button(face)
                 .width(Length::Fill)
                 .padding([4, 6])
-                .on_press(Message::Mr3(Event::Buddy {
-                    user: buddy.user.clone(),
-                    room: buddy.room.clone(),
-                }))
+                .on_press(opens.clone())
                 .style(move |_, status| button::Style {
-                    background: Some(
-                        if matches!(status, button::Status::Hovered | button::Status::Pressed) {
-                            hover
-                        } else {
-                            ground
-                        }
-                        .into(),
-                    ),
+                    // At rest none: the list has its ground already, and a
+                    // see-through one would show twice.
+                    background: if selected {
+                        Some(active.into())
+                    } else {
+                        matches!(status, button::Status::Hovered | button::Status::Pressed)
+                            .then(|| hover.into())
+                    },
                     border: iced::Border::default().rounded(4.0),
                     ..Default::default()
                 });
+            // A row of the channels' list, which F6 goes to.
+            let role = Role::Row {
+                list: Listed::Channels,
+                selected,
+            };
+            let open = press(buddy.name.clone(), role, theme.accent, Some(opens))
+                .round(4.0, -1.0)
+                .wrap(open);
             let mut line = row![open].spacing(4).align_y(Alignment::Center);
             if let Some(room) = buddy.room.clone().filter(|_| !buddy.user.is_empty()) {
                 line = line.push(action(
@@ -364,9 +444,12 @@ pub fn heard(app: &mut App) -> bool {
         .map(|message| (message.id.clone(), message.timestamp))
         .collect();
     let seen = &mut app.mr3.nudges;
+    // One its notification shook the window for already doesn't again as its
+    // conversation is opened.
+    let shook = seen.shook.get(&room).copied().unwrap_or(0);
     let mut any = false;
     for (id, sent) in new {
-        any |= seen.fresh(&id, sent, now);
+        any |= seen.fresh(&id, sent, now) && sent > shook;
     }
     any && seen.may_shake(&room, now)
 }
@@ -454,6 +537,38 @@ mod tests {
         assert!(!seen.may_shake("room", 2002), "not twice at once");
         assert!(seen.may_shake("other", 2002));
         assert!(seen.may_shake("room", 2000 + APART));
+    }
+
+    #[test]
+    fn sections_fold_as_chosen_and_a_long_offline_by_itself() {
+        let section = |title: &str, group: bool, people: usize| Section {
+            title: title.to_owned(),
+            group,
+            buddies: vec![
+                Buddy {
+                    user: "1".into(),
+                    name: "Ann".into(),
+                    presence: None,
+                    line: None,
+                    room: None,
+                    unread: false,
+                };
+                people
+            ],
+        };
+        let (few, many) = (section("Offline", false, 3), section("Offline", false, 300));
+        assert!(!folded("", &few));
+        assert!(folded("", &many));
+        assert!(!folded("", &section("Online", false, 300)));
+        let kept = fold("", &many.key(), false);
+        assert!(!folded(&kept, &many), "opened by hand");
+        // A friend group with a status's name is another section.
+        let group = section("Online", true, 2);
+        let kept = fold(&kept, &group.key(), true);
+        assert!(folded(&kept, &group));
+        assert!(!folded(&kept, &section("Online", false, 2)));
+        assert!(!folded(&fold(&kept, &group.key(), false), &group));
+        assert_eq!(fold(&kept, &group.key(), true).lines().count(), 2);
     }
 
     #[test]

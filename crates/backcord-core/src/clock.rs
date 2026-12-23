@@ -135,12 +135,12 @@ pub fn set_twelve_hour_clock(on: bool) {
 }
 
 /// Writes the days' and months' names in the `<t:…>` timestamps and a
-/// message's full date in Italian from now on, or in English.
+/// message's full date in Italian from now on, or in English; Voice
+/// Narrator speaks the same language.
 pub fn set_italian_dates(on: bool) {
+    crate::narrator::set_italian(on);
     #[cfg(feature = "discord")]
     backcord_discord::message::set_italian_dates(on);
-    #[cfg(not(feature = "discord"))]
-    let _ = on;
 }
 
 /// The clock time of a Unix time, such as `14:05`.

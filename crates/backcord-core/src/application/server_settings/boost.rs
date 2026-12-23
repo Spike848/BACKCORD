@@ -22,6 +22,9 @@ pub struct BoostPage {
     pub vanity: String,
 }
 
+/// The longest code Discord takes, in characters.
+const VANITY_LIMIT: usize = 25;
+
 impl BoostPage {
     pub(super) fn new(original: GuildSettings) -> Self {
         Self {
@@ -33,13 +36,19 @@ impl BoostPage {
         }
     }
 
+    /// Takes the link's code as typed, a space as a dash, no longer than
+    /// Discord takes.
+    pub(super) fn write_vanity(&mut self, code: &str) {
+        self.vanity = code.replace(' ', "-").chars().take(VANITY_LIMIT).collect();
+    }
+
     /// Whether the server's level unlocks a picture: an invite background
     /// at level 1 (`INVITE_SPLASH`), a banner at 2 (`BANNER`).
     pub fn unlocked(&self, kind: ServerPicture) -> bool {
         let settings = &self.original;
         match kind {
             ServerPicture::Icon | ServerPicture::RoleIcon => true,
-            ServerPicture::Emoji | ServerPicture::Sticker => false,
+            ServerPicture::Webhook | ServerPicture::Emoji | ServerPicture::Sticker => false,
             ServerPicture::Splash => settings.premium_tier >= 1 || settings.has("INVITE_SPLASH"),
             ServerPicture::Banner => settings.premium_tier >= 2 || settings.has("BANNER"),
         }
@@ -54,6 +63,7 @@ impl BoostPage {
             ServerPicture::Icon
             | ServerPicture::Splash
             | ServerPicture::RoleIcon
+            | ServerPicture::Webhook
             | ServerPicture::Emoji
             | ServerPicture::Sticker => false,
         }
@@ -65,6 +75,7 @@ impl BoostPage {
             ServerPicture::Splash => Some(&mut self.splash),
             ServerPicture::Icon
             | ServerPicture::RoleIcon
+            | ServerPicture::Webhook
             | ServerPicture::Emoji
             | ServerPicture::Sticker => None,
         }
@@ -78,6 +89,7 @@ impl BoostPage {
             ServerPicture::Splash => (&self.splash, self.original.splash.as_deref()),
             ServerPicture::Icon
             | ServerPicture::RoleIcon
+            | ServerPicture::Webhook
             | ServerPicture::Emoji
             | ServerPicture::Sticker => return (None, None),
         };
@@ -105,6 +117,17 @@ impl BoostPage {
         }
         let was = std::mem::replace(&mut self.original, settings);
         self.follow_uses(&was);
+    }
+
+    /// Lets go of the pictures picked here that Discord took while saving,
+    /// so what a save left undone is all that's sent again.
+    pub(super) fn landed(&mut self, now: &GuildSettings) {
+        if now.banner != self.original.banner {
+            self.banner = PictureEdit::Keep;
+        }
+        if now.splash != self.original.splash {
+            self.splash = PictureEdit::Keep;
+        }
     }
 
     /// Keeps the link's uses an answer that left them out had before.
@@ -217,6 +240,15 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(page.original.vanity_uses, Some(12));
+    }
+
+    #[test]
+    fn a_typed_code_has_dashes_for_spaces_and_an_end() {
+        let mut page = BoostPage::new(GuildSettings::default());
+        page.write_vanity("crew hq");
+        assert_eq!(page.vanity, "crew-hq");
+        page.write_vanity(&"x".repeat(40));
+        assert_eq!(page.vanity.len(), VANITY_LIMIT);
     }
 
     #[test]

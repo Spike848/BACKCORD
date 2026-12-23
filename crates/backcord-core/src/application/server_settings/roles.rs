@@ -9,7 +9,7 @@
 use super::*;
 use crate::{
     application::profile_editor::PictureEdit,
-    chat::{RoleChange, RoleDetail, RoleLink, RoleMember, ServerRoles},
+    chat::{RoleChange, RoleDetail, RoleLink, RoleMember, ServerRoles, role_moves},
 };
 
 /// The longest role name Discord takes.
@@ -97,6 +97,9 @@ pub struct RoleDraft {
     /// Its members, once Discord sends them, or why not.
     pub members: Option<Result<Vec<RoleMember>, String>>,
     pub member_search: String,
+    /// What Discord found among everyone holding the role, for a search of
+    /// more than it listed: the text, and who, or why not.
+    pub searched: Option<(String, Result<Vec<RoleMember>, String>)>,
     /// Its Linked Roles requirements, once Discord sends them, or why not.
     pub links: Option<Result<Vec<Vec<RoleLink>>, String>>,
     /// Clear all was pressed and Discord hasn't answered.
@@ -116,6 +119,9 @@ pub enum RoleConfirm {
 #[derive(Clone, Debug, Default)]
 pub struct AddMembers {
     pub query: String,
+    /// Discord is asked for `query`, or why it didn't answer.
+    pub finding: bool,
+    pub failed: Option<String>,
     pub found: Vec<RoleMember>,
     pub chosen: Vec<RoleMember>,
 }
@@ -136,9 +142,19 @@ impl RoleDraft {
             emoji: role.unicode_emoji.clone(),
             members: None,
             member_search: String::new(),
+            searched: None,
             links: None,
             clearing_links: false,
         }
+    }
+
+    /// What to ask Discord for to search everyone holding the role, who are
+    /// `held` in all: nothing without a search, or when all are listed.
+    pub(super) fn search_all(&self, held: u64) -> Option<String> {
+        let text = self.member_search.trim();
+        let listed = matches!(&self.members, Some(Ok(members)) if (members.len() as u64) < held);
+        // Discord's search takes two characters or more.
+        (listed && text.chars().count() > 1).then(|| text.to_owned())
     }
 
     /// The role as saving it would send it, or none when nothing changed.
@@ -238,6 +254,7 @@ impl RolesPage {
             let mut draft = RoleDraft::new(role, open.tab);
             draft.members = open.members;
             draft.member_search = open.member_search;
+            draft.searched = open.searched;
             // The tab asks for its links only as it opens.
             draft.links = open.links;
             draft.clearing_links = open.clearing_links;
@@ -288,22 +305,17 @@ impl RolesPage {
     }
 
     /// The roles that move, as `(id, position)`, once the draft reorders
-    /// them: every role whose place in the order differs from its
-    /// position, as Discord's client works it out, @everyone being 0.
+    /// them, @everyone staying at 0.
     fn positions(&self) -> Vec<(String, i64)> {
-        if self.order == order(&self.original.roles) {
-            return vec![];
-        }
-        let count = self.order.len() as i64 + 1;
-        self.order
+        let mut before: Vec<(&str, i64)> = self
+            .original
+            .roles
             .iter()
-            .enumerate()
-            .filter_map(|(index, id)| {
-                let position = count - 1 - index as i64;
-                let role = self.role(id)?;
-                (role.position != position).then(|| (id.clone(), position))
-            })
-            .collect()
+            .map(|role| (role.id.as_str(), role.position))
+            .collect();
+        before.pop();
+        let order: Vec<&str> = self.order.iter().map(String::as_str).collect();
+        role_moves(&before, &order)
     }
 
     /// What saving would change; none when nothing does.
@@ -349,6 +361,7 @@ impl RolesPage {
             let mut fresh = RoleDraft::new(role, draft.tab);
             fresh.members = draft.members;
             fresh.member_search = draft.member_search;
+            fresh.searched = draft.searched;
             fresh.links = draft.links;
             fresh.clearing_links = draft.clearing_links;
             self.open = Some(fresh);
@@ -430,17 +443,39 @@ impl RolesPage {
         copy
     }
 
-    /// The open role's members the search finds, by name or username.
+    /// How far the open role's search is among everyone holding it, past
+    /// those listed: none when it needs no more, else whether Discord
+    /// still searches, or why it didn't.
+    pub fn searching(&self) -> Option<Result<(), &str>> {
+        let draft = self.open.as_ref()?;
+        let text = draft.search_all(self.open_role()?.members)?;
+        match &draft.searched {
+            Some((searched, Ok(_))) if *searched == text => None,
+            Some((searched, Err(why))) if *searched == text => Some(Err(why)),
+            _ => Some(Ok(())),
+        }
+    }
+
+    /// The open role's members the search finds, by name or username, and
+    /// those Discord found past the ones listed.
     pub fn shown_members(&self) -> Vec<&RoleMember> {
         let Some(RoleDraft {
             members: Some(Ok(members)),
             member_search,
+            searched,
             ..
         }) = &self.open
         else {
             return vec![];
         };
         let search = member_search.to_lowercase();
+        let past = match searched {
+            Some((text, Ok(found))) if text == member_search.trim() => found.as_slice(),
+            _ => &[],
+        };
+        let past = past
+            .iter()
+            .filter(|found| !members.iter().any(|member| member.id == found.id));
         members
             .iter()
             .filter(|member| {
@@ -451,6 +486,7 @@ impl RolesPage {
                         .as_deref()
                         .is_some_and(|username| username.contains(&search))
             })
+            .chain(past)
             .collect()
     }
 }
@@ -465,7 +501,12 @@ fn order(roles: &[RoleDetail]) -> Vec<String> {
 /// Highest first, @everyone, at 0, last; ties by id, as Discord's client
 /// breaks them.
 fn sort(roles: &mut [RoleDetail]) {
-    roles.sort_by(|a, b| b.position.cmp(&a.position).then_with(|| a.id.cmp(&b.id)));
+    // Ties by id, compared as the numbers they are.
+    roles.sort_by(|a, b| {
+        b.position
+            .cmp(&a.position)
+            .then_with(|| (a.id.len(), &a.id).cmp(&(b.id.len(), &b.id)))
+    });
 }
 
 /// What a role's locks are, as Discord's client works them out for this
@@ -572,6 +613,52 @@ mod tests {
         assert_eq!((role.id.as_str(), role.permissions), ("2", 8));
         page.undo();
         assert!(page.change().is_none());
+    }
+
+    #[test]
+    fn a_new_order_leaves_the_roles_above_it_where_gaps_put_them() {
+        // Roles deleted since left nothing at 6, 4 and 2.
+        let mut page = RolesPage::new(ServerRoles {
+            roles: vec![
+                role("9", 7),
+                role("3", 5),
+                role("2", 3),
+                role("1", 1),
+                role("0", 0),
+            ],
+            ..Default::default()
+        });
+        page.move_role("1", 1, |id| id == "9");
+        assert_eq!(page.order, ["9", "1", "3", "2"]);
+        let moved = |page: &RolesPage| match page.change() {
+            Some(ServerSettingsChange::Roles { positions, .. }) => positions,
+            _ => panic!("a change"),
+        };
+        assert_eq!(
+            moved(&page),
+            [
+                ("1".to_owned(), 5),
+                ("3".to_owned(), 3),
+                ("2".to_owned(), 1)
+            ],
+            "the locked role isn't sent"
+        );
+
+        // Roles that shared a position are told apart.
+        let mut page = RolesPage::new(ServerRoles {
+            roles: vec![role("9", 4), role("1", 1), role("2", 1), role("0", 0)],
+            ..Default::default()
+        });
+        page.move_role("2", 1, |id| id == "9");
+        assert_eq!(page.order, ["9", "2", "1"]);
+        assert_eq!(moved(&page), [("2".to_owned(), 2)]);
+    }
+
+    #[test]
+    fn roles_at_one_position_go_the_oldest_first() {
+        let mut roles = [role("0", 0), role("100", 1), role("99", 1)];
+        sort(&mut roles);
+        assert_eq!(order(&roles), ["99", "100"]);
     }
 
     #[test]

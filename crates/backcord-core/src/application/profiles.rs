@@ -200,6 +200,7 @@ impl Application {
         let user = profile.id.clone();
         self.state.profile = Some(Arc::new(ProfileView {
             profile,
+            room: Some(room.clone()),
             large,
             loading: fetch,
             kept: false,
@@ -235,10 +236,39 @@ impl Application {
         }
     }
 
+    /// Asks again for a profile whose rest didn't come.
+    pub(super) fn retry_profile(&mut self, panel: bool) -> Vec<Effect> {
+        let view = if panel {
+            &mut self.state.panel_profile
+        } else {
+            &mut self.state.profile
+        };
+        let Some(view) = view
+            .as_mut()
+            .filter(|view| view.note.is_some() && !view.loading)
+        else {
+            return vec![];
+        };
+        let Some(room) = view.room.clone() else {
+            return vec![];
+        };
+        let view = Arc::make_mut(view);
+        view.note = None;
+        view.loading = true;
+        vec![Effect::Backend(Command::Discord(DiscordCommand::Profile {
+            room,
+            user: view.profile.id.clone(),
+            effect: self.state.cosmetics.effects,
+            frame: self.state.cosmetics.frames,
+        }))]
+    }
+
     /// Fills in a profile on screen with the rest Discord sent, or says it
-    /// didn't, unless it shows the one kept from before.
+    /// didn't, unless it shows the one kept from before. One asked for in
+    /// another room, so maybe another server's, isn't the one on screen.
     pub(super) fn show_fetched_profile(
         &mut self,
+        room: Option<&str>,
         user: String,
         result: Result<Profile, String>,
     ) -> Vec<Effect> {
@@ -248,7 +278,13 @@ impl Application {
             #[cfg(feature = "discord")]
             learn_mutuals(&user, profile);
         }
+        let elsewhere = |view: &ProfileView| {
+            room.is_some() && view.room.is_some() && view.room.as_deref() != room
+        };
         for view in self.loading_profiles(&user) {
+            if elsewhere(view) {
+                continue;
+            }
             view.loading = false;
             match &result {
                 Ok(profile) => fill_profile(view, profile),
@@ -400,6 +436,9 @@ impl Application {
         };
         let mut effects = vec![];
         let profile = &mut view.profile;
+        if preview && view.wishlist_open && profile.wishlist == Wishlist::Unasked {
+            profile.wishlist = Wishlist::Loaded(super::shop::preview_wishlist());
+        }
         // Matrix IDs start with `@`; only Discord has these.
         if preview || profile.id.starts_with('@') {
             return effects;
@@ -623,16 +662,18 @@ fn fill_profile(view: &mut ProfileView, profile: &Profile) {
 
 /// Whether `new` has the board `old` already asked Discord to name.
 pub(super) fn same_board(old: &Profile, new: &Profile) -> bool {
-    let game_ids = |widgets: &[ProfileWidget]| -> Vec<String> {
+    // Their names aside, which come after.
+    fn games(
+        widgets: &[ProfileWidget],
+    ) -> impl Iterator<Item = (&String, &Option<String>, &[String])> {
         widgets
             .iter()
             .flat_map(|widget| &widget.games)
-            .map(|game| game.id.clone())
-            .collect()
-    };
+            .map(|game| (&game.id, &game.comment, game.tags.as_slice()))
+    }
     old.board_asked
         && old.widgets.len() == new.widgets.len()
-        && game_ids(&old.widgets) == game_ids(&new.widgets)
+        && games(&old.widgets).eq(games(&new.widgets))
 }
 
 /// Moves the board `old` asked to name, and its names, to `new`.

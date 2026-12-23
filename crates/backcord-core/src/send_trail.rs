@@ -495,6 +495,13 @@ fn changed() {
     }
 }
 
+/// Writes the trail at once if a write is waiting, as BACKCORD closes.
+pub fn flush() {
+    if SAVING.swap(false, Ordering::AcqRel) {
+        write();
+    }
+}
+
 /// Writes the trail, unless it wasn't read yet.
 fn write() {
     let records = {

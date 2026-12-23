@@ -5,12 +5,14 @@
 //! by title, artist and length with nothing of the account
 //! (backcord_core::mq5_lyrics). When the song ends, a song has no timed
 //! words, or the plug-in is turned off, the status goes back to what it
-//! was.
+//! was. That one is kept on disk meanwhile, so it also comes back after
+//! BACKCORD was closed during a song. A status set by hand during a song is
+//! the one given back after it.
 
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 
 use backcord_core::{
-    application::{Action, ClearAfter},
+    application::Action,
     chat::{Activity, CustomStatus},
     mq5_lyrics::{self as core, Line},
 };
@@ -26,6 +28,8 @@ pub const MARK: &str = "lyrics_mark";
 const MARK_DEFAULT: &str = "♪";
 /// What its dialog says of the song: for the moment only.
 pub const SAID: &str = "~lyrics_said";
+/// The status to give back, with its account, while a line shows.
+const BEFORE: &str = "lyrics_before";
 /// The most of lrclib's answer read.
 const LIMIT: usize = 512 * 1024;
 
@@ -59,6 +63,78 @@ pub struct Lyrics {
     pub before: Option<Option<CustomStatus>>,
     /// Whose status `before` was.
     pub account: Option<String>,
+    /// The lines set since then, which tell a status set by hand.
+    pub sent: BTreeSet<String>,
+}
+
+/// Keeps the status to give back, for the next start, or lets it go.
+fn keep_before(app: &mut App) {
+    let lyrics = &app.mq5.lyrics;
+    let text = lyrics.before.as_ref().map(|before| {
+        serde_json::json!({
+            "account": lyrics.account,
+            "status": before.as_ref().map(|status| serde_json::json!({
+                "text": status.text,
+                "emoji": status.emoji,
+                "emoji_id": status.emoji_id,
+                "animated": status.emoji_animated,
+                "until": status.expires_at_ms,
+            })),
+        })
+        .to_string()
+    });
+    let texts = &mut app.layout.prefs.mq5_text;
+    let changed = match text {
+        Some(text) => texts.insert(BEFORE.to_owned(), text.clone()) != Some(text),
+        None => texts.remove(BEFORE).is_some(),
+    };
+    if changed {
+        plugins::keep_text(app.client.root(), &app.layout.prefs);
+    }
+}
+
+/// The status kept to give back, if it's the linked account's.
+fn kept_before(app: &App) -> Option<Option<CustomStatus>> {
+    let text = app.layout.prefs.mq5_text.get(BEFORE)?;
+    let kept: serde_json::Value = serde_json::from_str(text).ok()?;
+    let state = app.client.state();
+    if !state.discord_online || state.discord_user.as_deref() != Some(kept["account"].as_str()?) {
+        return None;
+    }
+    let status = &kept["status"];
+    let word = |key: &str| status[key].as_str().map(str::to_owned);
+    Some(status.is_object().then(|| CustomStatus {
+        text: word("text").unwrap_or_default(),
+        emoji: word("emoji"),
+        emoji_id: word("emoji_id"),
+        emoji_animated: status["animated"] == true,
+        expires_at_ms: status["until"].as_u64(),
+    }))
+}
+
+/// After a start: BACKCORD was closed while a line showed, so the status
+/// before it is still to give back, unless another was set since.
+fn resume(app: &mut App) {
+    if app.mq5.lyrics.before.is_some() {
+        return;
+    }
+    let Some(before) = kept_before(app) else {
+        return;
+    };
+    let state = app.client.state();
+    let mark = mark_written(&app.layout.prefs).trim();
+    let line = state
+        .custom_status
+        .as_ref()
+        .filter(|status| status.emoji.is_none() && status.text.starts_with(mark))
+        .map(|status| status.text.clone());
+    if line.is_none() && state.custom_status.is_some() {
+        keep_before(app);
+        return;
+    }
+    app.mq5.lyrics.account = state.discord_user.clone();
+    app.mq5.lyrics.before = Some(before);
+    app.mq5.lyrics.sent.extend(line);
 }
 
 /// The Spotify song among the account's own activities.
@@ -92,8 +168,11 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
         return None;
     }
     let playing = song(&app.client.state().discord_activities).is_some();
-    (playing || app.mq5.lyrics.before.is_some() || app.mq5.lyrics.song.is_some())
-        .then(|| iced::time::every(Duration::from_secs(1)).map(|_| Message::Mq5(Event::LyricsTick)))
+    (playing
+        || app.mq5.lyrics.before.is_some()
+        || app.mq5.lyrics.song.is_some()
+        || kept_before(app).is_some())
+    .then(|| iced::time::every(Duration::from_secs(1)).map(|_| Message::Mq5(Event::LyricsTick)))
 }
 
 fn say(app: &mut App, said: String) {
@@ -109,6 +188,9 @@ pub fn stop(app: &mut App) {
     if lyrics.song.is_some() {
         say(app, String::new());
     }
+    if lyrics.before.is_some() {
+        keep_before(app);
+    }
     // Another account since: its status isn't the one to give back.
     let Some(before) = lyrics
         .before
@@ -116,18 +198,7 @@ pub fn stop(app: &mut App) {
     else {
         return;
     };
-    let action = match before {
-        Some(status) => Action::SetCustomStatus {
-            emoji: match (status.emoji, status.emoji_id) {
-                (Some(name), Some(_)) => Some(format!(":{name}:")),
-                (emoji, _) => emoji,
-            },
-            text: status.text,
-            clear_after: ClearAfter::Never,
-        },
-        None => Action::ClearCustomStatus,
-    };
-    app.client.dispatch(action);
+    app.client.dispatch(Action::RestoreStatus(before));
 }
 
 /// After each change: turned off while following, it stops.
@@ -145,6 +216,7 @@ pub fn tick(app: &mut App, now_ms: u64) -> Task<Message> {
         stop(app);
         return Task::none();
     }
+    resume(app);
     let Some(song) = song(&app.client.state().discord_activities).filter(|song| now_ms < song.end)
     else {
         stop(app);
@@ -190,12 +262,24 @@ pub fn tick(app: &mut App, now_ms: u64) -> Task<Message> {
     if status.is_empty() || app.mq5.lyrics.shown.as_deref() == Some(status.as_str()) {
         return Task::none();
     }
-    let account = &app.client.state().discord_user;
-    if app.mq5.lyrics.before.is_none() || app.mq5.lyrics.account != *account {
-        app.mq5.lyrics.account = account.clone();
-        app.mq5.lyrics.before = Some(app.client.state().custom_status.clone());
+    let state = app.client.state();
+    let lyrics = &mut app.mq5.lyrics;
+    // Set by hand since the last line: that's the one to give back now.
+    let by_hand = state.custom_status.as_ref().is_some_and(|now| {
+        (now.emoji.is_some() || !lyrics.sent.contains(&now.text))
+            && lyrics
+                .before
+                .as_ref()
+                .is_some_and(|before| before.as_ref() != Some(now))
+    });
+    if lyrics.before.is_none() || lyrics.account != state.discord_user || by_hand {
+        lyrics.account = state.discord_user.clone();
+        lyrics.before = Some(state.custom_status.clone());
+        lyrics.sent.clear();
     }
-    app.mq5.lyrics.shown = Some(status.clone());
+    lyrics.sent.insert(status.clone());
+    lyrics.shown = Some(status.clone());
+    keep_before(app);
     app.client.dispatch(Action::CycleStatus(status));
     Task::none()
 }

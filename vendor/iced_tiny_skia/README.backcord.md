@@ -154,6 +154,12 @@ marked `BACKCORD port` in the source and numbered there:
 Unmarked lines are iced's. Updating iced means taking the new
 iced_tiny_skia and carrying each marked change over.
 
+- `src/fade.rs` (new), the `draw_*` methods in `src/layer.rs`: `set_fade`,
+  a part of its alpha that every quad, text and picture drawn keeps, for a
+  group fading in.
+- `src/ghost.rs` (new), the drawing methods in `src/lib.rs`: `record` notes
+  the layers, quads, words and pictures drawn, and `replay` draws them again
+  once what drew them is gone. Text fields and meshes aren't noted.
 - `src/corners.rs` (new), `fill_quad` in `src/lib.rs`: Appearance's corner
   roundness, `set_corner_scale`, scales every quad's corners, and
   `set_round_scale` circles and pills (corners at least half the short

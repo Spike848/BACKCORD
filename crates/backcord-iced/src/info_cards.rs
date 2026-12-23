@@ -501,10 +501,9 @@ impl<'a> View<'a> {
                         ROLE_AVATAR / 2.0,
                         1.0
                     ),
-                    elide(member.name.as_str())
-                        .size(16)
-                        .font(MEDIUM)
-                        .color(member.color.map_or(theme.text, crate::style::hex)),
+                    elide(member.name.as_str()).size(16).font(MEDIUM).color(
+                        crate::access::role(member.color).map_or(theme.text, crate::style::hex),
+                    ),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center)
@@ -562,22 +561,26 @@ impl<'a> View<'a> {
         let banner: Element<'a, Message> = match picture(server.banner.as_deref()) {
             Some(banner) => self.cx.shot(Shot {
                 picture: Some(banner),
+                placeholder: None,
                 size: banner_size,
                 fit: Fit::Cover,
                 radius: 0.0,
-                covered: false,
+                cover: None,
                 ground: true,
+                comes: None,
             }),
             None => controls::bar(raised, banner_size.width, banner_size.height).into(),
         };
         let icon: Element<'a, Message> = match picture(server.icon.as_deref()) {
             Some(icon) => self.cx.shot(Shot {
                 picture: Some(icon),
+                placeholder: None,
                 size: Size::new(SERVER_ICON, SERVER_ICON),
                 fit: Fit::Cover,
                 radius: 18.0,
-                covered: false,
+                cover: None,
                 ground: true,
+                comes: None,
             }),
             None => container(
                 text(crate::pictures::initials(&server.name))

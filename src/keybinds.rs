@@ -1068,12 +1068,20 @@ mod windows {
     };
 
     use windows_sys::Win32::{
-        Foundation::{LPARAM, LRESULT, WPARAM},
+        Foundation::{
+            CloseHandle, ERROR_ACCESS_DENIED, GetLastError, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
+        },
+        Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
         System::{
             LibraryLoader::GetModuleHandleW,
-            Threading::{GetCurrentProcessId, GetCurrentThreadId},
+            Threading::{
+                GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId, OpenProcess,
+                OpenProcessToken, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+                QueryFullProcessImageNameW,
+            },
         },
         UI::{
+            Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
             Input::{
                 GetRegisteredRawInputDevices,
                 KeyboardAndMouse::{
@@ -1083,12 +1091,12 @@ mod windows {
                 RAWINPUTDEVICE, RIDEV_REMOVE, RegisterRawInputDevices,
             },
             WindowsAndMessaging::{
-                CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
-                HC_ACTION, KBDLLHOOKSTRUCT, KillTimer, LLKHF_EXTENDED, LLKHF_INJECTED, MSG,
-                MSLLHOOKSTRUCT, PostThreadMessageW, SetTimer, SetWindowsHookExW,
-                UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_KEYDOWN, WM_KEYUP,
-                WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_XBUTTONDOWN, WM_XBUTTONUP,
-                XBUTTON1, XBUTTON2,
+                CallNextHookEx, EVENT_SYSTEM_FOREGROUND, GetForegroundWindow, GetMessageW,
+                GetWindowThreadProcessId, HC_ACTION, KBDLLHOOKSTRUCT, KillTimer, LLKHF_EXTENDED,
+                LLKHF_INJECTED, MSG, MSLLHOOKSTRUCT, PostThreadMessageW, SetTimer,
+                SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL,
+                WINEVENT_OUTOFCONTEXT, WM_APP, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN,
+                WM_SYSKEYUP, WM_TIMER, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1, XBUTTON2,
             },
         },
     };
@@ -1132,6 +1140,8 @@ mod windows {
         logged: u32,
         /// The window's own keys stood in, which is logged once.
         stood_in: bool,
+        /// Hears of programs whose keys Windows keeps from the hooks.
+        report: Report,
     }
 
     thread_local! {
@@ -1162,6 +1172,7 @@ mod windows {
                 .filter(|&virtual_key| virtual_key != 0)
                 .collect();
             let (started, thread) = mpsc::sync_channel(1);
+            let heard = report.clone();
             let spawned = std::thread::Builder::new()
                 .name("backcord-keybinds".into())
                 .spawn(move || {
@@ -1173,6 +1184,7 @@ mod windows {
                         virtual_keys,
                         logged: 0,
                         stood_in: false,
+                        report: heard,
                     }));
                     // SAFETY: the hook procedures below only read the event
                     // Windows hands them; the message loop runs on this
@@ -1199,6 +1211,7 @@ mod windows {
                             return;
                         }
                         let _ = started.send(Some(GetCurrentThreadId()));
+                        let front = watch_front();
                         let mut message: MSG = std::mem::zeroed();
                         while GetMessageW(&mut message, ptr::null_mut(), 0, 0) > 0 {
                             match message.message {
@@ -1208,6 +1221,9 @@ mod windows {
                                 }
                                 _ => {}
                             }
+                        }
+                        if !front.is_null() {
+                            UnhookWinEvent(front);
                         }
                         for hook in [keyboard, mouse] {
                             if !hook.is_null() {
@@ -1254,6 +1270,120 @@ mod windows {
             unsafe {
                 PostThreadMessageW(self.thread, WM_QUIT, 0, 0);
             }
+        }
+    }
+
+    /// Asks Windows to say on this thread, whose message loop it needs, as
+    /// another program comes to the front, and looks at the one there now.
+    /// Null as administrator, where the hooks hear every program's keys.
+    fn watch_front() -> HWINEVENTHOOK {
+        // SAFETY: the pseudo handle of this process needs no closing.
+        if elevated(unsafe { GetCurrentProcess() }) != Some(false) {
+            return ptr::null_mut();
+        }
+        // SAFETY: the callback reads nothing but the window's handle, and is
+        // called from this thread's message loop.
+        unsafe {
+            let front = SetWinEventHook(
+                EVENT_SYSTEM_FOREGROUND,
+                EVENT_SYSTEM_FOREGROUND,
+                ptr::null_mut(),
+                Some(came_to_front),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            );
+            look_at(GetForegroundWindow());
+            front
+        }
+    }
+
+    unsafe extern "system" fn came_to_front(
+        _hook: HWINEVENTHOOK,
+        _event: u32,
+        window: HWND,
+        _object: i32,
+        _child: i32,
+        _thread: u32,
+        _time: u32,
+    ) {
+        look_at(window);
+    }
+
+    /// Says so if `window` is a program's that runs as administrator, whose
+    /// keys Windows keeps from the hooks.
+    fn look_at(window: HWND) {
+        let Some(program) = administrators(window) else {
+            return;
+        };
+        let report =
+            HOOKED.with_borrow(|hooked| hooked.as_ref().map(|hooked| hooked.report.clone()));
+        if let Some(report) = report {
+            report(Status {
+                reach: Reach::EverywhereBut(program),
+                given: HashMap::new(),
+            });
+        }
+    }
+
+    /// The file name of the program `window` is of, if it runs as
+    /// administrator.
+    fn administrators(window: HWND) -> Option<String> {
+        let mut id = 0;
+        // SAFETY: these only read whose window it is and what runs it; the
+        // handle opened is closed below.
+        let process = unsafe {
+            GetWindowThreadProcessId(window, &mut id);
+            if id == 0 || id == GetCurrentProcessId() {
+                return None;
+            }
+            OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id)
+        };
+        // A process that can't be asked at all isn't told of: a guess.
+        if process.is_null() {
+            return None;
+        }
+        let name = (elevated(process) == Some(true)).then(|| {
+            let mut path = [0u16; 1024];
+            let mut length = path.len() as u32;
+            // SAFETY: `path` holds `length` units.
+            let read = unsafe {
+                QueryFullProcessImageNameW(
+                    process,
+                    PROCESS_NAME_WIN32,
+                    path.as_mut_ptr(),
+                    &mut length,
+                )
+            } != 0;
+            let path = String::from_utf16_lossy(&path[..if read { length as usize } else { 0 }]);
+            path.rsplit('\\').next().unwrap_or_default().to_owned()
+        });
+        // SAFETY: opened above, and closed once.
+        unsafe { CloseHandle(process) };
+        name.filter(|name| !name.is_empty())
+    }
+
+    /// Whether `process` runs as administrator: its token says, or Windows
+    /// keeps it from a program that doesn't. None if it can't be told.
+    fn elevated(process: HANDLE) -> Option<bool> {
+        let mut token = ptr::null_mut();
+        // SAFETY: each call fills what it's given, of the size it's told,
+        // and the token opened is closed.
+        unsafe {
+            if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
+                return (GetLastError() == ERROR_ACCESS_DENIED).then_some(true);
+            }
+            let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+            let mut size = 0;
+            let read = GetTokenInformation(
+                token,
+                TokenElevation,
+                (&raw mut elevation).cast(),
+                size_of::<TOKEN_ELEVATION>() as u32,
+                &mut size,
+            );
+            CloseHandle(token);
+            (read != 0).then_some(elevation.TokenIsElevated != 0)
         }
     }
 
@@ -1593,6 +1723,7 @@ mod windows {
             virtual_keys: Vec::new(),
             logged: 0,
             stood_in: false,
+            report: std::sync::Arc::new(|_| {}),
         }));
     }
 

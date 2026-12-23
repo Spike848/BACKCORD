@@ -174,15 +174,30 @@ fn a_servers_icon_takes_a_picture_file_and_refuses_another_kind() {
     let _ = app.update(Message::Settings(Event::Extra(Some(Extra::LocalEdits))));
     assert!(shows(&app, "Local icon (picture link)"));
     assert!(shows(&app, "Choose a picture file…"));
+    let place = (Kind::Server, server.to_owned());
     set(
         &mut app,
-        Setting::Picked(Field::Icon, Some("/tmp/bc-n4-notes.txt".into())),
+        Setting::Picked(
+            Field::Icon,
+            place.clone(),
+            Some("/tmp/bc-n4-notes.txt".into()),
+        ),
     );
     assert!(edits::get(Kind::Server, server).is_none(), "not a picture");
-    set(&mut app, Setting::Picked(Field::Icon, None));
+    set(&mut app, Setting::Picked(Field::Icon, place.clone(), None));
+    // A picture chosen for a place no longer edited isn't this one's.
     set(
         &mut app,
-        Setting::Picked(Field::Banner, Some("/tmp/bc-n4-banner.webp".into())),
+        Setting::Picked(
+            Field::Banner,
+            (Kind::Channel, server.to_owned()),
+            Some("/tmp/bc-n4-banner.webp".into()),
+        ),
+    );
+    assert!(edits::get(Kind::Server, server).is_none(), "another's");
+    set(
+        &mut app,
+        Setting::Picked(Field::Banner, place, Some("/tmp/bc-n4-banner.webp".into())),
     );
     let kept = edits::get(Kind::Server, server).expect("kept at once");
     assert_eq!(kept.banner, "file:///tmp/bc-n4-banner.webp");

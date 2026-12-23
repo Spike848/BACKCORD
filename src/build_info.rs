@@ -22,7 +22,7 @@ const SHORT_COMMIT: usize = 8;
 pub enum Channel {
     /// A release with no prerelease part in its version.
     Stable,
-    /// A build of `main` that the Nightly workflow published.
+    /// A release of `main` whose version has a `nightly` part.
     Nightly,
     /// Any other release with a prerelease part, such as `0.5.0-rc.1`.
     Prerelease,

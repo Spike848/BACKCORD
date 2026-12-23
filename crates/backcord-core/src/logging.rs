@@ -14,10 +14,18 @@ pub fn set_detailed(on: bool) {
 }
 
 pub fn init() {
+    start(
+        tracing_subscriber::registry().with(tracing_subscriber::fmt::layer().with_filter(filter())),
+    );
+}
+
+/// Takes BACKCORD's lines from now on. Not with `try_init`, which also takes
+/// every line dependencies write through the `log` crate, only for
+/// [`filter`] to drop each: the renderer writes some for each
+/// thing it draws, which cost nothing with no logger there.
+fn start(subscriber: impl tracing::Subscriber + Send + Sync) {
     // Several tests in one process may call this; the first subscriber stays.
-    let _ = tracing_subscriber::registry()
-        .with(tracing_subscriber::fmt::layer().with_filter(filter()))
-        .try_init();
+    tracing::subscriber::set_global_default(subscriber).ok();
 }
 
 /// Logs to standard error, for a worker whose standard output is for BACKCORD.
@@ -25,14 +33,14 @@ pub fn init() {
 /// log file (`for_worker`), where they came out as escape codes.
 pub fn init_to_stderr() {
     use std::io::IsTerminal as _;
-    let _ = tracing_subscriber::registry()
-        .with(
+    start(
+        tracing_subscriber::registry().with(
             tracing_subscriber::fmt::layer()
                 .with_ansi(std::io::stderr().is_terminal())
                 .with_writer(std::io::stderr)
                 .with_filter(filter()),
-        )
-        .try_init();
+        ),
+    );
 }
 
 /// Logs to `path`, for a BACKCORD started without a console, as from Windows'
@@ -50,14 +58,14 @@ pub fn init_to_file(path: &Path) {
     let Ok(writer) = writer else {
         return init();
     };
-    let _ = tracing_subscriber::registry()
-        .with(
+    start(
+        tracing_subscriber::registry().with(
             tracing_subscriber::fmt::layer()
                 .with_ansi(false)
                 .with_writer(writer)
                 .with_filter(filter()),
-        )
-        .try_init();
+        ),
+    );
 }
 
 /// The log file to add to, emptied first when it's past [`LOG_FILE_SIZE`].
@@ -100,6 +108,8 @@ fn filter() -> tracing_subscriber::filter::FilterFn<impl Fn(&tracing::Metadata<'
         };
         ours(meta.target()) && *meta.level() <= level
     })
+    // Never below debug, so what's finer is passed over without asking.
+    .with_max_level_hint(LevelFilter::DEBUG)
 }
 
 /// Whether `target` is BACKCORD's own: `backcord`, `backcord_core`,

@@ -106,6 +106,12 @@ enum PadPart {
 #[derive(Default)]
 struct PadState {
     held: Option<PadPart>,
+    /// The colour the drag is at, drawn before the caller has it, and
+    /// whether the caller hasn't been told of it yet: it is at the next
+    /// frame, once however far the pointer went, as the whole window may be
+    /// drawn anew for it.
+    at: Option<Hsv>,
+    owed: bool,
 }
 
 impl<M> Widget<M, Theme, Renderer> for ColourPad<'_, M> {
@@ -162,6 +168,7 @@ impl<M> Widget<M, Theme, Renderer> for ColourPad<'_, M> {
                 };
                 if let Some(position) = cursor.position() {
                     state.held = Some(part);
+                    (state.at, state.owed) = (None, false);
                     shell.publish((self.chosen)(self.at(part, bounds, position)));
                     shell.capture_event();
                 }
@@ -170,12 +177,26 @@ impl<M> Widget<M, Theme, Renderer> for ColourPad<'_, M> {
                 if let Some(part) = state.held
                     && let Some(position) = cursor.position()
                 {
-                    shell.publish((self.chosen)(self.at(part, bounds, position)));
+                    state.at = Some(self.at(part, bounds, position));
+                    state.owed = true;
+                    shell.request_redraw();
                     shell.capture_event();
+                }
+            }
+            iced::Event::Window(iced::window::Event::RedrawRequested(_)) => {
+                if std::mem::take(&mut state.owed)
+                    && let Some(at) = state.at
+                {
+                    shell.publish((self.chosen)(at));
                 }
             }
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 state.held = None;
+                if let Some(at) = state.at.take()
+                    && std::mem::take(&mut state.owed)
+                {
+                    shell.publish((self.chosen)(at));
+                }
             }
             _ => {}
         }
@@ -199,7 +220,7 @@ impl<M> Widget<M, Theme, Renderer> for ColourPad<'_, M> {
 
     fn draw(
         &self,
-        _tree: &Tree,
+        tree: &Tree,
         renderer: &mut Renderer,
         _theme: &Theme,
         _style: &renderer::Style,
@@ -209,7 +230,8 @@ impl<M> Widget<M, Theme, Renderer> for ColourPad<'_, M> {
     ) {
         use iced::advanced::Renderer as _;
         let (square, strip) = Self::parts(layout.bounds());
-        let [hue, sat, val] = self.hsv;
+        let dragged = tree.state.downcast_ref::<PadState>().at;
+        let [hue, sat, val] = dragged.unwrap_or(self.hsv);
         let colour = crate::style::hex;
         // White to the hue across, then clear to black down.
         gradient_quad(
@@ -290,5 +312,42 @@ mod colour_tests {
         }
         assert_eq!(rgb_hsv(0x00ff00), [120.0, 1.0, 1.0]);
         assert_eq!(hsv_rgb([240.0, 1.0, 0.5]), 0x000080);
+    }
+
+    /// A drag tells of the newest colour alone, once a frame, and of the
+    /// last one as it's let go of.
+    #[test]
+    fn a_drag_tells_once_a_frame() {
+        let pad: Element<'_, Hsv> = ColourPad::new([0.0, 1.0, 1.0], |hsv| hsv).into();
+        let mut ui = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            Size::new(100.0, 170.0),
+            pad,
+        );
+        let button = |event| iced::Event::Mouse(event);
+        let frame = || {
+            iced::Event::Window(iced::window::Event::RedrawRequested(
+                std::time::Instant::now(),
+            ))
+        };
+        ui.point_at(Point::new(10.0, 0.0));
+        ui.simulate([button(mouse::Event::ButtonPressed(mouse::Button::Left))]);
+        for x in [20.0, 30.0, 50.0] {
+            let position = Point::new(x, 0.0);
+            ui.point_at(position);
+            ui.simulate([button(mouse::Event::CursorMoved { position })]);
+        }
+        ui.simulate([frame()]);
+        ui.simulate([frame()]);
+        let position = Point::new(75.0, 0.0);
+        ui.point_at(position);
+        ui.simulate([button(mouse::Event::CursorMoved { position })]);
+        ui.simulate([button(mouse::Event::ButtonReleased(mouse::Button::Left))]);
+        ui.simulate([frame()]);
+        let told: Vec<u32> = ui
+            .into_messages()
+            .map(|[_, sat, _]| (sat * 100.0).round() as u32)
+            .collect();
+        assert_eq!(told, [10, 50, 75]);
     }
 }

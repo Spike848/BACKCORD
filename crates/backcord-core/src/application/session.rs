@@ -2,6 +2,21 @@
 
 use super::*;
 
+impl AppState {
+    /// The account as the sign-in screen would offer it once signed out,
+    /// what's kept of it here waiting: none while its name isn't known.
+    pub fn keepable_account(&self) -> Option<chat::SavedAccount> {
+        if self.preview {
+            return None;
+        }
+        Some(chat::SavedAccount {
+            id: self.discord_user.clone()?,
+            name: self.account_name.clone().filter(|name| !name.is_empty())?,
+            avatar: self.account_avatar.clone(),
+        })
+    }
+}
+
 impl Application {
     pub(super) fn login(
         &mut self,
@@ -64,11 +79,37 @@ impl Application {
         }
     }
 
+    /// Signs out as [`Self::logout`], the account and what's kept of it on
+    /// this computer staying for its next sign-in. One whose name isn't known
+    /// has nothing to be offered by: nothing happens, rather than its data
+    /// going against what was asked.
+    pub(super) fn logout_keeping(&mut self) -> Vec<Effect> {
+        let Some(account) = self.state.keepable_account() else {
+            return vec![];
+        };
+        let mut effects = self.logout();
+        // Kept before the login goes, as its files wait under its name.
+        if matches!(effects.last(), Some(Effect::Backend(Command::Logout))) {
+            effects.insert(
+                effects.len() - 1,
+                Effect::Backend(Command::Discord(DiscordCommand::SignedOut(account))),
+            );
+        }
+        effects
+    }
+
     /// Call when the backend could not accept an effect's command.
     pub fn backend_failed(&mut self, command: &Command) {
         match command {
             // A missing picture leaves an initial; it says nothing new.
-            Command::Discord(DiscordCommand::Pictures(_) | DiscordCommand::CancelPictures(_)) => {
+            Command::Discord(DiscordCommand::Pictures(urls)) => {
+                // Asked for again once there is a backend.
+                for url in urls {
+                    self.requested_pictures.remove(url);
+                }
+                return;
+            }
+            Command::Discord(DiscordCommand::CancelPictures(_)) => {
                 return;
             }
             Command::Voice(_) => {
@@ -79,7 +120,11 @@ impl Application {
                 if self.state.sending.as_ref() == Some(room) {
                     self.state.sending = None;
                 }
+                if let Command::Edit { item, .. } = command {
+                    self.scheduled_edited(room, item, false);
+                }
                 if matches!(command, Command::Send { .. }) {
+                    self.silent_edit_sent = false;
                     // A message Undo Send let go left its composer when
                     // held: it goes back there, text and files, as a
                     // refusal's does. It used to be lost. The draft's save
@@ -87,14 +132,35 @@ impl Application {
                     if self.sendguard.awaits(room) {
                         let _ = self.sendguard_result(room, Some(STOPPED.into()));
                     } else {
+                        self.send_dropped();
                         self.scheduled_result(room, false);
                     }
                 }
             }
             Command::Earlier(room) => {
-                if self.state.selected.as_ref() == Some(room) {
+                if let Some(aside) = self
+                    .state
+                    .aside
+                    .as_mut()
+                    .filter(|aside| aside.room == *room)
+                {
+                    aside.loading_history = false;
+                    aside.history_failed = true;
+                } else if self.state.selected.as_ref() == Some(room) {
                     self.state.loading_history = false;
                     self.state.history_failed = true;
+                }
+            }
+            Command::Later(room) => {
+                if self.state.selected.as_ref() == Some(room) {
+                    self.state.loading_later = false;
+                    self.state.later_failed = true;
+                }
+            }
+            Command::Around { room, .. } => {
+                if self.state.selected.as_ref() == Some(room) {
+                    self.focusing = false;
+                    self.seeking = None;
                 }
             }
             Command::StartDm { .. } => {
@@ -104,7 +170,7 @@ impl Application {
                 self.starting_dm = false;
                 // What was to happen once the DM opened doesn't: it used to
                 // wait, and the next DM opened rang the person.
-                self.pending_call = false;
+                self.pending_call = None;
                 self.pending_message = None;
             }
             Command::Recover(_) | Command::RefreshTrust | Command::Logout => {
@@ -138,10 +204,22 @@ impl Application {
         self.state.online = false;
         // Signed out, the sign-in's notice says why Discord didn't start
         // (or nothing): a command the stopped backend can't take used to
-        // replace it with "La connessione è stata interrotta…", so nobody
-        // could tell why the sign-in didn't get in.
+        // replace it with [`SIGN_IN_AGAIN`], so nobody could tell why the sign-in didn't get in.
         if self.state.account.is_some() {
-            self.state.notice = Some(STOPPED.into());
+            self.state.notice = Some(SIGN_IN_AGAIN.into());
+        }
+    }
+
+    /// The message being sent gets no answer: the reply it took from its
+    /// composer goes back there, unless another was chosen since, and
+    /// nothing of it is taken for the next message's.
+    fn send_dropped(&mut self) {
+        self.sent_draft = None;
+        self.sent_parts = 0;
+        self.sent_files.clear();
+        self.silent_edit_sent = false;
+        if let Some((room, reply)) = self.sent_reply.take() {
+            self.state.compose.entry(room).or_insert(reply);
         }
     }
 
@@ -149,6 +227,16 @@ impl Application {
     /// request, saving the custom status and fetching a profile fail.
     fn stop_waiting(&mut self) {
         self.state.security.answer_owed = false;
+        self.state.accepting_agreements = false;
+        if let Some(dialog) = self
+            .state
+            .channel_dialog
+            .as_mut()
+            .filter(|dialog| dialog.saving)
+        {
+            dialog.saving = false;
+            dialog.error = Some(STOPPED.into());
+        }
         if let Some(dialog) = self
             .state
             .add_friend
@@ -157,6 +245,12 @@ impl Application {
         {
             dialog.sending = false;
             dialog.outcome = Some(Err(STOPPED.into()));
+        }
+        if let Some(page) = self.state.add_friend.as_mut() {
+            page.suggestions.busy.clear();
+            if page.suggestions.people.is_none() {
+                page.suggestions.people = Some(Err(STOPPED.into()));
+            }
         }
         if let Some(editor) = self
             .state
@@ -177,6 +271,22 @@ impl Application {
             view.loading = false;
             view.note = Some("Discord didn't share the rest of this profile.".into());
         }
+        // A full profile's tab waiting on its answer: its wishlist says so,
+        // with Try Again, and the others are asked for as they next open.
+        if let Some(view) = &mut self.state.profile {
+            let profile = &view.profile;
+            let recent = profile.recent_asked && !profile.recent_came;
+            let board = profile.board_asked && !profile.board_named;
+            let wishlist = profile.wishlist == chat::Wishlist::Loading;
+            if recent || board || wishlist {
+                let profile = &mut Arc::make_mut(view).profile;
+                profile.recent_asked &= !recent;
+                profile.board_asked &= !board;
+                if wishlist {
+                    profile.wishlist = chat::Wishlist::Failed;
+                }
+            }
+        }
         if let Some(dialog) = self.state.mass_actions.as_mut() {
             dialog.searching = false;
         }
@@ -188,6 +298,205 @@ impl Application {
             self.state.inventory.busy = false;
             self.state.inventory.error = Some(STOPPED.into());
         }
+        // What's written in these stays, to try again: waiting for good,
+        // none of them took another try.
+        if let Some(dialog) = self
+            .state
+            .person_dialog
+            .as_mut()
+            .filter(|dialog| dialog.saving)
+        {
+            dialog.saving = false;
+            dialog.pending = 0;
+            dialog.error = Some(STOPPED.into());
+        }
+        if let Some(draft) = self.state.poll_draft.as_mut().filter(|draft| draft.posting) {
+            draft.posting = false;
+            draft.error = Some(STOPPED.into());
+        }
+        if let Some(picker) = self
+            .state
+            .add_people
+            .as_mut()
+            .filter(|picker| picker.adding)
+        {
+            picker.adding = false;
+            picker.error = Some(STOPPED.into());
+        }
+        for post in self.state.new_posts.iter_mut().filter(|post| post.posting) {
+            post.posting = false;
+            post.error = Some(STOPPED.into());
+        }
+        if let Some(form) = self.state.new_thread.as_mut().filter(|form| form.starting) {
+            form.starting = false;
+            form.error = Some(STOPPED.into());
+        }
+        if let Some(search) = self.state.search.as_mut().filter(|search| search.loading) {
+            search.loading = false;
+            search.indexing = false;
+            search.error = Some(STOPPED.into());
+        }
+        if let Some(new_dm) = self.state.new_dm.as_mut().filter(|new_dm| new_dm.starting) {
+            new_dm.starting = false;
+            new_dm.error = Some(STOPPED.into());
+        }
+        if self.starting_dm {
+            self.starting_dm = false;
+            self.pending_call = None;
+            self.pending_message = None;
+        }
+        self.stop_loading();
+    }
+
+    /// Ends the reads and changes on the pages and pickers once no answer
+    /// can come. Taken as still under way, they weren't asked for again
+    /// until BACKCORD restarted: the Shop stayed loading, and a checkout or
+    /// a bot's form stayed open, as neither closes while it's being sent.
+    fn stop_loading(&mut self) {
+        self.interactions_stopped(STOPPED);
+        self.profile_editor_stopped();
+        self.server_dialogs_stopped();
+        let state = &mut self.state;
+        state.mfa.clear();
+        state.app_commands.stopped();
+        state.gifs.stopped();
+        state.stickers.stopped();
+        state.bookmarks.stopped();
+        state.shop.catalog.stopped();
+        if state.shop.using.take().is_some() {
+            state.shop.use_error = Some(STOPPED.into());
+        }
+        // A purchase sent may have gone through; the same id goes with
+        // another try, so it's charged once.
+        let unsure = || CheckoutStage::Failed {
+            why: STOPPED.into(),
+            unsure: true,
+        };
+        if let Some(checkout) = &mut state.shop.checkout {
+            checkout.invoice.stopped();
+            if checkout.stage == CheckoutStage::Sending {
+                checkout.stage = unsure();
+            }
+        }
+        if let Some(purchase) = &mut state.app_purchase {
+            purchase.listing.stopped();
+            purchase.invoice.stopped();
+            if purchase.stage == CheckoutStage::Sending {
+                purchase.stage = unsure();
+            }
+        }
+        state.app_directory.categories.stopped();
+        state.app_directory.results.stopped();
+        if let Some((_, page)) = &mut state.app_directory.app {
+            page.stopped();
+        }
+        state.quests.list.stopped();
+        state.quests.claimed.stopped();
+        state.quests.busy.clear();
+        state.quests.auto_enroll.current = None;
+        state.inventory.boosts.stopped();
+        state.inventory.gifts.stopped();
+        state.inventory.making.clear();
+        state.billing.stopped();
+        state.redeeming_gifts.clear();
+        state.linked.connections.stopped();
+        state.linked.apps.stopped();
+        if std::mem::take(&mut state.linked.busy) {
+            state.linked.error = Some(STOPPED.into());
+        }
+        state.family.stopped();
+        state.data_privacy.harvest.stopped();
+        state.data_privacy.consents.stopped();
+        state.data_privacy.email.stopped();
+        if let Some(dialog) = &mut state.data_privacy.request
+            && std::mem::take(&mut dialog.busy)
+        {
+            dialog.error = Some(STOPPED.into());
+        }
+        state.security.info.stopped();
+        state.security.standing.stopped();
+        let devices = &mut state.security.devices;
+        if devices.loading || devices.busy {
+            devices.loading = false;
+            devices.busy = false;
+            devices.error = Some(STOPPED.into());
+        }
+        if let Some(editor) = &mut state.security.editor
+            && std::mem::take(&mut editor.busy)
+        {
+            editor.error = Some(STOPPED.into());
+        }
+        if std::mem::take(&mut state.identity.busy) {
+            state.identity.last = Some(Err(STOPPED.into()));
+        }
+        if std::mem::take(&mut state.inbox.loading) {
+            state.inbox.error = Some(STOPPED.into());
+        }
+        if let Some(threads) = &mut state.threads {
+            threads.stopped();
+        }
+        if let Some(forum) = &mut state.forum {
+            forum.stopped();
+        }
+        if let Some(shown) = &mut state.mod_view {
+            shown.stopped();
+        }
+        if let Some(window) = &mut state.reactions
+            && std::mem::take(&mut window.loading)
+        {
+            window.error = Some(STOPPED.into());
+        }
+        // None of these closes while Discord takes what it sent.
+        if let Some(settings) = &mut state.channel_settings {
+            settings.stopped();
+        }
+        if let Some(dialog) = &mut state.publish
+            && std::mem::take(&mut dialog.sending)
+        {
+            dialog.error = Some(STOPPED.into());
+        }
+        if let Some(dialog) = &mut state.follow
+            && std::mem::take(&mut dialog.sending)
+        {
+            dialog.error = Some(STOPPED.into());
+        }
+        if let Some(dialog) = &mut state.copy_expressions
+            && std::mem::take(&mut dialog.busy)
+        {
+            dialog.result = Some(STOPPED.into());
+        }
+        // Explore servers' join shows no dialog to close: it kept every
+        // other from starting.
+        state.join.take_if(|join| join.explore.is_some());
+        if let Some(join) = &mut state.join
+            && (join.joining || join.resolving)
+        {
+            join.joining = false;
+            join.resolving = false;
+            join.captcha = None;
+            join.error = Some(STOPPED.into());
+        }
+        if let Some(explore) = &mut state.explore {
+            explore.joining.clear();
+            if std::mem::take(&mut explore.loading) && explore.servers.is_empty() {
+                explore.error = Some(STOPPED.into());
+            }
+        }
+        if let Some(dialog) = &mut state.membership
+            && std::mem::take(&mut dialog.sending)
+        {
+            dialog.error = Some(STOPPED.into());
+        }
+        if let Some(dialog) = &mut state.group_member
+            && std::mem::take(&mut dialog.sending)
+        {
+            dialog.error = Some(STOPPED.into());
+        }
+        if let Some(dialog) = &mut state.leave
+            && std::mem::take(&mut dialog.leaving)
+        {
+            dialog.error = Some(STOPPED.into());
+        }
     }
 
     /// Call after the event stream closes. Error details from the last event survive.
@@ -196,7 +505,19 @@ impl Application {
         self.state.busy = false;
         self.state.online = false;
         self.state.sending = None;
+        self.send_dropped();
         self.state.loading_history = false;
+        self.state.loading_later = false;
+        // The messages around one never come: waiting on them would leave
+        // out every timeline that comes after.
+        self.focusing = false;
+        self.seeking = None;
+        if let Some(aside) = &mut self.state.aside {
+            aside.loading_history = false;
+        }
+        // Nobody is told of again as they stop typing.
+        self.state.typing.clear();
+        self.state.typing_styles.clear();
         // Cancella tutto and Backy Scanner's purge get no more word, nor do
         // Bulk Actions, a chat's export or a scheduled message sent.
         self.stop_deleting();
@@ -205,9 +526,10 @@ impl Application {
         self.state.paced_jobs = 0;
         self.export_stopped();
         self.scheduled_unanswered();
+        self.state.unsent = Arc::default();
         self.stop_waiting();
         if self.state.account.is_some() && (self.state.notice.is_none() || was_busy) {
-            self.state.notice = Some(STOPPED.into());
+            self.state.notice = Some(SIGN_IN_AGAIN.into());
         }
         self.sign_in_usable();
     }
@@ -224,13 +546,67 @@ impl Application {
 
     /// The backend's actor stopped and starts again by itself
     /// ([`Event::Restarting`]): what waited on it ends, as when it stops,
-    /// and `why` shows in place of "La connessione è stata interrotta…",
+    /// and `why` shows in place of [`SIGN_IN_AGAIN`],
     /// which asked to sign in again for nothing. Signed in, the account
     /// stays, and the next actor's [`Event::Connected`] clears the notice;
     /// signed out, the sign-in can be used meanwhile.
-    pub(super) fn restarting(&mut self, why: String) {
+    pub(super) fn restarting(&mut self, why: String) -> Vec<Effect> {
+        // Its voice worker went with it, and the next one says nothing until
+        // asked: the call it was in would show as going on for good. Ended
+        // as a dropped one, Anti-Disconnect joins it again.
+        let effects = if self.state.voice.active() {
+            let ended = voice::State {
+                error: Some(why.clone()),
+                quality: self.state.voice.quality,
+                camera_quality: self.state.voice.camera_quality,
+                ..self.preview_voice()
+            };
+            self.apply_event(Event::Voice(ended))
+        } else {
+            vec![]
+        };
         self.stopped();
+        self.reopen.clone_from(&self.state.selected);
         self.state.notice = Some(why);
+        effects
+    }
+
+    /// Opens the conversation on screen, and the thread beside it, again on
+    /// the actor that started in place of one that stopped: it has none
+    /// open, so no message would come to them, nor an edit go. Once
+    /// `network`, whose lists just came, has the conversation, and only if
+    /// it still shows: another opened since was opened on the new actor.
+    pub(super) fn reopen_after_restart(&mut self, network: Network) -> Vec<Effect> {
+        if self.reopen.is_none() {
+            return vec![];
+        }
+        if self.reopen != self.state.selected {
+            self.reopen = None;
+            return vec![];
+        }
+        let ready = network != Network::Discord || self.state.discord_online;
+        let Some(room) = self
+            .state
+            .selected_room()
+            .filter(|room| ready && room.network == network)
+        else {
+            return vec![];
+        };
+        // A forum, a call or a channel this account can't read has no
+        // messages open.
+        let opens = self.state.shows_text() && !room.forum && !room.locked;
+        let Some(room) = self.reopen.take().filter(|_| opens) else {
+            return vec![];
+        };
+        // The newest messages come, whatever window showed.
+        self.state.detached = false;
+        self.state.history_failed = false;
+        self.state.later_failed = false;
+        let mut effects = vec![Effect::Backend(Command::Open(room))];
+        if let Some(aside) = &self.state.aside {
+            effects.push(Effect::Backend(Command::Aside(Some(aside.room.clone()))));
+        }
+        effects
     }
 
     /// Starts over, signed out or for another account. What the window
@@ -246,6 +622,14 @@ impl Application {
         // The runs of Delete all DMs go on counting: one of the account that
         // goes may still end, and isn't the next one's.
         self.wipe_run = was.wipe_run;
+        // Where each account was left, and each server's last channel, which
+        // the window told as it opened.
+        self.account_places = was.account_places.restarted();
+        self.last_selected = was
+            .last_selected
+            .into_iter()
+            .filter(|(navigation, _)| matches!(navigation, Navigation::Server(_)))
+            .collect();
         // Where Relationship Notifier keeps each account's lists.
         self.relationships.file = was.relationships.file;
         #[cfg(feature = "discord")]
@@ -258,6 +642,7 @@ impl Application {
         state.selection_version = kept.selection_version.wrapping_add(1);
         state.reset_version = kept.reset_version.wrapping_add(1);
         state.people_changes = kept.people_changes.wrapping_add(1);
+        state.people_set_changes = kept.people_set_changes.wrapping_add(1);
         state.pinned = kept.pinned;
         state.dm_folders = kept.dm_folders;
         state.profile_panel = kept.profile_panel;

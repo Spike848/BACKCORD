@@ -60,6 +60,14 @@ The main window keeps a pipe to each chat window's standard input and reads
 its standard output:
 
 - `front` on the input brings the window forward;
+- `lock` and `idle`, with App Lock's time without use and the password's
+  salted hash after them, lock the window: at once, or if it was idle as
+  long itself. `unlock` opens it, once the password was written in the main
+  window. While locked its title is only BACKCORD;
+- `close` ends it: the main window is on another Discord account now
+  (`chatwin::close_others`), and the chat window is the one's before. What
+  it was sending goes first, as when BACKCORD quits. The list of windows open
+  is emptied, so none opens again as the next account's;
 - the input closing means the BACKCORD that opened it ended, by any path, and
   the chat window ends too;
 - the window writes `focus 1` or `focus 0` as it comes to the front or

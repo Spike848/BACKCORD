@@ -29,6 +29,9 @@ use crate::{
 /// The flag that starts it, and the one that opens the panel on a port.
 pub const FLAG: &str = "--headless";
 pub const PANEL: &str = "--panel";
+/// The flag that lets the panel listen beyond this machine: it has no
+/// encryption, so its key and what it shows can be read on the way.
+pub const INSECURE_PANEL: &str = "--insecure-panel";
 /// How long it waits before connecting again after the session ended.
 const AGAIN: Duration = Duration::from_secs(30);
 
@@ -36,16 +39,24 @@ const AGAIN: Duration = Duration::from_secs(30);
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Asked {
     pub panel: Option<u16>,
+    pub insecure_panel: bool,
 }
 
-/// Takes `--headless` and `--panel PORT` out of `arguments`: none
-/// without `--headless`.
+/// Takes `--headless`, `--panel PORT` and `--insecure-panel` out of
+/// `arguments`: none without `--headless`.
 pub fn take(arguments: &mut Vec<String>) -> Result<Option<Asked>, String> {
     let Some(at) = arguments.iter().position(|argument| argument == FLAG) else {
         return Ok(None);
     };
     arguments.remove(at);
     let mut asked = Asked::default();
+    if let Some(at) = arguments
+        .iter()
+        .position(|argument| argument == INSECURE_PANEL)
+    {
+        arguments.remove(at);
+        asked.insecure_panel = true;
+    }
     if let Some(at) = arguments.iter().position(|argument| argument == PANEL) {
         let port = arguments
             .get(at + 1)
@@ -82,6 +93,18 @@ pub fn panel_address(prefs: &Mr4Prefs, port: Option<u16>) -> Option<SocketAddr> 
     (port > 0).then_some(SocketAddr::new(ip, port))
 }
 
+/// Why the panel can't listen at `address`: beyond this machine, only with
+/// [`INSECURE_PANEL`].
+fn panel_refusal(address: SocketAddr, asked: &Asked) -> Option<String> {
+    if address.ip().is_loopback() || asked.insecure_panel {
+        return None;
+    }
+    let port = address.port();
+    Some(format!(
+        "the panel has no encryption, so it doesn't listen on {address}. Leave its address empty and reach it through SSH (ssh -L {port}:127.0.0.1:{port} this-machine), or add {INSECURE_PANEL} to listen there all the same"
+    ))
+}
+
 /// Runs headless until Ctrl+C or the panel's Stop.
 pub fn run(runtime: Arc<BackgroundRuntime>, root: PathBuf, asked: &Asked) -> anyhow::Result<()> {
     let layout = mr4_prefs::layout(&root);
@@ -91,8 +114,13 @@ pub fn run(runtime: Arc<BackgroundRuntime>, root: PathBuf, asked: &Asked) -> any
             "Headless Mode is off: turn it on in Settings → Plugins, or run backcord cli enable headless"
         );
     }
-    let (proxy, dns) = mr4_prefs::network(&layout);
-    crate::discord::set_network(proxy, dns);
+    let panel = panel_address(&prefs, asked.panel);
+    if let Some(why) = panel.and_then(|address| panel_refusal(address, asked)) {
+        bail!(why);
+    }
+    if let Err(why) = mr4_prefs::connect(&root, &layout) {
+        bail!(why);
+    }
     if !crate::chat::can_restore(&root) {
         bail!("no saved session: sign in once in BACKCORD's window on this account");
     }
@@ -111,20 +139,23 @@ pub fn run(runtime: Arc<BackgroundRuntime>, root: PathBuf, asked: &Asked) -> any
             prefs.text(mr4_prefs::IRC_PASSWORD),
             prefs.text(mr4_prefs::IRC_HISTORY),
         );
+        if !config.has_password() {
+            eprintln!("BACKCORD headless: IRC Bridge: {}", mr4_irc::NEEDS_PASSWORD);
+        }
         services.push(runtime.spawn(mr4_irc::serve(config)));
     }
     if prefs.is_on(mr4_prefs::MIRROR) {
         let folder = mr4_mirror::folder(&root, prefs.text(mr4_prefs::MIRROR_FOLDER));
         services.push(runtime.spawn(mr4_mirror::run(folder)));
     }
-    if let Some(address) = panel_address(&prefs, asked.panel) {
+    if let Some(address) = panel {
         let key = crate::mr4_panel::key(&root).context("could not make the panel's key")?;
         eprintln!(
             "BACKCORD headless: panel on http://{address}/?key={key} (the key is in mr4-panel.key)"
         );
         if !address.ip().is_loopback() {
             eprintln!(
-                "BACKCORD headless: the panel listens beyond this machine; keep its key secret"
+                "BACKCORD headless: the panel listens beyond this machine without encryption; anyone on the way can read its key"
             );
         }
         let panel = crate::mr4_panel::Panel {
@@ -269,8 +300,23 @@ mod tests {
     #[test]
     fn the_flags_are_taken_out() {
         let mut arguments = strings(&["--headless", "--panel", "8080", "--data-dir", "x"]);
-        assert_eq!(take(&mut arguments), Ok(Some(Asked { panel: Some(8080) })));
+        assert_eq!(
+            take(&mut arguments),
+            Ok(Some(Asked {
+                panel: Some(8080),
+                insecure_panel: false,
+            }))
+        );
         assert_eq!(arguments, ["--data-dir", "x"]);
+        let mut arguments = strings(&["--headless", "--insecure-panel", "--panel", "8080"]);
+        assert_eq!(
+            take(&mut arguments),
+            Ok(Some(Asked {
+                panel: Some(8080),
+                insecure_panel: true,
+            }))
+        );
+        assert!(arguments.is_empty());
         let mut arguments = strings(&["--preview"]);
         assert_eq!(take(&mut arguments), Ok(None));
         assert!(take(&mut strings(&["--headless", "--panel", "nope"])).is_err());
@@ -302,5 +348,13 @@ mod tests {
             panel_address(&prefs, None),
             Some("0.0.0.0:8123".parse().expect("address"))
         );
+        let beyond = "0.0.0.0:8123".parse().expect("address");
+        let mut asked = Asked::default();
+        let why = panel_refusal(beyond, &asked).expect("refused");
+        assert!(why.contains("ssh -L 8123:127.0.0.1:8123"), "{why}");
+        asked.insecure_panel = true;
+        assert_eq!(panel_refusal(beyond, &asked), None);
+        let here = "127.0.0.1:8123".parse().expect("address");
+        assert_eq!(panel_refusal(here, &Asked::default()), None);
     }
 }

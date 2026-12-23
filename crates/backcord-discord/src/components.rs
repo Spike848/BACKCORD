@@ -11,8 +11,8 @@
 use serde_json::Value;
 
 use crate::message::{
-    Attachment, IS_SPOILER, PREVIEW_HEIGHT, PREVIEW_WIDTH, Shown, VIEW_HEIGHT, VIEW_WIDTH,
-    alt_text, animated, scaled_url,
+    Attachment, IS_SPOILER, PREVIEW_HEIGHT, PREVIEW_WIDTH, Sensitive, Shown, alt_text, animated,
+    fitted, placeholder, scaled_url, shown_url, viewed_url,
 };
 
 /// The message flag of a message made of components alone, without content
@@ -44,7 +44,7 @@ const LARGE: u64 = 2;
 
 /// The size a section's thumbnail is downloaded at: twice what it shows at,
 /// for high-DPI displays.
-const THUMBNAIL_SIZE: u64 = 170;
+pub(crate) const THUMBNAIL_SIZE: u64 = 170;
 
 /// A container, or a run of components outside one.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -54,6 +54,9 @@ pub struct Card {
     pub framed: bool,
     pub color: Option<u32>,
     pub rows: Vec<Row>,
+    /// All of it hides under one cover until clicked.
+    #[serde(default)]
+    pub spoiler: bool,
 }
 
 impl Card {
@@ -214,6 +217,7 @@ pub fn parse(components: &Value) -> Parsed {
                     .as_u64()
                     .and_then(|color| u32::try_from(color).ok()),
                 rows: Vec::new(),
+                spoiler,
             };
             for inner in component["components"].as_array().into_iter().flatten() {
                 parsed.row(inner, spoiler, &mut card.rows);
@@ -350,12 +354,15 @@ impl Parsed {
                 preview_url: Some(picture.to_owned()),
                 view_url: None,
                 still_url: None,
+                placeholder: None,
+                shown_size: None,
                 video_url: None,
                 link_url: None,
                 animated: false,
                 shown: Shown::Component(slot),
                 spoiler: false,
                 description: None,
+                ..Default::default()
             });
             slot
         });
@@ -515,33 +522,48 @@ fn select(component: &Value) -> Row {
 }
 
 /// A picture or video of a gallery or thumbnail, from its unfurled media
-/// item, fitted into `size`. Discord's proxy must have it.
+/// item, fitted into `size`. Discord's proxy must have it, and a file from
+/// another site saves and plays from there: never from the site itself,
+/// which would learn who looks.
 fn media(item: &Value, slot: usize, size: (u64, u64), spoiler: bool) -> Option<Attachment> {
     let url = item["url"].as_str()?;
-    item["proxy_url"].as_str()?;
+    let proxy = item["proxy_url"].as_str()?;
+    let file = if crate::embed::on_discord(url) {
+        url
+    } else {
+        proxy
+    };
     let video = crate::message::plays_as_video(
         item["content_type"].as_str(),
         crate::embed::file_name(url).unwrap_or_default(),
     );
     let side = |name: &str| u32::try_from(item[name].as_u64()?).ok();
+    let animated = !video && animated(item);
     Some(Attachment {
         name: crate::embed::file_name(url).unwrap_or("image").to_owned(),
         size: None,
-        url: url.into(),
+        url: file.into(),
         image: !video,
         dimensions: side("width").zip(side("height")),
-        // A video's poster is its first frame alone.
-        preview_url: scaled_url(item, size.0, size.1, !video),
-        view_url: (!video)
-            .then(|| scaled_url(item, VIEW_WIDTH, VIEW_HEIGHT, true))
-            .flatten(),
+        // A video's poster is its first frame alone. A thumbnail's size is
+        // twice what it shows at already.
+        preview_url: if size.0 == THUMBNAIL_SIZE {
+            scaled_url(item, size.0, size.1, !video)
+        } else {
+            shown_url(item, size.0, size.1, !video)
+        },
+        view_url: (!video).then(|| viewed_url(item, true)).flatten(),
         still_url: None,
-        video_url: video.then(|| url.to_owned()),
-        link_url: None,
-        animated: !video && animated(item),
+        placeholder: placeholder(item),
+        shown_size: fitted(item, size.0, size.1),
+        video_url: video.then(|| file.to_owned()),
+        // A moving picture is kept among the favourites by its own address.
+        link_url: (animated && file != url).then(|| url.into()),
+        animated,
         shown: Shown::Component(slot),
         spoiler: spoiler || item["flags"].as_u64().unwrap_or_default() & IS_SPOILER != 0,
         description: None,
+        sensitive: Sensitive::of(item),
     })
 }
 
@@ -561,12 +583,15 @@ fn file(component: &Value, slot: usize, spoiler: bool) -> Option<Attachment> {
         preview_url: None,
         view_url: None,
         still_url: None,
+        placeholder: None,
+        shown_size: None,
         video_url: None,
         link_url: None,
         animated: false,
         shown: Shown::Component(slot),
         spoiler,
         description: None,
+        ..Default::default()
     })
 }
 
@@ -724,6 +749,7 @@ mod tests {
             ]},
         ]));
         assert!(parsed.media[0].spoiler);
+        assert!(parsed.cards[0].spoiler, "its text and buttons too");
     }
 
     #[test]
@@ -748,6 +774,22 @@ mod tests {
                 .contains("format=webp")
         );
     }
+
+    #[test]
+    fn another_sites_media_comes_through_discords_proxy() {
+        let proxy = "https://images-ext-1.discordapp.net/external/x/https/evil.example/clip.mp4";
+        let parsed = parse(&json!([
+            {"type": 12, "items": [{"media": {
+                "url": "https://evil.example/clip.mp4", "proxy_url": proxy,
+                "width": 1280, "height": 720, "content_type": "video/mp4"}}]},
+        ]));
+        let video = &parsed.media[0];
+        assert_eq!(video.name, "clip.mp4");
+        assert_eq!(&*video.url, proxy);
+        assert_eq!(video.video_url.as_deref(), Some(proxy));
+        assert_eq!(video.link_url, None);
+    }
+
     #[test]
     fn reads_an_activity_entry_and_a_checkpoint_card() {
         let parsed = parse(&json!([

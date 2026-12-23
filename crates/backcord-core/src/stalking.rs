@@ -1338,6 +1338,11 @@ pub fn take_notices() -> Vec<Notice> {
     std::mem::take(&mut *lock(&NOTICES))
 }
 
+/// Whether [`take_notices`] has any to give.
+pub fn notices_waiting() -> bool {
+    !lock(&NOTICES).is_empty()
+}
+
 /// Counts the entries written.
 pub fn version() -> u64 {
     VERSION.load(Ordering::Relaxed)

@@ -350,9 +350,27 @@ pub fn post_author(state: &AppState) -> Option<&str> {
         .map(|message| message.sender.as_str())
 }
 
+/// The moving picture that plays wherever the still `url` shows: an
+/// avatar's, or, where `cosmetics` move, a decoration's or a nameplate's.
+/// None for one that has none, for a server's icon, which moves under the
+/// pointer in the rail alone, and for an avatar's larger copy, which the
+/// usual one's stands for.
+pub fn moving_face(url: &str, cosmetics: bool) -> Option<String> {
+    let moving = if url.contains("/avatars/") && !url.contains("size=320") {
+        backcord_core::chat::moving_banner(url)?
+    } else if cosmetics
+        && url.contains("/collectibles-shop/")
+        && !backcord_core::chat::is_frame_layer(url)
+    {
+        animated_url(url)
+    } else {
+        return None;
+    };
+    (moving != url).then_some(moving)
+}
+
 /// The address of the animated picture of a decoration's or nameplate's
-/// still, which plays while its row is pointed at (and on an open profile
-/// card); other pictures, such as a banner, are their own.
+/// still; other pictures, such as a banner, are their own.
 pub fn animated_url(url: &str) -> String {
     match url.strip_suffix("/static") {
         Some(base) if url.contains("/collectibles-shop/") => format!("{base}/animated"),
@@ -680,7 +698,7 @@ impl<'a> crate::ctx::Ctx<'a> {
         let mut line = row![].spacing(2).align_y(Alignment::Center);
         if let Some(badge) = badge {
             // Its room is kept while the picture is on its way.
-            line = line.push(match self.picture(badge, side as u32, side as u32, false) {
+            line = line.push(match self.sharp_picture(badge, side as u32, false) {
                 Some(picture) => Element::from(Pic::square(picture, side).opacity(opacity)),
                 None => Space::new().width(side).height(side).into(),
             });
@@ -719,10 +737,9 @@ impl<'a> crate::ctx::Ctx<'a> {
                 Platform::Embedded => (crate::pictures::Icon::Gamepad, "Console"),
                 Platform::Vr => (crate::pictures::Icon::VrHeadset, "VR Headset"),
             };
-            // Discord's status colours, as its dots draw them: idle's and
-            // do not disturb's the theme's.
+            // As the status dots draw them, in the theme's colours.
             let colour = match status {
-                Status::Online => 0x23a55a,
+                Status::Online => crate::theme::rgb(crate::style::good(theme)),
                 Status::Idle => crate::theme::rgb(theme.idle),
                 Status::DoNotDisturb => crate::theme::rgb(theme.dnd),
                 Status::Invisible => 0x80848e,
@@ -746,22 +763,35 @@ impl<'a> crate::ctx::Ctx<'a> {
         self.blurple_tag("APP", opacity)
     }
 
+    /// The APP tag of an app Discord verified: a tick before its word.
+    pub fn verified_tag(self) -> Element<'a, Message> {
+        let tick = self
+            .look
+            .glyph(crate::pictures::Icon::Check, 12, Color::WHITE);
+        let word = text("APP").size(10).font(BOLD).color(Color::WHITE);
+        on_blurple(row![tick, word].align_y(Alignment::Center), 1.0)
+    }
+
     /// Discord's white on blurple tag after a name: APP, or OP for the
     /// author of a forum post.
     pub fn blurple_tag(self, label: &'static str, opacity: f32) -> Element<'a, Message> {
-        let fill = faded(hex(BLURPLE), opacity);
-        container(
-            text(label)
-                .size(10)
-                .font(BOLD)
-                .color(faded(Color::WHITE, opacity)),
-        )
+        let word = text(label)
+            .size(10)
+            .font(BOLD)
+            .color(faded(Color::WHITE, opacity));
+        on_blurple(word, opacity)
+    }
+}
+
+/// The ground of a [`crate::ctx::Ctx::blurple_tag`] around `face`.
+fn on_blurple<'a>(face: impl Into<Element<'a, Message>>, opacity: f32) -> Element<'a, Message> {
+    let fill = faded(hex(BLURPLE), opacity);
+    container(face)
         .padding([0, 4])
         .height(16)
         .align_y(Alignment::Center)
         .style(move |_| rounded(fill, 4))
         .into()
-    }
 }
 
 #[cfg(test)]

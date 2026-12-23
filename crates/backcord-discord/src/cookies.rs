@@ -62,14 +62,25 @@ pub fn keep_in(file: PathBuf) {
                     }
                     *JAR.store.lock().unwrap() = store;
                 }
-                Err(error) => tracing::warn!(
-                    error = format!("{error:#}"),
-                    "could not read the saved Discord cookies"
-                ),
+                Err(error) => {
+                    tracing::warn!(
+                        error = format!("{error:#}"),
+                        "could not read the saved Discord cookies"
+                    );
+                    // They're good, and the key may come back: this run's
+                    // stay in memory rather than going over them.
+                    if error.is::<NoKey>() {
+                        return;
+                    }
+                }
             }
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => tracing::warn!(%error, "could not open the saved Discord cookies"),
+        // As above: the file may be good.
+        Err(error) => {
+            tracing::warn!(%error, "could not open the saved Discord cookies");
+            return;
+        }
     }
     *JAR.file.lock().unwrap() = Some(file);
 }
@@ -123,6 +134,17 @@ fn write_json(file: &std::path::Path, json: &[u8]) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The credential store didn't give the key the cookies are sealed with,
+/// which says nothing of the file.
+#[derive(Debug)]
+struct NoKey;
+
+impl std::fmt::Display for NoKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("could not get the key of the Discord cookies")
+    }
+}
+
 /// How a sealed cookies file starts; then the nonce, then the sealed JSON.
 const MAGIC: &[u8; 4] = b"BCK1";
 
@@ -161,7 +183,7 @@ fn unseal(saved: &[u8]) -> anyhow::Result<Vec<u8>> {
         anyhow::bail!("the cookies file is cut short");
     }
     let (nonce, sealed) = rest.split_at(24);
-    let key = crate::token::cache_key()?;
+    let key = crate::token::cache_key().map_err(|error| error.context(NoKey))?;
     XChaCha20Poly1305::new(chacha20poly1305::Key::from_slice(&key))
         .decrypt(XNonce::from_slice(nonce), sealed)
         .map_err(|_| anyhow::anyhow!("the cookies file doesn't open with this device's key"))
@@ -248,6 +270,13 @@ mod tests {
             jar.cookies(&Url::parse("http://discord.com/api/v9").unwrap())
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_key_not_given_is_told_from_a_file_that_does_not_open() {
+        let no_key = anyhow::anyhow!("the store is locked").context(NoKey);
+        assert!(no_key.is::<NoKey>());
+        assert!(!anyhow::anyhow!("cut short").is::<NoKey>());
     }
 
     #[test]

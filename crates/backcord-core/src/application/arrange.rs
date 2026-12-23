@@ -135,14 +135,26 @@ impl Application {
             } else {
                 return None;
             };
-            // Last, as it goes through all the server's channels, and each
-            // row in view asks.
-            if self.state.discord_online && self.may_drag(server, &kinds(server), id) {
+            if self.state.discord_online && self.may_drag(server, kind_of(server, id)) {
                 return Some(refusal);
             }
         }
         let _ = room;
         None
+    }
+
+    /// Whether [`Self::reorder_refusal`] says a channel is pinned. The
+    /// sidebar asks it of each row in view, so the pin is looked for first
+    /// and only that channel in the server's list.
+    pub fn held_by_pin(&self, room: &str) -> bool {
+        #[cfg(feature = "discord")]
+        if let Some((server, Some(id), _)) = self.discord_place(room) {
+            return server.marks.notifications.of(id).pinned()
+                && self.state.discord_online
+                && self.may_drag(server, kind_of(server, id));
+        }
+        let _ = room;
+        false
     }
 
     /// Asks why a channel can't be dragged, if it can't for a reason
@@ -176,18 +188,18 @@ impl Application {
         self.state.discord_online
             && !server.follows_only()
             && !server.marks.notifications.of(id).pinned()
-            && self.may_drag(server, kinds, id)
+            && self.may_drag(server, kinds.get(id).copied())
     }
 
     /// Whether this account's permissions let it move a channel or
-    /// category, by its id in `server`.
+    /// category of `server`, by its kind and a channel's category.
     #[cfg(feature = "discord")]
-    fn may_drag(&self, server: &MarkedServer, kinds: &Kinds<'_>, id: &str) -> bool {
-        match kinds.get(id) {
+    fn may_drag(&self, server: &MarkedServer, kind: Option<(Kind, Option<&str>)>) -> bool {
+        match kind {
             Some((Kind::Category, _)) => {
                 self.may(&discord::server_id(&server.id), Permission::ManageChannels)
             }
-            Some((_, parent)) => self.may(&manager(server, *parent), Permission::ManageChannels),
+            Some((_, parent)) => self.may(&manager(server, parent), Permission::ManageChannels),
             None => false,
         }
     }
@@ -513,6 +525,23 @@ fn kinds(server: &MarkedServer) -> Kinds<'_> {
         kinds.insert(id.as_str(), (Kind::Category, None));
     }
     kinds
+}
+
+/// What [`kinds`] has of one channel or category, without the others.
+#[cfg(feature = "discord")]
+fn kind_of<'a>(server: &'a MarkedServer, id: &str) -> Option<(Kind, Option<&'a str>)> {
+    if server.categories.contains_key(id) {
+        return Some((Kind::Category, None));
+    }
+    [
+        (Kind::Voice, &server.voice_channels),
+        (Kind::Text, &server.text_channels),
+    ]
+    .into_iter()
+    .find_map(|(kind, channels)| {
+        let channel = channels.iter().find(|channel| channel.id == id)?;
+        Some((kind, channel.parent.as_deref()))
+    })
 }
 
 /// A channel's or category's id, by its room id.

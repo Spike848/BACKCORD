@@ -9,6 +9,7 @@ use std::{
         atomic::{AtomicU64, Ordering::Relaxed},
     },
     task::{Context, Poll},
+    time::Duration,
 };
 
 use bytes::Bytes;
@@ -17,6 +18,12 @@ use http_body::{Frame, SizeHint};
 /// How much of a file goes to the connection at a time, so the count
 /// follows the upload.
 const CHUNK: usize = 64 * 1024;
+/// An upload whose connection takes no bytes for this long has stalled: long
+/// enough for a slow line to take one more [`CHUNK`].
+pub(crate) const STALL: Duration = Duration::from_secs(90);
+/// Once the connection has them all, how long the last of them may take to
+/// go, and the storage to answer.
+pub(crate) const ANSWER: Duration = Duration::from_secs(5 * 60);
 
 /// A message's files on their way, counted as they go; shared between the
 /// uploads and whoever shows them.
@@ -75,6 +82,8 @@ pub(crate) struct Counted {
     data: Bytes,
     at: usize,
     progress: Option<Arc<Progress>>,
+    /// How many of its bytes the connection took, for [`stalled`].
+    given: Arc<AtomicU64>,
 }
 
 impl Counted {
@@ -83,7 +92,26 @@ impl Counted {
             data: Bytes::from(data),
             at: 0,
             progress,
+            given: Arc::default(),
         }
+    }
+
+    pub(crate) fn given(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.given)
+    }
+}
+
+/// Returns once a body of `length` bytes, of which the connection took
+/// `given`, has stood still for `stall`, or for `answer` once it took them all.
+pub(crate) async fn stalled(given: Arc<AtomicU64>, length: u64, stall: Duration, answer: Duration) {
+    let mut last = given.load(Relaxed);
+    loop {
+        tokio::time::sleep(if last >= length { answer } else { stall }).await;
+        let now = given.load(Relaxed);
+        if now == last {
+            return;
+        }
+        last = now;
     }
 }
 
@@ -102,6 +130,7 @@ impl http_body::Body for Counted {
         let end = (this.at + CHUNK).min(this.data.len());
         let chunk = this.data.slice(this.at..end);
         this.at = end;
+        this.given.store(end as u64, Relaxed);
         if let Some(progress) = &this.progress {
             progress.sent.fetch_add(chunk.len() as u64, Relaxed);
         }
@@ -140,5 +169,23 @@ mod tests {
         let first = http_body::Body::poll_frame(Pin::new(&mut body), &mut cx);
         assert!(matches!(first, Poll::Ready(Some(Ok(_)))));
         assert_eq!(progress.stage(), Stage::Uploading { percent: 32 });
+        assert_eq!(body.given().load(Relaxed), CHUNK as u64);
+    }
+
+    #[tokio::test]
+    async fn an_upload_stalls_only_while_no_bytes_go() {
+        let (short, long) = (Duration::from_millis(20), Duration::from_secs(600));
+        let wait = Duration::from_secs(10);
+        let given = Arc::new(AtomicU64::new(5));
+        tokio::time::timeout(wait, stalled(Arc::clone(&given), 10, short, long))
+            .await
+            .expect("standing still short of its end");
+        // All taken: the answer has longer.
+        given.store(10, Relaxed);
+        assert!(
+            tokio::time::timeout(short * 5, stalled(given, 10, short, long))
+                .await
+                .is_err()
+        );
     }
 }

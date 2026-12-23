@@ -88,7 +88,7 @@ pub fn hover_bar<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Option<Element<'
         crate::composer::composer_look(ctx).enabled
     };
     let shift = ctx.modifiers.shift() && !opened_from(ctx, item);
-    let deletes = shift && message.can_delete && writes;
+    let deletes = shift && message.can_delete;
     // Show All Message Buttons: Shift's buttons always, beside the
     // reactions.
     let all = ctx.layout.prefs.all_message_buttons.unwrap_or(false);

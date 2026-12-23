@@ -178,15 +178,16 @@ impl Call {
     /// to another voice server, or someone moves this account to another
     /// channel of the server. What plays carries on there.
     pub async fn move_to(&mut self, server: &VoiceServer, channel_id: &str) -> Result<()> {
-        let identity = identity(server, &self.server_id, channel_id)?;
-        let (reply, replied) = oneshot::channel();
-        if self.orders.send(Order::Move(identity, reply)).is_err() {
-            bail!("the call has ended");
+        self.mover().move_to(server, channel_id).await
+    }
+
+    /// Moves the call as [`Self::move_to`] does, without holding it, so it
+    /// can be left or muted meanwhile.
+    pub fn mover(&self) -> Mover {
+        Mover {
+            orders: self.orders.clone(),
+            server_id: self.server_id.clone(),
         }
-        replied
-            .await
-            .context("the call ended while moving")?
-            .context("could not connect to Discord voice")
     }
 
     /// Sends this input's audio from now on, replacing any before it.
@@ -241,6 +242,27 @@ impl Drop for Call {
     }
 }
 
+/// Moves a running call; see [`Call::mover`].
+pub struct Mover {
+    orders: mpsc::UnboundedSender<Order>,
+    server_id: String,
+}
+
+impl Mover {
+    /// As [`Call::move_to`].
+    pub async fn move_to(&self, server: &VoiceServer, channel_id: &str) -> Result<()> {
+        let identity = identity(server, &self.server_id, channel_id)?;
+        let (reply, replied) = oneshot::channel();
+        if self.orders.send(Order::Move(identity, reply)).is_err() {
+            bail!("the call has ended");
+        }
+        replied
+            .await
+            .context("the call ended while moving")?
+            .context("could not connect to Discord voice")
+    }
+}
+
 /// Who a call's connection identifies as. Its DAVE group is the channel.
 fn identity(server: &VoiceServer, server_id: &str, channel_id: &str) -> Result<Identity> {
     Ok(Identity {
@@ -252,6 +274,7 @@ fn identity(server: &VoiceServer, server_id: &str, channel_id: &str) -> Result<I
         streams: json!([{"type": "video", "rid": rtp::STREAM_RID, "quality": 100}]),
         user: id(&server.user_id)?,
         group: id(channel_id)?,
+        dave_key: crate::dave_keys::current(),
     })
 }
 

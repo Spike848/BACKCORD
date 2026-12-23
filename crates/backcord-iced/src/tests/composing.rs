@@ -226,6 +226,7 @@ fn scheduled_messages_missed_while_closed_are_asked_about() {
             room: "discord:10:11".into(),
             place: "general".into(),
             text: "Good morning".into(),
+            wired: None,
             silent: false,
             due_ms: 1,
         }];
@@ -279,4 +280,26 @@ fn an_external_upload_writes_its_link_only_where_it_was_sent_from() {
         Ok("https://files.example/b.png".into()),
     )));
     assert_eq!(app.client.state().draft(), "https://files.example/b.png ");
+}
+
+/// Anon.li Drop: its link, which has the file's key, never goes in another
+/// conversation's draft than the one it was sent from.
+#[test]
+fn an_anonli_upload_writes_its_link_only_where_it_was_sent_from() {
+    use crate::{anonli::Event, app::Message};
+    let (mut app, _folder) = super::preview();
+    let here = app.client.state().selected.clone().expect("a room open");
+    let done = || {
+        Message::AnonLi(Event::Done(
+            "a.png".into(),
+            Ok("https://anon.example/d/1#key".into()),
+        ))
+    };
+    app.anonli_uploading = Some("somewhere else".into());
+    let _ = app.update(done());
+    assert_eq!(app.client.state().draft(), "");
+    assert!(app.anonli_uploading.is_none());
+    app.anonli_uploading = Some(here);
+    let _ = app.update(done());
+    assert_eq!(app.client.state().draft(), "https://anon.example/d/1#key ");
 }

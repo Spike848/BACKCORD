@@ -5,10 +5,24 @@
 //! X over a message's embeds; Shift skips the question), and Unpin Message
 //! (from the X on a pinned message's card in the pins; Shift skips it).
 //! And, from a command named in a message ("used /roll"), whether to clear
-//! what the composer holds for it, as Discord's client asks.
+//! what the composer holds for it, as Discord's client asks. And whether
+//! a game or program may send invites from the account (`oauth::rpc_ask`),
+//! and whether an Activity may be authorized with it (`activity_host`).
 
 use super::*;
 use crate::chat::{Delivery, Permission};
+
+/// What an Activity open here asks to do with the account: its question's
+/// id, the account's, the Activity's application by id and name, and the
+/// scopes it would be authorized for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActivityConsent {
+    pub id: u64,
+    pub account: String,
+    pub application: String,
+    pub name: String,
+    pub scopes: Vec<String>,
+}
 
 /// What's asked about a message.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +36,17 @@ pub enum MessageAsk {
     /// Clear the composer's text for the command of this name, which a
     /// message's "used /name" offers; the item asked about is empty.
     UseCommand(String),
+    /// Let a program on this computer send game invites from the account:
+    /// its question's id, and its application's id and name. The item asked
+    /// about is empty.
+    GameInvites {
+        id: u64,
+        application: String,
+        name: String,
+    },
+    /// Let an Activity be authorized with the account. The item asked about
+    /// is empty.
+    Activity(ActivityConsent),
 }
 
 /// A question about a message, by its item.
@@ -99,6 +124,9 @@ impl Application {
                 .selected
                 .as_deref()
                 .is_some_and(|room| self.state.can_write_in(room)),
+            // Only the program asks (`rpc_ask`), or the Activity
+            // (`ask_activity_consent`).
+            MessageAsk::GameInvites { .. } | MessageAsk::Activity(_) => false,
         };
         if may {
             self.state.asked = Some(Asked { item, ask });
@@ -106,11 +134,71 @@ impl Application {
         vec![]
     }
 
+    /// Asks whether an Activity may be authorized, the window coming
+    /// forward; over another dialog it's refused, never put in its place.
+    pub(super) fn ask_activity_consent(&mut self, consent: ActivityConsent) -> Vec<Effect> {
+        if self.state.dialog_open() || !self.state.discord_online {
+            crate::discord::answer_activity(consent.id, None);
+            return vec![];
+        }
+        self.state.asked = Some(Asked {
+            item: String::new(),
+            ask: MessageAsk::Activity(consent),
+        });
+        vec![Effect::ShowWindow(None)]
+    }
+
+    /// Takes an Activity's question back, unanswered: the one of this id,
+    /// or with none whichever shows.
+    pub(super) fn withdraw_activity(&mut self, id: Option<u64>) -> Vec<Effect> {
+        let shown = matches!(
+            self.state.asked.as_ref().map(|asked| &asked.ask),
+            Some(MessageAsk::Activity(consent)) if id.is_none_or(|id| id == consent.id)
+        );
+        if shown {
+            self.forget_asked();
+        }
+        vec![]
+    }
+
+    /// Lets the question go without an answer; an Activity's waits for one,
+    /// so it hears that none comes.
+    pub(super) fn forget_asked(&mut self) {
+        if let Some(Asked {
+            ask: MessageAsk::Activity(consent),
+            ..
+        }) = self.state.asked.take()
+        {
+            crate::discord::answer_activity(consent.id, None);
+        }
+    }
+
     /// The question's answer: what it asked done, or nothing.
     pub(super) fn answer_about_message(&mut self, yes: bool) -> Vec<Effect> {
-        match self.state.asked.take() {
-            Some(Asked { item, ask }) if yes => self.act_on_message(item, ask),
-            _ => vec![],
+        let Some(Asked { item, ask }) = self.state.asked.take() else {
+            return vec![];
+        };
+        if let MessageAsk::Activity(consent) = &ask {
+            crate::discord::answer_activity(consent.id, Some(yes));
+            return vec![];
+        }
+        if let MessageAsk::GameInvites {
+            id, application, ..
+        } = &ask
+        {
+            // A no is an answer too: the program hears it.
+            crate::discord::answer_inviter(application, yes);
+            let answer = if yes {
+                Ok(String::new())
+            } else {
+                Err("The invites weren't allowed in BACKCORD".to_owned())
+            };
+            return vec![super::oauth::rpc_answer(*id, answer)];
+        }
+        if yes {
+            self.act_on_message(item, ask)
+        } else {
+            vec![]
         }
     }
 
@@ -137,7 +225,10 @@ impl Application {
                     message.reactions.retain(|reaction| &reaction.key != key);
                 }
                 MessageAsk::RemoveEmbeds => message.embeds.clear(),
-                MessageAsk::Unpin | MessageAsk::UseCommand(_) => {}
+                MessageAsk::Unpin
+                | MessageAsk::UseCommand(_)
+                | MessageAsk::GameInvites { .. }
+                | MessageAsk::Activity(_) => {}
             });
             return vec![];
         }
@@ -153,7 +244,12 @@ impl Application {
                 key: Some(key),
             },
             MessageAsk::RemoveEmbeds => Command::SuppressEmbeds { room, item },
-            MessageAsk::Unpin | MessageAsk::UseCommand(_) => return vec![],
+            MessageAsk::Unpin
+            | MessageAsk::UseCommand(_)
+            | MessageAsk::GameInvites { .. }
+            | MessageAsk::Activity(_) => {
+                return vec![];
+            }
         })]
     }
 

@@ -192,6 +192,7 @@ fn a_dm_peeks_at_its_latest_message() {
             text: "See you at eight".into(),
             at: backcord_core::clock::now_ms(),
             own: true,
+            ..Default::default()
         }));
     });
     assert!(
@@ -200,6 +201,21 @@ fn a_dm_peeks_at_its_latest_message() {
     );
     set(&mut app, Pref::MessagePeek(true));
     assert!(shows(&app, "You: See you at eight"));
+    // One of files alone says so, in the client's words.
+    change(&mut app, |state| {
+        let room = state
+            .rooms
+            .iter_mut()
+            .map(Arc::make_mut)
+            .find(|room| room.id == "sam")
+            .expect("Sam's DM");
+        room.preview = Some(Box::new(backcord_core::chat::RequestPreview {
+            files: 2,
+            at: backcord_core::clock::now_ms(),
+            ..Default::default()
+        }));
+    });
+    assert!(shows(&app, "Sent 2 files"));
 }
 
 #[test]

@@ -419,6 +419,41 @@ async fn status_custom_status_and_game_sharing_keep_each_other() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn a_change_another_device_undid_goes_again() {
+    let Fixture {
+        _fake,
+        discord,
+        server,
+        ..
+    } = Fixture::start("a_change_another_device_undid_goes_again").await;
+    let started = snapshot_where(&discord, |snapshot| snapshot.status_settings.is_some())
+        .await
+        .status_settings
+        .clone();
+    let before: serde_json::Value =
+        serde_json::from_str(&control(server, "GET", "/_control/settings", "")).unwrap();
+    discord.set_show_game(false).await.unwrap();
+    assert_eq!(status_settings(server).show_game, Some(false));
+    snapshot_where(&discord, |snapshot| snapshot.status_settings != started).await;
+    // The phone puts the settings back as they were.
+    let answer = reqwest::Client::new()
+        .patch(format!("{server}/api/v9/users/@me/settings-proto/1"))
+        .header("authorization", client::TEST_TOKEN)
+        .header("content-type", "application/json")
+        .body(serde_json::json!({"settings": before["settings"]}).to_string())
+        .send()
+        .await
+        .unwrap();
+    assert!(answer.status().is_success(), "{}", answer.status());
+    snapshot_where(&discord, |snapshot| snapshot.status_settings == started).await;
+    assert_ne!(status_settings(server).show_game, Some(false));
+    // The same change as before, byte for byte, still goes.
+    discord.set_show_game(false).await.unwrap();
+    assert_eq!(status_settings(server).show_game, Some(false));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
 async fn shows_the_accounts_own_activities_from_its_other_sessions() {
     let Fixture {
         _fake,
@@ -774,6 +809,13 @@ async fn refreshes_the_login_and_signs_out() {
     // the sign-in to offer again with what it signs in with typed; not
     // among those to switch to. Signing in to it again makes it one.
     token::note_sign_in_name(&saved.id, "alice@example.com").unwrap();
+    // Another account is kept after it: it stays before that one.
+    let other = token::Saved {
+        id: "bob-saved".into(),
+        name: "bob".into(),
+        avatar: None,
+    };
+    token::keep_saved(&other, client::TEST_TOKEN).unwrap();
     token::ended(&saved).unwrap();
     assert!(token::saved().iter().all(|kept| kept.id != saved.id));
     assert!(token::saved_login(&saved.id).is_err());
@@ -781,9 +823,11 @@ async fn refreshes_the_login_and_signs_out() {
     assert!(
         out.iter().any(|account| account.id == saved.id
             && account.name == "alice"
-            && account.sign_in_name.as_deref() == Some("alice@example.com")),
+            && account.sign_in_name.as_deref() == Some("alice@example.com")
+            && account.before == 1),
         "{out:?}"
     );
+    token::forget_saved(&other.id).unwrap();
     token::keep_saved(&saved, client::TEST_TOKEN).unwrap();
     assert!(
         token::signed_out()
@@ -1258,6 +1302,79 @@ async fn changes_connections_and_revokes_an_authorized_app() {
     assert_eq!(state["connections"][0]["visibility"], 0);
     assert_eq!(state["connections"][0]["metadata_visibility"], 1);
     assert_eq!(state["tokens"], serde_json::json!([]));
+}
+
+/// Family Center: a parent's links and the week of the teen linked, a
+/// request sent with a teen's code and taken back, and unlinking; then a
+/// teen's code, and a request accepted; and an account it isn't for.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn links_a_parent_and_a_teen_in_family_center() {
+    use backcord_discord::family_center::{Change, Kind, State};
+    const BOB: &str = "1400000000000000002";
+    const DAVE: &str = "1400000000000000004";
+    const ERIN: &str = "1400000000000000005";
+    let fixture = Fixture::start("links_a_parent_and_a_teen_in_family_center").await;
+    let (discord, server) = (&fixture.discord, fixture.server);
+    let found = discord.family_center().await.unwrap();
+    assert_eq!(found.links.len(), 2);
+    assert_eq!(found.links[0].other.id, BOB);
+    assert!(found.links[0].parent && found.links[0].state == State::Connected);
+    let week = found.week.unwrap();
+    assert_eq!(week.teen.as_deref(), Some(BOB));
+    let messaged = week
+        .tallies
+        .iter()
+        .find(|tally| tally.kind == Kind::PeopleMessaged)
+        .unwrap();
+    assert_eq!((messaged.total, messaged.entries.len()), (12, 3));
+    assert_eq!(messaged.entries[1].name, "Erin");
+
+    let mut live = discord.live();
+    let request = |code: &str| Change::Request {
+        teen: ERIN.into(),
+        code: code.into(),
+    };
+    assert!(discord.change_family_link(&request("wrong")).await.is_err());
+    discord
+        .change_family_link(&request("fake-family-code"))
+        .await
+        .unwrap();
+    live_where(&mut live, |live| {
+        matches!(live, Live::FamilyLinks).then_some(())
+    })
+    .await;
+    discord
+        .change_family_link(&Change::Cancel(ERIN.into()))
+        .await
+        .unwrap();
+    discord
+        .change_family_link(&Change::Unlink(BOB.into()))
+        .await
+        .unwrap();
+    let found = discord.family_center().await.unwrap();
+    assert_eq!(found.links.len(), 2, "Erin's request is gone");
+    assert_eq!(found.links[0].state, State::Disconnected);
+    assert!(found.week.is_none(), "nobody's activity is shared");
+    let refused = discord.family_link_code().await.unwrap_err();
+    assert!(backcord_discord::api::forbidden(&refused), "a parent's");
+
+    post_control(server, "/_control/family-state?as=teen", "");
+    assert_eq!(
+        discord.family_link_code().await.unwrap().code,
+        "fake-family-code"
+    );
+    discord
+        .change_family_link(&Change::Accept(DAVE.into()))
+        .await
+        .unwrap();
+    let found = discord.family_center().await.unwrap();
+    assert_eq!(found.links[0].other.id, DAVE);
+    assert!(!found.links[0].parent && found.links[0].state == State::Connected);
+
+    post_control(server, "/_control/family-state?as=none", "");
+    let refused = discord.family_center().await.unwrap_err();
+    assert!(backcord_discord::api::forbidden(&refused));
 }
 
 /// Alice's Server Boosts: where each is, the unused one put on "Server"

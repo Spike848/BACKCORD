@@ -10,7 +10,13 @@
 //! adding it after the microphone's own effects (`add_spoken`): it's
 //! clean already, and widening a synthetic voice only makes it phasey.
 
-use std::{collections::VecDeque, sync::Mutex};
+use std::{
+    collections::VecDeque,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+};
 
 /// What's left to play, interleaved stereo.
 static QUEUE: Mutex<VecDeque<f32>> = Mutex::new(VecDeque::new());
@@ -40,9 +46,41 @@ fn spoken() -> std::sync::MutexGuard<'static, VecDeque<f32>> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Plays these samples, at `volume`, in place of any still playing.
-pub fn play(samples: &[i16], volume: f32) {
+/// Counts each sound that plays and each stop, so whoever plays a sound here
+/// too knows when to end it ([`over`]).
+static TURN: AtomicU64 = AtomicU64::new(0);
+
+/// The call's account is muted or deafened, so SoundPad starts nothing.
+static MUTED: AtomicBool = AtomicBool::new(false);
+
+/// Says whether the call's account is muted or deafened now; outside a
+/// call it isn't.
+pub fn set_muted(muted: bool) {
+    MUTED.store(muted, Ordering::Relaxed);
+}
+
+/// Whether the call's account is muted or deafened.
+pub fn muted() -> bool {
+    MUTED.load(Ordering::Relaxed)
+}
+
+/// Stops what plays and gives the next sound its turn, before it's read and
+/// decoded: stopped meanwhile, [`play`] leaves it out.
+pub fn begin() -> u64 {
     let mut queue = queue();
+    // Its memory goes too: a long sound takes tens of MB.
+    *queue = VecDeque::new();
+    // Under the lock, so the turns go in the sounds' order.
+    TURN.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// Plays these samples, at `volume`, on the `turn` [`begin`] gave; false,
+/// playing nothing, when that's [`over`] already.
+pub fn play(turn: u64, samples: &[i16], volume: f32) -> bool {
+    let mut queue = queue();
+    if over(turn) {
+        return false;
+    }
     queue.clear();
     queue.extend(
         samples
@@ -50,11 +88,17 @@ pub fn play(samples: &[i16], volume: f32) {
             .take(LONGEST)
             .map(|sample| f32::from(*sample) / 32768.0 * volume),
     );
+    true
 }
 
-/// Stops what plays.
+/// Stops what plays, and what's still being read to play.
 pub fn stop() {
-    queue().clear();
+    begin();
+}
+
+/// Whether the sound of `turn` was stopped, or another plays in its place.
+pub fn over(turn: u64) -> bool {
+    TURN.load(Ordering::Relaxed) != turn
 }
 
 /// Whether a sound is playing.
@@ -77,7 +121,7 @@ pub fn speak(samples: &[i16], volume: f32) {
 
 /// Stops the speech, and what waits of it.
 pub fn stop_speaking() {
-    spoken().clear();
+    *spoken() = VecDeque::new();
 }
 
 /// Whether speech is going into the call.
@@ -127,6 +171,10 @@ fn mix_from(queue: &mut VecDeque<f32>, pcm: &mut [f32], mixed: bool) -> bool {
             sound
         };
     }
+    // Over: a long sound's tens of MB aren't kept until the next.
+    if queue.is_empty() {
+        *queue = VecDeque::new();
+    }
     true
 }
 
@@ -137,14 +185,28 @@ mod tests {
     #[test]
     fn a_sound_goes_frame_by_frame_mixed_or_alone() {
         let _testing = testing();
-        play(&[16384; 6], 1.0);
+        assert!(play(begin(), &[16384; 6], 1.0));
         let mut pcm = [0.25; 4];
         assert!(mix(&mut pcm, true));
         assert_eq!(pcm, [0.75; 4]);
         let mut pcm = [0.25; 4];
         assert!(mix(&mut pcm, false));
         assert_eq!(pcm, [0.5, 0.5, 0.0, 0.0]);
+        assert_eq!(queue().capacity(), 0, "its memory goes with it");
         assert!(!mix(&mut pcm, false));
+        assert!(!playing());
+    }
+
+    #[test]
+    fn a_sound_is_over_once_stopped_or_replaced() {
+        let _testing = testing();
+        let first = begin();
+        assert!(play(first, &[16384; 2], 1.0) && !over(first));
+        let second = begin();
+        assert!(over(first) && !over(second));
+        // Stopped while it was still being decoded, it never plays.
+        stop();
+        assert!(over(second) && !play(second, &[16384; 2], 1.0));
         assert!(!playing());
     }
 

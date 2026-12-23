@@ -41,6 +41,53 @@ pub fn set_corners(percent: u32) {
     iced_tiny_skia::set_corner_scale(percent);
 }
 
+thread_local! {
+    /// How much of its alpha what's drawn now keeps ([`faded`]).
+    static FADE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+/// Draws what `draw` does at `alpha` of its own: quads, words and
+/// pictures (the renderers' `fade.rs`). A fade inside another takes its
+/// part of that one's.
+pub fn faded<T>(alpha: f32, draw: impl FnOnce() -> T) -> T {
+    let set = |alpha: f32| {
+        FADE.set(alpha);
+        iced_wgpu::set_fade(alpha);
+        iced_tiny_skia::set_fade(alpha);
+    };
+    let outer = FADE.get();
+    set(outer * alpha.clamp(0.0, 1.0));
+    let drawn = draw();
+    set(outer);
+    drawn
+}
+
+/// What was drawn, to draw it again once it's gone (the renderers'
+/// `ghost.rs`).
+#[derive(Clone, Debug)]
+pub enum Recording {
+    Gpu(iced_wgpu::ghost::Recording),
+    Cpu(iced_tiny_skia::ghost::Recording),
+}
+
+/// Records what `draw` draws, as it draws it. One inside another is in
+/// that one too, unless it's `apart`.
+pub fn record(apart: bool, draw: impl FnOnce()) -> Recording {
+    if gpu() {
+        Recording::Gpu(iced_wgpu::ghost::record(apart, draw))
+    } else {
+        Recording::Cpu(iced_tiny_skia::ghost::record(apart, draw))
+    }
+}
+
+/// Draws `recording` again, at `alpha` of what it had.
+pub fn replay(recording: &Recording, renderer: &mut iced::Renderer, alpha: f32) {
+    match recording {
+        Recording::Gpu(recording) => iced_wgpu::ghost::replay(recording, renderer, alpha),
+        Recording::Cpu(recording) => iced_tiny_skia::ghost::replay(recording, renderer, alpha),
+    }
+}
+
 static ROUNDS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
 
 /// How round circles and pills are now, for what the client draws itself
@@ -60,4 +107,16 @@ pub fn set_rounds(percent: u32) {
     ROUNDS.store(percent.min(100), std::sync::atomic::Ordering::Relaxed);
     iced_wgpu::set_round_scale(percent);
     iced_tiny_skia::set_round_scale(percent);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fade_inside_another_takes_its_part_and_ends_with_it() {
+        let now = || FADE.get();
+        let (inner, after) = faded(0.5, || (faded(0.5, now), now()));
+        assert_eq!((inner, after, now()), (0.25, 0.5, 1.0));
+    }
 }

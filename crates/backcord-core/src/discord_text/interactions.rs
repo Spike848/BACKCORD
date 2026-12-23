@@ -78,25 +78,21 @@ fn interact(
         Interaction::Component { .. } => Vec::new(),
     };
     tokio::spawn(async move {
-        let interaction = for_discord(*interaction);
+        let mut interaction = for_discord(*interaction);
         let sent = if paths.is_empty() {
             discord.interact(&interaction).await
         } else {
-            let mut files = Vec::with_capacity(paths.len());
-            for path in &paths {
-                match tokio::fs::read(path).await {
-                    Ok(data) => files.push(data),
-                    Err(_) => {
-                        let name = path.file_name().unwrap_or_default().to_string_lossy();
-                        let _ = events.send(Event::InteractionFailed {
-                            nonce,
-                            reason: format!("BACKCORD could not read {name}."),
-                        });
-                        return;
-                    }
+            let (names, data) = match read_files(&paths).await {
+                Ok(read) => read,
+                Err(reason) => {
+                    let _ = events.send(Event::InteractionFailed { nonce, reason });
+                    return;
                 }
+            };
+            if let DiscordInteraction::Modal { files, .. } = &mut interaction {
+                *files = names;
             }
-            discord.submit_form(&interaction, files).await
+            discord.submit_form(&interaction, data).await
         };
         match sent {
             Ok(true) => {}
@@ -111,6 +107,22 @@ fn interact(
             }
         }
     });
+}
+
+/// The names and bytes of the files at `paths` as they go to an app: with
+/// Image Metadata and the other settings for files sent, as a message's are.
+async fn read_files(paths: &[PathBuf]) -> Result<(Vec<String>, Vec<Vec<u8>>), String> {
+    let (mut names, mut files) = (Vec::new(), Vec::new());
+    for path in paths {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let data = tokio::fs::read(path)
+            .await
+            .map_err(|_| format!("BACKCORD could not read {name}."))?;
+        let (name, data) = super::open_channel::outgoing(&name, data).await?;
+        names.push(name);
+        files.push(data);
+    }
+    Ok((names, files))
 }
 
 /// Runs an app's command: reads its files, sends them with it in one
@@ -129,7 +141,7 @@ fn run_command(run: CommandRun, discord: Result<&Discord, &str>, events: &Unboun
             return;
         }
     };
-    let (command, paths) = match command_use(run) {
+    let (mut command, paths) = match command_use(run) {
         Ok(found) => found,
         Err(why) => {
             let _ = events.send(failed(why.to_owned()));
@@ -138,20 +150,14 @@ fn run_command(run: CommandRun, discord: Result<&Discord, &str>, events: &Unboun
     };
     let events = events.clone();
     tokio::spawn(async move {
-        let mut files = Vec::with_capacity(paths.len());
-        for path in &paths {
-            match tokio::fs::read(path).await {
-                Ok(data) => files.push(data),
-                Err(_) => {
-                    let name = path.file_name().unwrap_or_default().to_string_lossy();
-                    let _ = events.send(Event::InteractionFailed {
-                        nonce,
-                        reason: format!("BACKCORD could not read {name}."),
-                    });
-                    return;
-                }
+        let (names, files) = match read_files(&paths).await {
+            Ok(read) => read,
+            Err(reason) => {
+                let _ = events.send(Event::InteractionFailed { nonce, reason });
+                return;
             }
-        }
+        };
+        command.files = names;
         match discord.run_command(command, files).await {
             Ok(true) => {}
             Ok(false) => {

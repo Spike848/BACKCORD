@@ -27,7 +27,6 @@ use crate::{
     fonts::SEMIBOLD,
     form,
     pictures::Icon,
-    style::rounded,
 };
 
 /// The dialog's width, an override's row, and its cells: the radios'
@@ -37,9 +36,7 @@ const ROW: f32 = 48.0;
 const CELL: f32 = 64.0;
 const REMOVE: f32 = 28.0;
 const REMOVE_GLYPH: u32 = 14;
-/// A radio's ring and dot, and Mute's box.
-const RADIO: f32 = 20.0;
-const RADIO_DOT: f32 = 10.0;
+/// Mute's box.
 const BOX: f32 = 20.0;
 const BOX_GLYPH: u32 = 14;
 
@@ -314,27 +311,11 @@ impl<'a> View<'a> {
     /// A radio of an override's row, lit when chosen.
     fn radio(self, on: bool, press: Message) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
-        let (accent, ring) = (theme.accent, theme.secondary);
-        let dot: Element<'a, Message> = if on {
-            container(Space::new())
-                .width(RADIO_DOT)
-                .height(RADIO_DOT)
-                .style(move |_| rounded(accent, RADIO_DOT / 2.0))
-                .into()
-        } else {
-            Space::new().into()
-        };
-        let face = container(dot)
-            .center(RADIO)
-            .style(move |_| container::Style {
-                border: Border {
-                    color: if on { accent } else { ring },
-                    width: 2.0,
-                    radius: (RADIO / 2.0).into(),
-                },
-                ..Default::default()
-            });
-        bare(face, press, theme.wash(0.06))
+        bare(
+            form::radio(on, theme.accent, theme.secondary),
+            press,
+            theme.wash(0.06),
+        )
     }
 
     /// Mute's box of an override's row, ticked while it's muted.

@@ -850,6 +850,43 @@ fn a_bios_emoji_are_written_by_name_and_saved_as_discord_has_them() {
     );
 }
 
+/// The profile brings the effect it wears by its SKU alone: what draws it
+/// is asked for as the editor reads the profile, once.
+#[test]
+#[cfg(feature = "discord")]
+fn the_effect_worn_is_asked_for_as_the_editor_reads_the_profile() {
+    let mut app = discord_server();
+    app.state.discord_user = Some("1".into());
+    let read = |app: &mut Application| {
+        app.dispatch(Action::EditProfile);
+        app.apply(Event::OwnProfile {
+            server: None,
+            result: Ok(chat::OwnProfile {
+                fallback: chat::Profile {
+                    effect: Some("9".into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+        })
+    };
+    let asks = |effects: &[Effect]| {
+        effects.iter().any(|effect| {
+            matches!(effect, Effect::Backend(Command::Discord(
+                DiscordCommand::ProfileEffect { sku }
+            )) if sku == "9")
+        })
+    };
+    assert!(asks(&read(&mut app)));
+    app.apply(Event::ProfileEffect(Arc::new(chat::ProfileEffect {
+        sku: "9".into(),
+        still: None,
+        layers: Vec::new(),
+    })));
+    app.dispatch(Action::CloseProfileEditor);
+    assert!(!asks(&read(&mut app)), "it's known now");
+}
+
 /// A collectible worn from the editor shows in its preview once Discord
 /// has it: the profile read again replaces what Discord had, and what's
 /// written stays.
@@ -946,5 +983,211 @@ fn a_collectible_worn_shows_in_the_editor_and_whats_written_stays() {
             .fallback
             .decoration
             .is_some()
+    );
+}
+
+/// The main profile's editor with `fallback`'s board, already named.
+#[cfg(feature = "discord")]
+fn editing_a_board(widgets: Vec<chat::ProfileWidget>) -> Application {
+    let mut app = discord_server();
+    app.state.discord_user = Some("1".into());
+    app.dispatch(Action::EditProfile);
+    app.apply(Event::OwnProfile {
+        server: None,
+        result: Ok(chat::OwnProfile {
+            name: "Alice".into(),
+            fallback: chat::Profile {
+                id: "1".into(),
+                name: "Alice".into(),
+                widgets: widgets.clone(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }),
+    });
+    app.apply(Event::ProfileBoard {
+        user: "1".into(),
+        widgets,
+    });
+    app
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn the_boards_lists_are_edited_undone_and_saved_with_the_profile() {
+    use chat::{BoardChange, BoardList, ListedGame, ProfileGame, ProfileWidget};
+    let game = |id: &str| ProfileGame {
+        id: id.into(),
+        name: format!("Game {id}"),
+        ..Default::default()
+    };
+    let mut app = editing_a_board(vec![ProfileWidget {
+        title: "Games I Like".into(),
+        lists_games: true,
+        games: vec![game("1"), game("2")],
+        application: None,
+    }]);
+    let editor = |app: &Application| app.state.profile_editor.clone().unwrap();
+    assert!(editor(&app).may_edit_board() && editor(&app).change().is_none());
+
+    // The favourite is one, which another takes the place of.
+    for id in ["3", "4"] {
+        app.dispatch(Action::EditBoard(BoardEdit::Add {
+            list: BoardList::Favorite,
+            game: game(id),
+        }));
+    }
+    app.dispatch(Action::EditBoard(BoardEdit::Comment("Quiet ".into())));
+    // One tag at most says how well one plays; a second click takes one off.
+    for tag in ["noob", "love_it", "expert", "obsessed", "obsessed"] {
+        app.dispatch(Action::EditBoard(BoardEdit::Tag {
+            list: BoardList::Favorite,
+            game: "4".into(),
+            tag,
+        }));
+    }
+    app.dispatch(Action::EditBoard(BoardEdit::Remove {
+        list: BoardList::Played,
+        game: "1".into(),
+    }));
+    let changes = vec![
+        BoardChange {
+            list: BoardList::Favorite,
+            games: vec![ListedGame {
+                id: "4".into(),
+                comment: Some("Quiet".into()),
+                tags: vec!["love_it".into(), "expert".into()],
+            }],
+        },
+        BoardChange {
+            list: BoardList::Played,
+            games: vec![ListedGame {
+                id: "2".into(),
+                ..Default::default()
+            }],
+        },
+    ];
+    assert_eq!(editor(&app).change().unwrap().board, changes);
+    // Undone, nothing is left to save.
+    app.dispatch(Action::UndoProfileEdits);
+    assert!(editor(&app).change().is_none());
+
+    // A list takes no more than Discord does.
+    for id in 10..20 {
+        app.dispatch(Action::EditBoard(BoardEdit::Add {
+            list: BoardList::Current,
+            game: game(&id.to_string()),
+        }));
+    }
+    assert_eq!(editor(&app).board_list(BoardList::Current).len(), 5);
+    assert!(matches!(
+        app.dispatch(Action::SaveProfile).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::SaveProfile { server: None, change }))]
+            if change.board.len() == 1 && change.board[0].games.len() == 5
+    ));
+    app.dispatch(Action::EditBoard(BoardEdit::Comment("no".into())));
+    app.apply(Event::ProfileSaved {
+        server: None,
+        result: Ok(()),
+    });
+    // What was saved shows with its names at once.
+    let saved = editor(&app);
+    assert!(saved.board.is_none());
+    assert_eq!(saved.board_list(BoardList::Current)[0].name, "Game 10");
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn games_for_the_board_are_those_last_asked_for() {
+    let mut app = editing_a_board(Vec::new());
+    let asked = |effects: &[Effect], wanted: &str| {
+        matches!(
+            effects,
+            [Effect::Backend(Command::Discord(DiscordCommand::BoardGames { query }))]
+                if query == wanted
+        )
+    };
+    assert!(asked(
+        &app.dispatch(Action::FindBoardGames(String::new())),
+        ""
+    ));
+    assert!(asked(
+        &app.dispatch(Action::FindBoardGames(" moss".into())),
+        "moss"
+    ));
+    assert!(
+        app.dispatch(Action::FindBoardGames("moss".into()))
+            .is_empty(),
+        "asked already"
+    );
+    app.apply(Event::BoardGames {
+        query: String::new(),
+        games: Ok(vec![Default::default()]),
+    });
+    let waiting = |app: &Application| {
+        app.state
+            .profile_editor
+            .as_ref()
+            .unwrap()
+            .board_games
+            .waiting()
+    };
+    assert!(waiting(&app), "an earlier search's games are dropped");
+    app.apply(Event::BoardGames {
+        query: "moss".into(),
+        games: Err("no".into()),
+    });
+    assert!(!waiting(&app));
+    // After a failure the same is asked for again.
+    assert!(asked(
+        &app.dispatch(Action::FindBoardGames("moss".into())),
+        "moss"
+    ));
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn one_of_the_last_avatars_is_worn_again_or_taken_off_the_list() {
+    use chat::{ProfilePicture, RecentAvatar, RecentAvatars};
+    let mut app = editing_a_board(Vec::new());
+    assert!(matches!(
+        app.dispatch(Action::OpenRecentAvatars).as_slice(),
+        [Effect::Backend(Command::Discord(
+            DiscordCommand::RecentAvatars
+        ))]
+    ));
+    assert!(app.dispatch(Action::OpenRecentAvatars).is_empty(), "once");
+    let avatar = |id: &str, animated| RecentAvatar {
+        id: id.into(),
+        picture: format!("{id}.webp"),
+        animated,
+        description: String::new(),
+    };
+    app.apply(Event::RecentAvatars(RecentAvatars::Loaded(vec![
+        avatar("7", false),
+        avatar("8", true),
+    ])));
+    let editor = |app: &Application| app.state.profile_editor.clone().unwrap();
+    // One that moves takes Nitro.
+    app.dispatch(Action::ChooseRecentAvatar("8".into()));
+    assert!(editor(&app).change().is_none() && editor(&app).error.is_some());
+    app.dispatch(Action::ChooseRecentAvatar("7".into()));
+    let chosen = editor(&app);
+    assert_eq!(chosen.picture(ProfilePicture::Avatar).0, Some("7.webp"));
+    assert_eq!(chosen.change().unwrap().recent_avatar.as_deref(), Some("7"));
+    // Deleted, it can't be worn.
+    assert!(matches!(
+        app.dispatch(Action::DeleteRecentAvatar("7".into())).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::DeleteRecentAvatar { id }))]
+            if id == "7"
+    ));
+    app.apply(Event::RecentAvatarDeleted {
+        id: "7".into(),
+        result: Ok(()),
+    });
+    assert!(editor(&app).change().is_none());
+    assert_eq!(
+        editor(&app).recent_avatars,
+        RecentAvatars::Loaded(vec![avatar("8", true)])
     );
 }

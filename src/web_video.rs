@@ -18,6 +18,7 @@ use std::{
     rc::Rc,
 };
 
+use backcord_core::backcord_discord::net::WebWay;
 use backcord_iced::{WebPage, WebPlace};
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
@@ -37,11 +38,12 @@ use windows_sys::{
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GW_OWNER, GetAncestor,
-                GetClientRect, GetCursorPos, GetWindow, PostMessageW, RegisterClassExW, SW_HIDE,
-                SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW, SetWindowPos,
-                ShowWindow, WA_CLICKACTIVE, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_KILLFOCUS,
-                WM_MOVE, WM_NCACTIVATE, WM_SETFOCUS, WM_SIZE, WNDCLASSEXW, WS_CLIPCHILDREN,
-                WS_EX_TOOLWINDOW, WS_POPUP, WindowFromPoint,
+                GetClientRect, GetCursorPos, GetWindow, GetWindowDisplayAffinity, PostMessageW,
+                RegisterClassExW, SW_HIDE, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
+                SendMessageW, SetWindowDisplayAffinity, SetWindowPos, ShowWindow, WA_CLICKACTIVE,
+                WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_KILLFOCUS, WM_MOVE, WM_NCACTIVATE,
+                WM_SETFOCUS, WM_SIZE, WNDCLASSEXW, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_POPUP,
+                WindowFromPoint,
             },
         },
     },
@@ -60,6 +62,9 @@ const PAGE: &str = "https://backcord.localhost/";
 /// The log's name for these, under BACKCORD's own, which the log keeps
 /// (the binary's own name isn't).
 const LOG: &str = "backcord::web_video";
+/// WebView2's switches, as wry's own, which any given here replace.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+    --autoplay-policy=no-user-gesture-required";
 /// What any other address of it gives.
 const NONE: &[u8] = &[];
 /// The id of the hook on BACKCORD's window that follows its moves.
@@ -80,6 +85,8 @@ struct Player {
     full: Rc<Cell<bool>>,
     /// Kept while the web view lives, as wry asks.
     _context: WebContext,
+    /// How it connects, through the proxy if any, while it lives.
+    _way: WebWay,
 }
 
 thread_local! {
@@ -109,10 +116,18 @@ pub fn open(window: &dyn backcord_iced::Window, page: WebPage) -> bool {
     let Some(owner) = owner(window) else {
         return false;
     };
+    let way = match backcord_core::backcord_discord::net::web_way() {
+        Ok(way) => way,
+        Err(error) => {
+            tracing::warn!(target: LOG, %error, "no way through the proxy for a video");
+            return false;
+        }
+    };
     let Some(popup) = popup(owner) else {
         tracing::warn!(target: LOG, "could not make a window for a video");
         return false;
     };
+    copy_affinity(owner, popup);
     let _ = std::fs::create_dir_all(&page.folder);
     let mut context = WebContext::new(Some(page.folder));
     let html: Cow<'static, [u8]> = Cow::Owned(page.html.into_bytes());
@@ -143,6 +158,7 @@ pub fn open(window: &dyn backcord_iced::Window, page: WebPage) -> bool {
             false,
         )
         .with_autoplay(true)
+        .with_additional_browser_args(format!("{BROWSER_ARGS}{}", way.arguments))
         .with_focused(false)
         .with_background_color((0, 0, 0, 255))
         .with_bounds(Rect {
@@ -189,6 +205,7 @@ pub fn open(window: &dyn backcord_iced::Window, page: WebPage) -> bool {
         place: None,
         full,
         _context: context,
+        _way: way,
     }));
     HELD.set(false);
     true
@@ -208,6 +225,31 @@ pub fn place(place: Option<WebPlace>) {
             player.show();
         }
     });
+}
+
+/// Leaves the player out of screen captures, or in them, as `window`,
+/// BACKCORD's, is now (Blackout Stream), if it's over that one.
+pub fn follow_capture(window: HWND) {
+    PLAYER.with(|player| {
+        if let Ok(player) = player.try_borrow()
+            && let Some(player) = player.as_ref()
+            && player.owner == window
+        {
+            copy_affinity(window, player.window.0);
+        }
+    });
+}
+
+/// Has captures show `to` as they show `from`.
+fn copy_affinity(from: HWND, to: HWND) {
+    let mut affinity = 0;
+    // SAFETY: both are this process's top windows, alive for the call; it
+    // only reads and sets whether captures show them.
+    unsafe {
+        if GetWindowDisplayAffinity(from, &mut affinity) != 0 {
+            SetWindowDisplayAffinity(to, affinity);
+        }
+    }
 }
 
 /// Lets the web view go, with its window.

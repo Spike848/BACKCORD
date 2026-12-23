@@ -74,14 +74,18 @@ impl Widget<Message, Theme, Renderer> for Scope {
         &mut self,
         _tree: &mut Tree,
         event: &iced::Event,
-        _layout: Layout<'_>,
+        layout: Layout<'_>,
         _cursor: mouse::Cursor,
         _renderer: &Renderer,
         _clipboard: &mut dyn iced::advanced::Clipboard,
         shell: &mut iced::advanced::Shell<'_, Message>,
-        _viewport: &Rectangle,
+        viewport: &Rectangle,
     ) {
-        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
+        // Scrolled out of view it rests, and in a window minimized, which
+        // has no size; the frame drawn as it's back starts it again.
+        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
+            && layout.bounds().intersects(viewport)
+        {
             shell.request_redraw_at(*now + backcord_iced_kit::widgets::paced(FRAME));
         }
     }

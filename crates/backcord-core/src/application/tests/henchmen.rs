@@ -250,6 +250,10 @@ fn a_henchmans_profile_is_read_changed_and_saved_by_its_own_login() {
     assert_eq!(account, "1");
     assert_eq!(edit.profile.nick.as_deref(), Some("boss"));
     assert_eq!(edit.profile.tag.as_deref(), Some("77"));
+    // Nothing changes while it saves.
+    app.dispatch(Action::Henchmen(HenchInput::ProfileTag(None)));
+    let editing = app.state.henchmen.editing.as_ref().unwrap();
+    assert_eq!(editing.draft.profile.tag.as_deref(), Some("77"));
 
     // All random: a name, an avatar, and a tag it may wear or none.
     app.apply(Event::Henchmen(HenchAnswer::Saved {

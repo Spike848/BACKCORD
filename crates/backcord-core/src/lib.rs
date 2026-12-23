@@ -2,16 +2,26 @@
 //! Matrix and Discord are the `matrix` and `discord` Cargo features.
 // Matrix sync's encrypted-event futures exceed rustc's default trait depth.
 #![recursion_limit = "256"]
-// A build without networks only runs the preview and device checks.
-#![cfg_attr(not(any(feature = "matrix", feature = "discord")), allow(dead_code))]
+#![cfg_attr(
+    not(feature = "discord"),
+    allow(
+        dead_code,
+        clippy::needless_pass_by_ref_mut,
+        clippy::needless_return,
+        clippy::unnecessary_lazy_evaluations,
+        reason = "without Discord, what calls, sounds and its settings do is compiled out of the functions that ask for it"
+    )
+)]
 
 use anyhow::Context;
 /// The Discord protocol, for clients that hand the application Discord's
-/// state themselves, as the UI's tests do.
-#[cfg(feature = "discord")]
+/// state themselves, as the UI's tests do. Built in every build, as the
+/// chat model shares its types; the `discord` feature is what connects.
 pub use backcord_discord;
 
 pub mod application;
+#[cfg(feature = "discord")]
+pub mod attenuation;
 mod audio_io;
 pub mod auto_purge;
 pub use audio_io::{
@@ -36,11 +46,14 @@ pub mod clip;
 pub mod clips;
 pub mod clock;
 pub mod compose_plus;
+#[cfg(feature = "discord")]
+mod confine;
 pub mod data_package;
 #[cfg(feature = "discord")]
 mod declick;
 #[cfg(feature = "discord")]
 pub mod decode;
+pub mod decode_limits;
 pub mod dice;
 pub mod discord;
 #[cfg(feature = "discord")]
@@ -114,6 +127,8 @@ pub mod picture;
 pub mod picture_scale;
 #[cfg(feature = "discord")]
 pub mod presence_lab;
+#[cfg(feature = "discord")]
+pub mod preview_worker;
 pub mod security;
 #[cfg(feature = "discord")]
 pub mod send_trail;
@@ -183,9 +198,11 @@ pub mod mr5_bots;
 pub mod narrator;
 pub mod people_plus;
 pub mod perf;
-#[cfg(feature = "discord")]
 pub mod pitch;
+#[cfg(feature = "discord")]
 pub mod playback;
+#[cfg(feature = "discord")]
+mod played;
 #[cfg(feature = "discord")]
 pub mod plugin_url;
 #[cfg(feature = "discord")]
@@ -202,6 +219,7 @@ pub mod ring;
 pub mod risky_tools;
 pub mod room;
 pub mod runtime;
+pub mod saved_files;
 pub mod search_words;
 #[cfg(feature = "matrix")]
 pub mod session;
@@ -220,8 +238,12 @@ pub mod stream_worker;
 pub mod studio;
 /// Safe Mode's starts and the culprit finder's search.
 pub mod sysplus_safe;
+/// Windows' own programs by their whole path.
+pub mod system_program;
 pub mod text_replace;
 pub mod theme;
+#[cfg(feature = "discord")]
+pub mod thumbhash;
 pub mod tool_track;
 pub mod trace_route;
 #[cfg(feature = "discord")]
@@ -229,6 +251,7 @@ pub mod tts_mic;
 pub mod udp_health;
 #[cfg(feature = "discord")]
 pub mod video;
+#[cfg(feature = "discord")]
 mod video_in;
 #[cfg(feature = "discord")]
 pub mod video_player;

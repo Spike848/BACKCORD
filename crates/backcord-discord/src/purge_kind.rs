@@ -65,6 +65,25 @@ pub fn due(message: &Value, keep: Keep, me: &str, others: bool) -> bool {
     }
 }
 
+/// How long Discord may take to add a link's embed to a message.
+const EMBED_WAIT_MS: u64 = 60_000;
+
+/// Whether what `message` carries can't be told yet at `now_ms` (Unix
+/// milliseconds): sent less than a minute ago with a link, whose picture,
+/// video or GIF Discord adds to it a moment later. A run leaves it to the
+/// next one.
+pub fn unsettled(message: &Value, now_ms: u64) -> bool {
+    let sent = message["id"]
+        .as_str()
+        .and_then(|id| id.parse::<u64>().ok())
+        .map_or(0, |id| (id >> 22) + crate::message::DISCORD_EPOCH_MS);
+    now_ms.saturating_sub(sent) < EMBED_WAIT_MS
+        && !has_media(message)
+        && message["content"]
+            .as_str()
+            .is_some_and(|words| words.contains("http://") || words.contains("https://"))
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -101,6 +120,24 @@ mod tests {
         assert!(has_media(&message(json!({
             "message_snapshots": [{"message": {"attachments": [{"id": "4"}]}}]
         }))));
+    }
+
+    #[test]
+    fn a_link_just_sent_waits_for_its_embed() {
+        let now = crate::message::DISCORD_EPOCH_MS + 10_000_000;
+        let at = |before: u64| ((10_000_000 - before) << 22).to_string();
+        let link = "https://tenor.com/view/1";
+        let fresh = message(json!({"id": at(5_000), "content": link}));
+        assert!(unsettled(&fresh, now));
+        assert!(!unsettled(&fresh, now + 60_000), "a minute later");
+        assert!(!unsettled(
+            &message(json!({"id": at(5_000), "content": link, "embeds": [{"type": "gifv"}]})),
+            now
+        ));
+        assert!(
+            !unsettled(&message(json!({"id": at(5_000)})), now),
+            "no link"
+        );
     }
 
     #[test]

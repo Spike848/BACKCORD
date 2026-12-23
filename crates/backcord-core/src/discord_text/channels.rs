@@ -11,13 +11,34 @@ pub(super) struct PreviewCache {
     bytes: usize,
 }
 
-pub(super) const PREVIEW_CACHE_BYTES: usize = 8 * 1024 * 1024;
+/// What the cache takes with previews at one pixel per pixel shown.
+const PREVIEW_CACHE_BYTES: usize = 8 * 1024 * 1024;
+/// The most it takes, however sharp the display.
+const MOST_PREVIEW_CACHE_BYTES: usize = 48 * 1024 * 1024;
+
+/// What the cache takes with previews asked for at `scale`, as
+/// [`backcord_discord::message::picture_scale`] gives it: at twice the size
+/// each takes four times the bytes, and the cache would hold a quarter as
+/// many. On a display sharper than one to one it takes twice that again, as
+/// a few photos would fill it, and scrolling back would decode each anew.
+fn preview_cache_bytes(scale: f64) -> usize {
+    if scale <= 1.0 {
+        return PREVIEW_CACHE_BYTES;
+    }
+    ((PREVIEW_CACHE_BYTES as f64 * scale * scale * 2.0) as usize).min(MOST_PREVIEW_CACHE_BYTES)
+}
+
 pub(super) type SharedPreviews = Arc<Mutex<PreviewCache>>;
 
 impl PreviewCache {
     pub(super) fn get(&mut self, url: &str) -> Option<Arc<Picture>> {
         let index = self.pictures.iter().position(|(key, _)| key == url)?;
         let kept = self.pictures.remove(index).unwrap();
+        // One whose file was cleared would show its first frame alone.
+        if kept.1.stuck() {
+            self.bytes -= kept.1.rgba.len();
+            return None;
+        }
         let picture = kept.1.clone();
         self.pictures.push_back(kept);
         Some(picture)
@@ -28,10 +49,11 @@ impl PreviewCache {
             self.bytes -= self.pictures.remove(index).unwrap().1.rgba.len();
         }
         let bytes = picture.rgba.len();
-        if bytes > PREVIEW_CACHE_BYTES {
+        let most = preview_cache_bytes(backcord_discord::message::picture_scale());
+        if bytes > most {
             return;
         }
-        while self.bytes + bytes > PREVIEW_CACHE_BYTES {
+        while self.bytes + bytes > most {
             self.bytes -= self.pictures.pop_front().unwrap().1.rgba.len();
         }
         self.bytes += bytes;
@@ -60,7 +82,12 @@ pub struct Channels {
     pub(super) searches: Arc<std::sync::atomic::AtomicU64>,
     /// Each room's draft, kept on disk.
     pub(super) drafts: super::drafts::Drafts,
+    /// The messages waiting to be sent, kept on disk.
+    pub(super) waiting: super::waiting::Keeper,
 }
+
+/// How long after a channel closed what it held goes back to the system.
+const CLOSED_SETTLES: Duration = Duration::from_secs(30);
 
 /// How long a member search waits for more typing before it goes to Discord.
 pub(super) const SEARCH_PAUSE: Duration = Duration::from_millis(300);
@@ -107,27 +134,72 @@ impl Channels {
         if let Some(mut channel) = channel {
             channel.shelve();
             self.recent.push(channel);
-            if self.recent.len() > KEPT_CHANNELS {
-                let mut gone = self.recent.remove(0);
-                save(gone.take_changes());
-            }
+            self.let_go();
+            // Its previews and rows went: Windows' heap would keep their
+            // pages. At most once in that while, and only as channels close.
+            crate::memory::free_unused(CLOSED_SETTLES);
         }
+    }
+
+    /// Lets the oldest channels beyond [`KEPT_CHANNELS`] go, but none with a
+    /// message still going or that failed, which would go with it.
+    fn let_go(&mut self) {
+        while self.recent.len() > KEPT_CHANNELS
+            && let Some(oldest) = self
+                .recent
+                .iter()
+                .position(|channel| channel.pending.is_empty())
+        {
+            let mut gone = self.recent.remove(oldest);
+            save(gone.take_changes());
+        }
+        let aged = self.recent.len().saturating_sub(FULL_CHANNELS);
+        for channel in &mut self.recent[..aged] {
+            channel.trim(AGED_MESSAGES);
+        }
+    }
+
+    /// `room`'s channel, to send in, kept from now on if it wasn't, though
+    /// it doesn't show; none for a room that isn't Discord's.
+    pub(super) fn sending_in(&mut self, discord: &Discord, room: &str) -> Option<&mut OpenChannel> {
+        if self.get_mut(room).is_none() {
+            let (previews, sends) = (self.previews.clone(), self.waiting.sends());
+            let kept = OpenChannel::kept(discord, room, previews, sends)?;
+            self.let_go();
+            self.recent.push(kept);
+        }
+        self.get_mut(room)
+    }
+
+    /// Every message not sent yet, wherever it was written.
+    pub(super) fn unsent(&self, discord: &Discord) -> Vec<crate::chat::UnsentMessage> {
+        self.open
+            .iter()
+            .chain(&self.aside)
+            .chain(&self.recent)
+            .flat_map(|channel| channel.unsent(discord))
+            .collect()
     }
 
     /// Applies a live event to the closed channels. Each keeps only its
     /// newest messages, as on closing; a busy one would otherwise grow for
     /// the whole session.
     pub(super) fn follow(&mut self, event: &Live) {
-        for kept in &mut self.recent {
+        let aged = self.recent.len().saturating_sub(FULL_CHANNELS);
+        for (at, kept) in self.recent.iter_mut().enumerate() {
             if kept.live(event) {
-                kept.trim();
+                kept.trim(if at < aged {
+                    AGED_MESSAGES
+                } else {
+                    KEPT_MESSAGES
+                });
             }
         }
     }
 
     /// Every channel kept: the open one, the thread beside it and the
     /// recent ones.
-    fn every_mut(&mut self) -> impl Iterator<Item = &mut OpenChannel> {
+    pub(super) fn every_mut(&mut self) -> impl Iterator<Item = &mut OpenChannel> {
         self.open
             .iter_mut()
             .chain(&mut self.aside)
@@ -145,6 +217,15 @@ impl Channels {
         self.every_mut()
             .filter_map(OpenChannel::take_changes)
             .collect()
+    }
+
+    /// Whether a channel changed since it was last put on disk.
+    pub(super) fn unsaved(&self) -> bool {
+        self.open
+            .iter()
+            .chain(&self.aside)
+            .chain(&self.recent)
+            .any(OpenChannel::unsaved)
     }
 
     /// Puts the newest messages of the channels that changed on disk.
@@ -209,6 +290,13 @@ mod tests {
             rgba: crate::chat::Pixels::new(0, 0, vec![0; bytes]),
             ..Default::default()
         })
+    }
+
+    #[test]
+    fn the_preview_cache_grows_with_the_previews_up_to_its_most() {
+        assert_eq!(preview_cache_bytes(1.0), PREVIEW_CACHE_BYTES);
+        assert_eq!(preview_cache_bytes(1.5), PREVIEW_CACHE_BYTES * 9 / 2);
+        assert_eq!(preview_cache_bytes(2.0), MOST_PREVIEW_CACHE_BYTES);
     }
 
     #[test]

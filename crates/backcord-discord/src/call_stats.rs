@@ -26,6 +26,8 @@ pub struct CallStats(Mutex<Stats>);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stats {
+    /// The voice connection dropped or is moving, and isn't back yet.
+    pub reconnecting: bool,
     /// The voice gateway's heartbeat round trips, in milliseconds, oldest
     /// first, at most [`PINGS`].
     pub pings: VecDeque<u16>,
@@ -146,9 +148,26 @@ pub struct DaveStats {
     pub ready: bool,
     pub epoch: Option<u64>,
     pub members: usize,
+    /// Frames were end-to-end encrypted and are dropped while the group is
+    /// made again, rather than sent in the clear.
+    pub holding: bool,
+    /// Whoever is in the group though the voice server never said they're in
+    /// the call, by Discord user id.
+    pub strangers: Vec<u64>,
     pub encrypt_failures: u64,
     pub audio_decrypt_failures: u64,
     pub video_decrypt_failures: u64,
+}
+
+/// What is wrong with a call's end-to-end encryption ([`CallStats::alarm`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Alarm {
+    /// Someone the voice server never named is in the group, and hears.
+    Stranger,
+    /// It was on and is off: Discord's servers can hear.
+    Stopped,
+    /// It was on and its group is being made again: nothing goes out.
+    Holding,
 }
 
 /// One speaker's audio as it comes in, since they were first heard on this
@@ -188,6 +207,31 @@ impl CallStats {
     pub fn summary(&self) -> (Option<u16>, Option<f32>, bool) {
         let stats = lock(&self.0);
         (stats.pings.back().copied(), stats.loss, stats.end_to_end)
+    }
+
+    /// Whether the call has no voice connection now, and is getting one
+    /// back.
+    pub fn reconnecting(&self) -> bool {
+        lock(&self.0).reconnecting
+    }
+
+    pub(crate) fn set_reconnecting(&self, reconnecting: bool) {
+        lock(&self.0).reconnecting = reconnecting;
+    }
+
+    /// What is wrong with the call's end-to-end encryption, for the call to
+    /// say; `sealed` once its frames left encrypted.
+    pub fn alarm(&self, sealed: bool) -> Option<Alarm> {
+        let stats = lock(&self.0);
+        if !stats.dave.strangers.is_empty() {
+            Some(Alarm::Stranger)
+        } else if !sealed || stats.end_to_end {
+            None
+        } else if stats.dave.version == 0 {
+            Some(Alarm::Stopped)
+        } else {
+            stats.dave.holding.then_some(Alarm::Holding)
+        }
     }
 
     pub(crate) fn ping(&self, round_trip: Duration) {
@@ -442,7 +486,12 @@ impl Arrivals {
 /// What the last receiver report said about each of this account's SSRCs:
 /// packets lost so far, and the highest sequence number received.
 #[derive(Default)]
-pub(crate) struct Reported(HashMap<u32, (u32, u32)>);
+pub(crate) struct Reported {
+    last: HashMap<u32, (u32, u32)>,
+    /// Of the first of this account's SSRCs, the microphone's: its packets
+    /// lost and expected since [`Self::microphone`] last took them.
+    microphone: (i64, i64),
+}
 
 impl Reported {
     /// Takes the report blocks about `ours` from a decrypted compound RTCP
@@ -457,10 +506,17 @@ impl Reported {
                 continue;
             }
             about = true;
-            if let Some((lost_before, highest_before)) = self.0.insert(ssrc, (lost_now, highest)) {
+            if let Some((lost_before, highest_before)) = self.last.insert(ssrc, (lost_now, highest))
+            {
                 compared = true;
-                lost += i64::from(lost_now) - i64::from(lost_before);
-                expected += i64::from(highest.wrapping_sub(highest_before));
+                let lost_since = i64::from(lost_now) - i64::from(lost_before);
+                let expected_since = i64::from(highest.wrapping_sub(highest_before));
+                lost += lost_since;
+                expected += expected_since;
+                if ours.first() == Some(&ssrc) {
+                    self.microphone.0 += lost_since;
+                    self.microphone.1 += expected_since;
+                }
             }
         }
         if compared {
@@ -475,9 +531,16 @@ impl Reported {
         about
     }
 
+    /// The microphone's packets lost and expected since this last gave
+    /// them, once at least `fewest` were expected.
+    pub fn microphone(&mut self, fewest: i64) -> Option<(i64, i64)> {
+        (self.microphone.1 >= fewest).then(|| std::mem::take(&mut self.microphone))
+    }
+
     /// A new connection numbers its packets afresh.
     pub fn reset(&mut self) {
-        self.0.clear();
+        self.microphone = (0, 0);
+        self.last.clear();
     }
 }
 
@@ -485,6 +548,38 @@ impl Reported {
 mod tests {
     use super::*;
     use crate::rtp::receiver_report;
+
+    /// A call that never was encrypted says nothing; one that was says when
+    /// it stops, or waits; a stranger in the group is always told.
+    #[test]
+    fn says_what_is_wrong_with_the_encryption() {
+        let alarm = |sealed, end_to_end, dave: DaveStats| {
+            let stats = CallStats::default();
+            stats.encryption(end_to_end, None);
+            stats.set_media(
+                TransportStats::default(),
+                MicrophoneStats::default(),
+                None,
+                dave,
+            );
+            stats.alarm(sealed)
+        };
+        let dave = |version, holding| DaveStats {
+            version,
+            holding,
+            ..DaveStats::default()
+        };
+        assert_eq!(alarm(false, false, dave(0, false)), None);
+        assert_eq!(alarm(false, false, dave(1, false)), None, "not yet");
+        assert_eq!(alarm(true, true, dave(1, false)), None);
+        assert_eq!(alarm(true, false, dave(0, false)), Some(Alarm::Stopped));
+        assert_eq!(alarm(true, false, dave(1, true)), Some(Alarm::Holding));
+        let strangers = DaveStats {
+            strangers: vec![7],
+            ..dave(1, false)
+        };
+        assert_eq!(alarm(true, true, strangers), Some(Alarm::Stranger));
+    }
 
     /// The group's members are read as its epoch changes; their codes are
     /// made on a thread when asked, and kept by a member whose key stays.
@@ -523,6 +618,16 @@ mod tests {
         let read = stats.read();
         assert_eq!(read.group.peers[0].code, None, "a new key, a new code");
         assert_ne!(read.group.peers[0].key, crate::dave::key_id(&pair(9)[1]));
+    }
+
+    #[test]
+    fn says_while_the_connection_is_coming_back() {
+        let stats = CallStats::default();
+        assert!(!stats.reconnecting());
+        stats.set_reconnecting(true);
+        assert!(stats.reconnecting() && stats.read().reconnecting);
+        stats.set_reconnecting(false);
+        assert!(!stats.reconnecting());
     }
 
     #[test]

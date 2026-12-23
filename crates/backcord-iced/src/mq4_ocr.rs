@@ -80,7 +80,7 @@ pub fn read(image: &Path, language: &str) -> Result<String, String> {
     let script = image.with_extension("ps1");
     std::fs::write(&script, SCRIPT)
         .map_err(|_| "Could not write to the temporary folder.".to_owned())?;
-    let mut command = Command::new("powershell.exe");
+    let mut command = Command::new(backcord_core::system_program::powershell());
     command
         .args([
             "-NoProfile",

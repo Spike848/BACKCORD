@@ -18,6 +18,8 @@
 //!   which can stay on top of other apps;
 //! - `stage_channel.rs`, a Discord stage's topic, its audience and what
 //!   its speakers, audience and moderators may do;
+//! - `microphone_notice.rs`, the dock's word on a microphone that gives
+//!   nothing, or whose noise suppression is too much for the computer;
 //! - `new_device.rs`, the account card's suggestion to switch to an audio
 //!   device just plugged in.
 //!
@@ -25,6 +27,7 @@
 //! [`crate::video`].
 
 pub mod activities;
+pub mod awake;
 pub mod backy;
 pub mod camera_preview;
 pub mod corner;
@@ -32,6 +35,7 @@ pub mod details;
 pub mod dm;
 pub mod dock;
 pub mod lights;
+pub mod microphone_notice;
 pub mod new_device;
 pub mod popout;
 pub(crate) mod popups;
@@ -167,6 +171,12 @@ pub struct Call {
     pub board_group: Option<String>,
     pub board_volume_open: bool,
     pub board_volume: Option<u32>,
+    /// The volume last moved in someone's menu and not kept yet: whether
+    /// it's their stream's, and theirs whose.
+    pub unkept_volume: Option<(bool, String)>,
+    /// The device's volume moved and not kept yet: whether it's the
+    /// microphone's.
+    pub unkept_device: Option<bool>,
     /// The sound whose menu a right click opened, by id.
     pub board_menu: Option<String>,
     /// What's typed in a stage's audience search.
@@ -181,8 +191,8 @@ pub struct Call {
     /// count (`listings`), so one answering after a cancel opens nothing.
     pub share: Option<popups::Share>,
     pub share_listing: Option<u64>,
-    /// A stream or camera popped out into a window of its own.
-    pub popout: Option<popout::Popout>,
+    /// The streams and cameras popped out, each into a window of its own.
+    pub popouts: Vec<popout::Popout>,
     /// Something went live from the share window in this run, which
     /// Toggle Screen Share's keybind goes live with again.
     pub shared_before: bool,
@@ -209,6 +219,8 @@ pub struct Call {
     /// sends it, and whether the test deafened the call, to undeafen.
     pub mic_test: Option<backcord_core::discord_audio::GateMeter>,
     pub mic_test_deafened: bool,
+    /// The call as that test last saw it: going on, and deafened.
+    pub mic_test_saw: (bool, bool),
     /// A call ringing this account, while it rings.
     pub ringer: Option<backcord_core::ring::Ringer>,
     /// Since when the call has been connected, by its room, and the
@@ -242,8 +254,12 @@ pub struct Call {
     pub on_controls: bool,
     /// The audio devices plugged in since the start, offered to switch to.
     pub new_devices: new_device::NewDevices,
+    /// The word on the microphone put away for this call.
+    pub microphone_dismissed: Option<microphone_notice::Notice>,
     /// "Ready to video chat?", its camera filming, while it's open.
     pub camera_preview: Option<camera_preview::CameraPreview>,
+    /// The call's channel as last seen, and whether an Activity ran there.
+    pub activity_seen: Option<(String, bool)>,
 }
 
 /// What opens from a control, above it.
@@ -344,6 +360,8 @@ pub enum Event {
     OnControls(bool),
     /// The suggestion of an audio device plugged in.
     NewDevice(new_device::Event),
+    /// The dock's word on the call's microphone.
+    Microphone(microphone_notice::Event),
     /// Fake mute (the microphone's menu) or fake deafen (the speaker's)
     /// on or off: others see this account muted or deafened, and it still
     /// talks or hears.
@@ -395,6 +413,8 @@ pub enum Event {
     /// The list of applications to share a screen's sound from, opened or
     /// closed.
     StreamApps,
+    /// The applications playing sound, for that list.
+    StreamAppsFound(Vec<String>),
     /// The application a shared screen's sound comes from, or every one.
     StreamApp(Option<String>),
     /// The microphone menu's pitch, and whether it's let go of.
@@ -466,6 +486,8 @@ pub enum Event {
     DismissError,
     /// A DM's call answered, or declined.
     Answer(String, bool),
+    /// A DM's call answered with the camera on.
+    AnswerVideo(String),
     /// The open DM's call started, with the camera or without.
     Start(bool),
     /// Switching calls confirmed, or not.
@@ -474,8 +496,8 @@ pub enum Event {
     /// and the streamer's id, or a participant's id), as Pop Out Stream and
     /// Pop Out User; back in the call; floating above other apps or not.
     PopOut(String),
-    PopIn,
-    PopoutOnTop(bool),
+    PopIn(iced::window::Id),
+    PopoutOnTop(iced::window::Id, bool),
     /// The corner picture pressed, the pointer moved to here in the window
     /// while it's held, and let go.
     Grab,
@@ -485,6 +507,31 @@ pub enum Event {
     Drop,
 }
 
+/// Why turning the microphone or the sound back on changes nothing: a
+/// moderator of the server muted or deafened this account.
+fn kept_by_server(voice: &voice::State) -> Option<&'static str> {
+    let own = voice.participants.iter().find(|person| person.local)?;
+    if own.server_deafened {
+        Some(
+            "You're deafened by this server, so you won't hear anyone until someone who can deafen members undoes it.",
+        )
+    } else if own.server_muted {
+        Some(
+            "You're muted by this server, so nobody will hear you until someone who can mute members undoes it.",
+        )
+    } else {
+        None
+    }
+}
+
+/// As this account unmutes or undeafens itself, says that a server keeps it
+/// muted or deafened, if one does.
+pub(crate) fn explain_server(app: &mut App) {
+    if let Some(why) = kept_by_server(&app.client.state().voice) {
+        app.client.app.state.notice = Some(backcord_iced_kit::i18n::tr(why).to_owned());
+    }
+}
+
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     let voice = &app.client.state().voice;
     let action = match event {
@@ -492,6 +539,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Activities(event) => return activities::update(app, event),
         Event::NewDevice(event) => {
             new_device::update(app, event);
+            return app.sync();
+        }
+        Event::Microphone(event) => {
+            microphone_notice::update(app, &event);
             return app.sync();
         }
         Event::Join(room) => {
@@ -504,8 +555,20 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Action::RequestJoinVoice(room)
         }
         Event::Leave => Action::Voice(Command::Leave),
-        Event::Mute => Action::Voice(Command::Mute(!voice.muted)),
-        Event::Deafen => Action::Voice(Command::Deafen(!voice.deafened)),
+        Event::Mute => {
+            let muted = !voice.muted;
+            if !muted {
+                explain_server(app);
+            }
+            Action::Voice(Command::Mute(muted))
+        }
+        Event::Deafen => {
+            let deafened = !voice.deafened;
+            if !deafened {
+                explain_server(app);
+            }
+            Action::Voice(Command::Deafen(deafened))
+        }
         // A click while the camera starts cancels it. From its menu, the
         // menu closes. Turning it on asks first, with its preview, while
         // Always preview video is on.
@@ -597,6 +660,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::ReceiveLimit(limit) => {
             app.layout.voice.receive_height = limit.height;
             app.layout.voice.receive_fps = limit.fps;
+            // Smaller because it's asked to be isn't held back.
+            app.call.details.tallest.clear();
             let root = app.client.root().to_owned();
             crate::layout::store(&root, "receive_height", limit.height);
             crate::layout::store(&root, "receive_fps", limit.fps);
@@ -725,7 +790,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let id = device.id.clone();
             if input {
                 // The level follows the microphone chosen.
-                app.call.meter = Some(InputMeter::start(Some(&id)));
+                app.call.meter = crate::hardening::mic_refused(app)
+                    .is_none()
+                    .then(|| InputMeter::start(Some(&id)));
             }
             // So does the mic test, and the speakers.
             if app.call.mic_test.is_some() {
@@ -758,12 +825,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 // plays, so its sound doesn't mix in.
                 let voice = &app.client.state().voice;
                 let deafen = voice.active() && !voice.deafened;
+                let saw = (voice.active(), voice.deafened);
                 app.call.mic_test = Some(backcord_core::discord_audio::GateMeter::start(
                     voice.microphone.as_deref(),
                     voice.speaker.as_deref(),
                     true,
                 ));
                 app.call.mic_test_deafened = deafen;
+                app.call.mic_test_saw = saw;
                 if deafen {
                     app.client.dispatch(Action::Voice(Command::Deafen(true)));
                 }
@@ -787,18 +856,31 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return Task::none();
         }
         Event::StreamApps => {
-            app.call.stream_apps = match app.call.stream_apps.take() {
-                Some(_) => None,
-                None => {
-                    let mut apps = backcord_core::stream_audio::playing_apps();
-                    if let Some(chosen) = &app.layout.voice.stream_app
-                        && !apps.iter().any(|name| name.eq_ignore_ascii_case(chosen))
-                    {
-                        apps.insert(0, chosen.clone());
-                    }
-                    Some(apps)
+            if app.call.stream_apps.take().is_some() {
+                return Task::none();
+            }
+            // The app chosen at once; the others once the system names them,
+            // off the window's thread.
+            app.call.stream_apps = Some(app.layout.voice.stream_app.iter().cloned().collect());
+            return Task::perform(
+                async {
+                    tokio::task::spawn_blocking(backcord_core::stream_audio::playing_apps)
+                        .await
+                        .unwrap_or_default()
+                },
+                |apps| Message::Call(Event::StreamAppsFound(apps)),
+            );
+        }
+        Event::StreamAppsFound(mut apps) => {
+            // The list closed meanwhile stays closed.
+            if app.call.stream_apps.is_some() {
+                if let Some(chosen) = &app.layout.voice.stream_app
+                    && !apps.iter().any(|name| name.eq_ignore_ascii_case(chosen))
+                {
+                    apps.insert(0, chosen.clone());
                 }
-            };
+                app.call.stream_apps = Some(apps);
+            }
             return Task::none();
         }
         Event::StreamApp(choice) => {
@@ -954,6 +1036,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::DismissError => Action::DismissVoiceError,
         Event::Answer(room, true) => Action::AcceptCall(room),
         Event::Answer(room, false) => Action::DeclineCall(room),
+        Event::AnswerVideo(room) => Action::AcceptVideoCall(room),
         Event::Start(video) => {
             let Some(room) = app.client.state().selected.clone() else {
                 return Task::none();
@@ -988,10 +1071,24 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 .iter()
                 .any(|watching| watching.user == user)
             {
-                app.call.focus = Some(Focus::Stream(user.clone()));
-            } else {
-                app.call.watch_large = Some(user.clone());
+                // It plays on, and only the others stop.
+                let others: Vec<String> = app
+                    .client
+                    .state()
+                    .voice
+                    .watching
+                    .iter()
+                    .filter(|watching| watching.user != user)
+                    .map(|watching| watching.user.clone())
+                    .collect();
+                app.call.focus = Some(Focus::Stream(user));
+                for other in others {
+                    app.client
+                        .dispatch(Action::Voice(Command::StopWatching(Some(other))));
+                }
+                return app.sync();
             }
+            app.call.watch_large = Some(user.clone());
             app.client
                 .dispatch(Action::Voice(Command::StopWatching(None)));
             Action::Voice(Command::Watch(user))
@@ -1008,8 +1105,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return open_stream_menu(app, user);
         }
         Event::PopOut(key) => return popout::pop_out(app, key),
-        Event::PopIn => return popout::pop_in(app),
-        Event::PopoutOnTop(on) => return popout::stay_on_top(app, on),
+        Event::PopIn(id) => return popout::pop_in(app, id),
+        Event::PopoutOnTop(id, on) => return popout::stay_on_top(app, id, on),
         Event::Grab => {
             app.call.grab = Some(None);
             return Task::none();
@@ -1054,9 +1151,23 @@ pub fn call_sync(app: &mut App) {
     for sound in app.client.take_sounds() {
         play(app, sound);
     }
+    activity_sounds(app);
+    talk_sounds(app);
     ask_previews(app);
     // Upscale, AI Upscale and AI Smoothness end with their video's viewing.
     viewing::follow(app);
+    // As Voice's test: joined, or undeafened by hand, the mic test ends
+    // rather than play the microphone into a call that hears.
+    if app.call.mic_test.is_some() {
+        let voice = &app.client.state().voice;
+        let now = (voice.active(), voice.deafened);
+        let before = std::mem::replace(&mut app.call.mic_test_saw, now);
+        if now == (true, false) && (before == (true, true) || !before.0) {
+            // Nothing to put back.
+            app.call.mic_test_deafened = false;
+            popups::stop_mic_test(app);
+        }
+    }
     let voice = &app.client.state().voice;
     let watching: Vec<String> = voice
         .watching
@@ -1132,10 +1243,65 @@ pub fn call_sync(app: &mut App) {
     }
     crate::call::stage::keep_focus(app);
     crate::call::dock::time_call(app);
+    microphone_notice::follow(app);
     crate::call::dock::time_people(app);
     ring(app);
     crate::call::stage::place_videos(app);
     crate::mp4_voice::synced(app);
+}
+
+/// An Activity starting in the call's channel, or its last one ending,
+/// while this account is there.
+fn activity_sounds(app: &mut App) {
+    let state = app.client.state();
+    let now = state
+        .voice
+        .room
+        .as_ref()
+        .filter(|_| voice_ready(&state.voice))
+        .and_then(|id| state.rooms.iter().find(|room| &room.id == id))
+        .map(|room| (room.id.clone(), !room.voice_activities.is_empty()));
+    if now == app.call.activity_seen {
+        return;
+    }
+    let before = std::mem::replace(&mut app.call.activity_seen, now.clone());
+    if let (Some((before, ran)), Some((room, runs))) = (before, now)
+        && before == room
+        && ran != runs
+    {
+        play(
+            app,
+            if runs {
+                Sound::ActivityStart
+            } else {
+                Sound::ActivityEnd
+            },
+        );
+    }
+}
+
+/// Tells the core which sounds push to talk's key makes now, and how the
+/// next call starts, whose microphone's processing it loads meanwhile.
+fn talk_sounds(app: &App) {
+    use backcord_core::sounds;
+    backcord_core::discord_audio::set_joins_talking(
+        app.layout.unmute_on_join.unwrap_or(true) && !app.layout.deafen_on_join,
+    );
+    let (voice, chosen) = (&app.client.state().voice, &app.layout.voice);
+    let keys = [Sound::TalkStart, Sound::TalkStop];
+    let volumes = keys.map(|key| chosen.sound_gain(key));
+    let heard = voice_ready(voice)
+        && !voice.muted
+        && !voice.deafened
+        && volumes.iter().any(|&volume| volume > 0.0)
+        && audible(app, Sound::TalkStart);
+    let root = app.client.root();
+    sounds::set_talk(heard.then(|| sounds::Talk {
+        root: root.to_owned(),
+        files: keys.map(|key| chosen.sound_file(root, key)),
+        volumes,
+        speaker: voice.speaker.clone(),
+    }));
 }
 
 /// One of BACKCORD's sounds, as loud as Voice's settings say, unless a
@@ -1279,6 +1445,7 @@ pub(crate) fn choose_suppressor(app: &mut App, suppressor: backcord_core::noise:
     app.layout.voice.noise_suppression = suppressor;
     backcord_core::noise::set(suppressor);
     crate::layout::store(app.client.root(), "noise_suppression", suppressor);
+    app.layout.voice.tell_wide();
 }
 
 /// A call ringing this account rings until it's answered or stops, in
@@ -1320,6 +1487,9 @@ pub fn ringing(
         .rooms
         .iter()
         .map(Arc::as_ref)
+        // Offline, nobody knows whether it still rings, and it can't be
+        // answered.
+        .filter(|_| state.discord_online || state.preview)
         .filter(|room| room.incoming && !(voice.active() && voice.room.as_ref() == Some(&room.id)))
 }
 
@@ -1350,7 +1520,7 @@ pub fn signal_ink(theme: &crate::theme::Theme, quality: voice::Quality) -> iced:
     match quality {
         voice::Quality::Bad => theme.danger,
         voice::Quality::Average => theme.accent,
-        voice::Quality::Fine => theme.live,
+        voice::Quality::Fine => crate::style::good(theme),
         voice::Quality::Unknown => theme.muted,
     }
 }
@@ -1366,6 +1536,13 @@ fn ask_previews(app: &mut App) {
     let Some(room) = voice.room.clone() else {
         return;
     };
+    // A stream that ended: started again, its preview is asked for anew.
+    app.call.previews_asked.retain(|user, _| {
+        !voice
+            .participants
+            .iter()
+            .any(|person| !person.streaming && person.id == *user)
+    });
     let due: Vec<String> = voice
         .participants
         .iter()

@@ -183,6 +183,10 @@ pub async fn widget_invite(guild: &str) -> Result<Option<String>> {
     if matches!(response.status().as_u16(), 403 | 404) {
         return Ok(None);
     }
+    // A limit or a failure says nothing of the widget.
+    if !response.status().is_success() {
+        bail!("Discord answered {}", response.status());
+    }
     let body = response
         .bytes()
         .await
@@ -260,7 +264,8 @@ pub fn parse(html: &str) -> Vec<Listed> {
 
 /// The id in a card's `server-{id}` class.
 fn card_id(card: &str) -> Option<String> {
-    let head = card.get(..card.len().min(200))?;
+    // Not in the middle of a character: a name there may be in any script.
+    let head = &card[..card.floor_char_boundary(200)];
     let rest = head.split("server-").nth(1)?;
     let id: String = rest.chars().take_while(char::is_ascii_digit).collect();
     (id.len() >= 15).then_some(id)
@@ -362,6 +367,19 @@ fn unescape_once(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_card_is_read_whatever_character_its_start_ends_in() {
+        // Each byte of a character at the cut.
+        for pad in 0..3 {
+            let card = format!(
+                "listing-card server-853596936241283082 {}{}",
+                "x".repeat(pad),
+                "あ".repeat(100)
+            );
+            assert_eq!(card_id(&card).as_deref(), Some("853596936241283082"));
+        }
+    }
 
     const CARD: &str = r#"<div class="listing-page" data-page="1">
 <div

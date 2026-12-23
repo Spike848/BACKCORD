@@ -11,6 +11,61 @@ use crate::theme::Theme;
 /// under the pointer (`#97979f1f`) or whose card is open (`#97979f33`),
 /// the chips of server tags, and the crown and the APP tag.
 pub const HEADING: u32 = 0x81828a;
+
+/// Backdoor's `live`, the fire of its speaking rings: that theme has it
+/// where others are green too, so a call's rings and its connection match.
+const FIRE: Color = hex(0xff3b00);
+
+/// The colour of what's well: online, connected, allowed, joined, accepted,
+/// verified. The theme's `live`, in Backdoor too, which has no green; or,
+/// where `live` is another red or a pink (Inferno Red, Cyberpunk),
+/// Discord's green, so it never reads as Do Not Disturb or an error. Rings
+/// and lights round someone speaking stay `live`.
+pub fn good(theme: &crate::theme::Theme) -> Color {
+    let live = theme.live;
+    if !burns(theme) && live.r > 0.6 && live.g < 0.35 {
+        crate::access::soften(seen(theme, 0x23a55a))
+    } else {
+        live
+    }
+}
+
+/// Whether `theme` is Backdoor or a copy that kept its rings, as it is or
+/// less saturated by Accessibility: it has orange where others are green.
+pub fn burns(theme: &crate::theme::Theme) -> bool {
+    theme.live == FIRE || theme.live == crate::access::soften(FIRE)
+}
+
+/// `rgb`, a green that's the same in every theme, as [`seen`] draws it;
+/// Backdoor's orange in its place there.
+pub fn green(theme: &crate::theme::Theme, rgb: u32) -> Color {
+    if burns(theme) {
+        good(theme)
+    } else {
+        seen(theme, rgb)
+    }
+}
+
+/// [`HEADING`] as it reads in `theme`, on the chat's ground as on the
+/// panels': a light theme's darker, a mid grey one's lighter.
+pub fn heading(theme: &crate::theme::Theme) -> Color {
+    let on_panel = crate::theme::legible(hex(HEADING), theme.panel, theme.text);
+    crate::theme::legible(on_panel, theme.chat, theme.text)
+}
+
+/// `rgb`, a colour that's the same in every theme (a gold star, a boost's
+/// pink, a role's), as it reads on `theme`: itself on a dark one, deepened
+/// as far as it needs on a light one's chat.
+pub fn seen(theme: &crate::theme::Theme, rgb: u32) -> Color {
+    let ink = hex(rgb);
+    if theme.dark {
+        ink
+    } else {
+        crate::theme::legible(ink, theme.chat, theme.text)
+    }
+}
+
+/// The washes of a member row under the pointer or open, and of the chips.
 pub const MEMBER_HOVER: Color = grey(0x1f);
 pub const MEMBER_OPEN: Color = grey(0x33);
 pub const CHIP: Color = grey(0x33);

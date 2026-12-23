@@ -16,7 +16,6 @@ use crate::{
     app::{App, Message, key},
     controls::{self},
     style::{corners, rounded, scrollbar},
-    sync::MARGIN,
     sync::Scroll,
     widgets::Rows,
 };
@@ -25,10 +24,13 @@ mod channels;
 mod dms;
 pub mod favorites;
 pub mod folders;
+mod lead;
 mod rows;
 #[cfg(test)]
 pub(crate) use rows::last_online_words;
+pub(crate) use rows::said;
 mod top;
+mod unfold;
 pub(crate) mod voice;
 
 pub use rows::{
@@ -77,6 +79,10 @@ pub struct Sidebar {
     pub browse_filter: String,
     /// The Terminal theme's tree: each row's lead, by the row's key.
     pub tree: std::collections::HashMap<String, String>,
+    /// When the place it shows opened, which its Boost Goal bar fills from.
+    pub opened: std::time::Instant,
+    /// The rows gliding as a category folds or opens.
+    pub(crate) unfold: unfold::Unfold,
 }
 
 /// The sidebar beside the rail.
@@ -128,7 +134,14 @@ impl Sidebar {
             kept_offsets: Default::default(),
             browse_filter: String::new(),
             tree: std::collections::HashMap::new(),
+            opened: std::time::Instant::now(),
+            unfold: Default::default(),
         }
+    }
+
+    /// Another place opened: its top plays anew.
+    pub fn open_top(&mut self) {
+        self.opened = std::time::Instant::now();
     }
 }
 
@@ -321,8 +334,19 @@ fn room(app: &App, width: f32) -> f32 {
 pub const HEADER: f32 = crate::header::HEIGHT + 1.0;
 /// A channel's row, a DM's, a category's heading, someone in a voice
 /// channel, and the gap after each row.
-pub const ROW: f32 = 32.0;
+const ROW: f32 = 32.0;
 const DM_ROW: f32 = 42.0;
+
+/// A channel's row, as the lists' density is chosen (`access.rs`).
+pub fn room_tall() -> f32 {
+    ROW + crate::access::list_room()
+}
+
+/// A DM's row, as [`room_tall`].
+fn dm_tall() -> f32 {
+    DM_ROW + crate::access::list_room()
+}
+
 /// The Friends and Requests rows, taller than a channel's.
 const NAV_ROW: f32 = 38.0;
 /// A row's corners.
@@ -410,6 +434,10 @@ pub enum Event {
     ChannelsRoles,
     /// Server Guide: the server's guide for new members.
     ServerGuide,
+    /// Members: that page of the server's settings.
+    Members,
+    /// The Boost Goal bar and Server Boosts: Settings' Server Boost.
+    Boosts,
     /// A right click on a row, by its room id, where the pointer is.
     Menu(String, Point),
     /// Wave, in an empty DM, by its person.
@@ -578,7 +606,22 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             .dispatch(Action::OpenDmScreen(DmScreen::Requests)),
         Event::Shop => app.client.dispatch(Action::OpenDmScreen(DmScreen::Shop)),
         Event::Apps => app.client.dispatch(Action::OpenDmScreen(DmScreen::Apps)),
-        Event::Browse => app.client.dispatch(Action::BrowseChannels),
+        Event::Browse => {
+            // From Channels & Roles' dialog, which gives way to it.
+            if app.client.state().membership.is_some() {
+                app.client.dispatch(Action::CloseMembership);
+            }
+            app.client.dispatch(Action::BrowseChannels);
+        }
+        Event::Members => {
+            if let Some(server) = app.sidebar.header.server.clone() {
+                app.client.dispatch(Action::OpenServerSettings(server));
+                app.client.dispatch(Action::ServerSettingsSection(
+                    backcord_core::chat::SettingsSection::Members,
+                ));
+            }
+        }
+        Event::Boosts => return app.open_settings(crate::settings::Section::ServerBoost),
         Event::Header => {
             let Some(server) = app.sidebar.header.server.clone() else {
                 return Task::none();
@@ -715,23 +758,60 @@ impl<'a> View<'a> {
         let viewport = self.s.viewport();
         let mut rows = Rows::new(total);
         let mut top = 0.0;
+        let moves = self.s.unfold.playing();
         for (index, row) in self.s.rows.iter().enumerate() {
             let height = row.height();
             let at = top;
             top += height;
-            if at + height < viewport.offset - MARGIN
-                || at > viewport.offset + viewport.height + MARGIN
-            {
+            let glide = moves
+                .and_then(|moves| moves.glide(key(&row.key())))
+                .unwrap_or_default();
+            if !unfold::near(viewport, glide.reach(at, height)) {
                 continue;
             }
             let place = self.s.places.of_row.get(index).copied().flatten();
-            rows.push(key(&row.key()), at, height, self.side_row(row, place));
+            let face = self.side_row(row, place);
+            if moves.is_some() {
+                rows.push_gliding(key(&row.key()), at, height, glide, face);
+            } else {
+                rows.push(key(&row.key()), at, height, face);
+            }
+        }
+        // Those a fold hides, on their way out.
+        if let Some(moves) = moves {
+            for (row, at, glide) in &moves.leaving {
+                let face = self.side_row(row, None);
+                rows.push_gliding(key(&row.key()), *at, row.height(), *glide, face);
+            }
+            rows = rows.since(moves.start);
         }
         let list = scroll_view(rows)
             .id(LIST)
             .on_scroll(|viewport| Message::Side(Event::Scrolled(viewport)))
             .height(Length::Fill)
             .style(scrollbar(theme));
+        // A report builds the view again only when it matters; a server's
+        // banner fades with each of the list's first pixels.
+        let fading = if self.s.header.banner.is_some() {
+            BANNER
+        } else {
+            0.0
+        };
+        let list = crate::widgets::Settle::with(
+            list,
+            |message| match message {
+                Message::Side(Event::Scrolled(viewport)) => Some(viewport),
+                _ => None,
+            },
+            |message| match message {
+                Message::Side(Event::Point(id, entered)) => Some(crate::widgets::Pointed {
+                    of: key(id),
+                    entered: *entered,
+                }),
+                _ => None,
+            },
+            fading,
+        );
         // A box dragged with Ctrl held, from anywhere on the list, picks
         // the DMs and the people in voice it touches, as Ctrl and a click
         // does; without Ctrl a press drags people, DMs and channels.
@@ -757,7 +837,7 @@ impl<'a> View<'a> {
             list = list.push(controls::placed(
                 container(ghost).padding([0.0, INSET]),
                 0.0,
-                y.clamp(0.0, (viewport.height - ROW).max(0.0)),
+                y.clamp(0.0, (viewport.height - room_tall()).max(0.0)),
             ));
         }
         let ground = theme.sidebar;

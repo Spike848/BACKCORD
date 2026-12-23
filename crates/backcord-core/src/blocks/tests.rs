@@ -273,3 +273,20 @@ fn a_tables_cells_and_columns_are_read_as_github_reads_them() {
     assert_eq!(table_aligns("| a | - |"), None);
     assert_eq!(table_aligns("| : |"), None);
 }
+
+#[test]
+fn code_closes_with_as_many_backticks_or_the_most_of_fewer() {
+    let shown = |text: &str| {
+        code_span(text, 0).map(|(range, end)| (text[range].to_owned(), text[end..].to_owned()))
+    };
+    let code = |shown: &str, after: &str| Some((shown.to_owned(), after.to_owned()));
+    assert_eq!(shown("`a` b"), code("a", " b"));
+    assert_eq!(shown("``a`b`` c"), code("a`b", " c"));
+    assert_eq!(shown("``a` b"), code("`a", " b"));
+    assert_eq!(shown("`` ` ``"), code("`", ""));
+    assert_eq!(shown("`a"), None);
+    // One left open is text, and what follows it isn't in code.
+    assert_eq!(past_code("``a", 0), 2);
+    assert_eq!(past_code("```\na\n```b", 0), 9);
+    assert_eq!(code_ranges(r"\`a `b` c`"), vec![4..7]);
+}

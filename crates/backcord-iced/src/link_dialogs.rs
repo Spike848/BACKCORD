@@ -200,7 +200,7 @@ impl<'a> View<'a> {
         if !error.is_empty() {
             body.push(form::note_in(
                 backcord_iced_kit::i18n::t(error),
-                theme.danger,
+                theme.danger_text,
             ));
         }
         let mut row_ = vec![
@@ -333,7 +333,7 @@ impl<'a> View<'a> {
                 text(backcord_iced_kit::i18n::t(prompt.warning))
                     .size(14)
                     .font(BOLD)
-                    .color(theme.danger)
+                    .color(theme.danger_text)
                     .width(Length::Fill)
                     .into(),
             );

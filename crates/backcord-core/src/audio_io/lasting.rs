@@ -48,6 +48,8 @@ struct Lasting<T> {
     /// stream went to the default; when to try it again, and the wait
     /// that was.
     failed: Option<(String, Instant, Duration)>,
+    /// It was on its own device before.
+    was_on: bool,
 }
 
 impl<T> Lasting<T> {
@@ -69,6 +71,7 @@ impl<T> Lasting<T> {
             effects: false,
             look: Instant::now() + LOOK,
             failed: None,
+            was_on: false,
         };
         let should = endpoint(device, output);
         lasting.reopen(should)?;
@@ -83,6 +86,7 @@ impl<T> Lasting<T> {
         let (stream, on) = match (self.open)(self.device.as_deref()) {
             Ok(stream) => {
                 self.failed = None;
+                self.was_on = true;
                 (stream, should)
             }
             Err(error) if self.device.is_some() => {
@@ -91,6 +95,9 @@ impl<T> Lasting<T> {
                     stream = self.name,
                     "using the default device"
                 );
+                // With no default either, as on waking from sleep, it's tried
+                // again soon, and those tries don't lengthen its wait.
+                let stream = (self.open)(None)?;
                 let wait = match &self.failed {
                     Some((endpoint, _, wait)) if *endpoint == should => {
                         (*wait * 2).min(FAILED_MOST)
@@ -98,7 +105,7 @@ impl<T> Lasting<T> {
                     _ => FAILED_RETRY,
                 };
                 self.failed = Some((should, Instant::now() + wait, wait));
-                ((self.open)(None)?, (self.endpoint)(None, self.output))
+                (stream, (self.endpoint)(None, self.output))
             }
             Err(error) => return Err(error),
         };
@@ -134,6 +141,12 @@ impl<T> Lasting<T> {
             self.look = Instant::now() + if self.stream.is_some() { LOOK } else { RETRY };
         }
         self.stream.as_mut()
+    }
+
+    /// Its device went away while it was on it, and it's on the default one
+    /// until it's back.
+    fn away(&self) -> bool {
+        self.was_on && self.device.is_some() && self.failed.is_some() && self.stream.is_some()
     }
 
     /// Whether the stream should be open with Windows' effects: only a
@@ -200,6 +213,28 @@ impl<S: Sample> LastingOutput<S> {
         }
     }
 
+    /// The speakers chosen went away, and the default ones play until
+    /// they're back.
+    pub fn away(&self) -> bool {
+        self.lasting.away()
+    }
+
+    /// Drops everything queued and not yet played, as [`Output::flush`].
+    pub fn flush(&mut self) {
+        if let Some(stream) = self.lasting.stream.as_mut() {
+            stream.flush();
+        }
+    }
+
+    /// How long until what's written now is heard, as [`Output::latency`];
+    /// nothing waits while no speakers open.
+    pub fn latency(&self) -> Duration {
+        self.lasting
+            .stream
+            .as_ref()
+            .map_or(Duration::ZERO, Output::latency)
+    }
+
     /// Waits until everything queued has played.
     pub fn drain(&mut self) {
         if let Some(stream) = self.lasting.stream.as_mut() {
@@ -231,6 +266,12 @@ impl<S: Sample> LastingInput<S> {
             channels,
             rate,
         })
+    }
+
+    /// The microphone chosen went away, and the default one is heard until
+    /// it's back.
+    pub fn away(&self) -> bool {
+        self.lasting.away()
     }
 
     /// Fills `samples` with what the microphone hears next, as
@@ -380,6 +421,61 @@ mod tests {
             lasting.failed.as_ref().map(|(_, _, wait)| *wait),
             Some(FAILED_RETRY * 2)
         );
+    }
+
+    #[test]
+    fn a_device_isnt_made_to_wait_while_nothing_opens() {
+        static DEFAULT: Mutex<bool> = Mutex::new(true);
+        let open = |device: Option<&str>| -> Result<&'static str> {
+            match device {
+                None if *DEFAULT.lock().unwrap() => Ok("speakers"),
+                _ => bail!("not yet"),
+            }
+        };
+        let endpoint = |device: Option<&str>, _: bool| device.unwrap_or("speakers").to_owned();
+        let mut lasting =
+            Lasting::open(Some("headphones"), true, "Test", Box::new(open), endpoint).unwrap();
+        lasting.failed = None;
+        *DEFAULT.lock().unwrap() = false;
+        lasting.lost(&anyhow::anyhow!("asleep"));
+        for _ in 0..8 {
+            assert_eq!(look_now(&mut lasting), None);
+        }
+        *DEFAULT.lock().unwrap() = true;
+        assert_eq!(look_now(&mut lasting), Some("speakers"));
+        assert_eq!(
+            lasting.failed.as_ref().map(|(_, _, wait)| *wait),
+            Some(FAILED_RETRY)
+        );
+    }
+
+    #[test]
+    fn says_when_the_default_stands_in_for_a_device_that_went() {
+        static THERE: Mutex<bool> = Mutex::new(true);
+        let open = |device: Option<&str>| -> Result<&'static str> {
+            match device {
+                None => Ok("speakers"),
+                Some(_) if *THERE.lock().unwrap() => Ok("headphones"),
+                Some(_) => bail!("gone"),
+            }
+        };
+        let endpoint = |device: Option<&str>, _: bool| match device {
+            Some(device) if *THERE.lock().unwrap() => device.to_owned(),
+            _ => "speakers".to_owned(),
+        };
+        let open_now =
+            || Lasting::open(Some("headphones"), true, "Test", Box::new(open), endpoint).unwrap();
+        let mut lasting = open_now();
+        assert!(!lasting.away());
+        *THERE.lock().unwrap() = false;
+        lasting.lost(&anyhow::anyhow!("unplugged"));
+        assert_eq!(look_now(&mut lasting), Some("speakers"));
+        assert!(lasting.away());
+        // One that wasn't there to begin with isn't news.
+        assert!(!open_now().away());
+        *THERE.lock().unwrap() = true;
+        assert_eq!(look_now(&mut lasting), Some("headphones"));
+        assert!(!lasting.away());
     }
 
     #[test]

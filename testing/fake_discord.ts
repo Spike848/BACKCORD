@@ -139,6 +139,7 @@
 // GET /channels/{id}/messages takes `before`, `after` or `around` a snowflake,
 // with `limit`; GET /_control/history lists each such request's query, oldest
 // first, and POST clears the list.
+// POST /attachments/refresh-urls gives each of attachment_urls back as it is.
 // GET /_control/acks lists Alice's read acknowledgements, oldest first: each
 // request's channels, several for POST /read-states/ack-bulk.
 // GET /games/autocomplete?q= lists the games whose names hold `q`, each its
@@ -205,8 +206,15 @@
 // GET /users/{id}/profile answers for everyone: Bob has a bio, pronouns, a
 // banner, a server bio and three badges, Carol a banner colour, and the rest
 // nothing more; Status Bot's says it's a bot. Friendships began at JOINED_AT,
-// as `since` on each relationship says. GET /users/{id}/badges gives Bob's playing time its level
+// as `since` on each relationship says. Bob's wishlist is public and Carol's
+// private (GET /wishlists/{id}). GET /users/{id}/badges gives Bob's playing time its level
 // and the badge directory his badges, with their dates and tiers;
+// GET /users/@me/avatars lists her last two avatars, DELETE .../{id} takes one
+// off, and PATCH /users/@me with `avatar_id` wears one again. PUT
+// /users/@me/widgets replaces her board, within Discord's limits, and GET
+// .../suggested-games suggests two games for it. GET /friend-suggestions
+// suggests Frank, and DELETE .../{id} dismisses him, which
+// FRIEND_SUGGESTION_DELETE tells.
 // GET /users/@me/badges gives Alice's, every badge, owned or not,
 // GET /_control/badge-reads counts those requests, and /assets/content/ serves
 // the level's SVGs.
@@ -500,10 +508,13 @@
 // authentication, her standing, her connections and authorized apps, her
 // Server Boosts and gifts, and stages with their controls
 // (/_control/devices, /account-changes, /account-state, /totp-code,
-// /linked-state, /boost-state, /gift-state, /stage, /stage-audience,
+// /linked-state, /family-state, /boost-state, /gift-state, /stage, /stage-audience,
 // /stage-invite, /stage-changes, /stage-starts), are described at "Account security",
-// "Connections and authorized apps", "Server Boosts and gifts" and "Stages"
-// below; Discord's Quests and /_control/quest-state at "Quests".
+// "Connections and authorized apps", "Family Center", "Server Boosts and
+// gifts" and "Stages" below, and what she pays for (/_control/billing,
+// /billing-orders) at "Billing"; Discord's Quests and /_control/quest-state at "Quests"; and the Shop,
+// with its large catalogue for measuring (/_control/shop-large) and the order
+// its pictures were asked for in (/_control/shop-pictures), at "Shop".
 // A gateway session whose connection drops resumes with op 6, getting the
 // events it missed; a close with 1000 or 1001 ends it instead. POST
 // /_control/gateway-reconnect sends op 7, and GET /_control/sessions counts
@@ -578,8 +589,8 @@
 
 import { createCipheriv, createDecipheriv, createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { parseArgs } from "node:util";
-import { deflateSync } from "node:zlib";
+import { parseArgs, promisify } from "node:util";
+import { deflate, deflateSync } from "node:zlib";
 import { basename } from "node:path";
 import type { ServerWebSocket } from "bun";
 import {
@@ -1118,6 +1129,15 @@ const aliceProfile = {
 };
 /** The SKU of the profile frame Alice wears, from PATCH /users/@me/profile. */
 let aliceFrame: string | null = null;
+/** Alice's board, which PUT /users/@me/widgets replaces whole. */
+let aliceBoard: any[] = [];
+/** Her last avatars, the newest first, which GET /users/@me/avatars lists. */
+let recentAvatars = [
+  { id: "7001", storage_hash: "alice1", description: "me.png, added May 4" },
+  { id: "7002", storage_hash: "alice0", description: null },
+];
+/** Whom Discord suggests to her as friends. */
+let suggestedFriends = ["frank"];
 /** What Alice wears as she starts, which POST /_control/profile-reset puts back. */
 const aliceLook = { decoration: users.alice.decoration, nameplate: users.alice.nameplate };
 /** Pictures uploaded as avatars and banners, by hash, served from the CDN. */
@@ -1153,7 +1173,8 @@ const auditLog: { action: string; user: string; reason: string | null }[] = [];
  *  by Bob and Alice from before the run, then each kick, ban, unban,
  *  timeout and server settings change Alice makes. GET
  *  /guilds/{id}/audit-logs lists it newest first, 50 at a time, with
- *  `before`, `user_id` and `action_type`, as Audit Log asks, and the users
+ *  `before`, `user_id`, `action_type` and `target_id`, as Audit Log and
+ *  Mod View ask, and the users
  *  it names. POST /_control/audit-entries with `{"count": n}` adds n of
  *  Bob's message deletions, for paging; POST /_control/audit-reset puts
  *  back the seeded entries alone. */
@@ -1406,6 +1427,24 @@ function picture(path: string): Uint8Array {
 
 const IRONCLAD_ICON = "/assets/content/d705628490898f2cc22d669cf8b415bc03fed1ddaf98a2a8cbd97442a509293c.svg";
 let badgeReads = 0;
+// Bob's wishlist is public and holds one item of each kind (31 of the large
+// catalogue's while the Shop sells it); Carol's is private, which GET
+// /wishlists/{id} refuses.
+const BOB_WISHLIST = "1670000000000000001";
+const CAROL_WISHLIST = "1670000000000000002";
+/** A shop's product as a wishlist lists it: a bundle by its parts. */
+function wishlistItem(product: any) {
+  const item = product.items[0];
+  const parts = (product.bundled_products ?? []).flatMap((part: any) => part.items);
+  return {
+    sku_id: product.sku_id, sku_product_line: 7, sku_name: product.name, is_owned: shopOwned.has(product.sku_id),
+    ...(item ? { collectibles_item: item } : { bundle_items: parts }),
+    sku: {
+      id: product.sku_id, name: product.name, product_line: 7, type: item ? 2 : 3,
+      ...(item ? { tenant_metadata: { collectibles: { type: item.type, item } } } : {}),
+    },
+  };
+}
 // A person's profile as GET /users/{id}/profile gives it, with the server's
 // side when asked for with guild_id.
 function wireProfile(user: User, guild: string | null, origin: string) {
@@ -1453,6 +1492,10 @@ function wireProfile(user: User, guild: string | null, origin: string) {
         ]
       : [],
     premium_type: null,
+    widgets: user.id === ALICE ? aliceBoard : [],
+    wishlist_settings: bob || carol
+      ? { [bob ? BOB_WISHLIST : CAROL_WISHLIST]: { updated_at: "2026-11-01T00:00:00+00:00", visibility: bob ? 1 : 0 } }
+      : {},
   };
 }
 
@@ -1508,12 +1551,19 @@ function tooLong(field: string, limit: number) {
   );
 }
 
+const deflated = promisify(deflate);
+
 function png(width: number, height: number, pixel: (x: number, y: number) => number[]): Uint8Array {
   const raw = new Uint8Array((width * 4 + 1) * height);
   for (let y = 0; y < height; y++) {
     const row = y * (width * 4 + 1);
     for (let x = 0; x < width; x++) raw.set(pixel(x, y), row + 1 + x * 4);
   }
+  return pngOf(width, height, deflateSync(raw));
+}
+
+/** A PNG of rows already packed. */
+function pngOf(width: number, height: number, packed: Uint8Array): Uint8Array {
   const header = new Uint8Array(13);
   const view = new DataView(header.buffer);
   view.setUint32(0, width);
@@ -1522,7 +1572,7 @@ function png(width: number, height: number, pixel: (x: number, y: number) => num
   const parts = [
     new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
     chunk("IHDR", header),
-    chunk("IDAT", deflateSync(raw)),
+    chunk("IDAT", packed),
     chunk("IEND", new Uint8Array()),
   ];
   return new Uint8Array(Buffer.concat(parts));
@@ -1530,6 +1580,19 @@ function png(width: number, height: number, pixel: (x: number, y: number) => num
 
 /** An animated PNG that loops, showing `perSecond` of its frames a second. */
 function apng(width: number, height: number, frames: ((x: number, y: number) => number[])[], perSecond = 10): Uint8Array {
+  const image = (pixel: (x: number, y: number) => number[]) => {
+    const raw = new Uint8Array((width * 4 + 1) * height);
+    for (let y = 0; y < height; y++) {
+      const row = y * (width * 4 + 1);
+      for (let x = 0; x < width; x++) raw.set(pixel(x, y), row + 1 + x * 4);
+    }
+    return deflateSync(raw);
+  };
+  return apngOf(width, height, frames.map(image), perSecond);
+}
+
+/** An animated PNG of frames whose rows are already packed. */
+function apngOf(width: number, height: number, frames: Uint8Array[], perSecond: number): Uint8Array {
   // The first frame's data is the PNG's own IDAT; each other's goes in an fdAT
   // after its number. Numbers count the fcTL and fdAT chunks in turn.
   let sequence = 0;
@@ -1548,14 +1611,6 @@ function apng(width: number, height: number, frames: ((x: number, y: number) => 
     view.setUint16(22, perSecond);
     return chunk("fcTL", body);
   };
-  const image = (pixel: (x: number, y: number) => number[]) => {
-    const raw = new Uint8Array((width * 4 + 1) * height);
-    for (let y = 0; y < height; y++) {
-      const row = y * (width * 4 + 1);
-      for (let x = 0; x < width; x++) raw.set(pixel(x, y), row + 1 + x * 4);
-    }
-    return deflateSync(raw);
-  };
   const header = new Uint8Array(13);
   const view = new DataView(header.buffer);
   view.setUint32(0, width);
@@ -1566,8 +1621,8 @@ function apng(width: number, height: number, frames: ((x: number, y: number) => 
   frames.forEach((frame, index) => {
     parts.push(control());
     parts.push(index === 0
-      ? chunk("IDAT", image(frame))
-      : chunk("fdAT", new Uint8Array([...number(sequence++), ...image(frame)])));
+      ? chunk("IDAT", frame)
+      : chunk("fdAT", Buffer.concat([number(sequence++), frame])));
   });
   parts.push(chunk("IEND", new Uint8Array()));
   return new Uint8Array(Buffer.concat(parts));
@@ -3006,8 +3061,8 @@ function guildChannels(): GuildChannel[] {
 // badge. PRIVATE_GUILD, a server Alice isn't in that shows its profile only
 // to its members, answers 403 Missing Access, as Discord does, and any other
 // server 404. PATCH changes its name, icon (a data URI, served back from the
-// CDN as it came, or null) and description, as
-// Manage Server allows, answering with the profile and GUILD_UPDATE; with
+// CDN as it came, or null), description, `brand_color_primary`, `traits`
+// and `visibility`, as Manage Server allows, answering with the profile and GUILD_UPDATE; with
 // GUILD_TAGS among its features, also its Server Tag: `tag` (2 to 4
 // letters or numbers, or null to take it off), `badge` and its two
 // `badge_color_*`, each change drawing a new `badge_hash`. GET
@@ -3040,14 +3095,21 @@ const SERVER_SETTINGS = {
   name: "Server",
   icon: "server1" as string | null,
   description: null as string | null,
+  brand_color_primary: null as string | null,
+  traits: [] as any[],
+  visibility: 1,
   system_channel_id: GENERAL as string | null,
   system_channel_flags: 0,
   default_message_notifications: 1,
   afk_channel_id: null as string | null,
   afk_timeout: 300,
-  banner: null as string | null,
+  // A moving banner and the boost progress bar at 31 boosts, which top its
+  // channel list. Its level stays 0 until /_control/guild raises it, for
+  // the tests of what each level unlocks.
+  banner: "a_serverbanner" as string | null,
   splash: null as string | null,
-  premium_progress_bar_enabled: false,
+  premium_progress_bar_enabled: true,
+  premium_subscription_count: 31,
   premium_tier: 0,
   features: [] as string[],
   verification_level: 0,
@@ -3072,8 +3134,8 @@ const SERVER_SETTINGS = {
   // Its Server Tag, the one Bob wears; see wireUser.
   tag: "BOB" as string | null,
   badge: 0,
-  badge_color_primary: "#ff0000",
-  badge_color_secondary: "#800000",
+  badge_color_primary: "#ff0000" as string | null,
+  badge_color_secondary: "#800000" as string | null,
   badge_hash: "bobtag" as string | null,
 };
 const serverSettings = { ...SERVER_SETTINGS };
@@ -3087,6 +3149,8 @@ const COMMUNITY_PAGES = () => ({
   onboarding: { prompts: [] as any[], default_channel_ids: [] as string[], enabled: false, mode: 0 },
   // The Server Guide, `new-member-welcome`, none until a test sets one.
   guide: null as any,
+  // The tasks of it Alice did, by channel.
+  guideDone: {} as Record<string, { completed: boolean }>,
 });
 let communityPages = COMMUNITY_PAGES();
 
@@ -3257,7 +3321,7 @@ function guildProfile() {
     description: serverSettings.description,
     member_count: Object.keys(users).length,
     online_count: 1,
-    brand_color_primary: null,
+    brand_color_primary: serverSettings.brand_color_primary,
     banner_hash: null,
     game_application_ids: [],
     game_activity: {},
@@ -3267,11 +3331,11 @@ function guildProfile() {
     badge_color_primary: serverSettings.badge_color_primary,
     badge_color_secondary: serverSettings.badge_color_secondary,
     badge_hash: serverSettings.badge_hash,
-    traits: [],
+    traits: serverSettings.traits,
     features: serverSettings.features,
-    visibility: 1,
+    visibility: serverSettings.visibility,
     premium_tier: serverSettings.premium_tier,
-    premium_subscription_count: 0,
+    premium_subscription_count: serverSettings.premium_subscription_count,
     custom_banner_hash: null,
   };
 }
@@ -3326,7 +3390,7 @@ function guild() {
     joined_at: JOINED_AT,
     large: false,
     lazy: true,
-    premium_subscription_count: 0,
+    premium_subscription_count: serverSettings.premium_subscription_count,
     data_mode: "full",
     version: 1,
   };
@@ -4690,6 +4754,101 @@ let connections = startingConnections();
 let oauthTokens = [
   { id: "1300000000000000000", scopes: ["identify", "guilds"], application: { id: "1290000000000000000", name: "Statbot", icon: "abcdef", description: "Server statistics.", bot_public: true, flags: 0 } },
 ];
+
+// --- Family Center ---
+// GET /family-center/@me gives Alice's links and the last 7 days. She starts
+// as a parent: linked with Bob, whose week it is, and waiting for Carol. POST
+// /_control/family-state?as=teen makes her a teen Dave asked to link with,
+// ?as=none an account Discord answers 403, and ?as=parent starts over; GET
+// says her links by status. GET /family-center/@me/link-code gives a teen's
+// code, for 10 minutes. POST /users/@me/linked-users takes Erin's id with
+// FAMILY_CODE; PATCH there accepts (2), ends (3) or declines (4) the link
+// with `linked_user_id`, and DELETE takes it away. Each sends USER_UPDATE.
+const FAMILY_CODE = "fake-family-code";
+type FamilyLink = { link_type: number; link_status: number; other: string; at: number };
+type FamilySide = "parent" | "teen" | "none";
+let familySide: FamilySide = "parent";
+const startingFamily = (side: FamilySide): FamilyLink[] => {
+  if (side === "none") return [];
+  if (side === "teen") return [{ link_type: 1, link_status: 1, other: users.dave.id, at: Date.now() }];
+  return [
+    { link_type: 2, link_status: 2, other: users.bob.id, at: Date.now() },
+    { link_type: 2, link_status: 1, other: users.carol.id, at: Date.now() },
+  ];
+};
+let familyLinks: FamilyLink[] | null = null;
+const familyNow = () => (familyLinks ??= startingFamily(familySide));
+const wireFamily = () =>
+  familyNow().map((link) => ({
+    created_at: iso(link.at),
+    updated_at: iso(link.at),
+    link_status: link.link_status,
+    link_type: link.link_type,
+    requestor_id: link.link_type === 2 ? ALICE : link.other,
+    user_id: link.other,
+  }));
+
+function familyWeek() {
+  const teen = familyNow().find((link) => link.link_type === 2 && link.link_status === 2);
+  const start = snowflake(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  if (!teen) return { range_start_id: start, actions: [], users: [], guilds: [], totals: {} };
+  const action = (display_type: number, entity_id: string, increment: number) =>
+    ({ event_id: snowflake(Date.now(), increment), user_id: teen.other, entity_id, display_type });
+  return {
+    teen_user_id: teen.other,
+    range_start_id: start,
+    actions: [
+      action(1, strangers.erin!.id, 1),
+      action(3, users.dave.id, 2),
+      action(3, strangers.erin!.id, 3),
+      // A group DM, which nothing here names.
+      action(3, "1400000000000000999", 4),
+      action(4, GUILD, 5),
+    ],
+    users: [wireUser(users.dave), wireUser(strangers.erin!)],
+    guilds: [{ id: GUILD, name: "Test Server", icon: null }],
+    totals: { 1: 1, 2: 0, 3: 12, 4: 1, 6: 95 },
+  };
+}
+
+async function familyCenter(req: Request, method: string, path: string): Promise<Response | null> {
+  const links = path === "/users/@me/linked-users";
+  if (!links && !path.startsWith("/family-center/")) return null;
+  if (familySide === "none") return json({ message: "Missing Access", code: 50001 }, 403);
+  const people = () => familyNow().map((link) => wireUser(userById.get(link.other)!));
+  if (method === "GET" && path === "/family-center/@me") {
+    return json({ linked_users: wireFamily(), teen_audit_log: familyWeek(), users: people() });
+  }
+  if (method === "GET" && path === "/family-center/@me/link-code") {
+    if (familySide !== "teen") return json({ message: "Missing Access", code: 50001 }, 403);
+    return json({ link_code: FAMILY_CODE, expires_at: Date.now() + 10 * 60 * 1000 });
+  }
+  if (!links) return null;
+  if (method === "GET") return json({ linked_users: wireFamily(), users: people() });
+  const sent = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const changed = () => dispatch("USER_UPDATE", { ...wireUser(users.alice), linked_users: wireFamily() });
+  if (method === "POST") {
+    if (sent.code !== FAMILY_CODE) return fieldError("code", "INVALID_CODE", "Invalid code.");
+    if (sent.recipient_id !== strangers.erin!.id) return json({ message: "Unknown User", code: 10013 }, 404);
+    familyNow().push({ link_type: 2, link_status: 1, other: strangers.erin!.id, at: Date.now() });
+    changed();
+    return json({ linked_users: wireFamily(), users: people() });
+  }
+  const link = familyNow().find((one) => one.other === sent.linked_user_id);
+  if (!link) return json({ message: "Unknown User", code: 10013 }, 404);
+  if (method === "PATCH") {
+    if (![2, 3, 4].includes(Number(sent.link_status))) return fieldError("link_status", "BASE_TYPE_CHOICES", "Invalid status.");
+    // Only who was asked accepts.
+    if (sent.link_status === 2 && (link.link_type !== 1 || link.link_status !== 1)) return json({ message: "Missing Access", code: 50001 }, 403);
+    link.link_status = Number(sent.link_status);
+    link.at = Date.now();
+  } else if (method === "DELETE") {
+    familyLinks = familyNow().filter((one) => one !== link);
+  } else return null;
+  changed();
+  return json(wireFamily());
+}
+
 const CONNECTABLE = new Set(["amazon-music", "battlenet", "bluesky", "bungie", "crunchyroll", "ebay", "epicgames", "facebook", "github", "leagueoflegends", "paypal", "playstation", "reddit", "riotgames", "roblox", "spotify", "steam", "tiktok", "twitch", "twitter", "xbox", "youtube"]);
 
 function accountLinks(req: Request, method: string, path: string): Promise<Response | null> | Response | null {
@@ -4823,6 +4982,172 @@ function inventory(req: Request, method: string, path: string): Promise<Response
   return null;
 }
 
+// --- Billing ----------------------------------------------------------------
+// Alice's subscriptions, payment methods and payments, as Discord's settings
+// read and change them. She starts with a Server Boost subscription and one
+// payment, and may subscribe to Nitro Basic or Nitro by the month or year.
+// Each preview is in euros, 22% of tax included. An order is taken only with
+// a purchase token, a saved method and the total expected; the same load_id
+// again answers as before and charges nothing. POST /_control/billing?mode=
+// makes the orders after it fail: `lost` charges and answers 503, `down`
+// answers 503 and does nothing, `declined` refuses the card, `bank` asks for
+// the bank's page, `dearer` raises every price by one euro, `no-method`
+// leaves her no saved method; none brings it all back to normal. GET
+// /_control/billing-orders lists each POST, PATCH and DELETE of a
+// subscription or method as sent, with whether it `charged`.
+let billingMode = "";
+const billingOrders: Record<string, unknown>[] = [];
+const billingAnswers = new Map<string, { status: number; body: unknown }>();
+let billingSources: Record<string, any>[] | null = null;
+/** Her methods: the Shop's, with when the card ends. */
+function sourcesOfBilling() {
+  billingSources ??= paymentSources.map((source: any) =>
+    source.last_4 ? { ...source, expires_month: 12, expires_year: 2030 } : { ...source });
+  return billingMode === "no-method" ? [] : billingSources;
+}
+const BASIC_SKU = "978380684370378762";
+const BILLING_PLANS = [
+  { id: "978380692553465866", name: "Nitro Basic Monthly", sku_id: BASIC_SKU, interval: 1, amount: 299 },
+  { id: "1024422698568122368", name: "Nitro Basic Yearly", sku_id: BASIC_SKU, interval: 2, amount: 2999 },
+  { id: NITRO_MONTHLY, name: "Nitro Monthly", sku_id: NITRO_SKU, interval: 1, amount: 999 },
+  { id: NITRO_YEARLY, name: "Nitro Yearly", sku_id: NITRO_SKU, interval: 2, amount: 9999 },
+];
+const BOOST_PLAN = { id: "590665532894740483", interval: 1, amount: 499 };
+type BillingItem = { id: string; plan_id: string; quantity: number };
+type BillingSubscription = Record<string, unknown> & { id: string; type: number; status: number; items: BillingItem[] };
+const billingDay = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+const billingSubscription = (id: string, type: number, source: string, items: BillingItem[], days: number): BillingSubscription => ({
+  id, type, status: 1, currency: "eur", payment_gateway: 1, payment_source_id: source, items,
+  created_at: billingDay(0), current_period_start: billingDay(0), current_period_end: billingDay(days), trial_id: null, canceled_at: null,
+});
+const billingSubscriptions: BillingSubscription[] = [
+  billingSubscription("1670000000000000001", 2, "1610000000000000001", [{ id: "1671000000000000001", plan_id: BOOST_PLAN.id, quantity: 1 }], 20),
+];
+const billingPayments: Record<string, unknown>[] = [
+  { id: "1680000000000000001", amount: 499, tax: 90, tax_inclusive: true, currency: "eur", amount_refunded: 0, status: 1,
+    description: "Server Boost", created_at: "2026-11-12T10:00:00.000000+00:00", flags: 0 },
+];
+const billingPlan = (id: string) => [...BILLING_PLANS, BOOST_PLAN].find((plan) => plan.id === id);
+/** What a period of `items` costs; null for a plan there isn't. */
+function billingInvoice(items: { plan_id: string; quantity?: number }[]) {
+  let total = 0;
+  let days = 30;
+  for (const item of items) {
+    const plan = billingPlan(String(item.plan_id));
+    if (!plan) return null;
+    total += (plan.amount + (billingMode === "dearer" ? 100 : 0)) * (item.quantity ?? 1);
+    if (plan.interval === 2) days = 365;
+  }
+  return {
+    id: "1690000000000000001", status: 1, currency: "eur", tax_inclusive: true, total, subtotal: total, tax: Math.round(total - total / 1.22),
+    items: items.map((item) => ({ quantity: item.quantity ?? 1, subscription_plan_id: item.plan_id, unit_price: { currency: "eur", amount: billingPlan(item.plan_id)!.amount, exponent: 2 } })),
+    subscription_period_start: billingDay(0), subscription_period_end: billingDay(days),
+  };
+}
+
+function billingRoutes(req: Request, method: string, path: string, url: URL): Promise<Response | null> | Response | null {
+  let found: RegExpMatchArray | null;
+  if (method === "GET" && (found = path.match(/^\/store\/published-listings\/skus\/(\d+)\/subscription-plans$/))) {
+    return json(BILLING_PLANS.filter((plan) => plan.sku_id === found![1]).map(({ amount, ...plan }) => ({
+      ...plan, interval_count: 1, tax_inclusive: true,
+      prices: { "0": { country_prices: { country_code: "IT", prices: [{ amount: amount + (billingMode === "dearer" ? 100 : 0), currency: "eur", exponent: 2 }] }, payment_source_prices: {} } },
+    })));
+  }
+  if (!path.startsWith("/users/@me/billing/")) return null;
+  const rest = path.slice("/users/@me/billing/".length);
+  if (method === "GET" && rest === "payment-sources") return json(sourcesOfBilling());
+  if (method === "GET" && rest === "payments") {
+    const before = url.searchParams.get("before");
+    return json([...billingPayments].reverse()
+      .filter((payment) => !before || BigInt(String(payment.id)) < BigInt(before))
+      .slice(0, Number(url.searchParams.get("limit") ?? 50)));
+  }
+  if (method === "GET" && rest === "subscriptions") return json(billingSubscriptions);
+  if ((found = rest.match(/^payment-sources\/(\d+)$/))) {
+    const sources = sourcesOfBilling();
+    const source = sources.find((each) => each.id === found![1]);
+    if (!source) return notFound("Unknown Payment Source", 10070);
+    if (method === "GET") {
+      return json({ ...source, billing_address: { name: "Alice Example", line_1: "Via Esempio 1", line_2: null, city: "Roma", state: "RM", postal_code: "00100", country: "IT" } });
+    }
+    if (method === "DELETE") {
+      billingOrders.push({ method, path: rest, charged: false });
+      sources.splice(sources.indexOf(source), 1);
+      return empty();
+    }
+    if (method === "PATCH") {
+      return (async () => {
+        const sent: any = await req.json().catch(() => ({}));
+        billingOrders.push({ method, path: rest, ...sent, charged: false });
+        if (sent.default) for (const each of sources) each.default = each === source;
+        return json(source);
+      })();
+    }
+    return null;
+  }
+  if (!(found = rest.match(/^subscriptions(?:\/(\d+))?(\/preview)?$/))) return null;
+  const [, id, preview] = found;
+  const own = billingSubscriptions.find((each) => each.id === id);
+  if (id && !own) return notFound("Unknown Subscription", 10074);
+  if (method === "GET") return preview && own ? json(billingInvoice(own.items)) : null;
+  if (method !== (id ? "PATCH" : "POST")) return null;
+  return (async () => {
+    const sent: any = await req.json().catch(() => ({}));
+    const refused = (message: string, more = {}) => ({ status: 400, body: { message, code: 50035, ...more } });
+    if (preview) {
+      if (!sourcesOfBilling().some((source) => source.id === sent.payment_source_id)) return json(refused("Invalid Payment Source").body, 400);
+      const invoice = billingInvoice(sent.items ?? own?.items ?? []);
+      return invoice ? json(invoice) : json(refused("Unknown Subscription Plan").body, 400);
+    }
+    if (own && sent.status === 3) {
+      billingOrders.push({ method, path: rest, ...sent, charged: false });
+      if (billingMode === "down") return json({ message: "Service Unavailable" }, 503);
+      own.status = 3;
+      own.canceled_at = billingDay(0);
+      return json(own);
+    }
+    const loadId = String(sent.load_id ?? "");
+    const repeat = billingAnswers.get(loadId);
+    if (repeat) {
+      billingOrders.push({ method, path: rest, ...sent, charged: false });
+      return json(repeat.body, repeat.status);
+    }
+    const items: BillingItem[] = (sent.items ?? own?.items ?? []).map((item: any, at: number) => ({
+      id: item.id ?? `16710000000000001${String(billingOrders.length * 10 + at).padStart(2, "0")}`, plan_id: String(item.plan_id), quantity: item.quantity ?? 1,
+    }));
+    const invoice = billingInvoice(items);
+    const resumes = own && sent.status === 1;
+    let charged = false;
+    const answer = ((): { status: number; body: unknown } => {
+      if (billingMode === "down") return { status: 503, body: { message: "Service Unavailable" } };
+      if (!sent.purchase_token || !loadId || !invoice) return refused("Invalid Form Body");
+      if (!sourcesOfBilling().some((source) => source.id === sent.payment_source_id)) return refused("Invalid Payment Source");
+      const expected = resumes ? sent.expected_renewal_price : sent.expected_invoice_price;
+      if (expected?.amount !== invoice.total || expected?.currency !== invoice.currency) return refused("The price changed");
+      if (billingMode === "declined") return refused("Your card was declined");
+      if (billingMode === "bank") return refused("Authentication required", { code: 100057, payment_id: "1680000000000009999", adyen_redirect_url: "https://bank.example/3ds" });
+      let changed = own;
+      if (changed) {
+        changed.items = items;
+        if (resumes) Object.assign(changed, { status: 1, canceled_at: null });
+      } else {
+        const days = billingPlan(items[0]!.plan_id)!.interval === 2 ? 365 : 30;
+        changed = billingSubscription(`16700000000000001${String(billingSubscriptions.length).padStart(2, "0")}`, 1, sent.payment_source_id, items, days);
+        billingSubscriptions.push(changed);
+      }
+      if (!resumes) {
+        charged = true;
+        billingPayments.push({ id: `16800000000000001${String(billingPayments.length).padStart(2, "0")}`, amount: invoice.total, tax: invoice.tax, tax_inclusive: true,
+          currency: "eur", amount_refunded: 0, status: 1, description: "Nitro", created_at: billingDay(0), flags: 0 });
+      }
+      return { status: 200, body: changed };
+    })();
+    billingOrders.push({ method, path: rest, ...sent, charged });
+    if (billingMode !== "down") billingAnswers.set(loadId, answer);
+    return billingMode === "lost" ? json({ message: "Service Unavailable" }, 503) : json(answer.body, answer.status);
+  })();
+}
+
 // --- Shop -------------------------------------------------------------------
 // The Shop sells three things for Alice, in the "Ghostly" category that GET
 // /collectibles-categories/v2 lists after the frames and effects: Ghost, a
@@ -4852,6 +5177,23 @@ function inventory(req: Request, method: string, path: string): Promise<Response
 // anything Carol may not. GET /_control/shop-purchases lists each purchase
 // and claim as sent, with `charged` false for a repeat, and
 // /_control/shop-previews each preview's query.
+// POST /_control/shop-large makes the Shop sell a large catalogue instead, as
+// the real one is: 12 categories of 20 products each, 96 decorations, 60
+// nameplates, 48 profile effects (half of three layers, the rest of
+// two), 12 frames and 24 bundles with art of their own, some with a Nitro
+// price or an Orbs price, some for Nitro members only, and the last category
+// for Orbs alone. ?off brings back the few products above, which it starts
+// with. Each picture has an address of its own and is drawn by its SKU when
+// asked for, always the same: stills as PNG, moving ones (/animated, a
+// bundle's fg_animated, an effect's layers) as APNG at 12 frames a second.
+// Discord's bundles have a WebM (fg_video) instead, which this has none of.
+// Each picture takes ?delay=MS (50 unless given), so the order they load in
+// can be seen. GET /_control/shop-pictures lists each one asked for since,
+// oldest first: its path, SKU and kind, whether it moves, and `at` and
+// `done`, when it was asked for and ready to send, in milliseconds since the
+// switch (`done` null until then). A POST to it, or to shop-large, empties
+// the list. BACKCORD keeps the catalog it read on disk, so switch before it
+// connects, or press the Shop's Refresh.
 const SHOP_GHOST = "1600000000000000011";
 const SHOP_BONSAI = "1600000000000000012";
 const SHOP_HAUNTED = "1600000000000000013";
@@ -4901,8 +5243,200 @@ const shopPurchases: Record<string, unknown>[] = [];
 const shopPreviews: string[] = [];
 const shopAnswers = new Map<string, { status: number; body: unknown }>();
 let shopGifts = 0;
+/** Every product sold now; `origin` is where the large catalogue's pictures are. */
+const shopSold = (origin = "") => [...shopProducts(), ...largeProducts(origin)];
 function shopProduct(sku: string) {
-  return shopProducts().find((product) => product.sku_id === sku);
+  return shopSold().find((product) => product.sku_id === sku);
+}
+
+type ShopKind = "decoration" | "nameplate" | "effect" | "frame" | "bundle";
+const LARGE_KIND_TYPES: Record<ShopKind, number> = { decoration: 0, effect: 1, nameplate: 2, frame: 3, bundle: 1000 };
+/** Each category's products in order, by their kinds' first letters. */
+const LARGE_ORDER = [..."dnedbdnednfdendbdned"].map((letter) =>
+  (Object.keys(LARGE_KIND_TYPES) as ShopKind[]).find((kind) => kind.startsWith(letter))!);
+/** Each category's name, and its nameplates' palette. */
+const LARGE_THEMES = [
+  ["Harbor", "cobalt"], ["Orchard", "clover"], ["Ember", "crimson"], ["Glacier", "sky"], ["Lagoon", "teal"], ["Thicket", "forest"],
+  ["Carnival", "bubble_gum"], ["Twilight", "violet"], ["Bramble", "berry"], ["Sunflower", "lemon"], ["Marble", "white"], ["Midnight", "black"],
+] as const;
+const LARGE_NAMES = [
+  "Halo", "Breeze", "Shower", "Wreath", "Set", "Garland", "Trail", "Flurry", "Crown", "Banner",
+  "Border", "Ribbon", "Cascade", "Horizon", "Orbit", "Collection", "Charm", "Ripple", "Spiral", "Loop",
+];
+/** The pictures of each kind, by the end of their path: width, height and
+ *  frames, a still's being one. */
+const LARGE_PICTURES: Record<ShopKind, Record<string, [number, number, number]>> = {
+  decoration: { static: [288, 288, 1], animated: [288, 288, 24] },
+  nameplate: { static: [448, 84, 1], animated: [448, 84, 24] },
+  effect: {
+    thumbnail: [450, 880, 1], reduced: [450, 880, 1], still: [450, 880, 1],
+    intro: [450, 880, 24], loop: [450, 880, 36], sparks: [450, 880, 24],
+  },
+  frame: { "1/static": [460, 110, 1], "2/static": [460, 200, 1] },
+  bundle: { fg_static: [512, 256, 1], fg_animated: [512, 256, 24] },
+};
+const LARGE_FRAMES_A_SECOND = 12;
+/** The large catalogue while it's sold: each picture's delay, and since when. */
+let shopLarge: { delay: number; since: number } | null = null;
+let shopPictures: { path: string; sku: string; kind: ShopKind; moving: boolean; at: number; done: number | null }[] = [];
+
+type LargeProduct = {
+  sku_id: string; type: number; name: string; prices: ReturnType<typeof shopPrices>; items: Record<string, unknown>[];
+  [field: string]: unknown;
+};
+const largeSku = (category: number, index: number) => `1660000000000${String(category * 100 + index).padStart(6, "0")}`;
+/** What a SKU of the large catalogue is; nothing for any other. */
+function largeKind(sku: string): ShopKind | undefined {
+  const found = sku.match(/^1660000000000(\d{4})(\d\d)$/);
+  return found && Number(found[1]) < LARGE_THEMES.length ? LARGE_ORDER[Number(found[2])] : undefined;
+}
+
+function largeProduct(category: number, index: number, origin: string): LargeProduct {
+  const [theme, palette] = LARGE_THEMES[category]!;
+  const kind = LARGE_ORDER[index]!;
+  const sku = largeSku(category, index);
+  const name = `${theme} ${LARGE_NAMES[index]}`;
+  const type = LARGE_KIND_TYPES[kind];
+  const euros = 299 + ((category * 7 + index * 3) % 10) * 100;
+  const orbs = index % 4 === 0 || category === LARGE_THEMES.length - 1 ? euros * 2 : undefined;
+  const layer = (picture: string, loop: boolean, start: number, loopDelay: number, zIndex: number) => ({
+    src: `${origin}/assets/profile_effects/${sku}/${picture}.png`, loop, width: 450, height: 880,
+    // It shows for as long as its frames take.
+    duration: (LARGE_PICTURES.effect[picture]![2] * 1000) / LARGE_FRAMES_A_SECOND,
+    start, loopDelay, position: { x: 0, y: 0 }, zIndex, randomizedSources: [],
+  });
+  const items: Record<ShopKind, () => Record<string, unknown>[]> = {
+    decoration: () => [{ type, sku_id: sku, asset: `a_${sku}`, label: name }],
+    nameplate: () => [{ type, sku_id: sku, asset: `nameplates/${sku}/`, palette, label: name }],
+    effect: () => [{
+      type, sku_id: sku, title: name, description: name, accessibilityLabel: name, animationType: 1,
+      thumbnailPreviewSrc: `${origin}/assets/profile_effects/${sku}/thumbnail.png`,
+      reducedMotionSrc: `${origin}/assets/profile_effects/${sku}/reduced.png`,
+      staticFrameSrc: `${origin}/assets/profile_effects/${sku}/still.png`,
+      effects: [
+        layer("intro", false, 0, 0, 101),
+        layer("loop", true, 1500, (category % 3) * 500, 102),
+        ...((category + index) % 2 ? [layer("sparks", true, 2500, 1500, 100)] : []),
+      ],
+    }],
+    frame: () => [{
+      type, sku_id: sku, label: name, inner_width: 1200, overflow_top: 304, overflow_bottom: 212, overflow_horizontal: 56,
+      layers: [
+        { id: "1", type: "staple", order: "front", anchor: "top" },
+        { id: "2", type: "border", order: "back", anchor: "center" },
+      ],
+    }],
+    bundle: () => [],
+  };
+  // A bundle gives the decoration and the nameplate listed last before it.
+  const bundled = kind === "bundle"
+    ? (["decoration", "nameplate"] as const).map((part) => largeProduct(category, LARGE_ORDER.lastIndexOf(part, index), origin))
+    : [];
+  const art = `${origin}/media/v1/collectibles-shop/bundle-${sku}`;
+  return {
+    sku_id: sku, store_listing_id: `2${sku.slice(1)}`, type, name, summary: `${name}, a ${kind} from the ${theme} collection`,
+    premium_type: index === LARGE_ORDER.length - 1 ? 2 : 0, items: items[kind](),
+    ...(kind === "bundle"
+      ? { bundled_products: bundled, preview_assets: { fg_static: `${art}/fg_static`, fg_animated: `${art}/fg_animated` } }
+      : {}),
+    prices: shopPrices(euros, orbs, index % 3 === 0 ? euros - 100 : undefined),
+  };
+}
+const largeCategories = (origin: string) => LARGE_THEMES.map(([theme], category) => ({
+  sku_id: largeSku(category, 99), store_listing_id: `2${largeSku(category, 99).slice(1)}`, name: theme,
+  summary: `Everything ${theme.toLowerCase()}`, is_orbs_exclusive: category === LARGE_THEMES.length - 1,
+  // One leaves the shop, though not soon.
+  unpublished_at: category === 2 ? "2099-01-01T00:00:00+00:00" : null,
+  products: LARGE_ORDER.map((_, index) => largeProduct(category, index, origin)),
+}));
+const largeProducts = (origin: string) => (shopLarge ? largeCategories(origin).flatMap((category) => category.products) : []);
+
+type LargePicture = { sku: string; kind: ShopKind; part: string; width: number; height: number; frames: number };
+/** The large catalogue's picture at a path, if it's one. */
+function largePicture(path: string): LargePicture | null {
+  const found = path.match(/^\/(?:media\/v1\/collectibles-shop\/(?:bundle-)?|assets\/profile_effects\/)(\d+)\/([\w/]+)(?:\.png)?$/);
+  const kind = found ? largeKind(found[1]!) : undefined;
+  const size = kind && LARGE_PICTURES[kind][found![2]!];
+  return size ? { sku: found![1]!, kind: kind!, part: found![2]!, width: size[0], height: size[1], frames: size[2] } : null;
+}
+
+/** One frame of a picture as PNG's rows, `time` of the way through its loop,
+ *  where its last frame leads back to its first. The SKU picks its colours and
+ *  where its shapes are; a fine grain makes it weigh what drawn art does. */
+function largeFrame({ sku, kind, part, width, height }: LargePicture, time: number): Uint8Array {
+  const stride = width * 4 + 1;
+  const rows = new Uint8Array(stride * height);
+  // An effect's layers and a frame's differ; a still is its loop's first frame.
+  const seed = crc32(new TextEncoder().encode(kind === "effect" || kind === "frame" ? sku + part : sku));
+  const random = (index: number) => ((Math.imul(seed ^ (index * 0x9e3779b1), 0x85ebca6b) >>> 12) & 0xffff) / 0x10000;
+  const hue = (Number(sku.slice(-6)) * 137.508) % 360;
+  const color = (turn: number, light: number) => [0, 8, 4].map((channel) => {
+    const k = (channel + ((hue + turn) % 360) / 30) % 12;
+    return 255 * (light - 0.7 * Math.min(light, 1 - light) * Math.max(-1, Math.min(k - 3, 9 - k, 1)));
+  });
+  const paint = (x: number, y: number, rgb: number[], alpha: number) => {
+    const at = y * stride + 1 + x * 4;
+    const grain = Math.imul((x * 73856093) ^ (y * 19349663) ^ seed, 0x85ebca6b) >>> 29;
+    for (let channel = 0; channel < 3; channel++) rows[at + channel] = Math.max(0, rgb[channel]! - grain);
+    rows[at + 3] = alpha;
+  };
+  const blob = (cx: number, cy: number, rx: number, ry: number, rgb: number[]) => {
+    for (let y = Math.max(0, Math.ceil(cy - ry)); y <= Math.min(height - 1, cy + ry); y++) {
+      for (let x = Math.max(0, Math.ceil(cx - rx)); x <= Math.min(width - 1, cx + rx); x++) {
+        if (((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1) paint(x, y, rgb, 255);
+      }
+    }
+  };
+  const fill = (rgb: number[], alpha: (x: number, y: number) => number) => {
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const shown = alpha(x, y);
+        if (shown > 0) paint(x, y, rgb, shown);
+      }
+    }
+  };
+  // Shapes that drift one way and come in again at the other side.
+  const drift = (count: number, down: boolean, size: number) => {
+    for (let index = 0; index < count; index++) {
+      const along = ((random(index) + time) % 1) * ((down ? height : width) + size * 2) - size;
+      const across = random(index + 100) * (down ? width : height) + Math.sin((time + random(index)) * 2 * Math.PI) * size;
+      const radius = size * (0.4 + 0.6 * random(index + 200));
+      const [x, y] = down ? [across, along] : [along, across];
+      blob(x, y, radius, radius * 0.7, color(random(index + 300) * 60, 0.6 + 0.2 * random(index + 400)));
+    }
+  };
+  if (kind === "decoration") {
+    const ring = (at: number, radius: number, rgb: number[]) =>
+      blob(width / 2 + Math.cos(at * 2 * Math.PI) * 124, height / 2 + Math.sin(at * 2 * Math.PI) * 124, radius, radius, rgb);
+    for (let index = 0; index < 40; index++) ring(index / 40, 9 + 7 * random(index), color(random(index + 100) * 50, 0.5));
+    const beads = 3 + (seed % 5);
+    for (let index = 0; index < beads; index++) ring(index / beads + time, index ? 13 : 19, color(180, 0.75));
+  } else if (kind === "nameplate") {
+    fill(color(0, 0.4), (x) => Math.round((255 * x) / width));
+    drift(10, false, 18);
+  } else if (kind === "bundle") {
+    fill(color(0, 0.3), () => 255);
+    drift(24, false, 34);
+  } else if (kind === "effect") {
+    drift(part === "sparks" ? 25 : 60, true, part === "sparks" ? 10 : 22);
+  } else if (part === "1/static") {
+    fill(color(0, 0.5), (_, y) => (y > 70 && y < 90 ? 255 : 0));
+    blob(width / 2, 60, 40 + 60 * random(1), 40, color(40, 0.6));
+  } else {
+    fill(color(0, 0.5), (x) => (x < 14 || x >= width - 14 ? 255 : 0));
+  }
+  return rows;
+}
+
+/** A picture's file, its frames packed one by one off the server's thread. */
+async function largePictureFile(picture: LargePicture): Promise<Uint8Array> {
+  const packed: Uint8Array[] = [];
+  for (let frame = 0; frame < picture.frames; frame++) {
+    packed.push(await deflated(largeFrame(picture, frame / picture.frames), { level: 1 }));
+  }
+  return picture.frames > 1
+    ? apngOf(picture.width, picture.height, packed, LARGE_FRAMES_A_SECOND)
+    : pngOf(picture.width, picture.height, packed[0]!);
 }
 /** Dicey's store, as its premium buttons offer it: a pack of dice bought
  * once, and a monthly subscription. */
@@ -4922,15 +5456,15 @@ function shopInvoice(sku: string) {
   const tax = Math.round(subtotal * 0.22);
   return { subtotal, tax, total: subtotal + tax, currency: "eur", tax_inclusive: false };
 }
-function shopOwnedProducts() {
+function shopOwnedProducts(origin: string) {
   const wisp = shopDecoration(SHOP_WISP, "Wisp", 399);
-  const bought = shopProducts().filter((product) => shopOwned.has(product.sku_id));
+  const bought = shopSold(origin).filter((product) => shopOwned.has(product.sku_id));
   return [wisp, ...bought].map((product) => ({ ...product, purchase_type: 1, purchased_at: new Date().toISOString(), expires_at: null }));
 }
 
 function shop(req: Request, method: string, path: string, url: URL): Promise<Response | null> | Response | null {
   let found: RegExpMatchArray | null;
-  if (method === "GET" && path === "/users/@me/collectibles-purchases") return json(shopOwnedProducts());
+  if (method === "GET" && path === "/users/@me/collectibles-purchases") return json(shopOwnedProducts(url.origin));
   if (method === "GET" && path === "/users/@me/virtual-currency/balance") return json({ balance: orbBalance });
   if (method === "GET" && path === "/users/@me/billing/payment-sources") return json(paymentSources);
   if (method === "GET" && (found = path.match(/^\/store\/published-listings\/skus\/(\d+)$/))) {
@@ -8337,8 +8871,12 @@ async function api(req: Request, path: string, origin: string): Promise<Response
   if (security) return security;
   const links = await accountLinks(req, method, path);
   if (links) return links;
+  const family = await familyCenter(req, method, path);
+  if (family) return family;
   const bought = await inventory(req, method, path);
   if (bought) return bought;
+  const billed = await billingRoutes(req, method, path, url);
+  if (billed) return billed;
   const shopped = await shop(req, method, path, url);
   if (shopped) return shopped;
   const quested = await questRoutes(req, method, path);
@@ -8384,7 +8922,8 @@ async function api(req: Request, path: string, origin: string): Promise<Response
         icon = kept.hash;
       }
       // Server Tag's fields take GUILD_TAGS; a tag is 2 to 4 letters or
-      // numbers, its badge one Discord still offers, its colours #rrggbb.
+      // numbers, its badge one Discord still offers, its colours #rrggbb,
+      // or null for the badge's own.
       const tagFields = ["tag", "badge", "badge_color_primary", "badge_color_secondary"];
       if (tagFields.some((field) => field in body)) {
         if (!serverSettings.features.includes("GUILD_TAGS")) return json({ message: "Missing Access", code: 50001 }, 403);
@@ -8395,7 +8934,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
           return invalid("badge", "BASE_TYPE_CHOICES", "Value must be one of the badges.");
         }
         for (const field of ["badge_color_primary", "badge_color_secondary"]) {
-          if (field in body && !/^#[0-9a-f]{6}$/i.test(String(body[field]))) {
+          if (body[field] != null && !/^#[0-9a-f]{6}$/i.test(String(body[field]))) {
             return invalid(field, "COLOR_INVALID", "Not a hex colour.");
           }
         }
@@ -8405,14 +8944,17 @@ async function api(req: Request, path: string, origin: string): Promise<Response
         if (body.tag === null) serverSettings.badge_hash = null;
       }
       if (Number.isInteger(body.badge)) serverSettings.badge = body.badge;
-      if (typeof body.badge_color_primary === "string") serverSettings.badge_color_primary = body.badge_color_primary;
-      if (typeof body.badge_color_secondary === "string") serverSettings.badge_color_secondary = body.badge_color_secondary;
+      if ("badge_color_primary" in body) serverSettings.badge_color_primary = body.badge_color_primary;
+      if ("badge_color_secondary" in body) serverSettings.badge_color_secondary = body.badge_color_secondary;
       if (serverSettings.tag !== null && tagFields.some((field) => field in body)) {
         // Discord draws the badge again in its colours.
-        serverSettings.badge_hash = `tag${serverSettings.badge}${serverSettings.badge_color_primary.slice(1)}`;
+        serverSettings.badge_hash = `tag${serverSettings.badge}${(serverSettings.badge_color_primary ?? "#own").slice(1)}`;
       }
       if (typeof body.name === "string") serverSettings.name = body.name.trim();
       if ("description" in body) serverSettings.description = body.description || null;
+      if ("brand_color_primary" in body) serverSettings.brand_color_primary = body.brand_color_primary;
+      if (Array.isArray(body.traits)) serverSettings.traits = body.traits;
+      if (Number.isInteger(body.visibility)) serverSettings.visibility = body.visibility;
       if (icon !== undefined) serverSettings.icon = icon;
       const { properties } = guild();
       dispatch("GUILD_UPDATE", { ...properties, roles: serverRoles, emojis: guild().emojis });
@@ -8622,7 +9164,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
 // (all of them), `guild_joined_at` and `user_id` ranges, `join_source_type`,
 // and `or_query.safety_signals`' timeouts.
   // Webhooks, as Integrations manages them with Manage Webhooks: the
-  // server's list, one made in a text channel with a name of 1 to 80
+  // server's list, one made in a text or voice channel with a name of 1 to 80
   // characters, renamed or moved to another, and deleted; each change sends
   // WEBHOOKS_UPDATE and logs Discord's audit action.
   if (path === `/guilds/${GUILD}/webhooks` && method === "GET") {
@@ -8637,7 +9179,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
   if (((m = path.match(/^\/channels\/(\d+)\/webhooks$/)) && method === "POST") || ((m = path.match(/^\/webhooks\/(\d+)$/)) && (method === "PATCH" || method === "DELETE"))) {
     if (!aliceMay(29)) return json({ message: "Missing Permissions", code: 50013 }, 403);
     const body: any = method === "DELETE" ? {} : await req.json().catch(() => ({}));
-    const textChannel = (id: unknown) => guildChannels().some((channel) => channel.id === id && channel.type === 0);
+    const textChannel = (id: unknown) => guildChannels().some((channel) => channel.id === id && (channel.type === 0 || channel.type === 2));
     const named = (name: unknown) => typeof name === "string" && name.trim().length >= 1 && name.trim().length <= 80;
     if (method === "POST") {
       if (!textChannel(m[1])) return notFound("Unknown Channel", 10003);
@@ -8664,6 +9206,8 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     }
     if ("name" in body) hook.name = body.name.trim();
     if ("channel_id" in body) hook.channel_id = body.channel_id;
+    // A new avatar comes as a data URI, null taking it away.
+    if ("avatar" in body) hook.avatar = body.avatar ? `webhook${hook.id}` : null;
     dispatch("WEBHOOKS_UPDATE", { guild_id: GUILD, channel_id: hook.channel_id });
     logAudit(51, hook.id);
     return json(hook);
@@ -9179,7 +9723,14 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     return communityPages.guide ? json(communityPages.guide) : empty();
   }
   if (method === "GET" && path === `/guilds/${GUILD}/new-member-actions`) {
-    return communityPages.guide ? json({ guild_id: GUILD, user_id: ALICE, channel_actions: {} }) : empty();
+    return communityPages.guide ? json({ guild_id: GUILD, user_id: ALICE, channel_actions: communityPages.guideDone }) : empty();
+  }
+  // Alice did one of its tasks.
+  if (method === "POST" && (m = path.match(/^\/guilds\/(\d+)\/new-member-action\/(\d+)$/)) && m[1] === GUILD) {
+    const task = communityPages.guide?.new_member_actions.some((action: any) => action.channel_id === m![2]);
+    if (!task) return notFound("Unknown Channel", 10003);
+    communityPages.guideDone[m[2]!] = { completed: true };
+    return json({ guild_id: GUILD, user_id: ALICE, channel_actions: communityPages.guideDone });
   }
 
   // "Server" itself: Engagement and Boost Perks in Server Settings. A
@@ -9373,7 +9924,8 @@ async function api(req: Request, path: string, origin: string): Promise<Response
         return json({ message: "Invalid Form Body", code: 50035, errors: { action: { _errors: [{ code: "BASE_TYPE_CHOICES", message: "Value must be one of {'APPROVED', 'REJECTED'}." }] } } }, 400);
       }
       found.application_status = body.action;
-      found.actioned_at = new Date().toISOString();
+      found.actioned_at = String((BigInt(Date.now()) - 1420070400000n) << 22n);
+      found.actioned_by_user = wireUser(userById.get(ALICE)!);
       if (body.action === "REJECTED") found.rejection_reason = body.rejection_reason ?? null;
       const wired = { ...found, user: wireUser(userById.get(FRANK)!) };
       dispatch("GUILD_JOIN_REQUEST_UPDATE", { guild_id: GUILD, request: wired, status: body.action });
@@ -9555,6 +10107,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
   // The shop's catalog: every category it has sold, each with its
   // products, the brass frame and the profile effects among them.
   if (method === "GET" && path === "/collectibles-categories/v2") {
+    if (shopLarge) return json({ categories: largeCategories(url.origin), collections: [] });
     return json({
       categories: [
         { sku_id: "50", store_listing_id: "51", name: "Frames", products: [brassFrame()] },
@@ -9564,8 +10117,27 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       collections: [],
     });
   }
+  if (method === "GET" && (m = path.match(/^\/wishlists\/(\d+)$/))) {
+    if (m[1] === CAROL_WISHLIST) return json({ message: "Missing Access", code: 50001 }, 403);
+    if (m[1] !== BOB_WISHLIST) return notFound("Unknown Wishlist", 10000);
+    const listed: any[] = shopLarge
+      ? largeProducts(url.origin).slice(0, 31)
+      : [
+          shopDecoration(SHOP_GHOST, "Ghost", 599), shopBonsai(), effectProduct(PROFILE_EFFECT), brassFrame(),
+          shopProducts().find((product) => product.sku_id === SHOP_HAUNTED), shopDecoration(SHOP_WISP, "Wisp", 299),
+        ];
+    return json({
+      id: m[1], user_id: users.bob.id,
+      wishlist_items: [
+        ...listed.map(wishlistItem),
+        ...(shopLarge ? [] : [{ sku_id: "1680000000000000001", sku_product_line: 1, sku_name: "Nitro", is_owned: false }]),
+      ],
+    });
+  }
   if (method === "GET" && (m = path.match(/^\/collectibles-products\/(\d+)$/))) {
     const sku = m[1]!;
+    const large = largeProducts(url.origin).find((product) => product.sku_id === sku);
+    if (large) return json(large);
     if (!profileEffects.has(sku)) return notFound("Unknown Collectibles Product", 10000);
     return json(effectProduct(sku));
   }
@@ -9575,6 +10147,47 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     const user = userById.get(id) ?? (id === statusBot.id ? statusBot : undefined);
     if (!user) return notFound("Unknown User", 10013);
     return json(wireProfile(user, url.searchParams.get("guild_id"), origin));
+  }
+
+  // Her last avatars: listed, one taken off, one worn again by PATCH
+  // /users/@me with its `avatar_id`.
+  if (method === "GET" && path === "/users/@me/avatars") return json({ avatars: recentAvatars });
+  if (method === "DELETE" && (m = path.match(/^\/users\/@me\/avatars\/(\d+)$/))) {
+    const id = m[1]!;
+    if (!recentAvatars.some((avatar) => avatar.id === id)) return notFound("Unknown Avatar", 10013);
+    recentAvatars = recentAvatars.filter((avatar) => avatar.id !== id);
+    return empty();
+  }
+  // Her board: replaced whole, each list once and no longer than Discord
+  // takes; and the games suggested for it.
+  if (method === "PUT" && path === "/users/@me/widgets") {
+    const body: any = await req.json().catch(() => ({}));
+    const most: Record<string, number> = { favorite_games: 1, current_games: 5, played_games: 20, want_to_play_games: 20, application: 1 };
+    const widgets: any[] = Array.isArray(body.widgets) ? body.widgets : [];
+    const kinds = widgets.map((widget) => widget?.data?.type);
+    if (
+      !Array.isArray(body.widgets) || new Set(kinds).size !== kinds.length ||
+      widgets.some((widget) => !(widget?.data?.type in most) || (widget.data.games ?? []).length > most[widget.data.type]!)
+    ) return json({ message: "Invalid Form Body", code: 50035 }, 400);
+    aliceBoard = widgets.map((widget, at) => ({ updated_at: new Date().toISOString(), ...widget, id: widget.id ?? String(9100 + at) }));
+    return json(aliceBoard);
+  }
+  if (method === "GET" && path === "/users/@me/widgets/suggested-games") {
+    return json({ suggested_games: [MENTION_GAMES[1]!.id], suggested_wishlist_games: [MENTION_GAMES[0]!.id, MENTION_GAMES[1]!.id] });
+  }
+  // The people Discord suggests as friends, and one dismissed.
+  if (method === "GET" && path === "/friend-suggestions") {
+    return json(suggestedFriends.map((name) => ({
+      suggested_user: wireUser(strangers[name]!), mutual_friends_count: 2,
+      reasons: [{ type: 1, platform_type: "contacts", name: "Frankie" }],
+    })));
+  }
+  if (method === "DELETE" && (m = path.match(/^\/friend-suggestions\/(\d+)$/))) {
+    const id = m[1]!;
+    if (!suggestedFriends.some((name) => strangers[name]!.id === id)) return notFound("Unknown Friend Suggestion", 10013);
+    suggestedFriends = suggestedFriends.filter((name) => strangers[name]!.id !== id);
+    dispatch("FRIEND_SUGGESTION_DELETE", { suggested_user_id: id });
+    return empty();
   }
 
   // Alice's own badges, every one Discord has, as the profile editor's
@@ -10790,20 +11403,43 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     const type = body.type ?? 0;
     const known = guildChannels();
     const parent = body.parent_id ?? null;
+    // Announcement channels and stages are a Community server's alone.
+    const community = serverSettings.features.includes("COMMUNITY");
+    const tags = Array.isArray(body.available_tags) ? (body.available_tags as any[]) : [];
     const invalid =
-      typeof body.name !== "string" || body.name.length < 1 || body.name.length > 100 || ![0, 2, 4].includes(type) ||
+      typeof body.name !== "string" || body.name.length < 1 || body.name.length > 100 ||
+      ![0, 2, 4, 15, ...(community ? [5, 13] : [])].includes(type) ||
+      tags.length > 20 || tags.some((tag) => typeof tag?.name !== "string" || tag.name.length < 1 || tag.name.length > 50) ||
       (parent !== null && (type === 4 || !known.some((channel) => channel.id === parent && channel.type === 4))) ||
       (body.topic != null && String(body.topic).length > 4096) ||
       (body.rate_limit_per_user != null && !(body.rate_limit_per_user >= 0 && body.rate_limit_per_user <= 21600)) ||
       (body.default_auto_archive_duration != null && ![60, 1440, 4320, 10080].includes(body.default_auto_archive_duration));
     if (invalid) return json({ message: "Invalid Form Body", code: 50035 }, 400);
+    // Only the permissions Alice holds in the server may be set.
+    const overwrites = (Array.isArray(body.permission_overwrites) ? body.permission_overwrites : []).map((overwrite: any) => overwriteOf(overwrite)) as Overwrite[];
+    const held = serverPermissions(ALICE);
+    if (overwrites.some((overwrite) => ((BigInt(overwrite.allow) | BigInt(overwrite.deny)) & ~held) !== 0n)) {
+      return json({ message: "Missing Permissions", code: 50013 }, 403);
+    }
     const id = nextId(Date.now());
     // Discord makes text channel names lower case, with dashes for spaces.
-    const name = type === 0 ? body.name.trim().toLowerCase().replace(/\s+/g, "-") : body.name.trim();
+    const name = [0, 5, 15].includes(type) ? body.name.trim().toLowerCase().replace(/\s+/g, "-") : body.name.trim();
     const siblings = known.filter((channel) => channel.parent_id === parent && (channel.type === 4) === (type === 4));
     const channel = guildChannel(id, name, type, body.position ?? siblings.length, parent);
-    channel.permission_overwrites = body.permission_overwrites ?? [];
-    if (type === 0) {
+    channel.permission_overwrites = overwrites;
+    // A forum starts with what the body gives it: a copy, with its source's.
+    if (type === 15) {
+      Object.assign(channel, {
+        flags: 0, topic: body.topic ?? null, last_message_id: null,
+        available_tags: tags.map((tag) => ({
+          id: nextId(Date.now()), name: tag.name, moderated: !!tag.moderated,
+          emoji_id: tag.emoji_id ?? null, emoji_name: tag.emoji_name ?? null,
+        })),
+        default_reaction_emoji: body.default_reaction_emoji ?? null,
+        default_sort_order: body.default_sort_order ?? null, default_forum_layout: body.default_forum_layout ?? 0,
+      });
+    }
+    if (type === 0 || type === 5) {
       messages.set(id, []);
       Object.assign(channel, { topic: body.topic ?? null, nsfw: body.nsfw === true, rate_limit_per_user: body.rate_limit_per_user ?? 0 });
       if (body.default_auto_archive_duration != null) (channel as any).default_auto_archive_duration = body.default_auto_archive_duration;
@@ -10933,6 +11569,21 @@ async function api(req: Request, path: string, origin: string): Promise<Response
           return json({ message: "Invalid Form Body", code: 50035 }, 400);
         }
         for (const key of ["bitrate", "user_limit", "rtc_region", "video_quality_mode"] as const) {
+          if (key in body) (edit as any)[key] = body[key];
+        }
+      }
+      // What a forum chooses for its posts, and its guidelines and flags.
+      if (before.type === 15) {
+        const reaction = body.default_reaction_emoji;
+        if ((body.default_sort_order != null && ![0, 1].includes(body.default_sort_order)) ||
+          (body.default_forum_layout != null && ![0, 1, 2].includes(body.default_forum_layout)) ||
+          (body.default_thread_rate_limit_per_user != null &&
+            !(body.default_thread_rate_limit_per_user >= 0 && body.default_thread_rate_limit_per_user <= 21600)) ||
+          (reaction != null && (reaction.emoji_id != null) === (reaction.emoji_name != null))) {
+          return json({ message: "Invalid Form Body", code: 50035 }, 400);
+        }
+        for (const key of ["topic", "nsfw", "rate_limit_per_user", "default_auto_archive_duration", "flags",
+          "default_reaction_emoji", "default_sort_order", "default_forum_layout", "default_thread_rate_limit_per_user"] as const) {
           if (key in body) (edit as any)[key] = body[key];
         }
       }
@@ -11088,6 +11739,10 @@ async function api(req: Request, path: string, origin: string): Promise<Response
       alice.avatar = kept.hash;
     } else if ("avatar" in body) {
       alice.avatar = null;
+    } else if ("avatar_id" in body) {
+      const recent = recentAvatars.find((avatar) => avatar.id === body.avatar_id);
+      if (!recent) return notFound("Unknown Avatar", 10013);
+      alice.avatar = recent.storage_hash;
     }
     if ("global_name" in body) alice.global_name = body.global_name || null;
     if ("display_name_font_id" in body) {
@@ -11270,10 +11925,12 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     const before = query.get("before");
     const user = query.get("user_id");
     const action = query.get("action_type");
+    const target = query.get("target_id");
     const found = auditEntries
       .filter((entry) => before === null || BigInt(entry.id) < BigInt(before))
       .filter((entry) => user === null || entry.user_id === user)
       .filter((entry) => action === null || entry.action_type === Number(action))
+      .filter((entry) => target === null || entry.target_id === target)
       .reverse()
       .slice(0, limit);
     const named = new Set(found.flatMap((entry) => [entry.user_id, entry.target_id]));
@@ -11908,6 +12565,12 @@ async function api(req: Request, path: string, origin: string): Promise<Response
     return json({ attachments });
   }
 
+  // An attachment's link signed anew; links here never run out.
+  if (method === "POST" && path === "/attachments/refresh-urls") {
+    const body: any = await req.json();
+    return json({ refreshed_urls: (body.attachment_urls ?? []).map((url: string) => ({ original: url, refreshed: url })) });
+  }
+
   if (method === "DELETE" && path.startsWith("/attachments/")) {
     uploads.delete(decodeURIComponent(path.slice("/attachments/".length)));
     return empty();
@@ -12383,7 +13046,8 @@ const GENERIC_CONTROLS = new Set([
   "qr-confirm", "qr-captcha", "qr-exchanges", "qr-cancel", "qr-expire", "voice-audio", "video", "stream-codec", "reactor-pages",
   "reactor-removals", "reaction-clears", "burst-reactions", "flag-edits", "thread-searches", "thread-creates", "thread-members", "thread-settings", "forum-tags", "typed", "acks", "invites",
   "invite-joins", "invite-captcha", "invite-form", "event-interest", "gift-redeems", "oauth-authorizations", "mfa", "soundboard-sends", "custom-call-sounds", "voice-effects",
-  "devices", "account-changes", "account-state", "totp-code", "linked-state", "boost-state", "gift-state", "quest-state", "remote-logins", "data-state", "reports",
+  "devices", "account-changes", "account-state", "totp-code", "linked-state", "family-state", "boost-state", "gift-state", "quest-state", "remote-logins", "data-state", "reports",
+  "shop-large", "shop-pictures",
 ]);
 
 /** A status's emoji as the env gives it, Unicode or `<:name:id>`, as Discord sends it. */
@@ -13007,6 +13671,19 @@ const server = Bun.serve<SocketData>({
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="156" height="100" viewBox="0 0 156 100"><rect width="156" height="100" rx="16" fill="#7a8a99"/></svg>`;
       return new Response(svg, { headers: { "content-type": "image/svg+xml" } });
     }
+    // The large catalogue's pictures, each noted as it's asked for.
+    const large = shopLarge && req.method === "GET" ? largePicture(path) : null;
+    if (shopLarge && large) {
+      const { delay, since } = shopLarge;
+      const asked: (typeof shopPictures)[number] = {
+        path, sku: large.sku, kind: large.kind, moving: large.frames > 1, at: Date.now() - since, done: null,
+      };
+      shopPictures.push(asked);
+      if (large.part === "animated") collectibleAnimations++;
+      const [made] = await Promise.all([largePictureFile(large), Bun.sleep(delay)]);
+      asked.done = Date.now() - since;
+      return new Response(made, { headers: { "content-type": "image/png" } });
+    }
     // Activities' pictures: games' icons and assets, and Spotify's covers.
     const effectLayer = req.method === "GET" ? path.match(/^\/assets\/profile_effects\/(\d+)\/(\w+)\.png$/) : null;
     if (effectLayer && profileEffects.has(effectLayer[1]!)) {
@@ -13055,6 +13732,7 @@ const server = Bun.serve<SocketData>({
       Object.assign(users.alice, { global_name: "Alice", avatar: "alice1", clan: null, ...aliceLook, style: undefined, effect: undefined });
       Object.assign(aliceProfile, { bio: "", pronouns: "", banner: null, accent_color: null, theme_colors: null });
       aliceFrame = null;
+      aliceBoard = [];
       dispatch("USER_UPDATE", { ...wireUser(users.alice), premium_type: nitro ? 2 : 0 });
       return new Response("Alice's profile is as it started\n");
     }
@@ -13166,10 +13844,35 @@ const server = Bun.serve<SocketData>({
     if (path === "/_control/devices") return Response.json(authSessions.map((session) => session.id_hash));
     if (path === "/_control/account-changes") return Response.json(accountChanges);
     if (path === "/_control/linked-state") return Response.json({ connections, tokens: oauthTokens.map((token) => token.id) });
+    if (path === "/_control/family-state") {
+      if (req.method === "POST") {
+        const side = url.searchParams.get("as");
+        if (side !== "parent" && side !== "teen" && side !== "none") return new Response("as=parent, teen or none\n", { status: 400 });
+        familySide = side;
+        familyLinks = null;
+      }
+      return Response.json(Object.fromEntries(familyNow().map((link) => [link.other, link.link_status])));
+    }
     if (path === "/_control/boost-state") return Response.json(boostSlots);
+    if (path === "/_control/billing-orders") return Response.json(billingOrders);
+    if (req.method === "POST" && path === "/_control/billing") {
+      billingMode = url.searchParams.get("mode") ?? "";
+      return new Response(`billing: ${billingMode || "as usual"}\n`);
+    }
     if (path === "/_control/gift-state") return Response.json(giftCodes.map((one) => one.code));
     if (path === "/_control/shop-purchases") return Response.json(shopPurchases);
     if (path === "/_control/shop-previews") return Response.json(shopPreviews);
+    if (req.method === "POST" && path === "/_control/shop-large") {
+      shopLarge = url.searchParams.has("off")
+        ? null
+        : { delay: Math.max(0, Number(url.searchParams.get("delay") ?? 50) || 0), since: Date.now() };
+      shopPictures = [];
+      return new Response(shopLarge ? `the Shop sells its large catalogue, each picture after ${shopLarge.delay} ms\n` : "the Shop sells its few products\n");
+    }
+    if (path === "/_control/shop-pictures") {
+      if (req.method === "POST") shopPictures = [];
+      return Response.json(shopPictures);
+    }
     if (path === "/_control/reports") return Response.json(reportsTaken);
     if (path === "/_control/quest-state") return Response.json({ statuses: quests.map((quest) => quest.user_status), ...questsHeard });
     if (path === "/_control/data-state") return Response.json({ ...dataState, consented: consents, categories: emailCategories });

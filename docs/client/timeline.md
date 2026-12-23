@@ -14,7 +14,7 @@ place is noted as it's pressed, `App::header_spot`), and close on Escape, a
 click outside or what they're for; a click on a channel's topic shows it
 in full under its line, its left edge level with the line's, with its
 own line breaks, mentions and links, until Escape, a click outside or
-another room; the core says which is open, and the
+another room; a button is lit while what it opens shows; the core says which is open, and the
 window keeps only the rows it built while one shows. Pinned Messages lists
 the conversation's pins as found cards (`found::Found`), a click or Jump
 showing one, or says why it can't; where the core says this account may
@@ -22,7 +22,7 @@ unpin (`Application::unpins`), an X beside Jump asks first in
 `dialogs::ask_view` (Unpin Message), or with Shift unpins at once. Threads lists a channel's threads as
 Discord's list does: the joined, other active and older ones under their
 headings, older ones loading as a scroll nears the end, Enter in its
-search finding threads by name, Create starting one, and a thread clicked
+search finding threads by name (No results found when none match), Create starting one, and a thread clicked
 opening in its place (with Shift beside the channel). Select Friends
 picks friends to add to a DM, saying how many more the group can take,
 Create Group DM or Add to Group adding them; a group's ends with "Or,
@@ -35,7 +35,10 @@ while it holds something and clears with its X; Enter searches the DM, or
 the channel's server. What it found shows beside the conversation in the
 member list's place (`search::view`), 420 px wide: how many, the newest
 first as found cards, a server's under their channels' names, Show more
-for the next page, a click jumping to the message in its room. Close,
+for the next page, a click jumping to the message in its room. Tabs over
+them (All, Images, Videos, Links, Files, Pins: `search::TABS`) search the
+same words for one kind, their filter written in the box in place of
+another tab's, in the order chosen. Close,
 Escape or clearing the box ends the search and lets go of the cards.
 
 Over the timeline, and under the header of a voice channel's call
@@ -46,7 +49,8 @@ the device isn't trusted, and the core's notice (`AppState::notice`) with
 Dismiss.
 
 The timeline (`timeline/`: its rows' looks, the view, scrolling and clocks each a file; one message's content in `message/`: its embeds, attachments, reaction chips and hover bar each a file) groups
-messages as Discord does: the same person within seven minutes, unless
+messages as Discord does: the same person (a bot's or webhook's messages, also under the same
+name) within seven minutes, unless
 one replies, answers a command or is a notice. Each message's time is
 worked out as its row is made, and again at midnight (a timer set for it
 while a timeline shows), so today's become yesterday's. The pointer on a
@@ -58,13 +62,32 @@ is tinted marigold with an edge. The first row holds the history's edge:
 "Earlier messages" (loading, or failed with a retry), the conversation's
 start, or Discord's welcome at a server channel's start. Until a
 conversation's first messages come, rows the shape of messages hold its
-place, still (`timeline::view::messages_skeleton`), as they do in the
+place, a soft light passing over them
+(`timeline::view::messages_skeleton`), as they do in the
 thread beside the channel. A short history
-is held down over the composer. While the "New" divider is
+is held down over the composer. Earlier messages being read stay where they
+are as others come, go or change height, in the channel and in the thread
+beside it (`keep_reading`); a message just jumped to is what stays, while
+it's in view (`Timeline::anchor_row`). A conversation left while reading
+earlier messages opens there again for half an hour, if that message is
+among those loaded and nothing new came; else at its newest, or its "New"
+divider (`timeline::scroll::Places`, 50 kept, forgotten as BACKCORD
+closes). While the "New" divider is
 out of view a bar jumps to it, saying how many messages are new; a window
-of older messages has the bar back to the present, and its last row ends
+of older messages has the bar back to the present, as has a view far above
+the newest of messages all loaded (`Timeline::far_up`, three views and
+2000 px); Escape with nothing to close goes there too, and so does sending
+anything, a GIF, sticker, voice message or poll included
+(`scroll::sent_here`). In a narrow conversation the bar is its buttons
+alone. The window's last row ends
 with "Newer messages" (loading, or failed with a retry); a reply's line
-jumps to the message it quotes and tints it a moment. While the view
+jumps to the message it quotes and tints it for two seconds, the tint
+fading at their end (`timeline/flash.rs`; whole with Reduce motion on),
+and the pill at the
+foot then leads Back to reply (`Timeline::came_from`: a reply among those
+quoted leads on, and each goes back a step) until the reply is in view
+again, the newest messages are reached, another jump goes elsewhere or the
+conversation is left. While the view
 scrolls away from the end, and 1.5 s after it stops, the date of the
 message at its top floats in a pill over the middle of the timeline's top
 (`timeline::scroll::date_pill`, one timer at a time). Scrolling near the
@@ -73,24 +96,35 @@ messages for newer, until it reaches the present; after a failure, each
 waits for its retry.
 
 A message shows the line above it (the reply it quotes, or who used the
-command it answers), the author line, its text, `(edited)`, its pictures,
+command it answers), the author line, its text, `(edited)` (small, after
+the text's last word, or on a line of its own under a code block, a table or
+a quote: `Ctx::marked_view`; copies leave it out; beside Show more while a long
+message is folded), its pictures,
 a file's card (its name and size; a sound file sent on Discord, by its
 extension, plays in place, with a button, a bar to move through it (a
 knob in the text's colour at the time played, as the video's) and its
 time, on the voice messages' player, and their mute and volume at its
 end; a text or code file up to 512 KiB, by
 its extension, has Expand, which downloads it once from Discord's CDN
-(`Command::PreviewFile`), keeps its first 32 KiB while shown and shows
-up to 100 lines under the card, coloured by `highlight` as a code block
-in its language, scrolling past 15; Collapse lets it go), link previews and bots' cards (a bar of
+(`Command::PreviewFile`), keeps it while shown and shows
+up to 100 lines (32 KiB) under the card, coloured by `highlight` as a code
+block in its language, scrolling past 15; View whole file opens all of it
+in a dialog (`file_view.rs`: its lines numbered, only those in view built,
+Wrap lines, which follow the window's size, the language it's coloured in,
+Find, Copy and Save; Find, or Ctrl+F, lights what's typed in the file
+whatever its case and counts it, Enter and Shift+Enter or the arrows going
+from one to the next, and Escape closes it before the file; a line over 1000
+columns goes on under itself, so a minified file scrolls too); Collapse
+lets it go), link previews and bots' cards (a bar of
 their colour, site, author, title, description, fields, pictures,
-thumbnail and footer), stickers, a poll, a voice message, an app's
+thumbnail and footer), stickers (its name, when the picture can't be
+had), a poll, a voice message, an app's
 components, and reactions. The author line has the name (in its role
 colour, or a gradient or holographic role's colours letter by letter,
 else the brightest white), the server tag (no star for a new member: a
 mark by so many names said little), and, in a forum post, an "OP" tag for the
 post's author unless the APP tag is there; a reply's line quotes the
-author's tag a little smaller. Extra Features' Show Me Your Name, Show
+author's tag a little smaller. Plugins' Show Me Your Name, Show
 Roles in Chat and Staff Tags (each off unless turned on) add, after the
 name, the author's other names in brackets (their username, display name
 or both, as its format says, leaving out a name shown already), the
@@ -139,16 +173,28 @@ again, which hides it from then on (`layout.json`'s
   or 10 (1 + 3 + 3 + 3); each cut to its box about its middle. A link
   preview's pictures lie the same way. A picture's corners are 4 px round. A moving picture the star
   could favourite wears a "GIF" badge in its top left while it isn't
-  playing (Appearance's animations off, or the window not in front) and isn't
+  playing (Messages' Animate holding it still, or the window not in front) and isn't
   pointed at, covered or loading, as Discord's does, the star taking its place
   under the pointer. A message's own picture with a description (alt text)
   wears Discord's "ALT" mark in its bottom left, unless covered, and the
   pointer on it shows the description under "Image Description (Alt
   Text)". A spoiler's
-  picture is blurred under a cover until clicked. Copies at a tile's size
+  picture is blurred under a cover until clicked, and so is one Discord marked
+  as sensitive where the account's filters blur it; where they block it, the
+  cover says so and stays (`message/attachments.rs`'s `cover`). Hide Again
+in the menu of a picture uncovered covers it again. In a list
+(search results, pins, a message link's card) it's covered with no click to
+uncover it, by the filters of the conversation it's from
+(`cover_in_list`, `AppState::redaction_in`). Small ones
+  show a struck eye in place of the word, and the viewer's arrows pass over
+  covered ones. While a picture comes, its
+  placeholder shows in its place (`Shot::placeholder`), at the size the picture
+  will take, and stays until a tile's copy is made. Copies at a tile's size
   are made off the window's thread (`pictures::Fitter`) and dropped once
-  no view shows them; while the copy at a new size is made (the window
-  zoomed or resized), the one drawn before stands in, stretched. On the message under the pointer each picture and
+  no view shows them (one still waiting to be made is skipped); while
+  the copy at a new size is made (the window
+  zoomed or resized), the one drawn before stands in, stretched, as the frame a
+  moving picture was at does as it stops playing. On the message under the pointer each picture and
   video has Save in its top right corner, and a GIF under the pointer a
   star in its top left (iced's `hover`, so pointing at it costs no
   message) that adds it to the favourite GIFs or takes it out, asking for
@@ -165,6 +211,8 @@ again, which hides it from then on (`layout.json`'s
   `tiktok.com/player/v1/ID?autoplay=1`, `instagram.com/p|reel/ID/embed/`),
   with the site's own controls and sound, from the time the card's link,
   or a link to the same video in the message, gives (`t=`, `start=`).
+  With a proxy or tunnel on it loads through that, and a player that can't
+  open doesn't hand the video to the browser ([Security](settings.md)).
   TikTok's player starts muted whatever its address says (its `player/v1`
   takes only `force_muted`), so the page sends it TikTok's `unMute`
   message as it's ready and as it first plays; Instagram's embed waits for
@@ -210,11 +258,12 @@ again, which hides it from then on (`layout.json`'s
   shrunk premultiplied as it's decoded, so its clear pixels' colour leaves
   no dark rim. A
   picture clicked shows large (`image_viewer.rs`):
-  the core's full picture once it
+  the core's full picture (a still at the display's pixels) once it
   comes, the preview until then at the size it opened at, fitted beside
   its bars; its name and place among the message's pictures, Zoom Out,
   Zoom In, Save and Close above, round buttons and the arrow keys
-  stepping through them, a note while the full one loads or why it
+  stepping through them, the next one the way last stepped fetched once the
+picture shown came (`image_viewer::fetch_ahead`, never a covered one), a note while the full one loads or why it
   can't; Escape, Close or a click outside closes it, and the core lets go
   of it. It zooms as Discord's does: + and - (and the buttons) by a
   quarter about the middle, the wheel at the pointer, a click on the
@@ -223,7 +272,9 @@ again, which hides it from then on (`layout.json`'s
   room between the bars, a drag moves it, held against its edges, and the
   picture already loaded is drawn larger by the renderer
   (`widgets::Zoomed`), with no copy made at each size, a moving picture
-  held at its first frame. Zoomed back out, the fitted picture shows at
+  held at its first frame. A video zooms so only full screen and in
+  Picture in Picture: in its message the wheel over it scrolls the chat.
+  Zoomed back out, the fitted picture shows at
   once: the picture itself stands in until its copy at the fitted size is
   made again, and a moving one goes on from the frame it was at. Stepping to another picture fits it again. A right click on a
   picture or video, there or in the timeline, offers Copy Image, Save
@@ -236,8 +287,9 @@ again, which hides it from then on (`layout.json`'s
   mapping as a watched stream's do (`video::Sources::clip`). The pointer
   reaching its poster readies it (`Action::WarmVideo`): a stream worker
   starts and waits for it (`Worker::warm`, gone after a minute unused)
-  and the connection its file comes on opens, so a click plays it at
-  once; the speakers open while the file does, the first picture showing
+  and, once the pointer has stayed 60 ms, the file's first 256 KB download,
+  with an MP4's index at its end when that's 1 MB or less, so a click plays
+  it at once; one is readied at a time, and one played lately needs none; the speakers open while the file does, the first picture showing
   before them. While the
   pointer is on it, or it's paused, a bar along its foot plays or pauses
   it, goes back or ahead 10 seconds (Discord's SkipBackward and
@@ -275,7 +327,7 @@ again, which hides it from then on (`layout.json`'s
   on an app's button and in its menus,
   and in the hover bar's and the menu's quick reactions when this
   account may use it there. Text in no timeline row (a bio, a topic, a
-  found card, or the composer's reply bar) shows its still.
+  found card, the composer's reply bar) plays its own too.
 - A poll (`polls.rs`) lists its answers to pick, one or several, then
   Vote; once voted or ended it shows each answer's share with a bar, and
   Show results looks without voting. Its time left counts down. With the
@@ -298,7 +350,9 @@ again, which hides it from then on (`layout.json`'s
   `widgets::Corner` made `free` to be wider than the button). Pressing
   the slider takes the keys from the fields, once a press; while it's open, keys no
   field took turn it (`playback::voice_key`: Up and Down 5 %, Page Up and
-  Page Down 20 %) or close it (Escape). The core plays it. The speaker
+  Page Down 20 %) or close it (Escape). The core plays it, as it downloads;
+  the pointer reaching the pill, or a sound file's button or bar, readies it
+  as a video's poster does. The speaker
   shows how loud it plays: struck through when muted, one wave below half
   way, two from there (`playback::speaker`). A sound file's card has the
   same mute and volume at its end, always shown (the message's hover bar
@@ -309,7 +363,9 @@ again, which hides it from then on (`layout.json`'s
   next start (`audio_volume`, fully when unset, and `audio_muted`).
 - An app's components (`components.rs`): text beside a thumbnail or a button,
   galleries and files, gaps and dividers, rows of buttons and menus, in a
-  frame with the colour's bar when they're in a container. A row of buttons
+  frame with the colour's bar when they're in a container. A container
+  marked as a spoiler hides whole under one cover, and one click shows its
+  text, buttons and pictures. A row of buttons
   goes on to more lines when it doesn't fit, each button as wide as its
   label (iced's wrapping row); a button's emoji, and those of a menu's
   picks, show as pictures (`components::emoji_face`). A link button
@@ -329,7 +385,8 @@ again, which hides it from then on (`layout.json`'s
 - With `collapse_long` in `layout.json`, a long message folds to its first
   lines with Show more.
 - Under the pointer a message shows its hover bar: the three reactions
-  this device uses most, Add reaction, Edit (one's own) or Reply, Forward,
+  this device uses most (custom emoji this account can't react with here
+  left out), Add reaction, Edit (one's own) or Reply, Forward,
   and More, which opens the message's menu. Holding Shift swaps the
   reactions for Pin, Create Thread (where one may start and the message
   has none; not in the thread beside) and (one's own) Reply, and More for
@@ -346,18 +403,8 @@ again, which hides it from then on (`layout.json`'s
   A super reaction (Nitro) is a chip beside its emoji's plain one, glowing
   in Discord's burst colours; see "Super reactions" in
   [Discord messages](../discord/messages.md). A click on one adds this account's
-  reaction or takes it back. As in Discord, its burst plays over the
-  message (`message/burst.rs`): when a super reaction is added to a message
-  in view (this account's or someone else's, from the gateway: a super
-  count that grew from the same message before, never history loading or
-  another channel opening), and again as the pointer comes onto its chip.
-  The chip's emoji pops, and a flash, a ring, particles and four-pointed
-  sparkles in the reaction's burst colours fly out for 1.2 s, drawn over
-  the rows from quads only (no picture made), asking for frames only
-  while one plays. Bursts play only while moving pictures do
-  (`pictures::plays`: Messages' Animate, the window's focus, Game Mode,
-  away), at most four at once; more added meanwhile don't play. Discord
-  has no setting of its own for them (no field in its settings proto). What the channel allows comes from the core
+  reaction or takes it back. Its glow is
+  drawn without moving pictures (`message/glow.rs`). What the channel allows comes from the core
   (`reacts_in`): where it allows none, as while timed out, a chip takes
   no click; where it allows only reactions already there, as without Add
   Reactions, the hover bar, the menu and the `+` key offer no new one.
@@ -365,10 +412,11 @@ again, which hides it from then on (`layout.json`'s
   four reactions used most, Add reaction, View Reactions, Edit, Reply,
   Forward, Copy text, Translate or Revert Translation (with a service
   chosen, see [Translating messages](#translating-messages)), Copy
-  selection, End Poll Now (asked about in the poll's card), Pin or
+  selection (Copy text gives channels, times and sounds as they read,
+  `ChatMessage::as_text`), End Poll Now (asked about in the poll's card), Pin or
   Unpin, Mark Unread, Copy Message Link, for a moderator Remove
   Reactions (a submenu of its reactions) and Remove All Reactions, Delete
-  and Copy Message ID. Removing reactions, and the X at the top right of
+  and Copy Message ID. Removing reactions, and the X by the top right corner of
   an embed under the pointer (its author's or a moderator's, which
   removes the message's embeds), ask first over the dimmed window in
   Discord's words (`dialogs::ask_view`), Yes and No or Cancel and Remove
@@ -377,9 +425,11 @@ again, which hides it from then on (`layout.json`'s
   the web address the link goes to, which a masked link's words don't say;
   a mention or one of BACKCORD's own links adds none.
   View Reactions opens who reacted (`reactions.rs`): the reactions down
-  the left, the most first, and the people with the one chosen, a page at
+  the left, the most first, a super reaction on a row of its own with a star,
+  and the people with the one chosen, a page at
   a time as the list nears its end; one's own reaction, or as a moderator
-  anyone's, comes off from its row.
+  anyone's, comes off from its row (of super reactions, only one's own).
+  With nobody there, as for a poll's answer without votes, it says so.
   Forward opens Discord's dialog (`forward.rs`): up to five conversations
   the core finds, and friends with no DM yet that the search finds; a
   place that can't take the message greyed with Discord's reason; an
@@ -390,7 +440,9 @@ again, which hides it from then on (`layout.json`'s
   Up and Down, Home and End step; Enter (or the Menu key, or Shift+F10)
   opens its menu, + reacts, R replies, E edits, Delete deletes, C copies,
   F forwards, Alt+Enter marks it unread, and Escape goes back to the
-  composer. A press anywhere but on the list takes the keys from the
+  composer. Each one stepped on is told to a screen reader (`read_out`):
+  who wrote it and when, its text, files, poll and reactions, and only that
+  it's covered while a spoiler, a block or Stream Proof covers it. A press anywhere but on the list takes the keys from the
   messages too (`follow_press`, before each update, against the list's
   place as it last said it; while stepping, the window's press spot sends
   a message with each press, so one that sends nothing else is heard).
@@ -401,22 +453,38 @@ again, which hides it from then on (`layout.json`'s
   or Visit site, with Discord's "Trust {domain} links from now on"; ticked,
   Visit site keeps the site's host in `layout.json` (`trusted_domains`),
   as Discord keeps trusted domains on its device, and that site's masked
-  links open at once from then on. The text, and its embeds', is laid out once per message (`markdown.rs`):
+  links open at once from then on. So do the links an app or a site words
+  (`links::labelled`): an app's link button, a Rich Presence button, a page
+  preview's title, and an embed's site, author and title unless the message
+  itself shows the address (`links::written`); Discord's own pages open
+  without asking. A site whose name has letters outside ASCII, some of
+  which look just like others, asks even when nothing masks it: the
+  question names it as browsers look it up (`xn--…`), with a warning in
+  red, and it's trusted by that name.
+- A file saved goes under a name made safe for every system
+  (`backcord_core::saved_files::safe_name`: no control or hidden
+  characters, nothing a path can't hold, no name Windows keeps for a
+  device, at most 200 bytes) and, on Windows, marked as from the internet
+  (`saved_files::mark`, its `Zone.Identifier`), so Windows warns before
+  running it and Office opens it protected. Every save of a file somebody
+  else sent goes through both. A file's name shows its hidden characters as
+  `[U+XXXX]` wherever it's drawn, with Suspicious Files off too.
+- The text, and its embeds', is laid out once per message (`markdown.rs`):
 the core's blocks (headings, subtext, quotes, fenced code) apart, and in
 each the inline styles as runs (`__underlined__` text with its line, inline
 code on a faint ground of the text's ink, quotes behind Discord's grey bar,
 faint in the text's ink too, so they show on an embed's ground as on a
-message's), with mentions of people, roles and
-everyone on pills of their colour (a channel's and a notice's coloured text
-in its colour alone),
-links, and spoilers covered until clicked. A code block is coloured by the
+message's, and what they quote in the text's own ink), with mentions of
+people, roles, channels and
+everyone on pills of their colour (a notice's coloured text
+in its colour alone), links, and spoilers covered until clicked. A code block is coloured by the
 language its fence names (`highlight.rs`, a scanner of its own for about
 thirty languages, keywords, strings, comments, numbers and the like, in
 colours for a dark or a light theme; one over 32 KiB or in a language it
 doesn't know shows plain, and Messages' Code block colours, on unless
 turned off, shows them all plain), and the pointer on it shows Copy at its
-top right, which copies its code. With Messages' Markdown tables on (off
-unless turned on), a GitHub table, a line of cells between `|` with a row
+top right, which copies its code. With Messages' Markdown tables on (as
+it is unless turned off), a GitHub table, a line of cells between `|` with a row
 of dashes under it of as many cells and the lines with a `|` after them,
 is a block of its own (the core's `blocks::split_with`): its head bold on
 the code's ground, every other row on a fainter one, each column aligned
@@ -454,6 +522,9 @@ Presence invites](../discord/people.md#rich-presence-invites-in-chat)); an
 invite to listen along says "Invite to Listen Along on Spotify" with
 Listen Along in Join's place (see [Listen
 Along](../discord/people.md#listen-along)),
+the soundboard sounds it carries show as buttons under it
+(`message/sounds.rs`; see [Sounds in
+messages](../discord/messages.md#sounds-in-messages)),
 a message link shows the linked message's card under its message
 (`message/linked.rs`, laid out once in `Timeline::linked`; see [message
 link cards](../discord/messages.md#message-link-cards)),
@@ -475,8 +546,8 @@ what the person gives; with None, or without the address or key a service
 needs, nothing is offered and nothing is sent anywhere. The page says that
 the text goes to the service chosen. The keys are kept in `layout.json`
 (`libretranslate_url`, `libretranslate_key`, `deepl_key`,
-`google_translate_key`, beside `translator`), shown masked, and never
-written to the log: a request (`backcord_discord::translate`) carries the
+`google_translate_key`, beside `translator`), sealed there
+([Settings](settings.md)), shown masked, and never written to the log: a request (`backcord_discord::translate`) carries the
 key in a header (DeepL's `Authorization: DeepL-Auth-Key`, Google's
 `X-goog-api-key`) or in LibreTranslate's body, never in its address, and a
 service's error message has the key taken out before it shows. Requests go

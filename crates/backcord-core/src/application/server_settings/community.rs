@@ -7,11 +7,12 @@
 //! "Community" in docs/discord/server-settings.md.
 
 use crate::chat::{
-    CommunityChange, GuildSettings, ONBOARDING_OPTION_DESCRIPTION_LIMIT,
-    ONBOARDING_OPTION_TITLE_LIMIT, ONBOARDING_OPTIONS, ONBOARDING_PROMPTS, ONBOARDING_TITLE_LIMIT,
-    OnboardingOption, OnboardingPrompt, OnboardingSetup, ServerSettingsChange, ServerTemplate,
-    TemplateAction, WELCOME_CHANNEL_DESCRIPTION_LIMIT, WELCOME_CHANNELS, WELCOME_DESCRIPTION_LIMIT,
-    WelcomeChannel, WelcomeScreen,
+    CommunityChange, GuildSettings, ONBOARDING_BEFORE, ONBOARDING_CHANNELS,
+    ONBOARDING_OPTION_DESCRIPTION_LIMIT, ONBOARDING_OPTION_TITLE_LIMIT, ONBOARDING_OPTIONS,
+    ONBOARDING_PROMPTS, ONBOARDING_TITLE_LIMIT, OnboardingOption, OnboardingPrompt,
+    OnboardingSetup, ServerSettingsChange, ServerTemplate, TemplateAction,
+    WELCOME_CHANNEL_DESCRIPTION_LIMIT, WELCOME_CHANNELS, WELCOME_DESCRIPTION_LIMIT, WelcomeChannel,
+    WelcomeScreen,
 };
 
 /// What a rules or updates channel is set to for Discord to make one:
@@ -59,6 +60,9 @@ pub const LOCALES: [(&str, &str); 32] = [
 pub const TEMPLATE_NAME_LIMIT: usize = 100;
 pub const TEMPLATE_DESCRIPTION_LIMIT: usize = 120;
 
+/// Discord's limit on Community Overview's server description.
+pub const COMMUNITY_DESCRIPTION_LIMIT: usize = 300;
+
 /// Something done on a Community page or Server Template.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommunityInput {
@@ -79,6 +83,8 @@ pub enum CommunityInput {
     // Community Overview.
     Rules(Option<String>),
     Updates(Option<String>),
+    SafetyChannel(String),
+    Description(String),
     Locale(String),
     /// Disable Community asks first; Confirm disables, Cancel doesn't.
     Disable,
@@ -90,27 +96,30 @@ pub enum CommunityInput {
     /// Adds a recommended channel, by Discord id.
     WelcomeAdd(String),
     WelcomeRemove(usize),
-    /// Moves a channel up, or down.
-    WelcomeMove(usize, bool),
+    /// Moves a channel from its place to another.
+    WelcomeMove(usize, usize),
     WelcomeChannelDescription(usize, String),
+    /// A channel's emoji: a Unicode one's text, a custom one as Discord writes
+    /// it in a message (`<:name:id>`), or nothing for none.
     WelcomeChannelEmoji(usize, String),
     // Onboarding.
     OnboardingEnabled,
     /// Ticks or unticks a default channel, by Discord id.
     DefaultChannel(String),
-    /// Adds a question and opens it.
-    AddPrompt,
+    /// Adds a question and opens it: one asked before joining, or after.
+    AddPrompt(bool),
     /// Opens a question, or closes it when it's open.
     OpenPrompt(usize),
     RemovePrompt(usize),
-    /// Moves a question up, or down.
-    MovePrompt(usize, bool),
+    /// Moves a question from its place to another.
+    MovePrompt(usize, usize),
     PromptTitle(String),
     PromptFlag(PromptFlag),
     AddOption,
     RemoveOption(usize),
     OptionTitle(usize, String),
     OptionDescription(usize, String),
+    /// As [`CommunityInput::WelcomeChannelEmoji`].
     OptionEmoji(usize, String),
     /// Ticks or unticks a channel, or a role, an answer gives.
     OptionChannel(usize, String),
@@ -190,6 +199,8 @@ impl EnableForm {
             features: Some(features),
             rules_channel: Some(self.rules.clone()),
             updates_channel: Some(self.updates.clone()),
+            safety_channel: None,
+            description: None,
             locale: None,
             verification_level: (settings.verification_level == 0).then_some(1),
             explicit_content_filter: (settings.explicit_content_filter != 2).then_some(2),
@@ -205,6 +216,8 @@ pub struct CommunityPage {
     pub original: GuildSettings,
     pub rules: Option<String>,
     pub updates: Option<String>,
+    pub safety: Option<String>,
+    pub description: String,
     pub locale: String,
     /// Enable Community's form, while open.
     pub enable: Option<EnableForm>,
@@ -217,11 +230,18 @@ impl CommunityPage {
         Self {
             rules: original.rules_channel.clone(),
             updates: original.updates_channel.clone(),
+            safety: original.safety_alerts_channel.clone(),
+            description: original.description.clone(),
             locale: original.locale.clone(),
             enable: None,
             disabling: false,
             original,
         }
+    }
+
+    /// How many more characters the description may take.
+    pub fn description_left(&self) -> i64 {
+        COMMUNITY_DESCRIPTION_LIMIT as i64 - self.description.chars().count() as i64
     }
 
     /// Whether the server is a Community one.
@@ -236,6 +256,12 @@ impl CommunityPage {
         }
         if self.updates == old.updates_channel {
             self.updates.clone_from(&settings.updates_channel);
+        }
+        if self.safety == old.safety_alerts_channel {
+            self.safety.clone_from(&settings.safety_alerts_channel);
+        }
+        if self.description == old.description {
+            self.description.clone_from(&settings.description);
         }
         if self.locale == old.locale {
             self.locale.clone_from(&settings.locale);
@@ -252,18 +278,15 @@ impl CommunityPage {
         let change = CommunityChange {
             rules_channel: (self.rules != old.rules_channel).then(|| self.rules.clone()),
             updates_channel: (self.updates != old.updates_channel).then(|| self.updates.clone()),
+            safety_channel: (self.safety != old.safety_alerts_channel)
+                .then(|| self.safety.clone())
+                .flatten(),
+            description: (self.description != old.description).then(|| self.description.clone()),
             locale: (self.locale != old.locale).then(|| self.locale.clone()),
             ..CommunityChange::default()
         };
         (change != CommunityChange::default())
             .then(|| ServerSettingsChange::Community(Box::new(change)))
-    }
-
-    /// Discord keeps a Community server's rules and updates channels set.
-    pub fn problem(&self) -> Option<String> {
-        (self.community() && (self.rules.is_none() || self.updates.is_none())).then(|| {
-            "A Community server needs a rules channel and a Community Updates Channel.".to_owned()
-        })
     }
 
     /// What an input asks of Discord at once: Finish Setup and Disable
@@ -325,6 +348,10 @@ impl CommunityPage {
             }
             CommunityInput::Rules(channel) => self.rules = channel,
             CommunityInput::Updates(channel) => self.updates = channel,
+            CommunityInput::SafetyChannel(channel) => self.safety = Some(channel),
+            CommunityInput::Description(text) => {
+                self.description = text.chars().take(COMMUNITY_DESCRIPTION_LIMIT).collect();
+            }
             CommunityInput::Locale(locale) => {
                 if LOCALES.iter().any(|(code, _)| *code == locale) {
                     self.locale = locale;
@@ -401,7 +428,7 @@ impl WelcomePage {
                     draft.channels.remove(at);
                 }
             }
-            CommunityInput::WelcomeMove(at, up) => move_item(&mut draft.channels, at, up),
+            CommunityInput::WelcomeMove(from, to) => move_item(&mut draft.channels, from, to),
             CommunityInput::WelcomeChannelDescription(at, text) => {
                 if let Some(channel) = draft.channels.get_mut(at) {
                     channel.description = text
@@ -412,9 +439,9 @@ impl WelcomePage {
             }
             CommunityInput::WelcomeChannelEmoji(at, text) => {
                 if let Some(channel) = draft.channels.get_mut(at) {
-                    let emoji = text.trim();
-                    channel.emoji_id = None;
-                    channel.emoji_name = (!emoji.is_empty()).then(|| emoji.to_owned());
+                    let emoji = Written::read(&text);
+                    channel.emoji_id = emoji.id;
+                    channel.emoji_name = emoji.name;
                 }
             }
             _ => {}
@@ -455,10 +482,17 @@ impl OnboardingPage {
     }
 
     /// What Discord would refuse: a question without a title or answers,
-    /// an answer without a title, and turning onboarding on without a
-    /// default channel.
+    /// an answer without a title, and turning onboarding on with fewer
+    /// channels than it wants. One already on may be saved with fewer, as
+    /// Discord only marks it then, but not without any.
     pub fn problem(&self) -> Option<String> {
         let draft = &self.draft;
+        if draft.enabled && !self.original.enabled && draft.counted().len() < ONBOARDING_CHANNELS {
+            return Some(
+                "Onboarding needs at least 7 channels for new members before it can be turned on."
+                    .to_owned(),
+            );
+        }
         if draft.enabled && draft.default_channels.is_empty() {
             return Some("Onboarding needs at least one default channel.".to_owned());
         }
@@ -488,18 +522,25 @@ impl OnboardingPage {
         ((at << 22) | (self.made & 0xfff)).to_string()
     }
 
+    /// Whether one more question may be asked before joining.
+    pub fn room_before(&self) -> bool {
+        let before = self.draft.prompts.iter();
+        before.filter(|prompt| prompt.in_onboarding).count() < ONBOARDING_BEFORE
+    }
+
     pub(super) fn input(&mut self, input: CommunityInput, now_ms: u64) {
+        let room = self.room_before();
         match input {
             CommunityInput::OnboardingEnabled => self.draft.enabled = !self.draft.enabled,
             CommunityInput::DefaultChannel(channel) => {
                 toggle(&mut self.draft.default_channels, channel);
             }
-            CommunityInput::AddPrompt => {
-                if self.draft.prompts.len() < ONBOARDING_PROMPTS {
+            CommunityInput::AddPrompt(before) => {
+                if self.draft.prompts.len() < ONBOARDING_PROMPTS && (room || !before) {
                     let id = self.new_id(now_ms);
                     self.draft.prompts.push(OnboardingPrompt {
                         id,
-                        in_onboarding: true,
+                        in_onboarding: before,
                         ..OnboardingPrompt::default()
                     });
                     self.open = Some(self.draft.prompts.len() - 1);
@@ -514,8 +555,8 @@ impl OnboardingPage {
                     self.open = None;
                 }
             }
-            CommunityInput::MovePrompt(at, up) => {
-                move_item(&mut self.draft.prompts, at, up);
+            CommunityInput::MovePrompt(from, to) => {
+                move_item(&mut self.draft.prompts, from, to);
                 self.open = None;
             }
             CommunityInput::AddOption => {
@@ -533,6 +574,10 @@ impl OnboardingPage {
                 let Some(prompt) = self.open_prompt() else {
                     return;
                 };
+                let asks = input == CommunityInput::PromptFlag(PromptFlag::InOnboarding);
+                if asks && !prompt.in_onboarding && !room {
+                    return;
+                }
                 prompt_input(prompt, input);
             }
         }
@@ -575,10 +620,10 @@ fn prompt_input(prompt: &mut OnboardingPrompt, input: CommunityInput) {
         }
         CommunityInput::OptionEmoji(at, text) => {
             if let Some(option) = prompt.options.get_mut(at) {
-                let emoji = text.trim();
-                option.emoji_id = None;
-                option.emoji_animated = false;
-                option.emoji_name = (!emoji.is_empty()).then(|| emoji.to_owned());
+                let emoji = Written::read(&text);
+                option.emoji_id = emoji.id;
+                option.emoji_animated = emoji.animated;
+                option.emoji_name = emoji.name;
             }
         }
         CommunityInput::OptionChannel(at, channel) => {
@@ -632,8 +677,17 @@ impl TemplatePage {
     /// Whether the title and description differ from the template's.
     pub fn edited(&self) -> bool {
         self.template.as_ref().is_some_and(|template| {
-            template.name != self.name.trim() || template.description != self.description.trim()
+            // Spaces Discord keeps around them are no change.
+            template.name.trim() != self.name.trim()
+                || template.description.trim() != self.description.trim()
         })
+    }
+
+    /// Whether leaving would lose what's written: changes to the template's
+    /// texts, or a new one's.
+    pub(super) fn unsaved(&self) -> bool {
+        let written = !self.name.trim().is_empty() || !self.description.trim().is_empty();
+        self.edited() || (self.template.is_none() && written)
     }
 
     /// Whether Generate Template, or Save Changes, may be pressed.
@@ -694,11 +748,45 @@ fn toggle(list: &mut Vec<String>, id: String) {
     }
 }
 
-/// Moves an item up, or down, by one.
-fn move_item<T>(items: &mut [T], at: usize, up: bool) {
-    let other = if up { at.checked_sub(1) } else { Some(at + 1) };
-    if let Some(other) = other.filter(|other| *other < items.len() && at < items.len()) {
-        items.swap(at, other);
+/// Moves an item from its place to another, those between shifting by one.
+fn move_item<T>(items: &mut Vec<T>, from: usize, to: usize) {
+    if from < items.len() && to < items.len() {
+        let item = items.remove(from);
+        items.insert(to, item);
+    }
+}
+
+/// An emoji as it's written: a Unicode one's text, or a custom one's
+/// `<:name:id>`, `<a:name:id>` while it moves.
+#[derive(Default)]
+struct Written {
+    id: Option<String>,
+    name: Option<String>,
+    animated: bool,
+}
+
+impl Written {
+    fn read(text: &str) -> Self {
+        let text = text.trim();
+        let custom = text
+            .strip_prefix('<')
+            .and_then(|rest| rest.strip_suffix('>'))
+            .and_then(|rest| {
+                let mut parts = rest.split(':');
+                let (moving, name, id) = (parts.next()?, parts.next()?, parts.next()?);
+                Some((moving == "a", name, id))
+            });
+        match custom {
+            Some((animated, name, id)) => Self {
+                id: Some(id.to_owned()),
+                name: Some(name.to_owned()),
+                animated,
+            },
+            None => Self {
+                name: (!text.is_empty()).then(|| text.to_owned()),
+                ..Self::default()
+            },
+        }
     }
 }
 
@@ -761,7 +849,14 @@ mod tests {
         };
         assert_eq!(change.locale.as_deref(), Some("it"));
         page.input(CommunityInput::Updates(None));
-        assert!(page.problem().is_some());
+        page.input(CommunityInput::SafetyChannel("3".into()));
+        page.input(CommunityInput::Description("a".repeat(301)));
+        let Some(ServerSettingsChange::Community(change)) = page.change() else {
+            panic!("a change");
+        };
+        assert_eq!(change.updates_channel, Some(None), "as Discord's None");
+        assert_eq!(change.safety_channel.as_deref(), Some("3"));
+        assert_eq!(change.description.map(|text| text.len()), Some(300));
         assert!(
             page.input(CommunityInput::DisableConfirm).is_none(),
             "asks first"
@@ -782,7 +877,7 @@ mod tests {
             CommunityInput::DefaultChannel("5".into()),
             1_700_000_000_000,
         );
-        page.input(CommunityInput::AddPrompt, 1_700_000_000_000);
+        page.input(CommunityInput::AddPrompt(true), 1_700_000_000_000);
         assert_eq!(page.open, Some(0));
         assert!(page.problem().is_some(), "no title yet");
         page.input(CommunityInput::PromptTitle("Pick".into()), 0);
@@ -800,8 +895,66 @@ mod tests {
         assert!(page.change().is_some());
         page.input(CommunityInput::OptionChannel(0, "6".into()), 0);
         assert!(page.draft.prompts[0].options[0].channels.is_empty());
+        page.input(CommunityInput::OptionEmoji(0, "<a:pog:42>".into()), 0);
+        let option = &page.draft.prompts[0].options[0];
+        assert_eq!(option.emoji_id.as_deref(), Some("42"));
+        assert_eq!(option.emoji_name.as_deref(), Some("pog"));
+        assert!(option.emoji_animated);
+        page.input(CommunityInput::AddPrompt(false), 1_700_000_000_000);
+        assert!(!page.draft.prompts[1].in_onboarding, "asked after joining");
+        page.input(CommunityInput::MovePrompt(1, 0), 0);
+        assert_eq!(page.draft.prompts[1].title, "Pick");
+        page.input(CommunityInput::RemovePrompt(1), 0);
         page.input(CommunityInput::RemovePrompt(0), 0);
         assert!(page.draft.prompts.is_empty() && page.open.is_none());
+    }
+
+    #[test]
+    fn onboarding_turns_on_with_seven_channels_and_asks_four_before() {
+        let mut page = OnboardingPage::new(OnboardingSetup::default());
+        for id in 0..6 {
+            page.input(CommunityInput::DefaultChannel(id.to_string()), 0);
+        }
+        assert_eq!(page.problem(), None, "it may be prepared while off");
+        page.input(CommunityInput::OnboardingEnabled, 0);
+        assert!(page.problem().is_some(), "six aren't enough");
+        page.input(CommunityInput::DefaultChannel("6".into()), 0);
+        assert_eq!(page.problem(), None);
+        // One that's on already may be saved with fewer.
+        let mut on = OnboardingPage::new(page.draft.clone());
+        on.input(CommunityInput::DefaultChannel("6".into()), 0);
+        assert_eq!(on.problem(), None);
+
+        for _ in 0..5 {
+            page.input(CommunityInput::AddPrompt(true), 1_700_000_000_000);
+        }
+        assert_eq!(page.draft.prompts.len(), ONBOARDING_BEFORE);
+        page.input(CommunityInput::AddPrompt(false), 1_700_000_000_000);
+        page.input(CommunityInput::PromptFlag(PromptFlag::InOnboarding), 0);
+        assert!(!page.draft.prompts[4].in_onboarding, "no fifth");
+        page.input(CommunityInput::OpenPrompt(0), 0);
+        page.input(CommunityInput::PromptFlag(PromptFlag::InOnboarding), 0);
+        page.input(CommunityInput::OpenPrompt(4), 0);
+        page.input(CommunityInput::PromptFlag(PromptFlag::InOnboarding), 0);
+        assert!(page.draft.prompts[4].in_onboarding, "one made room");
+    }
+
+    #[test]
+    fn answers_channels_count_only_in_the_advanced_mode() {
+        let mut setup = OnboardingSetup {
+            default_channels: vec!["1".into(), "2".into()],
+            prompts: vec![OnboardingPrompt {
+                options: vec![OnboardingOption {
+                    channels: vec!["2".into(), "3".into()],
+                    ..OnboardingOption::default()
+                }],
+                ..OnboardingPrompt::default()
+            }],
+            ..OnboardingSetup::default()
+        };
+        assert_eq!(setup.counted().len(), 2);
+        setup.mode = 1;
+        assert_eq!(setup.counted().len(), 3, "each once");
     }
 
     #[test]
@@ -812,8 +965,19 @@ mod tests {
         }
         assert_eq!(page.draft.channels.len(), WELCOME_CHANNELS);
         assert!(page.problem().is_some(), "undescribed");
-        page.input(CommunityInput::WelcomeMove(0, false));
-        assert_eq!(page.draft.channels[0].channel, "1");
+        page.input(CommunityInput::WelcomeMove(0, 2));
+        let order: Vec<&str> = page
+            .draft
+            .channels
+            .iter()
+            .map(|channel| channel.channel.as_str())
+            .collect();
+        assert_eq!(order, ["1", "2", "0", "3", "4"]);
+        page.input(CommunityInput::WelcomeChannelEmoji(0, "<:pog:42>".into()));
+        assert_eq!(page.draft.channels[0].emoji_id.as_deref(), Some("42"));
+        page.input(CommunityInput::WelcomeChannelEmoji(0, String::new()));
+        assert_eq!(page.draft.channels[0].emoji_id, None);
+        assert_eq!(page.draft.channels[0].emoji_name, None);
         page.input(CommunityInput::WelcomeRemove(4));
         assert_eq!(page.draft.channels.len(), 4);
     }
@@ -821,12 +985,14 @@ mod tests {
     #[test]
     fn a_template_is_generated_edited_and_deleted() {
         let mut page = TemplatePage::new(vec![]);
+        assert!(!page.unsaved());
         assert_eq!(
             page.input(CommunityInput::TemplateSave),
             None,
             "a title first"
         );
         page.input(CommunityInput::TemplateName(" Crew ".into()));
+        assert!(page.unsaved());
         assert_eq!(
             page.input(CommunityInput::TemplateSave),
             Some(TemplateAction::Create {

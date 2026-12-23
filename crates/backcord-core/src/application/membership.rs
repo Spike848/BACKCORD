@@ -211,9 +211,13 @@ impl Application {
         } else {
             MembershipStep::Nothing
         };
+        // With no question to answer, a server just joined still says which
+        // channels its new members follow.
+        let defaults = (!dialog.asked && gate.questions.is_empty() && !gate.defaults.is_empty())
+            .then(|| gate.defaults.clone());
         if dialog.step == MembershipStep::Nothing && !dialog.asked {
             self.state.membership = None;
-            return vec![];
+            return self.follow_defaults(server, defaults);
         }
         dialog.answers = vec![MemberAnswer::Nothing; gate.form.len()];
         dialog.chosen.clone_from(&gate.chosen);
@@ -229,10 +233,95 @@ impl Application {
         }
         dialog.gate = Some(gate);
         if !skip {
-            return vec![];
+            return self.follow_defaults(server, defaults);
         }
+        self.onboarding_answers()
+    }
+
+    /// Follows the channels a server without questions gives its new
+    /// members.
+    fn follow_defaults(&self, server: String, defaults: Option<Vec<String>>) -> Vec<Effect> {
+        let Some((flags, follow)) =
+            defaults.and_then(|channels| self.follow_given(&server, true, channels))
+        else {
+            return vec![];
+        };
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::ShowAllChannels {
+                server,
+                flags,
+                follow,
+            },
+        ))]
+    }
+
+    /// The server's flags and the channels' that put `channels` in the
+    /// channel list, as Discord's client leaves a server once its
+    /// onboarding is done: one just `joined` lists only those, Show All
+    /// Channels off; one that lists only the channels followed gets the new
+    /// ones too. None when nothing changes.
+    fn follow_given(
+        &self,
+        server: &str,
+        joined: bool,
+        channels: Vec<String>,
+    ) -> Option<(u64, Vec<(String, u64)>)> {
+        #[cfg(feature = "discord")]
+        {
+            // One just joined may not be listed yet: its settings are
+            // Discord's default ones.
+            let settings = self
+                .discord_place(server)
+                .map(|(known, _, _)| known.marks.notifications.clone())
+                .unwrap_or_default();
+            if !joined && !settings.follows_only() {
+                return None;
+            }
+            let mut follow: Vec<(String, u64)> = Vec::new();
+            for channel in channels {
+                let known = settings.of(&channel);
+                if !known.followed() && follow.iter().all(|(listed, _)| *listed != channel) {
+                    let flags = known.follow_flags(true);
+                    follow.push((channel, flags));
+                }
+            }
+            (!follow.is_empty()).then(|| (settings.show_all_flags(false), follow))
+        }
+        #[cfg(not(feature = "discord"))]
+        {
+            let _ = (server, joined, channels);
+            None
+        }
+    }
+
+    /// Sends the choices of the dialog, and the channels they give to
+    /// follow: for a server just joined its default ones too, and later
+    /// only those of the choices not picked before.
+    fn onboarding_answers(&self) -> Vec<Effect> {
+        let Some(dialog) = &self.state.membership else {
+            return vec![];
+        };
+        let joined = !dialog.asked;
+        let channels: Vec<String> = dialog.gate.as_ref().map_or_else(Vec::new, |gate| {
+            let given = gate
+                .questions
+                .iter()
+                .flat_map(|question| &question.options)
+                .filter(|option| {
+                    dialog.chosen.contains(&option.id)
+                        && (joined || !gate.chosen.contains(&option.id))
+                })
+                .flat_map(|option| &option.channels);
+            gate.defaults
+                .iter()
+                .filter(|_| joined)
+                .chain(given)
+                .cloned()
+                .collect()
+        });
         vec![Effect::Backend(Command::Discord(
             DiscordCommand::AnswerOnboarding {
+                follow: self.follow_given(&dialog.server, joined, channels),
                 server: dialog.server.clone(),
                 chosen: dialog.chosen.clone(),
             },
@@ -356,12 +445,7 @@ impl Application {
         }
         dialog.sending = true;
         dialog.error = None;
-        vec![Effect::Backend(Command::Discord(
-            DiscordCommand::AnswerOnboarding {
-                server: dialog.server.clone(),
-                chosen: dialog.chosen.clone(),
-            },
-        ))]
+        self.onboarding_answers()
     }
 
     pub(super) fn onboarding_answered(&mut self, server: String, result: Result<(), String>) {
@@ -465,10 +549,17 @@ impl Application {
             .state
             .server_guide
             .as_mut()
-            .filter(|dialog| dialog.loading && dialog.server == server)
+            .filter(|dialog| dialog.server == server)
         else {
             return;
         };
+        if !dialog.loading {
+            // The same guide, its authors named since.
+            if let (Some(shown), Ok(Some(guide))) = (&mut dialog.guide, result) {
+                shown.authors = guide.authors;
+            }
+            return;
+        }
         dialog.loading = false;
         match result {
             Ok(guide) => dialog.guide = guide,
@@ -485,7 +576,45 @@ impl Application {
         let Some(guild) = discord::parse_server(&dialog.server) else {
             return vec![];
         };
-        self.dispatch(Action::Open(discord::room_id(guild, &channel)))
+        let room = discord::room_id(guild, &channel);
+        // A task to visit a channel is done as it opens, one to talk there
+        // once a message goes.
+        let task = dialog.guide.as_ref().and_then(|guide| {
+            guide
+                .actions
+                .iter()
+                .find(|task| task.channel == channel && !task.done)
+        });
+        self.state.guide_task = task.filter(|task| task.chat).map(|_| room.clone());
+        let visited = task.is_some_and(|task| !task.chat);
+        let mut effects = self.dispatch(Action::Open(room.clone()));
+        if visited && self.state.selected.as_deref() == Some(room.as_str()) {
+            effects.push(Effect::Backend(Command::Discord(
+                DiscordCommand::GuideTaskDone {
+                    server: dialog.server.clone(),
+                    channel,
+                },
+            )));
+        }
+        effects
+    }
+
+    /// The Server Guide's task done by talking in `room`, if one waits for
+    /// it, once `effects` send a message there.
+    pub(super) fn guide_talked(&mut self, room: &str, effects: &mut Vec<Effect>) {
+        let sends = |effect: &Effect| matches!(effect, Effect::Backend(Command::Send { room: to, .. }) if to == room);
+        if self.state.guide_task.as_deref() != Some(room) || !effects.iter().any(sends) {
+            return;
+        }
+        self.state.guide_task = None;
+        if let Some((guild, channel)) = discord::parse_room(room) {
+            effects.push(Effect::Backend(Command::Discord(
+                DiscordCommand::GuideTaskDone {
+                    server: discord::server_id(guild),
+                    channel: channel.to_owned(),
+                },
+            )));
+        }
     }
 
     /// Opens the server in Discord's web app, where its form waits, when
@@ -539,6 +668,7 @@ mod no_onboarding_tests {
                 question("q3", true, &["d", "e"]),
             ],
             chosen: vec!["e".into()],
+            defaults: vec![],
         };
         assert_eq!(skipped_choices(&gate), ["e", "a"]);
     }

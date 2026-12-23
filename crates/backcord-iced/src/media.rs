@@ -14,7 +14,13 @@ use iced::{
     widget::{Space, container, stack, text},
 };
 
-use crate::{app::Message, fonts::BOLD, style::rounded, widgets::Pic};
+use crate::{
+    app::Message,
+    fonts::BOLD,
+    pictures::Icon,
+    style::rounded,
+    widgets::{Pic, come},
+};
 
 /// A gallery's two-across tiles (half its width) and the gap between
 /// them, as Discord's client lays out several pictures.
@@ -22,7 +28,9 @@ pub const TILE: f32 = 273.0;
 pub const TILE_GAP: f32 = 4.0;
 /// A spoiler's blur: the picture averaged down to this many pixels across,
 /// drawn large.
-const BLUR_SIDE: u32 = 10;
+pub const BLUR_SIDE: u32 = 10;
+/// A placeholder's longer side, in pixels.
+const PLACEHOLDER: f32 = 32.0;
 /// The spoiler cover's dimming.
 const COVER_DIM: Color = Color::from_rgba8(0, 0, 0, 0x59 as f32 / 255.0);
 
@@ -35,31 +43,81 @@ pub enum Fit {
     Contain,
 }
 
+/// What hides a picture, blurred under it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cover {
+    /// Its sender's spoiler mark, or a plugin's: a click shows it.
+    Spoiler,
+    /// Discord marked it as sensitive and the account's filters blur it: a
+    /// click shows it.
+    Sensitive,
+    /// The account's filters block it: nothing here shows it.
+    Blocked,
+}
+
+impl Cover {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Spoiler => backcord_iced_kit::i18n::tr("SPOILER"),
+            Self::Sensitive => backcord_iced_kit::i18n::tr("SENSITIVE"),
+            Self::Blocked => backcord_iced_kit::i18n::tr("BLOCKED"),
+        }
+    }
+}
+
+/// The narrowest a cover shows its word at; under it, a crossed eye.
+const WORD_ROOM: f32 = 120.0;
+
 /// A picture in a box.
 pub struct Shot<'a> {
     /// The core's picture; none while it comes.
     pub picture: Option<&'a Arc<Picture>>,
+    /// A tiny blurred copy to show in its place while it comes.
+    pub placeholder: Option<&'a Arc<Picture>>,
     pub size: Size,
     pub fit: Fit,
     pub radius: f32,
-    /// Under a spoiler's cover.
-    pub covered: bool,
+    /// Under a spoiler's cover, or a filter's.
+    pub cover: Option<Cover>,
     /// Its ground shows in its place while it comes (or its copy at this
     /// size is made); a sticker has none. Once drawn, a picture's
     /// see-through parts show what is behind its box, as Discord's do.
     pub ground: bool,
+    /// Which picture it is, for one that fades in over its placeholder the
+    /// first time it's seen (`widgets::come::reveal`), and how long it
+    /// waits to.
+    pub comes: Option<(u64, std::time::Duration)>,
 }
 
 impl<'a> Shot<'a> {
     pub fn new(picture: Option<&'a Arc<Picture>>, size: Size) -> Self {
         Self {
             picture,
+            placeholder: None,
             size,
             fit: Fit::Cover,
             radius: 0.0,
-            covered: false,
+            cover: None,
             ground: true,
+            comes: None,
         }
+    }
+
+    /// Fades in the first time `key` is seen.
+    pub fn comes(self, key: &impl std::hash::Hash) -> Self {
+        self.comes_after(key, 0)
+    }
+
+    /// As [`Shot::comes`], a little after the `place` tiles before it.
+    pub fn comes_after(mut self, key: &impl std::hash::Hash, place: usize) -> Self {
+        let wait = std::time::Duration::from_millis(12 * (place % 8) as u64);
+        self.comes = Some((crate::widgets::motion::key(key), wait));
+        self
+    }
+
+    pub fn placeholder(mut self, placeholder: Option<&'a Arc<Picture>>) -> Self {
+        self.placeholder = placeholder;
+        self
     }
 
     pub fn fit(mut self, fit: Fit) -> Self {
@@ -72,8 +130,13 @@ impl<'a> Shot<'a> {
         self
     }
 
-    pub fn covered(mut self, covered: bool) -> Self {
-        self.covered = covered;
+    /// Under a spoiler's cover while `covered`.
+    pub fn covered(self, covered: bool) -> Self {
+        self.cover(covered.then_some(Cover::Spoiler))
+    }
+
+    pub fn cover(mut self, cover: Option<Cover>) -> Self {
+        self.cover = cover;
         self
     }
 
@@ -151,7 +214,10 @@ impl Gallery {
     }
 
     fn scaled(self, scale: f32) -> Self {
-        let whole = |side: f32| (side * scale).floor().max(1.0);
+        // A side is never nothing; a place may be: the first column and row
+        // stay at the gallery's corner.
+        let place = |at: f32| (at * scale).floor();
+        let whole = |side: f32| place(side).max(1.0);
         Self {
             cells: self
                 .cells
@@ -160,7 +226,7 @@ impl Gallery {
                     (
                         index,
                         Rectangle::new(
-                            iced::Point::new(whole(cell.x), whole(cell.y)),
+                            iced::Point::new(place(cell.x), place(cell.y)),
                             Size::new(whole(cell.width), whole(cell.height)),
                         ),
                     )
@@ -256,14 +322,19 @@ pub fn loading(attachment: &Attachment) -> bool {
         && !attachment.preview_failed
 }
 
-/// The size a preview shows at: its picture's, else the size the sender
-/// gave fitted to the preview box as the core decodes to it, else the
-/// preview box's width by 200.
+/// The size a preview shows at: the one it was asked for at, so it takes no
+/// other room once it comes; else its picture's, or the size the sender
+/// gave, fitted to the preview box; else that box's width by 200.
 pub fn coming_size(attachment: &Attachment) -> Size {
-    if let Some(picture) = &attachment.preview {
-        return Size::new(picture.width as f32, picture.height as f32);
+    if let Some((width, height)) = attachment.shown_size {
+        return Size::new(width as f32, height as f32);
     }
-    let Some((width, height)) = attachment.dimensions else {
+    let known = attachment
+        .preview
+        .as_ref()
+        .map(|picture| (picture.width, picture.height))
+        .or(attachment.dimensions);
+    let Some((width, height)) = known else {
         return Size::new(chat::PREVIEW_WIDTH as f32, 200.0);
     };
     let scale = f64::min(
@@ -277,19 +348,47 @@ pub fn coming_size(attachment: &Attachment) -> Size {
     Size::new(side(width), side(height))
 }
 
+/// The size in pixels to draw a still at that shows at `shown` units, `scale`
+/// pixels each: its own when that's what it takes, up to rounding; those
+/// pixels when it has them, for a sharp copy; its own again when it falls
+/// short of them but has its place's shape, which the renderer then
+/// stretches once; else `shown`, stretched.
+fn drawn_size(picture: (u32, u32), shown: (u32, u32), scale: f32) -> (u32, u32) {
+    if scale <= 1.0 {
+        return shown;
+    }
+    let pixels = |side: u32| (side as f32 * scale).round() as u32;
+    let wanted = (pixels(shown.0), pixels(shown.1));
+    if picture.0.abs_diff(wanted.0) <= 2 && picture.1.abs_diff(wanted.1) <= 2 {
+        picture
+    } else if picture.0 >= wanted.0 && picture.1 >= wanted.1 {
+        wanted
+    } else if picture.0 >= shown.0
+        && picture.1 >= shown.1
+        && crate::animated::same_shape(picture, shown)
+    {
+        picture
+    } else {
+        shown
+    }
+}
+
 impl<'a> crate::ctx::Ctx<'a> {
     /// A picture in its box: the core's own pixels when it fills the box
     /// at its own size, else a copy at the box's size (made off the window's
-    /// thread; until then what the last view drew of it, stretched, or its
-    /// ground for one not drawn before); a moving one plays.
+    /// thread; until then what the last view drew of it, stretched, or for
+    /// one not drawn before, the picture itself where it has its place's
+    /// shape, else its placeholder); a moving one plays.
     pub fn shot(self, shot: Shot<'_>) -> Element<'a, Message> {
         let Shot {
             picture,
+            placeholder,
             size,
             fit,
             radius,
-            covered,
+            cover,
             ground,
+            comes,
         } = shot;
         let shown = picture.filter(|picture| picture.width > 0 && picture.height > 0);
         // Where the picture goes in its box: the whole box, or for Contain
@@ -315,11 +414,16 @@ impl<'a> crate::ctx::Ctx<'a> {
             _ => Rectangle::with_size(size),
         };
         let (width, height) = (at.width as u32, at.height as u32);
+        let made = shown.map_or((width, height), |picture| {
+            drawn_size((picture.width, picture.height), (width, height), self.scale)
+        });
         // A picture drawn takes its ground's place: its see-through parts
         // show what is behind it, as Discord's do.
-        let mut hidden = false;
+        let hidden;
+        // Whether that's the picture itself.
+        let mut real = false;
         let inner: Element<'_, Message> = match shown {
-            Some(picture) if covered => {
+            Some(picture) if cover.is_some() => {
                 // Averaged down to a few pixels and drawn large: a blur.
                 let side = BLUR_SIDE.min(picture.width.max(picture.height));
                 let scale = picture.width.max(picture.height) as f32 / side as f32;
@@ -327,12 +431,13 @@ impl<'a> crate::ctx::Ctx<'a> {
                     ((picture.width as f32 / scale).ceil() as u32).max(1),
                     ((picture.height as f32 / scale).ceil() as u32).max(1),
                 );
-                match self
+                // Taken before what follows, which may use the fitter too.
+                let blur = self
                     .pictures
                     .fitter
                     .borrow_mut()
-                    .get(picture, small.0, small.1, false)
-                {
+                    .get(picture, small.0, small.1, false);
+                match blur {
                     Some(blur) => {
                         hidden = true;
                         Pic::new(blur, size)
@@ -340,17 +445,34 @@ impl<'a> crate::ctx::Ctx<'a> {
                             .radius(radius)
                             .into()
                     }
-                    None => Space::new().width(size.width).height(size.height).into(),
+                    None => {
+                        let (inner, drawn) = self.coming(placeholder, size, radius);
+                        hidden = drawn;
+                        inner
+                    }
                 }
             }
             Some(picture) if picture.animation.is_some() && self.plays => {
                 hidden = true;
+                real = true;
+                // Its first frame until the player has one, so it never
+                // goes bare as it starts or goes on. No copy is made: one
+                // that a cover would stretch has none.
+                let fits = (picture.width, picture.height) == (width, height);
+                let still = (fits || fit != Fit::Cover).then(|| {
+                    self.pictures
+                        .previews
+                        .borrow_mut()
+                        .get(picture, crate::pictures::shared)
+                });
+                self.pictures.players.at_scale(self.scale);
                 self.pictures
                     .animated(picture, size, at, fit == Fit::Cover)
+                    .still(still)
                     .radius(radius)
                     .into()
             }
-            Some(picture) if (picture.width, picture.height) == (width, height) => {
+            Some(picture) if (picture.width, picture.height) == made => {
                 let handle = self
                     .pictures
                     .previews
@@ -363,27 +485,70 @@ impl<'a> crate::ctx::Ctx<'a> {
                     .borrow_mut()
                     .drew(picture, fit == Fit::Cover, &handle);
                 hidden = true;
+                real = true;
                 Pic::new(handle, size).at(at).radius(radius).into()
             }
             Some(picture) => {
-                match self.pictures.fitter.borrow_mut().get(
-                    picture,
-                    width,
-                    height,
-                    fit == Fit::Cover,
-                ) {
+                let mut fitter = self.pictures.fitter.borrow_mut();
+                // One that just stopped playing stays at the frame it was
+                // showing until its still's copy comes.
+                if picture.animation.is_some()
+                    && let Some(frame) = self.pictures.players.frame_of(picture)
+                {
+                    fitter.drew(picture, fit == Fit::Cover, &frame);
+                }
+                let copy = fitter.get(picture, made.0, made.1, fit == Fit::Cover);
+                drop(fitter);
+                // Drawn for the first time, the picture itself stands in
+                // where stretching it doesn't show, else its placeholder.
+                let copy = copy.or_else(|| {
+                    let own = (picture.width, picture.height);
+                    (fit == Fit::Contain || crate::animated::same_shape(own, (width, height))).then(
+                        || {
+                            self.pictures
+                                .previews
+                                .borrow_mut()
+                                .get(picture, crate::pictures::shared)
+                        },
+                    )
+                });
+                match copy {
                     Some(handle) => {
                         hidden = true;
+                        real = true;
                         Pic::new(handle, size).at(at).radius(radius).into()
                     }
-                    None => Space::new().width(size.width).height(size.height).into(),
+                    None => {
+                        let (inner, drawn) = self.coming(placeholder, size, radius);
+                        hidden = drawn;
+                        inner
+                    }
                 }
             }
-            None => Space::new().width(size.width).height(size.height).into(),
+            None => {
+                let (inner, drawn) = self.coming(placeholder, size, radius);
+                hidden = drawn;
+                inner
+            }
+        };
+        let inner = match comes.filter(|_| real) {
+            Some((key, wait)) => {
+                let under = if come::seen(key) {
+                    come::Under::default()
+                } else {
+                    come::Under {
+                        blur: self.blur(placeholder, size),
+                        ground: ground.then_some(self.look.theme.raised),
+                        radius,
+                    }
+                };
+                come::reveal(inner, key, wait, under)
+            }
+            None => inner,
         };
         let mut layers = stack![inner].width(size.width).height(size.height);
-        if covered {
-            layers = layers.push(self.spoiler_cover(radius));
+        if let Some(cover) = cover {
+            layers = layers.push(self.cover_over(cover, size.width, radius));
         }
         let boxed = container(layers).width(size.width).height(size.height);
         if !ground || hidden {
@@ -393,20 +558,56 @@ impl<'a> crate::ctx::Ctx<'a> {
         boxed.style(move |_| rounded(raised, radius)).into()
     }
 
+    /// What shows in a picture's box while it comes: its placeholder, cut
+    /// to the box's shape and drawn large, a blur of what comes, or nothing;
+    /// and whether anything does.
+    fn coming(
+        self,
+        placeholder: Option<&Arc<Picture>>,
+        size: Size,
+        radius: f32,
+    ) -> (Element<'a, Message>, bool) {
+        match self.blur(placeholder, size) {
+            Some(blur) => (Pic::new(blur, size).radius(radius).into(), true),
+            None => (
+                Space::new().width(size.width).height(size.height).into(),
+                false,
+            ),
+        }
+    }
+
+    /// A placeholder cut to a box's shape, to draw as large as it.
+    fn blur(
+        self,
+        placeholder: Option<&Arc<Picture>>,
+        size: Size,
+    ) -> Option<iced::advanced::image::Handle> {
+        let small = PLACEHOLDER / size.width.max(size.height).max(1.0);
+        let side = |side: f32| ((side * small).round() as u32).max(1);
+        placeholder.and_then(|blur| self.fit(blur, side(size.width), side(size.height), true))
+    }
+
     /// A spoiler's cover over a picture: the picture dimmed, "SPOILER" on a
     /// pill.
     pub fn spoiler_cover(self, radius: f32) -> Element<'a, Message> {
+        self.cover_over(Cover::Spoiler, f32::INFINITY, radius)
+    }
+
+    /// What hides a picture `width` across: the picture dimmed, and why on
+    /// a pill; a small picture's filter shows as a crossed eye.
+    fn cover_over(self, cover: Cover, width: f32, radius: f32) -> Element<'a, Message> {
+        if cover != Cover::Spoiler && width < WORD_ROOM {
+            return container(self.look.glyph(Icon::EyeOff, 20, Color::WHITE))
+                .center(Length::Fill)
+                .style(move |_| rounded(COVER_DIM, radius))
+                .into();
+        }
         container(
-            container(
-                text(backcord_iced_kit::i18n::tr("SPOILER"))
-                    .size(14)
-                    .font(BOLD)
-                    .color(Color::WHITE),
-            )
-            .padding([0, 12])
-            .height(28)
-            .align_y(Alignment::Center)
-            .style(|_| rounded(crate::style::SMOKE, 14)),
+            container(text(cover.word()).size(14).font(BOLD).color(Color::WHITE))
+                .padding([0, 12])
+                .height(28)
+                .align_y(Alignment::Center)
+                .style(|_| rounded(crate::style::SMOKE, 14)),
         )
         .center(Length::Fill)
         .style(move |_| rounded(COVER_DIM, radius))
@@ -429,12 +630,15 @@ mod tests {
             dimensions: Some((width, height)),
             preview: None,
             preview_failed: false,
+            placeholder: None,
+            shown_size: None,
             placement: Placement::Message,
             spoiler: false,
             video: false,
             gif: None,
             url: None,
             description: None,
+            ..Default::default()
         };
         let (small, wide) = (sized(100, 50), sized(4000, 1000));
         let room = 400.0;
@@ -446,6 +650,74 @@ mod tests {
         assert_eq!(cell.y, small_size.height + TILE_GAP);
         assert!(cell.width <= room);
         assert_eq!(gallery.size.height, cell.y + cell.height);
+    }
+
+    /// A mosaic narrowed to its room starts at the gallery's corner and
+    /// stays inside it.
+    #[test]
+    fn a_narrowed_mosaic_keeps_its_corner_and_its_room() {
+        let (boxes, size) = mosaic(4);
+        let gallery = Gallery {
+            cells: boxes.into_iter().enumerate().collect(),
+            size,
+        }
+        .scaled(0.37);
+        assert_eq!(gallery.cells[0].1.position(), iced::Point::ORIGIN);
+        for (index, cell) in &gallery.cells {
+            assert!(
+                cell.x + cell.width <= gallery.size.width
+                    && cell.y + cell.height <= gallery.size.height,
+                "{index}: {cell:?} in {:?}",
+                gallery.size
+            );
+        }
+    }
+
+    /// A picture takes the same room coming as come, however many pixels it
+    /// comes with.
+    #[test]
+    fn a_picture_takes_its_room_before_it_comes() {
+        let mut attachment = Attachment {
+            name: "a.png".into(),
+            size: None,
+            image: true,
+            dimensions: Some((1600, 1200)),
+            preview: None,
+            preview_failed: false,
+            placeholder: None,
+            shown_size: Some((400, 300)),
+            placement: Placement::Embed(0),
+            spoiler: false,
+            video: false,
+            gif: None,
+            url: None,
+            description: None,
+            ..Default::default()
+        };
+        assert_eq!(coming_size(&attachment), Size::new(400.0, 300.0));
+        attachment.preview = Some(Arc::new(Picture {
+            width: 800,
+            height: 600,
+            ..Default::default()
+        }));
+        assert_eq!(coming_size(&attachment), Size::new(400.0, 300.0));
+        // One nobody gave a size for is fitted to the preview box.
+        attachment.shown_size = None;
+        assert_eq!(coming_size(&attachment), Size::new(533.0, 400.0));
+    }
+
+    #[test]
+    fn stills_are_drawn_at_the_displays_pixels_when_they_have_them() {
+        // 100%: a copy at the size it shows.
+        assert_eq!(drawn_size((550, 400), (273, 273), 1.0), (273, 273));
+        // 150%: its own pixels, a pixel off by rounding.
+        assert_eq!(drawn_size((825, 463), (550, 309), 1.5), (825, 463));
+        // A tile's pixels, and too few for them: its own, stretched once,
+        // where it has the tile's shape.
+        assert_eq!(drawn_size((825, 600), (273, 273), 1.5), (410, 410));
+        assert_eq!(drawn_size((300, 300), (273, 273), 1.5), (300, 300));
+        assert_eq!(drawn_size((400, 300), (273, 273), 1.5), (273, 273));
+        assert_eq!(drawn_size((200, 200), (273, 273), 1.5), (273, 273));
     }
 
     /// Discord's rows for each count, every box inside the mosaic's

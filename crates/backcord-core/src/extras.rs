@@ -220,6 +220,7 @@ fn says(body: &str, word: &str) -> bool {
 static HIDDEN_PEOPLE: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
 
 /// Client Side Block: on with the ids as Settings has them.
+#[cfg(feature = "discord")]
 pub fn set_hidden_people(on: bool, list: &str) {
     let ids = if on {
         crate::message_log::ids(list)
@@ -509,6 +510,7 @@ thread_local! {
 static IGNORED_CALLERS: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
 
 /// Ignore Calls: on with the ids as Settings has them.
+#[cfg(feature = "discord")]
 pub fn set_ignored_callers(on: bool, list: &str) {
     let ids = if on {
         crate::message_log::ids(list)
@@ -870,12 +872,20 @@ fn relationship_bits() -> u8 {
 
 /// Relationship Notifier for this test's thread alone.
 #[cfg(test)]
+#[cfg_attr(
+    not(feature = "discord"),
+    allow(dead_code, reason = "only Discord uses it")
+)]
 pub(crate) fn test_relationship_alerts(kinds: Kinds) {
     TEST_RELATIONSHIPS.with(|told| told.set(kinds.bits()));
 }
 
 /// Message Logger for this test's thread alone.
 #[cfg(test)]
+#[cfg_attr(
+    not(feature = "discord"),
+    allow(dead_code, reason = "only Discord uses it")
+)]
 pub(crate) fn test_message_logger(on: bool) {
     TEST_LOGGER.with(|logger| logger.set(Some(on)));
 }
@@ -934,6 +944,10 @@ pub fn fake_nitro() -> FakeNitro {
 
 /// Fake Nitro for this test's thread alone.
 #[cfg(test)]
+#[cfg_attr(
+    not(feature = "discord"),
+    allow(dead_code, reason = "only Discord uses it")
+)]
 pub(crate) fn test_fake_nitro(settings: FakeNitro) {
     TEST_FAKE_NITRO.with(|fake| fake.set(settings));
 }
@@ -1449,7 +1463,7 @@ pub fn emoji_allowed(emoji: &str, shortcode: &str) -> bool {
         .any(|word| word == emoji || word.eq_ignore_ascii_case(shortcode))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "discord"))]
 mod ignore_calls_tests {
     #[test]
     fn ignore_calls_matches_people_and_groups_only_while_on() {

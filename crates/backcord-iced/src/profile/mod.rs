@@ -5,13 +5,16 @@
 //!
 //! [`look`] works out what a profile shows once each time the core's view
 //! of it changes; `body` draws the card in each of its three places;
-//! `full` the full profile's tabs; `activity` an activity's card;
+//! `bump` what stands before a blocked or ignored person's;
+//! `full` the full profile's tabs and [`wishlist`] its Wishlist's;
+//! `activity` an activity's card;
 //! [`editor`] the profile editor, drawn with the card's parts,
 //! [`name_style`] its Display Name Style window and [`typing_style`] its
 //! Custom Typing Indicator window.
 
 pub(crate) mod activity;
 pub mod body;
+mod bump;
 mod cosmetic;
 pub(crate) use cosmetic::{cycle_time, layer_shown, next_change};
 pub mod editor;
@@ -19,6 +22,7 @@ mod full;
 pub mod look;
 pub mod name_style;
 pub mod typing_style;
+pub(crate) mod wishlist;
 
 use crate::widgets::scroll_view;
 use std::{cell::RefCell, collections::HashMap, sync::Arc};
@@ -30,7 +34,7 @@ use backcord_core::{
 use iced::{
     Element, Length, Point, Task,
     advanced::{graphics::text::Version, image::Handle},
-    widget::{column, container, mouse_area, opaque, stack},
+    widget::{column, container, opaque, stack},
 };
 
 use crate::{
@@ -40,7 +44,10 @@ use crate::{
     looks, paint,
     pictures::shared,
     style::{card_shadow, scrollbar},
-    widgets::Place,
+    widgets::{
+        Place,
+        come::{self, Arrivals, How},
+    },
 };
 use look::{Look, Tab};
 
@@ -53,6 +60,14 @@ const PANEL_INSET: f32 = 8.0;
 /// The panel's View Full Profile button, and the room it keeps.
 const PANEL_BUTTON: f32 = 40.0;
 const PANEL_FOOT: f32 = 56.0;
+/// The card's edge under what scrolls in it, as tall as its corners are
+/// round: whatever it's scrolled to, nothing runs into them.
+const FOOT: f32 = 12.0;
+/// The full profile's card, for the tests.
+pub(crate) const SIDE_CARD: &str = "profile-side-card";
+/// What scrolls in it, and the note with its title, for them too.
+pub(crate) const SIDE_BODY: &str = "profile-side-body";
+pub(crate) const NOTE_BOX: &str = "profile-note-box";
 /// The message box's id, and the note's.
 pub const MESSAGE_FIELD: &str = "profile-message";
 pub const NOTE_FIELD: &str = "profile-note";
@@ -98,6 +113,13 @@ pub enum Event {
     /// DM's panel.
     Enlarge(Option<Tab>, bool),
     Close,
+    /// Show Profile, on what stands before a blocked or ignored person's;
+    /// the second, on the panel beside their DM.
+    Reveal,
+    RevealPanel,
+    /// Try Again, when Discord didn't share the rest of a profile: the
+    /// panel's beside a DM, or the card's.
+    Retry(bool),
     /// What a one-to-one DM's opening does about its person, by their id.
     Relate(String, Relate),
     Message(String),
@@ -118,6 +140,12 @@ pub enum Event {
     Note(String),
     SaveNote,
     Tab(Tab),
+    /// The Shop, on a wishlist's item by its SKU, or at its top.
+    OpenShop(Option<String>),
+    /// Try Again, when a wishlist didn't load.
+    WishlistRetry,
+    /// A wishlist's tiles were scrolled.
+    WishlistScrolled(iced::widget::scrollable::Viewport),
     /// A mutual friend's profile: in full from the full profile.
     Friend(String),
     Server(String),
@@ -144,10 +172,6 @@ pub enum Event {
     /// Its View All Activity and Manage Privacy.
     AllActivity,
     ActivityPrivacy,
-    /// The pointer on the card (its decoration plays), on the docked one,
-    /// and on the status's bubble (it shows whole).
-    Pointed(bool),
-    PanelPointed(bool),
     /// Show all their roles, or only the first.
     Roles,
     /// Clickable Roles: a role's chip pressed, by its id: the card of who
@@ -180,6 +204,21 @@ pub(crate) const ACTIVITY_MENU: f32 = 170.0;
 pub struct Card {
     pub user: String,
     pub at: Point,
+    /// It opened before Discord's profile came, and has room to grow
+    /// without moving up.
+    grows: bool,
+}
+
+/// The height a card that's still to grow is placed for.
+const CARD_ROOM: f32 = 360.0;
+
+impl Card {
+    /// `content` where the card opened.
+    fn place<'a>(&self, content: Element<'a, Message>) -> Element<'a, Message> {
+        Place::new(content, self.at, 8.0)
+            .reserve(if self.grows { CARD_ROOM } else { 0.0 })
+            .into()
+    }
 }
 
 /// One picture's handles, by the size each is drawn at.
@@ -191,8 +230,9 @@ pub struct Shown {
     pub look: Look,
     /// Its pictures at the sizes it draws them, by address.
     pictures: RefCell<HashMap<String, Sizes>>,
-    /// The name drawn with its whole style, and what it was drawn of.
-    name: RefCell<Option<StyledName>>,
+    /// The name drawn with its whole style, at each size it shows at (the
+    /// editor's card and its tile), and what it was drawn of.
+    name: RefCell<Vec<StyledName>>,
     /// Pictures chosen in the editor and not yet sent, by the names its
     /// card gives them.
     picked: RefCell<HashMap<String, Arc<backcord_core::chat::Picture>>>,
@@ -201,6 +241,8 @@ pub struct Shown {
     /// It's the account's own card in its popover, whose menu has Edit
     /// Profile, so the card doesn't.
     popover: bool,
+    /// How its parts come in; none for one that only previews.
+    came: Option<Arrivals>,
 }
 
 impl Shown {
@@ -212,6 +254,62 @@ impl Shown {
             picked: Default::default(),
             avatar_colour: Default::default(),
             popover: false,
+            came: None,
+        }
+    }
+
+    /// One whose parts come in as it opens.
+    fn arriving(look: Look) -> Self {
+        Self {
+            came: Some(Arrivals::default()),
+            ..Self::new(look)
+        }
+    }
+
+    /// `what`, its part `id` ([`Arrivals::part`]), coming in after the
+    /// `order` before it.
+    fn part<'a>(
+        &'a self,
+        what: impl Into<Element<'a, Message>>,
+        id: u32,
+        order: u32,
+        how: How,
+    ) -> Element<'a, Message> {
+        match &self.came {
+            Some(came) => came.part(what, id, order, how),
+            None => what.into(),
+        }
+    }
+
+    /// `what`, which stands for its part `id` until it comes, and fades out
+    /// under it then ([`Arrivals::melts`]).
+    fn bone<'a>(&'a self, what: impl Into<Element<'a, Message>>, id: u32) -> Element<'a, Message> {
+        match &self.came {
+            Some(came) => came.bone(what, id),
+            None => what.into(),
+        }
+    }
+
+    /// `parts`, all its card's, with what stood for the late ones going
+    /// under them.
+    fn melts<'a>(&'a self, parts: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+        match &self.came {
+            Some(came) => came.melts(parts),
+            None => parts.into(),
+        }
+    }
+
+    /// Takes in its view changing to `view`: opened large its parts come in
+    /// again, and what was still being asked for comes in as it's there.
+    fn follow(&self, view: &ProfileView) {
+        let Some(came) = &self.came else {
+            return;
+        };
+        let before = &self.look.view;
+        if before.large != view.large {
+            came.restart();
+        } else if before.loading && !before.kept && !view.loading {
+            came.fill();
         }
     }
 }
@@ -244,8 +342,6 @@ pub struct Profiles {
     /// Whether `note` was typed in since it was the profile's: only then
     /// is it saved, and until then it follows the profile's as it loads.
     note_typed: bool,
-    pub pointed: bool,
-    pub panel_pointed: bool,
     /// All their roles show, not the first few and how many more.
     pub roles_open: bool,
     pub bubble: bool,
@@ -260,6 +356,10 @@ pub struct Profiles {
     pub account: Option<(Arc<chat::Profile>, Shown)>,
     /// The floating card, while it shows.
     pub card: Option<Card>,
+    /// The blocked or ignored person whose profile was asked for all the
+    /// same, by their id, until it closes; and the one beside their DM.
+    revealed: Option<String>,
+    panel_revealed: Option<String>,
 }
 
 impl Profiles {
@@ -269,14 +369,15 @@ impl Profiles {
             user: user.clone(),
             large: false,
         });
-        self.card = Some(Card { user, at });
+        let grows = cx.state().profile.as_ref().is_some_and(|view| view.loading);
+        self.card = Some(Card { user, at, grows });
         self.field.clear();
         self.status_reply = false;
-        self.unpoint_card();
+        self.restart_effect();
     }
 
-    /// The full profile's tab, once per tab and person: Board and Activity
-    /// ask Discord for what they show. The tab is settled as the
+    /// The full profile's tab, once per tab and person: Board, Activity and
+    /// Wishlist ask Discord for what they show. The tab is settled as the
     /// profile opens and as another person's shows in it, so a Board that
     /// comes with Discord's answer doesn't take over, and a chosen tab
     /// that goes falls back to the first for good.
@@ -302,6 +403,7 @@ impl Profiles {
         let tab = match tab {
             Tab::Activity => ProfileTab::Activity,
             Tab::Board => ProfileTab::Board,
+            Tab::Wishlist => ProfileTab::Wishlist,
             Tab::Friends | Tab::Servers => return,
         };
         cx.dispatch(Action::OpenProfileTab(tab));
@@ -343,6 +445,19 @@ impl Profiles {
     /// (`App::profile_event`).
     pub fn update(&mut self, event: Event, cx: &mut Cx<'_>) -> Task<Message> {
         match event {
+            Event::Reveal => {
+                self.revealed = self
+                    .shown
+                    .as_ref()
+                    .map(|shown| shown.look.profile().id.clone());
+            }
+            Event::RevealPanel => {
+                self.panel_revealed = self
+                    .panel
+                    .as_ref()
+                    .map(|shown| shown.look.profile().id.clone());
+            }
+            Event::Retry(panel) => cx.dispatch(Action::RetryProfile { panel }),
             Event::Enlarge(tab, panel) => {
                 self.save_note(cx);
                 self.tab = tab;
@@ -355,7 +470,7 @@ impl Profiles {
                     cx.dispatch(Action::EnlargeProfile);
                 }
                 self.card = None;
-                self.unpoint_card();
+                self.restart_effect();
             }
             Event::Close => {
                 self.save_note(cx);
@@ -467,15 +582,10 @@ impl Profiles {
             }
             // The root opens it, at the press (`App::profile_event`).
             Event::Role(_) => {}
-            Event::Pointed(pointed) => {
-                self.pointed = pointed;
-                cx.request(Request::Ask);
-                return self.point_effect(false, pointed, cx.state());
-            }
-            Event::PanelPointed(pointed) => {
-                self.panel_pointed = pointed;
-                cx.request(Request::Ask);
-                return self.point_effect(true, pointed, cx.state());
+            // Reduce motion holds effects still, with nothing to time.
+            Event::EffectTick(_) if cx.layout.prefs.reduce_motion == Some(true) => {
+                self.effect.held = true;
+                return Task::none();
             }
             Event::EffectTick(generation) => return self.effect_tick(generation, cx.state()),
             Event::Bubble(pointed) => {
@@ -530,7 +640,10 @@ impl Profiles {
                     });
                 }
             }
+            Event::WishlistRetry => cx.dispatch(Action::OpenProfileTab(ProfileTab::Wishlist)),
             Event::ActivityMenu(_)
+            | Event::OpenShop(_)
+            | Event::WishlistScrolled(_)
             | Event::AddRole(_)
             | Event::CopyMenu(_)
             | Event::BioMenu(_)
@@ -558,6 +671,9 @@ pub fn profile_sync(app: &mut App) -> Task<Message> {
     let state = &core.state;
     let panel_view = state.panel_profile.as_ref().filter(|_| state.profile_panel);
     app.profiles.shown = make_shown(core, shown, state.profile.as_ref(), None, link);
+    if app.profiles.shown.is_none() {
+        app.profiles.revealed = None;
+    }
     let live = panel_view
         .and(state.selected_room())
         .map(|room| look::Live {
@@ -566,11 +682,22 @@ pub fn profile_sync(app: &mut App) -> Task<Message> {
             activities: room.activities.clone(),
         });
     app.profiles.panel = make_shown(core, panel, panel_view, live, link);
+    if app.profiles.panel_revealed.as_ref()
+        != app
+            .profiles
+            .panel
+            .as_ref()
+            .map(|shown| &shown.look.profile().id)
+    {
+        app.profiles.panel_revealed = None;
+    }
     {
         let mut cx = crate::ctx::cx!(app);
         editor::follow(&mut app.profiles.editor, &mut cx);
     }
+    let card_effects = app.profiles.follow_card_effects(app.client.state());
     let account_effect = account_card_sync(app, link);
+    let editor_effect = app.profiles.follow_editor_effect(app.client.state());
     // The note follows the profile's while it isn't being written, and
     // starts again from the next person's: what was typed stays theirs.
     if let Some((profile, loading)) = app
@@ -598,9 +725,31 @@ pub fn profile_sync(app: &mut App) -> Task<Message> {
     }
     let mut cx = crate::ctx::cx!(app);
     app.profiles.tell_tab(&mut cx);
-    // The popover's effect began: its layers' times are asked for.
-    if account_effect {
-        return app.profiles.start_account_effect(app.client.state());
+    // Pictures play again with an effect shown: it plays on.
+    let resumed = effects_play(app) && std::mem::take(&mut app.profiles.effect.held);
+    // A card's, the popover's or the editor's effect began: its layers'
+    // times are asked for.
+    if card_effects || account_effect || editor_effect || resumed {
+        return app.profiles.time_effects(app.client.state());
+    }
+    Task::none()
+}
+
+/// Whether profiles' effects move: the window shows and pictures play.
+pub fn effects_play(app: &App) -> bool {
+    app.window_shows() && crate::pictures::plays(app)
+}
+
+/// A tick fell due while effects don't move: none is asked for till they do.
+pub fn hold_effects(app: &mut App) -> Task<Message> {
+    app.profiles.effect.held = true;
+    Task::none()
+}
+
+/// Effects move again after a hold: their layers' times are asked for.
+pub fn resume_effects(app: &mut App) -> Task<Message> {
+    if effects_play(app) && std::mem::take(&mut app.profiles.effect.held) {
+        return app.profiles.time_effects(app.client.state());
     }
     Task::none()
 }
@@ -625,6 +774,7 @@ fn account_card_sync(app: &mut App, link: u32) -> bool {
         && shown.look.spoofer == state.badge_spoofer
         && shown.look.larp == crate::larpcord::generation()
         && shown.look.status_stands(state)
+        && shown.look.presence == look::around(state, shown.look.profile(), None)
     {
         return false;
     }
@@ -633,9 +783,14 @@ fn account_card_sync(app: &mut App, link: u32) -> bool {
         ..Default::default()
     });
     let look = Look::new(state, &view, None, &[], link);
-    let mut shown = Shown::new(look);
+    let mut shown = Shown::arriving(look);
     shown.popover = true;
-    let opened = app.profiles.account.is_none();
+    // Made again as it changes, what's there stays.
+    let before = app.profiles.account.take();
+    let opened = before.is_none();
+    if let Some((_, before)) = before {
+        shown.came = before.came;
+    }
     app.profiles.account = Some((profile.clone(), shown));
     if opened {
         app.profiles.effect.account = Some(std::time::Instant::now());
@@ -654,7 +809,8 @@ pub(crate) fn account_card<'a>(
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let inks = inks(ctx, &shown.look, Mode::Card);
-    let body = crate::profile::body::profile_body(ctx, shown, Mode::Card, width, true);
+    let body = crate::profile::body::profile_body(ctx, shown, Mode::Card, width);
+    let body = container(body).padding(iced::Padding::ZERO.bottom(FOOT));
     let card = container(column![body, below])
         .width(width)
         .style(frame_style(inks, theme.line, 8.0, true));
@@ -715,6 +871,7 @@ fn make_shown(
             && shown.look.live == live
             && shown.look.spoofer == app.state.badge_spoofer
             && shown.look.status_stands(&app.state)
+            && shown.look.presence == look::around(&app.state, shown.look.profile(), live.as_ref())
     };
     if shown.as_ref().is_some_and(same) {
         return shown;
@@ -725,16 +882,22 @@ fn make_shown(
     };
     Some(match shown {
         Some(mut shown) if shown.look.view.profile.id == view.profile.id => {
+            shown.follow(view);
             shown.look = look();
             shown
         }
-        _ => Shown::new(look()),
+        _ => Shown::arriving(look()),
     })
 }
 
 /// The tab the full profile shows.
 pub fn profile_tab(ctx: crate::ctx::Ctx<'_>, look: &Look) -> Tab {
     ctx.profiles.tab_for(look)
+}
+
+/// The floating card's container, where Tab's places in it begin.
+fn tabs() -> iced::widget::Id {
+    iced::widget::Id::new(backcord_iced_kit::popover::POPUP)
 }
 
 /// The floating card, beside its list or message, as far up as the
@@ -746,10 +909,9 @@ pub fn card_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         .shown
         .as_ref()
         .filter(|shown| !shown.look.view.large)?;
-    // The card opens once Discord's profile is in, so it shows whole and in
-    // order the first time, not made again as the rest comes.
-    if shown.look.view.loading && !shown.look.view.kept && shown.look.view.note.is_none() {
-        return None;
+    if let Some(standing) = bump::standing(ctx, shown, ctx.profiles.revealed.as_ref()) {
+        let content = container(opaque(bump::view(ctx, shown, standing))).id(tabs());
+        return Some(card.place(crate::widgets::motion::grow(content)));
     }
     let limit = ctx.look.window.height - 16.0;
     // The Terminal theme's: plain lines, no decoration, frame or glass.
@@ -758,25 +920,31 @@ pub fn card_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
             scroll_view(crate::terminal::profile(ctx, shown, true))
                 .style(scrollbar(ctx.look.theme)),
         )
+        .id(tabs())
         .width(WIDTH)
         .max_height(limit);
-        let pointer = mouse_area(content)
-            .on_enter(Message::Profile(Event::Pointed(true)))
-            .on_exit(Message::Profile(Event::Pointed(false)));
-        return Some(Place::new(opaque(pointer), card.at, 8.0).into());
+        return Some(card.place(opaque(content)));
     }
-    let body =
-        crate::profile::body::profile_body(ctx, shown, Mode::Card, WIDTH, ctx.profiles.pointed);
+    // Its decoration and its effect play while it's open.
+    let body = crate::profile::body::profile_body(ctx, shown, Mode::Card, WIDTH);
+    let inks = inks(ctx, &shown.look, Mode::Card);
     let content = container(scroll_view(body).style(scrollbar(ctx.look.theme)))
+        .id(tabs())
         .width(WIDTH)
-        .max_height(limit);
-    // The card's frosted glass, as round as its frame (`profile_body`).
+        .max_height(limit)
+        .padding(iced::Padding::ZERO.bottom(FOOT))
+        .style(frame_style(inks, ctx.look.theme.edge, 12.0, true));
+    // The card's frosted glass, as round as its frame.
     let content = crate::backdrop::profile_frost(ctx, 12.0, content.into());
     let content = crate::profile::cosmetic::dressed(ctx, shown, Mode::Card, WIDTH, content);
-    let pointer = mouse_area(content)
-        .on_enter(Message::Profile(Event::Pointed(true)))
-        .on_exit(Message::Profile(Event::Pointed(false)));
-    Some(Place::new(crate::widgets::motion::grow(opaque(pointer)), card.at, 8.0).into())
+    Some(card.place(crate::widgets::motion::grow(opaque(content))))
+}
+
+/// How wide the full profile is.
+fn full_width(ctx: crate::ctx::Ctx<'_>) -> f32 {
+    let window = ctx.look.window.width;
+    // Discord's size, not the window's: a wide window doesn't stretch it.
+    (window * 0.7).clamp(720.0, 960.0).min(window - 32.0)
 }
 
 /// The full profile over the window, dimmed under it; a click outside
@@ -787,14 +955,18 @@ pub fn full_profile_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Mes
         .shown
         .as_ref()
         .filter(|shown| shown.look.view.large)?;
-    let (window_width, window_height) = (ctx.look.window.width, ctx.look.window.height);
-    // Discord's size, not the window's: a wide window doesn't stretch it.
-    let width = (window_width * 0.7)
-        .clamp(720.0, 960.0)
-        .min(window_width - 32.0);
+    if let Some(standing) = bump::standing(ctx, shown, ctx.profiles.revealed.as_ref()) {
+        let content = opaque(bump::view(ctx, shown, standing));
+        return Some(opaque(stack![
+            crate::controls::dimmed(Message::Profile(Event::Close), crate::sheet::DIM),
+            container(crate::widgets::motion::grow(content)).center(Length::Fill),
+        ]));
+    }
+    let window_height = ctx.look.window.height;
+    let width = full_width(ctx);
     // Room above and below for the frame's top, which reaches past the card.
     let above =
-        crate::profile::cosmetic::frame_room_above(ctx, shown, Mode::Side, full::SIDE_WIDTH);
+        crate::profile::cosmetic::frame_room_above(ctx, shown, Mode::Side, full::side_width(width));
     let height = (window_height * 0.75)
         .clamp(520.0, 760.0)
         .min(window_height - 2.0 * (above + 8.0).max(16.0));
@@ -812,6 +984,9 @@ pub fn full_profile_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Mes
 pub fn profile_panel_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     let shown = ctx.profiles.panel.as_ref()?;
     let theme = ctx.look.theme;
+    if let Some(standing) = bump::standing(ctx, shown, ctx.profiles.panel_revealed.as_ref()) {
+        return Some(bump::panel(ctx, shown, standing));
+    }
     // The Terminal theme's: plain lines, no decoration.
     if crate::terminal::on(theme) {
         return Some(
@@ -825,13 +1000,7 @@ pub fn profile_panel_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Me
     // A frame worn lies inside the panel: the card narrows and drops for it.
     let room = cosmetic::docked_room(ctx, shown, PANEL_WIDTH, PANEL_INSET);
     let width = PANEL_WIDTH - room.left - room.right;
-    let body = crate::profile::body::profile_body(
-        ctx,
-        shown,
-        Mode::Docked,
-        width,
-        ctx.profiles.panel_pointed,
-    );
+    let body = crate::profile::body::profile_body(ctx, shown, Mode::Docked, width);
     let scroll = scroll_view(body)
         .height(Length::Fill)
         .style(scrollbar(theme));
@@ -846,15 +1015,24 @@ pub fn profile_panel_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Me
     )
     .padding([0.0, 16.0])
     .height(PANEL_FOOT);
-    let card = container(column![scroll, foot])
+    // Another DM's profile comes in on the ground of the one before.
+    let ground = if inks.themed {
+        [inks.start, inks.end]
+    } else {
+        [inks.ground; 2]
+    };
+    // What was on it fades out under what's coming.
+    let content = crate::widgets::ghost::swap(
+        column![scroll, foot],
+        crate::widgets::motion::key(&shown.look.profile().id),
+    );
+    let content: Element<'a, Message> = come::tint(content, ground, theme.panel, 8.0);
+    let card = container(content)
         .width(Length::Fill)
         .height(Length::Fill)
         .clip(true)
         .style(frame_style(inks, theme.edge, 8.0, false));
     let card = crate::profile::cosmetic::dressed(ctx, shown, Mode::Docked, width, card.into());
-    let card = mouse_area(card)
-        .on_enter(Message::Profile(Event::PanelPointed(true)))
-        .on_exit(Message::Profile(Event::PanelPointed(false)));
     Some(
         container(card)
             .padding(room)
@@ -983,6 +1161,10 @@ pub(crate) fn profile_picture(
 /// Logs a banner's copy as it is waited for and as it comes, once each, to
 /// find one that never shows.
 fn note_banner(url: &str, width: u32, height: u32, ready: bool) {
+    // Without the log's debug lines there's nothing to remember them for.
+    if !tracing::enabled!(tracing::Level::DEBUG) {
+        return;
+    }
     thread_local! {
         static NOTED: RefCell<HashMap<(String, u32, u32), bool>> = RefCell::new(HashMap::new());
     }
@@ -996,25 +1178,18 @@ fn note_banner(url: &str, width: u32, height: u32, ready: bool) {
     });
 }
 
-/// The pictures the profiles on screen show, and the moving ones of
-/// those under the pointer.
+/// The pictures the profiles on screen show, with those that move.
 pub fn profile_pictures(ctx: crate::ctx::Ctx<'_>) -> Vec<String> {
     let state = ctx.state;
     let cosmetics = state.cosmetics;
     let mut urls = crate::profile::editor::editor_pictures(ctx);
-    // The account's own popover shows its card whole, as under the pointer.
-    let account = ctx
-        .profiles
-        .account
-        .as_ref()
-        .map(|(_, shown)| (shown, true));
-    for (shown, pointed) in [
-        (ctx.profiles.shown.as_ref(), ctx.profiles.pointed),
-        (ctx.profiles.panel.as_ref(), ctx.profiles.panel_pointed),
+    for shown in [
+        ctx.profiles.shown.as_ref(),
+        ctx.profiles.panel.as_ref(),
+        ctx.profiles.account.as_ref().map(|(_, shown)| shown),
     ]
     .into_iter()
-    .filter_map(|(shown, pointed)| shown.map(|shown| (shown, pointed)))
-    .chain(account)
+    .flatten()
     {
         let profile = shown.look.profile();
         urls.extend(profile.avatar.clone());
@@ -1024,10 +1199,11 @@ pub fn profile_pictures(ctx: crate::ctx::Ctx<'_>) -> Vec<String> {
         urls.extend(profile.avatar.as_deref().and_then(chat::moving_banner));
         let decoration = cosmetics.decoration(profile.decoration.as_deref());
         urls.extend(decoration.map(str::to_owned));
-        if pointed || shown.look.view.large {
+        // Each plays it while it's open.
+        if cosmetics.moving {
             urls.extend(decoration.map(looks::animated_url));
         }
-        urls.extend(cosmetic::effect_pictures(state, shown, pointed));
+        urls.extend(cosmetic::effect_pictures(state, shown, ctx.plays));
         urls.extend(cosmetic::frame_pictures(state, shown));
         urls.extend(profile.banner.clone());
         urls.extend(profile.banner.as_deref().and_then(chat::moving_banner));
@@ -1108,6 +1284,8 @@ pub fn profile_pictures(ctx: crate::ctx::Ctx<'_>) -> Vec<String> {
                         .filter_map(|recent| recent.picture.clone()),
                 );
             }
+            // Those of its tiles in view and near.
+            Tab::Wishlist => urls.extend_from_slice(ctx.pointed.wishlist.pictures()),
             Tab::Board => {
                 for widget in &profile.widgets {
                     urls.extend(widget.games.iter().filter_map(|game| game.icon.clone()));

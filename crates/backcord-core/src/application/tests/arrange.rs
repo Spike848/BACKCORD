@@ -315,6 +315,7 @@ fn a_pinned_channel_asks_to_be_unpinned_before_it_moves() {
         Some(ReorderRefusal::Pinned)
     );
     assert_eq!(app.reorder_refusal(&room("12")), None);
+    assert!(app.held_by_pin(&room("11")) && !app.held_by_pin(&room("12")));
     app.dispatch(Action::AskReorder(room("12")));
     assert!(app.state.reorder_ask.is_none(), "nothing to ask");
     app.dispatch(Action::AskReorder(room("11")));
@@ -326,6 +327,45 @@ fn a_pinned_channel_asks_to_be_unpinned_before_it_moves() {
     // Someone who couldn't move it isn't asked.
     let app = server("2", &[]);
     assert_eq!(app.reorder_refusal(&room("11")), None);
+}
+
+#[test]
+fn a_list_of_followed_channels_says_so_but_of_a_pinned_one() {
+    use backcord_discord::notifications::{Mute, Notifications, Override};
+    let mut app = server("1", &[]);
+    let mut snapshot = backcord_discord::service::Snapshot::clone(app.discord.as_ref().unwrap());
+    let listed = &mut snapshot.servers[0];
+    Arc::make_mut(&mut listed.server).community = true;
+    Arc::make_mut(&mut listed.marks).notifications = Arc::new(Notifications {
+        // Show All Channels off.
+        flags: 1 << 14,
+        overrides: [(
+            "11".to_owned(),
+            Override {
+                mute: Mute::default(),
+                level: None,
+                flags: 2048,
+            },
+        )]
+        .into(),
+        ..Default::default()
+    });
+    app.apply(discord_event(snapshot));
+    // A text channel, a voice channel and a category, each found by itself.
+    for id in ["12", "14", "4"] {
+        assert_eq!(
+            app.reorder_refusal(&room(id)),
+            Some(ReorderRefusal::FollowsOnly),
+            "{id}"
+        );
+        assert!(!app.held_by_pin(&room(id)), "{id}");
+    }
+    assert_eq!(app.reorder_refusal(&room("99")), None, "no such channel");
+    assert_eq!(
+        app.reorder_refusal(&room("11")),
+        Some(ReorderRefusal::Pinned)
+    );
+    assert!(app.held_by_pin(&room("11")));
 }
 
 #[test]

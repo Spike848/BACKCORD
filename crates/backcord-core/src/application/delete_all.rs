@@ -203,6 +203,18 @@ impl Application {
             effects.push(Effect::Backend(Command::Discord(DiscordCommand::StopMass)));
         }
         self.state.mass_actions = None;
+        // Export Chat would go on reading with it, with no Stop on screen.
+        if let Some(room) = self
+            .state
+            .exporting
+            .as_ref()
+            .map(|going| going.room.clone())
+        {
+            effects.push(Effect::Backend(Command::Discord(
+                DiscordCommand::StopExport { room: room.clone() },
+            )));
+            self.chat_exported(room, 0, Some(crate::chat_export::ExportEnd::Stopped));
+        }
         effects.extend(self.stop_paced());
         self.state.paced = None;
         self.state.paced_jobs = 0;

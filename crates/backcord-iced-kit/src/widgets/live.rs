@@ -30,6 +30,11 @@ pub fn set_game_mode(on: bool) {
     GAME_MODE.store(on);
 }
 
+/// Whether Game Mode's slower redraws are on.
+pub fn game_mode() -> bool {
+    GAME_MODE.load()
+}
+
 /// How long what redraws on a timer waits for its next frame: `every`, or
 /// no less than [`GAME_FRAME`] while Game Mode is on, so meters, clocks
 /// and glows ask for a few frames a second rather than dozens.
@@ -104,14 +109,18 @@ impl<M> Widget<M, Theme, Renderer> for Gauge<'_> {
         &mut self,
         _tree: &mut Tree,
         event: &iced::Event,
-        _layout: Layout<'_>,
+        layout: Layout<'_>,
         _cursor: mouse::Cursor,
         _renderer: &Renderer,
         _clipboard: &mut dyn iced::advanced::Clipboard,
         shell: &mut Shell<'_, M>,
-        _viewport: &Rectangle,
+        viewport: &Rectangle,
     ) {
-        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
+        // Scrolled out of view it asks for no frames; the scroll that
+        // brings it back draws one, which starts them again.
+        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
+            && viewport.intersects(&layout.bounds())
+        {
             let every = if self.steady {
                 self.every
             } else {
@@ -144,9 +153,12 @@ impl<'a, M: 'a> From<Gauge<'a>> for Element<'a, M> {
 /// A line of text that changes on its own, as a clock does: what `read`
 /// says, read again every `every` while it shows, in a colour that may be
 /// read too. It's as wide as its text; a text of another width lays the
-/// window out again, with no message.
+/// window out again, with no message, unless it has room to spare
+/// ([`LiveText::room_for`]).
 pub struct LiveText<'a> {
     read: Box<dyn Fn() -> String + 'a>,
+    /// What it keeps room for, at the least.
+    room: Option<&'a str>,
     every: Duration,
     size: f32,
     font: Font,
@@ -159,6 +171,7 @@ pub struct LiveText<'a> {
 pub fn live_text<'a>(every: Duration, read: impl Fn() -> String + 'a) -> LiveText<'a> {
     LiveText {
         read: Box::new(read),
+        room: None,
         every,
         size: 14.0,
         font: REGULAR,
@@ -172,6 +185,13 @@ impl<'a> LiveText<'a> {
     /// Its colour as it's drawn, read then.
     pub fn ink(mut self, ink: impl Fn() -> Color + 'a) -> Self {
         self.ink = Some(Box::new(ink));
+        self
+    }
+
+    /// As wide as `widest` at the least, its text at the right end: what
+    /// it reads changes with nothing laid out again.
+    pub fn room_for(mut self, widest: &'a str) -> Self {
+        self.room = Some(widest);
         self
     }
 
@@ -216,6 +236,9 @@ impl<'a> LiveText<'a> {
 struct Shown {
     content: String,
     paragraph: Option<Paragraph>,
+    /// The width it keeps ([`LiveText::room_for`]), and for what.
+    room: f32,
+    room_for: Option<String>,
     /// The size, line height, font and fonts' version it was shaped with.
     shaped: Option<(
         f32,
@@ -256,12 +279,19 @@ impl<M> Widget<M, Theme, Renderer> for LiveText<'_> {
         if content != shown.content || shown.shaped != how || shown.paragraph.is_none() {
             shown.paragraph = Some(self.paragraph(&content));
             shown.content = content;
-            shown.shaped = how;
         }
-        let size = shown
+        if shown.shaped != how || shown.room_for.as_deref() != self.room {
+            shown.room = self
+                .room
+                .map_or(0.0, |widest| self.paragraph(widest).min_bounds().width);
+            shown.room_for = self.room.map(str::to_owned);
+        }
+        shown.shaped = how;
+        let mut size = shown
             .paragraph
             .as_ref()
             .map_or(Size::ZERO, |paragraph| paragraph.min_bounds());
+        size.width = size.width.max(shown.room);
         layout::Node::new(limits.resolve(Length::Shrink, Length::Shrink, size))
     }
 
@@ -269,18 +299,24 @@ impl<M> Widget<M, Theme, Renderer> for LiveText<'_> {
         &mut self,
         tree: &mut Tree,
         event: &iced::Event,
-        _layout: Layout<'_>,
+        layout: Layout<'_>,
         _cursor: mouse::Cursor,
         _renderer: &Renderer,
         _clipboard: &mut dyn iced::advanced::Clipboard,
         shell: &mut Shell<'_, M>,
-        _viewport: &Rectangle,
+        viewport: &Rectangle,
     ) {
         let iced::Event::Window(window::Event::RedrawRequested(now)) = event else {
             return;
         };
-        shell.request_redraw_at(*now + paced(self.every));
         let shown = tree.state.downcast_mut::<Shown>();
+        // Scrolled out of view it rests; the scroll that brings it back
+        // draws a frame, which reads it again. One with nothing to say has
+        // no bounds to tell by, so it goes on being read.
+        if !shown.content.is_empty() && !viewport.intersects(&layout.bounds()) {
+            return;
+        }
+        shell.request_redraw_at(*now + paced(self.every));
         let content = (self.read)();
         if content == shown.content {
             return;
@@ -290,7 +326,8 @@ impl<M> Widget<M, Theme, Renderer> for LiveText<'_> {
             .as_ref()
             .map_or(0.0, |paragraph| paragraph.min_bounds().width);
         let paragraph = self.paragraph(&content);
-        let wider = (paragraph.min_bounds().width - before).abs() > 0.01;
+        let room = shown.room;
+        let wider = (paragraph.min_bounds().width.max(room) - before.max(room)).abs() > 0.01;
         shown.content = content;
         shown.paragraph = Some(paragraph);
         if wider {
@@ -313,9 +350,15 @@ impl<M> Widget<M, Theme, Renderer> for LiveText<'_> {
             return;
         };
         let bounds = layout.bounds();
+        // At the right end of the room it keeps.
+        let spare = if self.room.is_some() {
+            (bounds.width - paragraph.min_bounds().width).max(0.0)
+        } else {
+            0.0
+        };
         renderer.fill_paragraph(
             paragraph,
-            bounds.position(),
+            bounds.position() + iced::Vector::new(spare, 0.0),
             self.ink.as_ref().map_or(self.color, |ink| ink()),
             bounds.intersection(viewport).unwrap_or(bounds),
         );
@@ -367,5 +410,52 @@ mod tests {
         let _ = ui.simulate([redraw]);
         assert!(ui.find("10").is_ok(), "read again as it's drawn");
         assert!(ui.find("9").is_err());
+    }
+
+    #[test]
+    fn a_live_text_with_room_to_spare_keeps_its_width() {
+        let count = Cell::new(9);
+        let line = live_text(std::time::Duration::from_secs(1), || {
+            count.get().to_string()
+        })
+        .room_for("1000");
+        let mut ui = Simulator::<crate::testing::Message>::with_size(
+            Settings::default(),
+            Size::new(200.0, 50.0),
+            iced::widget::row![line, iced::widget::text("after")],
+        );
+        let after = |ui: &mut Simulator<'_, crate::testing::Message>| {
+            let found = ui.find("after").expect("the text beside");
+            found.visible_bounds().expect("in view").x
+        };
+        let before = after(&mut ui);
+        count.set(100);
+        let redraw = iced::Event::Window(window::Event::RedrawRequested(std::time::Instant::now()));
+        let _ = ui.simulate([redraw]);
+        assert!(ui.find("100").is_ok(), "read again");
+        assert!((after(&mut ui) - before).abs() < 0.01, "nothing moved");
+    }
+
+    #[test]
+    fn a_live_text_scrolled_out_of_view_rests() {
+        let reads = Cell::new(0);
+        let line = live_text(std::time::Duration::from_secs(1), || {
+            reads.set(reads.get() + 1);
+            "0:42".to_owned()
+        });
+        let list = iced::widget::scrollable(iced::widget::column![
+            iced::widget::Space::new().height(500.0),
+            line
+        ])
+        .height(50.0);
+        let mut ui = Simulator::<crate::testing::Message>::with_size(
+            Settings::default(),
+            Size::new(200.0, 50.0),
+            list,
+        );
+        let before = reads.get();
+        let redraw = iced::Event::Window(window::Event::RedrawRequested(std::time::Instant::now()));
+        let _ = ui.simulate([redraw]);
+        assert_eq!(reads.get(), before, "nothing of it shows");
     }
 }

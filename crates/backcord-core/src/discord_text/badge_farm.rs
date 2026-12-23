@@ -179,7 +179,9 @@ impl BadgeFarm {
                                 .collect();
                             crate::badge_farm::progress(&read)
                         })
-                        .map_err(|error| format!("Couldn't read your badges: {error:#}"));
+                        .map_err(|error| {
+                            format!("Couldn't read your badges: {}", in_words(&error))
+                        });
                     say(FarmAnswer::Loaded {
                         user,
                         progress: Box::new(progress),
@@ -201,7 +203,9 @@ impl BadgeFarm {
                                 .map(into_core)
                                 .collect()
                         })
-                        .map_err(|error| format!("Couldn't read Discord's game list: {error:#}"));
+                        .map_err(|error| {
+                            format!("Couldn't read Discord's game list: {}", in_words(&error))
+                        });
                     say(FarmAnswer::Found(found));
                 });
             }
@@ -258,7 +262,7 @@ impl BadgeFarm {
                         Err(error) => {
                             say(FarmAnswer::Alt {
                                 run,
-                                note: AltNote::Ended(Some(format!("{error:#}"))),
+                                note: AltNote::Ended(Some(in_words(&error))),
                             });
                         }
                     }
@@ -339,7 +343,7 @@ async fn time(
             Err(error) => {
                 say(FarmAnswer::Ended {
                     reached: false,
-                    words: format!("Couldn't read Discord's game list: {error:#}"),
+                    words: format!("Couldn't read Discord's game list: {}", in_words(&error)),
                 });
                 return;
             }
@@ -437,7 +441,8 @@ async fn time(
                 }
                 Err(error) => {
                     failures += 1;
-                    run.note = Some(format!("Discord refused a heartbeat: {error:#}"));
+                    let why = in_words(&error);
+                    run.note = Some(format!("Discord refused a heartbeat: {why}"));
                     if failures >= MOST_FAILURES {
                         finish(&discord, &user, &slots).await;
                         farm::show(None, 0);
@@ -445,7 +450,7 @@ async fn time(
                         say(FarmAnswer::Ended {
                             reached: false,
                             words: format!(
-                                "Stopped after {MOST_FAILURES} refusals in a row: {error:#}"
+                                "Stopped after {MOST_FAILURES} refusals in a row: {why}"
                             ),
                         });
                         return;
@@ -527,7 +532,7 @@ async fn variety(
         Err(error) => {
             say(FarmAnswer::Ended {
                 reached: false,
-                words: format!("Couldn't read Discord's game list: {error:#}"),
+                words: format!("Couldn't read Discord's game list: {}", in_words(&error)),
             });
             return;
         }
@@ -598,14 +603,15 @@ async fn variety(
                 }
                 Err(error) => {
                     failures += 1;
-                    run.note = Some(format!("Discord refused a request: {error:#}"));
+                    let why = in_words(&error);
+                    run.note = Some(format!("Discord refused a request: {why}"));
                     say(FarmAnswer::Running(run.clone()));
                     if failures >= MOST_FAILURES {
                         farm::show(None, 0);
                         say(FarmAnswer::Ended {
                             reached: false,
                             words: format!(
-                                "Stopped after {MOST_FAILURES} refusals in a row: {error:#}"
+                                "Stopped after {MOST_FAILURES} refusals in a row: {why}"
                             ),
                         });
                         return;

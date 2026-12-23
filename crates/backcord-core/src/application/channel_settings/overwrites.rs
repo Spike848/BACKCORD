@@ -55,6 +55,8 @@ impl OverwriteRules {
 pub struct AddOverwrite {
     pub query: String,
     pub found: Vec<RoleMember>,
+    /// Why Discord didn't search for `query`.
+    pub failed: Option<String>,
 }
 
 /// Channel Permissions' page.

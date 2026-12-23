@@ -10,12 +10,9 @@
 //! Saving a file, from here, a file's card or a menu, asks where with the
 //! system's dialog, suggesting only the file's own name.
 
-use std::path::Path;
-
 use backcord_core::{
     application::{Action, AppState},
-    chat::Attachment,
-    links,
+    chat::{Attachment, LinkUse},
 };
 use backcord_iced_kit::widgets::{Zoomed, held_pan};
 use iced::{
@@ -31,7 +28,10 @@ use crate::{
     pictures::Icon,
     style::rounded,
     viewer::{GROUND, Viewer},
-    widgets::RightPress,
+    widgets::{
+        RightPress,
+        ghost::{self, Leave},
+    },
 };
 
 /// Room kept beside and above and below a picture, with the bars.
@@ -103,6 +103,10 @@ pub struct Viewed {
     zoom: Zoom,
     /// Image Colour Picker: picking, and the colour picked (`mp6.rs`).
     pub mp6_pick: crate::mp6::Pick,
+    /// The last step went back, so the picture before is fetched ahead; and
+    /// the last one fetched so.
+    back: bool,
+    ahead: Option<(String, usize)>,
 }
 
 /// How far past fitting the window the picture is zoomed (1 fits), and how
@@ -145,12 +149,19 @@ impl Zoom {
 }
 
 impl Viewed {
+    /// A step `by` pictures: the next one that way is fetched ahead.
+    pub fn stepped(&mut self, by: isize) {
+        self.back = by < 0;
+    }
+
     /// What's done in the viewer; Save and a picture's menu are the
     /// root's (`App::image_event`).
     pub fn update(&mut self, event: Event, cx: &mut Cx<'_>) -> Task<Message> {
         match event {
             Event::Open(item, index) => {
                 self.zoom = Zoom::default();
+                self.back = false;
+                self.ahead = None;
                 cx.dispatch(Action::ViewImage { item, index });
                 return iced::widget::operation::focus(crate::app::NOBODY);
             }
@@ -334,21 +345,78 @@ impl Viewed {
         Task::none()
     }
 
-    /// The viewer's keys: Escape closes it, the arrows step, + and -
-    /// zoom in and out and 0 fits the picture to the window again, as in
-    /// Discord's viewer.
+    /// The viewer's keys: Escape closes it, + and - zoom in and out and 0
+    /// fits the picture to the window again, as in Discord's viewer. The
+    /// arrows are the window's (`App::layer_key`), which passes over the
+    /// covered pictures.
     pub fn key(&mut self, key: &iced::keyboard::Key, cx: &mut Cx<'_>) -> Task<Message> {
         use iced::keyboard::{Key, key::Named};
         match key.as_ref() {
             Key::Named(Named::Escape) => self.update(Event::Close, cx),
-            Key::Named(Named::ArrowLeft) => self.update(Event::Step(-1), cx),
-            Key::Named(Named::ArrowRight) => self.update(Event::Step(1), cx),
             Key::Character("+" | "=") => self.update(Event::ZoomIn, cx),
             Key::Character("-" | "_") => self.update(Event::ZoomOut, cx),
             Key::Character("0") => self.update(Event::ZoomFit, cx),
             _ => Task::none(),
         }
     }
+}
+
+/// The pictures of a message the viewer goes through: all but those
+/// covered as a spoiler or sensitive, by their place among its files.
+fn open_images(ctx: crate::ctx::Ctx<'_>, message: &backcord_core::chat::ChatMessage) -> Vec<usize> {
+    (0..message.attachments.len())
+        .filter(|&at| {
+            message.attachments[at].image && !crate::message::attachments::covered(ctx, message, at)
+        })
+        .collect()
+}
+
+/// Once the picture viewed came, the one the next step goes to is fetched,
+/// the way the last step went, so it shows at once; never a covered one.
+pub fn fetch_ahead(app: &mut App) {
+    let ctx = app.ctx();
+    let step = if app.viewer.back { -1 } else { 1 };
+    let next = ctx.state.viewer.as_ref().and_then(|viewer| {
+        full_picture(viewer)?;
+        let message = ctx.state.message(&viewer.item)?;
+        let open = open_images(ctx, message);
+        let at = open.iter().position(|at| *at == viewer.index)?;
+        let next = open[(at as isize + step).rem_euclid(open.len() as isize) as usize];
+        (!viewer.pictures.contains_key(&next)).then(|| (viewer.item.clone(), next))
+    });
+    let Some((item, index)) = next else {
+        return;
+    };
+    let wanted = Some((item.clone(), index));
+    if app.viewer.ahead != wanted {
+        app.viewer.ahead = wanted;
+        app.client.dispatch(Action::ImageAhead { item, index });
+    }
+}
+
+/// How far the core steps for the viewer to go `by` pictures on: it
+/// counts the covered ones too, which are passed over.
+pub fn step_over(ctx: crate::ctx::Ctx<'_>, by: isize) -> isize {
+    let Some((viewer, message)) = ctx
+        .state
+        .viewer
+        .as_ref()
+        .and_then(|viewer| Some((viewer, ctx.state.message(&viewer.item)?)))
+    else {
+        return by;
+    };
+    let open = open_images(ctx, message);
+    let Some(at) = open.iter().position(|at| *at == viewer.index) else {
+        return by;
+    };
+    let next = open[(at as isize + by).rem_euclid(open.len() as isize) as usize];
+    let place = |until: usize| {
+        message.attachments[..until]
+            .iter()
+            .filter(|attachment| attachment.image)
+            .count() as isize
+    };
+    place(next) - place(viewer.index)
 }
 
 /// Asks where to save a message's attachment, suggesting its own name.
@@ -595,17 +663,26 @@ impl<'a> View<'a> {
                 (picture, fitted)
             }
         };
+        // It opens out of where it was pressed in its message.
+        let (window, pressed) = (self.cx.look.window, self.cx.pressed.get());
+        let part = |at: f32, room: f32, side: f32| {
+            (0.5 + (at - room / 2.0) / side.max(1.0)).clamp(-1.0, 2.0)
+        };
+        let picture: Element<'a, Message> = crate::widgets::motion::grow_from(
+            picture,
+            part(pressed.x, window.width, size.width),
+            part(pressed.y, window.height, size.height),
+        );
+        // Closed, it goes back into its place there; one stepped to since, or
+        // opened from elsewhere, only fades.
+        let back = ghost::pressed_place(pressed).map_or(Leave::Fade, Leave::Into);
+        let key = crate::widgets::motion::key(&(&viewer.item, viewer.index));
+        let picture = ghost::leaves_apart(picture, "viewed", key, back);
         let (item, index) = (viewer.item.clone(), viewer.index);
         let picture = RightPress::new(picture, move |_| {
             Message::Image(Event::Menu(item.clone(), index, false))
         });
-        let images: Vec<usize> = message
-            .attachments
-            .iter()
-            .enumerate()
-            .filter(|(_, attachment)| attachment.image)
-            .map(|(index, _)| index)
-            .collect();
+        let images = open_images(self.cx, message);
         let place = images.iter().position(|index| *index == viewer.index);
         let zoom_button = |icon: Icon, label: &'static str, event: Event| -> Element<'a, Message> {
             self.cx
@@ -670,8 +747,9 @@ impl<'a> View<'a> {
                 .below()
                 .into(),
         );
-        let mut shown = Viewer::new(GROUND, picture, size, Message::Image(Event::Close))
-            .title(attachment.name.clone(), buttons);
+        let name = backcord_core::security::shown_name(&attachment.name).into_owned();
+        let mut shown =
+            Viewer::new(GROUND, picture, size, Message::Image(Event::Close)).title(name, buttons);
         if images.len() > 1
             && let Some(place) = place
         {
@@ -851,6 +929,23 @@ pub(crate) fn media_menu(app: &mut App, item: String, index: usize, video: bool)
     crate::mq3::media_row(app, &mut rows, &item, index);
     crate::mq4::ocr_row(&app.layout.prefs, &mut rows, index, video);
     crate::mq5_compare::rows(app, &mut rows, &item, index, video);
+    // A picture a click uncovered goes back under its cover.
+    if !video
+        && app.client.state().viewer.is_none()
+        && app
+            .timeline
+            .revealed
+            .contains(&crate::message::reveal_key(&item, index))
+    {
+        rows.push(
+            MenuRow::new(
+                MenuAct::CoverMedia,
+                backcord_iced_kit::i18n::tr("Hide Again"),
+                Icon::EyeOff,
+            )
+            .key(index.to_string()),
+        );
+    }
     if app.client.state().viewer.is_some() || app.playback.clip_full {
         if rows.is_empty() {
             return Task::none();
@@ -922,17 +1017,22 @@ pub fn media_act(app: &mut App, act: MenuAct, item: String, index: usize) -> Tas
             });
             Task::batch([focus, app.sync()])
         }
-        MenuAct::CopyMediaLink => Task::batch([focus, iced::clipboard::write(link.to_string())]),
+        MenuAct::CoverMedia => {
+            app.timeline
+                .revealed
+                .remove(&crate::message::reveal_key(&item, index));
+            focus
+        }
+        MenuAct::CopyMediaLink => {
+            Task::batch([focus, crate::links::use_link(app, &link, LinkUse::Copy)])
+        }
         MenuAct::OpenMediaLink => {
-            crate::browser::open(&link);
-            focus
+            Task::batch([focus, crate::links::use_link(app, &link, LinkUse::Open)])
         }
-        MenuAct::SearchImage(engine) => {
-            if let Some(page) = image_search(engine, &link) {
-                crate::browser::open(&page);
-            }
-            focus
-        }
+        MenuAct::SearchImage(engine) => Task::batch([
+            focus,
+            crate::links::use_link(app, &link, LinkUse::Search(engine)),
+        ]),
         // Image Text (OCR): the picture's text, read and copied.
         MenuAct::Mq4ReadText => Task::batch([focus, crate::mq4::ocr_start(app, &item, index)]),
         // Image Compare: the first picture, or the one compared with it.
@@ -1048,12 +1148,20 @@ fn fitted(natural: Size, window: Size) -> Size {
 /// A picture's full size where it's known, else the size its full picture
 /// is fetched at, else its preview's.
 fn natural_size(full: Option<(u32, u32)>, attachment: &Attachment) -> Size {
-    let (width, height) = full
-        .or_else(|| {
-            attachment
-                .dimensions
-                .map(|(width, height)| fit(width, height))
-        })
+    let known = attachment
+        .dimensions
+        .map(|(width, height)| fit(width, height));
+    // On a sharp display its full picture comes with more pixels than it
+    // shows at; Original Images shows it at as many as it has.
+    let sharper = known.filter(|known| {
+        !backcord_core::extras::original_images()
+            && full.is_some_and(|full| {
+                full.0 >= known.0 && full.1 >= known.1 && crate::animated::same_shape(full, *known)
+            })
+    });
+    let (width, height) = sharper
+        .or(full)
+        .or(known)
         .or_else(|| {
             attachment
                 .preview
@@ -1079,27 +1187,13 @@ fn fit(width: u32, height: u32) -> (u32, u32) {
     (side(width), side(height))
 }
 
-/// The name a saved file is offered under: the file's own name, without a
-/// folder, control or hidden characters, or a leading dot, so a sender
-/// can't choose the folder, hide the file or reverse how its extension
-/// reads.
+/// The name a saved file is offered under: the file's own name without a
+/// folder, made safe as every saved file's is
+/// ([`backcord_core::saved_files::safe_name`]), so a sender can't choose the
+/// folder, hide the file or reverse how its extension reads.
 pub fn suggested_name(name: &str) -> String {
-    let name = Path::new(name)
-        .file_name()
-        .map(|name| {
-            name.to_string_lossy()
-                .chars()
-                .filter(|&c| !c.is_control() && !links::hidden(c))
-                .collect::<String>()
-                .trim_start_matches(['.', ' '])
-                .to_owned()
-        })
-        .unwrap_or_default();
-    if name.is_empty() {
-        "attachment".into()
-    } else {
-        name
-    }
+    let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    backcord_core::saved_files::safe_name(name, "attachment")
 }
 
 #[cfg(test)]
@@ -1141,6 +1235,8 @@ mod tests {
         assert_eq!(suggested_name(".hidden"), "hidden");
         assert_eq!(suggested_name("cat\u{202e}gnp.exe"), "catgnp.exe");
         assert_eq!(suggested_name(""), "attachment");
+        assert_eq!(suggested_name("..\\..\\evil.bat"), "evil.bat");
+        assert_eq!(suggested_name("aux.png"), "_aux.png");
     }
 
     #[test]

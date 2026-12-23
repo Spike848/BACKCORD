@@ -4,7 +4,8 @@
 //! id, and filters those fetched. A ban opens a dialog with its reason and
 //! Revoke Ban, which takes Ban Members.
 
-use crate::chat::Ban;
+use super::STOPPED;
+use crate::chat::{Ban, BansAction};
 
 /// How many bans Discord sends at a time; a batch this full may have more
 /// after it.
@@ -19,6 +20,8 @@ pub enum BanInput {
     Query(String),
     /// Search for it, as Enter and Search do.
     Search,
+    /// Ask again for the bans Discord didn't send.
+    Retry,
     /// Go to a page, from 0.
     Page(usize),
     /// Show a ban, by the user's id, or no longer.
@@ -40,6 +43,8 @@ pub struct BansPage {
     after: Option<String>,
     /// Discord is sending a batch or a search's bans.
     pub fetching: bool,
+    /// Whether a search's bans, or a batch, didn't come, and why.
+    failed: Option<(bool, String)>,
     /// The page shown, from 0.
     pub page: usize,
     /// What the search box has, and the search shown, once asked for.
@@ -63,6 +68,11 @@ impl BansPage {
             bans,
             ..Default::default()
         }
+    }
+
+    /// Why Discord didn't send the bans last asked for.
+    pub fn failed(&self) -> Option<&str> {
+        self.failed.as_ref().map(|(_, why)| why.as_str())
     }
 
     /// The bans the search shows, or all of them.
@@ -120,6 +130,7 @@ impl BansPage {
         let past = (page + 1) * BANS_PER_PAGE > self.shown().len();
         if past && self.may_have_more() && !self.fetching {
             self.fetching = true;
+            self.failed = None;
             return self.after.clone();
         }
         None
@@ -132,6 +143,7 @@ impl BansPage {
         self.page = 0;
         if query.is_empty() {
             self.search = None;
+            self.forget_search();
             return None;
         }
         self.search = Some(query.clone());
@@ -140,7 +152,39 @@ impl BansPage {
             return None;
         }
         self.fetching = true;
+        self.failed = None;
         Some(query)
+    }
+
+    /// Drops why a search failed, which no longer shows.
+    fn forget_search(&mut self) {
+        self.failed.take_if(|(searched, _)| *searched);
+    }
+
+    /// Discord didn't send a batch, or a search's bans, giving the search
+    /// to ask it with next, as [`Self::fetched`] does.
+    pub(super) fn refused(&mut self, searched: bool, why: String) -> Option<String> {
+        let next = self.fetched();
+        // One since cleared or typed over has nothing to say.
+        if next.is_none() && (!searched || self.search.is_some()) {
+            self.failed = Some((searched, why));
+        }
+        next
+    }
+
+    /// What to ask Discord again, after it didn't send it.
+    pub(super) fn retry(&mut self) -> Option<BansAction> {
+        if self.fetching {
+            return None;
+        }
+        let (searched, _) = self.failed.take()?;
+        let action = if searched {
+            BansAction::Search(self.search.clone()?)
+        } else {
+            BansAction::More(self.after.clone()?)
+        };
+        self.fetching = true;
+        Some(action)
     }
 
     /// Ends the fetch going on, giving the search waiting for it to ask
@@ -152,12 +196,26 @@ impl BansPage {
         Some(query)
     }
 
+    /// No answer can come any more: a ban being lifted stays, saying why.
+    /// The list says why the bans being fetched didn't come.
+    pub(super) fn stopped(&mut self) {
+        if self.fetching {
+            let searched = self.search.is_some();
+            self.waiting = None;
+            self.refused(searched, STOPPED.to_owned());
+        }
+        if std::mem::take(&mut self.unbanning) {
+            self.open_error = Some(STOPPED.to_owned());
+        }
+    }
+
     /// Takes the search box's text; emptying it shows every ban again, as
     /// in Discord's client.
     pub(super) fn write(&mut self, query: String) {
         if query.trim().is_empty() && self.search.is_some() {
             self.search = None;
             self.waiting = None;
+            self.forget_search();
             self.page = 0;
         }
         self.query = query;
@@ -166,6 +224,7 @@ impl BansPage {
     /// Takes a batch, or a search's bans, after those fetched, giving the
     /// search to ask Discord with next, as [`Self::fetched`] does.
     pub(super) fn take(&mut self, bans: Vec<Ban>, searched: bool) -> Option<String> {
+        self.failed = None;
         if !searched {
             self.more = bans.len() == BANS_BATCH;
             if let Some(last) = bans.last() {
@@ -260,6 +319,30 @@ mod tests {
         assert!(page.fetching);
         assert_eq!(page.take(Vec::new(), true), None);
         assert!(!page.fetching);
+    }
+
+    #[test]
+    fn bans_discord_didnt_send_are_asked_for_again() {
+        let full: Vec<Ban> = (0..BANS_BATCH)
+            .map(|n| ban(&n.to_string(), "someone", None))
+            .collect();
+        let mut page = BansPage::new(full);
+        page.go(10);
+        assert_eq!(page.refused(false, "no".into()), None);
+        assert!(page.on_page().is_empty() && page.failed() == Some("no"));
+        assert_eq!(page.retry(), Some(BansAction::More("999".into())));
+        assert!(page.fetching && page.failed().is_none());
+        assert_eq!(page.retry(), None, "one at a time");
+        page.take(Vec::new(), false);
+
+        // A search that failed is sent again, and clearing it says nothing.
+        page.write("eve".into());
+        page.search();
+        page.refused(true, "no".into());
+        assert_eq!(page.retry(), Some(BansAction::Search("eve".into())));
+        page.refused(true, "no".into());
+        page.write(String::new());
+        assert_eq!(page.failed(), None);
     }
 
     #[test]

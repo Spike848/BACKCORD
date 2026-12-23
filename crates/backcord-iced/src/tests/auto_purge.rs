@@ -110,6 +110,40 @@ fn a_chats_menu_runs_solo_media_on_schedule_and_keeps_it() {
     assert!(app.layout.prefs.auto_purges.is_empty());
 }
 
+/// A chat Backy protects after it was asked for runs no more, and is
+/// forgotten; the others go on.
+#[test]
+fn a_chat_protected_since_stops_its_runs() {
+    let (mut app, _folder) = discord_server(0, |_, _| {});
+    let asked = |room: &str| backcord_core::auto_purge::AutoPurgeChat {
+        room: room.to_owned(),
+        user: None,
+        name: String::new(),
+        mode: PurgeMode::MediaOnly,
+        every_min: 5,
+        newest: None,
+        next_ms: 0,
+        running: false,
+        deleted: 0,
+    };
+    let rooms = |app: &App| -> Vec<String> {
+        let chats = &app.client.state().auto_purge.chats;
+        chats.iter().map(|chat| chat.room.clone()).collect()
+    };
+    app.client.app.state.auto_purge.chats = vec![asked(GENERAL), asked("discord:@me:31")];
+    let _ = crate::auto_purge::tick(&mut app);
+    assert_eq!(rooms(&app), [GENERAL, "discord:@me:31"], "not protected");
+    // As soon as the setting changes.
+    let _ = app.settings_apply(Event::Pref(Pref::Backy(crate::backy::Setting::ProtectDms(
+        true,
+    ))));
+    assert_eq!(rooms(&app), [GENERAL]);
+    // And on a tick, for one asked for otherwise.
+    app.client.app.state.auto_purge.chats = vec![asked("discord:@me:32")];
+    let _ = crate::auto_purge::tick(&mut app);
+    assert!(rooms(&app).is_empty());
+}
+
 #[test]
 fn a_custom_time_joins_the_menus_times() {
     let (mut app, _folder) = discord_server(0, |_, _| {});

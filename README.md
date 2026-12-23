@@ -103,7 +103,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 |---|---|
 | **Completamento automatico** | Le missioni video e di gioco (anche nelle Attività) avanzano da sole: BACKCORD manda a Discord i progressi senza che tu guardi o giochi. |
 | **Iscrizione automatica** | Si iscrive da solo alle missioni nuove, con pause casuali tra un'iscrizione e l'altra. |
-| **Pagina Missioni** | Tutte le missioni nell'ordine di Questify, con colori, notifiche e il numero di quelle da riscattare. |
+| **Pagina Missioni** | Tutte le missioni nell'ordine di Questify, con colori, notifiche e il numero di quelle da riscattare; i link alle missioni mostrano una scheda in chat. |
 | **Captcha in finestra** | Il captcha del riscatto si apre in una finestra di BACKCORD, senza browser. |
 | **Questify** | Pulsante Missioni con il numero da riscattare, notifiche di missioni nuove e completate, colori, ordinamento per stato e missioni ignorate; spento di default. |
 | **Riscatto ricompense** | Riscatta ricompensa compare solo per le missioni completate e ancora in tempo: quelle scadute lo dicono, quelle già riscattate restano segnate. |
@@ -372,10 +372,10 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 |---|---|
 | **Profili completi** | Banner animati, badge, decorazioni, targhette, effetti, cornici e stili del nome. |
 | **Ruoli in tempo reale** | Il profilo aperto mostra subito un ruolo dato o tolto, a te o agli altri, e un ruolo rinominato o ricolorato, senza riaprirlo. |
-| **Modifica profilo** | Profilo principale e profilo di server, con anteprima. |
-| **Amici** | Richieste, link di amicizia, note, privacy, segnalazioni e ricerca tra gli account bloccati. |
+| **Modifica profilo** | Profilo principale e profilo di server, con anteprima; bacheca dei giochi con commento e tag. |
+| **Amici** | Richieste, persone che potresti conoscere aggiornate dal vivo, link di amicizia, note, privacy, segnalazioni e ricerca tra gli account bloccati. |
 | **Dove è online** | Le piattaforme da cui le persone sono collegate. |
-| **Più account** | Cambi account al volo, fino a 20 salvati, e li apri in finestre separate. |
+| **Più account** | Cambi account al volo, fino a 20 salvati, e li apri in finestre separate; tornando su uno ritrovi il canale dov'eri, e se l'accesso è scaduto lo rifai dalla lista. |
 | **Espandi sempre i ruoli** | I profili mostrano subito tutti i ruoli di una persona, senza il +N che apre gli altri. |
 | **Espandi sempre i profili** | Cliccando su qualcuno si apre subito il profilo completo, invece della scheda piccola. |
 | **Data di ingresso migliore** | Membro dal indica anche quanti giorni fa è stato creato l'account e quanti giorni fa è entrato nel server. |
@@ -460,7 +460,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 |---|---|
 | **Temi** | BACKDOOR, Discord Phoenix, Inferno Red, Cyberpunk Purple, Premium Gold e Frost Blue, con editor per i tuoi temi. |
 | **Sfondo** | Un'immagine tua dietro la finestra, con trasparenza e sfocatura. |
-| **Animazioni Phoenix** | Popup, Impostazioni e la pillola della lista dei server si muovono con i tempi del client Phoenix di Discord. |
+| **Animazioni Phoenix** | Popup e Impostazioni si muovono con i tempi del client Phoenix di Discord, e la lista dei server come la sua. |
 | **Riduci animazioni** | Popup, Impostazioni, pannelli e scorrimento compaiono subito, senza animazioni. |
 | **Luci di chi parla nei colori del profilo** | Il cerchio e il bordo verdi di chi parla prendono la sfumatura o il colore del suo profilo, con luce neon. |
 | **Pulsanti fiammeggianti** | I pulsanti della chiamata e del tuo account ardono di fiamme in pixel art, più alte sotto il puntatore, e Backy arde accanto alla riduzione del rumore. |
@@ -850,10 +850,10 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Hop On** | Apre una pagina nel browser quando un messaggio, in un canale che scegli o ovunque, corrisponde a un modello. |
 | **Rotator Suite** | Usa a turno le tue bio, pronomi, nomi visualizzati e nickname nei server, cambiandoli ogni tot minuti. |
 | **Salto automatico al messaggio** | Un nuovo messaggio di cui BACKCORD ti avvisa (un DM, una menzione, un canale impostato per notificare) apre da solo la sua conversazione. |
-| **Friends Remover** | Un pulsante nelle sue impostazioni rimuove tutti i tuoi amici tranne quelli che elenchi. |
-| **Relationship Pruner** | I pulsanti nelle sue impostazioni rimuovono i tuoi amici ed escono dai tuoi server, tranne quelli che elenchi. |
-| **Group Kicker** | Un pulsante nelle sue impostazioni espelle tutti da un gruppo DM di cui sei proprietario. |
-| **Purge Messages** | Un pulsante nelle sue impostazioni elimina gli ultimi messaggi di un canale: di chiunque dove puoi gestire i messaggi, altrimenti i tuoi. |
+| **Friends Remover** | Un pulsante nelle sue impostazioni, dopo che scrivi la parola di conferma, rimuove tutti i tuoi amici tranne quelli che elenchi. |
+| **Relationship Pruner** | I pulsanti nelle sue impostazioni, dopo che scrivi la parola di conferma, rimuovono i tuoi amici ed escono dai tuoi server, tranne quelli che elenchi. |
+| **Group Kicker** | Un pulsante nelle sue impostazioni, dopo che scrivi la parola di conferma, espelle tutti da un gruppo DM di cui sei proprietario. |
+| **Purge Messages** | Un pulsante nelle sue impostazioni, dopo che scrivi la parola di conferma, elimina gli ultimi messaggi di un canale: di chiunque dove puoi gestire i messaggi, altrimenti i tuoi. |
 | **Sfoltisci server** | L'elenco dei server da lasciare di Azioni di massa mostra per ognuno membri, canali, canali non letti e menzioni, e se è silenziato. |
 | **Importa token** | Incolla più token Discord insieme: ognuno che Discord accetta diventa un account salvato in Cambia account, per accedere con un clic. |
 | **Identity** | Un pulsante nelle sue impostazioni dà al tuo profilo un'identità inventata con un clic: nome visualizzato, bio e pronomi a caso. |
@@ -917,7 +917,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Laboratorio plugin** | Un editor per scrivere e provare un plugin Luau su un BACKCORD finto, con messaggi, comandi e timer inventati, prima di installarlo. Niente di quello che fa esce dal laboratorio. |
 | **Modalità script** | Permette a script e attività pianificate di usare la sessione salvata dalla riga di comando: backcord cli guilds, dms, read, send e watch stampano JSON e finiscono con un codice d'uscita. |
 | **Modalità senza finestra** | Fa girare BACKCORD senza finestra, su un server sempre acceso: backcord --headless tiene attivi la sessione, i plug-in personalizzati, il Ponte IRC e lo Specchio in cartella, con un pannello web facoltativo. |
-| **Ponte IRC** | Un piccolo server IRC su questo PC: qualsiasi client IRC vede i canali dei tuoi server, i thread e i messaggi diretti, ci scrive e ne riceve la cronologia con /topic, con regole che scartano o riscrivono i messaggi. |
+| **Ponte IRC** | Un piccolo server IRC su questo PC, con una password: qualsiasi client IRC vede i canali dei tuoi server, i thread e i messaggi diretti, ci scrive e ne riceve la cronologia con /topic, con regole che scartano o riscrivono i messaggi. |
 | **Specchio in cartella** | I tuoi server e canali come cartelle: un file di testo messo nella cartella di un canale viene inviato lì, ogni altro file come allegato, e i nuovi messaggi si aggiungono al messages.log della cartella. |
 | **Gestione bot** | Esegue i tuoi bot su questo PC da BACKCORD: ognuno con il suo comando, la cartella di lavoro e l'ambiente, avviato a mano o con BACKCORD, riavviato quando va in crash, con l'output salvato in un registro. |
 | **Portale sviluppatori** | Gestisce le tue applicazioni, i loro bot e i tuoi team come il portale sviluppatori di Discord: crea, rinomina, sposta ed elimina applicazioni, rinomina un bot o reimpostane il token, crea team e invita membri. |
@@ -1001,7 +1001,7 @@ In caso di sintomi persistenti, apri Discord ufficiale per cinque minuti: passa 
 
 ## Crediti
 
-Il Narratore vocale parla con **Loquendo TTS** e la voce **Roberto**, © Loquendo S.p.A. (oggi Nuance), inclusi nelle build di BACKCORD su licenza. I file di Loquendo non sono in questo repository: la build Windows li prende da un archivio indicato da `BACKCORD_LOQUENDO`; senza, il Narratore usa le voci di Windows.
+Il Narratore vocale parla con **Loquendo TTS** e la voce **Roberto**, © Loquendo S.p.A. (oggi Nuance), quando Windows ce l'ha già; altrimenti usa le voci di Windows. BACKCORD non include né installa Loquendo: una voce di Windows vale per tutti i programmi del PC, quindi i suoi file devono stare dove scrive solo un amministratore.
 
 ## Compilare dal sorgente
 

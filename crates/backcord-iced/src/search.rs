@@ -29,7 +29,7 @@ use crate::{
     ctx::{Ctx, Cx},
     elide::elide,
     field::{self, Draft, Field},
-    fonts::BOLD,
+    fonts::{BOLD, MEDIUM},
     found::Found,
     pictures::Icon,
     style::{fill, scrollbar},
@@ -46,12 +46,186 @@ pub const FIELD: &str = "header-search";
 /// The results' list, which a new page or order scrolls to the top.
 const RESULTS: &str = "search-results";
 
+/// The card the arrow keys are on.
+const KEYED: &str = "search-keyed";
+
+/// Whether the arrows in the box go through the results: once it searched,
+/// until it's typed in again.
+pub(crate) fn steps_results(searching: &Searching, state: &AppState) -> bool {
+    searching.focused
+        && searching.hidden
+        && searching.filters.is_none()
+        && !searching.results.is_empty()
+        && state.search_shown().is_some_and(|search| !search.loading)
+}
+
+/// Up or Down in the box over the results: the next one that shows, round
+/// to the first or last, brought into view.
+pub(crate) fn step_result(app: &mut App, by: i32) -> Task<Message> {
+    let ctx = app.ctx();
+    let all = ctx
+        .state
+        .search_shown()
+        .is_some_and(|search| search.show_hidden);
+    let shown: Vec<usize> = app
+        .searching
+        .results
+        .iter()
+        .enumerate()
+        .filter(|(_, result)| all || hidden_why(ctx, &result.found.message).is_none())
+        .map(|(index, _)| index)
+        .collect();
+    if shown.is_empty() {
+        return Task::none();
+    }
+    let count = shown.len() as i32;
+    let on = app
+        .searching
+        .keyed
+        .and_then(|keyed| shown.iter().position(|index| *index == keyed));
+    let next = match on {
+        Some(on) => (on as i32 + by).rem_euclid(count),
+        None if by > 0 => 0,
+        None => count - 1,
+    };
+    app.searching.keyed = Some(shown[next as usize]);
+    iced::advanced::widget::operate(ShowKeyed::default()).discard()
+}
+
+/// Enter in the box over the results: goes to the one the arrows are on;
+/// none while they're on none.
+pub(crate) fn choose_result(app: &App) -> Option<Message> {
+    let result = app.searching.results.get(app.searching.keyed?)?;
+    Some(Message::Search(Event::Jump(
+        result.room.clone(),
+        result.found.message.item.clone(),
+    )))
+}
+
+/// Scrolls the results so the card the arrows are on shows whole: looks
+/// for it, then scrolls there.
+#[derive(Default)]
+struct ShowKeyed {
+    /// The list's box and how far it's scrolled, once met.
+    view: Option<(iced::Rectangle, f32)>,
+    at: Option<f32>,
+    /// It found it: it scrolls `at` that.
+    found: bool,
+}
+
+impl iced::advanced::widget::Operation for ShowKeyed {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+        operate(self);
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&iced::widget::Id>,
+        bounds: iced::Rectangle,
+        _: iced::Rectangle,
+        translation: iced::Vector,
+        state: &mut dyn iced::advanced::widget::operation::Scrollable,
+    ) {
+        if id != Some(&iced::widget::Id::new(RESULTS)) {
+            return;
+        }
+        self.view = Some((bounds, translation.y));
+        if self.found {
+            state.scroll_to(iced::widget::scrollable::AbsoluteOffset {
+                x: None,
+                y: self.at,
+            });
+        }
+    }
+
+    fn container(&mut self, id: Option<&iced::widget::Id>, bounds: iced::Rectangle) {
+        const ROOM: f32 = 12.0;
+        let Some((view, scrolled)) = self.view else {
+            return;
+        };
+        if self.found || id != Some(&iced::widget::Id::new(KEYED)) {
+            return;
+        }
+        let top = bounds.y - view.y;
+        if top < scrolled || bounds.height > view.height {
+            self.at = Some((top - ROOM).max(0.0));
+        } else if top + bounds.height > scrolled + view.height {
+            self.at = Some(top + bounds.height + ROOM - view.height);
+        }
+    }
+
+    fn finish(&self) -> iced::advanced::widget::operation::Outcome<()> {
+        use iced::advanced::widget::operation::Outcome;
+        if self.found || self.at.is_none() {
+            return Outcome::None;
+        }
+        Outcome::Chain(Box::new(ShowKeyed {
+            view: None,
+            at: self.at,
+            found: true,
+        }))
+    }
+}
+
 /// The results' list scrolled to its top.
 pub fn to_top() -> Task<Message> {
     operation::snap_to(
         iced::widget::Id::new(RESULTS),
         iced::widget::scrollable::RelativeOffset::START,
     )
+}
+
+/// The tabs over the results, each its name and the filter it searches
+/// with; the first searches with none of them.
+const TABS: [(&str, &str); 6] = [
+    ("All", ""),
+    ("Images", "has: image"),
+    ("Videos", "has: video"),
+    ("Links", "has: link"),
+    ("Files", "has: file"),
+    ("Pins", "pinned: true"),
+];
+
+/// The tab an answer in the box is, if it's one of theirs.
+fn tab_of(answer: &search::Answer) -> Option<usize> {
+    let search::Answer::Value(name, value) = answer else {
+        return None;
+    };
+    match (*name, value.as_str()) {
+        ("has", "image") => Some(1),
+        ("has", "video") => Some(2),
+        ("has", "link") => Some(3),
+        ("has", "file") => Some(4),
+        ("pinned", "true") => Some(5),
+        _ => None,
+    }
+}
+
+/// A search without the tabs' filters, and the tab it's on: the first with
+/// none of them, none with several.
+fn without_tabs(query: &search::Query) -> (String, Option<usize>) {
+    let mut kept: Vec<&str> = Vec::new();
+    let mut found = Vec::new();
+    let mut from = 0;
+    for pair in query.tokens.windows(2) {
+        // An answer comes right after its key.
+        let search::Kind::Answer(_, answer) = &pair[1].kind else {
+            continue;
+        };
+        if let Some(tab) = tab_of(answer) {
+            found.push(tab);
+            kept.push(query.text[from..pair[0].start].trim());
+            from = pair[1].end;
+        }
+    }
+    kept.push(query.text[from..].trim());
+    kept.retain(|piece| !piece.is_empty());
+    let on = match found[..] {
+        [] => Some(0),
+        [tab] => Some(tab),
+        _ => None,
+    };
+    (kept.join(" "), on)
 }
 
 /// The box's text, and the shown page's cards, with the words they
@@ -84,6 +258,8 @@ pub struct Searching {
     pub(crate) filters: Option<crate::search_filters::Filters>,
     results: Vec<Result>,
     words: String,
+    /// The result the arrow keys are on, from the box.
+    keyed: Option<usize>,
 }
 
 /// A result's card, its room, and over the first of a run in one of a
@@ -120,6 +296,9 @@ pub enum Event {
     /// A filter added at the end of the box, which then searches, as the
     /// bots' hint does.
     Append(&'static str),
+    /// One of the tabs over the results, by its place in [`TABS`]: the
+    /// same search with its filter in place of another tab's.
+    Tab(usize),
     /// A channel's heading clicked: it opens.
     Open(String),
     Jump(String, String),
@@ -202,6 +381,28 @@ impl Searching {
                 self.text.push(' ');
                 let query = self.text.trim().to_owned();
                 cx.dispatch(Action::Search(query));
+            }
+            Event::Tab(tab) => {
+                let shown = cx
+                    .state()
+                    .search_shown()
+                    .map_or_else(|| self.text.clone(), |search| search.query.clone());
+                let (mut query, _) = without_tabs(&parse(&shown, cx.state()));
+                if let Some((_, filter)) = TABS.get(tab).filter(|(_, filter)| !filter.is_empty()) {
+                    if !query.is_empty() {
+                        query.push(' ');
+                    }
+                    query.push_str(filter);
+                }
+                // All of nothing isn't a search.
+                if query.is_empty() {
+                    return Task::none();
+                }
+                self.put(query.clone(), query.len());
+                self.hidden = true;
+                cx.dispatch(Action::SearchTab(query));
+                cx.touch();
+                return to_top();
             }
             Event::Open(room) => cx.dispatch(Action::Open(room)),
             Event::Jump(room, item) => cx.dispatch(Action::JumpInRoom { room, item }),
@@ -304,7 +505,8 @@ pub fn header_search<'a>(
     .suggesting(
         crate::search_popout::open(searching)
             && crate::search_popout::has_rows(searching, cx.state),
-    );
+    )
+    .stepping(steps_results(searching, cx.state));
     // Wider while it has the keys or holds a search, as Discord's.
     let used = !searching.text.is_empty() || searching.focused;
     let typed = !searching.text.is_empty();
@@ -356,7 +558,7 @@ pub fn query_view<'a>(ctx: Ctx<'a>, query: &str, size: f32) -> Element<'a, Messa
     let theme = ctx.look.theme;
     let (pills, _) = pills_of(query, ctx.state);
     let inks = pill_inks(theme);
-    let mut spans: Vec<iced::advanced::text::Span<'a, Message>> = Vec::new();
+    let mut spans: Vec<iced::advanced::text::Span<'a, &'a str>> = Vec::new();
     let mut at = 0;
     for (index, pill) in pills.iter().enumerate() {
         if pill.range.start > at {
@@ -390,9 +592,10 @@ pub fn query_view<'a>(ctx: Ctx<'a>, query: &str, size: f32) -> Element<'a, Messa
     if at < query.len() {
         spans.push(iced::widget::span(query[at..].to_owned()).color(theme.text));
     }
-    iced::widget::rich_text(spans)
-        .size(size)
-        .wrapping(text::Wrapping::None)
+    crate::piece::Piece::new(spans, usize::MAX, 0, Message::Link, Message::Select)
+        .size(size, (size * 1.3).round())
+        .starts(false)
+        .elided()
         .into()
 }
 
@@ -594,6 +797,7 @@ pub fn search_sync(app: &mut App) {
         if !app.searching.results.is_empty() {
             app.searching.results = Vec::new();
         }
+        app.searching.keyed = None;
         return;
     };
     let hits = &search.results;
@@ -646,6 +850,7 @@ pub fn search_sync(app: &mut App) {
     let words = search.words.clone();
     app.searching.words = words;
     app.searching.results = results;
+    app.searching.keyed = None;
 }
 
 /// Opens the results' Sort menu at `at`, the current order ticked.
@@ -771,6 +976,44 @@ fn hidden_why(cx: Ctx<'_>, message: &backcord_core::chat::ChatMessage) -> Option
     }
 }
 
+/// The tabs over the results: everything, or one kind alone, of the same
+/// search. All goes out for a search that is only a tab's filter.
+fn tabs<'a>(cx: Ctx<'a>, query: &search::Query) -> Element<'a, Message> {
+    let theme = cx.look.theme;
+    let (rest, on) = without_tabs(query);
+    let mut line = row![].spacing(2).align_y(Alignment::Center);
+    for (index, (name, filter)) in TABS.into_iter().enumerate() {
+        let lit = on == Some(index);
+        let goes = !lit && !(filter.is_empty() && rest.is_empty());
+        let ink = if lit {
+            theme.text
+        } else if goes {
+            theme.secondary
+        } else {
+            theme.muted
+        };
+        line = line.push(
+            iced::widget::button(
+                text(backcord_iced_kit::i18n::tr(name))
+                    .size(13)
+                    .font(MEDIUM)
+                    .color(ink)
+                    .wrapping(text::Wrapping::None),
+            )
+            .padding([6, 10])
+            .on_press_maybe(goes.then_some(Message::Search(Event::Tab(index))))
+            .style(controls::lit_style(
+                lit.then_some(theme.active),
+                if goes { theme.hover } else { theme.active },
+                8.0,
+            )),
+        );
+    }
+    container(line)
+        .padding(Padding::ZERO.left(10).right(10).bottom(8))
+        .into()
+}
+
 /// What the search found, beside the conversation.
 pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Message>> {
     let state = cx.state;
@@ -809,7 +1052,8 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
         )
         .below();
     // Discord's Filters button, with how many the search has.
-    let set = parse(&search.query, cx.state).filters();
+    let query = parse(&search.query, cx.state);
+    let set = query.filters();
     let filters = controls::action(
         theme,
         if set == 0 {
@@ -843,6 +1087,7 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
         .padding(Padding::ZERO.left(16).right(10))
         .height(HEAD - 1.0)
         .align_y(Alignment::Center),
+        tabs(cx, &query),
         bar(theme.line, Length::Fill, 1),
     ];
     let note = match &search.error {
@@ -897,7 +1142,7 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
     let (mut blocked, mut ignored) = (0, 0);
     // A channel's heading goes over the first of its results that shows.
     let mut heading = None;
-    for result in &searching.results {
+    for (index, result) in searching.results.iter().enumerate() {
         if let Some(new) = &result.heading {
             heading = Some((new, &result.room));
         }
@@ -923,11 +1168,17 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
         let reply = crate::mp1::search_reply(cx, &result.room, &result.found.message.item);
         entry = entry.push(crate::found::found_reply_view(
             cx,
+            Some(&result.room),
             &result.found,
             jump,
             reply,
+            searching.keyed == Some(index),
         ));
-        list = list.push(entry);
+        list = list.push(if searching.keyed == Some(index) {
+            container(entry).id(iced::widget::Id::new(KEYED))
+        } else {
+            container(entry)
+        });
     }
     if blocked + ignored > 0 {
         let hidden = blocked + ignored;
@@ -1021,7 +1272,7 @@ fn link<'a>(cx: Ctx<'a>, words: impl Into<String>, message: Message) -> Element<
 /// highlighted, and for a thread its channel beside it. A click opens it.
 fn channel_heading<'a>(cx: Ctx<'a>, heading: &'a Heading, room: &str) -> Element<'a, Message> {
     let theme = cx.look.theme;
-    let mut spans: Vec<iced::advanced::text::Span<'a, Message>> = Vec::new();
+    let mut spans: Vec<iced::advanced::text::Span<'a, &'a str>> = Vec::new();
     let mut at = 0;
     for mark in &heading.marks {
         spans.push(iced::widget::span(&heading.name[at..mark.start]));
@@ -1033,11 +1284,19 @@ fn channel_heading<'a>(cx: Ctx<'a>, heading: &'a Heading, room: &str) -> Element
         at = mark.end;
     }
     spans.push(iced::widget::span(&heading.name[at..]));
-    let name = iced::widget::rich_text(spans)
-        .size(14)
-        .font(BOLD)
+    let spans = spans.into_iter().map(|span| span.font(BOLD)).collect();
+    let name = crate::piece::Piece::new(spans, usize::MAX, 0, Message::Link, Message::Select)
+        .size(14.0, 18.0)
         .color(theme.text)
-        .wrapping(iced::widget::text::Wrapping::None);
+        .starts(false)
+        .elided();
+    // A thread's leaves room for its channel's chip.
+    let most = if heading.parent.is_some() {
+        WIDTH * 0.6
+    } else {
+        f32::INFINITY
+    };
+    let name = container(name).width(Length::Shrink).max_width(most);
     let mut line = row![cx.look.glyph(heading.icon, 16, theme.muted), name]
         .spacing(4)
         .align_y(Alignment::Center);
@@ -1162,6 +1421,54 @@ pub fn search_field<'a>(
         .align_y(Alignment::Center)
         .clip(true)
         .style(move |_| crate::style::outlined(ground, line, 8.0))
+}
+
+#[cfg(test)]
+mod tab_tests {
+    use super::{TABS, search, tab_of, without_tabs};
+
+    struct Anywhere;
+    impl search::Context for Anywhere {
+        fn has_channels(&self) -> bool {
+            true
+        }
+        fn channels_named(&self, _: &str) -> Vec<String> {
+            Vec::new()
+        }
+        fn person(&self, _: &search::Who) -> Option<String> {
+            Some(String::new())
+        }
+    }
+
+    fn read(text: &str) -> search::Query {
+        search::Query::parse(text, &Anywhere, &chrono::Local::now())
+    }
+
+    /// A tab's filter goes for another's, and the rest of the search stays.
+    #[test]
+    fn a_search_reads_as_its_tab_and_what_is_left_without_it() {
+        for (text, rest, tab) in [
+            ("trip", "trip", Some(0)),
+            ("trip has: image", "trip", Some(1)),
+            ("has: link trip", "trip", Some(3)),
+            ("has: file", "", Some(4)),
+            ("plan pinned: true tonight", "plan tonight", Some(5)),
+            ("trip has: image has: video", "trip", None),
+            ("trip has: sound", "trip has: sound", Some(0)),
+            ("trip pinned: false", "trip pinned: false", Some(0)),
+        ] {
+            assert_eq!(without_tabs(&read(text)), (rest.to_owned(), tab), "{text}");
+        }
+        // Every tab's own filter is read as that tab's.
+        for (index, (name, filter)) in TABS.into_iter().enumerate().skip(1) {
+            let query = read(filter);
+            let answer = query.tokens.iter().find_map(|token| match &token.kind {
+                search::Kind::Answer(_, answer) => tab_of(answer),
+                _ => None,
+            });
+            assert_eq!(answer, Some(index), "{name}");
+        }
+    }
 }
 
 #[cfg(test)]

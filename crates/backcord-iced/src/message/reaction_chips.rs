@@ -12,7 +12,11 @@ use crate::{
     app::Message,
     controls,
     fonts::{BOLD, MEDIUM},
-    widgets::Pic,
+    timeline::fresh::Changed,
+    widgets::{
+        Pic,
+        come::{How, enters},
+    },
 };
 
 use super::REACTION_EMOJI;
@@ -94,9 +98,9 @@ pub(super) fn reactions<'a>(
                 ctx.playing_emoji(&emoji.picture, REACTION_EMOJI, &ctx.pictures.players)
             }) {
                 playing.into()
-            } else if let Some(picture) = custom.and_then(|emoji| {
-                ctx.picture(&emoji.picture, REACTION_EMOJI, REACTION_EMOJI, false)
-            }) {
+            } else if let Some(picture) =
+                custom.and_then(|emoji| ctx.sharp_picture(&emoji.picture, REACTION_EMOJI, false))
+            {
                 Pic::square(picture, REACTION_EMOJI as f32).into()
             } else {
                 text(reaction.key.as_str()).color(theme.text).into()
@@ -121,26 +125,29 @@ pub(super) fn reactions<'a>(
         } else {
             (theme.raised, Color::TRANSPARENT, theme.secondary)
         };
+        let changed = ctx
+            .lanes
+            .timeline
+            .fresh
+            .reaction(&message.id, &reaction.key, false);
+        let count = text(reaction.count.to_string()).font(BOLD).color(count);
         let chip = container(
-            row![
-                face(),
-                text(reaction.count.to_string()).font(BOLD).color(count)
-            ]
-            // Who Reacted: the first who reacted.
-            .push(crate::server_plugins::chip_faces(
-                ctx,
-                &message.item,
-                &reaction.key,
-                reaction.count,
-            ))
-            .spacing(4)
-            .align_y(Alignment::Center),
+            row![face(), rolled(count, changed)]
+                // Who Reacted: the first who reacted.
+                .push(crate::server_plugins::chip_faces(
+                    ctx,
+                    &message.item,
+                    &reaction.key,
+                    reaction.count,
+                ))
+                .spacing(4)
+                .align_y(Alignment::Center),
         )
         .padding([0, 8])
         .height(CHIP_HEIGHT)
         .align_y(Alignment::Center)
         .style(move |_| crate::style::outlined(ground, edge, 8.0));
-        let mut chip = mouse_area(chip);
+        let mut chip = mouse_area(popped(chip, changed));
         if clicks {
             chip = chip
                 .on_press(Message::Menu(crate::menus::Event::React(
@@ -181,6 +188,25 @@ pub(super) fn reactions<'a>(
         .into()
 }
 
+/// A chip, popping in as the first gives its reaction.
+fn popped<'a>(
+    chip: impl Into<Element<'a, Message>>,
+    changed: Option<&'a Changed>,
+) -> Element<'a, Message> {
+    let start = changed.filter(|changed| changed.new);
+    enters(chip, start.map(|changed| &changed.start), How::Pop(0.6))
+}
+
+/// A chip's count, rolling to what it has become.
+fn rolled<'a>(
+    count: impl Into<Element<'a, Message>>,
+    changed: Option<&'a Changed>,
+) -> Element<'a, Message> {
+    let start = changed.filter(|changed| !changed.new);
+    let up = changed.is_some_and(|changed| changed.up);
+    enters(count, start.map(|changed| &changed.start), How::Roll { up })
+}
+
 /// Discord's default colour for a super reaction that names none.
 use super::glow::DEFAULT as BURST_DEFAULT;
 
@@ -210,17 +236,20 @@ fn super_chip<'a>(
             ..first
         },
     );
+    let changed = ctx
+        .lanes
+        .timeline
+        .fresh
+        .reaction(&message.id, &reaction.key, true);
     // The count in the text's own colour, so it reads whatever the burst
     // colours are.
+    let count = text(reaction.burst.to_string())
+        .font(BOLD)
+        .color(theme.text);
     let chip = container(
-        row![
-            face,
-            text(reaction.burst.to_string())
-                .font(BOLD)
-                .color(theme.text)
-        ]
-        .spacing(4)
-        .align_y(Alignment::Center),
+        row![face, rolled(count, changed)]
+            .spacing(4)
+            .align_y(Alignment::Center),
     )
     .padding([0, 8])
     .height(CHIP_HEIGHT)
@@ -229,7 +258,7 @@ fn super_chip<'a>(
     let moving = ctx.plays && !backcord_iced_kit::widgets::motion::reduce_motion();
     let chip = super::glow::glow(chip.into(), 8.0, moving);
     let nitro = ctx.app.discord_nitro();
-    let mut chip = mouse_area(chip);
+    let mut chip = mouse_area(popped(chip, changed));
     if clicks && (nitro || reaction.burst_mine) {
         chip = chip
             .on_press(Message::Menu(crate::menus::Event::SuperReact(
@@ -238,6 +267,20 @@ fn super_chip<'a>(
             )))
             .interaction(iced::mouse::Interaction::Pointer);
     }
+    // Who gave it, once the pointer stays on it, as an ordinary one's.
+    let key = backcord_core::chat::super_key(&reaction.key);
+    let pointed = |entered| {
+        Message::Timeline(crate::timeline::Event::PointReaction(
+            message.item.clone(),
+            key.clone(),
+            entered,
+        ))
+    };
+    let chip = chip.on_enter(pointed(true)).on_exit(pointed(false));
+    let custom = message
+        .emoji
+        .iter()
+        .find(|emoji| emoji.text == reaction.key);
     let words = if reaction.burst_mine {
         backcord_iced_kit::i18n::tr("You've sent this Super Reaction")
     } else if nitro {
@@ -247,7 +290,9 @@ fn super_chip<'a>(
             "Want to start the hype train? Get Nitro to add a Super Reaction.",
         )
     };
-    tooltip(chip, controls::tip(theme, words), tooltip::Position::Top)
+    let words = reaction_tip(ctx, &message.item, &key, custom)
+        .unwrap_or_else(|| controls::tip(theme, words));
+    tooltip(chip, words, tooltip::Position::Top)
         .gap(6)
         .delay(Duration::from_millis(500))
         .style(|_| container::Style::default())
@@ -318,22 +363,30 @@ pub(super) fn reaction_tip<'a>(
     }
     let theme = ctx.look.theme;
     let names = tip_of.names.as_deref().unwrap_or_default();
-    let words = reaction_words(&emoji_shortcode(key), names, reaction.count);
+    // A super reaction's key says so before its emoji's.
+    let (key, count) = match backcord_core::chat::super_of(key) {
+        Some(key) => (key, reaction.burst),
+        None => (key, reaction.count),
+    };
+    let words = reaction_words(&emoji_shortcode(key), names, count);
     // A custom emoji's own picture, as its chip shows it; a Unicode one's.
     // Not its name as large text, which pushed the words out of the card.
     let picture = custom
-        .and_then(|emoji| ctx.picture(&emoji.picture, 32, 32, false))
+        .and_then(|emoji| ctx.sharp_picture(&emoji.picture, 32, false))
         .or_else(|| {
             emojis::get(key)
                 .map(emojis::Emoji::as_str)
                 .and_then(|key| ctx.emoji_picture(key, 32))
         });
-    let face: Element<'a, Message> = match picture {
-        Some(picture) => Pic::square(picture, 32.0).into(),
-        None if emojis::get(key).is_some() => text(key.to_owned()).size(26).into(),
-        None => Space::new().width(0).height(0).into(),
+    let playing =
+        custom.and_then(|emoji| ctx.playing_emoji(&emoji.picture, 32, &ctx.pictures.players));
+    let face: Element<'a, Message> = match (playing, picture) {
+        (Some(playing), _) => playing.into(),
+        (None, Some(picture)) => Pic::square(picture, 32.0).into(),
+        (None, None) if emojis::get(key).is_some() => text(key.to_owned()).size(26).into(),
+        (None, None) => Space::new().width(0).height(0).into(),
     };
-    Some(
+    Some(crate::widgets::ghost::tip(
         container(
             row![
                 face,
@@ -351,9 +404,8 @@ pub(super) fn reaction_tip<'a>(
         )
         .padding(16)
         .max_width(288)
-        .style(controls::tip_style(theme))
-        .into(),
-    )
+        .style(controls::tip_style(theme)),
+    ))
 }
 
 #[cfg(test)]

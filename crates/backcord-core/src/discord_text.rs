@@ -11,7 +11,9 @@ use std::{
 
 use backcord_discord::{
     member_list::ListedMember,
-    message::{Message, Page, Reply as DiscordReply, Shown},
+    message::{
+        Message, Page, Reaction as DiscordReaction, Reply as DiscordReply, Shown, same_emoji,
+    },
     service::{Discord, Live, Snapshot, Status},
 };
 use tokio::{
@@ -20,7 +22,7 @@ use tokio::{
         mpsc::{UnboundedReceiver, UnboundedSender},
         watch,
     },
-    task::JoinSet,
+    task::{JoinHandle, JoinSet},
 };
 
 use crate::{
@@ -32,9 +34,11 @@ use crate::{
         ProfileConnection, ProfileFriend, ProfileRole, ProfileServer, Reaction, Reply, Role,
         SearchHit, ThreadLink, Topic, Video, VideoCommand, VoicePlayback,
     },
-    discord::{self, KEPT_CHANNELS, KEPT_MESSAGES},
+    discord::{self, AGED_MESSAGES, FULL_CHANNELS, KEPT_CHANNELS, KEPT_MESSAGES},
     mention::{Mentioned, Target},
     network::Network,
+    played::{self, Played, Reach, Shelf},
+    voice_message::{Player, Recording},
 };
 
 mod account;
@@ -43,6 +47,7 @@ mod audit_log;
 pub mod auto_bump;
 mod automod;
 mod badge_farm;
+mod billing;
 mod bookmarks;
 mod channels;
 mod commands;
@@ -50,15 +55,18 @@ mod community;
 mod data_privacy;
 mod delete_all;
 mod drafts;
+pub use drafts::flush as flush_drafts;
 mod events;
 mod explore;
 mod export;
 mod expressions;
+mod family;
 mod gifs;
 mod henchmen;
 mod identity;
 mod interactions;
 mod inventory;
+pub(crate) mod link;
 mod linked;
 mod logger;
 mod membership;
@@ -68,6 +76,7 @@ mod mq8b;
 mod mr5;
 mod open_channel;
 mod overwrites;
+mod own_people;
 mod own_profile;
 mod ownership;
 mod paced;
@@ -86,12 +95,13 @@ mod server_settings;
 mod shop;
 mod stage;
 mod stickers;
-mod unopened;
+mod waiting;
 mod wipe_dms;
 
 pub use channels::Channels;
 pub use commands::{command, finished, live};
 pub use open_channel::{Load, OpenChannel};
+pub(crate) use render::{emoji_in, mentioned};
 
 /// Discord's message length limit without Nitro, in characters.
 pub const MAX_CHARS: usize = 2000;
@@ -107,13 +117,21 @@ const MEMBERS_WAIT: Duration = Duration::from_secs(8);
 /// How often changed channels' newest messages go to disk; see
 /// [`backcord_discord::cache`].
 const SAVE_EVERY: Duration = Duration::from_secs(20);
-/// Saving a file holds it in memory first.
+/// The most saving a file that isn't an attachment takes: it's held in
+/// memory first.
 const MAX_SAVE_BYTES: usize = 100 * 1024 * 1024;
-/// The largest video that plays, past Discord's 500 MB limit for Nitro.
-const MAX_VIDEO_BYTES: u64 = 1024 * 1024 * 1024;
-/// The largest voice message or sound file that plays in place, kept
-/// whole in memory while it does: a song of a few minutes, even lossless.
-const MAX_VOICE_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
+/// The largest attachment saved: Discord's largest upload.
+const MAX_ATTACHMENT_BYTES: u64 = 500 * 1024 * 1024;
+/// The largest video or sound file that plays, past Discord's 500 MB limit for
+/// Nitro. It plays from disk.
+const MAX_PLAYED_BYTES: u64 = 1024 * 1024 * 1024;
+/// How long the pointer stays on a video or sound before it's readied, so
+/// crossing one on the way elsewhere downloads nothing, and how long readying
+/// it may take.
+const READY_AFTER: Duration = Duration::from_millis(60);
+const READY_WITHIN: Duration = Duration::from_secs(10);
+/// How long after a connection what it brought has been read and shown.
+const SETTLED: Duration = Duration::from_secs(15);
 
 /// Work for the open channel that finished in the background.
 pub enum Done {
@@ -141,6 +159,8 @@ pub enum Done {
         room: String,
         nonce: String,
         result: Result<Message, String>,
+        /// Its [`crate::chat::SendOptions::report`].
+        report: Option<u64>,
     },
     /// A message Send Queue holds back until then, as Discord asked; none
     /// once it goes again.
@@ -149,6 +169,14 @@ pub enum Done {
         nonce: String,
         until: Option<std::time::SystemTime>,
     },
+    /// Whether a message waits for a connection.
+    Offline {
+        room: String,
+        nonce: String,
+        waiting: bool,
+    },
+    /// The messages the last start left waiting to be sent.
+    Waiting(Vec<waiting::Waiting>),
     /// How far a message's files went, while they go.
     Uploading {
         room: String,
@@ -175,6 +203,12 @@ pub enum Done {
         room: String,
         url: String,
         picture: Option<Arc<Picture>>,
+    },
+    /// The first frame of a moving preview still downloading.
+    FirstFrame {
+        room: String,
+        url: String,
+        frame: Arc<Picture>,
     },
     Image {
         room: String,
@@ -237,14 +271,20 @@ pub(crate) struct Chat {
     done: UnboundedSender<Done>,
     finished: UnboundedReceiver<Done>,
     pictures: discord::Pictures,
+    /// Ticks only while a channel has changes to save (`unsaved`), so at
+    /// rest it wakes nothing.
     saving: tokio::time::Interval,
+    unsaved: bool,
     /// The video playing in the open channel or the thread beside it.
     video: Option<crate::playback::Playback>,
     /// How loud the last video played, and whether muted: the next plays
     /// the same.
     video_sound: (f32, bool),
-    /// The video last readied while the pointer was on its poster.
-    video_warmed: Option<String>,
+    /// The files of what played lately, or was readied to.
+    shelf: Shelf,
+    /// The link of the video or sound readied last while the pointer was on
+    /// it, and what readies it.
+    warming: Option<(String, JoinHandle<()>)>,
     /// The voice message playing, or paused, in the open channel or the
     /// thread beside it.
     voice_message: Option<crate::voice_message::Player>,
@@ -256,6 +296,8 @@ pub(crate) struct Chat {
     badge_farm: badge_farm::BadgeFarm,
     /// Summon Henchmen's accounts, while summoned.
     henchmen: henchmen::Henchmen,
+    /// The messages not sent yet, as the application last heard of them.
+    unsent: Vec<crate::chat::UnsentMessage>,
 }
 
 impl Drop for Chat {
@@ -264,6 +306,10 @@ impl Drop for Chat {
         for (id, messages) in self.channels.take_changes() {
             backcord_discord::cache::save_messages(&id, messages);
         }
+        crate::message_log::flush();
+        crate::send_trail::flush();
+        crate::mutual_scanner::flush();
+        crate::member_collect::leave();
     }
 }
 
@@ -271,7 +317,7 @@ impl Chat {
     /// Connects when this device has a linked account; without one, there's
     /// nothing to start.
     pub(crate) fn start() -> anyhow::Result<Option<Self>> {
-        let token = match backcord_discord::token::load() {
+        let token = match backcord_discord::token::load_checked() {
             Ok(token) => token,
             Err(error) if error.is::<backcord_discord::token::NotLinked>() => return Ok(None),
             Err(error) => return Err(error),
@@ -280,12 +326,15 @@ impl Chat {
         crate::member_collect::serve(discord.clone());
         let (done, finished) = tokio::sync::mpsc::unbounded_channel();
         let auto_bump = auto_bump::Task::start(discord.clone(), done.clone());
+        // Made once the login's files are in place.
+        let channels = Channels::default();
+        channels.waiting.load(&done);
         Ok(Some(Self {
             states: Some(discord.snapshots()),
             live: Some(discord.live()),
             discord,
             online: false,
-            channels: Channels::default(),
+            channels,
             done,
             finished,
             pictures: discord::Pictures::new(),
@@ -295,14 +344,17 @@ impl Chat {
                 saving.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                 saving
             },
+            unsaved: false,
             video: None,
             video_sound: (1.0, false),
-            video_warmed: None,
+            shelf: Shelf::default(),
+            warming: None,
             voice_message: None,
             _auto_bump: auto_bump,
             quests: quests::Quests::default(),
             badge_farm: badge_farm::BadgeFarm::default(),
             henchmen: henchmen::Henchmen::default(),
+            unsent: Vec::new(),
         }))
     }
 
@@ -311,6 +363,20 @@ impl Chat {
     }
 
     pub(crate) fn command(&mut self, command: Command, events: &UnboundedSender<Event>) {
+        self.carry_out(command, events);
+        self.tell_unsent(events);
+    }
+
+    /// Tells the application of the messages not sent yet, when they changed.
+    fn tell_unsent(&mut self, events: &UnboundedSender<Event>) {
+        let unsent = self.channels.unsent(&self.discord);
+        if unsent != self.unsent {
+            self.unsent.clone_from(&unsent);
+            let _ = events.send(Event::Unsent(Arc::new(unsent)));
+        }
+    }
+
+    fn carry_out(&mut self, command: Command, events: &UnboundedSender<Event>) {
         match command {
             Command::Discord(DiscordCommand::Pictures(urls)) => {
                 self.pictures.fetch(&self.discord, urls, events);
@@ -377,7 +443,7 @@ impl Chat {
                 return;
             }
             Command::WarmVideo { room, item, index } => {
-                self.warm_video(&room, &item, index);
+                self.warm(&room, &item, index);
                 return;
             }
             Command::Video(VideoCommand::Stop) => {
@@ -463,18 +529,20 @@ impl Chat {
 
     fn stop_video(&mut self, events: &UnboundedSender<Event>) {
         if self.video.take().is_some() {
+            self.shelf.settle();
             let _ = events.send(Event::Video(None));
         }
     }
 
     fn stop_voice_message(&mut self, events: &UnboundedSender<Event>) {
         if self.voice_message.take().is_some() {
+            self.shelf.settle();
             let _ = events.send(Event::VoiceMessage(None));
         }
     }
 
     /// Plays a voice message on from where it paused, or from the start in
-    /// place of any other once its recording downloads. With `moved_to`, it
+    /// place of any other as its recording downloads. With `moved_to`, it
     /// moves there instead, playing or paused as it was, or in place of any
     /// other waits there paused.
     fn play_voice_message(
@@ -499,50 +567,75 @@ impl Chat {
         }
         self.voice_message = None;
         // A recording not yet sent plays from its file.
-        if let Some(path) = item.strip_prefix(crate::chat::RECORDED) {
-            let path = std::path::PathBuf::from(path);
-            let playback = VoicePlayback {
-                room,
-                item,
-                index,
-                ..Default::default()
+        let (recording, duration_ms) = if let Some(path) = item.strip_prefix(crate::chat::RECORDED)
+        {
+            (Recording::on_disk(std::path::Path::new(path)), None)
+        } else {
+            let channel = self.channels.shown_mut(&room);
+            let found = channel.and_then(|channel| {
+                let attachment = channel.attachment(&item, index)?;
+                let url = attachment.url.to_string();
+                Some((url, attachment.size, channel.recording_ms(&item, index)))
+            });
+            let Some((url, size, duration_ms)) = found else {
+                let _ = events.send(Event::VoiceMessage(Some(VoicePlayback {
+                    room,
+                    item,
+                    index,
+                    error: Some("This voice message is no longer available.".into()),
+                    ..Default::default()
+                })));
+                return;
             };
-            let player = crate::voice_message::Player::start(
-                playback,
-                speakers,
-                tuning,
-                moved_to,
-                async move { tokio::fs::read(&path).await.map_err(anyhow::Error::from) },
-            );
-            let _ = events.send(Event::VoiceMessage(Some(player.playback.clone())));
-            self.voice_message = Some(player);
-            return;
-        }
-        let url = self
-            .channels
-            .shown_mut(&room)
-            .and_then(|channel| channel.attachment(&item, index))
-            .map(|recording| recording.url.clone());
+            let reach = match duration_ms {
+                Some(_) => played::VOICE,
+                None => played::SOUND,
+            };
+            let recording = self.shelved(&url).and_then(|(file, warming)| {
+                let link = link::Link::new(self.discord.clone(), url);
+                let fetch = move |from, to| {
+                    let link = link.clone();
+                    async move { link.part(from, to).await }
+                };
+                Recording::downloading(file, warming, size, reach, fetch)
+            });
+            (recording, duration_ms)
+        };
         let playback = VoicePlayback {
             room,
             item,
             index,
+            duration_ms,
             ..Default::default()
         };
-        let Some(url) = url else {
-            let _ = events.send(Event::VoiceMessage(Some(VoicePlayback {
-                error: Some("This voice message is no longer available.".into()),
-                ..playback
-            })));
-            return;
-        };
-        let discord = self.discord.clone();
-        let player =
-            crate::voice_message::Player::start(playback, speakers, tuning, moved_to, async move {
-                discord.download_now(&url, MAX_VOICE_MESSAGE_BYTES).await
-            });
-        let _ = events.send(Event::VoiceMessage(Some(player.playback.clone())));
-        self.voice_message = Some(player);
+        match recording {
+            Ok(recording) => {
+                let player = Player::start(playback, speakers, tuning, moved_to, recording);
+                let _ = events.send(Event::VoiceMessage(Some(player.playback.clone())));
+                self.voice_message = Some(player);
+            }
+            Err(error) => {
+                tracing::warn!(error = format!("{error:#}"), "could not play a sound");
+                let _ = events.send(Event::VoiceMessage(Some(VoicePlayback {
+                    error: Some("BACKCORD couldn't play this voice message.".into()),
+                    ..playback
+                })));
+            }
+        }
+    }
+
+    /// The file of what's at `url`, with what's there of it already, and what
+    /// readies it, when that still goes. What readies another stops: what
+    /// plays needs the connection more.
+    fn shelved(&mut self, url: &str) -> anyhow::Result<(Arc<Played>, Option<JoinHandle<()>>)> {
+        let warming = self.warming.take().and_then(|(readied, task)| {
+            if readied == url {
+                return Some(task);
+            }
+            task.abort();
+            None
+        });
+        Ok((self.shelf.take(url, &played_directory())?, warming))
     }
 
     /// Plays an attachment's video in place of its poster, as it downloads,
@@ -571,32 +664,61 @@ impl Chat {
         self.start_video(video, url, size, frame, speakers, events);
     }
 
-    /// Readies the video the pointer is on, as a browser does a video it
-    /// may play: a worker waits to play it, and the connection its file
-    /// comes on opens with a byte of it.
-    fn warm_video(&mut self, room: &str, item: &str, index: usize) {
-        let url = self
-            .channels
-            .shown_mut(room)
-            .and_then(|channel| channel.attachment(item, index))
-            .and_then(|attachment| attachment.video_url.clone());
-        let Some(url) = url else {
+    /// Readies the video or sound the pointer is on, as a browser does a video it
+    /// may play: its first bytes download, with an MP4's index, and a worker
+    /// waits to play a video.
+    fn warm(&mut self, room: &str, item: &str, index: usize) {
+        let channel = self.channels.shown_mut(room);
+        let found = channel.and_then(|channel| {
+            let attachment = channel.attachment(item, index)?;
+            if let Some(url) = &attachment.video_url {
+                return Some((url.clone(), played::VIDEO));
+            }
+            let url = attachment.url.to_string();
+            if channel.recording_ms(item, index).is_some() {
+                return Some((url, played::VOICE));
+            }
+            crate::chat::is_audio_file(&attachment.name).then_some((url, played::SOUND))
+        });
+        let Some((url, reach)) = found else {
             return;
         };
-        tokio::task::spawn_blocking(crate::stream_worker::Worker::warm);
-        if self.video_warmed.as_deref() == Some(url.as_str()) {
-            return;
+        if reach == played::VIDEO {
+            tokio::task::spawn_blocking(crate::stream_worker::Worker::warm);
         }
-        self.video_warmed = Some(url.clone());
-        let discord = self.discord.clone();
-        tokio::spawn(async move {
-            if let Err(error) = discord
-                .download_part(&url, 0, Some(1), MAX_VIDEO_BYTES)
-                .await
-            {
-                tracing::debug!(error = format!("{error:#}"), "could not ready a video");
+        if let Err(error) = self.ready(url, reach) {
+            tracing::debug!(error = format!("{error:#}"), "could not ready a file");
+        }
+    }
+
+    /// Downloads the start of what's at `url` in the background, in place of
+    /// what was readied before.
+    fn ready(&mut self, url: String, reach: Reach) -> anyhow::Result<()> {
+        if let Some((readied, task)) = &self.warming {
+            if *readied == url && !task.is_finished() {
+                return Ok(());
+            }
+            task.abort();
+        }
+        self.warming = None;
+        let file = self.shelf.take(&url, &played_directory())?;
+        if file.warmed() {
+            return Ok(());
+        }
+        let link = link::Link::new(self.discord.clone(), url.clone());
+        let task = tokio::spawn(async move {
+            tokio::time::sleep(READY_AFTER).await;
+            let warm = played::warm(&file, reach, |from, to| link.part(from, to));
+            match tokio::time::timeout(READY_WITHIN, warm).await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    tracing::debug!(error = format!("{error:#}"), "could not ready a file");
+                }
+                Err(_) => tracing::debug!("readying a file took too long"),
             }
         });
+        self.warming = Some((url, task));
+        Ok(())
     }
 
     /// A video about to play, at the last one's volume.
@@ -630,21 +752,23 @@ impl Chat {
         speakers: Option<String>,
         events: &UnboundedSender<Event>,
     ) {
-        let directory = backcord_discord::cache::videos()
-            .unwrap_or_else(|| std::env::temp_dir().join("backcord-videos"));
-        let discord = self.discord.clone();
-        let fetch = move |from, to| {
-            let (discord, url) = (discord.clone(), url.clone());
-            async move { discord.download_part(&url, from, to, MAX_VIDEO_BYTES).await }
-        };
-        match crate::playback::Playback::start(
-            video.clone(),
-            &directory,
-            size,
-            frame,
-            speakers,
-            fetch,
-        ) {
+        let started = self.shelved(&url).and_then(|(file, warming)| {
+            let link = link::Link::new(self.discord.clone(), url);
+            let fetch = move |from, to| {
+                let link = link.clone();
+                async move { link.part(from, to).await }
+            };
+            crate::playback::Playback::start(
+                video.clone(),
+                file,
+                warming,
+                size,
+                frame,
+                speakers,
+                fetch,
+            )
+        });
+        match started {
             Ok(playback) => {
                 let _ = events.send(Event::Video(Some(playback.video.clone())));
                 self.video = Some(playback);
@@ -660,17 +784,28 @@ impl Chat {
 
     /// Waits for Discord. Cancel safe: the chat actor handles what it returns.
     pub(crate) async fn wait(&mut self) -> Wake {
+        let unsaved = self.channels.unsaved();
+        // The first change since the last save begins its wait.
+        if unsaved && !self.unsaved {
+            self.saving.reset();
+        }
+        self.unsaved = unsaved;
         tokio::select! {
             snapshot = changed(&mut self.states) => Wake::Snapshot(snapshot),
             event = next_live(&mut self.live) => Wake::Live(event),
             Some(finished) = self.finished.recv() => Wake::Finished(finished),
-            _ = self.saving.tick() => Wake::Save,
+            _ = self.saving.tick(), if unsaved => Wake::Save,
             wake = next_video(&mut self.video) => Wake::Video(wake),
             report = next_voice_message(&mut self.voice_message) => Wake::VoiceMessage(report),
         }
     }
 
     pub(crate) fn handle(&mut self, wake: Wake, events: &UnboundedSender<Event>) {
+        self.take_in(wake, events);
+        self.tell_unsent(events);
+    }
+
+    fn take_in(&mut self, wake: Wake, events: &UnboundedSender<Event>) {
         match wake {
             Wake::Snapshot(Some(snapshot)) => {
                 let online = snapshot.status == Status::Online;
@@ -692,12 +827,22 @@ impl Chat {
                         .chain(&mut self.channels.aside)
                     {
                         channel.refresh(&self.discord, &self.done);
+                        // The previews the outage failed come now.
+                        if channel.retry_failed() {
+                            render::publish(channel, &self.discord, &self.done, events);
+                        }
                     }
+                    self.pictures.came_back(&self.discord, events);
                 }
                 // Bot Accounts: a bot has no quests.
                 let bot = backcord_discord::botlogin::active();
                 if online && !self.online && !bot {
                     self.quests.start(&self.discord, events);
+                }
+                // Reading everything the connection brought frees much more
+                // than it keeps.
+                if online && !self.online {
+                    crate::memory::free_unused(SETTLED);
                 }
                 self.online = online;
                 // A thread a message leads to shows its new count on the link.
@@ -719,7 +864,30 @@ impl Chat {
             Wake::Live(Some(event)) => {
                 live(event, &self.discord, &mut self.channels, &self.done, events);
             }
-            Wake::Finished(done) => {
+            Wake::Finished(mut done) => {
+                // Previews of one room that came together show together,
+                // rather than the timeline being made anew for each.
+                while matches!(done, Done::Picture { .. })
+                    && let Ok(next) = self.finished.try_recv()
+                {
+                    match (std::mem::replace(&mut done, next), &done) {
+                        (
+                            Done::Picture { room, url, picture },
+                            Done::Picture { room: next, .. },
+                        ) if room == *next => {
+                            if let Some(channel) = self.channels.get_mut(&room) {
+                                channel.picture(url, picture);
+                            }
+                        }
+                        (last, _) => finished(
+                            last,
+                            Some(&self.discord),
+                            &mut self.channels,
+                            &self.done,
+                            events,
+                        ),
+                    }
+                }
                 finished(
                     done,
                     Some(&self.discord),
@@ -731,8 +899,11 @@ impl Chat {
             Wake::Save => self.channels.save(),
             Wake::Video(wake) => {
                 if let Some(playback) = &mut self.video {
+                    let shows = wake.shows();
                     playback.handle(wake);
-                    let _ = events.send(Event::Video(Some(playback.video.clone())));
+                    if shows {
+                        let _ = events.send(Event::Video(Some(playback.video.clone())));
+                    }
                 }
             }
             Wake::VoiceMessage(report) => {
@@ -744,12 +915,19 @@ impl Chat {
                     ));
                     if !playing {
                         self.voice_message = None;
+                        self.shelf.settle();
                     }
                 }
             }
             Wake::Snapshot(None) | Wake::Live(None) => {}
         }
     }
+}
+
+/// Where the files of what plays are.
+fn played_directory() -> PathBuf {
+    backcord_discord::cache::videos()
+        .unwrap_or_else(|| std::env::temp_dir().join("backcord-videos"))
 }
 
 /// What the playing video next does, or never without one.
@@ -800,6 +978,13 @@ async fn next_live(
 
 /// Why Discord commands fail when no account is linked.
 pub(crate) const NOT_LINKED: &str = "Discord isn't linked on this device.";
+
+/// An error as a person reads it: what failed, without the causes under it
+/// (statuses, routes), which go to the log.
+fn in_words(error: &anyhow::Error) -> String {
+    tracing::warn!(error = format!("{error:#}"), "told of a failure");
+    error.to_string()
+}
 
 /// Answers a command for Discord while Discord isn't running, which `why`
 /// explains: it fails, so nothing waits on it.

@@ -1,23 +1,29 @@
 //! A server's rows: headings, links, channels with their threads under
 //! them, and their faces and inks.
 
+use std::collections::HashMap;
+
 use iced::{
     Alignment, Color, Element, Length, Padding,
     widget::{Space, column, container, mouse_area, row, stack, text},
 };
 
 use crate::{
-    app::Message,
+    app::{Message, key},
     controls::{self, ROW_COUNT, bar, count_pill},
     elide::elide,
     fonts::{BOLD, MEDIUM, SEMIBOLD},
     pictures::Icon,
     style::{corners, faded, rounded},
-    widgets::{Drags, RightPress},
+    widgets::{
+        Drags, RightPress, Rows,
+        press::{Listed, Press, Role, press},
+    },
 };
 
 use super::{
-    CHAT_BUTTON, Event, GAP, INSET, ROW, ROW_RADIUS, Room, STATUS, SideRow, VOICE_CARD_GAP,
+    CHAT_BUTTON, Event, GAP, INSET, PERSON, ROW_RADIUS, Room, STATUS, SideRow, VOICE_CARD_GAP,
+    room_tall,
 };
 
 impl<'a> super::View<'a> {
@@ -27,8 +33,7 @@ impl<'a> super::View<'a> {
         // move but for the pin.
         let pinned_drag = place.is_none()
             && matches!(row, SideRow::Room(room) if !room.direct && !room.thread
-                && self.cx.app.reorder_refusal(&room.id)
-                    == Some(backcord_core::application::ReorderRefusal::Pinned));
+                && self.cx.app.held_by_pin(&room.id));
         let inner: Element<'a, Message> = match row {
             SideRow::Screens {
                 friends,
@@ -151,26 +156,20 @@ impl<'a> super::View<'a> {
             // on it opens the server's menu, as on the name.
             SideRow::Banner => {
                 let spot = self.cx.pressed;
-                RightPress::new(
-                    container(Space::new())
-                        .width(Length::Fill)
-                        .height(super::BANNER - GAP),
-                    move |_| Message::Side(Event::HeaderAt(spot.get())),
-                )
-                .into()
+                let room = container(Space::new())
+                    .width(Length::Fill)
+                    .height(super::BANNER - GAP);
+                RightPress::new(room, move |_| Message::Side(Event::HeaderAt(spot.get()))).into()
             }
-            SideRow::Events { label } => container(self.link_row(
+            SideRow::Goal(goal) => self.goal_row(*goal),
+            SideRow::LeadSpace => Space::new().height(4).into(),
+            SideRow::Events { label } => self.link_row(
                 ("screen:events", Icon::CalendarFilled, label.as_str()),
-                false,
+                self.cx.state.events_dialog.is_some(),
                 "",
                 Message::Side(Event::Events),
                 false,
-            ))
-            .padding(Padding {
-                top: 6.0,
-                ..Padding::ZERO
-            })
-            .into(),
+            ),
             SideRow::EventPrompt(prompt) => self.event_prompt(prompt),
             SideRow::ServerGuide => self.link_row(
                 (
@@ -186,32 +185,58 @@ impl<'a> super::View<'a> {
             SideRow::ChannelsRoles => self.link_row(
                 (
                     "screen:channels-roles",
-                    Icon::Hash,
+                    Icon::ListSearch,
                     backcord_iced_kit::i18n::tr("Channels & Roles"),
                 ),
-                false,
+                // Its dialog leads to Browse Channels, which has no row of
+                // its own here.
+                self.cx.state.membership.is_some() || self.cx.state.browse.is_some(),
                 "",
                 Message::Side(Event::ChannelsRoles),
                 false,
             ),
-            SideRow::Browse { open } => container(self.link_row(
+            SideRow::Browse { open } => self.link_row(
                 (
                     "screen:browse",
-                    Icon::Hash,
+                    Icon::ListSearch,
                     backcord_iced_kit::i18n::tr("Browse channels"),
                 ),
                 *open,
                 "",
                 Message::Side(Event::Browse),
                 false,
-            ))
-            .padding([6, 0])
-            .into(),
-            SideRow::Pinned => container(
-                text(backcord_iced_kit::i18n::tr("PINNED CHANNELS"))
-                    .size(12)
-                    .font(BOLD)
-                    .color(theme.muted),
+            ),
+            SideRow::Members => self.link_row(
+                (
+                    "screen:server-members",
+                    Icon::Users,
+                    backcord_iced_kit::i18n::tr("Members"),
+                ),
+                false,
+                "",
+                Message::Side(Event::Members),
+                false,
+            ),
+            SideRow::Boosts => self.link_row(
+                (
+                    "screen:server-boosts",
+                    Icon::Gem,
+                    backcord_iced_kit::i18n::tr("Server Boosts"),
+                ),
+                false,
+                "",
+                Message::Side(Event::Boosts),
+                false,
+            ),
+            SideRow::Pinned | SideRow::Suggested => container(
+                text(if matches!(row, SideRow::Pinned) {
+                    backcord_iced_kit::i18n::tr("PINNED CHANNELS")
+                } else {
+                    backcord_iced_kit::i18n::tr("SUGGESTED")
+                })
+                .size(12)
+                .font(BOLD)
+                .color(theme.muted),
             )
             .padding(Padding {
                 left: 16.0,
@@ -220,10 +245,12 @@ impl<'a> super::View<'a> {
             .height(36)
             .align_y(Alignment::Center)
             .into(),
-            SideRow::PinnedEnd => container(bar(theme.line, Length::Fill, 1))
-                .height(9)
-                .align_y(Alignment::Center)
-                .into(),
+            SideRow::PinnedEnd | SideRow::SuggestedEnd | SideRow::LeadLine | SideRow::LeadEnd => {
+                container(bar(theme.line, Length::Fill, 1))
+                    .height(9)
+                    .align_y(Alignment::Center)
+                    .into()
+            }
             SideRow::Heading {
                 name,
                 fold,
@@ -384,9 +411,34 @@ impl<'a> super::View<'a> {
             None if dm_target.is_some() => self.dm_drags(row, inset),
             None => inset,
         };
+        // The keys on it, as a click.
+        let (name, keyed, selected) = match row {
+            SideRow::Heading { name, fold, .. } => (
+                name.clone(),
+                Some(Message::Side(Event::Toggle(fold.clone()))),
+                false,
+            ),
+            SideRow::DmFolder { id, name, .. } => (
+                name.clone(),
+                Some(Message::Side(Event::ToggleFolder(id.clone()))),
+                false,
+            ),
+            SideRow::Room(room) => (
+                room.name.clone(),
+                Some(Message::Side(if room.voice {
+                    Event::Voice(room.id.clone())
+                } else {
+                    Event::Select(room.id.clone())
+                })),
+                room.selected,
+            ),
+            SideRow::Top(top) => (top.name.clone(), Some(top.opens()), top.open),
+            _ => (String::new(), None, false),
+        };
+        let inset = self.keyed(name, selected, keyed).wrap(inset);
         match row {
-            // Unread activity is marked at the sidebar's edge, as on the
-            // rail, a thread's too.
+            // Unread activity is marked at the sidebar's edge, a thread's
+            // too.
             SideRow::Room(room) if room.unread && !room.selected => {
                 let ink = theme.text;
                 let mark = container(Space::new())
@@ -431,21 +483,16 @@ impl<'a> super::View<'a> {
         if top.mentions > 0 {
             line = line.push(words(format!("({})", top.mentions), 15.0, ink));
         }
-        let open = if top.id.is_empty() {
-            Message::Rail(crate::rail::Event::Home)
-        } else {
-            Message::Rail(crate::rail::Event::Server(top.id.clone()))
-        };
         let area = mouse_area(
             container(line)
-                .height(super::ROW)
+                .height(room_tall())
                 .width(Length::Fill)
                 .align_y(Alignment::Center),
         )
         .interaction(iced::mouse::Interaction::Pointer)
         .on_enter(Message::Side(Event::Point(key.clone(), true)))
         .on_exit(Message::Side(Event::Point(key, false)))
-        .on_press(open);
+        .on_press(top.opens());
         if top.id.is_empty() {
             return area.into();
         }
@@ -500,15 +547,7 @@ impl<'a> super::View<'a> {
         } else {
             row![
                 elide(name).size(14).font(SEMIBOLD).color(ink),
-                self.cx.look.glyph(
-                    if collapsed {
-                        Icon::ChevronRight
-                    } else {
-                        Icon::ChevronDown
-                    },
-                    12,
-                    ink
-                ),
+                self.cx.look.chevron::<Message>(!collapsed, 12, ink),
             ]
             .spacing(4)
             .align_y(Alignment::Center)
@@ -624,6 +663,25 @@ impl<'a> super::View<'a> {
         .into()
     }
 
+    /// The keyboard's hold on a row of the list, ringed inside it.
+    pub(super) fn keyed(
+        self,
+        name: String,
+        selected: bool,
+        message: Option<Message>,
+    ) -> Press<Message> {
+        press(
+            name,
+            Role::Row {
+                list: Listed::Channels,
+                selected,
+            },
+            self.cx.look.theme.accent,
+            message,
+        )
+        .round(ROW_RADIUS, -1.0)
+    }
+
     pub(super) fn link_row(
         self,
         (id, icon, label): (&'static str, Icon, &'a str),
@@ -653,26 +711,24 @@ impl<'a> super::View<'a> {
         };
         let mut face = row![
             self.cx.look.glyph(icon, 20, icon_ink),
-            text(label)
-                .size(16)
-                .font(MEDIUM)
-                .color(ink)
-                .width(Length::Fill)
+            // One line, however narrow the sidebar's dragged.
+            elide(label).size(16).font(MEDIUM).color(ink)
         ]
         .spacing(if tall { 13 } else { 8 })
         .align_y(Alignment::Center);
         if !badge.is_empty() {
             face = face.push(count_pill(theme, badge, ROW_COUNT, None));
         }
-        let height = if tall { super::NAV_ROW } else { ROW };
-        self.row_face(
+        let height = if tall { super::NAV_ROW } else { room_tall() };
+        let keys = self.keyed(label.to_owned(), selected, Some(message.clone()));
+        keys.wrap(self.row_face(
             id.into(),
             face.into(),
             height,
             selected,
             Some(message),
             None,
-        )
+        ))
     }
 
     /// A row's face: lit while selected or pointed at, a press (unless a
@@ -773,86 +829,79 @@ impl<'a> super::View<'a> {
         if room.people.is_empty() {
             return line;
         }
-        let mut people = column![].padding(Padding {
-            left: 32.0,
-            bottom: 4.0,
-            ..Padding::ZERO
-        });
         // The call this account is in shows who speaks, in the call's
         // order: this account first.
         let voice = &self.cx.state.voice;
         let call = voice.active() && voice.room.as_deref() == Some(room.id.as_str());
+        // Where each is among the call's, by either of their ids.
+        let mut places: HashMap<&str, usize> = HashMap::new();
+        if call {
+            for (place, live) in voice.participants.iter().enumerate() {
+                places.entry(live.person.as_str()).or_insert(place);
+                places.entry(live.id.as_str()).or_insert(place);
+            }
+        }
         let mut listed: Vec<_> = room
             .people
             .iter()
-            .map(|person| {
-                let live = call
-                    .then(|| {
-                        voice
-                            .participants
-                            .iter()
-                            .position(|live| live.person == person.id || live.id == person.id)
-                    })
-                    .flatten();
-                (live, person)
-            })
+            .map(|person| (places.get(person.id.as_str()).copied(), person))
             .collect();
         if call {
             listed.sort_by_key(|(live, _)| live.unwrap_or(usize::MAX));
         }
-        for (live, person) in listed {
+        // Only those near the list's viewport are built: a stage's crowd is
+        // hundreds. While someone is dragged all are, so theirs, which hears
+        // the drop, stays as the list scrolls.
+        let (first, last) = if self.s.moving_person.is_some() {
+            (0, listed.len())
+        } else {
+            let top = self.people_top(room);
+            self.s.viewport().range(listed.len(), PERSON, top)
+        };
+        let mut people = Rows::new(listed.len() as f32 * PERSON);
+        for (index, (live, person)) in listed.into_iter().enumerate().take(last).skip(first) {
             let live = live.map(|place| &voice.participants[place]);
-            people = people.push(self.voice_person(&room.id, person, live));
+            people.push(
+                key(&person.id),
+                index as f32 * PERSON,
+                PERSON,
+                self.voice_person(&room.id, person, live),
+            );
         }
+        let people = container(people).padding(Padding {
+            left: 32.0,
+            bottom: 4.0,
+            ..Padding::ZERO
+        });
         column![line, people].spacing(GAP).into()
     }
 
-    /// A voice channel's status: its text, bold and the like left out, with
-    /// each custom emoji as its picture, moving while pictures play.
-    pub(super) fn status_line(self, room: &'a Room, status: &str) -> Element<'a, Message> {
-        let theme = self.cx.look.theme;
-        let side = 14_u32;
-        let plain = status.replace("**", "").replace("__", "").replace("~~", "");
-        let emoji: Vec<backcord_core::chat::CustomEmoji> = room
-            .voice_status_emoji
+    /// Where the people under `room`'s row start in the list.
+    fn people_top(self, room: &Room) -> f32 {
+        let above: f32 = self
+            .s
+            .rows
             .iter()
-            .map(
-                |(text, picture, animated)| backcord_core::chat::CustomEmoji {
-                    text: text.clone(),
-                    id: String::new(),
-                    animated: *animated,
-                    usable: true,
-                    picture: picture.clone(),
-                },
-            )
-            .collect();
-        let mut line = row![].spacing(2).align_y(Alignment::Center);
-        for part in crate::markdown::split_emoji(&plain, &emoji) {
-            match part {
-                crate::markdown::InlinePart::Text(words) => {
-                    line = line.push(text(words.to_owned()).size(12).color(theme.muted));
-                }
-                crate::markdown::InlinePart::Emoji(found) => {
-                    if let Some(moving) =
-                        self.cx
-                            .playing_emoji(&found.picture, side, &self.cx.pictures.players)
-                    {
-                        let moving: Element<'a, Message> = moving.into();
-                        line = line.push(moving);
-                    } else if let Some(handle) = self.cx.picture(&found.picture, side, side, false)
-                    {
-                        line = line.push(
-                            iced::widget::image(handle)
-                                .width(Length::Fixed(side as f32))
-                                .height(Length::Fixed(side as f32)),
-                        );
-                    } else {
-                        line = line.push(text(found.text.clone()).size(12).color(theme.muted));
-                    }
-                }
-            }
-        }
-        self.status_press(room, line.into())
+            .take_while(|row| !matches!(row, SideRow::Room(at) if std::ptr::eq(&**at, room)))
+            .map(SideRow::height)
+            .sum();
+        above + room.row_height() + room.lines_height() + GAP
+    }
+
+    /// A voice channel's status, as Discord's list shows it: one line with
+    /// its bold and the like and its custom emoji's pictures, moving while
+    /// pictures play, cut with "…" at the list's edge.
+    fn status_line(
+        self,
+        room: &'a Room,
+        status: &'a crate::markdown::Body,
+    ) -> Element<'a, Message> {
+        let look = crate::markdown::Look {
+            size: 12.0,
+            line_height: STATUS,
+            ink: self.cx.look.theme.muted,
+        };
+        self.status_press(room, self.cx.body_line(status, look, STATUS as u32))
     }
 
     /// "Set a channel status", muted, with a pencil after it, as Discord's
@@ -908,7 +957,7 @@ impl<'a> super::View<'a> {
         let side = 14_u32;
         let mut line = row![].spacing(4).align_y(Alignment::Center);
         let icon = backcord_core::chat::application_icon(&activity.application);
-        match icon.and_then(|icon| self.cx.picture(&icon, side, side, false)) {
+        match icon.and_then(|icon| self.cx.sharp_picture(&icon, side, false)) {
             Some(handle) => {
                 line = line.push(
                     iced::widget::image(handle)
@@ -921,10 +970,9 @@ impl<'a> super::View<'a> {
         let name = backcord_core::chat::application_name(&activity.application)
             .unwrap_or_else(|| tr("An Activity").to_owned());
         line = line.push(
-            text(format!("{name} ({})", activity.users.len()))
+            elide(format!("{name} ({})", activity.users.len()))
                 .size(12)
-                .color(theme.muted)
-                .wrapping(text::Wrapping::None),
+                .color(theme.muted),
         );
         let known = crate::activities::participants(self.cx, &room.id, &room.people, activity);
         if !known.is_empty() {
@@ -1048,7 +1096,15 @@ impl<'a> super::View<'a> {
     /// channel and round into the thread, on down while another follows.
     pub(super) fn thread_line(self, continues: bool) -> Element<'a, Message> {
         let faint = self.cx.look.theme.faint;
-        let down = bar(faint, 1.5, if continues { ROW + GAP } else { 13.0 + GAP });
+        let down = bar(
+            faint,
+            1.5,
+            if continues {
+                room_tall() + GAP
+            } else {
+                13.0 + GAP
+            },
+        );
         let round = container(Space::new())
             .width(10.75)
             .height(7.5)
@@ -1065,7 +1121,7 @@ impl<'a> super::View<'a> {
             controls::placed(round, 17.25, 12.75),
         ])
         .width(28)
-        .height(ROW)
+        .height(room_tall())
         .into()
     }
 
@@ -1173,6 +1229,17 @@ impl<'a> super::View<'a> {
         {
             face = face.push(dots);
         }
+        // Call Timer: how long a voice channel's call has gone on.
+        if crate::call::dock::call_timer(&self.cx.layout.prefs)
+            && !room.people.is_empty()
+            && let Some(started) = room.voice_started
+        {
+            face = face.push(
+                crate::call::dock::call_clock(started)
+                    .size(12)
+                    .color(faded(theme.muted, opacity)),
+            );
+        }
         // How many are in a voice channel of how many it takes.
         if room.voice_limit > 0 || !room.people.is_empty() {
             let limit = if room.voice_limit > 0 {
@@ -1183,7 +1250,11 @@ impl<'a> super::View<'a> {
             let full = room.voice_limit > 0 && room.people.len() >= room.voice_limit as usize;
             let (ground, ink) = (
                 theme.raised,
-                if full { theme.danger } else { theme.secondary },
+                if full {
+                    theme.danger_text
+                } else {
+                    theme.secondary
+                },
             );
             face = face.push(
                 container(

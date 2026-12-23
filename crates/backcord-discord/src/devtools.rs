@@ -7,7 +7,7 @@
 //! Secrets never get in: tokens, authorization and cookie headers,
 //! passwords, tickets and keys are replaced before anything is kept, a
 //! session id keeps only its last four characters, and long path segments
-//! (a webhook's or an interaction's token) are hidden.
+//! (a webhook's or an interaction's token) and gifts' codes are hidden.
 //!
 //! While the panel is closed ([`set_open`]) the gateways and HTTP keep only
 //! the last [`CLOSED_KEPT`] entries, their names and sizes, no payloads:
@@ -102,7 +102,7 @@ fn tail(value: &str) -> String {
 
 /// What's kept of `value` under `key`.
 fn kept_value(key: &str, value: &Value) -> Option<Value> {
-    if secret(key) && !value.is_null() {
+    if (secret(key) || key == "linked_users" || key == "gift_code") && !value.is_null() {
         return Some(Value::String(HIDDEN.to_owned()));
     }
     if key.eq_ignore_ascii_case("session_id")
@@ -111,6 +111,36 @@ fn kept_value(key: &str, value: &Value) -> Option<Value> {
         return Some(Value::String(tail(id)));
     }
     None
+}
+
+/// Whether a request to `path` says who someone is: signing in, two-factor
+/// codes, a phone's; or how they pay. Its fields name no secret (`data`
+/// holds a password or a code), so none of its body is kept.
+fn signs_in(path: &str) -> bool {
+    ["/auth/", "/mfa/", "/phone-verifications/", BILLING]
+        .iter()
+        .any(|part| path.contains(part))
+}
+
+/// What the paths about subscriptions and payments have in them: neither
+/// their bodies nor the ids in them are kept or logged.
+const BILLING: &str = "/billing/";
+
+/// Whether `path` is Family Center's: who a teen talks to, or the code that
+/// links them. Neither the bodies sent there nor the answers are kept.
+fn family(path: &str) -> bool {
+    path.contains("/family-center/") || path.contains("/linked-users")
+}
+
+/// Whether the answer from `path` holds a code to use: a gift's, or the one
+/// that signs in to an app.
+fn gives_code(path: &str) -> bool {
+    path.contains("/gift-codes") || path.contains("/oauth2/authorize")
+}
+
+/// Whether `text` has a webhook's address, which anyone may post with.
+fn names_webhook(text: &str) -> bool {
+    text.contains("/api/webhooks/") || text.contains("/webhooks/") && text.contains("discord")
 }
 
 /// Writes `value` pretty-printed into `out`, its secrets hidden, until
@@ -160,6 +190,9 @@ fn write_json(value: &Value, indent: usize, out: &mut String, cap: usize) -> boo
             }
             pad(out, indent);
             out.push(']');
+        }
+        Value::String(text) if names_webhook(text) => {
+            out.push_str(&Value::String(HIDDEN.to_owned()).to_string());
         }
         other => out.push_str(&other.to_string()),
     }
@@ -222,16 +255,25 @@ pub fn redact_header(name: &str, value: &str) -> String {
 }
 
 /// A URL's path as kept: a long segment that isn't a number, as a
-/// webhook's or an interaction's token, hidden; the query's secret fields
-/// hidden.
+/// webhook's or an interaction's token, hidden, and so is a gift's code,
+/// which anyone may redeem; the query's secret fields hidden.
 pub fn redact_path(path: &str) -> String {
     let (path, query) = path
         .split_once('?')
         .map_or((path, None), |(path, query)| (path, Some(query)));
+    // Of billing, neither what was asked about nor how.
+    let billing = path.contains(BILLING);
+    let query = query.filter(|_| !billing);
+    let mut previous = "";
     let segments: Vec<&str> = path
         .split('/')
         .map(|segment| {
-            if segment.len() > 32 && !segment.bytes().all(|byte| byte.is_ascii_digit()) {
+            let gift = previous == "gift-codes" && !segment.is_empty();
+            previous = segment;
+            let long = segment.len() > 32 && !segment.bytes().all(|byte| byte.is_ascii_digit());
+            let paid =
+                billing && !segment.is_empty() && segment.bytes().all(|byte| byte.is_ascii_digit());
+            if gift || long || paid {
                 HIDDEN
             } else {
                 segment
@@ -572,6 +614,9 @@ pub fn body(body: &[u8]) -> Option<Arc<str>> {
 pub fn request(mut request: Request) -> u64 {
     request.id = next_id();
     request.at = Some(SystemTime::now());
+    if request.request_body.is_some() && (signs_in(&request.path) || family(&request.path)) {
+        request.request_body = Some(Arc::from(HIDDEN));
+    }
     request.path = redact_path(&request.path);
     let id = request.id;
     lock(&REQUESTS).push(request, kept(), BUDGET / 4);
@@ -590,6 +635,13 @@ pub fn answered(id: u64, answer: impl FnOnce(&mut Request)) {
     {
         let before = request.weight();
         answer(request);
+        if request.response_body.is_some()
+            && (request.path.contains(BILLING)
+                || gives_code(&request.path)
+                || family(&request.path))
+        {
+            request.response_body = Some(Arc::from(HIDDEN));
+        }
         ring.held = ring.held - before + request.weight();
     }
 }
@@ -728,6 +780,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn answers_with_a_code_to_use_are_hidden() {
+        assert!(gives_code("/api/v9/users/@me/entitlements/gift-codes"));
+        assert!(gives_code("/api/v9/oauth2/authorize?client_id=1"));
+        assert!(!gives_code("/api/v9/users/@me/entitlements/gifts"));
+        let bought = json!({"entitlements": [], "gift_code": "PLACEHOLDER"});
+        assert!(!redact_json(&bought, PAYLOAD).contains("PLACEHOLDER"));
+    }
+
+    #[test]
     fn secrets_never_get_into_a_payload() {
         let identify = json!({
             "op": 2,
@@ -751,6 +812,26 @@ mod tests {
         );
         assert!(!printed.contains("abcdef"));
         assert!(printed.contains(HIDDEN));
+    }
+
+    #[test]
+    fn a_sign_ins_body_and_a_webhooks_address_are_hidden() {
+        assert!(signs_in("/api/v9/mfa/finish"));
+        assert!(signs_in("/api/v9/users/@me/mfa/totp/enable"));
+        assert!(signs_in("/api/v9/auth/login"));
+        assert!(!signs_in("/api/v9/channels/1/messages"));
+        assert!(family("/api/v9/family-center/@me/link-code"));
+        assert!(family("/api/v9/users/@me/linked-users"));
+        assert!(!family("/api/v9/users/@me"));
+        let update = json!({"linked_users": [{"user_id": "PLACEHOLDER"}]});
+        assert!(!redact_json(&update, PAYLOAD).contains("PLACEHOLDER"));
+        let message = json!({
+            "content": "https://discord.com/api/webhooks/1/PLACEHOLDER",
+            "nonce": "1",
+        });
+        let printed = redact_json(&message, PAYLOAD);
+        assert!(!printed.contains("PLACEHOLDER"), "{printed}");
+        assert!(printed.contains("nonce"));
     }
 
     #[test]
@@ -783,6 +864,19 @@ mod tests {
         assert_eq!(
             redact_path("/api/v9/channels/1/messages?limit=50"),
             "/api/v9/channels/1/messages?limit=50"
+        );
+        assert_eq!(
+            redact_path("/api/v9/entitlements/gift-codes/AbCdEfGhIjKlMnOp/redeem"),
+            format!("/api/v9/entitlements/gift-codes/{HIDDEN}/redeem")
+        );
+        assert_eq!(
+            redact_path("/api/v9/users/@me/billing/payments/123/void?limit=5"),
+            format!("/api/v9/users/@me/billing/payments/{HIDDEN}/void")
+        );
+        assert!(signs_in("/api/v9/users/@me/billing/subscriptions"));
+        assert_eq!(
+            redact_path("/api/v9/users/@me/entitlements/gift-codes"),
+            "/api/v9/users/@me/entitlements/gift-codes"
         );
     }
 

@@ -9,9 +9,10 @@ use crate::sounds::Sound;
 pub(super) const RETRY_MS: u64 = 3_000;
 
 /// The sound a change in the call makes: this account joining or leaving it,
-/// or, while it's there, someone else connecting or going, or starting or
-/// stopping a stream. People arriving together make one sound. Reconnecting makes none,
-/// and nor do those a DM call is still ringing, until they answer.
+/// being moved or cut off, or, while it's there, someone else connecting or
+/// going, this account's camera, or someone starting or stopping a stream.
+/// People arriving together make one sound. Reconnecting makes none, and nor
+/// do those a DM call is still ringing, until they answer.
 pub(super) fn call_sounds(before: &voice::State, after: &voice::State) -> Vec<Effect> {
     let here = |state: &voice::State| matches!(state.phase, Phase::Connected | Phase::Reconnecting);
     let others = |state: &voice::State| -> HashSet<String> {
@@ -22,30 +23,38 @@ pub(super) fn call_sounds(before: &voice::State, after: &voice::State) -> Vec<Ef
             .map(|person| person.id.clone())
             .collect()
     };
-    let sound =
-        if after.phase == Phase::Connected && (!here(before) || before.room != after.room) {
+    let sound = if after.phase == Phase::Connected && !here(before) {
+        Some(Sound::Join)
+    } else if after.phase == Phase::Connected && before.room != after.room {
+        Some(Sound::Moved)
+    } else if here(before) && !here(after) {
+        // Why it ended is said as it does, unless this account left.
+        let lost = after.error.is_some() && after.error != before.error;
+        Some(if lost {
+            Sound::Disconnected
+        } else {
+            Sound::Leave
+        })
+    } else if before.phase == Phase::Connected && after.phase == Phase::Connected {
+        let (before, after) = (others(before), others(after));
+        if !after.is_subset(&before) {
             Some(Sound::Join)
-        } else if here(before) && !here(after) {
+        } else if !before.is_subset(&after) {
             Some(Sound::Leave)
-        } else if before.phase == Phase::Connected && after.phase == Phase::Connected {
-            let (before, after) = (others(before), others(after));
-            if !after.is_subset(&before) {
-                Some(Sound::Join)
-            } else if !before.is_subset(&after) {
-                Some(Sound::Leave)
-            } else {
-                None
-            }
         } else {
             None
         }
-        .or_else(|| stream_sound(before, after))
-        .or_else(|| viewer_sound(before, after))
-        .or_else(|| {
-            crate::extras::camera_sounds()
-                .then(|| camera_sound(before, after))
-                .flatten()
-        });
+    } else {
+        None
+    }
+    .or_else(|| own_camera_sound(before, after))
+    .or_else(|| stream_sound(before, after))
+    .or_else(|| viewer_sound(before, after))
+    .or_else(|| {
+        crate::extras::camera_sounds()
+            .then(|| camera_sound(before, after))
+            .flatten()
+    });
     let mut effects: Vec<Effect> = sound.map(Effect::Sound).into_iter().collect();
     if crate::extras::screen_share_alert() {
         effects.extend(
@@ -177,6 +186,17 @@ fn stream_sound(before: &voice::State, after: &voice::State) -> Option<Sound> {
         Some(Sound::StreamStop)
     } else {
         None
+    }
+}
+
+/// This account's camera going on, or off, during the call.
+fn own_camera_sound(before: &voice::State, after: &voice::State) -> Option<Sound> {
+    let films = |state: &voice::State| state.camera_phase == voice::CameraPhase::On;
+    match (films(before), films(after)) {
+        _ if !same_call(before, after) => None,
+        (false, true) => Some(Sound::CameraOn),
+        (true, false) => Some(Sound::CameraOff),
+        _ => None,
     }
 }
 
@@ -411,7 +431,8 @@ impl Application {
         vec![]
     }
 
-    pub(super) fn accept_call(&mut self, id: String) -> Vec<Effect> {
+    /// Answers the call ringing in `id`, with the camera on for `video`.
+    pub(super) fn accept_call(&mut self, id: String, video: bool) -> Vec<Effect> {
         if !self.state.can_join_voice(&id) {
             return vec![];
         }
@@ -425,7 +446,11 @@ impl Application {
             if self.state.voice.active() {
                 effects.extend(self.voice_command_quietly(voice::Command::Leave));
             }
+            // Never one an earlier video call left behind.
+            self.state.pending_camera = video.then(|| id.clone());
             effects.extend(self.voice_command(voice::Command::Join(id)));
+        } else if video {
+            effects.extend(self.request_video_call(id));
         }
         effects
     }
@@ -765,15 +790,18 @@ impl Application {
             self.state.full_voice = Some(id);
             return vec![];
         }
-        // Leaving the call it's in keeps the stream it switches to watch.
+        // Leaving the call it's in keeps the stream it switches to watch,
+        // and the camera of a video call.
         // At once, as in `accept_call`.
         let watch = self.state.pending_watch.take();
+        let camera = self.state.pending_camera.take_if(|room| *room == id);
         let mut effects = if self.state.voice.active() {
             self.voice_command_quietly(voice::Command::Leave)
         } else {
             vec![]
         };
         self.state.pending_watch = watch;
+        self.state.pending_camera = camera;
         effects.extend(self.voice_command(voice::Command::Join(id)));
         effects.extend(self.watch_when_connected());
         effects
@@ -847,7 +875,10 @@ impl Application {
             self.state.notice = Some(why.to_owned());
             return vec![];
         }
-        let connected = self.state.voice.phase == Phase::Connected;
+        let connected = matches!(
+            self.state.voice.phase,
+            Phase::Connected | Phase::Reconnecting
+        );
         let sound = match &command {
             _ if !connected => None,
             voice::Command::Deafen(true) | voice::Command::DeafenUnmuted => Some(Sound::Deafen),
@@ -916,6 +947,7 @@ impl Application {
                             connected: true,
                             problem: None,
                             avatar: None,
+                            decoration: None,
                             streaming: false,
                             video: None,
                             audience: false,
@@ -999,9 +1031,14 @@ fn refused_device(command: &voice::Command, voice: &voice::State) -> Option<&'st
         voice::Command::GoLive(..) | voice::Command::SwitchLive => {
             // The worker that opens a shared camera doesn't know of this.
             refusal(Device::Screen).or_else(|| {
-                crate::stream_worker::picked_camera()
-                    .then(|| refusal(Device::Camera))
-                    .flatten()
+                #[cfg(feature = "discord")]
+                {
+                    crate::stream_worker::picked_camera()
+                        .then(|| refusal(Device::Camera))
+                        .flatten()
+                }
+                #[cfg(not(feature = "discord"))]
+                None
             })
         }
         voice::Command::Mute(false) if voice.muted => refusal(Device::Microphone),

@@ -127,7 +127,12 @@ pub fn hold_voice_priority(held: bool) {
 /// One push-to-talk key, of either kind, went down or came up; the release
 /// delay starts as the last comes up, the time limit as the first goes down.
 fn hold_key(key: &AtomicBool, held: bool) {
+    let before = down();
     hold_key_at(key, held, START.elapsed().as_millis() as u64);
+    // A push-to-mute key held keeps talking quiet.
+    if on() && down() != before && !muting() {
+        crate::sounds::talk(!before);
+    }
 }
 
 /// [`hold_key`] at `now`, in milliseconds since [`START`].
@@ -315,6 +320,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "discord")]
     fn the_key_sends_while_held_and_for_the_delay_after() {
         let mut talk = Talk::default();
         assert!(!talk.block(false, 200), "nothing before the key");

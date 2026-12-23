@@ -4,7 +4,7 @@
 //! shows what it found, and tells of a newer release once in a
 //! notification that opens About. Nothing installs unless Update and
 //! restart is pressed; once the update is ready, the window ends so `main`
-//! can finish it. It runs with Settings closed; About only shows it
+//! can finish it, after the call if there's one. It runs with Settings closed; About only shows it
 //! (`settings/updates.rs`).
 
 use std::time::Duration;
@@ -29,6 +29,8 @@ pub enum Event {
     CheckNow,
     Install,
     Cancel,
+    /// Finishes an update that waits for the call's end now, leaving it.
+    RestartNow,
     Skip,
     /// The offered release's page, in the browser.
     View,
@@ -68,6 +70,9 @@ pub fn updates_heard(app: &mut App) -> Task<Message> {
         return Task::none();
     };
     if updates.ready() {
+        if waits_for_call(app) {
+            return app.sync();
+        }
         tracing::info!("the update is ready; ending to finish it");
         crate::exit_for(crate::Exit::Update);
         return app.quit();
@@ -78,6 +83,34 @@ pub fn updates_heard(app: &mut App) -> Task<Message> {
         announce_update(app, updates.offered(&choices));
     }
     Task::none()
+}
+
+/// What's said as an update is ready during a call.
+pub const AFTER_CALL: &str =
+    "The update is ready. BACKCORD restarts to finish it when you leave the call.";
+
+/// Whether an update is ready and only the call going on holds it.
+pub fn held_by_call(state: &backcord_core::application::AppState) -> bool {
+    state.voice.active()
+        && desktop::desktop()
+            .updates()
+            .is_some_and(|updates| updates.ready())
+}
+
+/// Whether an update that's ready waits, as this account is in a call,
+/// which restarting would drop: said once, and finished as the call ends
+/// (`App::settle`).
+pub fn waits_for_call(app: &mut App) -> bool {
+    if !app.client.state().voice.active() {
+        return false;
+    }
+    if !std::mem::replace(&mut app.update_waits, true) {
+        app.client
+            .dispatch(backcord_core::application::Action::Notice(
+                AFTER_CALL.to_owned(),
+            ));
+    }
+    true
 }
 
 /// Tells of the newest release in a notification, once for each release,
@@ -111,6 +144,7 @@ fn announce_update(app: &mut App, offered: Option<desktop::Offered>) {
                 english_body: false,
             },
             true,
+            false,
         );
     }
 }
@@ -129,6 +163,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::CheckNow => look_for_updates(app, false),
         Event::Install => updates.install(&choices),
         Event::Cancel => updates.cancel(),
+        Event::RestartNow => {
+            if updates.ready() {
+                tracing::info!("the update is ready; ending the call to finish it");
+                app.update_waits = false;
+                crate::exit_for(crate::Exit::Update);
+                return app.quit();
+            }
+        }
         Event::Skip => {
             if let Some(offered) = updates.offered(&choices).filter(|offered| !offered.skipped) {
                 crate::layout::store(app.client.root(), "skipped_update", &offered.tag);

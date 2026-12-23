@@ -204,7 +204,7 @@ pub(super) fn editor_top<'a>(
         .and_then(chat::moving_banner)
         .and_then(|url| ctx.moving(&url, banner_size, Rectangle::with_size(banner_size), true));
     if let Some(moving) = moving {
-        banner = banner.push(moving.still(still));
+        banner = banner.push(moving.forever().still(still));
     } else if let Some(still) = still {
         banner = banner.push(Pic::new(still, banner_size));
     }
@@ -278,19 +278,27 @@ pub(super) fn editor_top<'a>(
     } else {
         let detail = backcord_iced_kit::i18n::t(format!("Your profile in {}", core.server_name));
         top = top.push(placed(
-            container(text(detail).size(14).font(SEMIBOLD).color(Color::WHITE))
-                .padding([0, 10])
-                .height(28)
-                .align_y(Alignment::Center)
-                .style(|_| {
-                    rounded(
-                        Color {
-                            a: 0.7,
-                            ..Color::BLACK
-                        },
-                        14,
-                    )
-                }),
+            // Short of the close on its right.
+            container(
+                crate::elide::elide(detail)
+                    .size(14)
+                    .font(SEMIBOLD)
+                    .color(Color::WHITE),
+            )
+            .width(Length::Shrink)
+            .max_width((width - 16.0 - 8.0 - 36.0 - 16.0).max(0.0))
+            .padding([0, 10])
+            .height(28)
+            .align_y(Alignment::Center)
+            .style(|_| {
+                rounded(
+                    Color {
+                        a: 0.7,
+                        ..Color::BLACK
+                    },
+                    14,
+                )
+            }),
             16.0,
             16.0,
         ));
@@ -419,10 +427,13 @@ pub(super) fn status_thought<'a>(
     let set = thought.is_some_and(|thought| !thought.is_empty());
     let mut words = row![].spacing(4).align_y(Alignment::Center);
     if let Some(thought) = thought.filter(|_| set) {
-        if let Some(emoji) = &thought.emoji
-            && let Some(picture) = ctx.picture(emoji, 17, 17, false)
-        {
-            words = words.push(Pic::square(picture, 17.0));
+        // An animated custom emoji plays, as on the profile.
+        if let Some(emoji) = &thought.emoji {
+            if let Some(playing) = ctx.playing_emoji(emoji, 17, &ctx.pictures.players) {
+                words = words.push(playing.forever());
+            } else if let Some(picture) = ctx.sharp_picture(emoji, 17, false) {
+                words = words.push(Pic::square(picture, 17.0));
+            }
         }
         words = words.push(text(thought.words.as_str()).size(14).color(inks.ink));
     } else {
@@ -489,6 +500,7 @@ pub(super) fn editor_names<'a>(
             crate::profile::body::profile_name_cut(
                 ctx,
                 shown,
+                &profile.name,
                 if main { 24.0 } else { 26.0 },
                 inks.ink,
                 room,
@@ -589,7 +601,7 @@ pub(super) fn editor_names<'a>(
         _ => None,
     };
     if let Some(words) = too_long {
-        names = names.push(text(words).size(14).color(theme.danger));
+        names = names.push(text(words).size(14).color(theme.danger_text));
     }
     names.into()
 }
@@ -781,7 +793,7 @@ pub(super) fn editor_bio<'a>(
     let count = if left < 0 {
         text(backcord_iced_kit::i18n::t(format!("Too long by {}", -left)))
             .size(12)
-            .color(theme.danger)
+            .color(theme.danger_text)
     } else {
         text(backcord_iced_kit::i18n::t(format!("{left} left")))
             .size(12)
@@ -817,6 +829,7 @@ pub(super) fn editor_bio<'a>(
         // A plain text box: Enter breaks the line, and a click elsewhere
         // or Escape ends the editing.
         .breaks()
+        .passes(crate::app::focus::passes_tab)
         .markdown()
         .emoji(crate::composer::field_emoji(ctx, &editor.bio))
         .padding(Padding::from([8.0, 10.0]));

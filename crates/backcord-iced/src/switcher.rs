@@ -70,6 +70,11 @@ pub enum Event {
     OpenNewDm,
     NewDmQuery(String),
     Start(Contact),
+    /// A friend ticked for a group DM, or unticked; from the search's Enter,
+    /// which then empties it for the next name.
+    Tick(Contact, bool),
+    /// Those ticked are messaged.
+    StartTicked,
     /// The profile of the user whose id was typed in New message.
     ProfileById(String),
     CloseNewDm,
@@ -167,11 +172,11 @@ impl Quick {
                         }
                     }
                 }
-                self.chosen = 0;
                 // Switch Accounts' accounts, as the account's popover reads them.
                 cx.dispatch(Action::LoadAccounts);
-                cx.dispatch(Action::SearchSwitcher(">".to_owned()));
-                return operation::focus(SWITCHER);
+                // As typed: the list it takes the place of may be scrolled.
+                let top = self.update(Event::Search(">".to_owned()), cx);
+                return Task::batch([top, operation::focus(SWITCHER)]);
             }
             // The root runs it.
             Event::Run(_) => {}
@@ -244,6 +249,15 @@ impl Quick {
             }
             Event::NewDmQuery(query) => cx.dispatch(Action::NewDmQuery(query)),
             Event::Start(contact) => cx.dispatch(Action::StartDm(contact)),
+            Event::Tick(contact, typed) => {
+                cx.dispatch(Action::TickNewDm(contact));
+                if typed {
+                    cx.dispatch(Action::NewDmQuery(String::new()));
+                }
+                // The next name is typed at once.
+                return operation::focus(NEW_DM);
+            }
+            Event::StartTicked => cx.dispatch(Action::StartTicked),
             Event::ProfileById(user) => {
                 cx.dispatch(Action::CloseNewDm);
                 cx.dispatch(Action::ShowProfile { user, large: true });
@@ -538,11 +552,10 @@ impl Quick {
             .iter()
             .map(|found| PITCH + headed(found))
             .sum();
-        // The section's heading shows with its first row.
+        // The section's heading shows whole with its first row.
         let top = above + self.places.get(chosen).map_or(0.0, headed);
-        let heading_top = above;
-        let offset = if top < self.offset {
-            heading_top
+        let offset = if above < self.offset {
+            above
         } else if top + PITCH > self.offset + height {
             top + PITCH - height
         } else {
@@ -875,7 +888,7 @@ impl<'a> View<'a> {
             );
         }
         body = body.push(
-            scroll_view(list)
+            scroll_view(list.padding(Padding::ZERO.right(12)))
                 .id(LIST)
                 .on_scroll(|viewport| message(Event::Scrolled(viewport.absolute_offset().y)))
                 .height(height)
@@ -1002,7 +1015,9 @@ impl<'a> View<'a> {
     }
 
     /// New message: a search for people on Discord, each found with
-    /// Message, and what the search came to.
+    /// Message, and what the search came to. Friends have a box to tick:
+    /// those ticked stay at the top whatever is searched, and a button under
+    /// the list makes a group DM of them.
     fn new_dm(self) -> Option<Element<'a, Message>> {
         let state = self.cx.state;
         let new_dm = state.new_dm.as_ref()?;
@@ -1016,14 +1031,33 @@ impl<'a> View<'a> {
         } else {
             backcord_iced_kit::i18n::tr("Find a friend")
         };
-        let field = form::field(theme, NEW_DM, placeholder, &new_dm.query)
+        let mut field = form::field(theme, NEW_DM, placeholder, &new_dm.query)
             .padding(10)
             .on_input(|query| message(Event::NewDmQuery(query)));
         let mut list = column![].spacing(2);
         let mut found = 0;
+        // Whom Enter starts with: the first found, or the id typed.
+        let mut first = None;
+        let friends: std::collections::HashSet<&str> = state
+            .friends
+            .iter()
+            .map(|friend| friend.id.as_str())
+            .collect();
+        let ticking = !new_dm.chosen.is_empty();
+        let hidden = new_dm
+            .chosen
+            .iter()
+            .filter(|chosen| !new_dm.people().any(|person| person.id == chosen.id));
+        for person in hidden {
+            list = list.push(self.new_dm_row(person, true));
+        }
+        let mut offers_group = false;
         for person in new_dm.people() {
             found += 1;
-            list = list.push(self.new_dm_row(person, new_dm.starting));
+            first.get_or_insert_with(|| person.clone());
+            let friend = person.discord && friends.contains(person.id.as_str());
+            offers_group |= friend;
+            list = list.push(self.new_dm_row(person, friend));
         }
         // A Discord user id typed: their DM or profile, without a server in
         // common.
@@ -1040,6 +1074,7 @@ impl<'a> View<'a> {
                 detail: "Discord user id".to_owned(),
                 discord: true,
             };
+            first = Some(contact.clone());
             list = list.push(
                 container(
                     row![
@@ -1068,6 +1103,19 @@ impl<'a> View<'a> {
                 .padding([6, 8]),
             );
         }
+        // With someone ticked, Enter ticks the first found too, and with
+        // nothing typed messages those ticked.
+        let enter = match first.filter(|_| !typed.is_empty()) {
+            Some(first) if !ticking => Some(Event::Start(first)),
+            Some(first) if friends.contains(first.id.as_str()) && !new_dm.has_chosen(&first.id) => {
+                Some(Event::Tick(first, true))
+            }
+            Some(_) => None,
+            None => ticking.then_some(Event::StartTicked),
+        };
+        if let Some(enter) = enter.filter(|_| !new_dm.starting) {
+            field = field.on_submit(message(enter));
+        }
         let note = if let Some(error) = &new_dm.error {
             error.as_str()
         } else if new_dm.starting {
@@ -1095,14 +1143,40 @@ impl<'a> View<'a> {
             list = list
                 .push(container(form::note(theme, backcord_iced_kit::i18n::t(note))).padding(8));
         }
-        let height = (self.cx.look.window.height - 48.0).min(520.0) - 40.0 - 28.0 - 36.0 - 24.0;
-        let body = column![
+        let foot: Option<Element<'a, Message>> = if ticking {
+            Some(self.ticked_foot(new_dm))
+        } else if offers_group {
+            Some(
+                text(backcord_iced_kit::i18n::tr(
+                    "Tick friends to make a group DM.",
+                ))
+                .size(12)
+                .color(theme.muted)
+                .into(),
+            )
+        } else {
+            None
+        };
+        let below = match (&foot, ticking) {
+            (None, _) => 0.0,
+            (Some(_), true) => 38.0 + 16.0 + 8.0 + 12.0,
+            (Some(_), false) => 16.0 + 12.0,
+        };
+        let height =
+            ((self.cx.look.window.height - 48.0).min(520.0) - 40.0 - 28.0 - 36.0 - 24.0 - below)
+                .max(48.0);
+        let mut body = column![
             head,
             field,
-            scroll_view(list).height(height).style(scrollbar(theme)),
+            scroll_view(list.padding(Padding::ZERO.right(12)))
+                .height(height)
+                .style(scrollbar(theme)),
         ]
         .spacing(12)
         .padding(20);
+        if let Some(foot) = foot {
+            body = body.push(foot);
+        }
         let width = 440.0_f32.min(self.cx.look.window.width - 48.0);
         Some(dialog(
             theme,
@@ -1112,10 +1186,45 @@ impl<'a> View<'a> {
         ))
     }
 
-    /// Someone New message found: their picture (with Discord's badge),
-    /// name and who they are, and Message.
-    fn new_dm_row(self, person: &'a Contact, starting: bool) -> Element<'a, Message> {
+    /// Under New message's list once someone is ticked: how many more a
+    /// group has room for, and the button that messages those ticked.
+    fn ticked_foot(self, new_dm: &'a backcord_core::application::NewDm) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
+        let room = match new_dm.room_left() {
+            0 => backcord_iced_kit::i18n::tr("This group has no room for more.").to_owned(),
+            1 => backcord_iced_kit::i18n::tr("You can add 1 more friend.").to_owned(),
+            left => backcord_iced_kit::i18n::t(format!("You can add {left} more friends.")),
+        };
+        column![
+            elide(room).size(12).color(theme.muted),
+            action(
+                theme,
+                if new_dm.chosen.len() > 1 {
+                    backcord_iced_kit::i18n::tr("Create Group DM")
+                } else {
+                    backcord_iced_kit::i18n::tr("Message")
+                },
+                Kind::Primary,
+                (!new_dm.starting).then(|| message(Event::StartTicked)),
+            )
+            .wide(38.0),
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    /// Someone New message found: their picture (with Discord's badge),
+    /// name and who they are, Message, and for a `friend` a box to tick for
+    /// a group. Once someone is ticked, the whole row ticks.
+    fn new_dm_row(self, person: &'a Contact, friend: bool) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let new_dm = self.cx.state.new_dm.as_ref();
+        let starting = new_dm.is_some_and(|new_dm| new_dm.starting);
+        let ticking = new_dm.is_some_and(|new_dm| !new_dm.chosen.is_empty());
+        let ticked = new_dm.is_some_and(|new_dm| new_dm.has_chosen(&person.id));
+        let room = new_dm.is_some_and(|new_dm| new_dm.room_left() > 0);
+        let tick = (friend && !starting && (ticked || room))
+            .then(|| message(Event::Tick(person.clone(), false)));
         let mut face =
             stack![
                 self.cx
@@ -1139,38 +1248,46 @@ impl<'a> View<'a> {
             ));
         }
         let start = (!starting).then(|| message(Event::Start(person.clone())));
-        let line = row![
+        let mut line = row![
             container(face).width(36),
             column![
-                text(person.name.as_str())
+                elide(person.name.as_str())
                     .size(16)
                     .font(MEDIUM)
-                    .color(theme.text)
-                    .wrapping(text::Wrapping::None),
-                text(person.detail.as_str())
-                    .size(14)
-                    .color(theme.muted)
-                    .wrapping(text::Wrapping::None),
+                    .color(theme.text),
+                elide(person.detail.as_str()).size(14).color(theme.muted),
             ]
             .width(Length::Fill)
             .clip(true),
-            action(
-                theme,
-                backcord_iced_kit::i18n::tr("Message"),
-                Kind::Plain,
-                start.clone()
-            )
-            .small(),
         ]
         .spacing(12)
         .align_y(Alignment::Center)
         .height(Length::Fill);
+        if !ticking {
+            line = line.push(
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Message"),
+                    Kind::Plain,
+                    start.clone(),
+                )
+                .small(),
+            );
+        }
+        if friend {
+            line = line.push(
+                button(self.cx.look.checkbox::<Message>(ticked, false))
+                    .padding(7)
+                    .on_press_maybe(tick.clone())
+                    .style(controls::lit_style(None, theme.wash(0.08), 6.0)),
+            );
+        }
         let hover = theme.hover;
         button(line)
             .padding([0, 8])
             .height(48)
             .width(Length::Fill)
-            .on_press_maybe(start)
+            .on_press_maybe(if ticking { tick } else { start })
             .style(controls::lit_style(None, hover, 6.0))
             .into()
     }

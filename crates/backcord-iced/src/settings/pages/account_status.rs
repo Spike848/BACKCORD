@@ -72,7 +72,7 @@ impl<'a> Page<'a> {
         }
         let Some(standing) = standing.value.as_ref() else {
             if shown.standing.error.is_none() {
-                parts.push(form::note(theme, tr("Loading...")));
+                parts.push(form::coming(theme, tr("Loading...")));
             }
             return form::page(parts);
         };
@@ -107,7 +107,7 @@ impl<'a> Page<'a> {
             ),
         };
         let ink = if standing.state == StandingState::AllGood {
-            theme.live
+            crate::style::good(theme)
         } else {
             theme.danger_text
         };
@@ -199,7 +199,7 @@ impl<'a> Page<'a> {
         };
         let mut card = column![text(headline).size(16).font(BOLD).color(theme.text)].spacing(6);
         if let Some(at) = violation.at {
-            card = card.push(text(day(at)).size(14).color(theme.muted));
+            card = card.push(text(t(day(at))).size(14).color(theme.muted));
         }
         if !violation.actions.is_empty() {
             card = card.push(

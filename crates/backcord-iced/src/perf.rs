@@ -119,7 +119,11 @@ fn note(phase: impl FnOnce(&mut Stats) -> &mut Phase, took: Duration) {
 /// The last two seconds' measurements the window took while it worked, for
 /// DevTools' Performance section: empty until it has worked that long.
 pub fn last() -> Vec<(&'static str, String)> {
-    LAST.with(|last| last.borrow().clone())
+    let mut last = LAST.with(|last| last.borrow().clone());
+    if let Some(held) = iced_wgpu::gpu_memory() {
+        last.push(("GPU memory:", held));
+    }
+    last
 }
 
 /// A picture was copied to another size while the view was built, taking

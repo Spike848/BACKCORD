@@ -262,10 +262,10 @@ pub(crate) fn learn_build_number(page: &[u8]) -> bool {
         return false;
     };
     let digits = &page[at + KEY.len()..];
-    let end = digits
-        .iter()
-        .position(|byte| !byte.is_ascii_digit())
-        .unwrap_or(digits.len());
+    // Cut short, the rest of the number is still on its way.
+    let Some(end) = digits.iter().position(|byte| !byte.is_ascii_digit()) else {
+        return false;
+    };
     let Some(number) = std::str::from_utf8(&digits[..end])
         .ok()
         .and_then(|digits| digits.parse::<u64>().ok())
@@ -643,6 +643,11 @@ mod tests {
             b"<script>window.GLOBAL_ENV = {}</script>"
         ));
         assert!(!learn_build_number(br#"{"BUILD_NUMBER":""}"#));
+        assert!(
+            !learn_build_number(br#"{"BUILD_NUMBER":"6372"#),
+            "cut short"
+        );
+        assert_eq!(build_number(), 600000);
         assert!(learn_build_number(
             br#"GLOBAL_ENV = {"NODE_ENV":"production","BUILD_NUMBER":"637268","PROJECT_ENV":"production"}"#
         ));

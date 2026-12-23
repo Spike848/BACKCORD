@@ -175,8 +175,8 @@ pub enum Exact {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Setting {
     BlockEmbeds(bool),
-    /// Don't autoplay GIFs: Messages' GIF playing, on the pointer or as
-    /// in Discord.
+    /// Don't autoplay GIFs: Messages' GIF playing, on the pointer or
+    /// always.
     NoAutoplayGifs(bool),
     Firewall(bool),
     LogBlocks(bool),
@@ -274,7 +274,7 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
             let animate = if on {
                 Animate::Pointed
             } else {
-                Animate::Focused
+                Animate::Always
             };
             prefs.animate = animate;
             cx.keep("animate", animate);
@@ -342,6 +342,9 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
             cx.keep("links_browser_path", path);
         }
         Setting::List(list, written) => {
+            let cut = written
+                .as_ref()
+                .is_some_and(|written| written.len() > list.most());
             let written = written.map(|mut written| {
                 let mut end = written.len().min(list.most());
                 while !written.is_char_boundary(end) {
@@ -352,6 +355,11 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
             });
             list.kept(prefs).clone_from(&written);
             cx.keep(list.key(), written);
+            if cut {
+                cx.dispatch(backcord_core::application::Action::Notice(
+                    tr("That list is too long: only its first part is kept.").to_owned(),
+                ));
+            }
         }
     }
     apply(&cx.layout.prefs);
@@ -717,6 +725,8 @@ pub fn stop_device(app: &mut App, device: Device) {
     if device == Device::Microphone {
         app.composer.voice = None;
         app.mic_recording = None;
+        // The input menu's level.
+        app.call.meter = None;
         if app.call.mic_test.is_some() {
             crate::call::popups::stop_mic_test(app);
         }
@@ -870,7 +880,7 @@ fn registered(exe: &str) -> Option<PathBuf> {
     const NO_WINDOW: u32 = 0x0800_0000;
     ["HKLM", "HKCU"].iter().find_map(|root| {
         let key = format!(r"{root}\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}");
-        let output = std::process::Command::new("reg")
+        let output = std::process::Command::new(backcord_core::system_program::system("reg.exe"))
             .args(["query", &key, "/ve"])
             .creation_flags(NO_WINDOW)
             .output()
@@ -1052,7 +1062,7 @@ fn embeds_part<'a>(page: &'a Page, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
     parts.push(flip(
         cx,
         tr("Don't autoplay GIFs"),
-        tr("Messages' GIF playing: GIFs, animated emoji and stickers play only under the pointer. Off, they play while BACKCORD has the focus."),
+        tr("Messages' GIF playing: GIFs, animated emoji and stickers play only under the pointer. Off, they always play."),
         still,
         setting(Setting::NoAutoplayGifs(!still)),
     ));
@@ -1315,7 +1325,7 @@ fn request_log_part<'a>(page: &'a Page, cx: Ctx<'a>) -> Vec<Element<'a, Message>
             .into()
         };
         let ink = if seen.blocked {
-            theme.danger
+            theme.danger_text
         } else {
             theme.text
         };

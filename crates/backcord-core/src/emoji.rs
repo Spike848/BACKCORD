@@ -34,10 +34,71 @@ pub fn composer_text(key: &str) -> String {
 
 /// A custom emoji in Discord's form, `<:name:id>` or `<a:name:id>`, which
 /// names exactly it among those of one name; a field shows it as its
-/// picture (`backcord_iced_kit::field_emoji`).
+/// picture (`backcord_iced_kit::field_emoji`). The `~1` a message tells
+/// another of one name by isn't its name.
 pub fn tag(emoji: &CustomEmoji) -> String {
     let animated = if emoji.animated { "a" } else { "" };
-    format!("<{animated}:{}:{}>", emoji.text.trim_matches(':'), emoji.id)
+    let name = emoji.text.trim_matches(':');
+    let name = name.split_once('~').map_or(name, |(name, _)| name);
+    format!("<{animated}:{name}:{}>", emoji.id)
+}
+
+/// `text` with what `emoji` gives for each `:name:` in it, outside code,
+/// web addresses, masked links and tags already in Discord's form.
+pub fn replaced(text: &str, emoji: impl Fn(&str) -> Option<String>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(next) = text[at..].chars().next() {
+        let kept = match next {
+            '<' => tag_length(&text[at..]).map(|length| at + length),
+            '[' => crate::links::masked_link(text, at)
+                .filter(|link| link.links(text))
+                .map(|link| link.end),
+            _ => crate::links::as_written(text, at),
+        };
+        if let Some(end) = kept {
+            out.push_str(&text[at..end]);
+            at = end;
+            continue;
+        }
+        if next == ':'
+            && let Some(length) = text[at + 1..]
+                .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '-')))
+            && text[at + 1 + length..].starts_with(':')
+            && let Some(emoji) = emoji(&text[at + 1..at + 1 + length])
+        {
+            out.push_str(&emoji);
+            at += length + 2;
+            continue;
+        }
+        out.push(next);
+        at += next.len_utf8();
+    }
+    out
+}
+
+/// How long the custom emoji's tag at the start of `text` is, `<:name:id>`
+/// or `<a:name:id>`.
+pub fn tag_length(text: &str) -> Option<usize> {
+    let inner = &text[..text.find('>')?];
+    let (name, id) = inner
+        .strip_prefix("<a:")
+        .or_else(|| inner.strip_prefix("<:"))?
+        .split_once(':')?;
+    (!name.is_empty()
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && !id.is_empty()
+        && id.bytes().all(|b| b.is_ascii_digit()))
+    .then_some(inner.len() + 1)
+}
+
+/// `text` with each Unicode emoji written by its name, such as `:sob:`, as
+/// the emoji, as Discord's composer sends one.
+pub fn unicode(text: &str) -> String {
+    let none = HashMap::new();
+    replaced(text, |name| {
+        discord_key(name, &none).map(|(emoji, _)| emoji)
+    })
 }
 
 /// `text` with the `:name:` that ends at `caret`, if it names one of
@@ -346,6 +407,20 @@ mod tests {
             usable,
             picture: String::new(),
         }
+    }
+
+    #[test]
+    fn names_go_out_as_their_emoji() {
+        assert_eq!(unicode("so :sob::sob: \\:sob:"), "so 😭😭 \\😭");
+        for kept in [
+            "`:sob:` 10:30:45 :nope: ::",
+            "https://a.com/:sob: <:sob:5> <a:sob:5>",
+            "[:sob:](https://a.com)",
+            "```\n:sob:\n```",
+        ] {
+            assert_eq!(unicode(kept), kept);
+        }
+        assert_eq!(unicode("it`s :sob:"), "it`s 😭");
     }
 
     #[test]

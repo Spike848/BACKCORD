@@ -44,7 +44,107 @@ fn step_to(app: &mut App, index: usize) -> Task<Message> {
     app.keyed = Some(message.item.clone());
     app.timeline.keyed_press = app.pressed.get();
     app.pointed.message = Some(crate::timeline::row_item(app, index));
+    tell_message(app, index);
     crate::edit::reveal_row(app, index)
+}
+
+/// Tells a screen reader the message stepped on, in place of the last one.
+fn tell_message(app: &App, index: usize) {
+    let desktop = crate::desktop::desktop();
+    if app.lock.locked || !desktop.reader_listens() {
+        return;
+    }
+    if let Some(words) = read_out(app, index) {
+        desktop.tell_reader(&words, true);
+    }
+}
+
+/// A message as a screen reader is told it: who wrote it and when, its
+/// text, files, poll and reactions. What the timeline covers (a blocked
+/// person's message, Stream Proof's, a spoiler) isn't told until it's shown.
+pub(crate) fn read_out(app: &App, index: usize) -> Option<String> {
+    use backcord_iced_kit::i18n::{t, tr};
+    let message = app.timeline.messages.get(index)?;
+    let look = app.timeline.looks.get(index)?;
+    let prefs = &app.layout.prefs;
+    let shown = |key: &str| app.timeline.revealed.contains(key);
+    if message.blocked && !shown(&crate::message::blocked_key(&message.item)) {
+        return Some(tr("Blocked message.").to_owned());
+    }
+    // A notice's words name its author.
+    if message.notice.is_some() {
+        return Some(format!("{}. {}", look.body.body.plain(), look.time));
+    }
+    let mut parts = vec![format!("{}, {}", message.author, look.time)];
+    let cover = |key: &str| crate::message::cover_key(&message.item, key);
+    let covered = if app.stream_hidden() && !shown(&crate::stream_proof::reveal_key(&message.item))
+    {
+        Some(tr("Hidden by Stream Proof. Click to show it."))
+    } else if !message.own
+        && backcord_core::extras::content_warned(&message.body)
+        && !shown(&cover("cw"))
+    {
+        Some(tr("Hidden by Content Warning. Click to show it."))
+    } else if crate::mp5_shield::covers(prefs, message) && !shown(&cover("shield")) {
+        Some(tr("Hidden by Mass Mention Shield. Click to show it."))
+    } else {
+        None
+    };
+    if let Some(covered) = covered {
+        parts.push(covered.to_owned());
+        return Some(parts.join(". "));
+    }
+    if message.deleted {
+        parts.push(tr("Message deleted").to_owned());
+    }
+    if let Some(reply) = &message.reply
+        && !reply.author.is_empty()
+    {
+        parts.push(format!("{}{}", tr("Replying to "), reply.author));
+    }
+    let uncovered = crate::message::spoilers_shown(
+        prefs,
+        &app.client.app,
+        app.client.state().selected.as_deref(),
+    );
+    let text = if uncovered {
+        backcord_core::chat::notification_text(&message.body)
+    } else {
+        backcord_core::chat::notification_text(&message.quoted())
+    };
+    if !text.trim().is_empty() {
+        parts.push(text.trim().to_owned());
+    }
+    if message.edited {
+        parts.push(tr("Edited").to_owned());
+    }
+    if message.voice.is_some() {
+        parts.push(tr("Voice message").to_owned());
+    } else {
+        parts.extend(message.attachments.iter().map(|file| {
+            if file.spoiler && !uncovered {
+                tr("Spoiler").to_owned()
+            } else {
+                t(format!("Attachment: {}", file.name))
+            }
+        }));
+    }
+    if let Some(poll) = &message.poll {
+        parts.push(format!("{}: {}", tr("Poll"), poll.question));
+    }
+    if prefs.reactions.unwrap_or(true) && !message.reactions.is_empty() {
+        let reactions: Vec<String> = message
+            .reactions
+            .iter()
+            .map(|reaction| {
+                let name = backcord_core::emoji::shortcode(&reaction.key);
+                let name = name.trim_matches(':').replace('_', " ");
+                format!("{name} {}", reaction.count + reaction.burst)
+            })
+            .collect();
+        parts.push(format!("{}: {}", tr("Reactions"), reactions.join(", ")));
+    }
+    Some(parts.join(". "))
 }
 
 /// Stops stepping, as Escape or the composer taking the keys does.
@@ -134,11 +234,12 @@ pub fn browse_key(
             leave_messages(app);
             act(app, MenuAct::Edit)
         }
-        (Some(Named::Delete | Named::Backspace), _) if message.can_delete && writes => {
+        // Also where nothing can be written, as a locked thread.
+        (Some(Named::Delete | Named::Backspace), _) if message.can_delete => {
             act(app, MenuAct::Delete)
         }
         // Copying leaves the keys where they are.
-        (_, "c") if !message.body.is_empty() => Some(iced::clipboard::write(message.body.clone())),
+        (_, "c") if !message.body.is_empty() => Some(iced::clipboard::write(message.as_text())),
         // Ctrl+F is the search's.
         (_, "f")
             if message.can_forward

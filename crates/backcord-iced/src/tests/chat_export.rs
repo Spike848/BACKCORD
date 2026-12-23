@@ -33,6 +33,7 @@ fn export(app: &mut App, event: crate::chat_export::Event) {
 #[test]
 fn export_chat_asks_how_then_exports_to_the_file_chosen() {
     let (mut app, _folder) = discord_server(0, |_, _| {});
+    app.client.gone = true;
     let _ = crate::place_menus::open_place_menu(&mut app, SERVER, Point::new(80.0, 44.0), false);
     assert!(
         !labels(&app).contains(&"Export chat…".to_owned()),
@@ -73,11 +74,19 @@ fn export_chat_asks_how_then_exports_to_the_file_chosen() {
 
     // Choosing no file starts nothing; a file starts it.
     app.client.sent.clear();
-    export(&mut app, crate::chat_export::Event::Picked(None));
+    export(
+        &mut app,
+        crate::chat_export::Event::Picked(GENERAL.into(), None),
+    );
     assert!(app.client.sent.is_empty());
     export(
         &mut app,
-        crate::chat_export::Event::Picked(Some("general.html".into())),
+        crate::chat_export::Event::Picked("another".into(), Some("other.html".into())),
+    );
+    assert!(app.client.sent.is_empty(), "asked for another chat");
+    export(
+        &mut app,
+        crate::chat_export::Event::Picked(GENERAL.into(), Some("general.html".into())),
     );
     let started = app.client.sent.iter().find_map(|command| match command {
         Command::Discord(DiscordCommand::ExportChat(export)) => Some(export.clone()),

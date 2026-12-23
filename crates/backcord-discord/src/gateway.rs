@@ -20,7 +20,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::{
-    sync::mpsc,
+    sync::{mpsc, watch},
     task::JoinHandle,
     time::{Instant, timeout},
 };
@@ -138,19 +138,29 @@ fn presence_window() -> Duration {
 const MEMBERS_HELD: Duration = Duration::from_secs(5 * 60);
 /// How many times a lost connection tries to resume before BACKCORD identifies
 /// again.
-const RESUME_TRIES: u32 = 3;
+const RESUME_TRIES: u32 = 6;
 /// A resume that didn't hold waits this long, doubled with each try so far,
-/// and up to this long more, before the next.
+/// and up to this long more, before the next: about a minute in all.
 #[cfg(not(test))]
 const RESUME_WAIT: Duration = Duration::from_secs(1);
 #[cfg(test)]
 const RESUME_WAIT: Duration = Duration::from_millis(10);
+/// How long Discord has to acknowledge the heartbeat sent as the network
+/// changed or the computer woke, before the connection counts as lost.
+#[cfg(not(test))]
+const PROBE: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const PROBE: Duration = Duration::from_millis(300);
+/// How long a session whose connection was lost is kept to resume, most of
+/// it while there's no network at all. A new one costs an IDENTIFY, of which
+/// a train's tunnels would use up the hour's.
+const RESUME_LONGEST: Duration = Duration::from_secs(3 * 60);
 /// How long opening a connection, Discord's HELLO, or sending may take before
 /// BACKCORD gives up on the connection.
 #[cfg(not(test))]
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 #[cfg(test)]
-const IO_TIMEOUT: Duration = Duration::from_millis(500);
+const IO_TIMEOUT: Duration = Duration::from_millis(1500);
 
 /// The first wait before connecting again, which doubles with each session
 /// that fails, up to [`LAST_RETRY`].
@@ -160,8 +170,8 @@ const LAST_RETRY: Duration = Duration::from_secs(60);
 const STABLE: Duration = Duration::from_secs(60);
 /// The most IDENTIFYs BACKCORD sends in [`IDENTIFY_WINDOW`]. Discord flags
 /// accounts that keep identifying, so BACKCORD stops rather than go past this.
-const IDENTIFY_LIMIT: usize = 10;
-const IDENTIFY_WINDOW: Duration = Duration::from_secs(60 * 60);
+pub(crate) const IDENTIFY_LIMIT: usize = 10;
+pub(crate) const IDENTIFY_WINDOW: Duration = Duration::from_secs(60 * 60);
 
 /// BACKCORD sent [`IDENTIFY_LIMIT`] IDENTIFYs within the hour, and stopped.
 #[derive(Debug)]
@@ -207,6 +217,7 @@ impl Reconnects {
             return Err(TooManyIdentifies.into());
         }
         self.identifies.push_back(now);
+        crate::mq5_stats::identified();
         Ok(())
     }
 
@@ -224,6 +235,12 @@ impl Reconnects {
             IDENTIFY_WINDOW.saturating_sub(now.duration_since(self.identifies[0]))
                 + Duration::from_secs(1)
         })
+    }
+
+    /// The network changed, or someone asked to connect now: the waits start
+    /// over.
+    pub fn start_over(&mut self) {
+        self.retry = FIRST_RETRY;
     }
 
     /// How long to wait before connecting again, after a session that was up
@@ -266,6 +283,8 @@ pub struct Gateway {
     /// Dispatched events, and last, the error that ended the session.
     events: mpsc::UnboundedReceiver<Result<Dispatch>>,
     task: JoinHandle<()>,
+    /// Whether the connection is lost, while the session waits to resume.
+    lost: watch::Receiver<bool>,
     /// Servers whose members Discord said BACKCORD asked about too often, with
     /// when it may ask again.
     members_held: HashMap<String, Instant>,
@@ -301,6 +320,9 @@ async fn open(url: &str, bot: bool) -> Result<Socket> {
             HeaderValue::from_static("https://discord.com"),
         );
     }
+    // The first use reads the system's certificates, which a cold disk can
+    // hold up for seconds: that isn't Discord not answering.
+    websocket::config().context("could not set up TLS")?;
     let (noted, started) = crate::devtools::websocket(url);
     let opened = timeout(IO_TIMEOUT, websocket::connect(request))
         .await
@@ -381,7 +403,9 @@ impl Gateway {
         let bot = crate::botlogin::is_bot(token);
         let socket = open(url, bot).await?;
         crate::startup::opened();
+        let (losing, lost) = watch::channel(false);
         let mut connection = Connection {
+            losing,
             socket,
             inflater: Decompressor::default(),
             sequence: None,
@@ -428,6 +452,7 @@ impl Gateway {
             commands,
             events,
             task,
+            lost,
             members_held: HashMap::new(),
             bot,
         };
@@ -437,6 +462,17 @@ impl Gateway {
                 return Ok((gateway, event.data));
             }
         }
+    }
+
+    /// Whether the connection is lost now, while its session waits to
+    /// resume.
+    pub fn is_lost(&self) -> bool {
+        *self.lost.borrow()
+    }
+
+    /// What tells as [`Self::is_lost`] changes.
+    pub fn losing(&self) -> watch::Receiver<bool> {
+        self.lost.clone()
     }
 
     /// Queues a command, which goes when Discord's send limit allows,
@@ -516,6 +552,18 @@ impl Gateway {
     /// With `channel`, Discord also sends that channel's member list, its
     /// first [`member_list::ROWS`] rows, as GUILD_MEMBER_LIST_UPDATE.
     pub async fn subscribe(&mut self, guild_id: &str, channel: Option<&str>) -> Result<()> {
+        self.subscribe_window(guild_id, channel, 0).await
+    }
+
+    /// [`Self::subscribe`] with the rows of `channel`'s list at a
+    /// [`member_list::window`], as Discord's client asks for others while
+    /// its list is scrolled.
+    pub async fn subscribe_window(
+        &mut self,
+        guild_id: &str,
+        channel: Option<&str>,
+        window: usize,
+    ) -> Result<()> {
         let mut subscription = json!({
             "typing": true,
             "activities": true,
@@ -523,8 +571,7 @@ impl Gateway {
             "member_updates": true,
         });
         if let Some(channel) = channel {
-            subscription["channels"] =
-                json!({channel: [[0, 99], [100, 199], [200, member_list::ROWS - 1]]});
+            subscription["channels"] = json!({channel: member_list::ranges(window)});
         }
         self.send(
             GUILD_SUBSCRIPTIONS_BULK,
@@ -830,6 +877,8 @@ impl Limiter {
 
 /// One connection to the gateway, and the session it carries on.
 struct Connection {
+    /// Says whether the connection is lost and its session waits to resume.
+    losing: watch::Sender<bool>,
     socket: Socket,
     inflater: Decompressor,
     sequence: Option<u64>,
@@ -892,6 +941,9 @@ impl Connection {
         events: &mpsc::UnboundedSender<Result<Dispatch>>,
         held: &mut Option<(u64, Value)>,
     ) -> Result<()> {
+        let mut network = crate::network::changes();
+        // When the heartbeat sent as the network changed must be answered.
+        let mut probe: Option<Instant> = None;
         loop {
             let now = Instant::now();
             let free_at = self.limiter.free_at(now);
@@ -906,6 +958,28 @@ impl Connection {
                     self.acked = false;
                     self.next_heartbeat += self.interval;
                 }
+                // The connection may be gone with the network it was made on,
+                // or while the computer slept, without a word: a heartbeat
+                // now tells in seconds, rather than the next in due course.
+                // Not before READY: it takes a while on a slow network, and
+                // the answer waits behind it.
+                () = crate::network::changed(&mut network),
+                    if probe.is_none() && self.session_id.is_some() =>
+                {
+                    if self.acked {
+                        self.write(HEARTBEAT, &json!(self.sequence)).await?;
+                        crate::mq5_stats::beat();
+                        self.acked = false;
+                        self.next_heartbeat = Instant::now() + self.interval;
+                    }
+                    probe = Some(Instant::now() + PROBE);
+                }
+                () = tokio::time::sleep_until(probe.unwrap_or(now)), if probe.is_some() => {
+                    if !self.acked {
+                        bail!("the network changed, and Discord's gateway didn't answer on it");
+                    }
+                    probe = None;
+                }
                 () = tokio::time::sleep_until(free_at), if held.is_some() => {
                     if let Some((op, data)) = held.as_ref() {
                         self.write(*op, data).await?;
@@ -915,7 +989,11 @@ impl Connection {
                 () = tokio::time::sleep_until(presence_at), if self.presence.is_some() => {
                     if let Some(presence) = self.presence.take() {
                         self.presences.sent.push_back(Instant::now());
-                        self.write(PRESENCE_UPDATE, &presence).await?;
+                        if let Err(error) = self.write(PRESENCE_UPDATE, &presence).await {
+                            // It didn't go: the next connection sends it.
+                            self.presence = Some(presence);
+                            return Err(error);
+                        }
                     }
                 }
                 command = commands.recv(), if held.is_none() => match command {
@@ -932,7 +1010,10 @@ impl Connection {
                     }
                 },
                 message = self.receive() => {
-                    if let Some(dispatch) = self.handle(message?).await? {
+                    let message = message?;
+                    // Whatever comes says the connection still works.
+                    probe = None;
+                    if let Some(dispatch) = self.handle(message).await? {
                         let _ = events.send(Ok(dispatch));
                     }
                 }
@@ -998,6 +1079,8 @@ impl Connection {
                             &[("tries", (self.resumes + 1).to_string())],
                         );
                         self.resumes = 0;
+                        self.losing.send_replace(false);
+                        crate::mq5_stats::resumed();
                     }
                     _ => {}
                 }
@@ -1078,6 +1161,7 @@ impl Connection {
     /// `lost`; Discord then replays what was missed, ending with RESUMED.
     /// Passes on `lost` when the session can't resume.
     async fn resume(&mut self, lost: anyhow::Error) -> Result<()> {
+        crate::mq5_stats::dropped(&lost);
         // A bot's session never said a platform, so none can have changed.
         let said = if self.bot {
             client::emulated()
@@ -1098,15 +1182,37 @@ impl Connection {
             &[("reason", format!("{lost:#}"))],
         );
         let url = format!("{}{QUERY}", resume_url.trim_end_matches('/'));
+        let mut network = crate::network::changes();
+        self.losing.send_replace(true);
+        let gives_up = Instant::now() + RESUME_LONGEST;
         loop {
-            if self.resumes >= RESUME_TRIES {
+            // Without a network no try can reach Discord: none is spent.
+            while crate::network::reach() == crate::network::Reach::None
+                && Instant::now() < gives_up
+            {
+                let look = (Instant::now() + Duration::from_secs(2)).min(gives_up);
+                tokio::select! {
+                    () = tokio::time::sleep_until(look) => {}
+                    () = crate::network::changed(&mut network) => {}
+                }
+            }
+            if self.resumes >= RESUME_TRIES || Instant::now() >= gives_up {
                 return Err(lost.context("could not resume the gateway session"));
             }
             // A resume that didn't hold waits longer before the next.
             if self.resumes > 0 {
                 let wait = RESUME_WAIT * 2u32.pow(self.resumes)
                     + rand::random_range(Duration::ZERO..RESUME_WAIT);
-                tokio::time::sleep(wait).await;
+                tokio::select! {
+                    () = tokio::time::sleep(wait) => {}
+                    // A network found, or Reconnect: at once, but for a moment
+                    // for its names to resolve.
+                    () = crate::network::changed(&mut network) => {
+                        self.resumes = 1;
+                        let soon = Duration::from_millis(rand::random_range(300..1_000));
+                        tokio::time::sleep(soon).await;
+                    }
+                }
             }
             self.resumes += 1;
             match self.reconnect(&url, &session_id).await {
@@ -1229,6 +1335,15 @@ impl Default for Decompressor {
     }
 }
 
+/// How much more to make room for as a message of `message` bytes decompresses
+/// after `held` bytes of its payload, under [`MAX_PAYLOAD`]: never past it.
+fn room(message: usize, held: usize) -> usize {
+    message
+        .saturating_mul(8)
+        .max(16 << 10)
+        .min(MAX_PAYLOAD - held)
+}
+
 impl Decompressor {
     /// Takes the next message, returning the payload it completes.
     fn push(&mut self, data: &[u8]) -> Result<Option<Value>> {
@@ -1240,7 +1355,7 @@ impl Decompressor {
                     self.decompressed = Vec::new();
                     bail!("Discord's gateway sent too much at once");
                 }
-                out.reserve((data.len() * 8).clamp(16 << 10, MAX_PAYLOAD - out.len()));
+                out.reserve(room(data.len(), out.len()));
             }
             let at = out.len();
             let mut output = zstd_safe::OutBuffer::around_pos(out, at);
@@ -1369,6 +1484,7 @@ mod tests {
         let (socket, _peer) =
             tokio::join!(open(&discord.url, false), discord.accept(SLOW_HEARTBEAT));
         let mut connection = Connection {
+            losing: watch::Sender::new(false),
             socket: socket.unwrap(),
             inflater: Decompressor::default(),
             sequence: None,
@@ -1464,6 +1580,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_network_change_checks_the_connection_at_once() {
+        let discord = Discord::new().await;
+        let (mut gateway, mut peer) = discord.session(SLOW_HEARTBEAT, limiter()).await;
+        // Discord still answers: the session goes on where it is.
+        crate::network::nudge();
+        let beats = peer.heartbeats;
+        gateway.subscribe("guild", None).await.unwrap();
+        assert_eq!(peer.command().await["op"], GUILD_SUBSCRIPTIONS_BULK);
+        tokio::time::sleep(PROBE / 3).await;
+        gateway.subscribe("guild", None).await.unwrap();
+        assert_eq!(peer.command().await["op"], GUILD_SUBSCRIPTIONS_BULK);
+        assert_eq!(peer.heartbeats, beats + 1, "one heartbeat, at once");
+        tokio::time::sleep(PROBE * 2).await;
+
+        // It no longer does, though nothing closed the connection: the
+        // session resumes on another.
+        crate::network::nudge();
+        let mut next = discord.accept(SLOW_HEARTBEAT).await;
+        assert_eq!(next.command().await["op"], RESUME);
+        drop(peer);
+    }
+
+    /// READY comes slowly, as on a poor network, while the network changes:
+    /// the connection isn't taken for lost, which would identify again.
+    #[tokio::test]
+    async fn a_network_change_waits_for_ready() {
+        let discord = Discord::new().await;
+        let mut reconnects = Reconnects::default();
+        let (connected, _peer) = tokio::join!(
+            Gateway::connect_to(
+                &discord.url,
+                "token",
+                json!({}),
+                json!({}),
+                &mut reconnects,
+                limiter()
+            ),
+            async {
+                let mut peer = discord.accept(SLOW_HEARTBEAT).await;
+                assert_eq!(peer.command().await["op"], IDENTIFY);
+                crate::network::nudge();
+                tokio::time::sleep(PROBE * 2).await;
+                peer.dispatch("READY", json!({"session_id": "session"}))
+                    .await;
+                peer
+            },
+        );
+        assert_eq!(connected.unwrap().1["session_id"], "session");
+        assert_eq!(reconnects.identifies.len(), 1);
+    }
+
+    #[tokio::test]
     async fn resumes_a_lost_connection_where_it_left_off() {
         let discord = Discord::new().await;
         let (mut gateway, mut peer) = discord.session(SLOW_HEARTBEAT, limiter()).await;
@@ -1480,12 +1648,14 @@ mod tests {
         assert_eq!(resume["op"], RESUME);
         assert_eq!(resume["d"]["session_id"], "session");
         assert_eq!(resume["d"]["seq"], 2, "READY, then the message");
+        assert!(gateway.is_lost(), "until Discord says it resumed");
         peer.sequence = 2;
         peer.dispatch("MESSAGE_CREATE", json!({"id": "2"})).await;
         peer.dispatch("RESUMED", json!({})).await;
         let missed = next(&mut gateway).await.unwrap();
         assert_eq!(missed.data["id"], "2");
         assert_eq!(next(&mut gateway).await.unwrap().event, Event::Resumed);
+        assert!(!gateway.is_lost());
 
         // Commands go on the new connection.
         gateway.subscribe("guild", None).await.unwrap();
@@ -1629,6 +1799,8 @@ mod tests {
             let (_stream, _) = listener.accept().await.unwrap();
             std::future::pending::<()>().await;
         });
+        // The system's certificates, read once, aren't timed.
+        websocket::config().unwrap();
         let started = Instant::now();
         let error = Gateway::connect_to(
             &url,
@@ -1945,5 +2117,10 @@ mod tests {
         );
 
         assert!(decompressor.push(b"not zstd at all").is_err());
+
+        // Near the most a payload may take, only what's left.
+        assert_eq!(room(10, 0), 16 << 10);
+        assert_eq!(room(1 << 20, 0), 8 << 20);
+        assert_eq!(room(10, MAX_PAYLOAD - 100), 100);
     }
 }

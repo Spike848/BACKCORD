@@ -43,8 +43,6 @@ pub struct Panel {
     pub history: Vec<String>,
     pub recalled: Option<usize>,
     pub voice: Voice,
-    /// The voice's install was asked for.
-    pub installing: bool,
     /// The last toggle, and whether a keybind did it.
     toggled: Option<(bool, Instant)>,
 }
@@ -57,7 +55,6 @@ impl Default for Panel {
             history: Vec::new(),
             recalled: None,
             voice: Voice::Elsewhere,
-            installing: false,
             toggled: None,
         }
     }
@@ -75,7 +72,6 @@ pub enum Event {
     Stop,
     /// Up (`true`, older) or Down.
     Recall(bool),
-    Install,
     /// Draws again while it speaks.
     Tick,
 }
@@ -201,11 +197,6 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 .unwrap_or_default();
             iced::widget::operation::move_cursor_to_end(iced::widget::Id::new(FIELD))
         }
-        Event::Install => {
-            app.tts_panel.installing = true;
-            backcord_core::narrator::ensure_loquendo(app.client.root().to_path_buf(), true);
-            Task::none()
-        }
         Event::Tick => Task::none(),
     }
 }
@@ -216,9 +207,6 @@ fn open(app: &mut App) -> Task<Message> {
     let panel = &mut app.tts_panel;
     panel.open = true;
     panel.voice = tts_mic::voice();
-    if panel.voice == Voice::Ready {
-        panel.installing = false;
-    }
     iced::widget::operation::focus(iced::widget::Id::new(FIELD))
 }
 
@@ -361,26 +349,15 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
                     tr("Up and Down bring back what you said; Esc closes.").to_owned(),
                 ));
         }
-        Voice::Missing { built_in } => {
-            body = body.push(note(
-                tr("Loquendo's voice isn't installed in Windows.").to_owned(),
-            ));
-            if built_in && !panel.installing {
-                body = body.push(controls::action(
-                    theme,
-                    tr("Install the voice"),
-                    Button::Primary,
-                    Some(message(Event::Install)),
+        Voice::Missing => {
+            body = body
+                .push(note(
+                    tr("Loquendo's voice isn't installed in Windows.").to_owned(),
+                ))
+                .push(note(
+                    tr("BACKCORD doesn't install it. Once Windows has it, restart BACKCORD to use it here.")
+                        .to_owned(),
                 ));
-            } else if built_in {
-                body = body.push(note(
-                    tr("Windows asks to allow it; open the panel again once it's done.").to_owned(),
-                ));
-            } else {
-                body = body.push(note(
-                    tr("This build of BACKCORD doesn't include Loquendo.").to_owned(),
-                ));
-            }
         }
         Voice::Elsewhere => {
             body = body.push(note(tr("Loquendo speaks on Windows only.").to_owned()));

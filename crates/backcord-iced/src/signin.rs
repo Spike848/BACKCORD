@@ -84,6 +84,9 @@ pub struct SignIn {
     /// The reset after which the saved accounts were last asked for, so
     /// the credential store is read once each time the screen comes.
     pub accounts_for: Option<u64>,
+    /// The screen comes for a signed-out account whose email or phone number
+    /// is typed: its password takes the keys.
+    expected: bool,
     /// The register form, while it takes the card's place.
     pub register: Option<register::Form>,
     /// Log In found the email or phone number, or the password, empty:
@@ -122,6 +125,7 @@ impl Default for SignIn {
             tip: 0,
             reset: 0,
             accounts_for: None,
+            expected: false,
             register: None,
             missing: (false, false),
             phase: 0,
@@ -219,8 +223,8 @@ pub enum Event {
     RecoverPassword(String),
     RecoverStep,
     Resend,
-    /// A link from one of Discord's emails handed to BACKCORD, which opens
-    /// on the recovery screens.
+    /// A link from one of Discord's emails handed to BACKCORD, which waits
+    /// on the recovery screens until the person goes on.
     EmailLink(String),
     /// A password reset's two-factor step: use a method, or list them.
     ResetMethod(backcord_core::chat::MfaMethod),
@@ -590,8 +594,16 @@ impl SignIn {
             }
             Event::EmailLink(link) => {
                 self.forget_recovery();
-                cx.dispatch(Action::OpenDiscordEmailLink(link));
-                return Task::none();
+                cx.dispatch(Action::OpenDiscordRecover(false));
+                // Any page can hand BACKCORD such a link: it waits in its
+                // field, with what it does, until the person goes on.
+                if matches!(
+                    cx.state().discord_link,
+                    Some(DiscordLink::Recover(Recover::Link { .. }))
+                ) {
+                    self.recover = link;
+                }
+                return operation::focus(recover::TEXT);
             }
             Event::ResetMethods => {
                 forget(&mut self.recover);
@@ -664,6 +676,18 @@ impl SignIn {
         Task::none()
     }
 
+    /// The screen is about to show for the signed-out account `id`, chosen
+    /// in Switch Accounts: what it signs in with is typed.
+    pub fn expect_account(&mut self, state: &AppState, id: &str) {
+        let typed = state
+            .signed_out_accounts
+            .iter()
+            .find(|account| account.id == id)
+            .and_then(|account| account.sign_in_name.clone());
+        self.expected = typed.is_some();
+        self.username = typed.unwrap_or_default();
+    }
+
     /// The sign-in's failure goes as another form takes the card.
     fn leave_failure(&mut self, cx: &mut Cx<'_>) {
         self.missing = (false, false);
@@ -705,7 +729,13 @@ impl SignIn {
             Some(DiscordLink::Location { .. } | DiscordLink::Recover(_)) if changed => {
                 operation::focus(recover::TEXT)
             }
-            None if reset || (changed && self.register.is_none()) => operation::focus(USERNAME),
+            None if reset || (changed && self.register.is_none()) => {
+                operation::focus(if std::mem::take(&mut self.expected) {
+                    PASSWORD
+                } else {
+                    USERNAME
+                })
+            }
             _ => Task::none(),
         }
     }
@@ -773,6 +803,13 @@ impl SignIn {
 /// The sign-in screen: the wordmark, then the card, centred, on the
 /// rail's ground.
 pub fn view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
+    // Tab goes among its fields (`app::focus`).
+    container(screen(cx))
+        .id(iced::widget::Id::new(crate::app::focus::START))
+        .into()
+}
+
+fn screen<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
     let theme = cx.look.theme;
     let state = cx.state;
     let rail = theme.rail;
@@ -854,7 +891,9 @@ pub fn view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
     });
     // That the GPU failed to start shows here too, above the card.
     let body = column![]
+        .push(crate::banners::network_banner(cx))
         .push(crate::banners::gpu_banner(cx))
+        .push(crate::banners::settings_banner(cx))
         .push(crate::banners::crash_banner(cx))
         .push(card)
         .spacing(16)
@@ -1047,7 +1086,9 @@ fn backcord_view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
     container(stack![
         page,
         column![
+            crate::banners::network_banner(cx),
             crate::banners::gpu_banner(cx),
+            crate::banners::settings_banner(cx),
             crate::banners::crash_banner(cx),
             top
         ]
@@ -1110,7 +1151,7 @@ fn wipe<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
     .align_x(Alignment::Center)
     .width(Length::Fill);
     if let Some(failed) = &sign_in.wipe_failed {
-        asked = asked.push(text(failed.as_str()).size(13).color(theme.danger));
+        asked = asked.push(text(failed.as_str()).size(13).color(theme.danger_text));
     }
     asked.into()
 }
@@ -1130,6 +1171,9 @@ fn likely_height(cx: Ctx<'_>, step: bool, wide: bool) -> f32 {
     let mut form = 64.0 + 70.0 + 2.0 * 72.0 + 30.0 + 44.0 + 40.0 + 40.0;
     form += if cx.sign_in.token_open { 190.0 } else { 44.0 };
     form += 58.0 * (state.saved_accounts.len() + state.signed_out_accounts.len()) as f32;
+    if !state.signed_out_accounts.is_empty() {
+        form += 38.0;
+    }
     if backcord_core::chat::PASSKEYS {
         form += 30.0;
     }
@@ -1287,7 +1331,11 @@ fn form_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         side = side.push(
             text(backcord_iced_kit::i18n::t(notice))
                 .size(14)
-                .color(if busy { theme.secondary } else { theme.danger })
+                .color(if busy {
+                    theme.secondary
+                } else {
+                    theme.danger_text
+                })
                 .align_x(Alignment::Center)
                 .width(Length::Fill),
         );
@@ -1443,7 +1491,7 @@ fn qr_side<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         (None, None, Some(QrLink::Failed(note))) => column![
             text(backcord_iced_kit::i18n::t(note))
                 .size(13)
-                .color(theme.danger)
+                .color(theme.danger_text)
                 .align_x(Alignment::Center),
             action(
                 theme,
@@ -1558,13 +1606,13 @@ fn required<'a>(theme: &Theme, words: &'a str) -> Element<'a, Message> {
 /// invalid." beside both of its fields.
 fn required_or<'a>(theme: &Theme, words: &'a str, wrong: Option<&'a str>) -> Element<'a, Message> {
     let ink = if wrong.is_some() {
-        theme.danger
+        theme.danger_text
     } else {
         theme.secondary
     };
     let mut label = row![
         text(words).size(14).font(crate::fonts::SEMIBOLD).color(ink),
-        text("*").size(14).font(BOLD).color(theme.danger),
+        text("*").size(14).font(BOLD).color(theme.danger_text),
     ]
     .spacing(4);
     if let Some(wrong) = wrong {
@@ -1572,7 +1620,7 @@ fn required_or<'a>(theme: &Theme, words: &'a str, wrong: Option<&'a str>) -> Ele
             text(format!("- {wrong}"))
                 .size(14)
                 .font(crate::fonts::MEDIUM)
-                .color(theme.danger),
+                .color(theme.danger_text),
         );
     }
     label.into()
@@ -1615,12 +1663,13 @@ fn saved_accounts<'a>(cx: Ctx<'a>, open: bool) -> Element<'a, Message> {
                 &saved.name,
                 32.0
             )),
-            text(saved.name.as_str())
-                .size(16)
-                .font(BOLD)
-                .color(theme.text)
-                .wrapping(text::Wrapping::None)
-                .width(Length::Fill),
+            container(
+                crate::elide::elide(saved.name.as_str())
+                    .size(16)
+                    .font(BOLD)
+                    .color(theme.text)
+            )
+            .width(Length::Fill),
         ];
         // Bot Accounts: a bot wears its badge.
         let line = if backcord_core::botlogin::is_bot_account(&saved.id) {
@@ -1648,17 +1697,15 @@ fn saved_accounts<'a>(cx: Ctx<'a>, open: bool) -> Element<'a, Message> {
     // sign in to again with the password, the email already typed.
     for account in &cx.state.signed_out_accounts {
         let who = column![
-            text(account.name.as_str())
+            crate::elide::elide(account.name.as_str())
                 .size(16)
                 .font(BOLD)
-                .color(theme.text)
-                .wrapping(text::Wrapping::None),
-            text(backcord_iced_kit::i18n::tr(
+                .color(theme.text),
+            crate::elide::elide(backcord_iced_kit::i18n::tr(
                 "Signed out · type your password"
             ))
             .size(12)
-            .color(theme.muted)
-            .wrapping(text::Wrapping::None),
+            .color(theme.muted),
         ]
         .width(Length::Fill);
         let line = row![
@@ -1697,6 +1744,16 @@ fn saved_accounts<'a>(cx: Ctx<'a>, open: bool) -> Element<'a, Message> {
             ]
             .spacing(4)
             .align_y(Alignment::Center),
+        );
+    }
+    if !cx.state.signed_out_accounts.is_empty() {
+        list = list.push(
+            text(backcord_iced_kit::i18n::tr(
+                "Signing in again brings back what this computer keeps of the account: drafts, bookmarks, scheduled messages.",
+            ))
+            .size(12)
+            .color(theme.muted)
+            .width(Length::Fill),
         );
     }
     list.into()
@@ -2053,7 +2110,7 @@ fn qr_panel<'a>(ctx: crate::ctx::Ctx<'a>, qr: &'a QrLink) -> Element<'a, Message
     let inside: Element<'_, Message> = match (code, scanned) {
         (Some((_, code, side)), _) => Pic::square(code.clone(), *side).into(),
         (None, Some(_)) => column![
-            ctx.look.glyph(Icon::Check, 40, theme.live),
+            ctx.look.glyph(Icon::Check, 40, crate::style::good(theme)),
             text(backcord_iced_kit::i18n::tr("Scanned"))
                 .size(16)
                 .font(BOLD)
@@ -2167,7 +2224,7 @@ fn matrix_form<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         form = form.push(
             text(backcord_iced_kit::i18n::t(notice))
                 .size(16)
-                .color(theme.danger)
+                .color(theme.danger_text)
                 .width(Length::Fill),
         );
     }

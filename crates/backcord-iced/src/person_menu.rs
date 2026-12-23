@@ -1304,7 +1304,7 @@ fn name_history(user: &str) -> String {
     seen.iter()
         .rev()
         .map(|(name, username, at)| {
-            let day = backcord_core::clock::profile_day(at / 1000);
+            let day = backcord_iced_kit::i18n::t(backcord_core::clock::profile_day(at / 1000));
             if username.is_empty() || username == name {
                 format!("{name} · {day}")
             } else {

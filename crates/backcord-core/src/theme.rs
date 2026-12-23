@@ -2,6 +2,8 @@
 //! comes with, and the person's own as `layout.json` keeps them. The window
 //! paints with them in its own colour type; see docs/themes.md.
 
+pub mod blend;
+
 /// A colour as `0xaarrggbb`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Colour(u32);
@@ -156,7 +158,7 @@ pub const BACKDOOR: Theme = Theme {
     edge: rgb(0x111111),
     text: rgb(0xffffff),
     secondary: rgb(0xb5bac1),
-    muted: rgb(0x6d6f78),
+    muted: rgb(0x80828a),
     faint: rgb(0x4e5058),
     accent: rgb(0xe02424),
     accent_hover: rgb(0xff3b3b),
@@ -165,9 +167,9 @@ pub const BACKDOOR: Theme = Theme {
     danger: rgb(0xf23f43),
     danger_hover: rgb(0xff5c5f),
     on_danger: rgb(0xffffff),
-    live: rgb(0x23a55a),
-    loud: rgb(0x23a55a),
-    link: rgb(0xff4d4d),
+    live: rgb(0xff3b00),
+    loud: rgb(0xff8a1f),
+    link: rgb(0x4d8eff),
     button_default: rgb(0x0a0a0a),
     button_default_hover: rgb(0x2e2e2e),
     overlay: rgb(0xffffff),
@@ -223,6 +225,157 @@ pub const DISCORD: Theme = Theme {
     tooltip: rgb(0x202024),
     avatar: rgb(0x2f2f32),
     mention: rgb(0x4d96ee),
+    ..DARK_ADDED
+};
+
+/// Discord Light: near-white grounds, the lists a step darker than the chat,
+/// cards white, Discord's blurple; every text at least 4.5:1 on each ground.
+pub const DISCORD_LIGHT: Theme = Theme {
+    dark: false,
+    rail: rgb(0xebebef),
+    sidebar: rgb(0xf2f2f5),
+    panel: rgb(0xf7f7f9),
+    chat: rgb(0xfbfbfc),
+    stage: rgb(0xebebef),
+    raised: rgb(0xffffff),
+    field: rgb(0xf2f2f5),
+    sunken: rgb(0xf0f0f3),
+    hover: rgb(0xe3e3e8),
+    active: rgb(0xdadae1),
+    row_hover: rgb(0xf1f1f4),
+    line: rgb(0xe0e0e6),
+    edge: rgb(0xdcdce3),
+    outline: rgb(0xc9cad3),
+    outline_chat: rgb(0xe0e0e6),
+    outline_field: rgb(0xc9cad3),
+    text: rgb(0x28292e),
+    secondary: rgb(0x46474f),
+    muted: rgb(0x5a5b64),
+    faint: rgb(0x83848e),
+    accent: rgb(0x5865f2),
+    accent_hover: rgb(0x4752c4),
+    on_accent: rgb(0xffffff),
+    accent_soft: rgba(0x5865f226),
+    danger: rgb(0xbd2531),
+    danger_hover: rgb(0x9c1c27),
+    on_danger: rgb(0xffffff),
+    live: rgb(0x1b7a41),
+    loud: rgb(0x1b7a41),
+    link: rgb(0x0b5cc4),
+    button_default: rgb(0xe6e6eb),
+    button_default_hover: rgb(0xd9d9e0),
+    overlay: rgb(0x000000),
+    shimmer: rgba(0x00000010),
+    reply_spine: rgb(0xc4c5ce),
+    tooltip: rgb(0xffffff),
+    avatar: rgb(0xdadae1),
+    mention: rgb(0x0b5cc4),
+    danger_text: rgb(0xbd2531),
+    code_keyword: rgb(0xcf222e),
+    code_comment: rgb(0x5c646e),
+    code_string: rgb(0x0a3069),
+    code_literal: rgb(0x0550ae),
+    code_meta: rgb(0x7642d3),
+    code_added: rgb(0x116329),
+    code_removed: rgb(0x82071e),
+    dim: rgba(0x00000099),
+    scrollbar: rgba(0x0000004d),
+    scrollbar_hover: rgba(0x0000008c),
+    idle: rgb(0xb57a0c),
+    dnd: rgb(0xd22d39),
+    ..DARK_ADDED
+};
+
+/// Discord Ash: soft mid greys, lighter than [`DISCORD`]'s, with Discord's
+/// blurple.
+pub const DISCORD_ASH: Theme = Theme {
+    dark: true,
+    rail: rgb(0x28292e),
+    sidebar: rgb(0x2c2d32),
+    panel: rgb(0x2c2d32),
+    chat: rgb(0x323339),
+    stage: rgb(0x222327),
+    raised: rgb(0x393a41),
+    field: rgb(0x383940),
+    sunken: rgb(0x2a2b30),
+    hover: rgb(0x42434b),
+    active: rgb(0x45464e),
+    row_hover: rgb(0x2e2f35),
+    line: rgb(0x41424a),
+    edge: rgb(0x41424a),
+    outline: rgb(0x52535c),
+    outline_chat: rgb(0x41424a),
+    outline_field: rgb(0x41424a),
+    text: rgb(0xf2f2f4),
+    secondary: rgb(0xc7c8ce),
+    muted: rgb(0xb4b5bd),
+    faint: rgb(0x8f909a),
+    accent: rgb(0x5865f2),
+    accent_hover: rgb(0x4752c4),
+    on_accent: rgb(0xffffff),
+    accent_soft: rgba(0x5865f23d),
+    danger: rgb(0xd22d39),
+    danger_hover: rgb(0xb3242f),
+    on_danger: rgb(0xffffff),
+    live: rgb(0x4fb872),
+    loud: rgb(0x4fb872),
+    link: rgb(0x7db4ff),
+    button_default: rgb(0x44454d),
+    button_default_hover: rgb(0x50515b),
+    overlay: rgb(0xffffff),
+    shimmer: rgba(0xffffff10),
+    reply_spine: rgb(0x62636d),
+    tooltip: rgb(0x393a41),
+    avatar: rgb(0x44454d),
+    mention: rgb(0x7db4ff),
+    danger_text: rgb(0xff9a9e),
+    code_keyword: rgb(0xff938b),
+    code_comment: rgb(0xa9b1bb),
+    ..DARK_ADDED
+};
+
+/// Discord Onyx: black lists round a chat a breath off black, for OLED
+/// screens, with Discord's blurple.
+pub const DISCORD_ONYX: Theme = Theme {
+    dark: true,
+    rail: rgb(0x000000),
+    sidebar: rgb(0x000000),
+    panel: rgb(0x070709),
+    chat: rgb(0x070709),
+    stage: rgb(0x000000),
+    raised: rgb(0x131316),
+    field: rgb(0x111114),
+    sunken: rgb(0x040405),
+    hover: rgb(0x1d1d21),
+    active: rgb(0x24242a),
+    row_hover: rgb(0x101013),
+    line: rgb(0x1d1d21),
+    edge: rgb(0x1d1d21),
+    outline: rgb(0x2c2c32),
+    outline_chat: rgb(0x1d1d21),
+    outline_field: rgb(0x1d1d21),
+    text: rgb(0xe4e4e8),
+    secondary: rgb(0xa9aab1),
+    muted: rgb(0x8d8e97),
+    faint: rgb(0x6f707a),
+    accent: rgb(0x5865f2),
+    accent_hover: rgb(0x4752c4),
+    on_accent: rgb(0xffffff),
+    accent_soft: rgba(0x5865f23d),
+    danger: rgb(0xd22d39),
+    danger_hover: rgb(0xb3242f),
+    on_danger: rgb(0xffffff),
+    live: rgb(0x45a366),
+    loud: rgb(0x45a366),
+    link: rgb(0x5a9ff0),
+    button_default: rgb(0x1a1a1e),
+    button_default_hover: rgb(0x27272d),
+    overlay: rgb(0xffffff),
+    shimmer: rgba(0xffffff10),
+    reply_spine: rgb(0x44454d),
+    tooltip: rgb(0x16161a),
+    avatar: rgb(0x1a1a1e),
+    mention: rgb(0x5a9ff0),
     ..DARK_ADDED
 };
 
@@ -321,6 +474,7 @@ const TESTCORD: Theme = Theme {
 pub const INFERNO_RED: Theme = Theme {
     live: rgb(0xff3d1f),
     loud: rgb(0xff8a1f),
+    link: rgb(0xff4d4d),
     ..BACKDOOR
 };
 
@@ -345,7 +499,7 @@ pub const CYBERPUNK_PURPLE: Theme = Theme {
     outline_field: rgb(0x3a2850),
     text: rgb(0xf8f3ff),
     secondary: rgb(0xc2b4d6),
-    muted: rgb(0x81738f),
+    muted: rgb(0x8b7e98),
     faint: rgb(0x594d66),
     accent: rgb(0xa832ff),
     accent_hover: rgb(0xd45cff),
@@ -389,7 +543,7 @@ pub const PREMIUM_GOLD: Theme = Theme {
     outline_field: rgb(0x40351f),
     text: rgb(0xf5f0e5),
     secondary: rgb(0xc8bfae),
-    muted: rgb(0x827967),
+    muted: rgb(0x8c8473),
     faint: rgb(0x5d5649),
     accent: rgb(0xc99a32),
     accent_hover: rgb(0xe8bc59),
@@ -433,7 +587,7 @@ pub const FROST_BLUE: Theme = Theme {
     outline_field: rgb(0x294255),
     text: rgb(0xeff8ff),
     secondary: rgb(0xb8cad8),
-    muted: rgb(0x718493),
+    muted: rgb(0x7e8f9d),
     faint: rgb(0x4e6372),
     accent: rgb(0x36a9f5),
     accent_hover: rgb(0x70c8ff),
@@ -477,7 +631,7 @@ pub const BLACK_GLASS: Theme = Theme {
     field: rgb(0x101218),
     sunken: rgb(0x0c0e12),
     hover: rgb(0x282a32),
-    active: rgb(0x1a3e53),
+    active: rgb(0x183c50),
     row_hover: rgb(0x22252c),
     line: rgb(0x24272e),
     edge: rgb(0x0c0e12),
@@ -589,9 +743,9 @@ pub fn added(theme: &Theme, name: &str) -> Option<Colour> {
         "scrollbar_hover" if light => rgba(0x0000008c),
         "code_keyword" if light => rgb(0xcf222e),
         "code_string" if light => rgb(0x0a3069),
-        "code_comment" if light => rgb(0x6e7781),
+        "code_comment" if light => rgb(0x5c646e),
         "code_literal" if light => rgb(0x0550ae),
-        "code_meta" if light => rgb(0x8250df),
+        "code_meta" if light => rgb(0x7642d3),
         "code_added" if light => rgb(0x116329),
         "code_removed" if light => rgb(0x82071e),
         name => {
@@ -633,6 +787,41 @@ pub struct Look {
     pub corners: Option<u8>,
     /// How round avatars, dots and icons are: 0 square, 100 round.
     pub round: Option<u8>,
+}
+
+/// What a theme shows for each of these settings of Themes the person never
+/// set: unlike a [`Look`], nothing of it is written in their layout, so it
+/// comes and goes with the theme.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Defaults {
+    /// The neon glow around speaking rings and tiles, 0 to 100.
+    pub neon_glow: Option<u8>,
+    /// Neon icons and text on, and how strong, 1 to 100.
+    pub neon_icons: bool,
+    pub neon_icons_glow: Option<u8>,
+    /// The background picture built in, behind the window.
+    pub backdrop: bool,
+    /// How much of a background shows through, 0 to 100.
+    pub backdrop_opacity: Option<u8>,
+}
+
+/// BACKDOOR's: faint neon icons, strong rings and its own background.
+pub const BACKDOOR_DEFAULTS: Defaults = Defaults {
+    neon_glow: Some(75),
+    neon_icons: true,
+    neon_icons_glow: Some(5),
+    backdrop: true,
+    backdrop_opacity: Some(10),
+};
+
+/// The [`Defaults`] of the theme `id`: BACKDOOR's own; every other theme,
+/// the person's own ones too, leaves BACKCORD's.
+pub fn defaults(id: &str) -> Defaults {
+    if id == BUILT_IN[0].id {
+        BACKDOOR_DEFAULTS
+    } else {
+        Defaults::default()
+    }
 }
 
 /// BACKCORD's own look: every slider at its default.
@@ -699,7 +888,7 @@ pub const TERMINAL: Theme = Theme {
     tooltip: rgb(0x1c1c1c),
     avatar: rgb(0x1c1c1c),
     mention: rgb(0xafd7ff),
-    danger_text: rgb(0xff005f),
+    danger_text: rgb(0xff196f),
     mention_highlight: rgb(0x1c1c1c),
     reply_highlight: rgba(0xafd7ff1a),
     search_highlight: rgba(0xffd78752),
@@ -708,13 +897,13 @@ pub const TERMINAL: Theme = Theme {
     scrollbar_hover: rgba(0xeeeeee80),
     idle: rgb(0xff8700),
     dnd: rgb(0xff0000),
-    code_keyword: rgb(0xaf5faf),
+    code_keyword: rgb(0xb469b4),
     code_string: rgb(0xd7d75f),
     code_comment: rgb(0x878787),
     code_literal: rgb(0xd7875f),
     code_meta: rgb(0x87afff),
     code_added: rgb(0x00ff00),
-    code_removed: rgb(0xff0000),
+    code_removed: rgb(0xff2b2b),
 };
 
 /// Y2K: the retro web of 2000, violet glass over a pastel sky and a checkered floor, bubblegum pink and aqua.
@@ -769,11 +958,11 @@ pub const Y2K: Theme = Theme {
     dnd: rgb(0xff4f7b),
     code_keyword: rgb(0xff8ad8),
     code_string: rgb(0xb6ff9e),
-    code_comment: rgb(0x9d8fc8),
+    code_comment: rgb(0xa497cc),
     code_literal: rgb(0xffc078),
     code_meta: rgb(0x8ae8ff),
     code_added: rgb(0x7dffb0),
-    code_removed: rgb(0xff4f7b),
+    code_removed: rgb(0xff6f93),
 };
 
 /// Frutiger Aero: aqua glass over sky, water and grass, with a fresh green.
@@ -788,7 +977,7 @@ pub const FRUTIGER_AERO: Theme = Theme {
     field: rgb(0x0d5070),
     sunken: rgb(0x042f45),
     hover: rgb(0x16698c),
-    active: rgb(0x1f86ad),
+    active: rgb(0x1c7499),
     row_hover: rgb(0x12607f),
     line: rgb(0x3c8fb0),
     edge: rgb(0x2a7a9a),
@@ -797,7 +986,7 @@ pub const FRUTIGER_AERO: Theme = Theme {
     outline_field: rgb(0xb5eeff),
     text: rgb(0xffffff),
     secondary: rgb(0xdaf4ff),
-    muted: rgb(0xa6d6ea),
+    muted: rgb(0xaad8eb),
     faint: rgb(0x79b2c8),
     accent: rgb(0x37d67a),
     accent_hover: rgb(0x5ee899),
@@ -817,7 +1006,7 @@ pub const FRUTIGER_AERO: Theme = Theme {
     tooltip: rgb(0x0e5675),
     avatar: rgb(0x18708f),
     mention: rgb(0x7fe0ff),
-    danger_text: rgb(0xff8a8a),
+    danger_text: rgb(0xffaeae),
     mention_highlight: rgba(0x37d67a26),
     reply_highlight: rgba(0x7fe0ff1a),
     search_highlight: rgba(0xffd24a52),
@@ -828,11 +1017,11 @@ pub const FRUTIGER_AERO: Theme = Theme {
     dnd: rgb(0xff5a5a),
     code_keyword: rgb(0x7fe0ff),
     code_string: rgb(0xb4f58a),
-    code_comment: rgb(0x8ab8c8),
+    code_comment: rgb(0xa6c9d5),
     code_literal: rgb(0xffc46b),
     code_meta: rgb(0x9cc8ff),
     code_added: rgb(0x5cff9d),
-    code_removed: rgb(0xff5a5a),
+    code_removed: rgb(0xffaeae),
 };
 
 /// Windows XP: Luna's deep blue panels over a green hill and sky, its start button's green.
@@ -846,8 +1035,8 @@ pub const WINDOWS_XP: Theme = Theme {
     raised: rgb(0x1b4fb8),
     field: rgb(0x16459f),
     sunken: rgb(0x0a2c74),
-    hover: rgb(0x2a62cc),
-    active: rgb(0x3a78e0),
+    hover: rgb(0x265cc4),
+    active: rgb(0x2a62cc),
     row_hover: rgb(0x2257bd),
     line: rgb(0x4a7fd6),
     edge: rgb(0x3367c4),
@@ -856,7 +1045,7 @@ pub const WINDOWS_XP: Theme = Theme {
     outline_field: rgb(0xc3d8ff),
     text: rgb(0xffffff),
     secondary: rgb(0xdfe9ff),
-    muted: rgb(0xa8c0ee),
+    muted: rgb(0xc7d7f4),
     faint: rgb(0x7f9bd4),
     accent: rgb(0x3fae2a),
     accent_hover: rgb(0x52c43a),
@@ -867,7 +1056,7 @@ pub const WINDOWS_XP: Theme = Theme {
     on_danger: rgb(0xffffff),
     live: rgb(0x6be04f),
     loud: rgb(0xffcc33),
-    link: rgb(0x9fd0ff),
+    link: rgb(0xa1d1ff),
     button_default: rgb(0x2a5fc8),
     button_default_hover: rgb(0x3a72dc),
     overlay: rgb(0xffffff),
@@ -875,8 +1064,8 @@ pub const WINDOWS_XP: Theme = Theme {
     reply_spine: rgb(0x9cc0ff),
     tooltip: rgb(0x1b4fb8),
     avatar: rgb(0x2a5fc8),
-    mention: rgb(0x9fd0ff),
-    danger_text: rgb(0xff8b75),
+    mention: rgb(0xa1d1ff),
+    danger_text: rgb(0xffbcaf),
     mention_highlight: rgba(0x3fae2a26),
     reply_highlight: rgba(0x9fd0ff1a),
     search_highlight: rgba(0xffcc3352),
@@ -885,13 +1074,13 @@ pub const WINDOWS_XP: Theme = Theme {
     scrollbar_hover: rgba(0xdfe9ff80),
     idle: rgb(0xffcc33),
     dnd: rgb(0xe2452f),
-    code_keyword: rgb(0x9fd0ff),
+    code_keyword: rgb(0xa1d1ff),
     code_string: rgb(0xb8f08a),
-    code_comment: rgb(0x9bb0d8),
+    code_comment: rgb(0xc0cde6),
     code_literal: rgb(0xffc46b),
-    code_meta: rgb(0xc3a8ff),
-    code_added: rgb(0x6be04f),
-    code_removed: rgb(0xe2452f),
+    code_meta: rgb(0xd6c3ff),
+    code_added: rgb(0x7be362),
+    code_removed: rgb(0xf5c0b8),
 };
 
 /// Windows 7: dark blue Aero glass over streaks of light, sky blue.
@@ -950,7 +1139,7 @@ pub const WINDOWS_7: Theme = Theme {
     code_literal: rgb(0xffbf6b),
     code_meta: rgb(0xc6a8ff),
     code_added: rgb(0x4fd17a),
-    code_removed: rgb(0xe8483f),
+    code_removed: rgb(0xef7d77),
 };
 
 /// A theme BACKCORD comes with: the id a layout stores, the name and the
@@ -966,7 +1155,7 @@ pub struct BuiltIn {
 
 /// The themes BACKCORD comes with, BACKDOOR first: the one shown when a
 /// layout chose none.
-pub const BUILT_IN: [BuiltIn; 12] = [
+pub const BUILT_IN: [BuiltIn; 15] = [
     BuiltIn {
         id: "backdoor",
         name: "BACKDOOR",
@@ -979,6 +1168,27 @@ pub const BUILT_IN: [BuiltIn; 12] = [
         name: "Discord Phoenix",
         description: "Discord's own greys and blurple, as its Phoenix client draws them.",
         theme: DISCORD,
+        look: DEFAULT_LOOK,
+    },
+    BuiltIn {
+        id: "discord-light",
+        name: "Discord Light",
+        description: "Discord's light look: white cards, pale grey lists, dark text.",
+        theme: DISCORD_LIGHT,
+        look: DEFAULT_LOOK,
+    },
+    BuiltIn {
+        id: "discord-ash",
+        name: "Discord Ash",
+        description: "Discord's softer dark: mid greys that are easy on the eyes.",
+        theme: DISCORD_ASH,
+        look: DEFAULT_LOOK,
+    },
+    BuiltIn {
+        id: "discord-onyx",
+        name: "Discord Onyx",
+        description: "Discord's darkest: true black lists, made for OLED screens.",
+        theme: DISCORD_ONYX,
         look: DEFAULT_LOOK,
     },
     BuiltIn {
@@ -1056,6 +1266,10 @@ pub const BUILT_IN: [BuiltIn; 12] = [
         look: glowing(85),
     },
 ];
+
+/// Discord's own looks among [`BUILT_IN`], which Themes lists apart from
+/// the others.
+pub const DISCORDS: [&str; 4] = ["discord", "discord-light", "discord-ash", "discord-onyx"];
 
 /// Themes BACKCORD no longer comes with, by id, and their colours.
 const RETIRED: [(&str, Theme); 2] = [("vencord", VENCORD), ("testcord", TESTCORD)];
@@ -1183,6 +1397,10 @@ impl From<Stored> for Custom {
         // which may follow its own colours rather than its base's.
         let first = theme;
         for (index, name) in Theme::NAMES.iter().enumerate().skip(FIRST) {
+            // A mention follows the theme's own link, not its base's.
+            if *name == "mention" && !stored.colours.contains_key("link") {
+                continue;
+            }
             if !stored.colours.contains_key(&token(name))
                 && let (Some(now), Some(slot)) = (added(&first, name), theme.colour_mut(index))
             {
@@ -1425,6 +1643,19 @@ mod tests {
     }
 
     #[test]
+    fn discords_looks_are_built_in_and_the_only_ones_named_for_it() {
+        for built_in in &BUILT_IN {
+            assert_eq!(
+                DISCORDS.contains(&built_in.id),
+                built_in.name.starts_with("Discord"),
+                "{}",
+                built_in.id
+            );
+        }
+        assert!(DISCORDS.iter().all(|id| find(id).is_some()));
+    }
+
+    #[test]
     fn the_built_in_themes_start_with_backdoor() {
         let ids: Vec<&str> = BUILT_IN.iter().map(|built_in| built_in.id).collect();
         assert_eq!(
@@ -1432,6 +1663,9 @@ mod tests {
             [
                 "backdoor",
                 "discord",
+                "discord-light",
+                "discord-ash",
+                "discord-onyx",
                 "inferno-red",
                 "cyberpunk-purple",
                 "premium-gold",
@@ -1516,14 +1750,44 @@ mod tests {
         // Saved again, it names them all and reads back the same.
         let again: Custom = serde_json::from_str(&serde_json::to_string(&light).unwrap()).unwrap();
         assert_eq!(again.theme, light.theme);
-        // Every built-in theme's mention is its link's.
-        for built_in in &BUILT_IN {
+        // Every built-in theme's mention is its link's, but BACKDOOR's.
+        for built_in in BUILT_IN.iter().skip(1) {
             assert_eq!(
                 built_in.theme.mention, built_in.theme.link,
                 "{}",
                 built_in.id
             );
         }
+    }
+
+    /// BACKDOOR's links are blue and its rings orange, its mentions still
+    /// red; Inferno Red, drawn from it, keeps the link it had. A custom
+    /// theme that names neither link nor mention takes both from BACKDOOR.
+    #[test]
+    fn backdoors_links_and_rings_are_its_own() {
+        assert_eq!(hex(BACKDOOR.link), "#4d8eff");
+        assert_eq!(hex(BACKDOOR.live), "#ff3b00");
+        assert_eq!(hex(BACKDOOR.mention), "#ff4d4d");
+        assert_eq!(hex(INFERNO_RED.link), "#ff4d4d");
+        assert_eq!(hex(INFERNO_RED.live), "#ff3d1f");
+        assert_eq!(hex(INFERNO_RED.mention), "#ff4d4d");
+        let custom: Custom = serde_json::from_str(
+            r##"{"id": "custom:1", "name": "Plum", "base": "backdoor",
+            "colours": {"chat": "#2a1a3a"}}"##,
+        )
+        .unwrap();
+        assert_eq!(custom.theme.link, BACKDOOR.link);
+        assert_eq!(custom.theme.mention, BACKDOOR.mention);
+    }
+
+    /// Only BACKDOOR brings defaults of its own for what was never set.
+    #[test]
+    fn only_backdoor_has_defaults_of_its_own() {
+        assert_eq!(defaults("backdoor"), BACKDOOR_DEFAULTS);
+        for id in BUILT_IN.iter().skip(1).map(|built_in| built_in.id) {
+            assert_eq!(defaults(id), Defaults::default(), "{id}");
+        }
+        assert_eq!(defaults("custom:1"), Defaults::default());
     }
 
     /// Made light, the added colours still as a dark theme has them become
@@ -1565,6 +1829,11 @@ mod tests {
     /// part), retinted in the theme's own: `id`'s `name`, as `#rrggbb`.
     fn retinted(id: &str, name: &str) -> Option<&'static str> {
         Some(match (id, name) {
+            // Lifted until it reads at 4.5:1 on every ground.
+            ("inferno-red", "muted") => "#80828a",
+            ("cyberpunk-purple", "muted") => "#8b7e98",
+            ("premium-gold", "muted") => "#8c8473",
+            ("frost-blue", "muted") => "#7e8f9d",
             ("inferno-red", "live") => "#ff3d1f",
             ("inferno-red", "loud") => "#ff8a1f",
             ("premium-gold", "live") => "#f2c14e",
@@ -1626,6 +1895,106 @@ mod tests {
         }
         let terminal = find("terminal").expect("terminal").look;
         assert_eq!((terminal.corners, terminal.round), (Some(0), Some(0)));
+    }
+
+    /// WCAG's contrast between two opaque colours, from 1 to 21.
+    fn contrast(one: Colour, other: Colour) -> f64 {
+        let luminance = |colour: Colour| {
+            let part = |value: u8| {
+                let value = f64::from(value) / 255.0;
+                if value <= 0.040_45 {
+                    value / 12.92
+                } else {
+                    ((value + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * part(colour.red())
+                + 0.7152 * part(colour.green())
+                + 0.0722 * part(colour.blue())
+        };
+        let (one, other) = (luminance(one), luminance(other));
+        (one.max(other) + 0.05) / (one.min(other) + 0.05)
+    }
+
+    /// Every text of every built-in theme reads on every ground it's
+    /// written on: 4.5:1 or more, WCAG's AA for small text.
+    #[test]
+    fn every_built_in_themes_text_reads_on_its_grounds() {
+        for built_in in &BUILT_IN {
+            let theme = &built_in.theme;
+            for name in [
+                "text",
+                "secondary",
+                "muted",
+                "link",
+                "mention",
+                "danger_text",
+                "code_keyword",
+                "code_string",
+                "code_comment",
+                "code_literal",
+                "code_meta",
+                "code_added",
+                "code_removed",
+            ] {
+                for ground in [
+                    "rail", "sidebar", "panel", "chat", "stage", "raised", "field", "sunken",
+                    "tooltip",
+                ] {
+                    let colour = |name: &str| {
+                        token_index(&token(name))
+                            .and_then(|index| theme.colour(index))
+                            .expect("a colour of the theme")
+                    };
+                    let ratio = contrast(colour(name), colour(ground));
+                    assert!(
+                        ratio >= 4.5,
+                        "{}: {name} on {ground} is {ratio:.2}:1",
+                        built_in.id
+                    );
+                }
+            }
+        }
+    }
+
+    /// So do a name and a message, over a row under the pointer or chosen.
+    #[test]
+    fn every_built_in_themes_text_reads_on_a_lit_row() {
+        for built_in in &BUILT_IN {
+            let theme = &built_in.theme;
+            for (name, ink) in [("text", theme.text), ("secondary", theme.secondary)] {
+                for (row, ground) in [
+                    ("hover", theme.hover),
+                    ("active", theme.active),
+                    ("row_hover", theme.row_hover),
+                ] {
+                    let ratio = contrast(ink, ground);
+                    assert!(
+                        ratio >= 4.5,
+                        "{}: {name} on {row} is {ratio:.2}:1",
+                        built_in.id
+                    );
+                }
+            }
+        }
+    }
+
+    /// Discord's four looks are there, one of them light, and a copy of the
+    /// light one made dark takes a dark theme's red text and code.
+    #[test]
+    fn discords_light_ash_and_onyx_are_built_in() {
+        for (id, dark) in [
+            ("discord-light", false),
+            ("discord-ash", true),
+            ("discord-onyx", true),
+        ] {
+            assert_eq!(find(id).map(|found| found.theme.dark), Some(dark), "{id}");
+        }
+        assert_eq!(chosen(Some("discord-light"), &[]).1, DISCORD_LIGHT);
+        let mut copy = DISCORD_LIGHT;
+        set_dark(&mut copy, true);
+        assert_eq!(copy.danger_text, DARK_ADDED.danger_text);
+        assert_eq!(copy.code_comment, DARK_ADDED.code_comment);
     }
 
     /// The rings of those speaking (`live`) and the loud part of the meter

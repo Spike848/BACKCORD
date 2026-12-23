@@ -30,18 +30,19 @@ const EVERY: Duration = Duration::from_secs(2);
 const RELIST: Duration = Duration::from_secs(30 * 60);
 /// The largest file sent, as Discord takes without Nitro.
 const LARGEST: u64 = 10 * 1024 * 1024;
-/// A folder's `messages.log` past this starts again, the old one kept
-/// beside it.
+/// A folder's `messages.log` or `errors.log` past this starts again, the
+/// old one kept beside it.
 const LOG_LIMIT: u64 = 1024 * 1024;
 /// How many messages `fetch` writes.
 const FETCHED: usize = 50;
 
 /// The files BACKCORD writes in a channel's folder, which are never sent.
-const OWN: [&str; 7] = [
+const OWN: [&str; 8] = [
     "messages.log",
     "messages.old.log",
     "history.txt",
     "errors.log",
+    "errors.old.log",
     "README.txt",
     "desktop.ini",
     "Thumbs.db",
@@ -59,33 +60,8 @@ Make an empty file named fetch to write the latest 50 messages into history.txt.
 
 /// A name as a folder's on every system, with the id after it.
 pub fn folder_name(name: &str, id: &str) -> String {
-    let mut clean: String = name
-        .chars()
-        .map(|character| {
-            if character.is_control() || "<>:\"/\\|?*".contains(character) {
-                '_'
-            } else {
-                character
-            }
-        })
-        .take(60)
-        .collect();
-    clean = clean.trim().trim_end_matches(['.', ' ']).to_owned();
-    if clean.is_empty() {
-        "channel".clone_into(&mut clean);
-    }
-    let stem = clean
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_uppercase();
-    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.len() == 4
-            && stem.as_bytes()[3].is_ascii_digit());
-    if reserved {
-        clean.insert(0, '_');
-    }
+    let short: String = name.chars().take(60).collect();
+    let clean = crate::saved_files::safe_name(&short, "channel");
     format!("{clean} [{id}]")
 }
 
@@ -266,10 +242,12 @@ fn settled(last: &mut Vec<Found>, now: Vec<Found>) -> Vec<Found> {
     ready
 }
 
-/// Moves a handled file into `sent` or `failed` beside it.
-fn put_away(path: &Path, into: &str) {
+/// Moves a handled file into `sent` or `failed` beside it; whether it's
+/// gone from where it was. One that was sent and can't move is deleted; one
+/// that wasn't never is.
+fn put_away(path: &Path, into: &str) -> bool {
     let Some(folder) = path.parent() else {
-        return;
+        return false;
     };
     let away = folder.join(into);
     let name = format!(
@@ -281,15 +259,12 @@ fn put_away(path: &Path, into: &str) {
     );
     let moved =
         std::fs::create_dir_all(&away).and_then(|()| std::fs::rename(path, away.join(name)));
-    if moved.is_err() {
-        // Never sent twice: a file that can't move goes.
-        let _ = std::fs::remove_file(path);
-    }
+    moved.is_ok() || (into == "sent" && std::fs::remove_file(path).is_ok())
 }
 
 fn append(path: &Path, text: &str) {
     if std::fs::metadata(path).is_ok_and(|meta| meta.len() > LOG_LIMIT) {
-        let _ = std::fs::rename(path, path.with_file_name("messages.old.log"));
+        let _ = std::fs::rename(path, path.with_extension("old.log"));
     }
     let written = std::fs::OpenOptions::new()
         .create(true)
@@ -347,6 +322,9 @@ pub async fn run(folder: PathBuf) {
     // Whether to list again at the next look, whenever that last was.
     let mut relist = false;
     let mut last: Vec<Found> = Vec::new();
+    // Files handled that couldn't be moved, as when another program holds
+    // them open: left alone until they change.
+    let mut stuck: Vec<Found> = Vec::new();
     let mut sent = 0usize;
     let mut tick = tokio::time::interval(EVERY);
     loop {
@@ -396,11 +374,15 @@ pub async fn run(folder: PathBuf) {
             };
             let _ = std::fs::write(place.join("history.txt"), text);
         }
+        stuck.retain(|file| found.contains(file));
         for file in settled(&mut last, found) {
-            match send(&api, &file).await {
+            if stuck.contains(&file) {
+                continue;
+            }
+            let gone = match send(&api, &file).await {
                 Ok(()) => {
                     sent += 1;
-                    put_away(&file.path, "sent");
+                    put_away(&file.path, "sent")
                 }
                 Err(error) => {
                     if let Some(folder) = file.path.parent() {
@@ -416,10 +398,13 @@ pub async fn run(folder: PathBuf) {
                             ),
                         );
                     }
-                    put_away(&file.path, "failed");
+                    put_away(&file.path, "failed")
                 }
-            }
+            };
             last.retain(|seen| seen.path != file.path);
+            if !gone {
+                stuck.push(file);
+            }
         }
     }
 }

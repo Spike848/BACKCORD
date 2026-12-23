@@ -2,10 +2,13 @@
 //! picker and its list, and the pencil that opens them.
 
 use crate::widgets::scroll_view;
-use backcord_core::{application::ProfileEditor, chat::ProfilePicture};
+use backcord_core::{
+    application::ProfileEditor,
+    chat::{ProfilePicture, RecentAvatars},
+};
 use iced::{
     Alignment, Color, Element, Length, Padding,
-    widget::{button, column, container, opaque, row, text},
+    widget::{button, column, container, opaque, row, stack, text},
 };
 
 use crate::{
@@ -38,7 +41,8 @@ pub(super) fn item<'a>(
     }
 }
 
-/// A picture's menu, Change and Remove (Reset in a server), under it.
+/// A picture's menu, Change and Remove (Reset in a server), under it, and
+/// under the main profile's avatar the last ones, to wear again.
 pub(super) fn picture_menu<'a>(
     ctx: crate::ctx::Ctx<'a>,
     editor: &'a Editor,
@@ -65,23 +69,22 @@ pub(super) fn picture_menu<'a>(
             backcord_iced_kit::i18n::t(format!("{word} Banner")),
         ),
     };
+    let recent = kind == ProfilePicture::Avatar && core.main();
     let list = (editor.pop == Some(pop)).then(|| {
-        menu_list(
-            ctx,
-            vec![
-                (
-                    item(change.into(), Some(Icon::Image), false),
-                    message(Event::Pick(kind)),
-                ),
-                (
-                    item(reset.into(), Some(Icon::X), true),
-                    message(Event::Reset(kind)),
-                ),
-            ],
-        )
+        let mut rows = vec![(
+            item(change.into(), Some(Icon::Image), false),
+            message(Event::Pick(kind)),
+        )];
+        if core.resettable(kind) {
+            rows.push((
+                item(reset.into(), Some(Icon::X), true),
+                message(Event::Reset(kind)),
+            ));
+        }
+        menu_panel(ctx, rows, recent.then(|| recent_avatars(ctx, core)))
     });
     let popover = Popover::new(base, list, Side::Below)
-        .width(Width::Own(180.0))
+        .width(Width::Own(if recent { 216.0 } else { 180.0 }))
         .gap(4.0)
         .outside(message(Event::Pop(None)));
     if kind == ProfilePicture::Banner {
@@ -91,14 +94,113 @@ pub(super) fn picture_menu<'a>(
     }
 }
 
+/// The last avatars, three to a row: a click wears one again, once saved,
+/// and its X takes it off the list.
+fn recent_avatars<'a>(ctx: crate::ctx::Ctx<'a>, core: &'a ProfileEditor) -> Element<'a, Message> {
+    /// An avatar's size, and the room round it its X reaches into.
+    const FACE: f32 = 56.0;
+    const SLOT: f32 = 64.0;
+    let theme = ctx.look.theme;
+    let tr = backcord_iced_kit::i18n::tr;
+    let note = |words: std::borrow::Cow<'a, str>, ink: Color| text(words).size(12).color(ink);
+    let mut part = column![
+        text(tr("Recent avatars"))
+            .size(12)
+            .font(crate::fonts::SEMIBOLD)
+            .color(theme.secondary)
+    ]
+    .spacing(6)
+    .padding([6, 4]);
+    let avatars = match &core.recent_avatars {
+        RecentAvatars::Unasked | RecentAvatars::Loading => {
+            return part.push(note(tr("Loading...").into(), theme.muted)).into();
+        }
+        RecentAvatars::Failed(error) => {
+            return part
+                .push(note(
+                    backcord_iced_kit::i18n::t(error).into(),
+                    theme.danger_text,
+                ))
+                .into();
+        }
+        RecentAvatars::Loaded(avatars) if avatars.is_empty() => {
+            return part
+                .push(note(
+                    tr("Avatars you upload show here, to wear again.").into(),
+                    theme.muted,
+                ))
+                .into();
+        }
+        RecentAvatars::Loaded(avatars) => avatars,
+    };
+    for three in avatars.chunks(3) {
+        let mut line = row![];
+        for avatar in three {
+            let face = button(ctx.avatar(Some(&avatar.picture), "", FACE, FACE / 2.0, 1.0))
+                .padding(0)
+                .width(FACE)
+                .height(FACE)
+                .on_press(message(Event::RecentAvatar(avatar.id.clone())))
+                .style(controls::lit_style(None, theme.hover, FACE / 2.0));
+            // Its file and when it was added, where Discord's client said.
+            let face: Element<'a, Message> = if avatar.description.is_empty() {
+                face.into()
+            } else {
+                iced::widget::tooltip(
+                    face,
+                    controls::tip(theme, avatar.description.as_str()),
+                    iced::widget::tooltip::Position::Bottom,
+                )
+                .into()
+            };
+            let remove = iced::widget::tooltip(
+                button(ctx.look.glyph(Icon::X, 12, theme.text).boxed(20))
+                    .padding(0)
+                    .width(20)
+                    .height(20)
+                    .on_press_maybe(
+                        core.deleting_avatar
+                            .is_none()
+                            .then(|| message(Event::ForgetAvatar(avatar.id.clone()))),
+                    )
+                    .style(controls::lit_style(Some(theme.raised), theme.danger, 10.0)),
+                controls::tip(theme, tr("Remove from recent avatars")),
+                iced::widget::tooltip::Position::Top,
+            );
+            line = line.push(
+                stack![
+                    controls::placed(face, 2.0, 6.0),
+                    controls::placed(remove, SLOT - 22.0, 0.0)
+                ]
+                .width(SLOT)
+                .height(SLOT),
+            );
+        }
+        part = part.push(line);
+    }
+    part.into()
+}
+
 /// A menu's rows in its panel.
 pub(super) fn menu_list<'a>(
     ctx: crate::ctx::Ctx<'a>,
     rows: Vec<(Item<'a>, Message)>,
 ) -> Element<'a, Message> {
+    menu_panel(ctx, rows, None)
+}
+
+/// A menu's rows in its panel, over `foot`.
+fn menu_panel<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    rows: Vec<(Item<'a>, Message)>,
+    foot: Option<Element<'a, Message>>,
+) -> Element<'a, Message> {
     let mut list = column![].spacing(2);
     for (entry, pressed) in rows {
         list = list.push(ctx.look.menu_item(entry, Light::Pointer, pressed));
+    }
+    if let Some(foot) = foot {
+        list = list.push(foot);
     }
     // The frosted window under its see-through ground, as the menus'.
     opaque(backcord_iced_kit::widgets::frost::Frost::new(

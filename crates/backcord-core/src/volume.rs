@@ -141,7 +141,12 @@ fn volumes(kind: Kind) -> &'static RwLock<HashMap<String, f32>> {
 
 /// Sets how loud `person` sounds; the default gain forgets the choice.
 pub fn set(kind: Kind, person: &str, volume: f32) {
-    let volume = volume.clamp(0.0, MAX);
+    // A damaged file could hold no number, which would silence the whole mix.
+    let volume = if volume.is_nan() {
+        kind.default_gain()
+    } else {
+        volume.clamp(0.0, MAX)
+    };
     {
         let mut volumes = volumes(kind).write().unwrap();
         if (volume - kind.default_gain()).abs() < f32::EPSILON {
@@ -617,6 +622,18 @@ pub fn voice_compressor_preset() -> crate::voice_compressor::Preset {
     crate::voice_compressor::Preset::ALL[index.min(2)]
 }
 
+/// Whether quiet people play louder in calls and loud ones quieter; off
+/// unless turned on.
+static VOICE_LEVEL: AtomicBool = AtomicBool::new(false);
+
+pub fn set_voice_level(on: bool) {
+    VOICE_LEVEL.store(on, Ordering::Relaxed);
+}
+
+pub fn voice_level() -> bool {
+    VOICE_LEVEL.load(Ordering::Relaxed)
+}
+
 pub fn set_voice_compressor(on: bool) {
     VOICE_COMPRESSOR.store(on, Ordering::Relaxed);
 }
@@ -689,6 +706,15 @@ mod tests {
         set(Kind::Voice, "volume-test-1", 1.0);
         assert_eq!(get(Kind::Voice, "volume-test-1"), 1.0);
         assert!(changes.has_changed().unwrap());
+    }
+
+    #[test]
+    fn no_number_is_the_default_volume() {
+        set(Kind::Voice, "volume-test-7", f32::NAN);
+        assert_eq!(get(Kind::Voice, "volume-test-7"), 1.0);
+        set(Kind::Voice, "volume-test-7", 0.0);
+        assert_eq!(get(Kind::Voice, "volume-test-7"), 0.0);
+        set(Kind::Voice, "volume-test-7", 1.0);
     }
 
     #[test]

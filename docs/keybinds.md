@@ -149,6 +149,16 @@ that's up. `BACKCORD_LOG=debug` logs a few key events that might be a bound key
 heard as another (a scan code of 0, or a bound key's virtual key with another
 scan code); other keys are never logged.
 
+BACKCORD says so when it happens. The hook's thread asks Windows to tell it as
+another program comes to the front (`SetWinEventHook`,
+`EVENT_SYSTEM_FOREGROUND`: nothing is polled) and reads whether that program's
+token is elevated, a token Windows won't show counting as one. The status then
+is `Reach::EverywhereBut` with the program's file name: the Keybinds page and
+push to talk's note say keybinds don't work over it and what helps, and in a
+call a notice says it once per program. A program that can't be asked at all
+isn't told of. Run as administrator itself, BACKCORD hears every program's keys
+and asks for none of this. Not tried on real Windows yet.
+
 The hooks heard nothing while BACKCORD's own window had the focus, in every
 release up to 0.4.1 (issue #249): keybinds worked with another app in front
 and stopped as BACKCORD came to the front. winit registers the process for raw

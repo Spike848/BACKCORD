@@ -15,7 +15,10 @@ use iced::{
 use crate::{
     app::Message,
     controls::{Kind, action},
+    elide::elide,
     fonts::{BOLD, SEMIBOLD},
+    pictures::Icon,
+    shop::grouped,
     style::rounded,
 };
 
@@ -29,6 +32,23 @@ pub const INVITE_CARD: f32 = 16.0 + 16.0 + 12.0 + ICON + 16.0;
 /// The server's icon, and its corners.
 const ICON: f32 = 50.0;
 const ICON_RADIUS: f32 = 16.0;
+
+/// How many of a server's members are online, and how many it has, as an
+/// invite says them: "1,204 Online", "1 Member".
+fn counted(online: u64, members: u64) -> (String, String) {
+    let members = if members == 1 {
+        tr("1 Member").to_owned()
+    } else {
+        t(format!("{} Members", grouped(members)))
+    };
+    (t(format!("{} Online", grouped(online))), members)
+}
+
+/// Whether an invite found while it worked has run out since: its card
+/// says so rather than offer a Join that Discord refuses.
+fn ran_out(expires: Option<u64>, now_ms: u64) -> bool {
+    expires.is_some_and(|when| when <= now_ms)
+}
 
 /// The card for the invite with `code` that `message` links to.
 pub(super) fn invite_card<'a>(
@@ -45,28 +65,25 @@ pub(super) fn invite_card<'a>(
             .wrapping(text::Wrapping::None)
     };
     let name = |words: String, ink| {
-        text(words)
-            .size(16)
-            .font(SEMIBOLD)
-            .color(ink)
-            .wrapping(text::Wrapping::None)
+        // A long one is cut to the card, on its one line.
+        elide(words).size(16).font(SEMIBOLD).color(ink)
     };
     let blank = |width: f32, height: f32, radius: f32| {
         let ground = theme.hover;
         container(Space::new().width(width).height(height)).style(move |_| rounded(ground, radius))
     };
+    let member = |id: &str| ctx.state.servers.iter().any(|server| server.id == id);
     let (head, picture, words, button): (
         String,
         Element<'a, Message>,
         Element<'a, Message>,
         Option<Element<'a, Message>>,
     ) = match ctx.state.invite_cards.get(code) {
-        Some(InviteCard::Found(preview)) => {
-            let member = ctx
-                .state
-                .servers
-                .iter()
-                .any(|server| server.id == preview.server);
+        Some(InviteCard::Found(preview))
+            if member(&preview.server)
+                || !ran_out(preview.expires, backcord_core::clock::now_ms()) =>
+        {
+            let member = member(&preview.server);
             let joining = ctx
                 .state
                 .join
@@ -81,16 +98,19 @@ pub(super) fn invite_card<'a>(
                     .wrapping(text::Wrapping::None)
             };
             let counts: Element<'a, Message> = match (preview.online, preview.members) {
-                (Some(online), Some(members)) => row![
-                    dot(theme.live),
-                    count(t(format!("{online} Online"))),
-                    Space::new().width(4),
-                    dot(theme.muted),
-                    count(t(format!("{members} Members"))),
-                ]
-                .spacing(4)
-                .align_y(Alignment::Center)
-                .into(),
+                (Some(online), Some(members)) => {
+                    let (online, members) = counted(online, members);
+                    row![
+                        dot(crate::style::good(theme)),
+                        count(online),
+                        Space::new().width(4),
+                        dot(theme.muted),
+                        count(members),
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center)
+                    .into()
+                }
                 _ if preview.voice => count(preview.channel.clone()).into(),
                 _ => count(format!("#{}", preview.channel)).into(),
             };
@@ -117,9 +137,12 @@ pub(super) fn invite_card<'a>(
                     ICON_RADIUS,
                     1.0,
                 ),
-                // A name with a line break would be taller than the icon.
                 column![
-                    name(preview.name.replace(['\n', '\r'], " "), theme.text),
+                    row![]
+                        .push(preview.verified.then(|| ctx.look.drawn(Icon::Verified, 16)))
+                        .push(name(preview.name.clone(), theme.text))
+                        .spacing(4)
+                        .align_y(Alignment::Center),
                     counts
                 ]
                 .spacing(2)
@@ -129,7 +152,7 @@ pub(super) fn invite_card<'a>(
                 Some(action(theme, label, kind, press).into()),
             )
         }
-        Some(InviteCard::Invalid) => (
+        Some(InviteCard::Invalid | InviteCard::Found(_)) => (
             if message.own {
                 tr("You sent an invite, but...")
             } else {
@@ -219,4 +242,26 @@ pub(super) fn invite_card<'a>(
     )
     .padding(Padding::ZERO.top(4).bottom(3))
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{counted, ran_out};
+
+    #[test]
+    fn a_servers_counts_mark_their_thousands_and_one_member_is_one() {
+        assert_eq!(
+            counted(1_204, 3_456_789),
+            ("1,204 Online".to_owned(), "3,456,789 Members".to_owned())
+        );
+        assert_eq!(counted(1, 1).1, "1 Member");
+    }
+
+    /// An invite looked up hours ago went on offering Join after it ran out.
+    #[test]
+    fn an_invite_that_ran_out_since_is_invalid() {
+        assert!(!ran_out(None, 10));
+        assert!(!ran_out(Some(11), 10));
+        assert!(ran_out(Some(10), 10));
+    }
 }

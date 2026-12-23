@@ -7,7 +7,7 @@ use std::{
     num::NonZeroU64,
     sync::{
         Arc, LazyLock, Mutex, RwLock,
-        atomic::{AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicU32, AtomicU64, Ordering::Relaxed},
     },
 };
 
@@ -113,6 +113,12 @@ use crate::stickers::MESSAGE_SIZE as STICKER_SIZE;
 
 /// The attachment flag that marks a spoiler.
 pub(crate) const IS_SPOILER: u64 = 1 << 3;
+/// The attachment and embed flags of media Discord marked as sexual, gore
+/// and self-harm:
+/// <https://docs.discord.food/resources/message#attachment-flags>.
+const CONTAINS_EXPLICIT_MEDIA: u64 = 1 << 4;
+const CONTAINS_GORE: u64 = 1 << 6;
+const CONTAINS_SELF_HARM: u64 = 1 << 7;
 /// The flag of an attachment, or an embed's picture, that moves.
 const IS_ANIMATED: u64 = 1 << 5;
 
@@ -187,6 +193,9 @@ pub struct Message {
     /// The author is a bot or webhook, which Discord tags.
     #[serde(default)]
     pub bot: bool,
+    /// The bot's app is verified: a tick shows in its tag.
+    #[serde(default)]
+    pub verified_bot: bool,
     /// Discord Markdown with mentions still as `<@id>`.
     pub content: String,
     /// Shown after the author's name instead of content, for joins, pins
@@ -279,6 +288,122 @@ pub struct Message {
     /// `application` say, or the Activity it started.
     #[serde(default)]
     pub invite: Option<ActivityInvite>,
+    /// The soundboard sounds it carries, which play from it.
+    #[serde(default)]
+    pub sounds: Vec<MessageSound>,
+}
+
+/// A soundboard sound in a message, from its `soundboard_sounds`, or from
+/// its `<sound:GUILD:SOUND>` tag alone, which says no more than its id.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MessageSound {
+    pub id: String,
+    /// Empty when only its tag names it.
+    pub name: String,
+    /// How loud it plays, from 0 to 100, as whoever added it chose.
+    pub volume: u8,
+    /// Its custom emoji's id, or its Unicode emoji.
+    pub emoji_id: Option<String>,
+    pub emoji_name: Option<String>,
+}
+
+impl MessageSound {
+    /// The sounds of a message's JSON, whose text is `content`.
+    fn all(value: &Value, content: &str) -> Vec<Self> {
+        let mut found: Vec<Self> = crate::soundboard::parse_all(&value["soundboard_sounds"])
+            .into_iter()
+            .map(|sound| Self {
+                id: sound.id,
+                name: sound.name,
+                volume: (sound.volume * 100.0).round() as u8,
+                emoji_id: sound.emoji_id,
+                emoji_name: sound.emoji_name,
+            })
+            .collect();
+        for (_, id) in sound_tags(content) {
+            if !found.iter().any(|known| known.id == id) {
+                found.push(Self {
+                    id: id.to_owned(),
+                    volume: 100,
+                    ..Self::default()
+                });
+            }
+        }
+        found
+    }
+}
+
+/// The sounds' tags in a message's text, not in its code: where each is,
+/// and its sound's id.
+pub fn sound_tags(content: &str) -> Vec<(std::ops::Range<usize>, &str)> {
+    let mut found = Vec::new();
+    if !content.contains("<sound:") {
+        return found;
+    }
+    read_tags(content, |part| {
+        let Part::Tag(tag) = part else {
+            return false;
+        };
+        let digits = |id: &str| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit());
+        let Some((_, id)) = tag
+            .strip_prefix("sound:")
+            .and_then(|sound| sound.split_once(':'))
+            .filter(|(guild, id)| digits(guild) && digits(id))
+        else {
+            return false;
+        };
+        // The tag is a part of `content`, between its angle brackets.
+        let at = tag.as_ptr().addr() - content.as_ptr().addr();
+        found.push((at - 1..at + tag.len() + 1, id));
+        true
+    });
+    found
+}
+
+/// A message's text without its sounds' tags; empty when it's no more.
+pub fn without_sound_tags(content: &str) -> std::borrow::Cow<'_, str> {
+    let tags = sound_tags(content);
+    if tags.is_empty() {
+        return content.into();
+    }
+    let mut bare = content.to_owned();
+    for (range, _) in tags.into_iter().rev() {
+        bare.replace_range(range, "");
+    }
+    if bare.trim().is_empty() {
+        bare.clear();
+    }
+    bare.into()
+}
+
+/// A message's text with each sound's tag written as a speaker and the
+/// name `name` knows its id by, for a quote, which plays nothing.
+pub fn naming_sounds(
+    content: &str,
+    name: impl Fn(&str) -> Option<String>,
+) -> std::borrow::Cow<'_, str> {
+    let tags = sound_tags(content);
+    if tags.is_empty() {
+        return content.into();
+    }
+    let mut named = content.to_owned();
+    for (range, id) in tags.into_iter().rev() {
+        let sound = match name(id).filter(|name| !name.is_empty()) {
+            Some(name) => format!("\u{1f50a} {name}"),
+            None => "\u{1f50a}".to_owned(),
+        };
+        named.replace_range(range, &sound);
+    }
+    named.into()
+}
+
+/// The text a reply quotes of `content`, whose message carries `sounds`.
+fn quoted(content: &str, sounds: &[MessageSound]) -> String {
+    naming_sounds(content, |id| {
+        let sound = sounds.iter().find(|sound| sound.id == id)?;
+        Some(sound.name.clone())
+    })
+    .into_owned()
 }
 
 /// What a message's `activity` asks, or that it started an Activity
@@ -445,6 +570,9 @@ pub struct PollAnswer {
     /// Its emoji as a reaction's key: the emoji itself, or `:name:` for a
     /// custom one, whose id follows.
     pub emoji: Option<(String, Option<String>)>,
+    /// Its custom emoji moves.
+    #[serde(default)]
+    pub animated: bool,
     pub votes: usize,
     /// This account voted for it.
     pub me: bool,
@@ -477,6 +605,7 @@ impl Poll {
                         (None, Some(name)) if !name.is_empty() => Some((name.to_owned(), None)),
                         _ => None,
                     },
+                    animated: emoji["animated"] == true,
                     votes: count.and_then(|count| count["count"].as_u64()).unwrap_or(0) as usize,
                     me: count.and_then(|count| count["me_voted"].as_bool()) == Some(true),
                 })
@@ -557,7 +686,10 @@ impl Reply {
             id: original["id"].as_str().unwrap_or_default().into(),
             author_id: original["author"]["id"].as_str().unwrap_or_default().into(),
             author: author_name(original).into(),
-            content: original["content"].as_str().unwrap_or_default().into(),
+            content: {
+                let content = original["content"].as_str().unwrap_or_default();
+                quoted(content, &MessageSound::all(original, content))
+            },
         }
     }
 
@@ -567,12 +699,49 @@ impl Reply {
             id: original.id.clone(),
             author_id: original.author_id.clone(),
             author: original.author.clone(),
-            content: original.content.clone(),
+            content: quoted(&original.content, &original.sounds),
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// What Discord marked a picture or video as showing, in its `flags` or
+/// its embed's.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub struct Sensitive {
+    pub sexual: bool,
+    pub gore: bool,
+    pub self_harm: bool,
+}
+
+impl Sensitive {
+    /// The marks of an attachment, an embed or an unfurled media item.
+    pub(crate) fn of(value: &Value) -> Self {
+        let flags = value["flags"].as_u64().unwrap_or_default();
+        Self {
+            sexual: flags & CONTAINS_EXPLICIT_MEDIA != 0,
+            gore: flags & CONTAINS_GORE != 0,
+            self_harm: flags & CONTAINS_SELF_HARM != 0,
+        }
+    }
+
+    /// Whether Discord marked it at all.
+    pub fn any(self) -> bool {
+        self.sexual || self.gore || self.self_harm
+    }
+
+    /// What either of the two says.
+    pub(crate) fn or(self, other: Self) -> Self {
+        Self {
+            sexual: self.sexual || other.sexual,
+            gore: self.gore || other.gore,
+            self_harm: self.self_harm || other.self_harm,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Attachment {
     pub name: String,
     pub size: Option<u64>,
@@ -588,6 +757,14 @@ pub struct Attachment {
     /// a Tenor or Giphy GIF's first frame.
     #[serde(default)]
     pub still_url: Option<String>,
+    /// A tiny blurred copy to show while the preview comes: a thumbhash, in
+    /// base64.
+    #[serde(default)]
+    pub placeholder: Option<String>,
+    /// The size its preview shows at, which is fetched at more of the
+    /// display's pixels.
+    #[serde(default)]
+    pub shown_size: Option<(u32, u32)>,
     /// A video that plays in place of the picture, which is its poster: an
     /// attached video, or a link's through the media proxy.
     #[serde(default)]
@@ -603,9 +780,62 @@ pub struct Attachment {
     pub shown: Shown,
     /// Marked as a spoiler: by a name starting `SPOILER_`, or by its flags.
     pub spoiler: bool,
+    /// What Discord marked it as showing, which the account's content
+    /// filters cover.
+    #[serde(default)]
+    pub sensitive: Sensitive,
     /// Its alt text, which a screen reader reads in place of the picture.
     #[serde(default)]
     pub description: Option<String>,
+}
+
+impl Attachment {
+    /// Asks for its pictures at the display's scale now, when that's sharper
+    /// than they were asked for at: the preview's address before and after,
+    /// when it changed.
+    pub fn sharpen(&mut self) -> Option<(String, String)> {
+        let (width, height) = self.dimensions?;
+        if !self.animated
+            && let Some(view) = &mut self.view_url
+            && let Some(size) = fit_in(
+                (u64::from(width), u64::from(height)),
+                at_scale((VIEW_WIDTH, VIEW_HEIGHT)),
+            )
+            && let Some(sharper) = asked_larger(view, size)
+        {
+            *view = sharper;
+        }
+        // Small ones are asked for at twice the size they show at already.
+        let shown = self.shown_size?;
+        let small = match self.shown {
+            Shown::Thumbnail(_) | Shown::Sticker => true,
+            Shown::Component(_) => {
+                u64::from(shown.0.max(shown.1)) <= crate::components::THUMBNAIL_SIZE
+            }
+            Shown::Message | Shown::Embed(_) | Shown::Poster(_) => false,
+        };
+        if small {
+            return None;
+        }
+        let across = f64::from(shown.0) / f64::from(width.max(1));
+        let down = f64::from(shown.1) / f64::from(height.max(1));
+        let scale = (across.max(down) * picture_scale()).min(1.0);
+        let side = |side: u32| ((f64::from(side) * scale).round() as u32).max(1);
+        let preview = self.preview_url.as_mut()?;
+        let sharper = asked_larger(preview, (side(width), side(height)))?;
+        Some((std::mem::replace(preview, sharper.clone()), sharper))
+    }
+}
+
+/// `url`, as [`scaled_url`] made it, asking for `width` by `height` instead,
+/// when that's larger by more than rounding.
+fn asked_larger(url: &str, (width, height): (u32, u32)) -> Option<String> {
+    let (start, size) = url.rsplit_once("width=")?;
+    let (across, down) = size.split_once("&height=")?;
+    let across: u32 = across.parse().ok()?;
+    let down: u32 = down.parse().ok()?;
+    (width > across + 2 || height > down + 2)
+        .then(|| format!("{start}width={width}&height={height}"))
 }
 
 /// Where a message's picture shows.
@@ -711,10 +941,11 @@ impl Message {
         added: bool,
         burst: Option<&[String]>,
     ) {
+        // By the emoji itself: two of one name have the same key.
         match self
             .reactions
             .iter()
-            .position(|reaction| reaction.key == key)
+            .position(|reaction| same_emoji(&reaction.emoji, emoji))
         {
             Some(index) => {
                 let reaction = &mut self.reactions[index];
@@ -830,13 +1061,18 @@ pub fn iso_ms(text: &str) -> Option<u64> {
     u64::try_from(seconds * 1000 + fraction).ok()
 }
 
-/// A nonce like the official client's: a snowflake for the current time.
+/// A nonce like the official client's: a snowflake for the current time, or
+/// a millisecond after the last one given, so no two are the same: Discord
+/// drops a message whose nonce it already has.
 pub fn nonce() -> String {
+    static LAST: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64;
-    snowflake_at(now).to_string()
+    let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    *last = snowflake_at(now).max(*last + (1 << 22));
+    last.to_string()
 }
 
 /// How long a call lasted, as Discord says it.
@@ -1302,20 +1538,21 @@ pub fn parse(value: &Value) -> Option<Message> {
                     })
                     .flatten(),
                 preview_url: (image || video)
-                    .then(|| scaled_url(attachment, PREVIEW_WIDTH, PREVIEW_HEIGHT, image))
+                    .then(|| shown_url(attachment, PREVIEW_WIDTH, PREVIEW_HEIGHT, image))
                     .flatten(),
-                view_url: image
-                    .then(|| scaled_url(attachment, VIEW_WIDTH, VIEW_HEIGHT, true))
-                    .flatten(),
+                view_url: image.then(|| viewed_url(attachment, true)).flatten(),
                 video_url: video.then(|| url.to_string()),
                 link_url: None,
                 animated: image && animated(attachment),
                 url,
                 still_url: None,
+                placeholder: placeholder(attachment),
+                shown_size: fitted(attachment, PREVIEW_WIDTH, PREVIEW_HEIGHT),
                 shown: Shown::Message,
                 spoiler: name.starts_with("SPOILER_")
                     || attachment["flags"].as_u64().unwrap_or_default() & IS_SPOILER != 0,
                 description: alt_text(&attachment["description"]),
+                sensitive: Sensitive::of(attachment),
             })
         })
         .collect::<Vec<_>>();
@@ -1409,15 +1646,19 @@ pub fn parse(value: &Value) -> Option<Message> {
             preview_url: Some(url.clone()),
             view_url: Some(url),
             still_url: None,
+            placeholder: None,
+            shown_size: None,
             video_url: None,
             link_url: None,
             animated: false,
             shown: Shown::Sticker,
             spoiler: false,
             description: None,
+            ..Default::default()
         });
     }
     attachments.extend(components.media);
+    let sounds = MessageSound::all(shown, &content);
     Some(Message {
         id: value["id"].as_str()?.into(),
         channel_id: value["channel_id"].as_str().unwrap_or_default().into(),
@@ -1442,6 +1683,7 @@ pub fn parse(value: &Value) -> Option<Message> {
         author_id: author["id"].as_str()?.into(),
         author: author_name(value).into(),
         bot: author["bot"].as_bool().unwrap_or(false),
+        verified_bot: author["public_flags"].as_u64().unwrap_or_default() & VERIFIED_BOT != 0,
         content,
         notice,
         system,
@@ -1513,6 +1755,7 @@ pub fn parse(value: &Value) -> Option<Message> {
             .filter(|id| !id.is_empty())
             .map(str::to_owned),
         invite: ActivityInvite::of(value),
+        sounds,
     })
 }
 
@@ -1600,6 +1843,9 @@ fn ids<'a>(list: &'a Value, id: impl Fn(&'a Value) -> Option<&'a str>) -> Vec<St
         .collect()
 }
 
+/// The user flag of an app Discord verified.
+const VERIFIED_BOT: u64 = 1 << 16;
+
 /// Whether a spoiler in `content` holds a link.
 fn spoils_links(content: &str) -> bool {
     let parts: Vec<&str> = content.split("||").collect();
@@ -1621,12 +1867,32 @@ pub const PREVIEW_HEIGHT: u64 = 400;
 pub const VIEW_WIDTH: u64 = 1920;
 pub const VIEW_HEIGHT: u64 = 1200;
 
-/// Asks Discord's media proxy for the image fitted into `max_width` by
-/// `max_height` and never enlarged, as the official client does, so a phone
-/// photo doesn't download in full. It comes as WebP, but a GIF stays a GIF,
-/// so it moves. With `animated`, as Discord's client asks, an animated
-/// picture, such as an AVIF, comes as an animated WebP rather than its first
-/// frame; a video's poster asks without, for its first frame alone.
+/// How many of the display's pixels a preview has for each it shows at, in
+/// quarters: see [`set_picture_scale`].
+static PICTURE_SCALE: AtomicU32 = AtomicU32::new(4);
+
+/// Has the previews of messages read from now on asked for at `scale` times
+/// the size they show at, the display's scale and the zoom, as Discord's
+/// client asks. Rounded up to a quarter, so few sizes of a picture are kept,
+/// and at most 2, which bounds their memory.
+pub fn set_picture_scale(scale: f32) {
+    let quarters = (scale * 4.0).ceil().clamp(4.0, 8.0) as u32;
+    PICTURE_SCALE.store(quarters, Relaxed);
+}
+
+/// The scale previews are asked for at.
+pub fn picture_scale() -> f64 {
+    f64::from(PICTURE_SCALE.load(Relaxed)) / 4.0
+}
+
+/// The thumbhash Discord sent with a picture, in the one version there is.
+pub(crate) fn placeholder(media: &Value) -> Option<String> {
+    media["placeholder"]
+        .as_str()
+        .filter(|hash| media["placeholder_version"] == 1 && hash.len() <= 64)
+        .map(str::to_owned)
+}
+
 /// Alt text Discord gave a picture or file, when it has any.
 pub(crate) fn alt_text(description: &Value) -> Option<String> {
     description
@@ -1636,17 +1902,18 @@ pub(crate) fn alt_text(description: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-pub(crate) fn scaled_url(
-    attachment: &Value,
-    max_width: u64,
-    max_height: u64,
-    animated: bool,
-) -> Option<String> {
-    let url = attachment["proxy_url"].as_str()?;
-    let (width, height) = (
-        attachment["width"].as_u64()?,
-        attachment["height"].as_u64()?,
-    );
+/// A picture's size fitted into `max_width` by `max_height`, never enlarged,
+/// when Discord gave its size.
+pub(crate) fn fitted(media: &Value, max_width: u64, max_height: u64) -> Option<(u32, u32)> {
+    fit_in(
+        (media["width"].as_u64()?, media["height"].as_u64()?),
+        (max_width, max_height),
+    )
+}
+
+/// `width` by `height` fitted into `max_width` by `max_height`, never
+/// enlarged; none for a side of nothing.
+fn fit_in((width, height): (u64, u64), (max_width, max_height): (u64, u64)) -> Option<(u32, u32)> {
     if width == 0 || height == 0 {
         return None;
     }
@@ -1657,22 +1924,88 @@ pub(crate) fn scaled_url(
             max_height as f64 / height as f64,
         ),
     );
-    let fit = |side: u64| ((side as f64 * scale).round() as u64).max(1);
-    let separator = if url.contains('?') { '&' } else { '?' };
-    let gif = attachment["content_type"].as_str() == Some("image/gif")
-        || url
-            .split('?')
-            .next()
-            .is_some_and(|path| path.ends_with(".gif"));
-    let format = match (gif, animated) {
-        (true, _) => "",
-        (false, true) => "animated=true&format=webp&",
-        (false, false) => "format=webp&",
+    let side = |side: u64| ((side as f64 * scale).round() as u32).max(1);
+    Some((side(width), side(height)))
+}
+
+/// The address of a picture's preview, which shows within `max_width` by
+/// `max_height`: [`scaled_url`] at the display's pixels, a moving picture's
+/// too. Only a few of its frames are held at once, so its pixels cost
+/// little, and asked for smaller it would be stretched, and blur.
+pub(crate) fn shown_url(
+    media: &Value,
+    max_width: u64,
+    max_height: u64,
+    moves: bool,
+) -> Option<String> {
+    let (width, height) = at_scale((max_width, max_height));
+    scaled_url(media, width, height, moves)
+}
+
+/// The address the viewer shows a picture from, at most [`VIEW_WIDTH`] by
+/// [`VIEW_HEIGHT`]: at the display's pixels for a still, as
+/// [`shown_url`]'s, but a moving one at that size, as its whole file would
+/// grow with it.
+pub(crate) fn viewed_url(media: &Value, moves: bool) -> Option<String> {
+    let gif = media["proxy_url"].as_str().is_some_and(|url| {
+        let path = url.split('?').next().unwrap_or(url);
+        path.to_ascii_lowercase().ends_with(".gif")
+    });
+    let (width, height) = if gif || animated(media) {
+        (VIEW_WIDTH, VIEW_HEIGHT)
+    } else {
+        at_scale((VIEW_WIDTH, VIEW_HEIGHT))
     };
+    scaled_url(media, width, height, moves)
+}
+
+/// A size at the display's pixels.
+fn at_scale((width, height): (u64, u64)) -> (u64, u64) {
+    let scale = picture_scale();
+    let side = |side: u64| (side as f64 * scale) as u64;
+    (side(width), side(height))
+}
+
+/// Asks Discord's media proxy for the image fitted into `max_width` by
+/// `max_height` and never enlarged, as the official client does, so a phone
+/// photo doesn't download in full. It comes as WebP, but a GIF stays a GIF,
+/// so it moves. With `moves`, as Discord's client asks, an animated
+/// picture, such as an AVIF, comes as an animated WebP rather than its first
+/// frame; a video's poster asks without, for its first frame alone. A still
+/// PNG comes without loss, as Discord's client asks, so a screenshot's text
+/// and flat colours keep their edges.
+pub(crate) fn scaled_url(
+    attachment: &Value,
+    max_width: u64,
+    max_height: u64,
+    moves: bool,
+) -> Option<String> {
+    let url = attachment["proxy_url"].as_str()?;
+    let (width, height) = fitted(attachment, max_width, max_height)?;
+    let separator = if url.contains('?') { '&' } else { '?' };
+    let path = url.split('?').next().unwrap_or(url);
+    let named = |ending: &str| {
+        path.len()
+            .checked_sub(ending.len())
+            .and_then(|start| path.get(start..))
+            .is_some_and(|end| end.eq_ignore_ascii_case(ending))
+    };
+    let format = if attachment["content_type"] == "image/gif" || named(".gif") {
+        ""
+    } else if named(".png") && !animated(attachment) {
+        "format=webp&quality=lossless&"
+    } else if moves {
+        "animated=true&format=webp&"
+    } else {
+        "format=webp&"
+    };
+    // A GIF at its own size comes as its file is, as Discord's client asks:
+    // the proxy would write its colours again.
+    if format.is_empty() && attachment["width"] == width && attachment["height"] == height {
+        return Some(url.to_owned());
+    }
     Some(format!(
-        "{url}{separator}{format}width={}&height={}",
-        fit(width),
-        fit(height)
+        "{url}{separator}{format}width={width}&height={height}"
     ))
 }
 
@@ -1685,24 +2018,13 @@ pub struct CustomEmoji {
     pub animated: bool,
 }
 
-/// The custom emoji in a message's text, each once, in order.
+/// The custom emoji in a message's text, each once, in order. One in code
+/// is text, as is one after a backslash.
 pub fn custom_emoji(content: &str) -> Vec<CustomEmoji> {
     let mut found: Vec<CustomEmoji> = Vec::new();
-    let mut rest = content;
-    while let Some(start) = rest.find('<') {
-        rest = &rest[start + 1..];
-        let Some(end) = rest.find('>') else {
-            break;
-        };
-        let tag = &rest[..end];
-        let (animated, emoji) = match tag.strip_prefix("a:") {
-            Some(emoji) => (true, emoji),
-            None => (false, tag.strip_prefix(':').unwrap_or_default()),
-        };
-        if let Some((name, id)) = emoji.split_once(':')
-            && !name.is_empty()
-            && !id.is_empty()
-            && id.bytes().all(|byte| byte.is_ascii_digit())
+    read_tags(content, |part| {
+        if let Part::Tag(tag) = part
+            && let Some((name, id, animated)) = emoji_tag(tag)
             && !found.iter().any(|known| known.id == id)
         {
             found.push(CustomEmoji {
@@ -1711,8 +2033,113 @@ pub fn custom_emoji(content: &str) -> Vec<CustomEmoji> {
                 animated,
             });
         }
-    }
+        false
+    });
     found
+}
+
+/// The name and id of the custom emoji `tag` is, without its `<` and `>`,
+/// and whether it moves.
+fn emoji_tag(tag: &str) -> Option<(&str, &str, bool)> {
+    let (emoji, animated) = match tag.strip_prefix("a:") {
+        Some(emoji) => (emoji, true),
+        None => (tag.strip_prefix(':')?, false),
+    };
+    let (name, id) = emoji.split_once(':')?;
+    let word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    (!name.is_empty()
+        && name.bytes().all(word)
+        && !id.is_empty()
+        && id.bytes().all(|byte| byte.is_ascii_digit()))
+    .then_some((name, id, animated))
+}
+
+/// A stretch of a message's text, as [`read_tags`] tells it apart.
+enum Part<'a> {
+    Text(&'a str),
+    /// Code with its backticks, whose tags are text.
+    Code(&'a str),
+    /// What's between a `<` and the next `>`, which may be a tag.
+    Tag(&'a str),
+}
+
+/// Reads `content` through, in order: its text, its code, and each tag it
+/// may have, which `read` says whether it took. One it didn't is text, as is
+/// one after a backslash.
+fn read_tags<'a>(content: &'a str, mut read: impl FnMut(Part<'a>) -> bool) {
+    // Where the text not read yet starts.
+    let mut from = 0;
+    let mut at = 0;
+    while let Some(found) = content[at..].find(['<', '`', '\\']) {
+        at += found;
+        let rest = &content[at..];
+        match rest.as_bytes()[0] {
+            b'\\' => {
+                at += 1 + usize::from(rest[1..].starts_with(|c: char| c.is_ascii_punctuation()));
+            }
+            b'`' => {
+                read(Part::Text(&content[from..at]));
+                let end = at + code_length(rest);
+                read(Part::Code(&content[at..end]));
+                (from, at) = (end, end);
+            }
+            _ => {
+                let Some(end) = rest.find('>') else {
+                    at += 1;
+                    continue;
+                };
+                read(Part::Text(&content[from..at]));
+                if read(Part::Tag(&rest[1..end])) {
+                    from = at + end + 1;
+                    at = from;
+                } else {
+                    from = at;
+                    at += 1;
+                }
+            }
+        }
+    }
+    read(Part::Text(&content[from..]));
+}
+
+/// How long the code at the start of `text`, a backtick, is: a fenced block,
+/// or inline code, which as many backticks close, or else the most there are
+/// of fewer, as Discord's client reads it (the core's `blocks::past_code`,
+/// which this crate can't use); its backticks when they open none.
+fn code_length(text: &str) -> usize {
+    let ticks = |text: &str| text.bytes().take_while(|&byte| byte == b'`').count();
+    let run = ticks(text);
+    if run >= 3 {
+        let inner = text[3..].trim_start_matches('\n');
+        let first = inner.chars().next().map_or(0, char::len_utf8);
+        if let Some(close) = inner[first..].find("```") {
+            return text.len() - inner.len() + first + close + 3;
+        }
+    }
+    let (mut most, mut end) = (0, run);
+    let mut from = run;
+    while let Some(found) = text[from..].find('`') {
+        let close = from + found;
+        let length = ticks(&text[close..]);
+        if length <= run && length > most {
+            (most, end) = (length, close + length);
+            if length == run {
+                break;
+            }
+        }
+        from = close + length;
+    }
+    end
+}
+
+/// Whether two emoji in the API's form are one: a custom one, `name:id`, by
+/// its id, whatever its name is now.
+pub fn same_emoji(one: &str, other: &str) -> bool {
+    match (one.split_once(':'), other.split_once(':')) {
+        (Some((_, one)), Some((_, other))) => one == other,
+        (None, None) => one == other,
+        _ => false,
+    }
 }
 
 /// A reaction's emoji object as BACKCORD's key and the API's form.
@@ -1835,146 +2262,138 @@ pub struct SavedNames {
     member_styles: Vec<(String, String, Style)>,
 }
 
-/// [`Names`] serialized as [`SavedNames`]; see [`Names::saving`].
-pub struct SavingNames<'a>(&'a Names);
+/// [`Names`] serialized as [`SavedNames`], read with `R` for each of its
+/// lists; see [`Names::saving`].
+struct SavingNames<R>(R);
 
-impl serde::Serialize for SavingNames<'_> {
+impl<G: std::ops::Deref<Target = Names>, R: Fn() -> G> serde::Serialize for SavingNames<R> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        /// A list serialized from the iterator its function makes.
-        struct List<F>(F);
-        impl<F: Fn() -> I, I: Iterator<Item: serde::Serialize>> serde::Serialize for List<F> {
-            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                serializer.collect_seq((self.0)())
-            }
-        }
-        let names = self.0;
-        let mut saved = serializer.serialize_struct("SavedNames", 15)?;
-        saved.serialize_field(
+        const LISTS: [&str; 15] = [
             "users",
-            &List(|| names.users.iter().map(|(user, name)| (Text(*user), name))),
-        )?;
-        saved.serialize_field(
             "nicknames",
-            &List(|| {
+            "members",
+            "avatars",
+            "member_avatars",
+            "roles",
+            "usernames",
+            "bots",
+            "server_tags",
+            "decorations",
+            "nameplates",
+            "member_decorations",
+            "member_nameplates",
+            "styles",
+            "member_styles",
+        ];
+        let mut saved = serializer.serialize_struct("SavedNames", LISTS.len())?;
+        for list in LISTS {
+            saved.serialize_field(
+                list,
+                &SavingList {
+                    names: &self.0,
+                    list,
+                },
+            )?;
+        }
+        saved.end()
+    }
+}
+
+/// One of [`SavedNames`]' lists, by its field's name.
+struct SavingList<'a, R> {
+    names: &'a R,
+    list: &'static str,
+}
+
+impl<G: std::ops::Deref<Target = Names>, R: Fn() -> G> serde::Serialize for SavingList<'_, R> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let names = (self.names)();
+        let names: &Names = &names;
+        match self.list {
+            "users" => {
+                serializer.collect_seq(names.users.iter().map(|(user, name)| (Text(*user), name)))
+            }
+            "nicknames" => serializer.collect_seq(
                 names
                     .nicknames
                     .iter()
-                    .map(|((guild, user), nick)| (Text(*guild), Text(*user), nick))
-            }),
-        )?;
-        saved.serialize_field(
-            "members",
-            &List(|| {
+                    .map(|((guild, user), nick)| (Text(*guild), Text(*user), nick)),
+            ),
+            "members" => serializer.collect_seq(
                 names
                     .members
                     .iter()
-                    .map(|(guild, user)| (Text(*guild), Text(*user)))
-            }),
-        )?;
-        saved.serialize_field(
-            "avatars",
-            &List(|| names.avatars.iter().map(|(user, hash)| (Text(*user), hash))),
-        )?;
-        saved.serialize_field(
-            "member_avatars",
-            &List(|| {
+                    .map(|(guild, user)| (Text(*guild), Text(*user))),
+            ),
+            "avatars" => {
+                serializer.collect_seq(names.avatars.iter().map(|(user, hash)| (Text(*user), hash)))
+            }
+            "member_avatars" => serializer.collect_seq(
                 names
                     .member_avatars
                     .iter()
-                    .map(|((guild, user), avatar)| (Text(*guild), Text(*user), avatar))
-            }),
-        )?;
-        saved.serialize_field(
-            "roles",
-            &List(|| {
+                    .map(|((guild, user), avatar)| (Text(*guild), Text(*user), avatar)),
+            ),
+            "roles" => serializer.collect_seq(
                 names
                     .roles
                     .iter()
-                    .map(|((guild, user), roles)| (Text(*guild), Text(*user), roles))
-            }),
-        )?;
-        saved.serialize_field(
-            "usernames",
-            &List(|| {
+                    .map(|((guild, user), roles)| (Text(*guild), Text(*user), roles)),
+            ),
+            "usernames" => serializer.collect_seq(
                 names
                     .usernames
                     .iter()
-                    .map(|(user, name)| (Text(*user), name))
-            }),
-        )?;
-        saved.serialize_field("bots", &List(|| names.bots.iter().copied().map(Text)))?;
-        saved.serialize_field(
-            "server_tags",
-            &List(|| {
-                names.tags.iter().map(|(user, tag)| {
-                    let guild = tag.guild.map(|guild| Text(guild.get()));
-                    (Text(*user), guild, &tag.text, &tag.badge)
-                })
-            }),
-        )?;
-        saved.serialize_field(
-            "decorations",
-            &List(|| {
+                    .map(|(user, name)| (Text(*user), name)),
+            ),
+            "bots" => serializer.collect_seq(names.bots.iter().copied().map(Text)),
+            "server_tags" => serializer.collect_seq(names.tags.iter().map(|(user, tag)| {
+                let guild = tag.guild.map(|guild| Text(guild.get()));
+                (Text(*user), guild, &tag.text, &tag.badge)
+            })),
+            "decorations" => serializer.collect_seq(
                 names
                     .decorations
                     .iter()
-                    .map(|(user, sku)| (Text(*user), Text(*sku)))
-            }),
-        )?;
-        saved.serialize_field(
-            "nameplates",
-            &List(|| {
+                    .map(|(user, sku)| (Text(*user), Text(*sku))),
+            ),
+            "nameplates" => serializer.collect_seq(
                 names
                     .nameplates
                     .iter()
-                    .map(|(user, plate)| (Text(*user), Text(plate.sku), plate.palette_name()))
-            }),
-        )?;
-        saved.serialize_field(
-            "member_decorations",
-            &List(|| {
+                    .map(|(user, plate)| (Text(*user), Text(plate.sku), plate.palette_name())),
+            ),
+            "member_decorations" => serializer.collect_seq(
                 names
                     .member_decorations
                     .iter()
-                    .map(|((guild, user), sku)| (Text(*guild), Text(*user), Text(*sku)))
-            }),
-        )?;
-        saved.serialize_field(
-            "member_nameplates",
-            &List(|| {
-                names
-                    .member_nameplates
-                    .iter()
-                    .map(|((guild, user), plate)| {
-                        (
-                            Text(*guild),
-                            Text(*user),
-                            Text(plate.sku),
-                            plate.palette_name(),
-                        )
-                    })
-            }),
-        )?;
-        saved.serialize_field(
-            "styles",
-            &List(|| {
+                    .map(|((guild, user), sku)| (Text(*guild), Text(*user), Text(*sku))),
+            ),
+            "member_nameplates" => serializer.collect_seq(names.member_nameplates.iter().map(
+                |((guild, user), plate)| {
+                    (
+                        Text(*guild),
+                        Text(*user),
+                        Text(plate.sku),
+                        plate.palette_name(),
+                    )
+                },
+            )),
+            "styles" => serializer.collect_seq(
                 names
                     .styles
                     .iter()
-                    .map(|(user, style)| (Text(*user), style))
-            }),
-        )?;
-        saved.serialize_field(
-            "member_styles",
-            &List(|| {
+                    .map(|(user, style)| (Text(*user), style)),
+            ),
+            "member_styles" => serializer.collect_seq(
                 names
                     .member_styles
                     .iter()
-                    .map(|((guild, user), style)| (Text(*guild), Text(*user), style))
-            }),
-        )?;
-        saved.end()
+                    .map(|((guild, user), style)| (Text(*guild), Text(*user), style)),
+            ),
+            list => Err(serde::ser::Error::custom(format!("no list {list}"))),
+        }
     }
 }
 
@@ -2007,6 +2426,18 @@ impl serde::Serialize for Text {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(&self.0)
     }
+}
+
+/// How many lists of roles nobody has may stay in [`Names::role_lists`].
+const SPARE_ROLE_LISTS: usize = 1_000;
+
+/// `roles`, or the same list in `lists` when it's there already.
+fn share_roles(lists: &mut HashSet<Arc<[String]>>, roles: Arc<[String]>) -> Arc<[String]> {
+    if let Some(held) = lists.get(&roles) {
+        return held.clone();
+    }
+    lists.insert(roles.clone());
+    roles
 }
 
 /// Who is who, learned from the gateway and from messages.
@@ -2048,6 +2479,9 @@ pub struct Names {
     /// Members' roles by server and user id, for the colour of their name.
     /// Member lists and the core share each, rather than copying it.
     roles: HashMap<(Id, Id), Arc<[String]>>,
+    /// Each list of roles in `roles`, held once for all who have the same:
+    /// most members of a server share a few.
+    role_lists: HashSet<Arc<[String]>>,
     /// When members' timeouts end, in Unix milliseconds, by server and user
     /// id: only those timed out, while BACKCORD runs.
     timeouts: HashMap<(Id, Id), u64>,
@@ -2106,8 +2540,18 @@ fn changed<K: std::hash::Hash + Eq, V: PartialEq>(
 impl Names {
     /// These names as [`SavedNames`], serialized straight from the maps
     /// rather than from a copy of them: 20,000 people take 17 MiB.
-    pub fn saving(&self) -> SavingNames<'_> {
-        SavingNames(self)
+    pub fn saving(&self) -> impl serde::Serialize {
+        SavingNames(move || self)
+    }
+
+    /// [`Self::saving`] of names others use meanwhile: they're held for one
+    /// list at a time, not until all are written.
+    pub fn saving_shared(names: &RwLock<Self>) -> impl serde::Serialize {
+        SavingNames(move || {
+            names
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+        })
     }
 
     pub fn restore(saved: SavedNames) -> Self {
@@ -2121,6 +2565,7 @@ impl Names {
                 .filter_map(|(user, value)| Some((id(&user)?, value)))
                 .collect()
         };
+        let mut role_lists = HashSet::new();
         let mut names = Self {
             users: by_user(saved.users),
             nicknames: keyed(saved.nicknames),
@@ -2134,8 +2579,12 @@ impl Names {
             roles: saved
                 .roles
                 .into_iter()
-                .filter_map(|(guild, user, roles)| Some((member_key(&guild, &user)?, roles.into())))
+                .filter_map(|(guild, user, roles)| {
+                    let key = member_key(&guild, &user)?;
+                    Some((key, share_roles(&mut role_lists, roles.into())))
+                })
                 .collect(),
+            role_lists,
             usernames: by_user(saved.usernames),
             bots: {
                 let bots: HashSet<Id> = saved.bots.iter().filter_map(|user| id(user)).collect();
@@ -2262,6 +2711,7 @@ impl Names {
         self.member_avatars
             .retain(|(_, user), _| seen.contains_key(user));
         self.roles.retain(|(_, user), _| seen.contains_key(user));
+        self.role_lists.retain(|list| Arc::strong_count(list) > 1);
         self.timeouts.retain(|(_, user), _| seen.contains_key(user));
         self.boosts.retain(|(_, user), _| seen.contains_key(user));
         self.joins.retain(|(_, user), _| seen.contains_key(user));
@@ -2430,6 +2880,11 @@ impl Names {
                     .iter()
                     .filter_map(|role| role.as_str().map(str::to_owned))
                     .collect();
+                // Lists nobody has any more go once there are many.
+                if self.role_lists.len() > self.roles.len() + SPARE_ROLE_LISTS {
+                    self.role_lists.retain(|list| Arc::strong_count(list) > 1);
+                }
+                let roles = share_roles(&mut self.role_lists, roles);
                 learned |= changed(&mut self.roles, key, Some(roles));
             }
         }
@@ -2864,9 +3319,11 @@ impl Names {
     }
 
     /// Discord Markdown for BACKCORD: mentions, custom emoji and timestamps
-    /// become text.
+    /// become text. Nothing says where the mentions are, so a person's or a
+    /// role's name is escaped, as a channel's always is: `@_Ann_` is no
+    /// italics to what reads the Markdown.
     pub fn render(&self, server: Option<&Server>, content: &str) -> String {
-        self.render_tags(server, content, |_, _, _| {})
+        self.render_tags(server, content, &[], true, |_, _, _| {})
     }
 
     /// [`Names::render`], with the users and roles the message mentions:
@@ -2878,15 +3335,32 @@ impl Names {
         server: Option<&Server>,
         content: &str,
     ) -> (String, Vec<Mention>) {
+        self.render_mentions_among(server, content, &[])
+    }
+
+    /// [`Self::render_mentions`] for one of a message's several texts:
+    /// `known` are the message's custom emoji, each its name and id, in
+    /// order, so two of one name are told apart across them all.
+    pub fn render_mentions_among(
+        &self,
+        server: Option<&Server>,
+        content: &str,
+        known: &[(String, String)],
+    ) -> (String, Vec<Mention>) {
         let mut mentions: Vec<Mention> = Vec::new();
-        let rendered = self.render_tags(server, content, |tag, at, text| {
+        let rendered = self.render_tags(server, content, known, false, |tag, at, text| {
             let target = if tag == "@everyone" || tag == "@here" {
                 MentionTarget::Everyone
             } else if let Some(id) = tag.strip_prefix("@&") {
-                MentionTarget::Role(id.to_owned())
-            } else if tag.starts_with("@$") {
-                // A game's profile, which opens nothing here.
-                return;
+                if server.is_some_and(|server| server.role_names.contains_key(id)) {
+                    MentionTarget::Role(id.to_owned())
+                } else {
+                    // One the server doesn't have is only its text.
+                    MentionTarget::Tag(format!("<{tag}>"))
+                }
+            } else if tag.starts_with("@$") || tag.starts_with("id:") {
+                // A game's profile, or one of the server's own pages.
+                MentionTarget::Tag(format!("<{tag}>"))
             } else if let Some(id) = tag.strip_prefix("@!").or_else(|| tag.strip_prefix('@')) {
                 MentionTarget::User(id.to_owned())
             } else if let Some(time) = tag.strip_prefix("t:") {
@@ -2896,16 +3370,18 @@ impl Names {
                 };
                 MentionTarget::Time { seconds, style }
             } else if let Some(command) = tag.strip_prefix('/') {
-                let Some((name, _)) = command.rsplit_once(':') else {
+                let Some((name, id)) = command.rsplit_once(':') else {
                     return;
                 };
-                MentionTarget::Command(name.trim().to_owned())
+                MentionTarget::Command(format!("{}:{}", name.trim(), id.trim()))
             } else if let Some(id) = tag.strip_prefix('#') {
-                // One the server doesn't list shows as `#channel`, and opens nothing.
-                if server.is_none_or(|server| server.channel_name(id).is_none()) {
-                    return;
+                if server.is_some_and(|server| server.channel_name(id).is_some()) {
+                    MentionTarget::Channel(id.to_owned())
+                } else {
+                    // One the server doesn't list shows as `#unknown`, and
+                    // opens nothing.
+                    MentionTarget::Tag(format!("<{tag}>"))
                 }
-                MentionTarget::Channel(id.to_owned())
             } else {
                 return;
             };
@@ -2927,36 +3403,65 @@ impl Names {
     /// [`Names::render`], telling `rendered` of each tag shown as text: the
     /// tag, where its text starts and the text. `@everyone` and `@here` are
     /// tags of their own, as Discord's client finds them anywhere but after
-    /// a backslash.
+    /// a backslash. With `escaped`, people's and roles' names have their
+    /// Markdown's marks escaped.
     fn render_tags(
         &self,
         server: Option<&Server>,
         content: &str,
+        known: &[(String, String)],
+        escaped: bool,
         mut rendered_tag: impl FnMut(&str, usize, &str),
     ) -> String {
         let guild = server.map_or("", |server| server.id.as_str());
         let mut rendered = String::with_capacity(content.len());
-        let mut rest = content;
-        while let Some(start) = rest.find('<') {
-            push_text(&mut rendered, &rest[..start], &mut rendered_tag);
-            rest = &rest[start..];
-            let Some(end) = rest.find('>') else {
-                break;
+        // The custom emoji so far, each once: another of one's name is told
+        // from it by its place among them, as `:name~1:`.
+        let mut emoji: Vec<(&str, &str)> = known
+            .iter()
+            .map(|(name, id)| (name.as_str(), id.as_str()))
+            .collect();
+        read_tags(content, |part| {
+            let tag = match part {
+                Part::Text(text) => {
+                    push_text(&mut rendered, text, &mut rendered_tag);
+                    return true;
+                }
+                Part::Code(code) => {
+                    rendered.push_str(code);
+                    return true;
+                }
+                Part::Tag(tag) => tag,
             };
-            let tag = &rest[1..end];
-            match self.tag(server, guild, tag) {
-                Some(text) => {
-                    rendered_tag(tag, rendered.len(), &text);
-                    rendered.push_str(&text);
-                    rest = &rest[end + 1..];
+            let text = if let Some((name, id, _)) = emoji_tag(tag) {
+                // By the name it first came with.
+                let first = emoji
+                    .iter()
+                    .find(|(_, known)| *known == id)
+                    .map(|(name, _)| *name);
+                let name = first.unwrap_or_else(|| {
+                    emoji.push((name, id));
+                    name
+                });
+                let alike = emoji.iter().filter(|(known, _)| *known == name);
+                let place = alike.take_while(|(_, known)| *known != id).count();
+                match place {
+                    0 => format!(":{name}:"),
+                    place => format!(":{name}~{place}:"),
                 }
-                None => {
-                    rendered.push('<');
-                    rest = &rest[1..];
+            } else if let Some(text) = self.tag(server, guild, tag) {
+                if escaped && tag.starts_with('@') && text.contains(NAME_MARKS) {
+                    escape_marks(&text)
+                } else {
+                    text
                 }
-            }
-        }
-        push_text(&mut rendered, rest, &mut rendered_tag);
+            } else {
+                return false;
+            };
+            rendered_tag(tag, rendered.len(), &text);
+            rendered.push_str(&text);
+            true
+        });
         rendered
     }
 
@@ -2965,24 +3470,25 @@ impl Names {
         if let Some(id) = tag.strip_prefix("@&") {
             digits(id).then(|| {
                 let name = server.and_then(|server| server.role_names.get(id));
-                format!("@{}", name.map_or("role", String::as_str))
+                let unknown = in_language("unknown-role", "ruolo sconosciuto");
+                format!("@{}", name.map_or(unknown, String::as_str))
             })
         } else if let Some(game) = tag.strip_prefix("@$") {
             // A game's profile.
             digits(game).then(|| "@game".to_owned())
         } else if let Some(id) = tag.strip_prefix("@!").or_else(|| tag.strip_prefix('@')) {
-            digits(id).then(|| format!("@{}", self.name(guild, id).unwrap_or("Discord user")))
+            // Someone unknown stays as written, as in Discord's client.
+            let name = digits(id).then(|| self.name(guild, id))??;
+            Some(format!("@{name}"))
         } else if let Some(id) = tag.strip_prefix('#') {
             digits(id).then(|| {
                 // Anyone who may start a thread names it, and the name
                 // shows inside others' Markdown: it's escaped to show as
                 // typed.
                 let name = server.and_then(|server| server.channel_name(id));
-                format!("#{}", escape_markdown(name.unwrap_or("channel")))
+                let unknown = in_language("unknown", "sconosciuto");
+                format!("#{}", escape_markdown(name.unwrap_or(unknown)))
             })
-        } else if let Some(emoji) = tag.strip_prefix("a:").or_else(|| tag.strip_prefix(':')) {
-            let (name, id) = emoji.split_once(':')?;
-            (digits(id) && !name.is_empty()).then(|| format!(":{name}:"))
         } else if let Some(time) = tag.strip_prefix("t:") {
             timestamp_tag(time)
         } else if let Some(command) = tag.strip_prefix('/') {
@@ -2998,10 +3504,10 @@ impl Names {
                 .next()
                 .unwrap_or_default();
             match page {
-                "customize" => Some("Channels & Roles"),
-                "browse" => Some("Browse Channels"),
-                "guide" => Some("Server Guide"),
-                "linked-roles" => Some("Linked Roles"),
+                "customize" => Some(in_language("Channels & Roles", "Canali e ruoli")),
+                "browse" => Some(in_language("Browse Channels", "Sfoglia i canali")),
+                "guide" => Some(in_language("Server Guide", "Guida del server")),
+                "linked-roles" => Some(in_language("Linked Roles", "Ruoli collegati")),
                 _ => None,
             }
             .map(str::to_owned)
@@ -3057,9 +3563,27 @@ pub enum MentionTarget {
     Everyone,
     /// A `<t:SECONDS:STYLE>` timestamp, its style `f` when it names none.
     Time { seconds: i64, style: char },
-    /// An app's slash command, `</name:id>`, by its name with any
-    /// subcommand, such as `role add`.
+    /// An app's slash command, `</name:id>`, as `name:id`, its name with
+    /// any subcommand, such as `role add:77`.
     Command(String),
+    /// Any other tag shown as text, whole, such as `<id:customize>`, or a
+    /// channel's or role's the server doesn't have: an edit writes it back.
+    Tag(String),
+}
+
+/// What in a name would open or close a style, code, a spoiler or a link.
+const NAME_MARKS: [char; 8] = ['\\', '*', '_', '~', '`', '|', '[', ']'];
+
+/// A name with those of [`NAME_MARKS`] in it escaped by backslashes.
+fn escape_marks(name: &str) -> String {
+    let mut escaped = String::with_capacity(name.len() + 8);
+    for character in name.chars() {
+        if NAME_MARKS.contains(&character) {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+    escaped
 }
 
 /// `text` with Markdown's punctuation escaped by backslashes.
@@ -3183,6 +3707,15 @@ pub fn set_italian_dates(on: bool) {
     ITALIAN_DATES.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// `english`, or Discord's own `italian` while dates are in Italian.
+fn in_language(english: &'static str, italian: &'static str) -> &'static str {
+    if ITALIAN_DATES.load(std::sync::atomic::Ordering::Relaxed) {
+        italian
+    } else {
+        english
+    }
+}
+
 #[cfg(test)]
 fn timestamp_at(seconds: i64, style: Option<&str>, now: i64, format: TimestampFormat) -> String {
     timestamp_in(seconds, style, now, format, false)
@@ -3254,7 +3787,7 @@ fn timestamp_in(
         Some("F") => format!("%A, {long_date} {time}"),
         Some("s") => format!("{short_date} {time}"),
         Some("S") => format!("{short_date} {time_seconds}"),
-        Some("R") => return relative(seconds - now),
+        Some("R") => return relative(seconds - now, italian),
         _ => format!("{long_date} {time}"),
     };
     let pattern = if italian {
@@ -3289,8 +3822,8 @@ pub fn set_floor_relative(on: bool) {
 /// Discord's client asks moment's `fromNow` with its thresholds for seconds
 /// and minutes moved up, so minutes count to 59 and seconds don't show:
 /// each unit is rounded, and the next one starts where that rounds to its
-/// threshold.
-fn relative(seconds: i64) -> String {
+/// threshold. In Italian: `tra 5 minuti`, `2 giorni fa`.
+fn relative(seconds: i64, italian: bool) -> String {
     let span = seconds.unsigned_abs() as f64;
     let days = span / 86_400.0;
     // moment's lengths of a month and a year, in days.
@@ -3305,33 +3838,39 @@ fn relative(seconds: i64) -> String {
     let (minutes, hours, whole_days) =
         (rounded(span / 60.0), rounded(span / 3600.0), rounded(days));
     let (months, years) = (rounded(days / 30.436_875), rounded(days / 365.242_5));
-    let words = if rounded(span) < 60 {
-        "a few seconds".to_owned()
-    } else if minutes <= 1 {
-        "a minute".to_owned()
-    } else if minutes < 60 {
-        format!("{minutes} minutes")
-    } else if hours <= 1 {
-        "an hour".to_owned()
-    } else if hours < 22 {
-        format!("{hours} hours")
-    } else if whole_days <= 1 {
-        "a day".to_owned()
-    } else if whole_days < 26 {
-        format!("{whole_days} days")
-    } else if months <= 1 {
-        "a month".to_owned()
-    } else if months < 11 {
-        format!("{months} months")
-    } else if years <= 1 {
-        "a year".to_owned()
-    } else {
-        format!("{years} years")
+    let one =
+        |english: &str, in_italian: &str| if italian { in_italian } else { english }.to_owned();
+    let many = |count: u64, english: &str, in_italian: &str| {
+        format!("{count} {}", if italian { in_italian } else { english })
     };
-    if seconds >= 0 {
-        format!("in {words}")
+    let words = if rounded(span) < 60 {
+        one("a few seconds", "alcuni secondi")
+    } else if minutes <= 1 {
+        one("a minute", "un minuto")
+    } else if minutes < 60 {
+        many(minutes, "minutes", "minuti")
+    } else if hours <= 1 {
+        one("an hour", "un'ora")
+    } else if hours < 22 {
+        many(hours, "hours", "ore")
+    } else if whole_days <= 1 {
+        one("a day", "un giorno")
+    } else if whole_days < 26 {
+        many(whole_days, "days", "giorni")
+    } else if months <= 1 {
+        one("a month", "un mese")
+    } else if months < 11 {
+        many(months, "months", "mesi")
+    } else if years <= 1 {
+        one("a year", "un anno")
     } else {
-        format!("{words} ago")
+        many(years, "years", "anni")
+    };
+    match (seconds >= 0, italian) {
+        (true, false) => format!("in {words}"),
+        (false, false) => format!("{words} ago"),
+        (true, true) => format!("tra {words}"),
+        (false, true) => format!("{words} fa"),
     }
 }
 
@@ -3451,12 +3990,15 @@ fn linked_media(content: &str, spoiler: bool) -> Vec<Attachment> {
             preview_url: picture.then(|| word.to_owned()),
             view_url: picture.then(|| word.to_owned()),
             still_url: None,
+            placeholder: None,
+            shown_size: None,
             video_url: video.then(|| word.to_owned()),
             link_url: Some(word.into()),
             animated: path.ends_with(".gif"),
             shown: Shown::Message,
             spoiler,
             description: None,
+            ..Default::default()
         });
     }
     found
@@ -3467,6 +4009,41 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn nonces_given_at_once_differ_and_grow() {
+        let nonces: Vec<u64> = (0..500).map(|_| nonce().parse().unwrap()).collect();
+        assert!(nonces.is_sorted_by(|a, b| a < b));
+        assert!(nonces.iter().all(|nonce| nonce.trailing_zeros() >= 22));
+    }
+
+    #[test]
+    fn stills_come_as_webp_a_png_without_loss_and_what_moves_moving() {
+        let asked = |name: &str, more: Value, moves: bool| {
+            let mut media =
+                json!({"proxy_url": format!("https://media/{name}"), "width": 1100, "height": 800});
+            for (key, value) in more.as_object().unwrap() {
+                media[key] = value.clone();
+            }
+            let url = scaled_url(&media, 550, 400, moves).unwrap();
+            let (_, query) = url.rsplit_once('?').unwrap();
+            query
+                .strip_suffix("width=550&height=400")
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(
+            asked("a.PNG", json!({}), true),
+            "format=webp&quality=lossless&"
+        );
+        assert_eq!(
+            asked("a.png", json!({"flags": 32}), true),
+            "animated=true&format=webp&"
+        );
+        assert_eq!(asked("a.jpg", json!({}), false), "format=webp&");
+        assert_eq!(asked("a.gif", json!({}), true), "");
+        assert_eq!(asked("a", json!({"content_type": "image/gif"}), true), "");
+    }
 
     #[test]
     fn an_activity_invite_says_what_it_asks() {
@@ -3850,6 +4427,35 @@ mod tests {
     }
 
     #[test]
+    fn sensitive_media_is_marked_by_its_flags_or_its_embeds() {
+        let message = parse(&json!({
+            "id": "1300000000000000000",
+            "type": 0,
+            "content": "https://example.com/a",
+            "author": {"id": "1", "username": "me"},
+            "attachments": [
+                {"filename": "a.png", "flags": 16, "url": "https://cdn/a.png", "content_type": "image/png"},
+                {"filename": "b.png", "flags": 192, "url": "https://cdn/b.png", "content_type": "image/png"},
+                {"filename": "c.png", "flags": 32, "url": "https://cdn/c.png", "content_type": "image/png"},
+            ],
+            "embeds": [{"type": "image", "url": "https://example.com/a", "flags": 16,
+                "thumbnail": {"url": "https://example.com/a", "proxy_url": "https://media/a", "width": 100, "height": 100}}],
+        }))
+        .unwrap();
+        let marks: Vec<Sensitive> = message.attachments.iter().map(|a| a.sensitive).collect();
+        let sexual = Sensitive {
+            sexual: true,
+            ..Default::default()
+        };
+        let graphic = Sensitive {
+            gore: true,
+            self_harm: true,
+            ..Default::default()
+        };
+        assert_eq!(marks, [sexual, graphic, Sensitive::default(), sexual]);
+    }
+
+    #[test]
     fn parses_stickers_and_spoilers() {
         let message = parse(&json!({
             "id": "1300000000000000000",
@@ -4002,6 +4608,19 @@ mod tests {
     }
 
     #[test]
+    fn an_address_asks_for_a_larger_picture_only_when_it_shows_larger() {
+        let url = "https://media/cat.png?ex=1&format=webp&width=550&height=206";
+        assert_eq!(
+            asked_larger(url, (825, 309)).as_deref(),
+            Some("https://media/cat.png?ex=1&format=webp&width=825&height=309")
+        );
+        assert_eq!(asked_larger(url, (551, 206)), None, "rounding");
+        assert_eq!(asked_larger(url, (275, 103)), None, "never smaller");
+        // A GIF at its own size, or a video, says no size.
+        assert_eq!(asked_larger("https://media/cat.gif?ex=1", (825, 309)), None);
+    }
+
+    #[test]
     fn parses_replies_attachments_and_reactions() {
         let message = parse(&json!({
             "id": "1300000000000000000",
@@ -4036,11 +4655,11 @@ mod tests {
         assert!(message.attachments[0].image);
         assert_eq!(
             message.attachments[0].preview_url.as_deref(),
-            Some("https://media/cat.png?ex=1&animated=true&format=webp&width=550&height=206")
+            Some("https://media/cat.png?ex=1&format=webp&quality=lossless&width=550&height=206")
         );
         assert_eq!(
             message.attachments[0].view_url.as_deref(),
-            Some("https://media/cat.png?ex=1&animated=true&format=webp&width=1440&height=540"),
+            Some("https://media/cat.png?ex=1&format=webp&quality=lossless&width=1440&height=540"),
             "a small image isn't enlarged"
         );
         // A video plays from the file, its poster from the media proxy.
@@ -4066,6 +4685,19 @@ mod tests {
         message.react("pog", "pog:5", false, false, false, None);
         message.react(":pog:", "pog:5", false, false, false, None);
         assert_eq!(message.reactions.len(), 1);
+        // Two emoji of one name are two reactions, and one renamed is still
+        // the one it was.
+        message.react(":pog:", "pog:5", false, false, true, None);
+        message.react(":pog:", "pog:7", false, false, true, None);
+        message.react(":pogs:", "pogs:5", false, false, true, None);
+        assert_eq!(
+            message.reactions[1..]
+                .iter()
+                .map(|reaction| (reaction.emoji.as_str(), reaction.count))
+                .collect::<Vec<_>>(),
+            [("pog:5", 2), ("pog:7", 1)]
+        );
+        message.reactions.truncate(1);
 
         // This account's reaction counts once, however often the gateway
         // says it was added or removed.
@@ -4086,6 +4718,12 @@ mod tests {
         assert_eq!(message.reactions[0].count, 2);
 
         assert!(parse(&json!({"id": "1", "type": 22, "author": {"id": "1"}})).is_none());
+        let from_app = |flags: u64| {
+            parse(&json!({"id": "1", "type": 0, "content": "hi",
+                "author": {"id": "5", "bot": true, "public_flags": flags}}))
+        };
+        assert!(from_app(1 << 16).unwrap().verified_bot);
+        assert!(!from_app(0).unwrap().verified_bot);
         let deleted = parse(
             &json!({"id": "1", "type": 19, "author": {"id": "1"}, "referenced_message": null}),
         );
@@ -4097,6 +4735,52 @@ mod tests {
             unknown.unwrap().reply,
             Some(Reply::Unknown { id: "500".into() })
         );
+    }
+
+    /// A message's sounds come from its own list, and one its text names
+    /// that isn't there still plays by its id.
+    #[test]
+    fn a_message_carries_the_sounds_it_names() {
+        let mut value = json!({
+            "id": "5", "channel_id": "3", "type": 0,
+            "author": {"id": "2", "username": "ann"},
+            "content": "listen <sound:10:77> <sound:0:78>",
+            "soundboard_sounds": [{
+                "sound_id": "77", "name": "quack", "volume": 0.5,
+                "emoji_id": null, "emoji_name": "🦆", "guild_id": "10",
+                "available": true
+            }]
+        });
+        let message = parse(&value).expect("a message");
+        let quack = MessageSound {
+            id: "77".into(),
+            name: "quack".into(),
+            volume: 50,
+            emoji_id: None,
+            emoji_name: Some("🦆".into()),
+        };
+        let unnamed = MessageSound {
+            id: "78".into(),
+            volume: 100,
+            ..MessageSound::default()
+        };
+        assert_eq!(message.sounds, [quack, unnamed]);
+        assert_eq!(message.content, "listen <sound:10:77> <sound:0:78>");
+        for quote in [Reply::quoting(&message), Reply::of(&value)] {
+            let Reply::Message { content, .. } = quote else {
+                panic!("a quote");
+            };
+            assert_eq!(content, "listen \u{1f50a} quack \u{1f50a}");
+        }
+        assert_eq!(without_sound_tags("a <sound:10:77>b"), "a b");
+        assert_eq!(without_sound_tags(" <sound:0:1> "), "");
+        for text in ["`<sound:10:77>`", "<sound:x:77>", "<sound:77>", "plain"] {
+            assert_eq!(sound_tags(text), [], "{text}");
+            assert_eq!(without_sound_tags(text), text);
+        }
+        value["soundboard_sounds"] = Value::Null;
+        value["content"] = "hi".into();
+        assert!(parse(&value).expect("a message").sounds.is_empty());
     }
 
     #[test]
@@ -4654,7 +5338,7 @@ mod tests {
                 "<@2> <@!1> <@&30> in <#11> <:pog:5> <a:dance:6> <t:1791295500:t> <@9> a < b"
             ),
             format!(
-                "@Annie @me @Mods in #general :pog: :dance: {} @Discord user a < b",
+                "@Annie @me @Mods in #general :pog: :dance: {} <@9> a < b",
                 local(1_791_295_500).format("%H:%M")
             )
         );
@@ -4682,6 +5366,34 @@ mod tests {
                 },
             ]
         );
+        // Code shows its tags, as does one after a backslash, and no
+        // @everyone in it is a mention. A stray backtick is no code.
+        for text in [
+            "`<@2> @everyone <:pog:5>`",
+            "```\n<@2> @here\n```",
+            "`` a`<@2> ``",
+            "\\<@2> \\<:pog:5>",
+        ] {
+            assert_eq!(
+                names.render_mentions(Some(&server), text),
+                (text.to_owned(), vec![])
+            );
+            assert_eq!(custom_emoji(text), []);
+        }
+        assert_eq!(names.render(Some(&server), "it`s <@2>"), "it`s @Annie");
+        // Two emoji of one name are told apart.
+        assert_eq!(
+            names.render(None, "<:pog:5><:pog:7> <:pog:5><a:hi:8><:pog:7>"),
+            ":pog::pog~1: :pog::hi::pog~1:"
+        );
+        // So they are from those of the message's other texts.
+        let known = ["5", "7"].map(|id| ("pog".to_owned(), id.to_owned()));
+        assert_eq!(
+            names
+                .render_mentions_among(None, "<:pog:7> <:pog:9>", &known)
+                .0,
+            ":pog~1: :pog~2:"
+        );
         assert!(names.knows_member("10", "2") && !names.knows_member("10", "1"));
         // A sound's tag, `<sound:GUILD:SOUND>`, shows as the text it is.
         assert_eq!(
@@ -4704,19 +5416,36 @@ mod tests {
                 ]
             )
         );
-        // A game's profile shows as `@game` and is no user's mention.
+        // A game's profile shows as `@game` and is no user's mention, and
+        // neither it nor one of the server's pages loses its tag.
+        let tag = |tag: &str| MentionTarget::Tag(tag.into());
         assert_eq!(
-            names.render_mentions(Some(&server), "<@$1234>"),
-            ("@game".to_owned(), vec![])
+            names.render_mentions(Some(&server), "<@$1234> <id:guide>"),
+            (
+                "@game Server Guide".to_owned(),
+                vec![
+                    mention("@game", tag("<@$1234>"), &[0]),
+                    mention("Server Guide", tag("<id:guide>"), &[6]),
+                ]
+            )
         );
-        // A channel the server doesn't list isn't a mention of anything.
+        // A channel or role the server doesn't list keeps its tag alone.
         assert_eq!(
-            names.render_mentions(Some(&server), "<#99>"),
-            ("#channel".to_owned(), vec![])
+            names.render_mentions(Some(&server), "<#99> <@&98>"),
+            (
+                "#unknown @unknown-role".to_owned(),
+                vec![
+                    mention("#unknown", tag("<#99>"), &[0]),
+                    mention("@unknown-role", tag("<@&98>"), &[9]),
+                ]
+            )
         );
         assert_eq!(
             names.render_mentions(None, "<#11>"),
-            ("#channel".to_owned(), vec![])
+            (
+                "#unknown".to_owned(),
+                vec![mention("#unknown", tag("<#11>"), &[0])]
+            )
         );
         assert_eq!(
             names.render_mentions(
@@ -4744,7 +5473,7 @@ mod tests {
                     seconds: 1_791_295_500,
                     style: 'R'
                 },
-                &MentionTarget::Command("role add".into()),
+                &MentionTarget::Command("role add:77".into()),
                 &MentionTarget::Time {
                     seconds: 1_791_295_500,
                     style: 'f'
@@ -4758,6 +5487,19 @@ mod tests {
         names.learn_member("10", &json!({"user_id": "2", "roles": ["30"]}));
         names.learn_member("10", &json!({"user_id": "3", "roles": ["31"]}));
         assert_eq!(names.members_with_role("10", "30"), ["2"]);
+    }
+
+    /// A name's own marks were read as italics where the text goes without
+    /// its mentions' places, such as a notification's: "@_Ann_" lost them.
+    #[test]
+    fn a_names_marks_are_escaped_where_no_mention_says_its_place() {
+        let mut names = Names::default();
+        names.learn_message(
+            None,
+            &json!({"author": {"id": "2", "username": "ann", "global_name": "_Ann_"}}),
+        );
+        assert_eq!(names.render(None, "hi <@2>"), "hi @\\_Ann\\_");
+        assert_eq!(names.render_mentions(None, "hi <@2>").0, "hi @_Ann_");
     }
 
     #[test]
@@ -4905,6 +5647,34 @@ mod tests {
         assert_eq!(names.style(Some("10"), "2").unwrap().font, 11);
         names.forget_member("10", "2");
         assert_eq!(names.nameplate(Some("10"), "2"), None);
+    }
+
+    /// Members with the same roles hold one list, also once read back, and a
+    /// list nobody has any more goes in time.
+    #[test]
+    fn members_with_the_same_roles_share_one_list() {
+        let mut names = Names::default();
+        let member = |user: &str, roles: &[&str]| json!({"user": {"id": user}, "roles": roles});
+        names.learn_member("10", &member("1", &["5", "6"]));
+        names.learn_member("10", &member("2", &["5", "6"]));
+        names.learn_member("10", &member("3", &["5"]));
+        let shared = |names: &Names| {
+            Arc::ptr_eq(
+                &names.shared_roles("10", "1").unwrap(),
+                &names.shared_roles("10", "2").unwrap(),
+            )
+        };
+        assert!(shared(&names));
+        assert_eq!(names.role_lists.len(), 2);
+        let saved = serde_json::to_vec(&names.saving()).unwrap();
+        let read = Names::restore(serde_json::from_slice(&saved).unwrap());
+        assert!(shared(&read));
+        assert_eq!(read.roles("10", "3"), ["5"]);
+        for n in 0..SPARE_ROLE_LISTS * 2 {
+            names.learn_member("10", &member("3", &[n.to_string().as_str()]));
+        }
+        assert!(names.role_lists.len() <= names.roles.len() + SPARE_ROLE_LISTS + 1);
+        assert!(shared(&names));
     }
 
     #[test]
@@ -5235,6 +6005,13 @@ mod tests {
         assert_eq!(ago(-90 * day), "in 3 months");
         assert_eq!(ago(320 * day), "a year ago");
         assert_eq!(ago(3 * 365 * day), "3 years ago");
+        let fa = |seconds: i64| {
+            timestamp_in(at, Some("R"), at + seconds, TimestampFormat::DEFAULT, true)
+        };
+        assert_eq!(fa(10), "alcuni secondi fa");
+        assert_eq!(fa(-5 * minute), "tra 5 minuti");
+        assert_eq!(fa(hour), "un'ora fa");
+        assert_eq!(fa(10 * day), "10 giorni fa");
     }
 
     #[test]

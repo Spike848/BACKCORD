@@ -72,7 +72,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            app.anonli_uploading = Some(name.clone());
+            // The link goes in this conversation's draft, wherever the
+            // window is by then.
+            app.anonli_uploading = Some(app.client.state().selected.clone().unwrap_or_default());
             say(app, t(format!("Uploading {name} to Anon.li…")));
             let key = app.layout.prefs.anonli_api_key.clone().unwrap_or_default();
             let days = days(&app.layout.prefs);
@@ -85,8 +87,22 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             ])
         }
         Event::Done(name, result) => {
-            app.anonli_uploading = None;
+            let room = app.anonli_uploading.take();
+            let here = room
+                .is_some_and(|room| app.client.state().selected.as_deref() == Some(room.as_str()));
             match result {
+                Ok(link) if !here => {
+                    // Another conversation's draft is open: the link, which
+                    // has the file's key, would go in the wrong message, so
+                    // it's copied instead.
+                    say(
+                        app,
+                        t(format!(
+                            "{name} is uploaded; you'd left its conversation, so its link is copied: {link}"
+                        )),
+                    );
+                    return Task::batch([iced::clipboard::write(link), app.sync()]);
+                }
                 Ok(link) => {
                     crate::composer::insert(
                         app,

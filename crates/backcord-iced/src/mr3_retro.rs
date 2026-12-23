@@ -3,10 +3,10 @@
 //! (Retro)", which Themes lists with the others. Turned on, it's added (once)
 //! and chosen, with round icons and avatars and smaller corners, and the
 //! window's face is Figtree, the nearest BACKCORD has to the Whitney
-//! Discord used then; turned off, the theme and shapes had before come
-//! back. The theme stays in Themes either way.
+//! Discord used then; turned off, the theme, color theme and shapes had
+//! before come back. The theme stays in Themes either way.
 
-use backcord_core::theme::{self as palette, Colour, Custom};
+use backcord_core::theme::{self as palette, Colour, Custom, blend::Blend};
 use backcord_iced_kit::fonts::UiFace;
 
 use crate::{
@@ -101,6 +101,14 @@ pub fn turn_on(cx: &mut Cx<'_>) {
     };
     let before = cx.themes.chosen_id().to_owned();
     let prefs = &mut cx.layout.prefs;
+    // The color theme it's shown in place of, to put back too.
+    let blend = prefs
+        .colour_theme
+        .as_ref()
+        .and_then(|blend| serde_json::to_string(blend).ok());
+    if before != id || blend.is_some() {
+        say(prefs, plugins::RETRO_BLEND, blend.unwrap_or_default());
+    }
     if before != id {
         say(prefs, plugins::RETRO_BEFORE, before);
         let corners = prefs
@@ -117,21 +125,40 @@ pub fn turn_on(cx: &mut Cx<'_>) {
     say(prefs, plugins::RETRO_THEME, id.clone());
     plugins::keep_text(cx.client.root(), &cx.layout.prefs);
     shapes(cx, Some(CORNERS), Some(ROUND));
+    // Its theme in place of a color theme, as any theme chosen.
+    crate::colour_theme::clear(&mut cx.layout.prefs, cx.client.root());
     cx.themes.choose(cx.client.root(), &id);
     cx.request(Request::Changed(Shown::Theme));
 }
 
-/// The theme and shapes had before back, if the retro one is still shown.
+/// The theme, color theme and shapes had before back. With another theme
+/// chosen meanwhile, that one stays, and only the shapes go back, if they
+/// are still the retro ones.
 pub fn turn_off(cx: &mut Cx<'_>) {
     let prefs = &cx.layout.prefs;
     let id = plugins::text_of(prefs, plugins::RETRO_THEME);
-    if id.is_empty() || cx.themes.chosen_id() != id {
+    if id.is_empty() {
+        return;
+    }
+    let shown = cx.themes.chosen_id() == id;
+    if !shown && (prefs.corners, prefs.round) != (Some(CORNERS), Some(ROUND)) {
         return;
     }
     let before = plugins::text_of(prefs, plugins::RETRO_BEFORE).to_owned();
     let read = |key: &str| plugins::text_of(prefs, key).parse::<u8>().ok();
     let (corners, round) = (read(plugins::RETRO_CORNERS), read(plugins::RETRO_ROUND));
+    let blend: Option<Blend> =
+        serde_json::from_str(plugins::text_of(prefs, plugins::RETRO_BLEND)).ok();
     shapes(cx, corners, round);
+    if !shown {
+        cx.request(Request::Changed(Shown::Theme));
+        return;
+    }
+    // One chosen over the retro theme since stays.
+    if cx.layout.prefs.colour_theme.is_none() && blend.is_some() {
+        cx.keep("colour_theme", &blend);
+        cx.layout.prefs.colour_theme = blend;
+    }
     let before = if cx.themes.find(&before).is_some() {
         before
     } else {

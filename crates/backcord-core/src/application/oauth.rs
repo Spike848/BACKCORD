@@ -66,7 +66,8 @@ impl Application {
 
     /// What a program on this computer asks through Discord's local RPC
     /// server. An authorization shows in the dialog of an authorization
-    /// link, which waits for the person: nothing is authorized unasked.
+    /// link, and game invites in a question, which wait for the person:
+    /// nothing is authorized or sent unasked.
     pub(super) fn rpc_ask(&mut self, ask: RpcAsk) -> Vec<Effect> {
         match ask {
             RpcAsk::OpenLink(link) => vec![Effect::ShowWindow(Some(link))],
@@ -84,6 +85,28 @@ impl Application {
                 }
                 effects.push(Effect::ShowWindow(None));
                 effects
+            }
+            RpcAsk::Invites {
+                id,
+                application,
+                name,
+            } => {
+                // Never over what the person is doing in another dialog.
+                if self.state.dialog_open() || !self.state.discord_online {
+                    return vec![rpc_answer(
+                        id,
+                        Err("BACKCORD can't ask about the invites now".into()),
+                    )];
+                }
+                self.state.asked = Some(Asked {
+                    item: String::new(),
+                    ask: MessageAsk::GameInvites {
+                        id,
+                        application,
+                        name,
+                    },
+                });
+                vec![Effect::ShowWindow(None)]
             }
             RpcAsk::JoinVoice(room) => self.dispatch(Action::RequestJoinVoice(room)),
             RpcAsk::LeaveVoice => self.dispatch(Action::Voice(voice::Command::Leave)),
@@ -240,7 +263,7 @@ impl Application {
     }
 }
 
-fn rpc_answer(id: u64, answer: Result<String, String>) -> Effect {
+pub(super) fn rpc_answer(id: u64, answer: Result<String, String>) -> Effect {
     Effect::Backend(Command::Discord(DiscordCommand::RpcAnswer { id, answer }))
 }
 

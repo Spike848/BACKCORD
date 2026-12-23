@@ -76,7 +76,7 @@ pub struct Tier {
 }
 
 impl Tier {
-    fn parse(tier: &Value) -> Self {
+    pub(crate) fn parse(tier: &Value) -> Self {
         let mut found = Self::default();
         for price in tier["country_prices"]["prices"]
             .as_array()
@@ -425,6 +425,10 @@ pub fn outcome(answer: Result<&Value, &Refusal>) -> Outcome {
             url: redirect(body).map(str::to_owned),
         };
     }
+    // Discord failing to answer isn't a refusal: it may have charged.
+    if refusal.status >= 500 {
+        return Outcome::Unsure(refusal.to_string());
+    }
     Outcome::Refused(refusal.to_string())
 }
 
@@ -642,6 +646,17 @@ mod tests {
             ))),
             Outcome::Refused("Discord refused: The price changed".into())
         );
+    }
+
+    /// Taken as a refusal, a next Buy was a new purchase: charged twice when
+    /// Discord had taken the first.
+    #[test]
+    fn a_server_error_leaves_a_purchase_unsure() {
+        let failed = Refusal {
+            status: 503,
+            body: Value::Null,
+        };
+        assert!(matches!(outcome(Err(&failed)), Outcome::Unsure(_)));
     }
 
     #[test]

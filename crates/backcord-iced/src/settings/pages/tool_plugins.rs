@@ -183,7 +183,7 @@ fn number(prefs: &Prefs, key: &str, default: u64) -> u64 {
 
 /// A port setting, or `default` when it isn't one: past 65535 too, which
 /// would wrap to another port.
-fn port(prefs: &Prefs, key: &str, default: u16) -> u16 {
+pub(super) fn port(prefs: &Prefs, key: &str, default: u16) -> u16 {
     text_of(prefs, key).trim().parse().unwrap_or(default)
 }
 
@@ -239,6 +239,11 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
             cx.keep("tools_on", &cx.layout.prefs.tools_on);
             if tool == Tool::FetchTimer {
                 cx.touch();
+            }
+            if tool == Tool::Calendar {
+                // Turned back on, it looks from then: what fell due while
+                // it was off isn't sent in a burst.
+                *CALENDAR_LOOKED.lock().unwrap_or_else(|p| p.into_inner()) = None;
             }
         }
         Setting::Text(key, written) => {
@@ -303,17 +308,9 @@ pub fn apply(prefs: &Prefs) {
     live_watch::on_sent(on(Tool::MessageStats).then_some(message_stats::sent as fn()));
 }
 
-/// A token hard to guess: 32 hex digits from the system's randomness, as
-/// the standard library's hasher keys take it.
+/// A token that can't be guessed: 32 hex digits.
 fn new_token() -> String {
-    use std::hash::{BuildHasher, Hasher};
-    let mut token = String::with_capacity(32);
-    for _ in 0..2 {
-        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-        hasher.write_u128(Instant::now().elapsed().as_nanos());
-        write!(token, "{:016x}", hasher.finish()).ok();
-    }
-    token
+    backcord_core::mr2_webshare::new_key()
 }
 
 // Plugin Stars.
@@ -471,7 +468,7 @@ pub fn subscriptions(prefs: &Prefs) -> Vec<Subscription<Message>> {
             .push(iced::time::every(Duration::from_secs(20)).map(|_| Message::ToolJob(Job::Tick)));
     }
     let token = text_of(prefs, "socket_token").trim().to_owned();
-    if is_on(prefs, Tool::Socket) && token.len() >= 16 {
+    if is_on(prefs, Tool::Socket) && listens_with(&token) {
         let port = port(prefs, "socket_port", SOCKET_PORT);
         subscriptions.push(
             Subscription::run_with((port, token), |(port, token)| listen(*port, token.clone()))
@@ -479,6 +476,12 @@ pub fn subscriptions(prefs: &Prefs) -> Vec<Subscription<Message>> {
         );
     }
     subscriptions
+}
+
+/// Whether `token` is one Socket and the MCP server listen with: long enough,
+/// and not one that didn't open, which a copy of the settings' file says.
+pub fn listens_with(token: &str) -> bool {
+    token.trim().len() >= 16 && !backcord_core::backcord_discord::kept_secrets::is_sealed(token)
 }
 
 /// Socket's port unless set otherwise.
@@ -571,8 +574,10 @@ pub enum Job {
     ObsAnswered(Result<String, String>),
     /// Plugin from URL: the download, what came, and Install.
     FetchPlugin,
-    PluginFetched(Result<plugin_url::Fetched, String>),
+    /// The address it was asked of, and what came.
+    PluginFetched(String, Result<plugin_url::Fetched, String>),
     InstallPlugin,
+    PluginInstalled(Result<String, String>),
     /// Plugin from URL's Cancel: the download is let go, the dialog empty.
     CancelPlugin,
     /// Search Utility: the words searched where, by its place in
@@ -698,13 +703,19 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
             if !is_on(prefs, Tool::WebhookSend) {
                 return Task::none();
             }
+            // One going already: a double click doesn't post it twice.
+            if text_of(prefs, "~webhook_status") == tr("Sending...") {
+                return Task::none();
+            }
             let address = text_of(prefs, "webhook_url").trim().to_owned();
+            let going = text_of(prefs, "~webhook_content").to_owned();
             let post = webhook_send::Post {
                 content: text_of(prefs, "~webhook_content").to_owned(),
                 username: text_of(prefs, "webhook_username").to_owned(),
                 avatar_url: text_of(prefs, "webhook_avatar").to_owned(),
                 embed: embed(prefs),
             };
+            status(app, "~webhook_going", going);
             status(app, "~webhook_status", tr("Sending...").to_owned());
             Task::perform(webhook_send::send(address, post), |done| {
                 Message::ToolJob(Job::WebhookSent(done))
@@ -714,7 +725,11 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
             Ok(()) => {
                 let prefs = &mut app.layout.prefs;
                 let address = text_of(prefs, "webhook_url").to_owned();
-                let content = text_of(prefs, "~webhook_content").trim().to_owned();
+                let gone = prefs
+                    .tools_text
+                    .remove("~webhook_going")
+                    .unwrap_or_default();
+                let content = gone.trim().to_owned();
                 let title = text_of(prefs, "embed_title").trim().to_owned();
                 let what = if content.is_empty() { title } else { content };
                 let mut history: Vec<(u64, String, String)> =
@@ -732,7 +747,10 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
                     "webhook_history".into(),
                     serde_json::to_string(&history).unwrap_or_default(),
                 );
-                prefs.tools_text.remove("~webhook_content");
+                // What was written since stays.
+                if text_of(prefs, "~webhook_content") == gone {
+                    prefs.tools_text.remove("~webhook_content");
+                }
                 status(app, "~webhook_status", tr("Sent.").to_owned());
                 let cx = crate::ctx::cx!(app);
                 keep_text(&cx);
@@ -803,13 +821,23 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
                     (collected.members, words)
                 }
                 // Not connected: the member list's loaded rows, as before.
-                Err(why) => match app.client.state().members.clone() {
-                    Some(Ok(members)) => (
-                        members.to_vec(),
-                        t(format!("Couldn't collect every member: {why}")),
-                    ),
-                    _ => return notice(t(format!("Couldn't collect every member: {why}"))),
-                },
+                Err(why) => {
+                    let state = app.client.state();
+                    // The members listed are the open channel's: another
+                    // server's, once that one is left.
+                    let here = state
+                        .selected
+                        .as_deref()
+                        .and_then(backcord_core::discord::parse_room)
+                        .is_some_and(|(open, _)| open == guild);
+                    match state.members.clone() {
+                        Some(Ok(members)) if here => (
+                            members.to_vec(),
+                            t(format!("Couldn't collect every member: {why}")),
+                        ),
+                        _ => return notice(t(format!("Couldn't collect every member: {why}"))),
+                    }
+                }
             };
             status(app, "~member_export_status", words);
             export_members(members, place, Some(guild), with_profiles)
@@ -883,11 +911,17 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
             }
             *FETCHED.lock().unwrap_or_else(|p| p.into_inner()) = None;
             status(app, "~plugin_status", tr("Downloading...").to_owned());
-            Task::perform(plugin_url::fetch(address), |done| {
-                Message::ToolJob(Job::PluginFetched(done))
+            status(app, "~plugin_fetching", address.clone());
+            Task::perform(plugin_url::fetch(address.clone()), move |done| {
+                Message::ToolJob(Job::PluginFetched(address, done))
             })
         }
-        Job::PluginFetched(done) => {
+        Job::PluginFetched(address, done) => {
+            // Cancelled, or another asked for since.
+            if text_of(prefs, "~plugin_fetching") != address {
+                return Task::none();
+            }
+            app.layout.prefs.tools_text.remove("~plugin_fetching");
             match done {
                 Ok(fetched) => {
                     status(
@@ -908,17 +942,37 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
             let Some(fetched) = FETCHED.lock().unwrap_or_else(|p| p.into_inner()).take() else {
                 return Task::none();
             };
-            let words = match plugin_url::install(&fetched) {
+            status(
+                app,
+                "~plugin_status",
+                tr("Installing the plugin...").to_owned(),
+            );
+            app.layout.prefs.tools_text.remove("~plugin_url");
+            // It unpacks and copies files: not on the window's thread.
+            Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || plugin_url::install(&fetched))
+                        .await
+                        .unwrap_or_else(|error| Err(error.to_string()))
+                },
+                |done| Message::ToolJob(Job::PluginInstalled(done)),
+            )
+        }
+        Job::PluginInstalled(done) => {
+            let words = match done {
                 Ok(id) => t(format!("Installed {id}: turn it on in Custom Plugins.")),
                 Err(why) => t(why),
             };
-            status(app, "~plugin_status", words.clone());
-            app.layout.prefs.tools_text.remove("~plugin_url");
+            // Another download asked for meanwhile keeps its own words.
+            if text_of(prefs, "~plugin_status") == tr("Installing the plugin...") {
+                status(app, "~plugin_status", words.clone());
+            }
             Task::done(Message::RiskyNotice(words))
         }
         Job::CancelPlugin => {
             *FETCHED.lock().unwrap_or_else(|p| p.into_inner()) = None;
             app.layout.prefs.tools_text.remove("~plugin_url");
+            app.layout.prefs.tools_text.remove("~plugin_fetching");
             app.layout.prefs.tools_text.remove("~plugin_status");
             app.sync()
         }
@@ -956,9 +1010,6 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
         }
         Job::Tick => {
             if !is_on(prefs, Tool::Calendar) {
-                // Turned back on, it looks from then: what fell due while
-                // it was off isn't sent in a burst.
-                *CALENDAR_LOOKED.lock().unwrap_or_else(|p| p.into_inner()) = None;
                 return Task::none();
             }
             let now = calendar::now();
@@ -1697,12 +1748,12 @@ impl<'a> Page<'a> {
                         tr("Copy Token"),
                         Kind::Plain,
                         (!token.is_empty()).then(|| {
-                            Message::Settings(Event::CopyText(token.to_owned(), "Copied"))
+                            Message::Settings(Event::CopySecret(token.to_owned(), "Copied"))
                         }),
                     )
                     .into(),
                 );
-                if token.trim().len() < 16 {
+                if !listens_with(token) {
                     options.push(form::note(
                         theme,
                         tr("It listens only once it has a token."),
@@ -1871,6 +1922,15 @@ mod tests {
             prefs.tools_on.insert(tool.key().to_owned(), true);
             assert!(is_on(&prefs, tool));
         }
+    }
+
+    /// A token sealed on another computer is written in the settings' file,
+    /// so anyone with a copy of it could have signed in with it.
+    #[test]
+    fn a_token_that_didnt_open_lets_no_one_in() {
+        assert!(listens_with("0123456789abcdef"));
+        assert!(!listens_with("  short  "));
+        assert!(!listens_with("bck-sealed-1:AAAAAAAAAAAAAAAA"));
     }
 
     #[test]

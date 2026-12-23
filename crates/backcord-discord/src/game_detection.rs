@@ -33,6 +33,12 @@ fn interval() -> Duration {
     }
 }
 
+/// The system's build number, as Windows counts it: 26200, say. None
+/// where the kernel's version isn't a number alone.
+pub fn system_build() -> Option<u32> {
+    System::kernel_version()?.parse().ok()
+}
+
 /// Discord's list of the games it detects, read anew, with each that has
 /// a Windows executable, for BadgeFarmer.
 pub(crate) async fn windows_games(api: &Api) -> Result<Vec<crate::badge_farm::FarmGame>> {

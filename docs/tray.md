@@ -13,13 +13,33 @@ it as the account panel's menu does, Forever); Mute and Deafen, ticked while on,
 which toggle as the account panel's buttons do (in a call, or for the next one
 out of one); Disable All Notification Sounds, ticked while on, which toggles as
 Settings → Notifications' switch does; Disconnect during a call; Settings, which opens the window on
-Settings; and Quit. The labels follow BACKCORD's language.
+Settings; Check for updates, which opens About and looks, in a build that
+finds its own; and Quit. The labels follow BACKCORD's language.
 
 Settings → Advanced has "Close to tray", on unless turned off
 (`close_to_tray` in `layout.json`). Off, or with no tray to show the icon,
 closing the window quits BACKCORD; the setting's description
 says when there's no tray. A tray that starts after BACKCORD, or comes back,
 still gets the icon.
+
+## The taskbar's menu
+
+On Windows a right click on BACKCORD's taskbar button lists up to six
+conversations under Recent, those opened last and then the latest DMs, and
+under them Mute or unmute, Deafen or undeafen, and the four statuses
+(`jump_list.rs` makes the list, `src/jump_list.rs` hands it to Windows, on
+a thread of its own, once the conversations changed). Windows keeps the
+list in a file and shows it whoever sits there, so it names no conversation
+while App Lock is on or Stream Proof hides them, or with Settings →
+Notifications → "Recent conversations in the taskbar's menu"
+(`taskbar_places`, on unless turned off) off. One removed from the list in
+Windows stays off it until it's opened again or BACKCORD starts anew. An
+account's window of its own leaves the list to the main window.
+
+Each row starts BACKCORD with `--open-link` or `--jump WORD` (`mute`,
+`deafen`, `online`, `idle`, `dnd`, `invisible`) on the same
+`--data-dir`, which that start hands to the BACKCORD running, without
+bringing its window forward for a word. With none running, it opens.
 
 ## Starting again
 
@@ -201,7 +221,8 @@ winit, on a hidden window of the UI thread, whose messages winit's loop
 dispatches. A left click opens BACKCORD; a right click shows the menu at the
 pointer with `TrackPopupMenu`. When Explorer starts again it sends
 `TaskbarCreated`, and BACKCORD adds the icon again. If the notification area
-won't take the icon, closing quits.
+won't take the icon, closing quits; BACKCORD offers it again each time what
+the icon shows changes.
 
 The bar is a cross-build and Wine (`scripts/build-windows`, see
 [the Windows beta](windows-beta.md)). On real Windows, check:

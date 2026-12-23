@@ -5,7 +5,7 @@
 use std::{
     collections::{HashMap, HashSet},
     pin::Pin,
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
 };
 
 use tokio::time::{Duration, Instant, Sleep};
@@ -19,6 +19,12 @@ const ACK_DELAY: Duration = Duration::from_secs(1);
 const ACK_TRIES: u32 = 5;
 const ACK_RETRY: Duration = Duration::from_secs(2);
 const ACK_GAP: Duration = Duration::from_millis(300);
+
+/// The reads acknowledged on their own whose request hasn't ended, by
+/// channel: a newer read, or a mark-unread, takes its channel's out, so an
+/// older one sent again doesn't overtake it. Shared by the sessions: one
+/// that ends with its connection leaves its last read to be sent again.
+static ALONE: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Mutex::default);
 
 pub(super) struct ReadAcks {
     api: Arc<Api>,
@@ -50,6 +56,7 @@ impl ReadAcks {
             self.at.as_mut().reset(Instant::now() + ACK_DELAY);
         }
         lock(&self.withdrawn).remove(&channel);
+        lock(&ALONE).remove(&channel);
         self.waiting.insert(channel, message);
     }
 
@@ -57,6 +64,7 @@ impl ReadAcks {
     /// as one marked unread since.
     pub(super) fn forget(&mut self, channel: &str) {
         self.waiting.remove(channel);
+        lock(&ALONE).remove(channel);
         lock(&self.withdrawn).insert(channel.to_owned());
     }
 
@@ -81,9 +89,14 @@ impl ReadAcks {
         }
         if let [(channel, message)] = reads.as_slice() {
             let (api, channel, message) = (self.api.clone(), channel.clone(), message.clone());
+            lock(&ALONE).insert(channel.clone(), message.clone());
             runtime.spawn(async move {
-                if let Err(error) = api.ack(&channel, &message).await {
+                if let Err(error) = ack_alone(&api, &channel, &message, ACK_RETRY).await {
                     tracing::warn!(%error, "could not mark a Discord channel read");
+                }
+                let mut alone = lock(&ALONE);
+                if alone.get(&channel) == Some(&message) {
+                    alone.remove(&channel);
                 }
             });
             return;
@@ -124,6 +137,26 @@ impl ReadAcks {
     }
 }
 
+/// Acknowledges `message` in `channel`, once more after `wait` when the
+/// network failed, unless the channel's was taken out of [`ALONE`] meanwhile.
+async fn ack_alone(api: &Api, channel: &str, message: &str, wait: Duration) -> anyhow::Result<()> {
+    let Err(error) = api.ack(channel, message).await else {
+        return Ok(());
+    };
+    // Discord's refusal stands.
+    if error.downcast_ref::<reqwest::Error>().is_none() {
+        return Err(error);
+    }
+    tokio::time::sleep(wait).await;
+    let current = lock(&ALONE)
+        .get(channel)
+        .is_some_and(|newest| newest == message);
+    if !current {
+        return Ok(());
+    }
+    api.ack(channel, message).await
+}
+
 /// A session that ends (a dropped connection, the app closing) sends the
 /// reads still waiting their second, so they reach Discord and the
 /// account's other devices rather than staying read here alone.
@@ -137,4 +170,69 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    use super::*;
+
+    /// A server that drops the first request without an answer and takes
+    /// the rest, counting them.
+    async fn flaky() -> (Api, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut read = vec![];
+                // The body ends with its JSON's brace.
+                while !read.ends_with(b"}") {
+                    let mut chunk = [0; 4096];
+                    let got = socket.read(&mut chunk).await.unwrap();
+                    assert!(got > 0, "the request was cut short");
+                    read.extend_from_slice(&chunk[..got]);
+                }
+                if count.fetch_add(1, Ordering::Relaxed) > 0 {
+                    socket
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}",
+                        )
+                        .await
+                        .unwrap();
+                }
+            }
+        });
+        let mut api = Api::anonymous().unwrap();
+        api.base = format!("http://{address}/api/v9");
+        (api, asked)
+    }
+
+    #[tokio::test]
+    async fn a_read_the_network_lost_goes_once_more() {
+        let (api, asked) = flaky().await;
+        lock(&ALONE).insert("lost".into(), "5".into());
+        ack_alone(&api, "lost", "5", Duration::from_millis(1))
+            .await
+            .unwrap();
+        assert_eq!(asked.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test]
+    async fn an_older_read_doesnt_overtake_a_newer() {
+        let (api, asked) = flaky().await;
+        lock(&ALONE).insert("newer".into(), "6".into());
+        ack_alone(&api, "newer", "5", Duration::from_millis(1))
+            .await
+            .unwrap();
+        assert_eq!(asked.load(Ordering::Relaxed), 1);
+    }
 }

@@ -25,9 +25,11 @@ use crate::{
     theme::rgb,
 };
 
-use rows::top_space;
+pub(crate) use rows::top_space;
 
 pub mod clocks;
+mod flash;
+pub mod fresh;
 pub mod keys;
 pub mod picks;
 mod rows;
@@ -37,7 +39,8 @@ pub mod view;
 
 pub use clocks::{Clock, Clocks};
 pub use rows::{
-    Edge, EmbedText, Intro, Laid, Marks, RowLook, body_of, row_height, row_looks, same_text,
+    Edge, EmbedText, Intro, Laid, Marks, RowLook, body_of, changed_height, row_height, row_looks,
+    same_text,
 };
 
 /// The timeline's scrollable, for the app's scroll tasks.
@@ -46,6 +49,8 @@ pub const TIMELINE: &str = "timeline";
 pub const ASK_EVERY: Duration = Duration::from_millis(50);
 /// How long a message jumped to stays tinted.
 const JUMP_LIT: Duration = Duration::from_secs(2);
+/// How long a code block's Copy says it copied.
+const COPIED: Duration = Duration::from_millis(1500);
 /// How long the date over the timeline stays after it last scrolled.
 const DATE_PILL: Duration = Duration::from_millis(1500);
 
@@ -81,6 +86,14 @@ const INTRO_DIRECT: f32 = 276.0;
 /// back to the present.
 const UNREAD_BAR: f32 = 34.0;
 const PRESENT_BAR: f32 = 50.0;
+/// The conversation's width from which that pill has room for its words
+/// beside both its buttons, back to the present and to a reply.
+const BOTH_WAYS: f32 = 580.0;
+/// The same width with one button.
+const ONE_WAY: f32 = 440.0;
+/// The least distance from the newest message, in pixels, from which that
+/// pill shows over messages all loaded.
+const FAR_UP: f32 = 2000.0;
 /// A message that calls on this account or replies to it: the theme's
 /// `mention_highlight` (Discord's gold, #ea9800 at 8.6%, as measured on
 /// its dark theme), a little stronger under the pointer (11%), with a 2 px
@@ -92,11 +105,8 @@ const MENTIONED_HOVER: f32 = 0x1c as f32 / 0x16 as f32;
 const REPLY_TARGET_HOVER: f32 = 0x35 as f32 / 0x2b as f32;
 /// The marigold edge down the message the keys are stepping on.
 const KEYED_EDGE: f32 = 3.0;
-/// A file's card's height, and an embed's text, for estimates.
+/// A file's card's height, for estimates.
 const FILE_CARD: f32 = 58.0;
-const EMBED: f32 = 90.0;
-/// An embed's pictures' room, for estimates.
-const EMBED_ROOM: f32 = 400.0;
 /// A message's thread's chip, for estimates.
 const THREAD_CHIP: f32 = 44.0;
 /// The body font's average advance at 15 px, for wrapping estimates.
@@ -120,6 +130,8 @@ pub struct LanePlace {
 /// scrolled, and the selection across its messages and the thread's.
 pub struct Timeline {
     pub messages: crate::app::Messages,
+    /// What just came into them.
+    pub fresh: fresh::Fresh,
     /// Each row's height and, one longer, where each row starts; what each
     /// row shows beyond its message; the history's edge above the first.
     pub heights: Vec<f32>,
@@ -135,6 +147,16 @@ pub struct Timeline {
     pub jumped: Option<(String, u64)>,
     pub unread_jumped: u64,
     pub jump_lit: Option<String>,
+    /// The code last copied from a block, whose Copy says so a moment, and
+    /// how many were, to tell its timer from an earlier one's.
+    pub copied_code: Option<String>,
+    pub copies: u64,
+    /// The replies whose quotes were clicked, by item, each with the
+    /// message it quotes, the last clicked last: Back to reply goes back
+    /// through them. And whether the last quoted message has shown for
+    /// its tint's while, after which scrolling back lets its reply go.
+    pub came_from: Vec<(Arc<str>, String)>,
+    pub back_ready: bool,
     /// When the view last scrolled away from the end, while the date
     /// over it shows, and whether a timer to take it away is on its way.
     pub scrolled_at: Option<std::time::Instant>,
@@ -147,6 +169,9 @@ pub struct Timeline {
     pub marks_for: (Option<String>, Option<String>),
     /// The history's edge changed since the rows' heights were worked out.
     pub edge_changed: bool,
+    /// The edge's height as those heights hold it over the first message
+    /// (`scroll.rs` finds the message under it by this).
+    pub edge_laid: f32,
     /// The viewport: its distance from the end, which the scrollable
     /// (anchored to the bottom) keeps as rows come, its height and width,
     /// and whether it's at the end.
@@ -175,6 +200,9 @@ pub struct Timeline {
     /// row at the view's top and how far into it. The next window's list
     /// goes back there as it first says where it is.
     pub left_at: Option<(String, f32)>,
+    /// Where the conversations left were read, and the one opened being
+    /// gone back to.
+    pub places: scroll::Places,
     /// The selection, where it started and where it goes to, and whether
     /// the button is still down.
     pub selection: Option<(
@@ -192,6 +220,9 @@ pub struct Timeline {
     /// by item, and how far into it: earlier history coming above moves
     /// the start with its row.
     pub box_from: Option<(Arc<str>, f32)>,
+    /// The height that was over that message in its row as the box started
+    /// (`scroll::over_message`).
+    pub box_over: f32,
     /// The times the rows show, and their timers.
     pub clocks: Clocks,
     /// The Discord messages the rows link to, laid out for their cards.
@@ -220,6 +251,55 @@ impl Timeline {
             .position(|message| message.item == item)
     }
 
+    /// The reply whose quote was followed here, by item: once the message
+    /// it quotes shows, and while the reply itself is out of view.
+    pub fn origin(&self) -> Option<&Arc<str>> {
+        let (from, to) = self.came_from.last()?;
+        let arrived = self.back_ready || self.jump_lit.as_ref() == Some(to);
+        (arrived && !self.shows(from)).then_some(from)
+    }
+
+    /// Whether the newest messages are far below the view, so a way back to
+    /// them shows though they're loaded: three views, and no less than a
+    /// long message or two.
+    pub fn far_up(&self) -> bool {
+        !self.at_end && self.from_end > (self.height * 3.0).max(FAR_UP)
+    }
+
+    /// Whether any of the message `item` is in view.
+    fn shows(&self, item: &str) -> bool {
+        let (first, last) = self.in_view(0.0);
+        self.messages
+            .iter()
+            .take(last)
+            .skip(first)
+            .any(|message| message.item == item)
+    }
+
+    /// The list scrolled: a reply back in view needs no way back to it,
+    /// nor does any once the newest messages are reached.
+    fn let_origins_go(&mut self, detached: bool) {
+        if !self.back_ready {
+            return;
+        }
+        if self.at_end && !detached {
+            self.forget_origins();
+        } else if self
+            .came_from
+            .last()
+            .is_some_and(|(from, _)| self.shows(from))
+        {
+            self.came_from.pop();
+            self.back_ready = false;
+        }
+    }
+
+    /// No way back to a reply shows any more.
+    pub fn forget_origins(&mut self) {
+        self.came_from.clear();
+        self.back_ready = false;
+    }
+
     /// The timeline's whole height.
     pub fn total_height(&self) -> f32 {
         self.tops.last().copied().unwrap_or(0.0)
@@ -240,6 +320,24 @@ impl Timeline {
         (index, top)
     }
 
+    /// The row that stays put as rows measure taller or shorter than they
+    /// were estimated, by index, and the view's top: the message just
+    /// jumped to while any of it is in view, so what's built over it
+    /// doesn't push it away; else the row at the view's top. There must be
+    /// messages.
+    pub fn anchor_row(&self) -> (usize, f32) {
+        let (index, top) = self.top_row();
+        let lit = self.jump_lit.as_deref().and_then(|item| {
+            let (first, last) = self.in_view(0.0);
+            (first..last).find(|&index| {
+                self.messages
+                    .get(index)
+                    .is_some_and(|message| message.item == item)
+            })
+        });
+        (lit.unwrap_or(index), top)
+    }
+
     /// The room above a short history held down to the list's foot, as
     /// the list was last laid out.
     pub fn lead(&self) -> f32 {
@@ -250,6 +348,7 @@ impl Timeline {
     pub fn new(height: f32, width: f32) -> Self {
         Self {
             messages: Default::default(),
+            fresh: Default::default(),
             heights: Vec::new(),
             tops: vec![0.0],
             looks: Vec::new(),
@@ -259,11 +358,16 @@ impl Timeline {
             jumped: None,
             unread_jumped: 0,
             jump_lit: None,
+            copied_code: None,
+            copies: 0,
+            came_from: Vec::new(),
+            back_ready: false,
             scrolled_at: None,
             pill_due: false,
             pressed_link: None,
             marks_for: (None, None),
             edge_changed: false,
+            edge_laid: 0.0,
             from_end: 0.0,
             height,
             width,
@@ -274,11 +378,13 @@ impl Timeline {
             delete_held: false,
             latest_due: false,
             left_at: None,
+            places: Default::default(),
             selection: None,
             selecting: false,
             picked: Vec::new(),
             boxing: None,
             box_from: None,
+            box_over: 0.0,
             clocks: Clocks::default(),
             linked: Default::default(),
             translations: Default::default(),
@@ -370,7 +476,7 @@ pub enum Event {
     /// The timeline's rows built took other heights than they were given.
     Measured(Vec<(u64, f32)>),
     /// The history's Earlier messages button; the jump bars; a jump's
-    /// tint fading.
+    /// tint fading, by its message and the jump's count.
     Earlier,
     /// Newer messages after a window of older ones.
     Later,
@@ -378,7 +484,11 @@ pub enum Event {
     /// The banner's Mark as read.
     MarkRead,
     JumpPresent,
-    JumpFaded(String),
+    JumpFaded(String, u64),
+    /// A reply's quote was clicked: the reply, by its item, and the
+    /// message it quotes. Back to reply then goes back to the reply.
+    JumpQuoted(Arc<str>, String),
+    JumpBack,
     /// The date over the timeline may go: it does once it's still long
     /// enough.
     PillFaded,
@@ -402,6 +512,8 @@ pub enum Event {
     RowLink(String),
     /// A code block's Copy: its code to the clipboard.
     CopyCode(String),
+    /// The code copied, by its count, no longer says so.
+    CopyShown(u64),
     /// The X over a message's embeds, by its item: asked first, unless
     /// Shift is held.
     RemoveEmbeds(String),
@@ -429,6 +541,13 @@ pub enum Event {
     PublishBump(Option<String>),
     /// The button on a message's card for the invite with this code.
     JoinInvite(String),
+    /// Interested on a message's card for the scheduled event with this
+    /// id, or no longer.
+    Interested(String),
+    /// A soundboard sound a message carries was clicked, by its id and how
+    /// loud it plays, from 0 to 100; and it couldn't be played.
+    PlaySound(String, u8),
+    SoundFailed,
     /// Join on a Rich Presence invite's card.
     JoinGame(Arc<backcord_core::chat::GameInvite>),
     /// Ctrl and a click on a message, by its item: picked with the others,
@@ -449,8 +568,23 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Scrolled(viewport) => {
             let top = app.timeline.view_top();
+            // Another width wraps every row anew, and works out all their
+            // heights again: what's read stays put through it. A window
+            // opened again goes back to its own place instead.
+            let wrapped = (viewport.bounds().width - app.timeline.width).abs() > 1.0
+                && app.timeline.left_at.is_none();
+            let reading = if wrapped { scroll::reading(app) } else { None };
             let scrolled = app.timeline_scrolled(viewport);
-            Task::batch([scrolled, scroll::date_pill(app, top)])
+            let kept = if reading.is_some() {
+                let kept = scroll::keep_reading(app, reading);
+                app.timeline.at_end = app.timeline.from_end <= 2.0;
+                Task::batch([kept, app.report()])
+            } else {
+                Task::none()
+            };
+            let detached = app.client.state().detached;
+            app.timeline.let_origins_go(detached);
+            Task::batch([scrolled, kept, scroll::date_pill(app, top)])
         }
         Event::Measured(heights) => scroll::measured(app, heights),
         Event::Earlier => {
@@ -471,14 +605,46 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             app.sync()
         }
-        Event::JumpPresent => {
-            app.timeline.latest_due = true;
-            app.client.dispatch(Action::JumpToPresent);
+        Event::JumpPresent => scroll::to_present(app),
+        Event::JumpQuoted(from, to) => {
+            // A reply in the thread beside isn't the channel's to go back to.
+            if app
+                .timeline
+                .messages
+                .iter()
+                .any(|message| message.item.as_str() == &*from)
+            {
+                app.timeline.came_from.push((from, to.clone()));
+                app.timeline.back_ready = false;
+            }
+            app.client.dispatch(Action::Jump(to));
             app.sync()
         }
-        Event::JumpFaded(item) => {
-            if app.timeline.jump_lit.as_ref() == Some(&item) {
+        Event::JumpBack => {
+            let Some((from, _)) = app.timeline.came_from.pop() else {
+                return Task::none();
+            };
+            app.timeline.back_ready = false;
+            app.client.dispatch(Action::Jump(from.to_string()));
+            app.sync()
+        }
+        Event::JumpFaded(item, count) => {
+            // Jumped to again meanwhile, it's tinted anew, for as long.
+            let again = app
+                .timeline
+                .jumped
+                .as_ref()
+                .is_some_and(|(to, last)| *to == item && *last != count);
+            if !again && app.timeline.jump_lit.as_ref() == Some(&item) {
                 app.timeline.jump_lit = None;
+                if app
+                    .timeline
+                    .came_from
+                    .last()
+                    .is_some_and(|(_, to)| *to == item)
+                {
+                    app.timeline.back_ready = true;
+                }
             }
             Task::none()
         }
@@ -503,7 +669,23 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Some(row) => crate::message::open_author(app, row),
             None => Task::none(),
         },
-        Event::CopyCode(code) => iced::clipboard::write(code),
+        Event::CopyCode(code) => {
+            app.timeline.copied_code = Some(code.clone());
+            app.timeline.copies += 1;
+            Task::batch([
+                iced::clipboard::write(code),
+                crate::after(
+                    COPIED,
+                    Message::Timeline(Event::CopyShown(app.timeline.copies)),
+                ),
+            ])
+        }
+        Event::CopyShown(count) => {
+            if app.timeline.copies == count {
+                app.timeline.copied_code = None;
+            }
+            Task::none()
+        }
         Event::ToggleMedia(item) => {
             crate::menus::toggle_hidden_media(app, &item);
             Task::none()
@@ -602,6 +784,12 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.client.dispatch(Action::JoinFromInviteCard(code));
             app.sync()
         }
+        Event::Interested(event) => {
+            app.client.dispatch(Action::ToggleEventCard(event));
+            app.sync()
+        }
+        Event::PlaySound(id, volume) => crate::message::play_sound(app, &id, volume),
+        Event::SoundFailed => crate::message::sound_failed(app),
         Event::JoinGame(invite) => {
             app.client.dispatch(if invite.listen {
                 Action::ListenAlong {

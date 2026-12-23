@@ -137,11 +137,11 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
                     block = block.push(
                         text(t(format!("Listed as a scam: {scam}")))
                             .size(13)
-                            .color(theme.danger),
+                            .color(theme.danger_text),
                     );
                 }
                 for warning in &report.warnings {
-                    block = block.push(text(tr(warning)).size(12).color(theme.danger));
+                    block = block.push(text(tr(warning)).size(12).color(theme.danger_text));
                 }
                 if let Some(why) = report.failed {
                     block = block.push(text(tr(why)).size(12).color(theme.muted));

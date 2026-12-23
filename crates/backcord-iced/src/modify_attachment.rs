@@ -41,6 +41,8 @@ pub struct Shown {
     pub spoiler: bool,
     /// A picture, which takes a description.
     image: bool,
+    /// A GIF, which may move.
+    moves: bool,
     /// Encrypted Archives' password, as it's typed.
     pub zip_password: String,
 }
@@ -83,6 +85,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 description: file.description.clone(),
                 spoiler: file.spoiler,
                 image: file.image,
+                moves: file
+                    .path
+                    .extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("gif")),
                 zip_password: String::new(),
             });
             operation::focus(NAME_FIELD)
@@ -187,12 +193,18 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
             .into(),
         );
     }
-    // Image Markup, in Plugins: the picture cut and drawn on.
-    if shown.image && crate::mq1::markup(&ctx.layout.prefs) {
+    // Edit Image: the picture cut and turned, and with Image Markup, in
+    // Plugins, drawn on. It's written as a still, so a GIF isn't offered it.
+    let draws = crate::mq1::markup(&ctx.layout.prefs);
+    if shown.image && (draws || !shown.moves) {
         body.push(
             action(
                 theme,
-                tr("Crop and Draw…"),
+                if draws {
+                    tr("Crop and Draw…")
+                } else {
+                    tr("Crop and Rotate…")
+                },
                 Kind::Plain,
                 Some(Message::Mq1(crate::mq1::Event::Markup(
                     crate::mq1_markup::Event::Open(shown.aside, shown.index),

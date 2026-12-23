@@ -32,6 +32,8 @@ pub enum TrayChoice {
     Sounds,
     /// Open the window on Settings.
     Settings,
+    /// Check for updates, on About.
+    Updates,
     /// Set the account's status.
     Status(TrayStatus),
 }
@@ -88,6 +90,45 @@ pub struct TrayShown {
     pub sounds_off: bool,
     /// The account's status, with Discord online; the menu offers the others.
     pub status: Option<TrayStatus>,
+    /// This build finds its own updates: the menu offers to check.
+    pub updates: bool,
+}
+
+/// How a start hands the running BACKCORD what the taskbar's menu was asked
+/// for (`--jump`), its word after it. A link from outside is never one: they
+/// come only as Discord's own.
+pub const JUMP_LINK: &str = "backcord:jump/";
+
+/// What a word of the taskbar's menu does, as the tray's menu does it.
+pub fn jump_choice(word: &str) -> Option<TrayChoice> {
+    match word {
+        "mute" => Some(TrayChoice::Mute),
+        "deafen" => Some(TrayChoice::Deafen),
+        _ => TrayStatus::ALL
+            .into_iter()
+            .find(|status| status.key() == word)
+            .map(TrayChoice::Status),
+    }
+}
+
+/// A row of the taskbar's menu: its words, and what BACKCORD is started with
+/// for it. Without arguments, a line between rows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct JumpRow {
+    pub label: String,
+    pub arguments: Vec<String>,
+}
+
+/// The menu of BACKCORD's taskbar button, Windows' jump list
+/// (`jump_list.rs`): the places opened last under `heading`, and the tasks.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct JumpList {
+    pub heading: String,
+    pub places: Vec<JumpRow>,
+    /// The first place is the conversation opened last, so one taken off
+    /// the list by hand may come back.
+    pub opened: bool,
+    pub tasks: Vec<JumpRow>,
 }
 
 /// What the desktop said, for the window to act on.
@@ -127,6 +168,14 @@ pub enum Heard {
     Drag(Drag),
     /// Taskbar Call Buttons: one of them was clicked.
     Thumbar(ThumbarButton),
+    /// One of the system's settings changed, or a window was made, which
+    /// hears of them from then on (`App::system_changed`).
+    System,
+    /// Windows was locked, or the computer goes to sleep.
+    Left,
+    /// The graphics card's driver reset or was updated: nothing is drawn
+    /// until the windows are made again (`App::gpu_lost`).
+    GpuLost,
 }
 
 /// What Taskbar Call Buttons' buttons show, in a call: whether Mute and
@@ -185,6 +234,12 @@ pub type Tell = Arc<dyn Fn(Heard) + Send + Sync>;
 /// the desktop's logical pixels, as [`Drag::Moved`].
 pub trait PointerAt: Send + Sync {
     fn at(&self) -> Option<(f64, f64)>;
+
+    /// Whether Shift is held, which the window isn't told while another
+    /// app's drag has the keys; none where the platform won't say.
+    fn shift(&self) -> Option<bool> {
+        None
+    }
 }
 
 /// The "conversation" of the notification of a newer release: opening it
@@ -201,13 +256,20 @@ pub trait Tray {
 
 /// Shows desktop notifications.
 pub trait Notifier {
-    /// `text` says what the message says, rather than only who wrote.
-    fn show(&self, alert: Alert, text: bool);
+    /// `text` says what the message says, rather than only who wrote;
+    /// `long` keeps it up longer, where the desktop can.
+    fn show(&self, alert: Alert, text: bool, long: bool);
     /// The conversation `room` was read: its notifications go from the
     /// notification center, and its count starts again.
     fn read(&self, room: &str) {
         let _ = room;
     }
+    /// The call in `room` stopped ringing here: its notification goes.
+    fn rung(&self, room: &str) {
+        let _ = room;
+    }
+    /// Every notification goes, as App Lock shuts.
+    fn clear(&self) {}
 }
 
 /// What About shows of the releases.
@@ -303,12 +365,35 @@ pub trait Desktop: Send + Sync {
     /// Taskbar Call Buttons: the buttons under the window's preview in
     /// Windows' taskbar, as `shown` says; none takes them away.
     fn thumbar(&self, _shown: Option<Thumbar>) {}
+    /// Whether the system has BACKCORD's notifications turned off, so none
+    /// it's asked for shows; false where it doesn't say.
+    fn notifications_off(&self) -> bool {
+        false
+    }
+    /// The menu of the taskbar's button, from now on (`jump_list.rs`).
+    fn jump_list(&self, _list: JumpList) {}
+    /// Whether a screen reader listens to what BACKCORD tells it.
+    fn reader_listens(&self) -> bool {
+        false
+    }
+    /// Tells the screen reader `words`, after what it's saying, or with
+    /// `latest` in place of what it hasn't got to yet.
+    fn tell_reader(&self, _words: &str, _latest: bool) {}
     /// Keep Awake in Calls: keeps the system from sleeping while idle, and
     /// with `true` the display on too; none lets both go again.
     fn keep_awake(&self, _wanted: Option<bool>) {}
     /// How many times a second the main display shows a new picture, where
     /// the system says.
     fn display_rate(&self) -> Option<u32> {
+        None
+    }
+    /// The accessibility choices the system asks every app to follow.
+    fn access(&self) -> crate::access::SystemAccess {
+        crate::access::SystemAccess::default()
+    }
+    /// Whether the system asks apps to be dark, as Windows' "Choose your
+    /// mode" has it now; none where it doesn't say (`system_theme.rs`).
+    fn dark_apps(&self) -> Option<bool> {
         None
     }
     fn notifier(&self, _root: &Path, _tell: Tell) -> Option<Box<dyn Notifier>> {
@@ -403,6 +488,11 @@ pub trait Desktop: Send + Sync {
     }
     /// Puts a picture, as it was downloaded, on the clipboard.
     fn copy_picture(&self, _bytes: Vec<u8>) {}
+    /// Puts a secret on the clipboard for a minute, out of the clipboard's
+    /// history: whether it does, else it's copied as any text.
+    fn copy_secret(&self, _text: &str) -> bool {
+        false
+    }
     /// Gives back memory freed with the window.
     fn release_memory(&self) {}
     fn updates(&self) -> Option<&dyn Updates> {

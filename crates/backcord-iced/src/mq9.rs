@@ -38,7 +38,7 @@ pub enum Event {
     Tick,
     /// Share Setup: the file made, then staged.
     ShareHere,
-    Shared(Result<PathBuf, String>),
+    Shared(String, Result<PathBuf, String>),
     /// Import Shared Setup: a file's address, then it read.
     ImportShared(String),
     SharedRead(Result<Arc<crate::settings::backup::Restore>, String>),
@@ -176,9 +176,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             notice(app, lines.join("\n"))
         }
         Event::ShareHere => {
-            if app.client.state().selected.is_none() {
+            let Some(room) = app.client.state().selected.clone() else {
                 return notice(app, tr("Open a conversation to attach it to.").to_owned());
-            }
+            };
             let root = app.client.root().to_owned();
             let pictures = text(&app.layout.prefs, plugins::SHARE_PICTURES) == "on";
             Task::perform(
@@ -187,23 +187,37 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                         .await
                         .unwrap_or_else(|error| Err(error.to_string()))
                 },
-                |made| Message::Mq9(Event::Shared(made)),
+                move |made| Message::Mq9(Event::Shared(room, made)),
             )
         }
-        Event::Shared(Ok(path)) => {
-            app.client.dispatch(Action::Stage(vec![path]));
+        Event::Shared(room, Ok(path)) => {
+            let here = app.client.state().selected.as_deref() == Some(room.as_str());
+            app.client.dispatch(Action::StageIn {
+                room,
+                paths: vec![path],
+            });
+            // In another conversation, the core says where it waits.
+            if !here {
+                return app.sync();
+            }
             notice(
                 app,
                 tr("Your setup is in the message box: send it.").to_owned(),
             )
         }
-        Event::Shared(Err(error)) | Event::SharedRead(Err(error)) => notice(app, t(error)),
+        Event::Shared(_, Err(error)) | Event::SharedRead(Err(error)) => notice(app, t(error)),
         Event::ImportShared(url) => {
             let root = app.client.root().to_owned();
             Task::perform(
                 async move {
-                    let bytes = backcord_core::backcord_discord::plugin_fetch::get(url).await?;
+                    let mut bytes = backcord_core::backcord_discord::plugin_fetch::get(url).await?;
                     tokio::task::spawn_blocking(move || {
+                        if let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&bytes)
+                            && let Some(settings) = value.get_mut("settings")
+                        {
+                            without_paths(settings);
+                            bytes = value.to_string().into_bytes();
+                        }
                         crate::settings::backup::read(&root, &bytes).map(Arc::new)
                     })
                     .await
@@ -375,8 +389,32 @@ fn without_webhooks(value: &mut serde_json::Value) {
     }
 }
 
-/// The setup to share, as Settings Backup writes it, without webhooks and,
-/// unless `pictures`, without the picture and sound files.
+/// Whether `said` names a place on a computer: a path from its root, or a
+/// share on the network, on any line of it.
+fn path_here(said: &str) -> bool {
+    crate::settings::backup::names_a_place(said)
+}
+
+/// `value` without the paths in it, at any depth: one of this computer
+/// names its person, and one in someone's setup could have Windows sign in
+/// to their server.
+fn without_paths(value: &mut serde_json::Value) {
+    use serde_json::Value;
+    match value {
+        Value::Object(keys) => {
+            keys.retain(|_, value| !value.as_str().is_some_and(path_here));
+            keys.values_mut().for_each(without_paths);
+        }
+        Value::Array(items) => {
+            items.retain(|item| !item.as_str().is_some_and(path_here));
+            items.iter_mut().for_each(without_paths);
+        }
+        _ => {}
+    }
+}
+
+/// The setup to share, as Settings Backup writes it, without webhooks, the
+/// paths on this computer and, unless `pictures`, without the picture and sound files.
 pub fn share_value(root: &Path, pictures: bool) -> serde_json::Value {
     let mut value = crate::settings::backup::export(root);
     if !pictures && let Some(keys) = value.as_object_mut() {
@@ -384,6 +422,9 @@ pub fn share_value(root: &Path, pictures: bool) -> serde_json::Value {
         keys.insert("sounds".into(), serde_json::json!({}));
     }
     without_webhooks(&mut value);
+    if let Some(settings) = value.get_mut("settings") {
+        without_paths(settings);
+    }
     value
 }
 
@@ -1044,5 +1085,19 @@ mod tests {
         without_webhooks(&mut value);
         assert_eq!(value["settings"]["mp5_text"], serde_json::json!({"x": "y"}));
         assert_eq!(value["settings"]["mq9_text"], serde_json::json!({}));
+    }
+
+    #[test]
+    fn a_shared_setup_holds_no_path() {
+        let mut value = serde_json::json!({
+            "folder": "C:\\Users\\me\\Pictures", "share": "\\\\server\\share",
+            "home": "/home/me/x", "page": "https://example.com/a", "time": "4:3",
+            "list": ["D:/x", "y"], "vst": "10 D:\\a.dll\n01 D:\\b.dll",
+        });
+        without_paths(&mut value);
+        assert_eq!(
+            value,
+            serde_json::json!({"page": "https://example.com/a", "time": "4:3", "list": ["y"]})
+        );
     }
 }

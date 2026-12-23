@@ -99,9 +99,12 @@ fn number(prefs: &Prefs, key: &str, default: u32, least: u32, most: u32) -> u32 
         .clamp(least, most)
 }
 
-/// What the plug-in was asked: on, and in this window (not a chat window).
+/// What the plug-in was asked: on, in this window (not a chat window), and
+/// no color theme in its place.
 pub fn on(prefs: &Prefs) -> bool {
-    plugins::is_on(prefs, Mr3::Background) && !crate::chatwin::is_child()
+    plugins::is_on(prefs, Mr3::Background)
+        && !crate::chatwin::is_child()
+        && !crate::colour_theme::on(prefs)
 }
 
 /// How much of it shows through the grounds, from 0 to 1.

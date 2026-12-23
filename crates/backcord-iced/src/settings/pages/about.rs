@@ -75,12 +75,12 @@ impl<'a> Page<'a> {
             card,
         ];
         parts.extend(self.updates_card());
-        if backcord_core::narrator::loquendo_built_in() {
+        if backcord_core::narrator::roberto_installed() {
             parts.push(form::title(theme, backcord_iced_kit::i18n::tr("Credits")));
             parts.push(form::card(
                 theme,
                 text(backcord_iced_kit::i18n::tr(
-                    "Voice Narrator speaks with Loquendo TTS and its voice Roberto, © Loquendo S.p.A. (now Nuance), included in BACKCORD under license.",
+                    "Voice Narrator speaks with Loquendo TTS and its voice Roberto, © Loquendo S.p.A. (now Nuance), when Windows has it.",
                 ))
                 .size(14)
                 .color(theme.secondary),
@@ -108,14 +108,17 @@ impl<'a> Page<'a> {
             UpdateStatus::Source => tr("A build from source doesn't update itself.").into(),
         };
         let mut words = column![text(headline).size(16).font(BOLD).color(theme.text)].spacing(4);
-        let note = if shown.installing {
-            shown.install_text.clone()
+        let held = crate::updates::held_by_call(self.cx.state);
+        let note = if held {
+            tr(crate::updates::AFTER_CALL).to_owned()
+        } else if shown.installing {
+            t(shown.install_text.clone())
         } else if !shown.install_error.is_empty() {
-            shown.install_error.clone()
+            t(shown.install_error.clone())
         } else if shown.status == UpdateStatus::Failed {
-            shown.error.clone()
+            t(shown.error.clone())
         } else if shown.status == UpdateStatus::Available {
-            shown.install_note.clone()
+            t(shown.install_note.clone())
         } else if !shown.manager.is_empty() {
             t(format!("{} updates this copy.", shown.manager))
         } else {
@@ -124,12 +127,20 @@ impl<'a> Page<'a> {
         if !note.is_empty() {
             let failed = !shown.installing && !shown.install_error.is_empty();
             words = words.push(text(note).size(14).color(if failed {
-                theme.danger
+                theme.danger_text
             } else {
                 theme.muted
             }));
         }
-        let button: Element<'a, Message> = if shown.installing {
+        let button: Element<'a, Message> = if held {
+            action(
+                theme,
+                tr("Leave the call and restart"),
+                Kind::Primary,
+                Some(Message::Updates(Updates::RestartNow)),
+            )
+            .into()
+        } else if shown.installing {
             action(
                 theme,
                 tr("Cancel"),

@@ -480,13 +480,25 @@ fn changed() {
         std::thread::spawn(|| {
             std::thread::sleep(SAVE_AFTER);
             SAVING.store(false, Ordering::Release);
-            let store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(store) = store.as_ref()
-                && store.owner.is_some()
-            {
-                cache::keep_mutual_scanner(Some(&store.kept));
-            }
+            write();
         });
+    }
+}
+
+/// Writes what's kept at once if a write is waiting, as BACKCORD closes.
+pub fn flush() {
+    if SAVING.swap(false, Ordering::AcqRel) {
+        write();
+    }
+}
+
+/// Writes what's kept, unless it wasn't read yet.
+fn write() {
+    let store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(store) = store.as_ref()
+        && store.owner.is_some()
+    {
+        cache::keep_mutual_scanner(Some(&store.kept));
     }
 }
 

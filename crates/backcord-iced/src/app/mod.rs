@@ -17,6 +17,7 @@ use crate::{
     video,
 };
 
+pub(crate) mod focus;
 pub(crate) mod layers;
 mod message;
 mod screens;
@@ -49,11 +50,13 @@ pub struct Pointed {
     pub voice: Option<String>,
     /// A video cell, by `{item}/{index}`.
     pub clip: Option<String>,
-    /// A product's card in the Shop, by SKU, which plays its preview.
-    pub shop: Option<String>,
-    /// When the Shop's profile effect previews began to play, the card's
-    /// pointed at and the open details'.
+    /// Where the Shop's list of cards is scrolled to.
+    pub shop: crate::shop::Shelf,
+    /// When the Shop's profile effect previews began to play, the cards'
+    /// in view and the open details'.
     pub shop_effect: crate::shop::EffectClock,
+    /// The full profile's wishlist: where its tiles are scrolled to.
+    pub wishlist: crate::profile::wishlist::Shelf,
 }
 
 /// Nothing has this id: focusing it takes the keys from every field, as a
@@ -74,6 +77,9 @@ pub struct App {
     /// A look at the releases nobody asked for is under way, whose newer
     /// release a notification tells of (`settings/updates.rs`).
     pub announce_updates: bool,
+    /// An update is ready, and finishes once the call is over
+    /// (`updates.rs`).
+    pub update_waits: bool,
     /// What lives only as long as the window, torn down with it.
     pub win: Window,
     /// What's under the pointer, part by part.
@@ -98,6 +104,8 @@ pub struct App {
     /// What the rail, the sidebar, the header and the history's edge were
     /// made from last ([`crate::sync::lists_key`]); none to make them again.
     pub lists_shown: Option<u64>,
+    /// What each of them was made from, part by part (`lists_seen.rs`).
+    pub lists_seen: crate::lists_seen::ListsSeen,
     /// A server is open, and the open room is in one.
     pub server: bool,
     pub in_server: bool,
@@ -260,11 +268,14 @@ pub struct App {
     pub last_server: Option<String>,
     /// Modify Attachment's dialog, while a waiting file's is open.
     pub modify_attachment: Option<crate::modify_attachment::Shown>,
+    /// A text file whole, from its card, while it's open.
+    pub file_view: Option<crate::file_view::Shown>,
     /// Encrypted Messages' dialog, while a chat's is open.
     pub secret_chat: Option<crate::secret_chat::Shown>,
     /// App Lock: shut, or what's typed to open it.
     pub lock: crate::app_lock::Lock,
-    /// Anon.li Drop: the file uploading, if one is.
+    /// Anon.li Drop, while it uploads: the conversation whose draft its
+    /// link goes in.
     pub anonli_uploading: Option<String>,
     /// External Upload, while it sends: the conversation whose draft its
     /// link goes in.
@@ -325,6 +336,9 @@ pub struct App {
     /// Counts the backends followed: a backend's events that end after
     /// another started (switching accounts) don't stop the new one.
     pub backend_generation: u64,
+    /// Its account was left (switched, signed out): what it still says of
+    /// it isn't taken in (`App::take_in`).
+    pub backend_left: bool,
     pub linking: Option<iced::task::Handle>,
     /// The QR code's linking's listener, beside the form's.
     pub linking_qr: Option<iced::task::Handle>,
@@ -365,6 +379,8 @@ impl App {
         backcord_core::clock::set_italian_dates(
             backcord_iced_kit::i18n::language() == backcord_iced_kit::i18n::Language::Italian,
         );
+        // Before the theme's made: its contrast and saturation are here.
+        crate::access::apply(&layout.prefs);
         let themes = Themes::read(&layout);
         let theme = themes.shown();
         backcord_iced_kit::style::set_shade(theme.dim);
@@ -377,15 +393,14 @@ impl App {
         // How calls send and play, as Voice's settings keep it; message
         // times on the clock Messages chose; the games named by hand.
         layout.voice.apply();
+        // A chat window has no call of its own.
+        if !crate::chatwin::is_child() {
+            backcord_core::attenuation::keep_in(client.root());
+        }
         backcord_core::sounds::silence(layout.prefs.disable_all_sounds);
         layout.clips.apply();
         layout.prefs.apply_clock();
-        backcord_iced_kit::style::set_glow(
-            layout
-                .prefs
-                .neon_glow
-                .unwrap_or(backcord_iced_kit::style::DEFAULT_GLOW),
-        );
+        backcord_iced_kit::style::set_glow(layout.prefs.ring_glow());
         // Corner roundness only when kept: the renderers start at the
         // default, and a window opened beside one drawing at its own (as
         // the tests open them) leaves it be.
@@ -398,14 +413,13 @@ impl App {
         backcord_iced_kit::widgets::motion::set_phoenix(
             layout.prefs.phoenix_animations.unwrap_or(true),
         );
-        backcord_iced_kit::widgets::motion::set_reduce_motion(
-            layout.prefs.reduce_motion.unwrap_or(false),
-        );
+        backcord_iced_kit::widgets::motion::set_menus(layout.prefs.menu_motion.unwrap_or(true));
         if layout.prefs.detailed_logs == Some(true) {
             backcord_core::logging::set_detailed(true);
         }
         backcord_core::discord::set_custom_games(&layout.prefs.game_executables);
         backcord_core::discord::allow_discord_pages(layout.prefs.discord_pages.unwrap_or(true));
+        backcord_core::discord::set_inviters(layout.prefs.rpc_inviters.keys().cloned());
         client.share_typing = layout.prefs.share_typing.unwrap_or(false);
         backcord_core::extras::set_message_logger(layout.prefs.message_logger.unwrap_or(true));
         backcord_core::extras::set_split_long(layout.prefs.split_long_messages.unwrap_or(true));
@@ -435,7 +449,7 @@ impl App {
         crate::settings::mq7_plugins::apply(&layout.prefs);
         crate::settings::mr2_plugins::apply(&mut layout.prefs);
         backcord_core::extras::set_account_windows(layout.prefs.account_windows.unwrap_or(false));
-        backcord_core::extras::set_reveal_links(layout.prefs.reveal_links.unwrap_or(true));
+        backcord_core::extras::set_reveal_links(layout.prefs.reveal_links.unwrap_or(false));
         crate::highlight::set_on(layout.prefs.code_colours.unwrap_or(true));
         crate::markdown::set_tables(layout.prefs.markdown_tables.unwrap_or(true));
         backcord_core::extras::set_long_as_file(layout.prefs.long_as_file.unwrap_or(false));
@@ -471,9 +485,6 @@ impl App {
         backcord_core::extras::set_split_files(layout.prefs.split_files.unwrap_or(false));
         backcord_core::extras::set_message_preview(layout.prefs.message_preview.unwrap_or(true));
         backcord_core::extras::set_voice_narrator(layout.prefs.voice_narrator.unwrap_or(false));
-        if layout.prefs.voice_narrator.unwrap_or(false) {
-            backcord_core::narrator::ensure_loquendo(client.root().to_owned(), false);
-        }
         backcord_core::plugins::start(client.root().to_owned());
         backcord_core::extras::set_voice_stats(layout.prefs.voice_stats.unwrap_or(false));
         backcord_core::extras::set_auto_zip(
@@ -505,15 +516,24 @@ impl App {
         crate::settings::custom_activity(&layout.prefs);
         crate::settings::music_presence(&layout.prefs);
         crate::settings::ignored_activities(&layout.prefs);
-        // The proxy and encrypted DNS Security set, before anything connects.
-        let (proxy, dns) = crate::settings::network(&layout.prefs);
-        // VLESS Tunnel's Xray, in place of the proxy (`mq11.rs`).
-        let proxy = crate::mq11::start(client.root(), &mut layout.prefs).or(proxy);
+        // The proxy, VLESS Tunnel and encrypted DNS, before anything connects.
+        crate::tunnel::begin(client.root(), &mut layout.prefs, client.state().preview);
         // Bot Manager's bots that start with BACKCORD (`mr5.rs`).
         crate::mr5::start(client.root(), &layout.prefs, client.state().preview);
-        backcord_core::discord::set_network(proxy, dns);
         // Voice Relay and Microphone VST Plugins (`mr1.rs`).
         crate::mr1::start(client.root(), &layout.prefs);
+        // Share Permissions: the uses its grants had before a restart, and
+        // word of those that do nothing (`settings/pages/risky_plugins.rs`).
+        if !client.state().preview && !crate::chatwin::is_child() {
+            backcord_core::backcord_discord::service::automate::keep_share_uses(
+                client.root().join("share-uses.json"),
+            );
+            if let Some(notice) = crate::settings::idle_shares_notice(&layout.prefs) {
+                client.dispatch(backcord_core::application::Action::Notice(
+                    notice.to_owned(),
+                ));
+            }
+        }
         backcord_core::push_to_talk::set_ignore_required(
             layout.prefs.no_push_to_talk.unwrap_or(true),
         );
@@ -524,7 +544,12 @@ impl App {
         crate::icon_skins::apply(client.root(), &layout.prefs.custom_icons);
         // The window opens at its size in the desktop's pixels whatever the
         // zoom, and its layout gets fewer.
-        let zoom = backcord_core::zoom::saved(layout.zoom);
+        // The system's text size until a zoom is chosen here.
+        let zoom = layout
+            .zoom
+            .map_or_else(crate::access::system_zoom, |level| {
+                backcord_core::zoom::saved(Some(level))
+            });
         let navigation = crate::conversation::navigation(&layout);
         let shell = crate::shell::Shell {
             zoom,
@@ -540,6 +565,7 @@ impl App {
             tabs_popout: false,
             bar_drag: Default::default(),
             announce_updates: false,
+            update_waits: false,
             win: Window::new(crate::pictures::Pictures::new(fitter)),
             pointed: Pointed::default(),
             layout,
@@ -552,6 +578,7 @@ impl App {
             roster: crate::members::Roster::new(height),
             selected: None,
             lists_shown: None,
+            lists_seen: Default::default(),
             server: false,
             in_server: false,
             post_author: None,
@@ -629,6 +656,7 @@ impl App {
             stamp: None,
             last_server: None,
             modify_attachment: None,
+            file_view: None,
             secret_chat: None,
             lock: Default::default(),
             anonli_uploading: None,
@@ -660,6 +688,7 @@ impl App {
             sign_in: SignIn::default(),
             backend_events: None,
             backend_generation: 0,
+            backend_left: false,
             linking: None,
             linking_qr: None,
             username_check: None,
@@ -669,7 +698,7 @@ impl App {
         let root = app.client.root().to_owned();
         app.composer.spelling.follow(&app.layout.prefs, &root);
         crate::window_bar::fit_window(&mut app);
-        app.follow_popups();
+        let _ = app.follow_popups();
         let talk = crate::keybinds::watch_keybinds(&mut app);
         if app.layout.voice.noise_suppression != backcord_core::noise::Suppressor::Off {
             app.call.noise_last = app.layout.voice.noise_suppression;
@@ -683,6 +712,7 @@ impl App {
             video::follow(app.video.clone(), Message::Frames),
             Task::run(fitted, Message::Fitted),
         ]);
+        crate::colour_theme::start(&mut app);
         let sync = app.sync();
         // The sign-in screen's first field takes the keys.
         let focus = if crate::signin::workspace(&app) {
@@ -695,7 +725,7 @@ impl App {
         let away = crate::away::watch_away();
         // App Lock: with a password, BACKCORD starts locked.
         let lock = crate::app_lock::shut(&mut app);
-        let backdrop = crate::backdrop::load(&app);
+        let backdrop = crate::backdrop::load(&mut app);
         (
             app,
             Task::batch([sync, frames, focus, away, talk, backdrop, lock]),
@@ -722,24 +752,73 @@ impl App {
         if let Some(top) = top {
             self.focus_backstop(top);
         }
-        self.follow_popups();
+        let popups = self.follow_popups();
+        let keys = self.follow_keys(popups);
         crate::web_video::follow(self);
         self.video.show_bar(crate::playback::bar_shown(self));
         // The bar comes and goes with full screen, and the room under it
         // with it.
         crate::window_bar::fit_window(self);
-        task
+        self.follow_shown();
+        Task::batch([
+            task,
+            crate::shop::follow(self),
+            crate::profile::wishlist::follow(self),
+            crate::profile::resume_effects(self),
+            keys,
+        ])
+    }
+
+    /// Takes in what the `generation`th backend sent. Its answers still on
+    /// the way as the account is switched or signed out are the last
+    /// account's (its email, how it pays, its people): the next one's
+    /// window never shows them.
+    pub(crate) fn take_in(&mut self, generation: u64, events: Vec<backcord_core::chat::Event>) {
+        use backcord_core::chat::Event;
+        if generation != self.backend_generation {
+            return;
+        }
+        for event in events {
+            // Why it ended, and the logins this device keeps, are nobody's.
+            let nobodys = matches!(
+                event,
+                Event::Error(_) | Event::SavedAccounts(_) | Event::SignedOutAccounts(_)
+            );
+            if self.backend_left && !nobodys {
+                continue;
+            }
+            // Without Matrix, Discord's account is all the backend had: the
+            // next one linked starts another.
+            let leaves = matches!(event, Event::AccountSwitched { .. } | Event::LoggedOut)
+                || (!cfg!(feature = "matrix") && matches!(event, Event::DiscordUnlinked));
+            self.client.apply(event);
+            if leaves {
+                self.backend_left = true;
+                crate::widgets::ghost::forget();
+                // What told of the account left names its people, and its
+                // buttons would answer them as the next one.
+                self.client.take_alerts();
+                self.shell.notified.clear();
+                self.shell.rung.clear();
+                self.shell.notices.clear();
+                if let Some(notifier) = &self.shell.notifier {
+                    notifier.clear();
+                }
+            }
+        }
     }
 
     fn handle_message(&mut self, message: Message) -> Task<Message> {
+        // App Lock: what a person asks for waits for the password.
+        if self.lock.locked && crate::app_lock::refuses(&message) {
+            return Task::none();
+        }
         crate::timeline::scroll::take_found(self);
         crate::thread::take_aside_found(self);
         match message {
-            Message::Events(batch) => {
+            Message::Events(generation, batch) => {
                 let events = std::mem::take(&mut *batch.lock().expect("event batch"));
-                for event in events {
-                    self.client.apply(event);
-                }
+                self.take_in(generation, events);
                 let follow = self.follow_stream();
                 Task::batch([self.sync(), follow])
             }
@@ -789,6 +868,10 @@ impl App {
                 self.sync()
             }
             Message::AgeGate(event) => crate::age_gate::update(self, event),
+            Message::NetworkSignIn => {
+                crate::banners::network_sign_in();
+                Task::none()
+            }
             Message::StopViewingAs => {
                 self.client.dispatch(Action::StopViewingAs);
                 self.sync()
@@ -801,6 +884,7 @@ impl App {
             Message::Backy(event) => crate::backy::popout(self, event),
             Message::Hardening(event) => crate::hardening::global(self, event),
             Message::SysplusSafe(event) => crate::sysplus_safe::update(self, event),
+            Message::Tunnel(event) => crate::tunnel::update(self, event),
             Message::ChatWin(event) => crate::chatwin::update(self, event),
             Message::Link(link, at) => crate::links::follow_link(self, &link, at),
             Message::Members(event) => crate::members::update(self, event),
@@ -908,11 +992,13 @@ impl App {
             Message::Icon(event) => self.icon_event(event),
             Message::FolderColour(event) => self.folder_colour_event(event),
             Message::Logger(event) => crate::message_log::update(self, event),
+            Message::Shortcut(shortcut) => self.shortcut(shortcut),
             Message::Combos(open) => {
                 self.combos = open;
                 Task::none()
             }
             Message::ModifyAttachment(event) => crate::modify_attachment::update(self, event),
+            Message::FileView(event) => crate::file_view::update(self, event),
             Message::SecretChat(event) => crate::secret_chat::update(self, event),
             Message::AppLock(event) => crate::app_lock::update(self, event),
             Message::AnonLi(event) => crate::anonli::update(self, event),
@@ -967,6 +1053,10 @@ impl App {
             }
             Message::Forum(event) => crate::forum::update(self, event),
             Message::BrowseChannels(event) => crate::browse_channels::update(self, event),
+            // Over a file's whole text, Ctrl+F finds in it.
+            Message::Search(crate::search::Event::Focus { .. }) if self.file_view.is_some() => {
+                crate::file_view::update(self, crate::file_view::Event::Find(true))
+            }
             Message::Search(crate::search::Event::Focus { channel }) => {
                 crate::search::focus(self, channel)
             }
@@ -1024,24 +1114,12 @@ impl App {
                 let mut cx = crate::ctx::cx!(self);
                 crate::report::update(event, &mut cx)
             }
-            Message::Shop(crate::shop::Event::Point(sku, entered)) => {
-                point(&mut self.pointed.shop, sku.clone(), entered);
-                // The core keeps the moving pictures of the card pointed at
-                // while it plays.
-                self.client
-                    .dispatch(backcord_core::application::Action::Shop(
-                        backcord_core::application::ShopInput::Point(self.pointed.shop.clone()),
-                    ));
-                self.dirty = true;
-                let plays = crate::pictures::plays(self);
-                let tick = crate::shop::point_effect(
-                    &mut self.pointed.shop_effect,
-                    self.client.state(),
-                    &sku,
-                    entered,
-                    plays,
-                );
-                Task::batch([self.ask(), tick])
+            // What's in view now is followed after every message.
+            Message::Shop(crate::shop::Event::Scrolled(viewport)) => {
+                self.pointed
+                    .shop
+                    .scrolled(crate::sync::Scroll::of(viewport));
+                Task::none()
             }
             Message::Shop(crate::shop::Event::EffectTick(generation)) => {
                 let plays = crate::pictures::plays(self);
@@ -1052,7 +1130,13 @@ impl App {
                     generation,
                 )
             }
+            Message::Shop(crate::shop::Event::Wishlist) => crate::profile::wishlist::open_own(self),
             Message::Shop(event) => {
+                let top = if event.reorders() {
+                    crate::shop::to_top(&mut self.pointed.shop)
+                } else {
+                    Task::none()
+                };
                 let task = {
                     let mut cx = crate::ctx::cx!(self);
                     crate::shop::update(event, &mut cx)
@@ -1063,7 +1147,7 @@ impl App {
                     self.client.state(),
                     plays,
                 );
-                Task::batch([task, tick])
+                Task::batch([top, task, tick])
             }
             Message::Launcher(event) => crate::app_launcher::update(self, event),
             Message::AppPurchase(input) => {
@@ -1114,7 +1198,7 @@ impl App {
                 ) && self.themes.chosen_id() != id
                 {
                     let id = id.to_owned();
-                    self.choose_theme(&id);
+                    self.turn_theme(&id);
                 }
                 Task::none()
             }

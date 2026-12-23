@@ -205,6 +205,14 @@ impl Application {
 
     pub(super) fn show_aside(&mut self, room: String) -> Vec<Effect> {
         self.state.new_thread = None;
+        // Undo Send: what it holds for the thread shown until now goes
+        // before this one takes its place, as when it closes.
+        let old = self.state.aside.as_ref().map(|aside| aside.room.clone());
+        let mut effects = match old.filter(|old| *old != room) {
+            Some(old) => self.sendguard_flush_in(&old),
+            None => vec![],
+        };
+        self.end_aside_edit();
         self.let_go_unread();
         let seen = self
             .state
@@ -218,7 +226,8 @@ impl Application {
             ..Default::default()
         });
         self.aside_visible.clear();
-        vec![Effect::Backend(Command::Aside(Some(room)))]
+        effects.push(Effect::Backend(Command::Aside(Some(room))));
+        effects
     }
 
     pub(super) fn close_aside(&mut self) -> Vec<Effect> {
@@ -230,6 +239,8 @@ impl Application {
             Some(room) => self.sendguard_flush_in(&room),
             None => vec![],
         };
+        self.end_aside_edit();
+        self.aside_with_hidden = None;
         if self.state.aside.take().is_none() {
             return vec![];
         }
@@ -237,6 +248,20 @@ impl Application {
         self.aside_visible.clear();
         effects.push(Effect::Backend(Command::Aside(None)));
         effects
+    }
+
+    /// Ends the edit of a message of the thread beside as it goes: open but
+    /// out of sight, it kept other edits, such as a Sed Edit, from starting.
+    fn end_aside_edit(&mut self) {
+        let beside = self.state.aside.as_ref().map(|aside| &aside.room);
+        if self
+            .state
+            .edit
+            .as_ref()
+            .is_some_and(|edit| Some(&edit.room) == beside)
+        {
+            self.cancel_edit();
+        }
     }
 
     /// Shows the thread beside the open channel in place of the channel.
@@ -263,10 +288,8 @@ impl Application {
     }
 
     /// The thread beside shows its newest messages, and reads them.
-    pub(super) fn aside_timeline(&mut self, mut messages: Vec<Arc<ChatMessage>>) -> Vec<Effect> {
-        if self.state.hide_blocked {
-            messages.retain(|message| !message.blocked);
-        }
+    pub(super) fn aside_timeline(&mut self, messages: Vec<Arc<ChatMessage>>) -> Vec<Effect> {
+        let messages = self.without_hidden_beside(Arc::new(messages));
         let Some(aside) = self.state.aside.as_mut() else {
             return vec![];
         };
@@ -281,7 +304,7 @@ impl Application {
         if aside.seen.is_none() {
             aside.seen = messages.last().map(|newest| newest.item.clone());
         }
-        aside.messages = Arc::new(messages);
+        aside.messages = messages;
         let room = aside.room.clone();
         let mut effects = self.mark_aside_read();
         // A thread just started gets the first message its form held.

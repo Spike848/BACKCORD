@@ -49,6 +49,9 @@ pub struct Client {
     /// opens, until the shell takes it.
     shown: Option<Option<String>>,
     copied_picture: Option<Vec<u8>>,
+    /// An attachment's link signed anew, and what it was wanted for, until
+    /// the shell takes it.
+    renewed_link: Option<(String, backcord_core::chat::LinkUse)>,
     /// Others see when this account types, as Messages' settings say; off,
     /// the core's typing commands go nowhere.
     pub share_typing: bool,
@@ -63,6 +66,9 @@ pub struct Client {
     /// What the core sent its backend, for the tests to read.
     #[cfg(test)]
     pub sent: Vec<backcord_core::chat::Command>,
+    /// The backend refuses what it's sent, as one that stopped does.
+    #[cfg(test)]
+    pub gone: bool,
 }
 
 /// A linking task while it runs: dropping it stops it. Its progress goes
@@ -114,10 +120,13 @@ impl Client {
             alerts: Vec::new(),
             shown: None,
             copied_picture: None,
+            renewed_link: None,
             share_typing: false,
             pacing: None,
             #[cfg(test)]
             sent: Vec::new(),
+            #[cfg(test)]
+            gone: false,
         }
     }
 
@@ -246,6 +255,11 @@ impl Client {
         self.copied_picture.take()
     }
 
+    /// The attachment's link to use, since this was last asked.
+    pub fn take_renewed_link(&mut self) -> Option<(String, backcord_core::chat::LinkUse)> {
+        self.renewed_link.take()
+    }
+
     /// Whether linking stopped since this was last asked.
     pub fn link_stopped(&mut self) -> bool {
         std::mem::take(&mut self.linking.stopped)
@@ -298,6 +312,10 @@ impl Client {
                     self.sent.push(command.clone());
                     let result = match &self.backend {
                         Some(backend) => backend.send(command),
+                        // The tests run none: a command counts as taken, its
+                        // answer the test's to give, as from a live one.
+                        #[cfg(test)]
+                        None if !self.gone => Ok(()),
                         None => Err(Box::new(command)),
                     };
                     if let Err(command) = result {
@@ -398,7 +416,8 @@ impl Client {
                     let captcha =
                         page.starts_with("http://127.0.0.1:") && page.contains("/captcha/");
                     let folder = self.root().join("cache").join("captcha");
-                    if !(captcha && crate::desktop::desktop().open_captcha(&page, folder)) {
+                    let shown = captcha && crate::desktop::desktop().open_captcha(&page, folder);
+                    if !shown && (!captcha || crate::tunnel::browser_may_show(&page)) {
                         crate::browser::open(&page);
                     }
                 }
@@ -413,6 +432,7 @@ impl Client {
                 // say (`shell.rs`).
                 Effect::Notify(alert) => self.alerts.push(alert),
                 Effect::CopyPicture(bytes) => self.copied_picture = Some(bytes),
+                Effect::AttachmentLink(link, to) => self.renewed_link = Some((link, to)),
                 // The preview's device lists and camera come with the parts
                 // of the window that use them.
                 _ => {}

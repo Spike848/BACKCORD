@@ -62,6 +62,8 @@ pub const DEFAULT_SENSITIVITY: f32 = -60.0;
 static SUPPRESSOR: AtomicU8 = AtomicU8::new(0);
 static LIMIT: AtomicU32 = AtomicU32::new(Strength::Medium.limit().to_bits());
 static SENSITIVITY: AtomicU32 = AtomicU32::new(DEFAULT_SENSITIVITY.to_bits());
+/// The voice gate finds its own sensitivity from the room's noise.
+static AUTOMATIC: AtomicBool = AtomicBool::new(false);
 static DECLICK: AtomicBool = AtomicBool::new(true);
 /// Whether the strength is [`Strength::Max`].
 static MAXIMUM: AtomicBool = AtomicBool::new(false);
@@ -130,6 +132,18 @@ pub fn set_sensitivity(decibels: f32) {
 #[cfg(feature = "discord")]
 pub(crate) fn sensitivity() -> f32 {
     f32::from_bits(SENSITIVITY.load(Ordering::Relaxed))
+}
+
+/// Lets the voice gate of every call find its sensitivity from the noise in
+/// the room, rather than keep to [`set_sensitivity`]'s; a call going on takes
+/// it at its next block.
+pub fn set_automatic_sensitivity(on: bool) {
+    AUTOMATIC.store(on, Ordering::Relaxed);
+}
+
+#[cfg(feature = "discord")]
+pub(crate) fn automatic_sensitivity() -> bool {
+    AUTOMATIC.load(Ordering::Relaxed)
 }
 
 /// Takes what DeepFilterNet leaves of clicks out of every call's microphone,

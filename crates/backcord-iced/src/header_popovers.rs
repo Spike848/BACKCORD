@@ -134,13 +134,15 @@ impl Popovers {
                     && let (Some(room), Some(topic)) =
                         (state.selected.clone(), state.topic.as_ref())
                 {
-                    let body = markdown::parse(
+                    let mut body = markdown::parse_among(
                         &topic.body,
                         &topic.mentions,
+                        &topic.emoji,
                         rgb(cx.theme.mention),
                         "topic",
                         |_| true,
                     );
+                    markdown::with_emoji(&mut body, &topic.emoji);
                     self.topic = Some(TopicShown { room, under, body });
                 }
             }
@@ -184,10 +186,9 @@ impl Popovers {
                 cx.dispatch(Action::SearchThreads(query));
             }
             Event::ThreadsScrolled(top, seen, whole) => {
-                let more = cx
-                    .state()
-                    .thread_list()
-                    .is_some_and(|list| list.more && list.search.is_none() && !list.loading);
+                let more = cx.state().thread_list().is_some_and(|list| {
+                    list.wants_more() && list.search.is_none() && !list.loading
+                });
                 // A scroll that asks for nothing more changes nothing to
                 // take in.
                 if !(more && top > 0.0 && top + seen >= whole - NEAR_END) {
@@ -208,6 +209,10 @@ impl Popovers {
             }
             Event::Choose(id) => cx.dispatch(Action::ChoosePerson(id)),
             Event::Add => cx.dispatch(Action::AddPeople),
+            Event::OpenGroup(room) => {
+                self.close(cx);
+                cx.dispatch(Action::SelectRoom(room));
+            }
             Event::MakeLink => cx.dispatch(Action::GroupInviteLink),
             Event::CopyLink(link) => {
                 self.link_copied = Some(link.clone());
@@ -334,7 +339,7 @@ impl Popovers {
 }
 
 /// Whether the open conversation's pins show.
-fn pins_open(state: &AppState) -> bool {
+pub(crate) fn pins_open(state: &AppState) -> bool {
     state
         .pins
         .as_ref()
@@ -342,7 +347,7 @@ fn pins_open(state: &AppState) -> bool {
 }
 
 /// Whether Select Friends shows for the open conversation.
-fn people_open(state: &AppState) -> bool {
+pub(crate) fn people_open(state: &AppState) -> bool {
     state
         .add_people
         .as_ref()
@@ -369,6 +374,8 @@ struct ThreadRow {
     person: Option<(String, String, Option<u32>)>,
     lead: &'static str,
     text: String,
+    /// The custom emoji in its text.
+    emoji: Vec<backcord_core::chat::CustomEmoji>,
     time: String,
     members: u32,
     avatars: Vec<String>,
@@ -403,6 +410,9 @@ pub enum Event {
     PeopleQuery(String),
     Choose(String),
     Add,
+    /// The group that already holds those chosen, to open in place of
+    /// another.
+    OpenGroup(String),
     /// A group's "Or, send an invite link": Create, and Copy.
     MakeLink,
     CopyLink(String),
@@ -494,6 +504,7 @@ pub fn popover_pictures(app: &App) -> Vec<&str> {
     for entry in &app.popovers.threads {
         urls.extend(entry.person.as_ref().map(|(_, avatar, _)| avatar.as_str()));
         urls.extend(entry.avatars.iter().map(String::as_str));
+        urls.extend(entry.emoji.iter().map(|emoji| emoji.picture.as_str()));
     }
     urls.extend(
         app.popovers
@@ -655,6 +666,14 @@ impl<'a> View<'a> {
             .into()
     }
 
+    /// A list on its way: the shapes of its rows, under `note`.
+    fn coming(self, note: String) -> Element<'a, Message> {
+        container(crate::form::coming(self.cx.look.theme, note))
+            .padding(16)
+            .width(Length::Fill)
+            .into()
+    }
+
     /// Discord's answer to a channel with no pins: a big pin and a line,
     /// and its tip on a lighter band under them.
     fn no_pins(self, note: String) -> Element<'a, Message> {
@@ -678,7 +697,7 @@ impl<'a> View<'a> {
                 text(backcord_iced_kit::i18n::tr("Protip:"))
                     .size(14)
                     .font(BOLD)
-                    .color(crate::style::hex(0x5eb479)),
+                    .color(crate::style::green(theme, 0x5eb479)),
                 text(backcord_iced_kit::i18n::tr("Users with the \"Pin Messages\" permission can pin a message from its context menu."))
                     .size(14)
                     .color(theme.text)
@@ -728,6 +747,7 @@ impl<'a> View<'a> {
         };
         let none = matches!(pins, Some(Some(Ok(pinned))) if pinned.is_empty());
         let body = match note {
+            Some(note) if matches!(pins, Some(None)) => self.coming(note),
             Some(note) if none => self.no_pins(note),
             Some(note) => self.note(Some(Icon::Pin), note),
             None => {
@@ -844,6 +864,9 @@ impl<'a> View<'a> {
         let note = match found {
             Some(None) => Some(backcord_iced_kit::i18n::tr("Searching...").to_owned()),
             Some(Some(Err(error))) => Some(backcord_iced_kit::i18n::t(error)),
+            Some(Some(Ok(_))) if sections_empty => {
+                Some(backcord_iced_kit::i18n::tr("No results found").to_owned())
+            }
             Some(Some(Ok(_))) => None,
             None if sections_empty && list.loading => {
                 Some(backcord_iced_kit::i18n::tr("Loading threads...").into())
@@ -852,7 +875,11 @@ impl<'a> View<'a> {
             None => None,
         };
         let body: Element<'a, Message> = if let Some(note) = note {
-            self.note(None, note)
+            if found.is_none() && list.loading {
+                self.coming(note)
+            } else {
+                self.note(None, note)
+            }
         } else if sections_empty {
             let mut empty = column![
                 self.cx.look.glyph(Icon::Thread, 48, theme.faint),
@@ -984,18 +1011,33 @@ impl<'a> View<'a> {
                     .shrink(),
             );
         }
-        let mut words = String::new();
         if !entry.text.is_empty() {
-            if entry.person.is_some() {
-                words.push_str(": ");
-            }
-            words.push_str(&entry.text);
+            let lead = if entry.person.is_some() { ": " } else { "" };
+            said = said.push(self.cx.inline_emoji_line(
+                &[lead],
+                &entry.text,
+                &entry.emoji,
+                markdown::Look {
+                    size: 14.0,
+                    line_height: 18.0,
+                    ink: theme.muted,
+                },
+                18,
+                true,
+            ));
         }
-        if entry.person.is_some() || !entry.text.is_empty() {
-            words.push_str(" • ");
-        }
-        words.push_str(&entry.time);
-        said = said.push(elide(words).size(14).color(theme.muted));
+        // The time keeps its place after a long message cut short.
+        let time = if entry.person.is_some() || !entry.text.is_empty() {
+            format!(" • {}", entry.time)
+        } else {
+            entry.time.clone()
+        };
+        said = said.push(
+            text(time)
+                .size(14)
+                .color(theme.muted)
+                .wrapping(text::Wrapping::None),
+        );
         line = line.push(container(said).width(Length::Fill));
         let mut content = row![column![name, line].spacing(6).width(Length::Fill)]
             .spacing(16)
@@ -1093,7 +1135,7 @@ impl<'a> View<'a> {
         }
         let mut body = column![
             field,
-            scroll_view(list)
+            scroll_view(list.padding(Padding::ZERO.right(12)))
                 .height(Length::Fill)
                 .style(scrollbar(theme)),
         ]
@@ -1101,6 +1143,36 @@ impl<'a> View<'a> {
         .padding(12);
         if let Some(error) = &picker.error {
             body = body.push(crate::form::error(theme, backcord_iced_kit::i18n::t(error)));
+        }
+        if let Some((room, name)) = picker.same.as_ref().filter(|_| !picker.adding) {
+            let sunken = theme.sunken;
+            body = body.push(
+                container(
+                    row![
+                        column![
+                            text(backcord_iced_kit::i18n::tr(
+                                "You already have a group with these people"
+                            ))
+                            .size(12)
+                            .color(theme.secondary),
+                            elide(name.as_str()).size(14).font(MEDIUM).color(theme.text),
+                        ]
+                        .spacing(2)
+                        .width(Length::Fill),
+                        controls::action(
+                            theme,
+                            backcord_iced_kit::i18n::tr("Open"),
+                            Kind::Plain,
+                            Some(Message::Popover(Event::OpenGroup(room.clone()))),
+                        )
+                        .small(),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                )
+                .padding([6, 10])
+                .style(move |_| crate::style::rounded(sunken, 8)),
+            );
         }
         let label = if picker.adding {
             backcord_iced_kit::i18n::tr("Adding...")
@@ -1294,6 +1366,12 @@ fn thread_row(thread: &ListedThread, now: u64) -> ThreadRow {
         person: person.map(|person| (person.name.clone(), person.avatar.clone(), person.color)),
         lead,
         text: words.to_owned(),
+        emoji: thread
+            .recent
+            .as_ref()
+            .filter(|_| !thread.archived)
+            .map(|recent| recent.emoji.clone())
+            .unwrap_or_default(),
         time,
         members: thread.members,
         avatars: thread.member_avatars.clone(),

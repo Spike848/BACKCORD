@@ -11,6 +11,7 @@
 #include <memory>
 #include <vector>
 
+#include "common_video/libyuv/include/webrtc_libyuv.h"
 #include "libyuv/convert.h"
 #include "libyuv/scale.h"
 #include "modules/video_capture/raw_video_sink_interface.h"
@@ -106,6 +107,13 @@ class Sink : public webrtc::RawVideoSinkInterface {
     int width = info.width;
     int height = std::abs(info.height);
     if (width <= 0 || height <= 0) return -1;
+    // libwebrtc hands a raw frame over without checking its length: one a
+    // device cut short would be read past its end. MJPEG says its own size.
+    if (info.videoType == webrtc::VideoType::kUnknown) return -1;
+    if (info.videoType != webrtc::VideoType::kMJPEG &&
+        length < webrtc::CalcBufferSize(info.videoType, width, height)) {
+      return -1;
+    }
     converted_.resize(width, height);
     // Devices fill in the size of formats such as YUY2 themselves.
     int failed = libyuv::ConvertToI420(

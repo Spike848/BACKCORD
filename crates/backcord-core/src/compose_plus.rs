@@ -231,10 +231,15 @@ pub fn mock(text: &str) -> String {
 /// mentions, custom emoji and code are left as they are.
 pub fn full_width(text: &str) -> String {
     let mut out = String::with_capacity(text.len() * 3);
-    for (at, word) in text.split(' ').enumerate() {
-        if at > 0 {
-            out.push('\u{3000}');
-        }
+    // Lines apart too: a mention or link that starts one is a word.
+    for piece in text.split_inclusive([' ', '\n']) {
+        let (word, after) = if let Some(word) = piece.strip_suffix(' ') {
+            (word, "\u{3000}")
+        } else if let Some(word) = piece.strip_suffix('\n') {
+            (word, "\n")
+        } else {
+            (piece, "")
+        };
         let keep = word.contains("://")
             || word.starts_with('<')
             || word.starts_with(':')
@@ -242,12 +247,13 @@ pub fn full_width(text: &str) -> String {
             || word.starts_with('@');
         if keep {
             out.push_str(word);
-            continue;
+        } else {
+            out.extend(word.chars().map(|letter| match letter {
+                '!'..='~' => char::from_u32(letter as u32 - 0x21 + 0xFF01).unwrap_or(letter),
+                other => other,
+            }));
         }
-        out.extend(word.chars().map(|letter| match letter {
-            '!'..='~' => char::from_u32(letter as u32 - 0x21 + 0xFF01).unwrap_or(letter),
-            other => other,
-        }));
+        out.push_str(after);
     }
     out
 }
@@ -452,6 +458,7 @@ mod tests {
             dress("see https://a.b <@1>"),
             "ｓｅｅ\u{3000}https://a.b\u{3000}<@1>\n- me"
         );
+        assert_eq!(dress("hi\n<@1> a"), "ｈｉ\n<@1>\u{3000}ａ\n- me");
         set(Config::default());
         assert_eq!(dress("plain"), "plain");
     }

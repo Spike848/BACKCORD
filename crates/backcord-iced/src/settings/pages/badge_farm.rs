@@ -237,7 +237,7 @@ impl<'a> Page<'a> {
             options.push(
                 column![
                     text(tr("Chosen games")).size(13).color(theme.secondary),
-                    chips
+                    chips.wrap().vertical_spacing(6)
                 ]
                 .spacing(6)
                 .into(),

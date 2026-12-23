@@ -1,27 +1,25 @@
 //! Message Markdown as Discord's client lays it out, for the timeline and
 //! the header's topic: the core's blocks (headings, subtext, quotes, fenced
-//! code) apart, and in each the inline styles as runs: bold, italic,
-//! strikethrough, inline code, links, mentions in their colour, and
-//! spoilers covered until clicked.
+//! code) apart, and in each the inline styles as runs ([`inline`]): bold,
+//! italic, underline, strikethrough, inline code, lists, links, mentions in
+//! their colour, and spoilers covered until clicked.
 //!
-//! Discord's rules, not CommonMark's, where they differ: every line break
-//! and blank line shows, and what CommonMark would make a heading, a rule
-//! or indented code beyond Discord's shows as typed. `__text__` is
-//! underlined, as in Discord, and `**text**` bold. `*text *` is italic
-//! as in Discord, though CommonMark won't close on a space.
+//! The rules are Discord's, not CommonMark's: every line break and blank
+//! line shows, `__text__` is underlined, styles open and close inside
+//! words, `*text *` is italic, and a masked link that Discord won't make
+//! one shows as typed.
 //! Custom emoji ([`with_emoji`]) take the room of their picture in the
 //! text, which is drawn there. With Messages' Markdown Tables on, GitHub's
 //! tables show as tables ([`Table`]), their columns aligned as their row of
 //! dashes says; one that isn't well made stays text.
 
-use std::ops::Range;
+mod inline;
 
 use backcord_core::{
     blocks::{self, Block, Kind},
     chat::{ChatMessage, Notice, NoticeKind},
     links,
-    mention::{self, Mentioned},
-    spoiler,
+    mention::Mentioned,
 };
 use iced::{
     Color, Element, Font, Length, Padding,
@@ -29,7 +27,6 @@ use iced::{
     font::Style as FontStyle,
     widget::{Space, column, container, row, span, text::Span},
 };
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
 use crate::{
     app::Message,
@@ -62,15 +59,20 @@ pub struct Run {
     pub tint: Option<crate::highlight::Tint>,
     /// ANSI Colours: the ground an `ansi` block's code asks for, `0xrrggbb`.
     pub ground: Option<u32>,
+    /// Shown as typed, after a backslash or in a name: no emoji's name in it
+    /// is read, and an emoji in it stays small.
+    pub raw: bool,
 }
 
 /// Whether a coloured link is a mention drawn on a pill: a person's, a
-/// role's or everyone's.
+/// role's, a channel's, a command's or everyone's.
 fn pilled(link: &str) -> bool {
     link.starts_with("backcord:user/")
         || link.starts_with("backcord:role/")
+        || link.starts_with("backcord:channel/")
         || link == "backcord:everyone"
         || link.starts_with("backcord:command/")
+        || link.starts_with("backcord:tag/")
         || link.starts_with(crate::mq3_games::LINK)
 }
 
@@ -203,6 +205,7 @@ impl Run {
             && self.highlight == other.highlight
             && self.tint == other.tint
             && self.ground == other.ground
+            && self.raw == other.raw
             && self.emoji.is_none()
             && other.emoji.is_none()
     }
@@ -259,12 +262,12 @@ pub struct Table {
 const COLUMN_SHARE: (u16, u16) = (3, 40);
 
 impl Table {
-    /// The table in `marked`, a table block's Markdown with its mentions
-    /// and spoilers marked: its head, row of dashes and rows, each cell's
-    /// inline styles read. A row with too few cells has empty ones added;
-    /// one with too many loses those past the head's, as GitHub's.
-    fn of(marked: &str) -> Self {
-        let mut lines = marked.split('\n');
+    /// The table `reader`'s text is: its head, row of dashes and rows, each
+    /// cell's inline styles read. A row with too few cells has empty ones
+    /// added; one with too many loses those past the head's, as GitHub's.
+    fn of(reader: &mut inline::Reader<'_>) -> Self {
+        let typed = reader.text;
+        let mut lines = typed.split('\n');
         let head = lines.next().unwrap_or_default();
         let aligns = lines
             .next()
@@ -280,9 +283,8 @@ impl Table {
                 .take(columns)
                 .enumerate()
             {
-                let runs = inline(&discord_emphasis(&links::mark_masked(&links::linkify(
-                    cell,
-                ))));
+                let start = cell.as_ptr() as usize - typed.as_ptr() as usize;
+                let runs = reader.runs(start..start + cell.len());
                 let width: usize = runs.iter().map(|run| run.text.chars().count()).sum();
                 let width = u16::try_from(width).unwrap_or(u16::MAX).min(COLUMN_SHARE.1);
                 weights[column] = weights[column].max(width);
@@ -369,6 +371,15 @@ impl Body {
         }
     }
 
+    /// Whether its last part is a line of text, which a mark such as
+    /// "(edited)" follows on its line: not a code block, a table or a quote,
+    /// which one goes under.
+    pub fn ends_inline(&self) -> bool {
+        self.parts.last().is_some_and(|part| {
+            !part.quoted && matches!(part.shape, Shape::Text | Shape::Heading(_) | Shape::Subtext)
+        })
+    }
+
     /// Its text as it shows, parts on lines of their own.
     pub fn plain(&self) -> String {
         self.parts
@@ -385,6 +396,20 @@ impl Body {
 pub fn parse(
     markdown: &str,
     mentions: &[Mentioned],
+    link_color: u32,
+    item: &str,
+    revealed: impl Fn(usize) -> bool,
+) -> Body {
+    parse_among(markdown, mentions, &[], link_color, item, revealed)
+}
+
+/// [`parse`] of a text whose custom emoji are `emoji`, which [`with_emoji`]
+/// draws after: the underscores in their names are no Markdown, whatever
+/// the name.
+pub fn parse_among(
+    markdown: &str,
+    mentions: &[Mentioned],
+    emoji: &[backcord_core::chat::CustomEmoji],
     link_color: u32,
     item: &str,
     revealed: impl Fn(usize) -> bool,
@@ -429,34 +454,43 @@ pub fn parse(
             }
         } else {
             // The mentions in this block, at their places in its text.
-            let here: Vec<Mentioned> = mentions
+            let mut here: Vec<(usize, &Mentioned)> = mentions
                 .iter()
-                .filter_map(|mention| {
-                    let at: Vec<usize> = mention
-                        .at
-                        .iter()
-                        .filter_map(|&at| block.offset(at, mention.text.len()))
-                        .collect();
-                    (!at.is_empty()).then(|| Mentioned {
-                        at,
-                        ..mention.clone()
-                    })
+                .flat_map(|mention| mention.at.iter().map(move |&at| (at, mention)))
+                .filter_map(|(at, mention)| {
+                    let at = block.offset(at, mention.text.len())?;
+                    (!mention.text.is_empty()
+                        && typed
+                            .get(at..)
+                            .is_some_and(|rest| rest.starts_with(&mention.text)))
+                    .then_some((at, mention))
                 })
                 .collect();
-            let linked = mention::linked(&typed, &here, link_color);
-            let marked = spoiler::mark(&linked, item, spoilers, &revealed);
-            spoilers += spoiler::count(&linked);
-            if block.kind == Kind::Table {
-                table = Some(Box::new(Table::of(&marked)));
+            // Where a name starts with another's ("@Alice", "@Al"), the
+            // longer is the one written.
+            here.sort_by_key(|(at, mention)| (*at, std::cmp::Reverse(mention.text.len())));
+            here.dedup_by_key(|(at, _)| *at);
+            let mut reader = inline::Reader {
+                text: &typed,
+                mentions: here,
+                emoji,
+                link_color,
+                item,
+                revealed: &revealed,
+                spoilers,
+                lists: block.kind == Kind::Text,
+            };
+            let runs = if block.kind == Kind::Table {
+                table = Some(Box::new(Table::of(&mut reader)));
                 vec![Run {
-                    text: typed.into_owned(),
+                    text: typed.to_string(),
                     ..Run::default()
                 }]
             } else {
-                inline(&discord_emphasis(&links::mark_masked(&links::linkify(
-                    &marked,
-                ))))
-            }
+                reader.runs(0..typed.len())
+            };
+            spoilers = reader.spoilers;
+            runs
         };
         let (margin, padding) = spacing(&split, index);
         parts.push(Part {
@@ -477,14 +511,46 @@ pub fn parse(
             regex,
         });
     }
-    let body = Body {
+    let mut body = Body {
         jumbo: false,
         parts,
     };
-    Body {
-        jumbo: only_emoji(&body.plain()),
-        ..body
-    }
+    body.jumbo = is_jumbo(&body);
+    body
+}
+
+/// Whether `body` is one to thirty emoji and nothing else, which show
+/// large: none styled, quoted, covered or shown as typed, as in Discord's
+/// client.
+pub fn is_jumbo(body: &Body) -> bool {
+    let [part] = body.parts.as_slice() else {
+        return false;
+    };
+    // An emoji links to its card; any other link is a text's.
+    let alone = |run: &Run| {
+        !(run.bold
+            || run.italic
+            || run.strike
+            || run.underline
+            || run.code
+            || run.hidden
+            || run.raw)
+            && (run.emoji.is_some()
+                || run
+                    .link
+                    .as_deref()
+                    .is_none_or(|link| link.starts_with(backcord_core::emoji::card::LINK)))
+    };
+    part.shape == Shape::Text
+        && !part.quoted
+        && part.runs.iter().all(alone)
+        && only_emoji(
+            &part
+                .runs
+                .iter()
+                .map(|run| run.emoji.as_ref().map_or(run.text.as_str(), |_| "🙂"))
+                .collect::<String>(),
+        )
 }
 
 /// The language named after the fence that opens the code starting at
@@ -520,7 +586,7 @@ pub fn with_emoji(body: &mut Body, emoji: &[backcord_core::chat::CustomEmoji]) {
         for each in each_runs(part) {
             let mut runs = Vec::with_capacity(each.len());
             for run in each.drain(..) {
-                if run.code || run.hidden {
+                if run.code || run.hidden || run.raw {
                     runs.push(run);
                     continue;
                 }
@@ -546,7 +612,40 @@ pub fn with_emoji(body: &mut Body, emoji: &[backcord_core::chat::CustomEmoji]) {
             *each = runs;
         }
     }
-    body.jumbo = only_emoji(&body.plain().replace(EMOJI_MARK, "🙂"));
+    body.jumbo = is_jumbo(body);
+}
+
+/// `markdown` laid out for one line ([`crate::ctx::Ctx::body_line`]): a
+/// topic over its messages, a voice channel's status. Its line breaks are
+/// spaces, and its custom emoji are pictures.
+pub fn one_line(
+    markdown: &str,
+    mentions: &[Mentioned],
+    emoji: &[backcord_core::chat::CustomEmoji],
+    link_color: u32,
+    item: &str,
+) -> Body {
+    let words = markdown.split_whitespace().collect::<Vec<_>>().join(" ");
+    // The mentions' places are in the text as written; on one line they
+    // move, so they're found again by their text.
+    let mentions: Vec<_> = mentions
+        .iter()
+        .map(|mention| Mentioned {
+            at: words
+                .match_indices(&mention.text)
+                .map(|(at, _)| at)
+                .collect(),
+            ..mention.clone()
+        })
+        .collect();
+    let mut body = parse_among(&words, &mentions, emoji, link_color, item, |_| true);
+    with_emoji(&mut body, emoji);
+    for run in body.parts.iter_mut().flat_map(|part| &mut part.runs) {
+        if run.text.contains('\n') {
+            run.text = run.text.replace('\n', " ");
+        }
+    }
+    body
 }
 
 /// Reveal Links: after each masked link, whose text isn't its address,
@@ -587,6 +686,7 @@ pub fn reveal_links(body: &mut Body) {
 /// The site of `url` when the text of its runs doesn't show it: a masked
 /// link's.
 fn masked_site(runs: &[Run], url: &str) -> Option<String> {
+    let url = links::masked(url).unwrap_or(url);
     let rest = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))?;
@@ -627,7 +727,7 @@ pub fn link_emoji(
                         .find(|emoji| &emoji.text == name)
                         .map(|emoji| backcord_core::emoji::card::custom_link(&emoji.id));
                 }
-                if run.code || run.hidden || run.link.is_some() || run.emoji.is_some() {
+                if run.code || run.hidden || run.raw || run.link.is_some() || run.emoji.is_some() {
                     runs.push(run);
                     continue;
                 }
@@ -668,6 +768,7 @@ pub fn link_emoji(
             *each = runs;
         }
     }
+    body.jumbo = is_jumbo(body);
 }
 
 /// Whether an emoji could start at `character`: emoji are beyond ASCII,
@@ -741,7 +842,33 @@ pub fn shortcodes(text: &str) -> std::borrow::Cow<'_, str> {
 
 /// Text without Markdown, as typed, its web addresses linked.
 pub fn plain(text: &str) -> Body {
-    let runs = inline(&links::linkify(&links::escape_markdown(text)));
+    let run = |text: &str, link: Option<String>| Run {
+        text: text.to_owned(),
+        link,
+        ..Run::default()
+    };
+    let mut runs = Vec::new();
+    // Where the text not yet in a run starts.
+    let mut from = 0;
+    let mut at = 0;
+    while let Some(found) = text[at..].find("http") {
+        at += found;
+        let length = links::address_at(&text[at..]).unwrap_or(0);
+        let address = &text[at..at + length];
+        if !links::openable(address) {
+            at += "http".len();
+            continue;
+        }
+        if from < at {
+            runs.push(run(&text[from..at], None));
+        }
+        runs.push(run(address, Some(address.to_owned())));
+        at += length;
+        from = at;
+    }
+    if from < text.len() {
+        runs.push(run(&text[from..], None));
+    }
     Body {
         jumbo: false,
         parts: vec![Part {
@@ -761,74 +888,85 @@ pub fn plain(text: &str) -> Body {
 /// A notice as Discord's client words it: its author's name in bold in
 /// their colour (`text`, the theme's, without one), opening their card;
 /// what it tells of, a pin's with links to the message and to the pinned
-/// messages; then when, which shows in `muted`.
+/// messages. When goes after it as it's drawn ([`crate::ctx::Ctx::marked_view`]),
+/// but for one without a time, whose own words show in `muted`.
 pub fn notice(message: &ChatMessage, notice: &Notice, text: u32, muted: u32) -> Body {
     use crate::links::{AUTHOR_LINK, JUMP_LINK, PINS_LINK};
-    let strong = |words: &str, rgb: u32, link: Option<&str>| {
-        let words = format!("**{}**", links::escape_markdown(words));
-        let words = match link {
-            Some(link) => format!("[{words}](<{link}>)"),
-            None => words,
-        };
-        format!("<font color=\"#{:06x}\">{words}</font>", rgb & 0xff_ffff)
+    let strong = |words: &str, rgb: u32, link: Option<String>| Run {
+        text: words.to_owned(),
+        bold: true,
+        color: Some(rgb & 0xff_ffff),
+        link,
+        ..Run::default()
     };
+    let said = |words: &str| Run {
+        text: words.to_owned(),
+        ..Run::default()
+    };
+    let tr = |words: &str| backcord_iced_kit::i18n::t(words);
     let sender = backcord_core::discord::sender_user(&message.sender).unwrap_or(&message.sender);
     let profile = (!sender.is_empty()).then(|| format!("{AUTHOR_LINK}{sender}"));
-    let author = strong(
-        &message.author,
-        message.color.unwrap_or(text),
-        profile.as_deref(),
-    );
-    let tr = |words: &str| links::escape_markdown(&backcord_iced_kit::i18n::t(words));
-    let line = match &notice.kind {
+    let author = strong(&message.author, message.color.unwrap_or(text), profile);
+    let mut runs = match &notice.kind {
         // Who a notice names goes where its words put them: the person it
         // names after its author's name, opening their card, or else its
         // author.
         kind if notice.text.contains("{}") => {
-            let words = backcord_iced_kit::i18n::t(&notice.text);
+            let words = tr(&notice.text);
             let (before, after) = words.split_once("{}").unwrap_or((&words, ""));
-            let (lead, named) = match kind {
-                NoticeKind::Added { user, name } | NoticeKind::Removed { user, name } => (
-                    format!("{author} "),
-                    strong(name, text, Some(&format!("{AUTHOR_LINK}{user}"))),
-                ),
-                _ => (String::new(), author),
-            };
-            format!(
-                "{lead}{}{named}{}",
-                links::escape_markdown(before),
-                links::escape_markdown(after)
-            )
+            match kind {
+                NoticeKind::Added { user, name } | NoticeKind::Removed { user, name } => vec![
+                    author,
+                    said(&format!(" {before}")),
+                    strong(name, text, Some(format!("{AUTHOR_LINK}{user}"))),
+                    said(after),
+                ],
+                _ => vec![said(before), author, said(after)],
+            }
         }
         // The server's own notices have no author.
-        kind if kind.authorless() => tr(&notice.text),
+        kind if kind.authorless() => vec![said(&tr(&notice.text))],
         NoticeKind::Pinned(item) => {
-            let jump = item.as_ref().map(|item| format!("{JUMP_LINK}{item}"));
-            let what = backcord_iced_kit::i18n::t(format!(
+            // Where its links go, as no text has these characters.
+            const MESSAGE: char = '\u{e000}';
+            const PINS: char = '\u{e001}';
+            let words = backcord_iced_kit::i18n::t(format!(
                 " pinned {} to this channel. See all {}.",
-                strong(
-                    backcord_iced_kit::i18n::tr("a message"),
-                    text,
-                    jump.as_deref()
-                ),
-                strong(
-                    backcord_iced_kit::i18n::tr("pinned messages"),
-                    text,
-                    Some(PINS_LINK)
-                ),
+                MESSAGE, PINS
             ));
-            format!("{author}{what}")
+            let mut runs = vec![author];
+            for piece in words.split_inclusive([MESSAGE, PINS]) {
+                runs.push(said(piece.trim_end_matches([MESSAGE, PINS])));
+                if piece.ends_with(MESSAGE) {
+                    runs.push(strong(
+                        backcord_iced_kit::i18n::tr("a message"),
+                        text,
+                        item.as_ref().map(|item| format!("{JUMP_LINK}{item}")),
+                    ));
+                } else if piece.ends_with(PINS) {
+                    runs.push(strong(
+                        backcord_iced_kit::i18n::tr("pinned messages"),
+                        text,
+                        Some(PINS_LINK.to_owned()),
+                    ));
+                }
+            }
+            runs
         }
         // A possessive follows the name without a space.
-        _ if notice.text.starts_with('\'') => format!("{author}{}", tr(&notice.text)),
-        _ => format!("{author} {}", tr(&notice.text)),
+        _ if notice.text.starts_with('\'') => vec![author, said(&tr(&notice.text))],
+        _ => vec![author, said(&format!(" {}", tr(&notice.text)))],
     };
-    let mut runs = inline(&line);
-    runs.push(Run {
-        text: format!("  {}", message.time),
-        color: Some(muted),
-        ..Run::default()
-    });
+    runs.retain(|run| !run.text.is_empty());
+    // When it was sent goes after it as it's drawn, as an author line says
+    // it; the core's own words stand here for one without a time.
+    if message.timestamp == 0 {
+        runs.push(Run {
+            text: format!("  {}", message.time),
+            color: Some(muted),
+            ..Run::default()
+        });
+    }
     Body {
         jumbo: false,
         parts: vec![Part {
@@ -878,255 +1016,6 @@ fn spacing(blocks: &[Block], index: usize) -> (f32, f32) {
     }
 }
 
-/// The style the parser is in.
-#[derive(Default)]
-struct Style {
-    bold: u8,
-    italic: u8,
-    strike: u8,
-    underline: u8,
-    links: Vec<String>,
-    colors: Vec<u32>,
-}
-
-/// Inline Markdown as runs. Paragraphs and list items keep the line breaks
-/// between them as typed; block syntax Discord hasn't shows as typed.
-/// `markdown` with each `*italic *` that Discord's client closes, but
-/// CommonMark doesn't for the space before its last star, written
-/// `*italic* `: the same length, the space out of the italics, where it
-/// shows the same. A single star followed by more than a space opens, and the
-/// next single star on its line closes, as in Discord; code is left as it is.
-fn discord_emphasis(markdown: &str) -> std::borrow::Cow<'_, str> {
-    let bytes = markdown.as_bytes();
-    let single = |at: usize| {
-        bytes[at] == b'*'
-            && (at == 0 || (bytes[at - 1] != b'*' && bytes[at - 1] != b'\\'))
-            && bytes.get(at + 1) != Some(&b'*')
-    };
-    // Past the inline code starting at `at`, if its backticks close.
-    let past_code = |at: usize| {
-        let run = bytes[at..].iter().take_while(|&&b| b == b'`').count();
-        let fence = &markdown[at..at + run];
-        let rest = &markdown[at + run..];
-        let line = rest.find('\n').unwrap_or(rest.len());
-        rest[..line]
-            .find(fence)
-            .map_or(at + run, |close| at + run + close + run)
-    };
-    let mut swaps = Vec::new();
-    let mut open: Option<usize> = None;
-    let mut at = 0;
-    while at < bytes.len() {
-        match bytes[at] {
-            b'`' => {
-                at = past_code(at);
-                continue;
-            }
-            b'\n' => open = None,
-            b'*' if single(at) => match open {
-                None => {
-                    let next = markdown[at + 1..].chars().next();
-                    if next.is_some_and(|next| !next.is_whitespace()) {
-                        open = Some(at);
-                    }
-                }
-                Some(opened) => {
-                    open = None;
-                    let before = markdown[opened + 1..at].trim_end();
-                    let space = opened + 1 + before.len();
-                    if space < at && !before.is_empty() {
-                        swaps.push((space, at));
-                    }
-                }
-            },
-            _ => {}
-        }
-        at += 1;
-    }
-    if swaps.is_empty() {
-        return std::borrow::Cow::Borrowed(markdown);
-    }
-    let mut out = String::with_capacity(markdown.len());
-    let mut from = 0;
-    for (space, star) in swaps {
-        out.push_str(&markdown[from..space]);
-        out.push('*');
-        out.push_str(&markdown[space..star]);
-        from = star + 1;
-    }
-    out.push_str(&markdown[from..]);
-    std::borrow::Cow::Owned(out)
-}
-
-fn inline(markdown: &str) -> Vec<Run> {
-    let mut runs: Vec<Run> = Vec::new();
-    let mut style = Style::default();
-    // Where the last paragraph or item ended in `markdown`, for the line
-    // breaks between it and the next.
-    let mut ended: Option<usize> = None;
-    // Lists open, each with its next number when ordered.
-    let mut lists: Vec<Option<u64>> = Vec::new();
-    // Inside block syntax shown as typed, until it ends.
-    let mut typed: Option<Range<usize>> = None;
-    let push = |runs: &mut Vec<Run>, style: &Style, text: &str, code: bool| {
-        if text.is_empty() {
-            return;
-        }
-        let link = style.links.last().cloned();
-        let run = Run {
-            text: String::new(),
-            bold: style.bold > 0,
-            italic: style.italic > 0,
-            strike: style.strike > 0,
-            underline: style.underline > 0,
-            code,
-            hidden: link
-                .as_deref()
-                .is_some_and(|link| spoiler::target(link).is_some()),
-            link,
-            color: style.colors.last().copied(),
-            emoji: None,
-            highlight: false,
-            tint: None,
-            ground: None,
-        };
-        match runs.last_mut() {
-            Some(last) if last.same_style(&run) => last.text.push_str(text),
-            _ => runs.push(Run {
-                text: text.to_owned(),
-                ..run
-            }),
-        }
-    };
-    // The line breaks typed between the end of one paragraph or item and
-    // the start of the next, at least one.
-    let breaks = |runs: &mut Vec<Run>, ended: Option<usize>, start: usize| {
-        if let Some(end) = ended {
-            let count = markdown
-                .get(end..start)
-                .map_or(1, |gap| gap.matches('\n').count().max(1));
-            push(runs, &Style::default(), &"\n".repeat(count), false);
-        }
-    };
-    // Where a block's text ends, before the line breaks it takes in.
-    let end =
-        |range: &Range<usize>| range.start + markdown[range.clone()].trim_end_matches('\n').len();
-    // Which of the strong spans open are `__`, Discord's underline, rather
-    // than `**`, its bold.
-    let mut strong: Vec<bool> = Vec::new();
-    let options = Options::ENABLE_STRIKETHROUGH;
-    for (event, range) in Parser::new_ext(markdown, options).into_offset_iter() {
-        if let Some(shown) = &typed {
-            if range.end <= shown.end && range != *shown {
-                continue;
-            }
-            if range == *shown && matches!(event, Event::End(_)) {
-                typed = None;
-                ended = Some(end(&range));
-                continue;
-            }
-        }
-        match event {
-            Event::Start(
-                Tag::Heading { .. }
-                | Tag::CodeBlock(_)
-                | Tag::BlockQuote(_)
-                | Tag::HtmlBlock
-                | Tag::Table(_),
-            ) => {
-                breaks(&mut runs, ended.take(), range.start);
-                let text = markdown[range.clone()].trim_end_matches('\n');
-                push(&mut runs, &Style::default(), text, false);
-                typed = Some(range);
-            }
-            Event::Rule => {
-                breaks(&mut runs, ended.take(), range.start);
-                let text = markdown[range.clone()].trim_end_matches('\n');
-                push(&mut runs, &Style::default(), text, false);
-                ended = Some(end(&range));
-            }
-            Event::Start(Tag::Paragraph) => {
-                breaks(&mut runs, ended.take(), range.start);
-            }
-            Event::End(TagEnd::Paragraph) => ended = Some(end(&range)),
-            Event::Start(Tag::List(start)) => {
-                breaks(&mut runs, ended.take(), range.start);
-                lists.push(start);
-            }
-            Event::End(TagEnd::List(_)) => {
-                lists.pop();
-                ended = Some(end(&range));
-            }
-            Event::Start(Tag::Item) => {
-                breaks(&mut runs, ended.take(), range.start);
-                let depth = lists.len().saturating_sub(1);
-                let marker = match lists.last_mut() {
-                    Some(Some(number)) => {
-                        *number += 1;
-                        format!("{}. ", *number - 1)
-                    }
-                    _ => "• ".to_owned(),
-                };
-                push(
-                    &mut runs,
-                    &Style::default(),
-                    &format!("{}{marker}", "    ".repeat(depth)),
-                    false,
-                );
-            }
-            Event::End(TagEnd::Item) => {
-                ended = Some(end(&range));
-            }
-            Event::Start(Tag::Strong) => {
-                let underline = markdown[range.clone()].starts_with("__");
-                strong.push(underline);
-                if underline {
-                    style.underline += 1;
-                } else {
-                    style.bold += 1;
-                }
-            }
-            Event::End(TagEnd::Strong) => {
-                if strong.pop().unwrap_or(false) {
-                    style.underline = style.underline.saturating_sub(1);
-                } else {
-                    style.bold = style.bold.saturating_sub(1);
-                }
-            }
-            Event::Start(Tag::Emphasis) => style.italic += 1,
-            Event::End(TagEnd::Emphasis) => style.italic = style.italic.saturating_sub(1),
-            Event::Start(Tag::Strikethrough) => style.strike += 1,
-            Event::End(TagEnd::Strikethrough) => style.strike = style.strike.saturating_sub(1),
-            Event::Start(Tag::Link { dest_url, .. }) => style.links.push(dest_url.into_string()),
-            Event::End(TagEnd::Link) => {
-                style.links.pop();
-            }
-            // An image's text shows as typed, as Discord has none.
-            Event::Start(Tag::Image { .. }) => {
-                push(&mut runs, &style, &markdown[range.clone()], false);
-                typed = Some(range);
-            }
-            Event::Text(text) => push(&mut runs, &style, &text, false),
-            Event::Code(code) => push(&mut runs, &style, &code, true),
-            Event::SoftBreak | Event::HardBreak => push(&mut runs, &style, "\n", false),
-            Event::InlineHtml(html) | Event::Html(html) => {
-                if let Some(color) = font_color(&html) {
-                    style.colors.push(color);
-                } else if html.trim().eq_ignore_ascii_case("</font>") {
-                    style.colors.pop();
-                } else {
-                    push(&mut runs, &style, &html, false);
-                }
-            }
-            _ => {}
-        }
-    }
-    for run in runs.iter_mut().filter(|run| run.hidden) {
-        run.text = covered_emoji(&run.text);
-    }
-    runs
-}
-
 /// A covered spoiler's text with a square for each emoji: they're drawn in
 /// their own colours, which the cover's ink would leave showing.
 fn covered_emoji(text: &str) -> String {
@@ -1147,15 +1036,6 @@ fn covered_emoji(text: &str) -> String {
         }
     }
     out
-}
-
-/// The colour of a `<font color="#rrggbb">` tag.
-fn font_color(html: &str) -> Option<u32> {
-    let hex = html
-        .trim()
-        .strip_prefix("<font color=\"#")?
-        .strip_suffix("\">")?;
-    u32::from_str_radix(hex, 16).ok()
 }
 
 /// Whether `text` is one to thirty emoji and nothing else but spaces, which
@@ -1344,9 +1224,18 @@ impl<'c> crate::ctx::Ctx<'c> {
             piece = piece.link(link);
         }
         if run.hidden {
+            // Opaque and apart from the page on every theme, a black one's
+            // too: a cover that can't be seen can't be clicked.
+            let cover = crate::style::blend(
+                theme.chat,
+                Color {
+                    a: 0.2,
+                    ..theme.text
+                },
+            );
             return piece
-                .color(theme.sunken)
-                .background(theme.sunken)
+                .color(cover)
+                .background(cover)
                 .border(crate::style::round(3));
         }
         if run.link.as_deref().is_some_and(timed) {
@@ -1364,9 +1253,9 @@ impl<'c> crate::ctx::Ctx<'c> {
                 });
         }
         if let Some(rgb) = run.color {
-            let color = crate::style::hex(rgb);
+            let color = crate::style::seen(theme, rgb);
             piece = piece.color(color);
-            // A mention of a person, a role or everyone, on a translucent
+            // A mention of a person, a role, a channel or everyone, on a translucent
             // pill of its colour; other coloured text (a notice's names,
             // links and time) shows in the colour alone.
             if run.link.as_deref().is_some_and(pilled) {
@@ -1381,7 +1270,9 @@ impl<'c> crate::ctx::Ctx<'c> {
                     });
             }
         } else if run.link.is_some() {
-            piece = piece.color(theme.link);
+            piece = piece
+                .color(theme.link)
+                .underline(run.underline || backcord_iced_kit::access::underline_links());
         } else {
             piece = piece.color(ink);
         }
@@ -1423,6 +1314,21 @@ impl<'c> crate::ctx::Ctx<'c> {
         self.body_view_of(body, row, first, look, item)
     }
 
+    /// [`Self::body_view`] of a message's own text, with `mark` ("(edited)",
+    /// or a notice's time) grey and this big after its last word where that
+    /// is a line of text ([`Body::ends_inline`]). It's no part of the text:
+    /// copies leave it out.
+    pub fn marked_view(
+        self,
+        body: &'c Body,
+        row: usize,
+        look: Look,
+        mark: Option<(&'c str, f32)>,
+    ) -> Element<'c, Message> {
+        let item = self.lanes.row_look(row).map(|look| look.item.clone());
+        self.parts_view(body, row, FIRST_PART, look, item, mark)
+    }
+
     /// [`Self::body_view`] for text in no timeline, whose selection names
     /// `item`: a profile's bio, by its person. Without one it selects
     /// nothing.
@@ -1434,7 +1340,20 @@ impl<'c> crate::ctx::Ctx<'c> {
         look: Look,
         item: Option<std::sync::Arc<str>>,
     ) -> Element<'c, Message> {
+        self.parts_view(body, row, first, look, item, None)
+    }
+
+    fn parts_view(
+        self,
+        body: &'c Body,
+        row: usize,
+        first: crate::piece::PartNo,
+        look: Look,
+        item: Option<std::sync::Arc<str>>,
+        mark: Option<(&'c str, f32)>,
+    ) -> Element<'c, Message> {
         let theme = self.look.theme;
+        let mark = mark.filter(|_| body.ends_inline());
         let mut parts = column![].width(Length::Fill);
         // Animated custom emoji play wherever a body shows, as in Discord:
         // a message's text in the timeline or the thread beside it, a
@@ -1450,7 +1369,6 @@ impl<'c> crate::ctx::Ctx<'c> {
                 Shape::Heading(_) => (look.size, theme.text),
                 Shape::Subtext => (look.size * 0.875, theme.secondary),
                 Shape::Code => (look.size * 0.875, theme.text),
-                Shape::Table | Shape::Text if part.quoted => (look.size, theme.secondary),
                 Shape::Table => (look.size, look.ink),
                 Shape::Text if body.jumbo => (look.size * 2.2, look.ink),
                 Shape::Text => (look.size, look.ink),
@@ -1461,7 +1379,7 @@ impl<'c> crate::ctx::Ctx<'c> {
                 let side = (size * EMOJI_SCALE).round();
                 let mut pictures = Vec::new();
                 let mut moving: Vec<(usize, Box<dyn crate::piece::Moving + 'c>)> = Vec::new();
-                let spans: Vec<_> = part
+                let mut spans: Vec<_> = part
                     .runs
                     .iter()
                     .enumerate()
@@ -1473,7 +1391,7 @@ impl<'c> crate::ctx::Ctx<'c> {
                             if let Some(playing) = playing {
                                 moving.push((index, Box::new(playing)));
                             } else if let Some(picture) =
-                                self.picture(url, side as u32, side as u32, false)
+                                self.sharp_picture(url, side as u32, false)
                             {
                                 pictures.push((index, picture));
                             }
@@ -1488,6 +1406,13 @@ impl<'c> crate::ctx::Ctx<'c> {
                         }
                     })
                     .collect();
+                // Text's own spans keep their places, which pictures go by.
+                if let Some((mark, mark_size)) = mark
+                    && index + 1 == body.parts.len()
+                {
+                    spans.push(span(" ").size(mark_size));
+                    spans.push(span(mark).size(mark_size).color(theme.muted));
+                }
                 let piece = Piece::new(spans, row, number, Message::Link, Message::Select)
                     .unlined(backcord_core::emoji::card::LINK)
                     .item(item.clone())
@@ -1518,12 +1443,23 @@ impl<'c> crate::ctx::Ctx<'c> {
                             ..container::Style::default()
                         });
                     // Copy, at its top right while the pointer is on it.
+                    // A tick for a moment once it's copied.
+                    let code = part.plain();
+                    let copied = self.lanes.timeline.copied_code.as_deref() == Some(code.as_str());
                     let copy = self
                         .look
                         .icon_button(
-                            crate::pictures::Icon::Copy,
-                            backcord_iced_kit::i18n::tr("Copy"),
-                            Message::Timeline(crate::timeline::Event::CopyCode(part.plain())),
+                            if copied {
+                                crate::pictures::Icon::Check
+                            } else {
+                                crate::pictures::Icon::Copy
+                            },
+                            if copied {
+                                backcord_iced_kit::i18n::tr("Copied")
+                            } else {
+                                backcord_iced_kit::i18n::tr("Copy")
+                            },
+                            Message::Timeline(crate::timeline::Event::CopyCode(code)),
                         )
                         .size(24.0, 16);
                     let block = iced::widget::hover(
@@ -1605,14 +1541,19 @@ impl<'c> crate::ctx::Ctx<'c> {
             let mut line = row![].width(Length::Fill);
             for (column, runs) in cells.iter().enumerate() {
                 let mut pictures = Vec::new();
+                let mut moving: Vec<(usize, Box<dyn crate::piece::Moving + 'c>)> = Vec::new();
                 let spans: Vec<_> = runs
                     .iter()
                     .enumerate()
                     .map(|(at, run)| {
                         let span = self.run_span(run, ink);
                         if let Some((url, _)) = &run.emoji {
-                            if let Some(picture) =
-                                self.picture(url, side as u32, side as u32, false)
+                            if let Some(playing) =
+                                self.playing_emoji(url, side as u32, &self.pictures.players)
+                            {
+                                moving.push((at, Box::new(playing)));
+                            } else if let Some(picture) =
+                                self.sharp_picture(url, side as u32, false)
                             {
                                 pictures.push((at, picture));
                             }
@@ -1624,6 +1565,7 @@ impl<'c> crate::ctx::Ctx<'c> {
                 let piece = Piece::new(spans, usize::MAX, 0, Message::Link, Message::Select)
                     .unlined(backcord_core::emoji::card::LINK)
                     .pictures(pictures)
+                    .moving(moving)
                     .size(size, line_height)
                     .color(ink)
                     .starts(false)
@@ -1679,9 +1621,45 @@ impl<'c> crate::ctx::Ctx<'c> {
             .into()
     }
 
+    /// A body made by [`one_line`], on one line that ends in "…" where its
+    /// room does: its styles and links, and its custom emoji's pictures,
+    /// `emoji_side` big, moving while pictures play.
+    pub fn body_line(self, body: &'c Body, look: Look, emoji_side: u32) -> Element<'c, Message> {
+        let mut pictures = Vec::new();
+        let mut moving: Vec<(usize, Box<dyn crate::piece::Moving + 'c>)> = Vec::new();
+        let spans: Vec<_> = body
+            .parts
+            .iter()
+            .flat_map(|part| &part.runs)
+            .enumerate()
+            .map(|(index, run)| {
+                let span = self.run_span(run, look.ink);
+                let Some((url, _)) = &run.emoji else {
+                    return span;
+                };
+                if let Some(playing) = self.playing_emoji(url, emoji_side, &self.pictures.players) {
+                    moving.push((index, Box::new(playing)));
+                } else if let Some(picture) = self.sharp_picture(url, emoji_side, false) {
+                    pictures.push((index, picture));
+                }
+                span.size(emoji_side as f32)
+            })
+            .collect();
+        Piece::new(spans, usize::MAX, 0, Message::Link, Message::Select)
+            .unlined(backcord_core::emoji::card::LINK)
+            .pictures(pictures)
+            .moving(moving)
+            .size(look.size, look.line_height)
+            .color(look.ink)
+            .starts(false)
+            .elided()
+            .into()
+    }
+
     /// Single-line plain text with inline custom emoji pictures (animating
     /// when `plays` is true), falling back cleanly to `:name:` until each
-    /// emoji's picture arrives; prefixed by `prefix` spans if any.
+    /// emoji's picture arrives; prefixed by `prefix` spans if any, and cut
+    /// with "…" where its room ends.
     pub fn inline_emoji_line(
         self,
         prefix: &[&'c str],
@@ -1713,7 +1691,7 @@ impl<'c> crate::ctx::Ctx<'c> {
                         moving.push((index, Box::new(playing)));
                         spans.push(span(EMOJI_MARK_STR).size(emoji_side as f32).color(look.ink));
                     } else if let Some(picture) =
-                        self.picture(&custom.picture, emoji_side, emoji_side, false)
+                        self.sharp_picture(&custom.picture, emoji_side, false)
                     {
                         pictures.push((index, picture));
                         spans.push(span(EMOJI_MARK_STR).size(emoji_side as f32).color(look.ink));
@@ -1732,6 +1710,7 @@ impl<'c> crate::ctx::Ctx<'c> {
             .size(look.size, look.line_height)
             .color(look.ink)
             .starts(false)
+            .elided()
             .into()
     }
 }
@@ -1745,6 +1724,8 @@ const QUOTE_INSET: f32 = 12.0;
 
 #[cfg(test)]
 mod tests {
+    use backcord_core::mention;
+
     use super::*;
 
     /// A fence in a quote names its language as one out of a quote does,
@@ -1769,6 +1750,44 @@ mod tests {
             .parts
             .remove(0)
             .runs
+    }
+
+    /// A name of underscores, as many servers' blank emoji have, or between
+    /// two, was read as underlined or in italics, and showed as text.
+    #[test]
+    fn an_emojis_underscores_are_no_markdown() {
+        let emoji = [":__:", ":_sad_:"].map(|text| backcord_core::chat::CustomEmoji {
+            text: text.into(),
+            id: "42".into(),
+            animated: false,
+            usable: true,
+            picture: "https://example.com/42.png".into(),
+        });
+        let mut body = parse_among(":__::__: :_sad_: _yes_", &[], &emoji, 0, "m", |_| false);
+        with_emoji(&mut body, &emoji);
+        let names: Vec<&str> = body.parts[0].emoji_names().collect();
+        assert_eq!(names, [":__:", ":__:", ":_sad_:"]);
+        let last = body.parts[0].runs.last().expect("a run");
+        assert!(last.italic && last.text == "yes", "{last:?}");
+    }
+
+    #[test]
+    fn one_line_keeps_its_styles_and_shows_its_emoji_as_pictures() {
+        let emoji = vec![backcord_core::chat::CustomEmoji {
+            text: ":pog:".into(),
+            id: "42".into(),
+            animated: true,
+            usable: true,
+            picture: "pog.gif".into(),
+        }];
+        let body = one_line("**Movie**\nnight :pog:", &[], &emoji, 0x00a8fc, "topic");
+        let runs: Vec<_> = body.parts.iter().flat_map(|part| &part.runs).collect();
+        assert!(runs[0].bold && runs[0].text == "Movie");
+        assert_eq!(runs[1].text, " night ");
+        assert_eq!(
+            runs[2].emoji,
+            Some(("pog.gif".to_owned(), ":pog:".to_owned()))
+        );
     }
 
     #[test]
@@ -1872,14 +1891,12 @@ mod tests {
             find("Organismo infettivo pluricellulare").unwrap().italic,
             "{runs:?}"
         );
-        assert!(find("a").unwrap().italic, "{runs:?}");
         assert!(find("*b *").unwrap().code, "code as typed");
         let plain: String = runs.iter().map(|run| run.text.as_str()).collect();
         assert!(
-            plain.ends_with(" 2 * 3 *"),
-            "a star before a space opens nothing: {plain:?}"
+            plain.ends_with("\n*a\u{a0}* *b * 2 * 3 *"),
+            "nor does another space close, nor a star before one open: {plain:?}"
         );
-        assert_eq!(discord_emphasis("*fine*"), "*fine*");
     }
 
     #[test]
@@ -2047,6 +2064,19 @@ let x;
             .unwrap();
         assert_eq!(bob.color, Some(0x123456));
         assert!(bob.link.as_deref().is_some_and(pilled), "on a pill");
+        let channel = mention::link(&mention::Target::Channel("c".into()));
+        assert!(pilled(&channel), "a channel's too");
+    }
+
+    #[test]
+    fn a_mark_follows_the_last_line_but_a_code_block_or_a_quote() {
+        let inline = |typed: &str| parse(typed, &[], 0, "m", |_| false).ends_inline();
+        for typed in ["hi", "```a```\nhi", "# hi", "-# hi"] {
+            assert!(inline(typed), "{typed:?}");
+        }
+        for typed in ["hi\n```a```", "> hi", ">>> a\nb"] {
+            assert!(!inline(typed), "{typed:?}");
+        }
     }
 
     #[test]
@@ -2121,6 +2151,24 @@ let x;
     }
 
     #[test]
+    fn a_sent_notice_leaves_its_time_to_be_drawn_after_it() {
+        use backcord_core::chat::{ChatMessage, Notice, NoticeKind};
+        let message = ChatMessage {
+            author: "Ann".into(),
+            time: "12:01".into(),
+            timestamp: 1_000_000,
+            ..Default::default()
+        };
+        let joined = Notice {
+            kind: NoticeKind::Joined,
+            text: "joined.".into(),
+        };
+        let body = notice(&message, &joined, 0xffffff, 0x808080);
+        assert_eq!(body.plain(), "Ann joined.");
+        assert!(body.ends_inline());
+    }
+
+    #[test]
     fn emoji_alone_show_large() {
         assert!(only_emoji("🎉 👍🏽"));
         assert!(!only_emoji("🎉 yes"));
@@ -2182,5 +2230,203 @@ let x;
         let all = run("all");
         assert!(all.underline && all.bold && all.italic, "{all:?}");
         assert!(body.plain().ends_with("*not*"), "{}", body.plain());
+    }
+
+    /// A text's runs, each after the letters of its styles: b, i, u, s, c
+    /// (code), h (hidden) and l (a link).
+    fn seen(runs: &[Run]) -> String {
+        runs.iter()
+            .map(|run| {
+                let marks: String = [
+                    (run.bold, 'b'),
+                    (run.italic, 'i'),
+                    (run.underline, 'u'),
+                    (run.strike, 's'),
+                    (run.code, 'c'),
+                    (run.hidden, 'h'),
+                    (run.link.is_some() && !run.hidden, 'l'),
+                ]
+                .into_iter()
+                .filter_map(|(on, mark)| on.then_some(mark))
+                .collect();
+                if marks.is_empty() {
+                    run.text.clone()
+                } else {
+                    format!("{marks}<{}>", run.text)
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn tricky_text_shows_as_in_discord() {
+        for (typed, shown) in [
+            // Inside words, and what doesn't close.
+            ("un*believ*able", "uni<believ>able"),
+            ("a**b**c", "ab<b>c"),
+            ("snake_case_name", "snake_case_name"),
+            ("snake_case_", "snakei<case>"),
+            ("2 * 3 * 4", "2 * 3 * 4"),
+            ("**open", "**open"),
+            ("*", "*"),
+            ("****", "i<**>"),
+            ("*a **b** c*", "i<a >bi<b>i< c>"),
+            ("***a***", "bi<a>"),
+            ("**a *b***", "b<a >bi<b>"),
+            ("__a_b__", "u<a_b>"),
+            ("___a___", "iu<a>"),
+            ("**a\n\nb**", "b<a\n\nb>"),
+            ("~~a~~_", "~~a~~_"),
+            ("~~a **b**~~", "s<a >bs<b>"),
+            ("~a~", "~a~"),
+            // Escapes.
+            (r"\*a\*", "*a*"),
+            (r"\a \\", r"\a \"),
+            (r"*a\*b*", "i<a*b>"),
+            (r"¯\_(ツ)_/¯", r"¯\_(ツ)_/¯"),
+            // Code.
+            ("`a*b*`", "c<a*b*>"),
+            ("``a`b``", "c<a`b>"),
+            ("`` ` ``", "c<`>"),
+            ("`a", "`a"),
+            (r"`\`", r"c<\>"),
+            ("**`a`**", "bc<a>"),
+            // Spoilers.
+            ("||a **b**||", "h<a >bh<b>"),
+            ("||a\n\nb||", "h<a\n\nb>"),
+            ("||||", "||||"),
+            ("`||a||`", "c<||a||>"),
+            // Lists, at a line's start and with a space.
+            ("- a\n- b", "• a\n• b"),
+            ("* a\n  - b\n  - c\n* d", "• a\n    ◦ b\n    ◦ c\n• d"),
+            ("3. a\n3. b", "3. a\n4. b"),
+            ("0. a", "1. a"),
+            ("- a\n1. b", "• a\n• b"),
+            ("- a\nb", "• a\nb"),
+            ("- a\n b", "• a\n b"),
+            ("x\n- **a**\ny", "x\n• b<a>\ny"),
+            ("  - a\n- b", "• a\n• b"),
+            ("-a", "-a"),
+            ("+ a", "+ a"),
+            ("1) a", "1) a"),
+            ("a - b", "a - b"),
+            // Addresses.
+            ("<https://a.example/b>", "l<https://a.example/b>"),
+            ("https://a.example/b_c_d.", "l<https://a.example/b_c_d>."),
+            ("(https://a.example)", "(l<https://a.example>)"),
+            ("https://a.example/x_(y)", "l<https://a.example/x_(y)>"),
+            ("**https://a.example**", "bl<https://a.example>"),
+            ("see:https://a.example", "see:l<https://a.example>"),
+            ("<a> &amp; <b>x</b>", "<a> &amp; <b>x</b>"),
+            // Masked links, and those Discord leaves as typed.
+            ("[a **b**](https://a.example)", "l<a >bl<b>"),
+            ("[a](<https://a.example>)", "l<a>"),
+            ("[a](https://a.example \"t\")", "l<a>"),
+            ("[a](a.example)", "[a](a.example)"),
+            ("[a](javascript:b)", "[a](javascript:b)"),
+            ("[ ](https://a.example)", "[ ](https://a.example)"),
+            (
+                "[https://b.example](https://a.example)",
+                "[https://b.example](https://a.example)",
+            ),
+            ("[a] (b)", "[a] (b)"),
+            ("![a](https://a.example)", "!l<a>"),
+            // An emoji's name keeps its underscores.
+            (":a__b__c:", ":a__b__c:"),
+            ("*:a_b:*", "i<:a_b:>"),
+            ("a\n---\n***\n    b", "a\n---\n***\n    b"),
+        ] {
+            assert_eq!(seen(&runs(typed)), shown, "{typed:?}");
+        }
+    }
+
+    #[test]
+    fn a_masked_link_asks_unless_its_text_is_where_it_goes() {
+        let link = |typed: &str| runs(typed)[0].link.clone().unwrap_or_default();
+        assert_eq!(
+            link("[a.example](https://a.example/)"),
+            "https://a.example/"
+        );
+        assert_eq!(
+            link("[**b.example**](https://a.example/)"),
+            "backcord:leave/https://a.example/"
+        );
+        // Reveal Links says where one that asks goes.
+        let mut body = parse("[b](https://a.example/)", &[], 0, "m", |_| false);
+        reveal_links(&mut body);
+        assert_eq!(body.plain(), "b (a.example)");
+    }
+
+    #[test]
+    fn a_name_keeps_its_marks_and_ends_an_address() {
+        let mention = |text: &str, at: usize, target: mention::Target| Mentioned {
+            text: text.into(),
+            at: vec![at],
+            color: None,
+            target,
+        };
+        let user = || mention::Target::User("1".into());
+        let shown = |typed: &str, mentions: &[Mentioned]| {
+            seen(&parse(typed, mentions, 7, "m", |_| false).parts[0].runs)
+        };
+        assert_eq!(
+            shown("*@a*b* c*", &[mention("@a*b*", 1, user())]),
+            "il<@a*b*>i< c>"
+        );
+        assert_eq!(
+            shown("https://a.example/@x", &[mention("@x", 18, user())]),
+            "l<https://a.example/>l<@x>"
+        );
+        // Someone's name is no masked link's text.
+        assert_eq!(
+            shown("[@x](https://a.example)", &[mention("@x", 1, user())]),
+            "[@x](https://a.example)"
+        );
+        let channel = mention::Target::Channel("c".into());
+        assert_eq!(shown(r"#a\-b", &[mention(r"#a\-b", 0, channel)]), "l<#a-b>");
+    }
+
+    #[test]
+    fn only_bare_emoji_show_large() {
+        let custom = [backcord_core::chat::CustomEmoji {
+            text: ":pog:".into(),
+            id: "42".into(),
+            animated: false,
+            usable: true,
+            picture: "pog.png".into(),
+        }];
+        let large = |typed: &str| {
+            let mut body = parse(typed, &[], 0, "m", |_| false);
+            with_emoji(&mut body, &custom);
+            link_emoji(&mut body, &custom, |_| true);
+            body.jumbo
+        };
+        for typed in ["😭", "😭 :pog:\n😭", ":sob:", &"😭".repeat(30)] {
+            assert!(large(typed), "{typed:?}");
+        }
+        for typed in [
+            "**😭**",
+            "> 😭",
+            "# 😭",
+            "||😭||",
+            "- 😭",
+            "`😭`",
+            r"\😭",
+            r"\:pog:",
+            "[😭](https://a.example)",
+            "😭 a",
+            &"😭".repeat(31),
+        ] {
+            assert!(!large(typed), "{typed:?}");
+        }
+    }
+
+    #[test]
+    fn a_topic_without_markdown_links_its_addresses_alone() {
+        let body = plain("*a* https://a.example/b_c, http");
+        assert_eq!(
+            seen(&body.parts[0].runs),
+            "*a* l<https://a.example/b_c>, http"
+        );
     }
 }

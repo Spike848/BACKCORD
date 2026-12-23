@@ -2,7 +2,8 @@
 //! readout (Appearance): its processor share (of the whole PC, as Task
 //! Manager shows it), its memory (working set) and its share of the
 //! graphics card (the busiest engine, as Task Manager's GPU column). Read
-//! once a second on a thread of its own while asked for ([`watch`]).
+//! once a second on a thread of its own while asked for ([`watch`]), or every
+//! five while the window isn't in front ([`set_slow`]).
 
 use std::sync::{
     Mutex,
@@ -27,6 +28,17 @@ pub const SUPPORTED: bool = cfg!(windows);
 static NOW: Mutex<Option<Usage>> = Mutex::new(None);
 static WANTED: AtomicBool = AtomicBool::new(false);
 static STARTED: AtomicBool = AtomicBool::new(false);
+static BEHIND: AtomicBool = AtomicBool::new(false);
+
+/// The seconds between readings while the window isn't in front.
+pub const SLOW: u64 = 5;
+
+/// Reads every [`SLOW`] seconds rather than each, while the window isn't in
+/// front: Windows tells of every program's use of the graphics card to
+/// tell BACKCORD's own.
+pub fn set_slow(slow: bool) {
+    BEHIND.store(slow, Ordering::Relaxed);
+}
 
 /// Reads while `on`; the thread stops a second after it's no longer.
 pub fn watch(on: bool) {
@@ -49,7 +61,14 @@ pub fn watch(on: bool) {
             while WANTED.load(Ordering::Relaxed) {
                 let read = reader.read();
                 *NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = read;
-                std::thread::sleep(std::time::Duration::from_secs(1));
+                // A second at a time, so it stops, or reads each second
+                // again, as soon as asked.
+                for _ in 0..SLOW {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    if !WANTED.load(Ordering::Relaxed) || !BEHIND.load(Ordering::Relaxed) {
+                        break;
+                    }
+                }
             }
             *NOW.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
             STARTED.store(false, Ordering::Release);
@@ -213,7 +232,8 @@ mod imp {
             if size == 0 {
                 return None;
             }
-            let mut buffer = vec![0_u8; size as usize];
+            // In eights, as aligned as the items are.
+            let mut buffer = vec![0_u64; (size as usize).div_ceil(8)];
             let items = buffer.as_mut_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>();
             if PdhGetFormattedCounterArrayW(
                 counter,
@@ -226,8 +246,14 @@ mod imp {
                 return None;
             }
             let items = std::slice::from_raw_parts(items, count as usize);
+            // Every program's engines are listed: only this one's names are
+            // copied.
+            let own: Vec<u16> = format!("pid_{}_", GetCurrentProcessId())
+                .encode_utf16()
+                .collect();
             let names: Vec<(String, f64)> = items
                 .iter()
+                .filter(|item| !item.szName.is_null() && item.szName.as_wide().starts_with(&own))
                 .map(|item| {
                     (
                         item.szName.to_string().unwrap_or_default(),

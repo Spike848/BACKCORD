@@ -122,6 +122,9 @@ pub struct Listed {
     pub bypass: bool,
 }
 
+/// The most inputs, or outputs, an effect may have.
+const MOST_CHANNELS: i32 = 64;
+
 /// A loaded effect. Its dispatcher is called from the window's thread
 /// (loading, saving) and its editor's, its processing from the
 /// microphone's, as VST 2 hosts do.
@@ -134,6 +137,9 @@ pub struct Plugin {
     /// never run it at once: the second passes its sound through.
     busy: AtomicBool,
     editor: AtomicBool,
+    /// Its saved settings were given back to it: until then its own aren't
+    /// saved over them.
+    restored: bool,
     /// Kept loaded while the effect lives; dropped after it's closed.
     _library: Option<libloading::Library>,
 }
@@ -148,6 +154,11 @@ unsafe impl Sync for Plugin {}
 impl Plugin {
     /// Loads the effect in `path`.
     fn load(path: &str) -> Result<Self, String> {
+        if !on_this_computer(path) {
+            return Err(
+                "only a file on this computer, by its whole path, can be loaded".to_owned(),
+            );
+        }
         // SAFETY: loading a plug-in runs its code, which is what the user
         // asked for by adding it.
         let library = unsafe { libloading::Library::new(path) }
@@ -185,6 +196,7 @@ impl Plugin {
             bypass: AtomicBool::new(false),
             busy: AtomicBool::new(false),
             editor: AtomicBool::new(false),
+            restored: false,
             _library: library,
         };
         plugin.dispatch(EFF_OPEN, 0, 0, std::ptr::null_mut(), 0.0);
@@ -195,6 +207,10 @@ impl Plugin {
         }
         if header.num_outputs < 1 {
             return Err("it has no output".into());
+        }
+        // The effect reads and writes as many buffers as it says it has.
+        if header.num_inputs > MOST_CHANNELS || header.num_outputs > MOST_CHANNELS {
+            return Err("it has too many inputs or outputs".into());
         }
         if header.process_replacing.is_none() || header.flags & FLAG_CAN_REPLACING == 0 {
             return Err("it's too old a plug-in (no processReplacing)".into());
@@ -217,6 +233,7 @@ impl Plugin {
             0.0,
         );
         plugin.restore();
+        plugin.restored = true;
         plugin.dispatch(EFF_MAINS_CHANGED, 0, 1, std::ptr::null_mut(), 0.0);
         plugin.dispatch(EFF_START_PROCESS, 0, 0, std::ptr::null_mut(), 0.0);
         Ok(plugin)
@@ -326,8 +343,12 @@ impl Plugin {
         }
     }
 
-    /// Saves its settings in the data folder.
+    /// Saves its settings in the data folder, unless the same file was
+    /// loaded again since: that one's are the ones to keep.
     fn save(&self) {
+        if find(&self.path).is_some_and(|loaded| !std::ptr::eq(Arc::as_ptr(&loaded), self)) {
+            return;
+        }
         let Some(file) = state_file(&self.path) else {
             return;
         };
@@ -336,7 +357,12 @@ impl Plugin {
             if let Some(folder) = file.parent() {
                 let _ = std::fs::create_dir_all(folder);
             }
-            if let Err(error) = std::fs::write(&file, state) {
+            // Beside it, then over it: a crash or a full disk mid-write
+            // leaves the settings saved before whole.
+            let beside = file.with_extension("tmp");
+            if let Err(error) =
+                std::fs::write(&beside, state).and_then(|()| std::fs::rename(&beside, &file))
+            {
                 tracing::warn!(%error, "couldn't save a VST plug-in's settings");
             }
         }
@@ -399,8 +425,8 @@ impl Plugin {
     fn buffers(&self) -> Buffers {
         let header = self.header();
         let (inputs, outputs) = (
-            header.num_inputs.clamp(1, 64) as usize,
-            header.num_outputs.clamp(1, 64) as usize,
+            header.num_inputs.clamp(1, MOST_CHANNELS) as usize,
+            header.num_outputs.clamp(1, MOST_CHANNELS) as usize,
         );
         Buffers {
             inputs: vec![vec![0.0; MAX_BLOCK]; inputs],
@@ -413,7 +439,9 @@ impl Plugin {
 
 impl Drop for Plugin {
     fn drop(&mut self) {
-        self.save();
+        if self.restored {
+            self.save();
+        }
         self.dispatch(EFF_STOP_PROCESS, 0, 0, std::ptr::null_mut(), 0.0);
         self.dispatch(EFF_MAINS_CHANGED, 0, 0, std::ptr::null_mut(), 0.0);
         self.dispatch(EFF_CLOSE, 0, 0, std::ptr::null_mut(), 0.0);
@@ -507,6 +535,16 @@ pub fn set_folder(folder: PathBuf) {
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(folder);
 }
 
+/// Whether `path` is a whole path on this computer. One without its folder
+/// is looked for in places another program can write to, and one on the
+/// network is a library, run as this person, that someone else can change.
+fn on_this_computer(path: &str) -> bool {
+    let written = path.replace('/', "\\");
+    let written = written.strip_prefix("\\\\?\\").unwrap_or(&written);
+    let network = written.starts_with("\\\\") || written.to_ascii_uppercase().starts_with("UNC\\");
+    !network && std::path::Path::new(path).is_absolute()
+}
+
 /// Sets the chain to the plug-ins `listed` that are on, in order: those
 /// loaded already stay as they are, new ones load, and the rest unload once
 /// the microphone lets go. Each listed one's outcome: its name, or why it
@@ -549,9 +587,26 @@ pub fn set_chain(listed: &[Listed]) -> Vec<(String, Result<String, String>)> {
 fn install(plugins: Vec<Arc<Plugin>>) {
     let old = std::mem::replace(&mut *chain(), plugins);
     GENERATION.fetch_add(1, Ordering::Release);
+    // An open editor keeps its plug-in loaded: what was set there is saved
+    // now, for the plug-in to have if it's turned on again.
+    for plugin in &old {
+        let stays = chain().iter().any(|kept| Arc::ptr_eq(kept, plugin));
+        if !stays && plugin.editor_open() {
+            plugin.save();
+        }
+    }
     // What left the chain unloads here, or on the microphone's thread once
     // it lets go.
     drop(old);
+}
+
+/// As BACKCORD ends: saves the plug-ins whose editors are open.
+pub fn save_edited() {
+    for plugin in loaded() {
+        if plugin.editor_open() {
+            plugin.save();
+        }
+    }
 }
 
 /// The chain as loaded: each plug-in, in order.
@@ -658,6 +713,7 @@ mod editor {
     }
 
     pub(super) fn open(plugin: Arc<Plugin>) -> Result<(), String> {
+        let unopened = plugin.clone();
         std::thread::Builder::new()
             .name("vst editor".into())
             .spawn(move || {
@@ -666,7 +722,10 @@ mod editor {
                 plugin.save();
             })
             .map(drop)
-            .map_err(|error| error.to_string())
+            .map_err(|error| {
+                unopened.editor.store(false, Ordering::Release);
+                error.to_string()
+            })
     }
 
     /// The editor's size, when it gives one.
@@ -682,8 +741,8 @@ mod editor {
         // SAFETY: the effect points at its own rectangle, or at nothing.
         let rect = unsafe { rect.as_ref() }?;
         let (width, height) = (
-            i32::from(rect.right - rect.left),
-            i32::from(rect.bottom - rect.top),
+            i32::from(rect.right) - i32::from(rect.left),
+            i32::from(rect.bottom) - i32::from(rect.top),
         );
         (width > 0 && height > 0).then_some((width, height))
     }
@@ -988,8 +1047,51 @@ mod tests {
         assert_eq!(block[0], 1000, "an empty chain leaves the voice alone");
     }
 
+    /// As the Halver, but an instrument, which isn't hosted.
+    unsafe extern "C" fn instrument_main(host_callback: HostCallback) -> *mut AEffect {
+        // SAFETY: called as the host calls it; the effect it gives is leaked.
+        unsafe {
+            let effect = halver_main(host_callback);
+            (*effect).flags |= FLAG_IS_SYNTH;
+            effect
+        }
+    }
+
+    #[test]
+    fn a_plugin_that_doesnt_load_leaves_its_saved_settings() {
+        let folder = tempfile::tempdir().unwrap();
+        set_folder(folder.path().to_owned());
+        let path = "/test/Saved.dll";
+        let file = state_file(path).unwrap();
+        // A gain of a quarter, then of a half.
+        let (saved, changed) = ([b'P', 0, 0, 0x80, 0x3e], [b'P', 0, 0, 0, 0x3f]);
+        std::fs::write(&file, saved).unwrap();
+        assert!(Plugin::start(instrument_main, None, path).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), saved);
+        // One that loads has them back, and saves its own as it unloads.
+        let plugin = Plugin::start(halver_main, None, path).unwrap();
+        assert_eq!(plugin.state(), saved);
+        plugin.set_state(&changed);
+        drop(plugin);
+        assert_eq!(std::fs::read(&file).unwrap(), changed);
+        *FOLDER.lock().unwrap() = None;
+    }
+
     #[test]
     fn a_file_that_isnt_a_plugin_is_refused() {
         assert!(Plugin::load("/nowhere/missing.dll").is_err());
+        for refused in [
+            "missing.dll",
+            "folder/missing.dll",
+            "\\\\host\\share\\a.dll",
+            "//host/share/a.dll",
+            "\\\\?\\UNC\\host\\share\\a.dll",
+        ] {
+            assert!(!on_this_computer(refused), "{refused}");
+        }
+        #[cfg(windows)]
+        assert!(on_this_computer("C:\\VST\\a.dll") && on_this_computer("\\\\?\\C:\\VST\\a.dll"));
+        #[cfg(not(windows))]
+        assert!(on_this_computer("/usr/lib/vst/a.so"));
     }
 }

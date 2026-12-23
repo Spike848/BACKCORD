@@ -117,6 +117,12 @@ pub fn set_stream_bitrate(mbps: Option<u32>) {
     STREAM_BITRATE.store(bps, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// The cap set last with [`set_stream_bitrate`], in Mbit/s.
+pub fn stream_bitrate() -> Option<u32> {
+    let bps = STREAM_BITRATE.load(std::sync::atomic::Ordering::Relaxed);
+    (bps > 0).then_some(bps / 1_000_000)
+}
+
 /// Op 5's speaking flags for a stream's sound: shared sound, not a
 /// microphone, as Discord's client marks it.
 const SOUNDSHARE: u8 = 2;
@@ -199,6 +205,8 @@ struct Shared {
     pacing: Mutex<Option<congestion::Pacing>>,
     /// Receiving: what came of the streamer's video, each second.
     inbound: Mutex<Option<crate::inbound::InboundStats>>,
+    /// Sending: the stream's privacy code, while it's end-to-end encrypted.
+    privacy_code: Mutex<Option<String>>,
 }
 
 impl Shared {
@@ -217,6 +225,7 @@ impl Shared {
             quality: Mutex::new(None),
             pacing: Mutex::new(None),
             inbound: Mutex::new(None),
+            privacy_code: Mutex::new(None),
         })
     }
 }
@@ -579,6 +588,12 @@ impl StreamSender {
         *lock(&self.shared.pacing)
     }
 
+    /// The stream's privacy code, 30 digits, which its viewers' clients show
+    /// too, while it's end-to-end encrypted.
+    pub fn privacy_code(&self) -> Option<String> {
+        lock(&self.shared.privacy_code).clone()
+    }
+
     /// Stops offering `codec`, which the encoder can't produce any more:
     /// Discord then picks another, which [`Self::codec`] gives.
     pub fn withdraw(&self, codec: Codec) {
@@ -760,6 +775,7 @@ fn identity(server: &StreamServer, user: u64, channel: u64) -> Identity {
         streams: json!([{"type": "screen", "rid": rtp::STREAM_RID, "quality": 100}]),
         user,
         group,
+        dave_key: server.dave_key.clone(),
     }
 }
 
@@ -961,6 +977,14 @@ async fn sending(
                         dave = connection.dave.status(),
                         "sending stream frames"
                     );
+                }
+                // Another viewer, another code.
+                {
+                    let code = connection.dave.privacy_code();
+                    let mut shown = lock(&shared.privacy_code);
+                    if shown.as_deref() != code {
+                        *shown = code.map(str::to_owned);
+                    }
                 }
                 if shared.offers_changed.swap(false, Ordering::Relaxed) {
                     let offers = lock(&shared.offers).clone();
@@ -1583,8 +1607,17 @@ async fn receiving(
                             video.reorder.set_round_trip(measured);
                         }
                     }
+                    let before = streamer.video;
                     streamer.learn(op, &data);
                     *lock(&shared.quality) = streamer.quality;
+                    // The streamer came back on another SSRC, as after its
+                    // own connection dropped: the old one's buffers go, or
+                    // after a few times there'd be no room for the new one's
+                    // and the picture would stay frozen.
+                    if streamer.video != before {
+                        incoming.retain(|&ssrc, _| Some(ssrc) == streamer.video);
+                        last_report = None;
+                    }
                 }
             }
             _ = keyframes.tick() => {}
@@ -1598,7 +1631,9 @@ async fn receiving(
             _ = reports.tick() => {
                 if inbound.packets > 0 {
                     let codec = streamer.codec.map_or("", Codec::name);
-                    *lock(&shared.inbound) = Some(inbound.stats(std::time::Instant::now(), codec));
+                    let mut stats = inbound.stats(std::time::Instant::now(), codec);
+                    stats.privacy_code = connection.dave.privacy_code().map(str::to_owned);
+                    *lock(&shared.inbound) = Some(stats);
                 }
                 let Some(media) = streamer.video else { continue };
                 let Some(video) = incoming.get_mut(&media) else { continue };

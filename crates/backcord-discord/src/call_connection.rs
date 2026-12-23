@@ -33,6 +33,13 @@ use crate::{
 /// mode, as songbird sent it when it ran calls, and as BACKCORD's voice
 /// processing was tuned with.
 const BITRATE: i32 = 128_000;
+/// What a call sends with while its packets get lost; see [`Lossy`].
+const LOSSY_BITRATE: i32 = 64_000;
+/// After this many frames, a second, with the same sound in both channels,
+/// as a microphone alone gives, Opus encodes one channel for both: what's
+/// heard is the same, for about two thirds of the work. The first frame
+/// that differs (a sound from SoundPad) is stereo again.
+const ALIKE: u32 = 50;
 /// 20 ms of Opus silence, which Discord's clients send five of when they
 /// stop talking.
 const SILENCE: [u8; 3] = [0xf8, 0xff, 0xfe];
@@ -156,6 +163,10 @@ pub(crate) fn start(
 }
 
 /// Why the media loop stopped.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one at a time, matched where it's returned"
+)]
 enum Ended {
     Left,
     Moved(Identity, oneshot::Sender<Result<()>>),
@@ -171,17 +182,26 @@ async fn run(
     mut orders: mpsc::UnboundedReceiver<Order>,
     ready: oneshot::Sender<Result<()>>,
 ) {
-    let mut connection = match Connection::open(&identity, codecs(), &[]).await {
-        Ok(connection) => {
+    // Given up while it connects, as when the account leaves, it ends there.
+    // No order but that comes before it has connected.
+    let opened = unless_called(
+        Connection::open(&identity, codecs(), &[]),
+        &mut orders,
+        &mut Vec::new(),
+    )
+    .await;
+    let mut connection = match opened {
+        Ok(Ok(connection)) => {
             let _ = ready.send(Ok(()));
             connection
         }
-        Err(error) => {
+        Ok(Err(error)) => {
             let _ = ready.send(Err(error));
             return;
         }
+        Err(_) => return,
     };
-    let mut media = match Media::new(video, stats) {
+    let mut media = match Media::new(video, stats.clone()) {
         Ok(media) => media,
         Err(error) => {
             listener.disconnected(&format!("{error:#}"));
@@ -189,11 +209,23 @@ async fn run(
         }
     };
     let mut drops = 0;
+    // What came of a drop: an order heard while the call had no connection,
+    // or why connecting again failed.
+    let mut next = None;
     loop {
         let up = std::time::Instant::now();
-        let mut ended = media
-            .run(&mut connection, &listener, &sending, &mut orders)
-            .await;
+        let mut ended = match next.take() {
+            Some(ended) => ended,
+            None => {
+                stats.set_reconnecting(false);
+                media
+                    .run(&mut connection, &listener, &sending, &mut orders)
+                    .await
+            }
+        };
+        // Until the media runs again, the call has no connection, which its
+        // window says.
+        stats.set_reconnecting(!matches!(ended, Ended::Left));
         // Disconnected from the call (4014), or the call terminated on
         // this server (4022, as when a bot that makes rooms moves the
         // account): kicked from voice, or moved to a channel on another
@@ -213,8 +245,15 @@ async fn run(
             Ended::Moved(mut to, mut reply) => {
                 let _ = connection.ws.close(None).await;
                 loop {
-                    match Connection::open(&to, codecs(), &[]).await {
-                        Ok(moved) => {
+                    let mut held = Vec::new();
+                    let opened =
+                        unless_called(Connection::open(&to, codecs(), &[]), &mut orders, &mut held)
+                            .await;
+                    for order in held {
+                        media.keep(order, &connection);
+                    }
+                    match opened {
+                        Ok(Ok(moved)) => {
                             connection = moved;
                             identity = to;
                             media.reset();
@@ -225,8 +264,9 @@ async fn run(
                         // The server named for a move had gone stale by the
                         // time it was reached, as when Discord names it before
                         // a bot's move ends the old call: the call waits for
-                        // the one its owner asks Discord for next.
-                        Err(error) if closed(&error) == Some(4006) => {
+                        // the one its owner asks Discord for next. It waits
+                        // as well when the server can't be reached.
+                        Ok(Err(error)) => {
                             let reason = format!("{error:#}");
                             let _ = reply.send(Err(error));
                             match media.wait_for_move(&connection, &mut orders).await {
@@ -238,12 +278,11 @@ async fn run(
                                 }
                             }
                         }
-                        Err(error) => {
-                            let reason = format!("{error:#}");
-                            let _ = reply.send(Err(error));
-                            listener.disconnected(&reason);
-                            return;
-                        }
+                        // Moved again meanwhile, it goes straight there.
+                        Err(called) => match *called {
+                            Ended::Moved(next, next_reply) => (to, reply) = (next, next_reply),
+                            Ended::Left | Ended::Dropped(_) => return,
+                        },
                     }
                 }
             }
@@ -254,10 +293,18 @@ async fn run(
                     drops = 0;
                 }
                 drops += 1;
-                // The session ended: final.
+                // The session ended: final, unless Discord moves the call
+                // to another voice server meanwhile.
                 if closed(&error) == Some(4006) || drops > RETRIES {
                     listener.disconnected(&format!("{error:#}"));
-                    return;
+                    // Its owner leaves sooner when nothing is coming; with
+                    // Discord's gateway away too, it waits up to a minute and
+                    // then asks where the call is.
+                    let ended = media
+                        .wait(Duration::from_secs(90), &connection, &mut orders)
+                        .await;
+                    next = Some(ended.unwrap_or(Ended::Left));
+                    continue;
                 }
                 tracing::info!(
                     error = format!("{error:#}"),
@@ -265,33 +312,83 @@ async fn run(
                 );
                 // The first try goes at once, so a blip passes unheard; the
                 // rest wait longer each time, rather than hammering a voice
-                // server that's struggling.
-                tokio::time::sleep(RESUME_WAIT * (drops - 1)).await;
-                // The UDP socket failed, not the gateway: resuming keeps that
-                // socket, so the call connects afresh, with a new one, as
-                // Go Live does.
-                let resumed = if socket_failed(&error) {
-                    Err(anyhow::anyhow!("the call's UDP socket failed"))
-                } else {
-                    connection.resume(&identity).await
-                };
-                if let Err(resume) = resumed {
-                    tracing::info!(
-                        error = format!("{resume:#}"),
-                        "couldn't resume the call; connecting again"
-                    );
-                    match Connection::open(&identity, codecs(), &[]).await {
-                        Ok(again) => {
-                            connection = again;
-                            media.reset();
-                        }
-                        Err(again) => {
-                            listener.disconnected(&format!("{error:#}; then {again:#}"));
-                            return;
-                        }
+                // server that's struggling. Leaving or moving meanwhile
+                // doesn't wait for them.
+                if drops > 1 {
+                    let wait = RESUME_WAIT * (drops - 1);
+                    next = media.wait(wait, &connection, &mut orders).await;
+                    if next.is_some() {
+                        continue;
                     }
                 }
+                let mut held = Vec::new();
+                let again = unless_called(
+                    reconnect(&mut connection, &identity, &error),
+                    &mut orders,
+                    &mut held,
+                )
+                .await;
+                match again {
+                    Ok(Ok(None)) => {}
+                    Ok(Ok(Some(again))) => {
+                        connection = again;
+                        media.reset();
+                    }
+                    // As in an outage: the next try waits longer.
+                    Ok(Err(again)) => next = Some(Ended::Dropped(again)),
+                    Err(called) => next = Some(*called),
+                }
+                for order in held {
+                    media.keep(order, &connection);
+                }
             }
+        }
+    }
+}
+
+/// Brings the call back after `error` dropped it: none when `connection`
+/// resumed in place, or a new connection when it couldn't.
+async fn reconnect(
+    connection: &mut Connection,
+    identity: &Identity,
+    error: &anyhow::Error,
+) -> Result<Option<Connection>> {
+    // The UDP socket failed, not the gateway: resuming keeps that socket, so
+    // the call connects afresh, with a new one, as Go Live does.
+    let resumed = if socket_failed(error) {
+        Err(anyhow::anyhow!("the call's UDP socket failed"))
+    } else {
+        connection.resume(identity).await
+    };
+    let Err(resume) = resumed else {
+        return Ok(None);
+    };
+    tracing::info!(
+        error = format!("{resume:#}"),
+        "couldn't resume the call; connecting again"
+    );
+    Connection::open(identity, codecs(), &[]).await.map(Some)
+}
+
+/// What `work` gives, unless the call is left or moves to another voice
+/// server first, which is given instead. Bringing back a connection to a
+/// server that went down can take three quarters of a minute, and the server
+/// Discord moved the call to meanwhile would wait for it in silence. Other
+/// orders go to `held`.
+async fn unless_called<T>(
+    work: impl Future<Output = T>,
+    orders: &mut mpsc::UnboundedReceiver<Order>,
+    held: &mut Vec<Order>,
+) -> std::result::Result<T, Box<Ended>> {
+    tokio::pin!(work);
+    loop {
+        tokio::select! {
+            order = orders.recv() => match order {
+                None | Some(Order::Leave) => return Err(Box::new(Ended::Left)),
+                Some(Order::Move(to, reply)) => return Err(Box::new(Ended::Moved(to, reply))),
+                Some(order) => held.push(order),
+            },
+            done = &mut work => return Ok(done),
         }
     }
 }
@@ -322,6 +419,12 @@ fn fill_frame(pcm: &mut [f32], speech: &mut [f32], microphone: Option<&mut VecDe
         pcm.fill(0.0);
     }
     sent || spoke
+}
+
+/// Whether each pair of `pcm`'s interleaved samples is one sound.
+fn both_alike(pcm: &[f32]) -> bool {
+    pcm.chunks_exact(2)
+        .all(|pair| pair[0].to_bits() == pair[1].to_bits())
 }
 
 /// Takes the next 20 ms of the microphone into `pcm`, in both channels,
@@ -362,6 +465,57 @@ fn codecs() -> Value {
     ])
 }
 
+/// Whether the microphone's packets get lost on their way, by what Discord's
+/// receiver reports say: the voice then goes out at [`LOSSY_BITRATE`] with
+/// forward error correction, and as before once they arrive again. Judged
+/// by [`Lossy::PACKETS`] at a time, 2 s of talking, so a few lost by chance
+/// change nothing, and a pause says nothing.
+#[derive(Default)]
+struct Lossy {
+    /// The percent lost, for the encoder; 0 while all is well.
+    loss: u8,
+    /// Judgments in a row that say to change.
+    row: u32,
+    /// How often it went back to lossy: each doubles the clean time before
+    /// the next try, up to four times, so a connection that can't carry the
+    /// full rate isn't made to try every few seconds.
+    relapses: u32,
+}
+
+impl Lossy {
+    const PACKETS: i64 = 100;
+    /// Over this percent is lossy, and up to that is clean.
+    const BAD: f32 = 5.0;
+    const CLEAN: f32 = 2.0;
+    /// 4 s, and 16 s.
+    const DOWN: u32 = 2;
+    const UP: u32 = 8;
+
+    /// Takes how many packets were lost of those expected.
+    fn note(&mut self, (lost, expected): (i64, i64)) {
+        let share = (lost.max(0) as f32 / expected.max(1) as f32).min(1.0) * 100.0;
+        // What the encoder plans for: more would leave the voice too little.
+        let planned = share.round().clamp(5.0, 30.0) as u8;
+        if self.loss == 0 {
+            self.row = if share > Self::BAD { self.row + 1 } else { 0 };
+            if self.row >= Self::DOWN {
+                self.row = 0;
+                self.loss = planned;
+            }
+        } else if share <= Self::CLEAN {
+            self.row += 1;
+            if self.row >= Self::UP << self.relapses.min(2) {
+                self.row = 0;
+                self.loss = 0;
+                self.relapses += 1;
+            }
+        } else {
+            self.row = 0;
+            self.loss = planned;
+        }
+    }
+}
+
 /// The call's audio and video, kept across moves and reconnections.
 struct Media {
     encoder: opus::Encoder,
@@ -371,9 +525,16 @@ struct Media {
     /// and whether the last packet sent was stereo, to say when it changes.
     stereo: bool,
     sent_stereo: Option<bool>,
-    /// Whether the encoder is tuned for studio mode, and its bit rate.
+    /// The frames sent in a row with the same sound in both channels, and
+    /// whether the encoder sends one for both since; see [`ALIKE`].
+    alike: u32,
+    folded: bool,
+    /// Whether the encoder is tuned for studio mode, its bit rate, and the
+    /// packet loss it plans for.
     studio: bool,
     bitrate: i32,
+    loss: u8,
+    lossy: Lossy,
     /// One frame of the microphone, in both channels, and its Opus packet.
     pcm: Vec<f32>,
     /// One frame of Parla con Loquendo's speech, added after the widener.
@@ -551,8 +712,12 @@ impl Media {
             spatial: crate::spatial::Spatial::new(),
             stereo: false,
             sent_stereo: None,
+            alike: 0,
+            folded: false,
             studio: false,
             bitrate: BITRATE,
+            loss: 0,
+            lossy: Lossy::default(),
             pcm: vec![0.0; FRAME * 2],
             speech: vec![0.0; FRAME * 2],
             packet: vec![0; 1500],
@@ -590,6 +755,7 @@ impl Media {
         crate::priority::clear();
         self.watching.reset();
         self.reported.reset();
+        self.lossy = Lossy::default();
         self.receipts = crate::transport_cc::Receipts::default();
     }
 
@@ -752,7 +918,10 @@ impl Media {
                             if self.watching.learn(op, &data) {
                                 self.watching.ask(connection).await?;
                             }
-                            if op == 12 {
+                            // Told as they leave too: whoever comes back
+                            // without their camera had a tile loading for
+                            // ever, until someone else's camera changed.
+                            if matches!(op, 12 | 13) {
                                 self.stats.set_cameras(self.watching.filming());
                             }
                         }
@@ -772,28 +941,54 @@ impl Media {
     }
 
     /// Waits, with no connection, for the call to move to another voice
-    /// server, for [`MOVE_GRACE`]; orders meanwhile apply once it's there.
-    /// Without a move it has ended.
+    /// server, for [`MOVE_GRACE`]. Without a move it has ended.
     async fn wait_for_move(
         &mut self,
         connection: &Connection,
         orders: &mut mpsc::UnboundedReceiver<Order>,
     ) -> Ended {
-        let given_up = tokio::time::sleep(MOVE_GRACE);
+        self.wait(MOVE_GRACE, connection, orders)
+            .await
+            .unwrap_or(Ended::Left)
+    }
+
+    /// Waits for `time` with no connection, or until the call is left or
+    /// moves to another voice server, which it gives; other orders
+    /// meanwhile apply once it's connected again.
+    async fn wait(
+        &mut self,
+        time: Duration,
+        connection: &Connection,
+        orders: &mut mpsc::UnboundedReceiver<Order>,
+    ) -> Option<Ended> {
+        let given_up = tokio::time::sleep(time);
         tokio::pin!(given_up);
         loop {
             tokio::select! {
                 order = orders.recv() => match order {
-                    None | Some(Order::Leave) => return Ended::Left,
-                    Some(Order::Move(to, reply)) => return Ended::Moved(to, reply),
-                    // Announced on the new connection.
-                    Some(Order::Film(camera)) => {
-                        self.filming = camera.map(|camera| call_video::Sending::new(camera, connection));
-                    }
-                    Some(Order::Want(wants)) => self.watching.want(wants),
+                    None | Some(Order::Leave) => return Some(Ended::Left),
+                    Some(Order::Move(to, reply)) => return Some(Ended::Moved(to, reply)),
+                    Some(order) => self.keep(order, connection),
                 },
-                () = &mut given_up => return Ended::Left,
+                () = &mut given_up => return None,
             }
+        }
+    }
+
+    /// Takes an order about cameras heard with no connection, announced
+    /// once there is one. A camera filming already goes on with its
+    /// numbering: the call may resume on the same SSRC, where a new
+    /// numbering would look like old packets and freeze the picture.
+    fn keep(&mut self, order: Order, connection: &Connection) {
+        match order {
+            Order::Film(Some(camera)) => match self.filming.as_mut() {
+                Some(filming) => filming.change(camera),
+                None => self.filming = Some(call_video::Sending::new(camera, connection)),
+            },
+            Order::Film(None) => self.filming = None,
+            Order::Want(wants) => self.watching.want(wants),
+            // Heard where the waiting is.
+            Order::Move(..) | Order::Leave => {}
         }
     }
 
@@ -814,6 +1009,23 @@ impl Media {
     fn learn(&mut self, op: u64, data: &Value) {
         if op == 14 {
             crate::call_video::learn_keyframe_interval(data);
+        }
+        // They left: their sound ends, and so does speaking with priority,
+        // which would keep everyone else turned down were it never let go.
+        if op == 13 {
+            if let Some(user) = data["user_id"].as_str().and_then(|id| id.parse().ok()) {
+                crate::priority::heard(user, 0);
+                self.speakers.retain(|_, speaker| speaker.user != user);
+                let dropped = &mut self.dropped;
+                self.users.retain(|ssrc, known| {
+                    let stays = *known != user;
+                    if !stays {
+                        dropped.remove(ssrc);
+                    }
+                    stays
+                });
+            }
+            return;
         }
         let ssrc = match op {
             5 => &data["ssrc"],
@@ -939,15 +1151,26 @@ impl Media {
         }
         if playing {
             let studio = opus::studio();
-            let bitrate = if studio {
-                opus::studio_bitrate()
+            // Studio mode keeps to the rate chosen, whatever the connection.
+            let (bitrate, loss) = if studio {
+                (opus::studio_bitrate(), 0)
+            } else if self.lossy.loss > 0 {
+                (LOSSY_BITRATE, self.lossy.loss)
             } else {
-                BITRATE
+                (BITRATE, 0)
             };
-            if studio != self.studio || bitrate != self.bitrate {
+            if (studio, bitrate, loss) != (self.studio, self.bitrate, self.loss) {
+                if (loss > 0) != (self.loss > 0) {
+                    tracing::info!(
+                        loss,
+                        bitrate,
+                        "the microphone's packets get lost, or no longer"
+                    );
+                }
                 self.studio = studio;
                 self.bitrate = bitrate;
-                self.encoder.tune(studio, bitrate);
+                self.loss = loss;
+                self.encoder.tune(studio, bitrate, loss);
             }
             // Widened or panned, the ears must stay apart all the way to
             // the listeners: Opus would otherwise fold a quiet side into one.
@@ -960,6 +1183,20 @@ impl Media {
             // The speech is clean: the widener, the bit crusher and the
             // lower rate are the microphone's, so it goes in after them.
             crate::soundpad::add_spoken(&mut self.pcm, &self.speech);
+            self.alike = if !self.stereo && both_alike(&self.pcm) {
+                self.alike.saturating_add(1)
+            } else {
+                0
+            };
+            let folded = self.alike >= ALIKE;
+            if folded != self.folded {
+                self.folded = folded;
+                if folded {
+                    self.encoder.fold();
+                } else {
+                    self.encoder.force_stereo(self.stereo);
+                }
+            }
             let length = self.encoder.encode_float(&self.pcm, &mut self.packet)?;
             let opus = &self.packet[..length];
             // The packet's first byte says whether it's stereo.
@@ -1040,6 +1277,9 @@ impl Media {
                 let ours = [connection.ssrc, connection.video];
                 if self.reported.learn(&self.stats, &rtcp, &ours) {
                     self.tally.last_report = Some(std::time::Instant::now());
+                }
+                if let Some(arrived) = self.reported.microphone(Lossy::PACKETS) {
+                    self.lossy.note(arrived);
                 }
                 self.watching.sender_reports(&rtcp, at);
                 if let Some(filming) = self.filming.as_mut() {
@@ -1132,6 +1372,8 @@ impl Media {
         speakers.sort_by_key(|speaker| speaker.user);
         self.stats.set_speakers(speakers);
         self.stats.set_cameras_in(self.watching.stats(now));
+        // A camera that went quiet ends with no message to say so.
+        self.stats.set_cameras(self.watching.filming());
         let tally = &mut self.tally;
         let transport = crate::call_stats::TransportStats {
             local: connection
@@ -1150,9 +1392,8 @@ impl Media {
         let microphone = crate::call_stats::MicrophoneStats {
             bitrate: (self.bitrate / 1000) as u32,
             studio: self.studio,
-            // The call's encoder is Opus's Audio application, which BACKCORD
-            // gives no forward error correction.
-            fec: false,
+            // Only while packets get lost.
+            fec: self.loss > 0,
             speaking: self.speaking,
             packets: tally.mic_packets,
             bytes: tally.mic.bytes,
@@ -1539,6 +1780,47 @@ mod tests {
     }
 
     use super::*;
+
+    /// The voice changes only for a loss that lasts, comes back once the
+    /// packets arrive again, and later each time it didn't hold.
+    #[test]
+    fn a_lossy_connection_changes_the_voice_and_a_clean_one_brings_it_back() {
+        let mut lossy = Lossy::default();
+        for _ in 0..100 {
+            lossy.note((0, 100));
+            lossy.note((5, 100));
+            // One bad moment.
+            lossy.note((40, 100));
+        }
+        assert_eq!(lossy.loss, 0, "a good connection keeps its quality");
+        lossy.note((8, 100));
+        lossy.note((12, 100));
+        assert_eq!(lossy.loss, 12);
+        lossy.note((90, 100));
+        assert_eq!(lossy.loss, 30, "no more than Opus can use");
+        let clean = |lossy: &mut Lossy| {
+            let mut judged = 0;
+            while lossy.loss > 0 {
+                lossy.note((1, 100));
+                judged += 1;
+                assert!(judged < 1000, "it never came back");
+            }
+            judged
+        };
+        assert_eq!(clean(&mut lossy), Lossy::UP);
+        for times in [2, 4, 4] {
+            lossy.note((20, 100));
+            lossy.note((20, 100));
+            assert!(lossy.loss > 0);
+            assert_eq!(clean(&mut lossy), Lossy::UP * times);
+        }
+    }
+
+    #[test]
+    fn one_sound_in_both_channels_is_told_from_two() {
+        assert!(both_alike(&[0.25, 0.25, -0.5, -0.5]));
+        assert!(!both_alike(&[0.25, 0.25, -0.5, -0.4]));
+    }
 
     #[test]
     fn a_failed_socket_connects_afresh_rather_than_resuming() {
@@ -2247,11 +2529,29 @@ mod tests {
         let mut pcm = vec![0.3f32; FRAME * 2];
         let mut speech = vec![0.0f32; FRAME * 2];
         // Soundboard Everywhere's sound, played while keeping quiet.
-        crate::soundpad::play(&[16384; 4], 1.0);
+        assert!(crate::soundpad::play(
+            crate::soundpad::begin(),
+            &[16384; 4],
+            1.0
+        ));
         assert!(fill_frame(&mut pcm, &mut speech, None));
         assert!(pcm[..4].iter().all(|sample| *sample != 0.3));
         assert!(pcm[..4].iter().any(|sample| *sample > 0.0));
         crate::soundpad::stop();
         assert!(!fill_frame(&mut pcm, &mut speech, None));
+    }
+
+    #[tokio::test]
+    async fn leaving_doesnt_wait_for_a_connection_that_wont_come_back() {
+        let (give, mut orders) = mpsc::unbounded_channel();
+        assert!(give.send(Order::Want(HashMap::new())).is_ok());
+        assert!(give.send(Order::Leave).is_ok());
+        let mut held = Vec::new();
+        let ended = unless_called(std::future::pending::<()>(), &mut orders, &mut held).await;
+        assert!(matches!(ended, Err(called) if matches!(*called, Ended::Left)));
+        // What it heard of cameras isn't lost.
+        assert_eq!(held.len(), 1);
+        let done = unless_called(std::future::ready(7), &mut orders, &mut held).await;
+        assert!(matches!(done, Ok(7)));
     }
 }

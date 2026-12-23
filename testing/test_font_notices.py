@@ -27,6 +27,9 @@ class FontNoticesTest(unittest.TestCase):
             (root / "LICENSE.md").write_text("libwebrtc license")
             (root / "src").mkdir()
             (root / "src/LICENSE-emojibase.txt").write_text("emojibase license")
+            for source in release_package.OWN_NOTICES:
+                (root / source).parent.mkdir(parents=True, exist_ok=True)
+                (root / source).write_text(source)
             twemoji = root / "vendor/twemoji"
             twemoji.mkdir(parents=True)
             for name in ["LICENSE-GRAPHICS", "LICENSE", "README.md", "README.backcord.md"]:
@@ -36,6 +39,8 @@ class FontNoticesTest(unittest.TestCase):
                 release_package.dependency_notices({"packages": []}, package, package / "licenses", root)
             copied = package / "licenses/fonts"
             self.assertEqual({p.name: p.read_text() for p in copied.iterdir()}, notices)
+            for source, name in release_package.OWN_NOTICES.items():
+                self.assertEqual((package / "licenses" / name).read_text(), source)
 
 
 if __name__ == "__main__":

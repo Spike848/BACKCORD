@@ -3,7 +3,10 @@
 //! drawn behind their row in a member list and on their account card. Both
 //! are pictures on the CDN's media path, named by the SKU they were sold as.
 
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock, PoisonError, RwLock},
+};
 
 use serde_json::Value;
 
@@ -135,7 +138,56 @@ pub struct Nameplate {
 
 /// The SKU of an avatar decoration, from `avatar_decoration_data`.
 pub fn decoration_sku(data: &Value) -> Option<u64> {
-    data["sku_id"].as_str()?.parse().ok()
+    let sku = data["sku_id"].as_str()?.parse().ok()?;
+    if let Some(asset) = data["asset"].as_str().filter(|asset| {
+        !asset.is_empty()
+            && asset
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    }) {
+        learn_asset(sku, asset);
+    }
+    Some(sku)
+}
+
+/// The most decorations whose presets are remembered: about as many as the
+/// shop ever sold.
+const ASSETS: usize = 4096;
+
+/// Decorations' own pictures by their SKU, as people's
+/// `avatar_decoration_data` named them since the start.
+static PRESETS: LazyLock<RwLock<HashMap<u64, Box<str>>>> = LazyLock::new(RwLock::default);
+
+fn learn_asset(sku: u64, asset: &str) {
+    let known =
+        |presets: &HashMap<u64, Box<str>>| presets.get(&sku).is_some_and(|known| **known == *asset);
+    if known(&PRESETS.read().unwrap_or_else(PoisonError::into_inner)) {
+        return;
+    }
+    let mut presets = PRESETS.write().unwrap_or_else(PoisonError::into_inner);
+    if presets.len() < ASSETS || presets.contains_key(&sku) {
+        presets.insert(sku, asset.into());
+    }
+}
+
+/// Where else Discord's CDN has the decoration at `url` ([`picture`]'s
+/// address, or its `/animated`): the preset its wearers name, still or
+/// moving as `url` is. None for any other picture, or one whose preset
+/// nobody named. For a decoration the shop's own path doesn't serve.
+pub fn preset(url: &str) -> Option<String> {
+    let (_, rest) = url.split_once("/media/v1/collectibles-shop/")?;
+    let (sku, kind) = rest.split_once('/')?;
+    let moves = match kind {
+        "static" => false,
+        "animated" => true,
+        _ => return None,
+    };
+    let presets = PRESETS.read().unwrap_or_else(PoisonError::into_inner);
+    let asset = presets.get(&sku.parse().ok()?)?;
+    Some(format!(
+        "{}/avatar-decoration-presets/{asset}.png?size=288&passthrough={moves}",
+        ready::cdn()
+    ))
 }
 
 /// The address of a collectible's still picture, which Discord's client
@@ -183,5 +235,27 @@ mod tests {
         assert_eq!(Plate::parse(&json!({"palette": "violet"})), None);
         assert_eq!(decoration_sku(&json!({"asset": "a_x"})), None);
         assert_eq!(decoration_sku(&json!({"sku_id": "42"})), Some(42));
+    }
+
+    #[test]
+    fn a_decoration_the_shop_does_not_serve_has_its_preset() {
+        let still = picture(990_042);
+        assert_eq!(preset(&still), None, "nobody named it yet");
+        let worn = json!({"asset": "a_bone", "sku_id": "990042"});
+        assert_eq!(decoration_sku(&worn), Some(990_042));
+        assert!(
+            preset(&still)
+                .unwrap()
+                .ends_with("/avatar-decoration-presets/a_bone.png?size=288&passthrough=false")
+        );
+        let moving = still.replace("/static", "/animated");
+        assert!(preset(&moving).unwrap().ends_with("passthrough=true"));
+        // A frame's layer and a plate nobody named have none.
+        assert_eq!(preset(&still.replace("/static", "/1/static")), None);
+        assert_eq!(preset(&picture(990_043)), None);
+        // An asset that isn't a plain name goes nowhere near an address.
+        let odd = json!({"asset": "../a", "sku_id": "990043"});
+        assert_eq!(decoration_sku(&odd), Some(990_043));
+        assert_eq!(preset(&picture(990_043)), None);
     }
 }

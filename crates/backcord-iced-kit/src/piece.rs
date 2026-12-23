@@ -132,6 +132,8 @@ pub struct Piece<'a, M> {
     line_height: f32,
     color: Color,
     fill: bool,
+    /// One line, cut with "…" where its room ends.
+    elided: bool,
     /// A press here starts a selection; the author's starts a click instead.
     starts: bool,
     /// A selection is being dragged: the pointer's place over this piece is
@@ -186,6 +188,7 @@ impl<'a, M> Piece<'a, M> {
             line_height: 22.0,
             color: Color::WHITE,
             fill: false,
+            elided: false,
             starts: true,
             dragging: false,
             selected: Part::None,
@@ -272,6 +275,14 @@ impl<'a, M> Piece<'a, M> {
         self
     }
 
+    /// One line that ends in "…" where it doesn't fit, as
+    /// [`crate::elide`] cuts plain text, its pictures past the cut left
+    /// out. As that, it counts as its row's filling part.
+    pub fn elided(mut self) -> Self {
+        self.elided = true;
+        self
+    }
+
     pub fn starts(mut self, starts: bool) -> Self {
         self.starts = starts;
         self
@@ -321,6 +332,8 @@ struct State {
     version: iced::advanced::graphics::text::Version,
     width: f32,
     paragraph: Paragraph,
+    /// Where an elided line is cut, and the ellipsis drawn there.
+    cut: Option<(f32, Paragraph)>,
     /// The last place reported while dragging, so moving within a glyph
     /// reports nothing.
     reported: Option<Mark>,
@@ -328,10 +341,48 @@ struct State {
     titled: Option<(usize, String)>,
 }
 
+impl State {
+    /// How much of the piece's width its text takes: up to the cut.
+    fn seen(&self, bounds: Rectangle) -> f32 {
+        self.cut.as_ref().map_or(bounds.width, |(at, _)| *at)
+    }
+}
+
+/// `content` on one line in the piece's own font, never wrapped.
+fn one_line(content: &str, size: f32, line_height: f32) -> Paragraph {
+    Paragraph::with_text(text::Text {
+        content,
+        bounds: Size::INFINITE,
+        size: Pixels(size),
+        line_height: LineHeight::Absolute(Pixels(line_height)),
+        font: REGULAR,
+        align_x: text::Alignment::Default,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: text::Shaping::Advanced,
+        wrapping: Wrapping::None,
+    })
+}
+
+/// Where a line shaped in `whole` is cut so that it and an ellipsis
+/// `tail` wide fit in `room`: the end of the last glyph that does.
+fn cut_across(whole: &Paragraph, room: f32, tail: f32) -> f32 {
+    let mut at = 0.0;
+    if let Some(run) = whole.buffer().layout_runs().next() {
+        for glyph in run.glyphs {
+            let end = glyph.x + glyph.w;
+            if end > room - tail {
+                break;
+            }
+            at = end;
+        }
+    }
+    at
+}
+
 impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
     fn size(&self) -> Size<Length> {
         Size::new(
-            if self.fill {
+            if self.fill || self.elided {
                 Length::Fill
             } else {
                 Length::Shrink
@@ -350,6 +401,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
             version: Default::default(),
             width: -1.0,
             paragraph: Paragraph::default(),
+            cut: None,
             reported: None,
             titled: None,
         })
@@ -368,6 +420,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
             .expect("font system")
             .version();
         let stamp = self.shaped_stamp();
+        let same = state.stamp == stamp && state.version == version && state.width == width;
         if state.stamp != stamp || state.version != version {
             state.paragraph = Paragraph::with_spans(text::Text {
                 content: self.spans.as_slice(),
@@ -392,8 +445,17 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
             state.width = width;
         }
         let bounds = state.paragraph.min_bounds();
+        if !same {
+            state.cut = (self.elided && bounds.width > width + 0.5).then(|| {
+                let tail = one_line("…", self.size, self.line_height);
+                let at = cut_across(&state.paragraph, width, tail.min_width());
+                (at, tail)
+            });
+        }
         let width = if self.fill {
             width
+        } else if let Some((at, tail)) = &state.cut {
+            (at + tail.min_width()).min(width)
         } else {
             bounds.width.min(width)
         };
@@ -488,9 +550,10 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
                 }
             }
             Event::Window(iced::window::Event::RedrawRequested(now)) => {
+                let seen = state.seen(bounds);
                 for (index, moving) in &self.moving {
                     for region in state.paragraph.span_bounds(*index) {
-                        if region.x >= bounds.width {
+                        if region.x >= seen {
                             continue;
                         }
                         let at = square_in(bounds, region).position();
@@ -566,6 +629,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
         use iced::advanced::{Renderer as _, text::Renderer as _};
         let state = tree.state.downcast_ref::<State>();
         let bounds = layout.bounds();
+        let seen = state.seen(bounds);
         let range = match self.selected {
             Part::None => None,
             Part::All => Some((
@@ -633,7 +697,13 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
             }
             // Only what shows of the paragraph: one that doesn't wrap runs
             // on past the piece, which its container clips.
-            let shown = bounds.expand(4.0);
+            let shown = match state.cut {
+                Some(_) => Rectangle {
+                    width: seen,
+                    ..bounds
+                },
+                None => bounds.expand(4.0),
+            };
             let regions: Vec<Rectangle> = state
                 .paragraph
                 .span_bounds(index)
@@ -684,10 +754,25 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
                 }
             }
         }
-        renderer.fill_paragraph(&state.paragraph, bounds.position(), self.color, *viewport);
+        if let Some((at, tail)) = &state.cut {
+            // Clipped across to the cut only: marks above or below the
+            // line show.
+            let kept = Rectangle {
+                x: bounds.x,
+                width: seen,
+                ..*viewport
+            };
+            if let Some(kept) = kept.intersection(viewport) {
+                renderer.fill_paragraph(&state.paragraph, bounds.position(), self.color, kept);
+            }
+            let after = Point::new(bounds.x + at, bounds.y);
+            renderer.fill_paragraph(tail, after, self.color, *viewport);
+        } else {
+            renderer.fill_paragraph(&state.paragraph, bounds.position(), self.color, *viewport);
+        }
         for (index, picture) in &self.pictures {
             for region in state.paragraph.span_bounds(*index) {
-                if region.x >= bounds.width {
+                if region.x >= seen {
                     continue;
                 }
                 let at = square_in(bounds, region);
@@ -696,7 +781,7 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
         }
         for (index, moving) in &self.moving {
             for region in state.paragraph.span_bounds(*index) {
-                if region.x >= bounds.width {
+                if region.x >= seen {
                     continue;
                 }
                 moving.draw(renderer, square_in(bounds, region).position());
@@ -889,5 +974,15 @@ mod tests {
     fn a_new_text_size_shapes_it_again() {
         assert_eq!(piece(16.0).shaped_stamp(), piece(16.0).shaped_stamp());
         assert_ne!(piece(16.0).shaped_stamp(), piece(20.0).shaped_stamp());
+    }
+
+    #[test]
+    fn a_line_is_cut_after_the_last_glyph_the_ellipsis_leaves_room_for() {
+        let whole = one_line("hello hello", 16.0, 22.0);
+        for room in [24.0, 40.0, whole.min_width() - 1.0] {
+            let at = cut_across(&whole, room, 10.0);
+            assert!(at > 0.0 && at + 10.0 <= room, "cut at {at} in {room}");
+        }
+        assert_eq!(cut_across(&whole, 5.0, 10.0), 0.0);
     }
 }

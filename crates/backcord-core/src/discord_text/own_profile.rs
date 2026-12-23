@@ -72,6 +72,7 @@ pub(super) fn command(
                             );
                             card.frame = card_frame;
                             let _ = events.send(Event::Profile {
+                                room: None,
                                 user,
                                 result: Ok(card),
                             });
@@ -106,8 +107,8 @@ pub(super) fn command(
                         items
                             .into_iter()
                             .map(|item| WishlistItem {
-                                name: item.name,
-                                picture: item.picture,
+                                owned: item.owned,
+                                product: super::shop::wished(item),
                             })
                             .collect(),
                     ),
@@ -343,14 +344,20 @@ pub(super) fn command(
                     None => {
                         let (user, profile) = main_bodies(&change);
                         let tag = change.primary_server.clone();
+                        let board = super::own_people::board_lists(&change.board);
                         drop(change);
-                        discord
+                        let saved = discord
                             .save_main_profile(
                                 &user,
                                 &profile,
                                 tag.as_ref().map(|tag| tag.as_deref()),
                             )
-                            .await
+                            .await;
+                        // The board is a request of its own, after the rest.
+                        match saved {
+                            Ok(()) if !board.is_empty() => discord.save_board(&board).await,
+                            saved => saved,
+                        }
                     }
                 };
                 let result = result.map_err(|error| {
@@ -387,7 +394,7 @@ pub(super) fn command(
                 let _ = events.send(Event::StreamPreview { user, url });
             });
         }
-        other => return Some(Command::Discord(other)),
+        other => return super::own_people::command(other, discord, &events),
     }
     None
 }
@@ -404,6 +411,7 @@ fn asked_widget(widget: &crate::chat::ProfileWidget) -> backcord_discord::widget
             .map(|game| backcord_discord::widgets::WidgetGame {
                 id: game.id.clone(),
                 comment: None,
+                tags: Vec::new(),
                 name: game.name.clone(),
                 icon: game.icon.clone(),
                 cover: game.cover.clone(),
@@ -412,7 +420,7 @@ fn asked_widget(widget: &crate::chat::ProfileWidget) -> backcord_discord::widget
     }
 }
 
-/// A widget with the names the service found, and the comments it was asked with.
+/// A widget with the names the service found, and what it was asked with.
 fn named_widget(
     widget: crate::chat::ProfileWidget,
     named: backcord_discord::widgets::Widget,
@@ -431,6 +439,7 @@ fn named_widget(
                 icon: named.icon,
                 cover: named.cover,
                 comment: game.comment,
+                tags: game.tags,
             })
             .collect(),
     }
@@ -546,6 +555,8 @@ pub(super) fn main_bodies(change: &ProfileChange) -> (Value, Value) {
     }
     if let Some(avatar) = &change.avatar {
         user.insert("avatar".into(), picture(avatar));
+    } else if let Some(id) = &change.recent_avatar {
+        user.insert("avatar_id".into(), id.as_str().into());
     }
     if let Some(bio) = &change.bio {
         profile.insert("bio".into(), bio.as_str().into());
@@ -641,11 +652,7 @@ pub(super) fn read_shaped(
         })
         .ok_or_else(not_a_picture)?;
     let mut reader = image::ImageReader::with_format(std::io::Cursor::new(&data), format);
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
-    limits.max_alloc = Some(256 * 1024 * 1024);
-    reader.limits(limits);
+    reader.limits(crate::decode_limits::sent());
     let decoded = reader.decode().map_err(|error| {
         tracing::info!(%error, "could not decode {what}");
         not_a_picture()
@@ -908,6 +915,17 @@ mod tests {
             assert_eq!(user, serde_json::json!({}));
             assert_eq!(profile, serde_json::json!({}));
         }
+    }
+
+    #[test]
+    fn a_last_avatar_goes_by_its_id() {
+        let change = ProfileChange {
+            recent_avatar: Some("77".into()),
+            ..Default::default()
+        };
+        let (user, profile) = main_bodies(&change);
+        assert_eq!(user, serde_json::json!({"avatar_id": "77"}));
+        assert_eq!(profile, serde_json::json!({}));
     }
 
     #[test]

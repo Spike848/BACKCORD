@@ -197,9 +197,18 @@ impl Predict {
         for phrase in PHRASES {
             self.learn_text(phrase, 1);
         }
-        let kept: Kept = std::fs::read(root.join(FILE))
+        let path = root.join(FILE);
+        let kept: Kept = std::fs::read(&path)
             .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .and_then(|bytes| {
+                serde_json::from_slice(&bytes)
+                    .inspect_err(|error| {
+                        // Set aside, not written over by the next save.
+                        tracing::warn!(%error, "Word Suggestions couldn't read its words");
+                        std::fs::rename(&path, path.with_extension("json.broken")).ok();
+                    })
+                    .ok()
+            })
             .unwrap_or_default();
         // What's kept counts the words it starts with already: it takes
         // their place, so they don't gain a count at each start.
@@ -340,8 +349,13 @@ impl Predict {
         let kept = self.kept();
         let path = root.join(FILE);
         std::thread::spawn(move || {
+            // One at a time: they share the file written beside it.
+            static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let _writing = WRITING
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             if let Ok(bytes) = serde_json::to_vec(&kept)
-                && let Err(error) = std::fs::write(&path, bytes)
+                && let Err(error) = crate::mp6::write_whole(&path, bytes)
             {
                 tracing::debug!(%error, "Word Suggestions couldn't keep its words");
             }

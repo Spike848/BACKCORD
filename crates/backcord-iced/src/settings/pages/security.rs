@@ -225,20 +225,48 @@ impl<'a> Page<'a> {
             parts.push(form::group(group));
         }
         parts.push(form::heading(theme, tr("LOCK")));
-        parts.push(self.flip(
-            tr("App Lock"),
-            tr("BACKCORD asks for a password when it starts and after a while without use. Locked, notifications only say a message came."),
-            prefs.app_lock.unwrap_or(false),
-            Pref::AppLock,
-        ));
+        let locks = prefs.app_lock.unwrap_or(false);
+        // With a password, turning it off asks for it below.
+        let flipped = if locks && prefs.app_lock_password_hash.is_some() {
+            crate::app_lock::message(crate::app_lock::Event::TurnOff)
+        } else {
+            pref(Pref::AppLock(!locks))
+        };
+        parts.push(
+            form::switch(tr("App Lock"), locks, Some(flipped))
+                .description(tr("BACKCORD asks for a password when it starts and after a while without use. Locked, notifications only say a message came."))
+                .view(self.cx.look),
+        );
         if prefs.app_lock.unwrap_or(false) {
             use crate::app_lock::{
-                AFTER, AFTER_DEFAULT, Event as Lock, NEW_FIELD, SHORTEST, message,
+                AFTER, AFTER_DEFAULT, CURRENT_FIELD, Event as Lock, NEW_FIELD, SHORTEST, message,
             };
             let typed = self.s.lock_password.as_str();
             let short = typed.chars().count() < SHORTEST;
             let has = prefs.app_lock_password_hash.is_some();
-            let mut group = vec![
+            let mut group = Vec::new();
+            if has {
+                group.push(form::heading(theme, tr("CURRENT PASSWORD")));
+                group.push(
+                    form::field(
+                        theme,
+                        CURRENT_FIELD,
+                        tr("Current password"),
+                        &self.s.lock_current,
+                    )
+                    .secure(true)
+                    .on_input(|typed| message(Lock::CurrentPassword(typed)))
+                    .on_submit(message(Lock::SetPassword))
+                    .into(),
+                );
+                let asks = tr("Write your current password to change it or to turn App Lock off.");
+                group.push(if self.s.lock_refused {
+                    form::error(theme, asks).into()
+                } else {
+                    form::note(theme, asks)
+                });
+            }
+            group.extend([
                 form::heading(
                     theme,
                     if has {
@@ -259,7 +287,7 @@ impl<'a> Page<'a> {
                         (!short).then(|| message(Lock::SetPassword)),
                     ),
                 ),
-            ];
+            ]);
             if !has {
                 group.push(
                     form::error(
@@ -282,6 +310,12 @@ impl<'a> Page<'a> {
                     .min(AFTER.len() - 1),
                 |index| pref(Pref::AppLockAfter(index)),
             ));
+            if cfg!(windows) {
+                group.push(form::note(
+                    theme,
+                    tr("Unless it's Never, BACKCORD also locks when Windows is locked or goes to sleep."),
+                ));
+            }
             if has {
                 group.push(
                     action(
@@ -300,7 +334,7 @@ impl<'a> Page<'a> {
             }
             parts.push(form::group(group));
         }
-        if network(prefs) != backcord_core::discord::network() {
+        if crate::tunnel::changed(prefs) {
             let restart = action(
                 theme,
                 tr("Restart BACKCORD"),

@@ -687,7 +687,7 @@ impl Application {
             return vec![];
         }
         self.starting_dm = true;
-        self.pending_call = true;
+        self.pending_call = Some(user.clone());
         vec![Effect::Backend(Command::StartDm {
             id: user,
             discord: true,
@@ -774,6 +774,8 @@ impl Application {
                     self.may_moderate(&place, &user, Permission::Moderate)
                         && !self.is_admin(&place, &user)
                 }
+                // Mod View's Reset Nickname.
+                MemberChange::Nickname(_) => self.may_rename(&place, &user),
                 MemberChange::ServerMute(_) => self.may(&place, Permission::MuteMembers),
                 MemberChange::ServerDeafen(_) => self.may(&place, Permission::DeafenMembers),
                 MemberChange::Move(None) => {

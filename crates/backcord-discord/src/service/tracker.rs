@@ -73,7 +73,8 @@ struct VoiceKept {
     /// The servers as they were, compared by address: a role's colour
     /// changes a server.
     servers: Vec<Arc<Server>>,
-    /// Each person's name's fingerprint, in the order of [`Tracker::voice`].
+    /// Each person's name's and decoration's fingerprints, in the order of
+    /// [`Tracker::voice`].
     shown: Vec<usize>,
     map: VoiceMap,
 }
@@ -202,6 +203,13 @@ pub(super) struct Tracker {
     /// still hold: nothing unread changed since, and no thread went quiet
     /// nor mute ended. 0 once something did, so the next one marks again.
     marks_hold_until: u64,
+    /// The servers whose unread state changed while the others' marks hold:
+    /// a message in one doesn't have the next snapshot go over every channel
+    /// of the account.
+    marks_stale: HashSet<String>,
+    /// The status's custom emoji last looked for in the servers, by id, and
+    /// whether it moves; none once their emoji changed.
+    status_emoji: std::sync::Mutex<Option<(String, bool)>>,
     /// The lists of people the last snapshot gave.
     kept: Kept,
     names: Arc<RwLock<Names>>,
@@ -528,6 +536,8 @@ impl Tracker {
             published: HashMap::new(),
             emptied: HashMap::new(),
             marks_hold_until: 0,
+            marks_stale: HashSet::new(),
+            status_emoji: std::sync::Mutex::new(None),
             kept: Kept::default(),
             names,
             voice: HashMap::new(),
@@ -681,7 +691,18 @@ impl Tracker {
     pub(super) fn apply(&mut self, event: &Event, data: &Value) -> bool {
         let unreads = self.unreads.apply(event, data, &self.me, &self.my_roles);
         if unreads {
-            self.marks_changed();
+            match (event, data["guild_id"].as_str()) {
+                // The busiest events, which change one server's marks alone.
+                (
+                    Event::MessageCreate | Event::PassiveUpdateV1 | Event::PassiveUpdateV2,
+                    Some(guild),
+                ) => {
+                    if !self.marks_stale.contains(guild) {
+                        self.marks_stale.insert(guild.to_owned());
+                    }
+                }
+                _ => self.marks_changed(),
+            }
         }
         self.apply_servers(event, data) || unreads
     }
@@ -714,6 +735,12 @@ impl Tracker {
     }
 
     fn apply_servers(&mut self, event: &Event, data: &Value) -> bool {
+        if matches!(
+            event,
+            Event::GuildEmojisUpdate | Event::GuildCreate | Event::GuildUpdate | Event::GuildDelete
+        ) {
+            self.status_emoji = std::sync::Mutex::new(None);
+        }
         match event {
             Event::SessionsReplace => self.sessions(data),
             Event::ReadySupplemental => {
@@ -1150,10 +1177,22 @@ impl Tracker {
                 let Some(id) = data["id"].as_str() else {
                     return false;
                 };
+                // An update that doesn't say who's in it leaves them as they
+                // were.
+                let people = (data["recipients"].is_null() && data["recipient_ids"].is_null())
+                    .then(|| self.private.iter().find(|private| private.id == id))
+                    .flatten()
+                    .map(|private| private.recipients.clone());
                 self.private.retain(|private| private.id != id);
                 self.people_sets = std::sync::OnceLock::new();
                 if *event != Event::ChannelDelete {
                     self.put_private(data);
+                    if let Some(people) = people
+                        && let Some(private) =
+                            self.private.iter_mut().find(|private| private.id == id)
+                    {
+                        private.recipients = people;
+                    }
                 }
                 true
             }
@@ -1356,6 +1395,28 @@ impl Tracker {
                 else {
                     return false;
                 };
+                // The active threads of the channels it lists, or of the
+                // whole server when it lists none, are all here: another
+                // that was active is gone. An archived one, which it never
+                // gives, stays.
+                let channels = data["channel_ids"].as_array();
+                if channels.is_some() || data["threads"].is_array() {
+                    let active: HashSet<&str> = data["threads"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|thread| thread["id"].as_str())
+                        .collect();
+                    server.threads.retain(|known| {
+                        active.contains(known.id.as_str())
+                            || known.thread.as_ref().is_some_and(|thread| thread.archived)
+                            || channels.is_some_and(|channels| {
+                                !channels
+                                    .iter()
+                                    .any(|channel| channel.as_str() == known.parent.as_deref())
+                            })
+                    });
+                }
                 for thread in data["threads"].as_array().into_iter().flatten() {
                     server.put_thread(thread);
                 }
@@ -1610,6 +1671,7 @@ impl Tracker {
                     rtc_server_id: self.streams.get(key)?.clone(),
                     token: token.to_owned(),
                     endpoint: endpoint.to_owned(),
+                    dave_key: None,
                 }))
             }
             _ => None,
@@ -1820,6 +1882,7 @@ impl Tracker {
                         names.name(guild, user).unwrap_or("Discord user").to_owned()
                     },
                     avatar: names.avatar(server(guild), user),
+                    decoration: names.decoration(server(guild), user),
                     muted: entry.muted || entry.server_muted,
                     deafened: entry.deafened || entry.server_deafened,
                     server_muted: entry.server_muted,
@@ -1852,14 +1915,19 @@ impl Tracker {
         })
     }
 
-    /// The fingerprints of the name and username of each person in voice, in the
-    /// order of [`Self::voice`]; see [`name_print`]. A new username changes
-    /// no version, and Voice Narrator reads it.
+    /// The fingerprints of the name and username of each person in voice, and
+    /// the decoration they wear, in the order of [`Self::voice`]; see
+    /// [`name_print`]. A new username changes no version, and Voice Narrator
+    /// reads it; nor does a decoration learned with someone new, or one worn
+    /// only here (Local Decoration).
     fn voice_names<'a>(&'a self, names: &'a Names) -> impl Iterator<Item = usize> + 'a {
         self.voice.keys().flat_map(|(guild, user)| {
             [
                 name_print(names.name(guild, user)),
                 name_print(names.username(user)),
+                names
+                    .decoration_sku(server(guild), user)
+                    .map_or(0, |sku| sku as usize),
             ]
         })
     }
@@ -2083,6 +2151,10 @@ impl Tracker {
             } else {
                 crate::peek::kept(text)
             },
+            emoji: crate::message::custom_emoji(&message.content)
+                .into_iter()
+                .map(|emoji| (emoji.name, emoji.id, emoji.animated))
+                .collect(),
             files: message.attachments.len(),
             own: message.author_id == self.me,
         };
@@ -2471,7 +2543,32 @@ impl Tracker {
 
     /// The presence this session shows, as the settings say, and `away`.
     pub(super) fn own_presence(&self, away: settings::Away) -> Value {
-        settings::presence(&self.status, self.custom_status.as_ref(), now_ms(), away)
+        settings::presence(&self.status, self.own_custom().as_ref(), now_ms(), away)
+    }
+
+    /// The custom status, with whether its custom emoji moves, which the
+    /// settings leave out: without it everyone sees the emoji still.
+    fn own_custom(&self) -> Option<CustomStatus> {
+        let mut custom = self.custom_status.clone()?;
+        if let Some(id) = custom.emoji_id.as_ref().filter(|_| !custom.emoji_animated) {
+            // Each snapshot asks, and the servers have thousands of emoji.
+            let mut looked = self
+                .status_emoji
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let (_, moves) = match looked.take() {
+                Some(known) if known.0 == *id => looked.insert(known),
+                _ => looked.insert((
+                    id.clone(),
+                    self.servers
+                        .iter()
+                        .flat_map(|server| server.emojis.iter())
+                        .any(|emoji| emoji.animated && emoji.id == *id),
+                )),
+            };
+            custom.emoji_animated = *moves;
+        }
+        Some(custom)
     }
 
     /// Learns a relationship object: a friend, or someone who no longer is one.
@@ -2823,7 +2920,13 @@ impl Tracker {
         ringing.is_some().hash(&mut hasher);
         self.unreads.last_message(&private.id).hash(&mut hasher);
         for user in ringing.into_iter().flatten() {
-            (user, names.user_name(user), names.avatar_hash(user)).hash(&mut hasher);
+            (
+                user,
+                names.user_name(user),
+                names.avatar_hash(user),
+                names.decoration_sku(None, user),
+            )
+                .hash(&mut hasher);
         }
         if private.request || crate::peek::on() {
             self.previews.get(&private.id).hash(&mut hasher);
@@ -2875,6 +2978,7 @@ impl Tracker {
                     name(user).to_owned()
                 },
                 avatar: names.avatar(None, user),
+                decoration: names.decoration(None, user),
                 muted: false,
                 deafened: false,
                 server_muted: false,
@@ -3081,7 +3185,11 @@ impl Tracker {
             // and its timeout do.
             let listed = match last {
                 // Nothing unread changed, nor went quiet: its marks hold.
-                Some(last) if now < self.marks_hold_until => last.listed,
+                Some(last)
+                    if now < self.marks_hold_until && !self.marks_stale.contains(&server.id) =>
+                {
+                    last.listed
+                }
                 Some(last) => {
                     let MarkedServer { server, marks } = last.listed;
                     match marks.unread(&server, &self.unreads, now) {
@@ -3136,7 +3244,12 @@ impl Tracker {
         }
         // The marks hold until something unread changes, or the next thread
         // goes quiet or mute ends, and a few seconds at most besides.
+        // Those that held weren't looked at again, so they hold no longer
+        // than before.
+        let held = (now < self.marks_hold_until).then_some(self.marks_hold_until);
+        self.marks_stale.clear();
         self.marks_hold_until = [
+            held,
             Some(now + MARKS_HOLD),
             self.next_quiet_with(&names, now),
             self.unreads.next_mute_end(),
@@ -3183,10 +3296,7 @@ impl Tracker {
             blocked_list: people.blocked_list,
             ignored: people.ignored,
             presence: self.status.clone(),
-            custom_status: self
-                .custom_status
-                .clone()
-                .filter(|custom| !custom.expired(now_ms())),
+            custom_status: self.own_custom().filter(|custom| !custom.expired(now_ms())),
             show_game: self.show_game,
             status_settings: self.status_settings.clone(),
             status_until: self.status_until,
@@ -4511,6 +4621,44 @@ mod tests {
         );
     }
 
+    /// The settings don't say a status's custom emoji moves; the server it's
+    /// from does, and others see it move only when the presence says so.
+    #[test]
+    fn a_moving_status_emoji_is_sent_as_moving() {
+        let shown = |id: &str| {
+            let custom = CustomStatus {
+                emoji_name: Some("blob".into()),
+                emoji_id: Some(id.into()),
+                ..Default::default()
+            };
+            let ready = json!({
+                "user": {"id": "1", "username": "me"},
+                "guilds": [{"id": "10", "properties": {"name": "Server", "owner_id": "2"},
+                    "emojis": [{"id": "61", "name": "blob", "animated": true},
+                               {"id": "62", "name": "calm"}]}],
+                "user_settings_proto":
+                    settings::encode_status(&settings::write_custom(&[], Some(&custom), 1)),
+            });
+            let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+            let presence = tracker.own_presence(settings::Away::default());
+            (
+                presence["activities"][0]["emoji"]["animated"] == true,
+                tracker.snapshot().custom_status.unwrap().emoji_animated,
+                tracker,
+            )
+        };
+        let (sent, here, _) = shown("61");
+        assert!(sent && here);
+        let (sent, here, mut tracker) = shown("62");
+        assert!(!sent && !here);
+        // The servers' emoji changed: it's looked for again.
+        tracker.apply(
+            &Event::GuildEmojisUpdate,
+            &json!({"guild_id": "10", "emojis": [{"id": "62", "name": "calm", "animated": true}]}),
+        );
+        assert!(tracker.snapshot().custom_status.unwrap().emoji_animated);
+    }
+
     #[test]
     fn tracks_friend_requests_both_ways() {
         let ready = json!({
@@ -4709,6 +4857,24 @@ mod tests {
         assert!(dm("20").empty && !dm("20").official);
         assert!(!dm("21").empty && dm("21").official);
         assert!(!dm("22").empty, "a group DM is never offered a wave");
+    }
+
+    #[test]
+    fn a_group_update_without_its_people_keeps_them() {
+        let ready = json!({
+            "user": {"id": "1", "username": "me"},
+            "users": [{"id": "2", "username": "ann"}, {"id": "3", "username": "bob"}],
+            "private_channels": [{"id": "22", "type": 3, "recipient_ids": ["2", "3"]}],
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let update = json!({"id": "22", "type": 3, "name": "Plans"});
+        assert!(tracker.apply(&Event::ChannelUpdate, &update));
+        assert_eq!(tracker.private[0].name.as_deref(), Some("Plans"));
+        assert_eq!(tracker.private[0].recipients, ["2", "3"]);
+        // One that says who's in it is taken at its word.
+        let update = json!({"id": "22", "type": 3, "recipients": [{"id": "2", "username": "ann"}]});
+        assert!(tracker.apply(&Event::ChannelUpdate, &update));
+        assert_eq!(tracker.private[0].recipients, ["2"]);
     }
 
     #[test]
@@ -5130,6 +5296,57 @@ mod tests {
     }
 
     #[test]
+    fn a_sync_of_threads_takes_away_those_gone_from_its_channels() {
+        let thread = |id: &str, parent: &str, archived: bool| {
+            json!({"id": id, "type": 11, "name": id, "parent_id": parent, "guild_id": "10",
+                "thread_metadata": {"archived": archived, "locked": false}})
+        };
+        let ready = json!({
+            "user": {"id": "1"},
+            "guilds": [{"id": "10", "properties": {"name": "Test", "owner_id": "9"},
+                "roles": [{"id": "10", "permissions": "0"}],
+                "channels": [{"id": "11", "name": "general", "type": 0, "position": 0},
+                    {"id": "12", "name": "other", "type": 0, "position": 1}],
+                "threads": []}],
+            "merged_members": [[{"user_id": "1", "roles": []}]],
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        for known in [
+            thread("300", "11", false),
+            thread("301", "11", false),
+            thread("302", "11", true),
+            thread("303", "12", false),
+        ] {
+            tracker.apply(&Event::ThreadCreate, &known);
+        }
+        let left = |tracker: &mut Tracker| {
+            let mut ids: Vec<String> = tracker.snapshot().servers[0]
+                .threads
+                .iter()
+                .map(|thread| thread.id.clone())
+                .collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(left(&mut tracker), ["300", "301", "302", "303"]);
+        let mut sync = json!({"guild_id": "10", "members": [], "channel_ids": ["11"],
+            "threads": [thread("301", "11", false)]});
+        tracker.apply(&Event::ThreadListSync, &sync);
+        assert_eq!(left(&mut tracker), ["301", "302", "303"]);
+        // A channel with no active thread left.
+        tracker.apply(
+            &Event::ThreadListSync,
+            &json!({"guild_id": "10", "channel_ids": ["12"], "threads": [], "members": []}),
+        );
+        assert_eq!(left(&mut tracker), ["301", "302"]);
+        // Without the channels, it's the whole server's.
+        tracker.apply(&Event::ThreadCreate, &thread("304", "12", false));
+        sync["channel_ids"] = json!(null);
+        tracker.apply(&Event::ThreadListSync, &sync);
+        assert_eq!(left(&mut tracker), ["301", "302"]);
+    }
+
+    #[test]
     fn keeps_what_a_list_of_threads_shows_of_each() {
         let ready = json!({
             "user": {"id": "1"},
@@ -5531,6 +5748,21 @@ mod tests {
         assert!(general(&unread.servers[1]));
         assert!(!general(&first.servers[1]), "published ones don't change");
 
+        // A message has only its own server marked again: the others' marks
+        // hold as long as before.
+        assert!(tracker.marks_stale.is_empty());
+        let held = tracker.marks_hold_until;
+        assert!(held > 0);
+        tracker.apply(
+            &Event::MessageCreate,
+            &json!({"id": "901", "channel_id": "11", "guild_id": "10", "author": {"id": "2"}}),
+        );
+        assert_eq!(tracker.marks_hold_until, held);
+        assert!(tracker.marks_stale.contains("10") && !tracker.marks_stale.contains("20"));
+        let both = tracker.snapshot();
+        assert!(general(&both.servers[0]) && general(&both.servers[1]));
+        assert!(tracker.marks_hold_until <= held);
+
         // Changing a server copies it rather than the one a snapshot holds.
         tracker.apply(&Event::GuildUpdate, &json!({"id": "10", "name": "Renamed"}));
         let renamed = tracker.snapshot();
@@ -5691,6 +5923,65 @@ mod tests {
             );
         }
         assert!(tracker.snapshot().voice.is_empty());
+    }
+
+    #[test]
+    fn people_in_voice_wear_their_decorations() {
+        let ready = json!({
+            "user": {"id": "1", "username": "me"},
+            "guilds": [{"id": "10", "properties": {"name": "Test"}, "channels": [
+                {"id": "11", "name": "Lounge", "type": 2, "position": 0},
+            ]}],
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let worn = |tracker: &mut Tracker, user: &str| {
+            let snapshot = tracker.snapshot();
+            let member = snapshot.voice["11"]
+                .iter()
+                .find(|member| member.user_id == user)
+                .expect("in voice");
+            member.decoration.clone()
+        };
+        let is = |worn: Option<Arc<str>>, sku: &str| {
+            worn.is_some_and(|url| url.ends_with(&format!("/{sku}/static")))
+        };
+        // Someone joining with their member object.
+        tracker.apply(
+            &Event::VoiceStateUpdate,
+            &json!({"guild_id": "10", "user_id": "2", "channel_id": "11",
+                    "member": {"roles": [], "user": {"id": "2", "username": "ann",
+                        "avatar_decoration_data": {"asset": "a", "sku_id": "77"}}}}),
+        );
+        assert!(is(worn(&mut tracker, "2"), "77"), "their own");
+        // The server's own goes first, put on during the call, and off.
+        let update = |tracker: &mut Tracker, data: Value| {
+            tracker.apply(
+                &Event::GuildMemberUpdate,
+                &json!({"guild_id": "10", "user": {"id": "2", "username": "ann"},
+                        "roles": [], "avatar_decoration_data": data}),
+            );
+        };
+        update(&mut tracker, json!({"asset": "b", "sku_id": "78"}));
+        assert!(is(worn(&mut tracker, "2"), "78"), "the server's own first");
+        update(&mut tracker, Value::Null);
+        assert!(is(worn(&mut tracker, "2"), "77"));
+        // One who joined unknown, learned later: no version changes then.
+        tracker.apply(
+            &Event::VoiceStateUpdate,
+            &json!({"guild_id": "10", "user_id": "3", "channel_id": "11"}),
+        );
+        assert_eq!(worn(&mut tracker, "3"), None);
+        tracker.write_names().learn_user(&json!({"id": "3",
+            "avatar_decoration_data": {"asset": "c", "sku_id": "79"}}));
+        assert!(is(worn(&mut tracker, "3"), "79"));
+        // A bot wears none.
+        tracker.apply(
+            &Event::VoiceStateUpdate,
+            &json!({"guild_id": "10", "user_id": "4", "channel_id": "11",
+                    "member": {"roles": [], "user": {"id": "4", "username": "dj",
+                        "bot": true, "avatar_decoration_data": null}}}),
+        );
+        assert_eq!(worn(&mut tracker, "4"), None);
     }
 
     #[test]

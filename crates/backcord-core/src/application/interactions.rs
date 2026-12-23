@@ -178,6 +178,9 @@ pub struct ModalField {
     pub checked: bool,
     /// A file upload's files, in the order chosen.
     pub files: Vec<PathBuf>,
+    /// Whom and what a text to read mentions, and its custom emoji.
+    pub mentions: Vec<mention::Mentioned>,
+    pub emoji: Vec<chat::CustomEmoji>,
 }
 
 pub const TEXT_INPUT: u64 = 4;
@@ -333,6 +336,7 @@ impl InteractionModal {
                     .flatten()
                     .filter_map(Value::as_u64)
                     .collect(),
+                ..ModalField::default()
             });
         }
         Some(Self {
@@ -958,6 +962,14 @@ impl Application {
         );
         for index in 0..modal.fields.len() {
             let field = &modal.fields[index];
+            if field.kind == TEXT_DISPLAY {
+                let shown = self.shown_text(modal.guild_id.as_deref(), &field.value);
+                let field = &mut modal.fields[index];
+                field.value = shown.body;
+                field.mentions = shown.mentions;
+                field.emoji = shown.emoji;
+                continue;
+            }
             if !matches!(field.kind, 5..=8) || field.values.is_empty() {
                 continue;
             }
@@ -1009,6 +1021,15 @@ impl Application {
                 }
             }
             (None, None) => {}
+        }
+    }
+
+    /// No answer can come any more: the interactions waiting for one fail,
+    /// with `reason`. A form sent couldn't be closed until then.
+    pub(super) fn interactions_stopped(&mut self, reason: &str) {
+        while let Some((nonce, _)) = self.state.interactions.pending.first() {
+            let nonce = nonce.clone();
+            self.interaction_answered(&nonce, Some(reason.to_owned()), false);
         }
     }
 

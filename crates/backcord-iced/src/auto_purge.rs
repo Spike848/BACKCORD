@@ -14,7 +14,9 @@ use iced::{Subscription, Task};
 
 use crate::{
     app::{App, Message},
+    client::Client,
     controls::Check,
+    layout::Prefs,
     menus::{MenuAct, MenuRow},
     pictures::Icon,
     settings::purge_plugins,
@@ -48,16 +50,15 @@ fn mode_of(key: &str) -> Option<PurgeMode> {
 
 /// Whether Backy protects the chat `id` from purges: a DM or group it
 /// lists, or one with a person it lists, or every DM.
-fn protected(app: &App, id: &str) -> bool {
+fn protected(client: &Client, prefs: &Prefs, id: &str) -> bool {
     let Some((guild, channel)) = backcord_core::discord::parse_room(id) else {
         return false;
     };
     if guild != backcord_core::discord::DM_GUILD {
         return false;
     }
-    let protection = crate::backy::protection(&app.layout.prefs);
-    let person = app
-        .client
+    let protection = crate::backy::protection(prefs);
+    let person = client
         .state()
         .rooms
         .iter()
@@ -67,19 +68,46 @@ fn protected(app: &App, id: &str) -> bool {
     protection.all_dms
         || protection.channels.iter().any(|kept| kept == channel)
         || person.is_some_and(|person| protection.users.iter().any(|kept| kept == person))
+        || client
+            .app
+            .group_people(id)
+            .iter()
+            .any(|person| protection.users.contains(person))
+}
+
+/// Stops the runs asked for in chats Backy protects by now, and forgets
+/// them, as Stop does: whether there were any.
+pub fn stop_protected(client: &mut Client, prefs: &Prefs) -> bool {
+    let kept: Vec<String> = client
+        .state()
+        .auto_purge
+        .chats
+        .iter()
+        .filter(|chat| protected(client, prefs, &chat.room))
+        .map(|chat| chat.room.clone())
+        .collect();
+    let any = !kept.is_empty();
+    for room in kept {
+        client.dispatch(Action::AutoPurge(AutoPurgeInput::Stop(room)));
+    }
+    any
 }
 
 /// What a chat's menu adds: "Media Only every…" and "Text Only every…"
 /// for each plug-in on, with the times in a submenu, the chat's own
-/// ticked; and Stop for the one that runs there.
+/// ticked; and Stop for the one that runs there, or waits there for the
+/// account that asked for it.
 pub fn rows(app: &App, id: &str) -> Vec<MenuRow> {
     let state = app.client.state();
     if !state.may_auto_purge(id) {
         return Vec::new();
     }
     let purges = &state.auto_purge;
-    let running = purges.active(id);
-    let protected = protected(app, id);
+    let asked = purges.active(id);
+    // Another account's, or one kept from before they were told apart,
+    // waits here: Stop still forgets it.
+    let running = asked.filter(|chat| chat.runs_for(state.discord_user.as_deref()));
+    let protected = protected(&app.client, &app.layout.prefs, id);
     let mut rows = Vec::new();
     for mode in PurgeMode::ALL {
         if !purges.on(mode) {
@@ -119,13 +147,15 @@ pub fn rows(app: &App, id: &str) -> Vec<MenuRow> {
             ..MenuRow::new(MenuAct::AutoPurge, label, icon)
         });
     }
-    if let Some(chat) = running {
+    if let Some(chat) = asked {
         let label = match chat.mode {
             PurgeMode::MediaOnly => tr("Stop Media Only"),
             PurgeMode::TextOnly => tr("Stop Text Only"),
         };
         let subtitle = if chat.running {
             tr("{count} deleted").replace("{count}", &chat.deleted.to_string())
+        } else if running.is_none() {
+            tr("Paused").to_owned()
         } else {
             every_label(chat.every_min)
         };
@@ -175,7 +205,10 @@ pub fn menu_act(app: &mut App, key: &str, focus: Task<Message>) -> Task<Message>
 /// which, and how often.
 pub fn header_label(ctx: crate::ctx::Ctx<'_>) -> Option<String> {
     let state = ctx.state;
-    let chat = state.auto_purge.active(state.selected.as_deref()?)?;
+    let chat = state
+        .auto_purge
+        .active(state.selected.as_deref()?)
+        .filter(|chat| chat.runs_for(state.discord_user.as_deref()))?;
     Some(format!(
         "{} · {}",
         tr(chat.mode.name()),
@@ -194,6 +227,8 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
 }
 
 pub fn tick(app: &mut App) -> Task<Message> {
+    // Before the runs due: a chat protected since it was asked for has none.
+    stop_protected(&mut app.client, &app.layout.prefs);
     app.client.dispatch(Action::AutoPurge(AutoPurgeInput::Tick));
     app.sync()
 }

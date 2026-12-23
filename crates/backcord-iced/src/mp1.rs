@@ -620,7 +620,7 @@ pub fn save_gif(attachment: &chat::Attachment) -> Option<Task<Message>> {
         async move {
             rfd::AsyncFileDialog::new()
                 .set_title(tr("Save attachment"))
-                .set_file_name(name)
+                .set_file_name(crate::image_viewer::suggested_name(&name))
                 .save_file()
                 .await
                 .map(|file| file.path().to_owned())

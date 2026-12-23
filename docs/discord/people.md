@@ -69,7 +69,8 @@ right in one 58px box. A Pending tab goes to the requests screen. The other
 tabs close the page, as does going to a conversation, a server or the requests
 screen (the core drops `add_friend` when the screen changes); where the
 friends list isn't showing, Add Friend opens the dialog. A button at the
-header's end starts a new group DM, as the pen does. Under it a note, "Looking
+header's end starts a new group DM, as the pen does: the friends ticked
+there make the group. The field ignores accents. Under it a note, "Looking
 for accounts you've blocked or ignored?", links to the settings and can be
 closed. Each row has a message button and, beside it, a kebab that opens the
 friend's menu. Discord sends presence for friends in READY_SUPPLEMENTAL's
@@ -136,9 +137,24 @@ doesn't let a client send many requests quickly, and BACKCORD only sends one whe
 the person clicks. Requests Discord took for spam are listed too, marked
 "Maybe spam".
 
+### Friend suggestions
+
+The Add Friend page ends with People You May Know: `GET /friend-suggestions`,
+`[{suggested_user, reasons, mutual_friends_count, contact_names}]`, asked for
+as the page opens and never otherwise. Once read, the gateway's
+FRIEND_SUGGESTION_CREATE adds one and FRIEND_SUGGESTION_DELETE takes one
+off (`own_people::parse_suggestion`, `application/own_people.rs`); before
+that they change nothing, and READY's count goes unread. Each has
+their username, the name they were found by and the friends in common. Add
+Friend sends `PUT /users/@me/relationships/{id}` with
+`from_friend_suggestion`, Dismiss `DELETE /friend-suggestions/{id}`; both take
+them off the list, and a failure says why and leaves them there. BACKCORD never
+uploads contacts. Those who became friends, were asked or blocked meanwhile
+don't show.
+
 ### Relationship alerts
 
-Extra Features' Relationship Notifier, on by default, tells of a friend
+Plugins' Relationship Notifier, on by default, tells of a friend
 request someone sent this account (one in the snapshot's requests that
 wasn't there before, from someone who wasn't a friend) and of one it sent
 that was accepted (a sent request whose person is now a friend), and of
@@ -155,7 +171,7 @@ the tracker's lists. What this account removed itself isn't told of: the
 app notes the id of each friend, request, group or server a command it
 sends removes (Remove Friend, Block, cancelling or ignoring a request,
 Leave Server, Leave Group, Delete Server, closing a group) and lets it go
-once seen gone; a friend now blocked or a request now a friendship went
+once seen gone, or once Discord refuses; a friend now blocked or a request now a friendship went
 by its own doing too. Done from another device, it can't tell.
 
 Each alert is listed first in the inbox's Friend Alerts, with the person's,
@@ -179,7 +195,8 @@ someone is blocked. Unblock on a row is the menu's `DELETE`.
 
 ## Privacy and safety
 
-Settings' Privacy & Safety and Activity Privacy pages, and each server's
+Settings' Content & Social and Activity Privacy pages (and Chat, for
+`convert_emoticons`), and each server's
 menu's Privacy Settings, change two fields of the account's settings
 protobuf (`PreloadedUserSettings`): `privacy` (field 8) and
 `text_and_images` (field 6). BACKCORD reads them from READY's
@@ -199,7 +216,10 @@ of a top-level field.
 - The spam filter: `dm_spam_filter_v2` (unset means non-friends).
 - Sexual media: `explicit_content_settings`, Show, Blur or Block for
   servers, DMs from friends and DMs from others (unset blocks it in DMs from
-  others and shows it elsewhere).
+  others and shows it elsewhere). Gore (field 32) and self-harm (field 35)
+  have filters of the same shape, which BACKCORD reads and follows but doesn't
+  change yet; unset, it blurs them, its own choice. Media marked as several
+  takes the strictest.
 - Who sees the full profile: `profile_visibility`.
 - Activity: `default_guilds_activity_restricted_v2` for servers joined
   later, `activity_restricted_guild_ids` and
@@ -254,6 +274,7 @@ Right-clicking a DM offers, besides Profile and copying, these:
 
 - Pin keeps a DM or group DM at the top of the list. Discord's desktop client
   doesn't pin DMs, so BACKCORD keeps the pins in `layout.json`, on this device.
+  A DM that closes loses its pin once Discord closed it.
 - Add to Favorites puts it in the account's
   [Favorites](servers.md#favorites), beside channels from any server, which
   Discord keeps; Remove from Favorites takes it out.
@@ -311,7 +332,7 @@ Right-clicking a DM offers, besides Profile and copying, these:
   snowflakes), or whose making when none was ever sent, is about six months
   old (183 days), oldest first or newest first, each with its icon, people
   and when it was last active. Ticked one by one or with Select All (a
-  thousand at most), Leave N Group DMs Silently is one `POST
+  thousand at most, all of them listed), Leave N Group DMs Silently is one `POST
   /users/@me/channels/bulk-leave` with `channel_ids` (in thousands, if
   more), which tells nobody; each group's CHANNEL_DELETE takes it out of
   the list and the notice says "Left N Group DMs". Discord's own
@@ -326,6 +347,11 @@ Cancel friend request in place of Remove friend, unless they're blocked.
 Right-clicking the other person's avatar or name in the DM's messages opens
 the same menu. The person's choices show only in a one-to-one DM. A message request offers
 neither pinning, closing, leaving nor muting, as it waits for an answer.
+
+A group's Leave Group says when people this account blocked are in it, and
+how many (`LeaveDialog::blocked`). In a one-to-one DM's Select Friends, once
+those chosen are the people of a group DM there already is, a line names it
+and Open goes there; Create Group DM still makes another.
 
 ## A DM's header
 
@@ -389,7 +415,9 @@ threads](servers.md#a-channels-list-of-threads).
   word marked when its Porter stem is one of theirs (`search_words`), but
   not in code blocks. Results from people blocked or ignored are hidden
   behind Discord's "We've hidden 1 result from users you've blocked."
-  row, which shows them. On the first page, ten results or more of which
+  row, which shows them. With the keys still in the box, Up and Down go
+  through the results that show, the one they're on outlined and scrolled
+  to, and Enter goes to its message (`search::steps_results`). On the first page, ten results or more of which
   three in four are bots' or webhooks', with no `authorType:` yet, Discord's
   hint adds `authorType: user` and searches. Nothing found says "We
   searched far and wide. Unfortunately, no results were found."; a failed
@@ -582,6 +610,19 @@ activity section. Discord's client sends a Spotify or console activity's
 Manage Privacy to its Connections settings, which BACKCORD doesn't have, so
 those have none, as other kinds have none in the client. A song's times read
 as the client's, `03:05` and `01:02:03`.
+
+The card and the full profile of someone this account blocked or ignores
+first say so, with Show Profile, which shows it until it closes
+(`profile/bump.rs`). The panel beside their DM does the same, and asks
+again once it shows someone else.
+
+A card opens at once with what BACKCORD already knows (the name, picture,
+decoration and status from the message, the member list or the friends) and
+blank lines where the username and the bio go until Discord answers; it's
+placed as if 360 px tall, so it doesn't move as the rest comes. When only
+part of the profile came, it says so with Try Again
+(`Action::RetryProfile`).
+
 The More button of a card, a full profile and a DM's profile panel opens
 the person's menu, as a right click on them does: a member's in a server, a
 DM's in their DM, and elsewhere Message, the friend request, Block, or
@@ -857,11 +898,12 @@ artist and `image_url`), watched (`extra.media_title`) and played
 
 Board and Wishlist come only for the full profile, and only when their tab
 opens, read-only: a small card and the DM's panel ask for neither. A
-wishlist that failed is asked for again when its tab next opens, and a
+wishlist that failed is asked for again when its tab next opens, as is what
+a tab waited for when the connection ended, and a
 profile that arrives after a tab opened asks then. The client fetches a
 wishlist when the window opens, and hides the tab if it's empty; BACKCORD
 asks when the tab opens, and an empty one says so in a line. It leaves out
-the wishlist's age check (`nsfwAllowed`), Filter and Browse the Shop.
+the wishlist's age check (`nsfwAllowed`) and Filter.
 
 The Board comes with the profile: `widgets`, each `{id, data: {type,
 ...}}`. A game list's `data` holds `games: [{game_id, comment, tags}]`, read
@@ -882,13 +924,17 @@ Games are named by `GET /games?game_ids=...`, at most 20 at once as the
 client asks, when the tab first opens, and only if it has any. A game's
 picture is `media.icon`, else `media.cover`, each `{type: "hash" | "url",
 value}`, where a hash is at `/app-icons/{game}/{hash}.png`. One Discord
-doesn't know is an "Unknown game", as in the client. Tags aren't shown.
+doesn't know is an "Unknown game", as in the client. A game's `tags` show
+as chips under it on Favorite Game and Games in Rotation, by the names of
+`chat::BOARD_TAGS`; one BACKCORD has no name for isn't shown.
 
 The Wishlist is `GET /wishlists/{id}?source=user_profile`, which the client
-uses for its own account's and for anyone's, the first id in the profile's
+uses for its own account's and for anyone's (one's own opens from the
+[Shop](shop.md)'s Wishlist button too), the first id in the profile's
 `wishlist_settings` `{id: {updated_at, visibility}}`, where visibility 0 is
 private. Its only other route BACKCORD knows of, `POST
-/users/@me/wishlist/items`, adds an item, which BACKCORD never sends. With no
+/users/@me/wishlist/items`, adds an item, which BACKCORD never sends: no
+route that takes one off is known. With no
 id there's nothing on it, and a 403 or 404 says it's private; a private list
 of one's own loads, and says that. An item in `wishlist_items` is named by
 `sku.name`, else `sku_name`, and pictured by what it is, `sku.product_line`,
@@ -896,7 +942,7 @@ else the item's `sku_product_line`:
 
 | Line | What | Picture |
 | --- | --- | --- |
-| 1 | Nitro | None: the client draws its own, so the card shows a letter |
+| 1 | Nitro | None: the client draws its own, so the tile shows the Shop's glyph |
 | 7 | Avatar decoration, by `type` 0 | `/avatar-decoration-presets/{asset}.png`, its still |
 | 7 | Profile effect, by `type` 1 | `thumbnailPreviewSrc`, else `reducedMotionSrc`, `staticFrameSrc` |
 | 7 | Nameplate, by `type` 2 | `/media/v1/collectibles-shop/{sku}/static` |
@@ -905,9 +951,32 @@ else the item's `sku_product_line`:
 | 14 | A game's item | `/app-assets/{sku.application_id}/store/{asset}.webp`, the asset being `tenant_metadata.social_layer.card_image_asset_id`, else `thumbnail_asset_id` |
 
 A collectible's kind and `asset` are in `sku.tenant_metadata.collectibles.item`,
-else the item's `collectibles_item` or `bundle_items`. The client's card shows
+else the item's `collectibles_item`, or for a bundle's parts `bundle_items`
+or `sku.bundled_skus`. An id, layer or asset goes in an address only when it's
+letters, digits, `_` and `-` (the wishlist's own id only digits), so none
+leads a request elsewhere. Each is read as the shop's catalog has it
+(`wardrobe::items_of`), with a frame's layers and an effect's. `is_owned`
+says it's owned. The client's card shows
 only lines 1, 7 and 14; BACKCORD also shows others it can name, by the store
 picture if they have one.
+
+The page (`backcord-iced/src/profile/wishlist.rs`) says how many items there
+are, has Browse the Shop, and under them square tiles, three to a row where
+each is 96 px or more. A tile shows its item on nobody, with the Shop's own
+previews: a decoration round a blank avatar, a nameplate on the middle one of
+five blank members, an effect or a frame on a blank card, a bundle as its two
+to four parts leaning together, else its picture. A tick marks one that's
+owned. Under the pointer a tile lights, rises 3 px with [Phoenix
+animations](../client/structure.md) (not with Reduce motion), and names the item with its
+price where the Shop's catalog has been read. A click closes the profile and
+opens the item's details in the Shop (`ShopInput::Open`), as soon as the
+catalog has it; the Shop says when it isn't sold now.
+
+Only the tiles in view and 300 px beyond are built and have their stills
+asked for; those in view play as [the Shop's
+cards](shop.md#moving-previews) do, with its clock for the effects
+(`shop::sync_tiles`), and by the same settings. Their pictures are kept past
+the core's trim while they show (`ShopInput::Wished`) and go with them.
 
 ## Avatar decorations and nameplates
 
@@ -923,6 +992,8 @@ nameplate among `collectibles` takes them off.
   a picture 1.2 times the avatar's size, centred on it, as Discord's
   `--decoration-to-avatar-ratio` has it. It shows around the avatar on
   messages, in the member list and group DM member lists, on the profile card,
+  on a call's tiles and in a DM call's offer to join (playing while they
+  show: see [calls](../client/calls.md)),
   in the DM list for a one-to-one DM, and for this account on its card at the
   bottom of the sidebar and in My account. Not on the small avatar in a reply's
   quote or in a mention, where Discord shows none either. Where the status dot
@@ -951,7 +1022,7 @@ nameplate among `collectibles` takes them off.
   of the client's own `darkBackground` and `lightBackground`, by the theme
   (`collectibles.rs`); a palette it
   doesn't know, such as `custom_palette`, shows the plate's picture without
-  the gradient. Show nameplates in Appearance (on unless turned off, kept in
+  the gradient. Show nameplates in Performance (on unless turned off, kept in
   `layout.json` as `nameplates`) hides every plate: none is fetched or drawn.
 
 Both pictures are served by `https://cdn.discordapp.com/media/v1/collectibles-shop/{sku_id}/static`,
@@ -959,19 +1030,21 @@ a PNG: 288 by 288 for a decoration, 448 by 84 or 672 by 126 for a plate. The
 client asks for `/animated`, an APNG, or `/video`, a WebM, and BACKCORD
 asks for `/animated` (Discord's own client does on Linux and Safari), when
 the [profile switches](#profile-switches) let them animate, as they do
-unless turned off. A decoration plays on a message while the pointer is on the message that starts
-its group, and on the profile card, in the member list, a DM's row and the
-account card while the pointer is on them. Discord's client plays a chat
-decoration while the pointer is on any message of the group, and a card's
-whenever it's open. A nameplate plays while its row is pointed at, and the
-account card's while the card is; a selected row's holds still, as playing
-costs some 7% of a core for as long as it's selected. Everything holds still when BACKCORD's window isn't focused
-(`pictures::plays`), and a surface that stops being pointed at goes back to the
-still picture. The animated picture is fetched the first time it's to play,
+unless turned off. Decorations, nameplates and moving avatars play for as
+long as they're in sight, on every surface and whether or not the window has
+the focus (`pictures::plays`; Messages' Animate, Reduce motion and a
+minimized window hold them still). Discord's client plays a chat
+decoration only while the pointer is on a message of the group, a list's
+on its row, and all of them only with the focus. The animated picture is
+fetched with its still,
 and decodes the frame showing: `Picture`'s frames come from the kept file one
 at a time, as a GIF's do, and a decoder is let go a second after its last frame
 shows, so nothing animating off screen keeps anything. The pictures are kept in
-the picture cache with avatars. A decoration decodes at up to 160 pixels and a
+the picture cache with avatars. Where the CDN's shop path has no such
+decoration, its wearers' `asset` names the same picture:
+`/avatar-decoration-presets/{asset}.png`, still with `passthrough=false` and
+moving with `true` (`collectibles::preset`), which then shows at the shop
+path's address. A decoration decodes at up to 160 pixels and a
 plate at up to 448 by 84, where other pictures take 128, and the still ones stay
 while the screen shows their person (`pictures_on_screen`).
 
@@ -1016,7 +1089,7 @@ reorder. The badges and the profile are asked for again after.
 
 ## Badge Spoofer
 
-Extra Features' Badge Spoofer, off by default, is Testcord's BadgeSpoofer
+Plugins' Badge Spoofer, off by default, is Testcord's BadgeSpoofer
 without anything that reaches Discord: that plugin inflates the levelling
 badges through `/science` events and changes the HypeSquad house with
 `POST /hypesquad/online`; BACKCORD only shows, on this account's own
@@ -1112,11 +1185,12 @@ each layer in place of `src`, the same one in all), `loop`, `start`,
 fields are camelCase, as the client reads them).
 
 Discord's client plays an effect over the card for as long as its window has
-the focus. BACKCORD shows the still picture, and plays the layers only while
-the pointer is on the card, starting them over each time, as a card's
-decoration does: playing costs a fifth of a core on the software renderer. An
-effect with no layer that loops stops at the end of its last layer and shows
-the still picture again.
+the focus; BACKCORD does with or without it, from the card's opening, on the floating
+card, the full profile, the DM's panel and the account's popover: playing
+costs a fifth of a core on the software renderer, and nothing with Reduce
+motion, when the still picture shows. An effect with no
+layer that loops starts over at the end of its last layer, for as long as
+the card is open.
 
 The layers are APNGs on the CDN, 450 by 880 pixels, scaled to the card; each
 picture decodes at no more than `EFFECT_SIZE`, and a layer's is asked for when
@@ -1241,7 +1315,7 @@ stops its stylesheet doesn't show.
 
 ## Profile switches
 
-Settings → Appearance → Profiles has a switch for each cosmetic that
+Settings → Performance → Profiles has a switch for each cosmetic that
 downloads or animates pictures, as `CONTRIBUTING.md` asks, and one for
 name styles (`Cosmetics` in `application/cosmetics.rs`). They're kept in
 `layout.json`, unset meaning the
@@ -1304,16 +1378,20 @@ Nitro" and its button, where the card is 560 tall or more. In the middle,
 the profile as it will show, a card of its own 400 wide; on the right its
 Board, Activity and Wishlist tabs. The close is a rounded square at the
 card's top right. Its avatar is 120 across and its banner 193 tall; a
-server profile's banner stays 210. The tiles show what's set: the
-decoration and effect say they're on even when the [profile
-switches](#profile-switches) keep their pictures from showing. Hide Styles
+server profile's banner stays 210. The tiles show what's set, never in
+words: the effect and the frame worn show the little card they're drawn on
+until their pictures come, and with their [profile
+switches](#profile-switches) off. The profile names its effect by its SKU
+alone, so the effect's pictures are asked for as the editor reads it. A
+display name of characters that draw nothing would leave its style's tile
+empty, so the username shows the style there. Hide Styles
 folds the column away, sliding, and the Show Styles tab on the card's edge
 brings it back; the profiles' switch then sits above the card.
 
 A narrower window loses the tabs first, the preview then as wide as the
 rest allows (300 to 480) in its middle, under a strip that keeps it clear of
 the close; narrower still than the column and the least preview, the card
-scrolls across. Whatever Appearance's corner roundness, the column's left
+scrolls across. Whatever Themes' corner roundness, the column's left
 corners round with the card's and the unsaved bar floats inside the
 preview's foot, its corners as round; a name too long for its line, on the
 preview, the nameplate or the name style's tile, ends in an ellipsis; the
@@ -1350,11 +1428,12 @@ Indicator (a Nitro perk, in beta since October 2026): in place of "is
 typing...", three emojis that move (None, Pulse, Ring or Wave) and a word from
 Discord's list ("is yapping...", "is meowing..."), which everyone in the chat
 sees while its owner is the only one typing. The tile shows the line as it
-stands, its emojis moving, and opens the window (`profile/typing_style.rs`): its preview, three
-emoji slots filled from a field where Unicode emojis are typed or pasted,
-`:shortcode:`s and custom emoji by `:name:` or `<:name:id>`, or picked from
-the expression picker by the button beside it, up to three; the preview
-moves them as the chat will;
+stands, its emojis moving, and opens the window (`profile/typing_style.rs`):
+its preview, and three slots of 40 px, each its emoji or a muted face. As in
+Discord's editor, which has no field, a slot opens the expression picker, and
+the emoji picked fills it and every empty slot. A custom emoji shows as its
+picture alone, also from a server the account isn't in, an animated one
+playing, and nothing until it comes; the preview moves them as the chat will;
 the animation, which takes all three, as Discord's editor has it; the text,
 its chips worded as Discord's picker words them ("is typing...", "is
 yapping..."); Surprise Me, Reset (back to Discord's own line),
@@ -1390,7 +1469,11 @@ does:
 Discord answers each with USER_UPDATE, which brings the new name and
 avatar to the account panel, messages and member lists. A picture goes
 as for server profiles: the same crop and size, as a data URI, or `null`
-to remove it. The client never sends the bio, pronouns or banner to
+to remove it. The avatar's menu also lists the last ones, at most six, from
+`GET /users/@me/avatars` (`{avatars: [{id, storage_hash, description}]}`),
+asked for as it first opens: a click wears one again, sent as `avatar_id` in
+`PATCH /users/@me` once saved (one that moves takes Nitro), and its X takes
+it off the list at once with `DELETE /users/@me/avatars/{id}`. The client never sends the bio, pronouns or banner to
 `/users/@me`, though Discord's docs list them there.
 
 A bio's custom emoji are `<:name:id>` or `<a:name:id>`, as in a message.
@@ -1412,22 +1495,50 @@ keeps all that's written, so what Discord took is no longer a change and
 what it refused still is. Save Changes waits until that answer comes.
 
 The decoration, nameplate, effect and frame tiles open the choice of
-[collectibles](#wearing-collectibles), saved as soon as one is applied, and
-the badges' tile their [window](#arranging-ones-badges). What only BACKCORD
-shows says so under its tile, "only visible to you": Extra Features'
+[collectibles](#wearing-collectibles), saved as soon as one is applied. It's
+laid out as Discord's client lays out its own ("Change Nameplate", "Change
+Avatar Decoration" and so on): None and Shop, then what the account owns, then
+"See What's in Shop", each with a lock, with no names under the pictures: a
+tile's name is in its tip, and what's chosen is named by the buttons. A
+search by name, which only BACKCORD has, comes first when there are more than
+nine. A
+nameplate is a member's row 224 by 42 with nobody on it, a decoration 64 px
+alone, an effect or a frame on a little card, three tiles to a row. A
+nameplate or a decoration plays under the pointer; an effect's and a frame's
+tile stays still, as Discord's. The preview beside the list always plays: the
+account's row among blank ones, the avatar large and at four small sizes, or
+the whole card in its effect and frame. Under it are Cancel, and Apply or, for
+one not owned, Go to Shop. The badges' tile opens
+their [window](#arranging-ones-badges). What only BACKCORD
+shows says so under its tile, "only visible to you": Plugins'
 Local Decoration and the [Badge
-Spoofer's](#badge-spoofer) badges, which saving never sends. Profile
-Widgets, the board, stay as Discord has them: no endpoint changes them. Changing the username is Account Info's, with the password ([account
+Spoofer's](#badge-spoofer) badges, which saving never sends. Changing the username is Account Info's, with the password ([account
 security](README.md#account-security)).
 
 ### The editor's tabs
 
-Board and Wishlist show what the account has on Discord, read only, as on
-[the full profile](#the-full-profiles-tabs), the board's games named when
-the editor reads the profile and the wishlist asked for when its tab first
-opens, and again if that failed. Where Discord has its Add buttons, a line
-says adding more from BACKCORD is coming soon. Activity shows what the
+The editor has Board and Activity; the wishlist, which is read only, is on [the full
+profile](#the-full-profiles-tabs) alone. Activity shows what the
 account's own profile lists it doing.
+
+The Board's game lists are edited in place: each game has an X, and a tile
+opens a window that adds games, at most 1 favorite, 5 in rotation, 20 liked
+and 20 to play, Discord's limits. The window offers the games of `GET
+/users/@me/widgets/suggested-games` (`suggested_games`, then
+`suggested_wishlist_games`), or once a name is typed those of `GET
+/games/autocomplete`, asked 0.4 s after the last key; their covers come from
+`GET /games`, at most as many as it takes at once. The favorite has a comment, up to 100 characters
+(BACKCORD's own limit: Discord documents none). A change shows in the preview and
+waits for Save Changes with the rest of the profile (`ProfileChange::board`).
+
+Saving is `PUT /users/@me/widgets`, `{widgets: [{id, data}]}`, which replaces
+the whole board. So BACKCORD reads the profile again first and changes only the
+lists edited (`widgets::edited`): other widgets, the tags BACKCORD has no name for and what
+it doesn't know go back as Discord gave them, a list left empty goes, and
+an answer that isn't a whole profile stops the save rather than clear the
+board. Edit Tags, on the favorite and the games in rotation, opens the tags
+to pick for the game clicked: the skill ones exclude one another, the rest
+go together.
 
 ## Editing one's server profile
 
@@ -1610,7 +1721,10 @@ another version closes with 4004, another encoding with 4005.
   with 4000, one whose application Discord doesn't know too. A page must be
   one of the application's `rpc_origins` (from `GET
   /oauth2/applications/{id}/rpc`), or it closes with 4001; a program, which
-  sends no origin, is taken as one on the socket.
+  sends no origin, is taken as one on the socket. An application looked up
+  is kept ten minutes, and one not found a minute for pages; pages make at
+  most ten lookups a minute (`rpc::Lookups`), and WebSockets take at most 8 of
+  the 16 places, so a page can't keep games out.
 
 Every application, on the socket or the WebSocket, may also:
 
@@ -1647,7 +1761,12 @@ Every application, on the socket or the WebSocket, may also:
   and ACTIVITY_JOIN_REQUEST. A message asking to join (`activity.type` 5)
   that names the application, from someone else, reaches it as
   ACTIVITY_JOIN_REQUEST with the user, channel and message, so the game can
-  ask its player. SEND_ACTIVITY_JOIN_INVITE opens the DM (`POST
+  ask its player. SEND_ACTIVITY_JOIN_INVITE waits, the first time an
+  application sends one, for the person to allow its invites in a question
+  (`RpcAsk::Invites`): Allow is kept (`rpc_inviters`), Don't Allow lasts until
+  BACKCORD starts again, and one that comes over an open dialog is refused
+  (4006). A web page's is always refused, and an application sends at most five
+  a minute (`rpc_access.rs`). It then opens the DM (`POST
   /users/@me/channels`) and sends, as Discord's client does, a message with
   `application_id` and `activity` of type 1 naming this gateway session
   and the game's party; it needs the game's activity to have a join secret
@@ -1829,8 +1948,9 @@ one a program says over Rich Presence or the Activity open here, unless
 ignored; a Custom Activity alone isn't one, though a game under it counts),
 the status goes to the one chosen, Do Not Disturb unless another is, and
 back to the one before once none plays, unless it was changed meanwhile.
-A status already the one chosen, or Invisible, is left as it is. The
-snapshot's `game_running` says whether a game plays.
+One set for a time goes back until the same time, or to Online once that
+has passed. A status already the one chosen, or Invisible, is left as it is.
+The snapshot's `game_running` says whether a game plays.
 
 Ignore Activities (`own_activity::Ignored`), as Equicord's IgnoreActivities
 does it: a game or activity whose name (case aside) is listed never shows,

@@ -4,16 +4,18 @@
 | --- | --- | --- |
 | [Linking](#account-linking) | QR code from Settings, or the sign-in of a build without Matrix; unlinking; Discord's captcha, in the browser | Verify against real Discord that a solved captcha goes with the next QR code's ticket |
 | [Sign-in and account recovery](#sign-in-and-account-recovery) | A login from a new location confirmed with the email's link or the phone's code; Forgot your password and the one-time login link; taking back an account whose email was changed; a report's review link; a suspended account's violations and review request; a password reset for an account with two-factor authentication (authenticator, texted or backup code); email links handed to BACKCORD | A check against real Discord; a passkey or security key for the reset's two-factor step |
-| [Voice](voice.md) | Server voice channels, [a card of who is in one](voice.md#who-is-in-a-voice-channel), [how long each one's call has gone on](voice.md#how-long-a-channels-call-has-gone-on), [its status, and setting it](voice.md#a-voice-channels-status), mute, deafen, per-person volume, [moving people to another channel](servers.md#someones-menu-in-a-voice-channel) from their menu or [by dragging them](servers.md#dragging-someone-to-another-voice-channel), voice gate with its sensitivity, [push-to-talk](voice.md#push-to-talk) and [keybinds](../keybinds.md) for mute, deafen and the input mode, [DeepFilterNet noise suppression](voice.md#microphone) and its strength, [camera video](voice.md#camera-video), [the soundboard](voice.md#soundboard), [stages](voice.md#stages) with their topic, audience, raised hands and speakers | A check of Windows audio, cameras and keybinds on real Windows, and of keybinds on real Wayland desktops |
+| [Voice](voice.md) | Server voice channels, [a card of who is in one](voice.md#who-is-in-a-voice-channel), [its status, and setting it](voice.md#a-voice-channels-status), mute, deafen, per-person volume, [moving people to another channel](servers.md#someones-menu-in-a-voice-channel) from their menu or [by dragging them](servers.md#dragging-someone-to-another-voice-channel), voice gate with its sensitivity, [push-to-talk](voice.md#push-to-talk) and [keybinds](../keybinds.md) for mute, deafen and the input mode, [DeepFilterNet noise suppression](voice.md#microphone) and its strength, [camera video](voice.md#camera-video), [the soundboard](voice.md#soundboard), [stages](voice.md#stages) with their topic, audience, raised hands and speakers | [How long each channel's call has gone on](voice.md#how-long-a-channels-call-has-gone-on), known but not shown; a check of Windows audio, cameras and keybinds on real Windows, and of keybinds on real Wayland desktops |
 | [DM calls](voice.md#dm-calls) | Starting, ringing, answering and declining DM and group DM calls, with cameras | A check by hand through real Discord |
 | [Go Live](go-live.md) | Sharing a screen with its sound, watching streams | A check on real Windows |
 | [Channels and messages](messages.md) | History, live updates, sending, replies, edits, reactions, files, embeds, custom emoji, stickers, spoilers, unread state and [marking a message unread](messages.md#mark-unread-and-message-links), [bookmarks](messages.md#bookmarks) and [reminders](messages.md#reminders), [reaction notifications](messages.md#reaction-notifications), notifications and their settings, member lists, pinning messages, pins and search, a channel's topic and header, server, category and [channel menus](servers.md#a-channels-menu), [Permissions Viewer](servers.md#permissions-viewer), [forwarding](messages.md#forwarding), [Cancella tutto](messages.md#cancella-tutto), [Export Chat](messages.md#export-chat), [Auto-bump](messages.md#auto-bump) of DISBOARD, pinning channels to the top, [Favorites](servers.md#favorites) of channels and DMs from any server, with their categories, [following channels](servers.md#following-channels), invites, [joining by invite](servers.md#joining-by-invite) and [invite cards in messages](servers.md#invite-cards), [message link cards](messages.md#message-link-cards), [Fake Nitro](messages.md#fake-nitro), [scheduled events from their links](servers.md#event-links) and [a server's Events dialog](servers.md#scheduled-events), with making, changing, starting, ending and deleting them, [making a server](servers.md#making-a-server), from nothing or a template, Discord's own channel, message and profile links, making and changing channels, [server settings](server-settings.md)' Server Profile, [Server Tag](server-settings.md#server-tag), Engagement, Boost Perks with the [Custom Invite Link](server-settings.md#custom-invite-link), [Emoji](server-settings.md#emoji), [Stickers](server-settings.md#stickers), [Members](server-settings.md#members), [Mod View](server-settings.md#mod-view), [Roles](server-settings.md#roles), [Invites](server-settings.md#invites), [Safety Setup](server-settings.md#safety-setup), [AutoMod](server-settings.md#automod), [Audit Log](server-settings.md#audit-log), [Bans](server-settings.md#bans), Integrations' [webhooks](server-settings.md#webhooks), [Channels Followed](server-settings.md#channels-followed) and [Bots and Apps](server-settings.md#bots-and-apps) with their [Command Permissions](server-settings.md#command-permissions), [Server Insights](server-settings.md#server-insights)' charts and tables, read-only, and [Delete Server](server-settings.md#delete-server-and-transfer-ownership), [channel settings](server-settings.md#channel-settings) and their permissions, [two-factor authentication](server-settings.md#two-factor-authentication), threads, a channel's list of them, starting them and [closing and locking them](servers.md#closing-and-locking-a-thread), [forums](servers.md#forums), leaving servers, [bots' buttons, dropdown menus and forms](messages.md#bots-buttons-menus-and-forms), their radio groups, checkboxes and file uploads included, [apps' slash commands](messages.md#apps-commands), [context-menu commands](messages.md#apps) and [who used one](messages.md#who-used-an-apps-command) | The rest of a server's settings, membership forms when joining |
 | [DMs](people.md#dms) | DMs, group DMs, message requests and spam, starting a DM, [a DM's menu](people.md#a-dms-menu): pinning, muting, closing and leaving a group; [a group's invite link and Clean Up Inactive Group DMs](people.md#group-dms-invite-links-and-cleaning-up) | |
 | [Friends](people.md#friends-and-requests) and [profiles](people.md#profiles) | Friends list, friend requests, adding by username, profile cards with their badges and [the badge directory](people.md#the-badge-directory) a click on one opens, others' server tags and their servers' cards, the DM panel, custom status, [editing one's profile](people.md#editing-ones-main-profile), with its theme, name style and server tag, and [server profiles](people.md#editing-ones-server-profile), notes, friend nicknames, removing friends, ignoring, blocking and unblocking, also [from a profile](people.md#profiles), [reporting a message, a user or a profile](people.md#reports) through Discord's own menus, [the blocked list](people.md#friends-and-requests), [alerts when someone removes this account](people.md#relationship-alerts), [Badge Spoofer](people.md#badge-spoofer) on one's own profile, here alone, [privacy and safety settings](people.md#privacy-and-safety), also a server's | A list of the ignored; a report tried against real Discord |
 | [Account security](#account-security) | Account Info, Password & Security and Account Status: the email, phone and age group; claiming the account; [devices](#account-security) signed in, and signing them out; approving another device's login from its QR code's link; changing the username, email, phone and password; two-factor authentication with an authenticator app on and off, texted codes on and off, adding (on Windows), renaming and removing passkeys and security keys, the backup codes; the standing, violations and asking for a review; confirming the age in the browser; disabling or deleting the account | Adding passkeys on Linux (the web app does); removing an assigned age group; regenerating backup codes |
-| [Data and email](#data-and-email) | Privacy & Safety's How Discord Uses My Data: requesting all the account's data, choosing what to include, what Discord says of the last request and when the next can be asked; the consents to improve and to personalize Discord; Notifications' email settings, one switch a kind of email | A check by hand through real Discord; unsubscribing from all marketing emails in one go; third-party data for Sponsored Content |
-| [Connections and authorized apps](#connections-and-authorized-apps) | Settings' Activities & Authorizations: the connected accounts, each one's choices, unlinking it, linking a new one or a revoked one again in the browser; the authorized apps with what they may do, deauthorizing them | Domain and Mastodon connections, which ask for a domain or a server first; Contact Sync; an app's other authorizations |
-| [Server Boosts and gifts](#server-boosts-and-gifts) | Settings' Billing Settings: where each boost is, moving one to another server or putting an unused one on one, canceling one and keeping it again; the gifts bought with their links, making, copying and revoking links; redeeming a gift code typed by hand | Buying boosts, Nitro or gifts; the cancellation's billing date and its invoice preview; the gift styles |
+| [Data and email](#data-and-email) | Data & Privacy's How Discord Uses My Data: requesting all the account's data, choosing what to include, what Discord says of the last request and when the next can be asked; the consents to improve and to personalize Discord; Notifications' email settings, one switch a kind of email | A check by hand through real Discord; unsubscribing from all marketing emails in one go; third-party data for Sponsored Content |
+| [Connections and authorized apps](#connections-and-authorized-apps) | Settings' Connections and Authorized Apps: the connected accounts, each one's choices, unlinking it, linking a new one or a revoked one again in the browser; the authorized apps with what they may do, deauthorizing them | Domain and Mastodon connections, which ask for a domain or a server first; Contact Sync; an app's other authorizations |
+| [Family Center](#family-center) | Settings' Family Center for a parent's and a teen's account: the links, requests received and sent, linking with a teen's code or its QR code, unlinking, and the week's activity with its counts and lists | A check against real Discord; the activity of a second teen, lists longer than Discord's first answer, and the settings a parent may change, which have no documented route |
+| [Server Boosts and gifts](#server-boosts-and-gifts) | Settings' Billing Settings: where each boost is, moving one to another server or putting an unused one on one, canceling one and keeping it again; the gifts bought with their links, making, copying and revoking links; redeeming a gift code typed by hand | Buying boosts or gifts; the cancellation's billing date and its invoice preview; the gift styles |
+| [Nitro, Subscriptions and Billing](billing.md) | Nitro's plans at the country's prices, subscribing with a saved payment method and changing plan at the total of Discord's preview, once per confirmation; subscriptions with their renewal, canceling at the period's end and resuming; payment methods, the default one, removing one, its address on a click; the payments made | A check against real Discord; trials, offers, pausing, changing a subscription's method; adding a method, which stays on Discord's page |
 | [Shop](shop.md) | The Shop in the DM list: categories, search, filters and sort, cards previewed on one's own avatar or name, prices in money and Orbs, Owned, details, Use Now; buying with a saved payment method at the total and taxes Discord's preview gives, once per Buy, claiming with Orbs, gifting to a friend; bank authentication and adding payment methods in the browser | A check against real Discord; variants past the first; verifying the purchase token |
 | [App Directory](#app-directory) | The DM list's App Directory: Discord's categories, searching apps by name, pages of results with each app's icon, summary and servers, an app's page with its description, screenshots, popular commands and links, Add to Server and Add to My Apps through the OAuth dialog or the app's own install link; the composer's App Launcher of the channel's apps' commands and Activities | A check against real Discord; the directory's collections and featured rows; ratings |
 | [Quests](quests.md) | The rail's Quests page: quests with their art, rewards, tasks, progress and end, All and Claimed, sorting and filters, Accept Quest, Claim Reward with its captcha in the browser and its code, Hide This, the details; video quests watched in BACKCORD's player, counting only what played | Game and stream quests, which Discord counts only from its desktop app; Activity, console and mobile quests; the Quest bar and Orbs shop |
@@ -83,11 +85,39 @@ BACKCORD follows the rules Discord documents for every client:
   Discord replays what was missed. BACKCORD also resumes after op 7, after op 9
   with `d: true`, and when a heartbeat goes unacknowledged. It identifies again
   only when Discord won't resume: op 9 with `d: false`, close codes 4007 and
-  4009, or three failed attempts. After op 9 it waits a random one to five
+  4009, six failed attempts (about a minute, waiting twice as long each
+  time), or three minutes without the connection. After op 9 it waits a random one to five
   seconds first, or longer when sessions keep ending. Opening a connection,
   Discord's HELLO and each send give up after 10 seconds, so a dead connection
   fails rather than hangs. BACKCORD drops a connection without a close frame,
   because a close with 1000 or 1001 ends the session.
+- **The network.** The system tells BACKCORD as the network changes and as the
+  computer wakes (`network.rs`: on Windows `NotifyUnicastIpAddressChange`,
+  `NotifyNetworkConnectivityHintChange` and
+  `PowerRegisterSuspendResumeNotification`, looked up as it runs; on Linux
+  rtnetlink's address groups, on a thread that sleeps in the kernel).
+  Nothing polls, and no server is asked. A connected gateway then sends a
+  heartbeat at once and resumes elsewhere if no acknowledgement comes in 5
+  seconds, rather than learn it in up to two heartbeats. The next request goes
+  through a new HTTP client (`fresh_http.rs`), as the HTTP/2 connection of
+  before is likely dead, which its pings find out in up to 20 seconds;
+  requests on their way finish on the old one. A wait to
+  reconnect ends within a second and the backoff starts over, as Reconnect
+  does too (`Action::RetrySync`); never past the hourly IDENTIFY limit, nor
+  sooner than asked after op 9. With no network at all, a lost session waits
+  up to three minutes for one, and its resume attempts don't count; a change
+  of network has the next go at once. A new session costs an IDENTIFY of the
+  hour's ten, which a train's tunnels used up. A lost connection is said only
+  once it's lasted 3 seconds, and calls stay as they are meanwhile
+  (`Session::run`, `Publisher::offline`). A change of network before READY
+  waits for it, rather than identify twice. Settings › Advanced › Connection
+  tells how it goes (`mq5_stats::health`): since when it's connected, the ping,
+  the last drop and why, the last resume, the new sessions of the hour and the
+  time to the next try, to copy without the login. While the system says there's no
+  network, no internet, or a sign-in page (Windows'
+  `GetNetworkConnectivityHint`), the status says that instead of "Can't
+  reach Discord", and a banner over the conversation has Reconnect, and Open
+  sign-in page for the last (`banners::offline_banner`).
 - **Gateway send limit.** A connection may send 120 commands a minute and is
   closed with 4008 past that. BACKCORD holds commands back at 110, so heartbeats
   always fit. The connection runs in a task of its own, so heartbeats go on
@@ -108,7 +138,9 @@ BACKCORD follows the rules Discord documents for every client:
   Discord's device cookies and Cloudflare's rate limiting and bot management
   cookies. One jar serves the whole process. Persistent cookies are saved,
   readable only by the user, in `discord-cookies.json` in the data directory,
-  so BACKCORD stays the same device across restarts. BACKCORD can't pass a Cloudflare
+  so BACKCORD stays the same device across restarts; when the file or its key
+  can't be read at a start, that run's stay in memory and the file as it was.
+  BACKCORD can't pass a Cloudflare
   challenge or captcha, so it never has a `cf_clearance` cookie.
 - **Headers.** Every API request carries what the web client's carry:
   `X-Super-Properties`, the same description of the client as the gateway's
@@ -156,7 +188,7 @@ it only works in servers that install the bot, and bots can't join DM calls.
 
 ## Account security
 
-Settings' Account Info, Password & Security and Account Status pages read
+Settings' Account Info, Password & Security, Devices and Account Status pages read
 and change the account as Discord's own do (`backcord_discord::security`
 and `safety_hub`, the core's `discord_text/security.rs` and
 `application/security.rs`). Each change Discord protects goes with the
@@ -285,7 +317,7 @@ page changes.
 
 ## Data and email
 
-Privacy & Safety's How Discord Uses My Data and Notifications' email
+Data & Privacy's How Discord Uses My Data and Notifications' email
 settings (`backcord_discord::data_privacy`, `discord_text/data_privacy.rs`,
 `application/data_privacy.rs`, read as each page shows, with `Loaded` as
 Account Status does).
@@ -316,8 +348,8 @@ Account Status does).
   `{initialized, categories}`, the change `{settings: {categories:
   {name: on}}}`. Only the categories Phoenix lists are shown
   (`communication`, `social`, `tips`, `recommendations_and_events`,
-  `updates_and_announcements`; `family_center_digest` belongs to Family
-  Center, which isn't here). Phoenix's "Unsubscribe" from all marketing
+  `updates_and_announcements`; `family_center_digest`, Family Center's,
+  isn't offered). Phoenix's "Unsubscribe" from all marketing
   emails has no endpoint of its own that could be verified, so it isn't
   offered: each switch does the same one at a time.
 
@@ -326,8 +358,7 @@ request, and the answer's shape of `POST /users/@me/consent`.
 
 ## Connections and authorized apps
 
-Settings' last group, Activities & Authorizations, holds what Discord's
-client has as Connections and Authorized Apps
+Settings' User Settings has Discord's Connections and Authorized Apps
 (`backcord-discord/src/connections.rs`, `discord_text/linked.rs`,
 `application/linked.rs`). Each list is read as its page shows (or with
 Refresh or Retry), only for a Discord account.
@@ -355,13 +386,51 @@ Refresh or Retry), only for a Discord account.
   Discord's authorization page (`oauth::scope_wants`, the scope itself
   for one without). Deauthorize asks, then `DELETE /oauth2/tokens/{id}`.
 
+## Family Center
+
+Settings' Family Center (`backcord-discord/src/family_center.rs`,
+`discord_text/family.rs`, `application/family.rs`) uses only what
+[docs.discord.food](https://docs.discord.food/resources/family-center)
+documents.
+
+- **Links and activity.** `GET /family-center/@me` gives `linked_users`
+  (`link_type` 1 where this account is the teen, 2 where it's the parent;
+  `link_status` 1 pending, 2 connected, 3 disconnected, 4 declined,
+  5 expired) and `teen_audit_log`, the last 7 days of one teen: `actions` by
+  `display_type` and `totals`. The docs call the totals' keys action types,
+  but their example agrees with the display types, so they're read so, and
+  never as less than what's listed. It's read as the page shows, with
+  Refresh, after a change, and when a `USER_UPDATE` with `linked_users`
+  comes while the page is open. A 403 says Family Center isn't for this
+  account; any other failure has Try Again.
+- **Linking.** A teen's Show code asks `GET /family-center/@me/link-code`
+  and draws the address with the code as a QR code until `expires_at`. A
+  parent's request is `POST /users/@me/linked-users` with the `recipient_id`
+  and `code` of that address.
+- **Changes.** `PATCH /users/@me/linked-users` with the other account's id as
+  `linked_user_id` and `link_status` 2 accepts, 4 declines and 3 unlinks;
+  `DELETE` there takes back a request sent. The docs name the route and the
+  statuses, not which of them each side may send.
+- **Kept nowhere.** The answers are in memory while the page is open, for
+  that opening only, and are dropped as it closes, or the account changes.
+  Nothing of them goes to disk, a backup or the log; DevTools' network list
+  hides these requests' bodies and `linked_users`, and plug-ins don't get
+  `linked_users`. The people's pictures aren't asked for, since pictures
+  are kept on disk: initials show, or a picture already in memory. The core
+  drops a code as this account shares its screen.
+
+More pages of activity, one teen's among several, and a parent's settings for
+a teen have no documented route: the page opens Discord's own for them. Not
+verified against real Discord: accepting, declining and taking back a request,
+and what an account without Family Center is answered.
+
 ## Server Boosts and gifts
 
 Settings' Billing Settings group holds what Discord's client has as Server
 Boost and Gift Inventory (`backcord-discord/src/inventory.rs`,
 `discord_text/inventory.rs`, `application/inventory.rs`). Each list is
 read as its page shows (or with Retry), only for a Discord account.
-Nothing is bought here.
+Nothing is bought here; Nitro is, in [its own page](billing.md).
 
 - **Your plan.** READY's `user.premium_type` gives the Nitro, and its
   `premium_state` whether it comes from a Nitro Squad, Discord's group
@@ -494,12 +563,18 @@ answer is a phase of `DiscordLink`; the person answers with
   the fingerprint it began with. `/experiments` is asked twice, a second
   apart, before a sign-in goes without one (the first request on a phone
   hotspot often fails). Requests that may carry a solved captcha go once
-  (`json_once`): a 429 isn't sent again with a captcha already used, and
+  (`json_once`, or `json_unless_solved` where one without a captcha may
+  go again): a 429 isn't sent again with a captcha already used, and
   the sign-in says how long Discord holds it back, in minutes once it's
   long, with the QR code as the way that doesn't wait
   (`discord_link::slowed`). A captcha Discord asks for that isn't an
   hCaptcha BACKCORD can show sends the person to the QR code too
   (`CAPTCHA_UNSHOWN`).
+- **Words for a failure.** Every step says what to do rather than what broke
+  inside BACKCORD (`discord_link::said`): offline, a network without the
+  internet or with a sign-in page of its own, Discord's servers failing (a
+  5xx), a QR code whose exchange broke, a password store that didn't answer.
+  What Discord itself answers stays in its words, and the log keeps the rest.
 - **The login's check.** A login Discord just gave a sign-in (a password's,
   a two-factor code's, a passkey's, a reset's, a one-time link's, a new
   account's) is checked with `GET /users/@me` and links unless Discord
@@ -587,8 +662,11 @@ answer is a phase of `DiscordLink`; the person answers with
   `/report-review` (`POST /reporting/review`, a report's second look).
   The same links handed to BACKCORD (`https://discord.com/reset#token=...`,
   or a `discord://` app link with such a path; `recovery::handed`) open
-  there without an account linked, as if pasted (`Action::OpenDiscordEmailLink`);
-  with one linked, Discord's page opens in the browser.
+  there without an account linked, in the link's field: any page can hand one
+  over, so nothing goes to Discord until Continue, and a link that acts at once
+  (a one-time login, a new location, a report's review) says what it does
+  (`discord::email_link_does`). With one linked, the page opens in the browser,
+  an app link as its page on discord.com (`link::page_of`).
 - **Required actions.** READY's `required_action` (and
   `USER_REQUIRED_ACTION_UPDATE`, which says when it's done) is what Discord
   asks of the account before it may go on: `REQUIRE_VERIFIED_EMAIL`,
@@ -658,9 +736,9 @@ Discord may ask for a captcha when trading the ticket, as it does of logins
 from devices it doesn't know ([captcha
 handling](https://docs.discord.food/topics/captcha-handling)): a 400 with
 `captcha_key`, an hCaptcha site key that changes, and often `captcha_rqdata`,
-`captcha_rqtoken` and `captcha_session_id`. BACKCORD has no web view, so
-`captcha.rs` serves a page with the challenge on `127.0.0.1`, at a random path,
-and opens it in the browser; the dialog says so and can open it again. The page
+`captcha_rqtoken` and `captcha_session_id`. `captcha.rs` serves a page with the challenge on `127.0.0.1`, at a random path,
+and BACKCORD opens it in its web view on Windows, else in the browser, which it
+asks about first while a proxy or tunnel is on; the dialog says so and can open it again. The page
 loads hCaptcha's `api.js` with `host=discord.com`, as hCaptcha's mobile SDKs
 name the host they stand for, sets the rqdata, and posts the solution back.
 Discord spends the ticket as it asks for the captcha: the same ticket traded
@@ -691,7 +769,10 @@ even encrypted. A device that links appears in Discord as its own session.
 
 Unlinking a device, from Settings or by signing out of a build without Matrix,
 leaves any Discord call, ends the session with `POST /auth/logout`, and deletes
-its token.
+its token. Sign out asks what goes with it: kept, the account's files wait
+under its login's hash as those of a login Discord refused do, and its next
+sign-in takes them back whatever the new token (`token::claim`,
+`cache::adopt`); deleted, they go, and the other accounts' stay either way.
 
 ## A smaller READY
 
@@ -749,7 +830,11 @@ Each connect logs one line, the first from the process's start and later ones
 from when that connect began:
 `startup: window … ms | cached snapshot shown … | gateway connect … | hello … |
 READY … ms (… KB wire, … KB json, N of M servers partial) | first snapshot
-published …` (`startup.rs`).
+published …` (`startup.rs`). A start logs another, once both happened:
+`startup: window … ms | first frame … | chat shown …`, the last when the open
+chat first has messages, from the disk or from Discord. A first start, with no
+build number kept, reads Discord's page and its update server at once before
+it connects.
 
 ## Later
 

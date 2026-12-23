@@ -13,6 +13,8 @@ import time
 ROOT = Path(__file__).resolve().parent.parent
 WIDTH, HEIGHT = 1120, 760
 TICKS = os.sysconf('SC_CLK_TCK')
+# The rail's ground in Discord Phoenix (DISCORD in crates/backcord-core/src/theme.rs).
+RAIL = bytes([0x12, 0x12, 0x14])
 
 
 # The other people, the fixture and the tests run from the `fast` profile, which
@@ -32,13 +34,23 @@ def test_binary():
     raise SystemExit('could not find the backcord-core test executable')
 
 
+def use_flat_theme(data):
+    """Opens the data folder in Discord Phoenix, whose rail is one flat colour to find the
+    window by: the default theme's is black with a backdrop over it."""
+    path = Path(data) / 'layout.json'
+    layout = json.loads(path.read_text()) if path.exists() else {}
+    path.write_text(json.dumps({**layout, 'theme': 'discord'}))
+
+
 def provision(env=None):
     """Create a voice-demo fixture: Alice, Bob, a Space, a text and a voice room."""
     output = subprocess.run(['cargo', 'run', '--locked', '--profile', 'fast', '--features', 'matrix', '--', '--voice-demo'],
                             check=True, capture_output=True, text=True, cwd=ROOT, env=env).stdout
     for line in output.splitlines():
         if '--data-dir' in line and line.rstrip().endswith('/alice'):
-            return ROOT / Path(line.split('--data-dir', 1)[1].strip()).parent
+            fixture = ROOT / Path(line.split('--data-dir', 1)[1].strip()).parent
+            use_flat_theme(fixture / 'alice')
+            return fixture
     raise SystemExit('voice demo did not report its accounts:\n' + output)
 
 
@@ -56,13 +68,13 @@ def capture(folder, name):
 
 def locate_rail(picture, minimum_height=HEIGHT // 2):
     """Top-left corner of BACKCORD's window content in screenshot pixels, found by the rail's exact colour."""
-    # The rail's exact graphite (Theme.rail, #111215) forms the window's long left edge.
+    # The rail's ground forms the window's long left edge; see use_flat_theme.
     output_width, output_height = (int(value) for value in subprocess.check_output(
         ['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height',
          '-of', 'csv=p=0:s=x', str(picture)], text=True, timeout=10).strip().split('x'))
     pixels = subprocess.check_output(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-i', str(picture),
                                       '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], timeout=10)
-    target = bytes([17, 18, 21])
+    target = RAIL
     columns = [sum(pixels[(y * output_width + x) * 3:(y * output_width + x) * 3 + 3] == target
                    for y in range(output_height)) for x in range(output_width)]
     best = max(columns)

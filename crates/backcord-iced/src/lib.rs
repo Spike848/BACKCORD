@@ -27,6 +27,7 @@
 // every task goes back to the runtime.
 #![cfg_attr(not(test), warn(clippy::let_underscore_must_use))]
 
+mod access;
 mod account;
 mod active_now;
 mod activities;
@@ -50,6 +51,7 @@ mod chat_export;
 mod chatwin;
 mod client;
 mod clips;
+mod colour_theme;
 mod commands;
 mod components;
 mod composer;
@@ -107,6 +109,7 @@ mod slot;
 mod sysplus_awake;
 mod sysplus_safe;
 mod tts_panel;
+mod tunnel;
 use backcord_iced_kit::dialog;
 mod dialogs;
 mod edit;
@@ -123,6 +126,7 @@ mod app_lock;
 mod auto_purge;
 mod custom_icon;
 mod file_hosts;
+mod file_view;
 mod folder_colour;
 mod form;
 mod format;
@@ -167,10 +171,12 @@ mod identity;
 mod image_viewer;
 mod info_cards;
 mod island;
+mod jump_list;
 mod larpcord;
 mod layout;
 mod link_dialogs;
 mod links;
+mod lists_seen;
 mod loading_tips;
 mod mp4_voice;
 use backcord_iced_kit::look;
@@ -208,12 +214,14 @@ use backcord_iced_kit::piece;
 mod place_menus;
 mod playback;
 mod polls;
+mod quest_bar;
 mod questify;
 use backcord_iced_kit::popover;
 use backcord_iced_kit::renderer;
 mod header_popovers;
 mod profile;
 mod rail;
+mod rail_arrows;
 mod reactions;
 mod reminders;
 mod report;
@@ -241,6 +249,7 @@ mod keybinds;
 mod suggest;
 mod switcher;
 mod sync;
+mod system_theme;
 mod tabs;
 mod tag_card;
 mod terminal;
@@ -255,6 +264,7 @@ mod smooth;
 mod stream_proof;
 mod timeline;
 mod typing;
+mod unsent;
 mod updates;
 mod uploads;
 mod upscale;
@@ -280,6 +290,8 @@ use backcord_core::{application::Action, runtime::BackgroundRuntime};
 use iced::Task;
 
 use crate::{app::App, client::Client};
+pub use access::SystemAccess;
+pub use app_lock::ROOM as LOCKED_ROOM;
 /// Labels in the language BACKCORD shows, for the desktop's own menus and
 /// notifications.
 pub use backcord_iced_kit::i18n::{t, tr};
@@ -289,11 +301,18 @@ pub use browser::open as open_in_browser;
 pub use chatwin::ROOM as CHAT_WINDOW;
 pub use custom_icon::{Icon as CustomIcon, custom_icon};
 pub use desktop::{
-    ActivityPage, ActivityReply, Desktop, Drag, Heard, Notifier, Offered, PasteReader, PointerAt,
-    Tell, Thumbar, ThumbarButton, Toggled, Tray, TrayChoice, TrayShown, TrayStatus, UpdateChoices,
-    UpdateStatus, Updates, UpdatesShown, WebPage, WebPlace,
+    ActivityPage, ActivityReply, Desktop, Drag, Heard, JUMP_LINK, JumpList, JumpRow, Notifier,
+    Offered, PasteReader, PointerAt, Tell, Thumbar, ThumbarButton, Toggled, Tray, TrayChoice,
+    TrayShown, TrayStatus, UpdateChoices, UpdateStatus, Updates, UpdatesShown, WebPage, WebPlace,
+    jump_choice,
 };
 pub use iced::window::Window;
+/// Whether what the windows draw with on the GPU is lost
+/// (`App::gpu_lost`), and whether a panic on this thread, now, is only
+/// wgpu's over that, which ends nothing.
+pub use iced_wgpu::{device_lost as gpu_lost, panic_is_the_devices as gpu_panic};
+/// A picture's pixels as a notification's file takes them.
+pub use pictures::straight_pixels;
 pub use settings::Build;
 
 /// How the window starts.
@@ -304,8 +323,8 @@ pub struct Options {
     /// GPU setting says; none follows the setting.
     pub renderer: Option<bool>,
     /// Why the GPU failed to start, when this start replaces one whose GPU
-    /// failed (`Exit::UseSoftware`): it draws on the CPU, says so, and
-    /// turns the GPU setting off.
+    /// failed (`Exit::UseSoftware`): it draws on the CPU and says so. The
+    /// second such start in a row turns the GPU setting off.
     pub gpu_failure: Option<String>,
     /// The report of the last start's crash, which no start has told of
     /// yet: the window says BACKCORD closed unexpectedly, with the report.
@@ -331,13 +350,17 @@ pub enum Exit {
     /// Settings' Restart BACKCORD, for the GPU setting: `main` starts
     /// BACKCORD again, which follows the setting.
     Restart,
-    /// The GPU failed to start, for this reason: `main` starts BACKCORD
-    /// again on the CPU, which tells of it.
+    /// The GPU failed to start, or was lost again and again, for this
+    /// reason: `main` starts BACKCORD again on the CPU, which tells of it.
     UseSoftware(String),
 }
 
 /// How the window ended, set as it ends.
 static EXIT: std::sync::Mutex<Exit> = std::sync::Mutex::new(Exit::Closed);
+
+/// How long BACKCORD, its window gone, waits at most for the account to be
+/// saved. One of tens of megabytes takes a fraction of it.
+const LAST_SAVE: std::time::Duration = std::time::Duration::from_secs(1);
 
 pub(crate) fn exit_for(exit: Exit) {
     *EXIT
@@ -380,10 +403,16 @@ pub fn run(
     root: PathBuf,
     options: Options,
 ) -> anyhow::Result<Exit> {
+    backcord_core::mr1_quiet::raise_window_thread();
     // The renderer first: each picture is made in its format.
     let plan = graphics::plan(&root, options.renderer, options.gpu_failure);
     custom_icon::load(&root);
     renderer::choose(plan.gpu);
+    // The graphics driver starts beside what's read here, for the window.
+    // In the tray there's none yet.
+    if !options.background {
+        iced_wgpu::start_ahead();
+    }
     BUILD.set(options.build).ok();
     desktop::install(options.desktop);
     pictures::install();
@@ -452,12 +481,8 @@ pub fn run(
         })
         .scale_factor(App::scale_factor)
         .run();
-    // What the window changed last is written before BACKCORD ends.
-    layout::flush_all();
-    chatwin::flush();
-    backcord_core::backcord_discord::name_history::flush();
-    backcord_core::presence_lab::flush();
-    backcord_core::voice_stats::finish();
+    backcord_core::mr1_vst::save_edited();
+    save_last();
     match ran {
         Ok(()) => {}
         // Only the GPU may start when it's chosen (`renderer::choose`): the
@@ -473,6 +498,26 @@ pub fn run(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone())
+}
+
+/// Writes what changed last, before BACKCORD ends: its window gone, or, on
+/// any thread, Windows signing out or shutting down (`src/session_end.rs`),
+/// which ends the process without closing its window.
+pub fn save_last() {
+    layout::flush_all();
+    chatwin::flush();
+    backcord_core::backcord_discord::name_history::flush();
+    backcord_core::presence_lab::flush();
+    // The backend does these as it ends, which it may not get to as Windows
+    // signs out.
+    backcord_core::discord_text::flush_drafts();
+    backcord_core::message_log::flush();
+    backcord_core::send_trail::flush();
+    backcord_core::mutual_scanner::flush();
+    backcord_core::voice_stats::finish();
+    // The account too, saved off this thread. Nobody waits for it but the
+    // process.
+    backcord_core::backcord_discord::cache::finish_saving(LAST_SAVE);
 }
 
 /// The size the private test display asks for.
@@ -519,6 +564,16 @@ impl iced::Executor for Exec {
 }
 
 pub(crate) use backcord_iced_kit::timer::after;
+
+/// Puts a password, a key, a token or a webhook's address on the clipboard:
+/// for a minute and out of its history, where the desktop can.
+pub(crate) fn copy_secret<M: Send + 'static>(text: String) -> iced::Task<M> {
+    if desktop::desktop().copy_secret(&text) {
+        iced::Task::none()
+    } else {
+        iced::clipboard::write(text)
+    }
+}
 
 /// `--repair`: Startup Integrity Check's checked copy of `layout.json`
 /// put back in `root` (`mq11.rs`).

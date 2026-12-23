@@ -169,9 +169,13 @@ impl Suggest {
         self.index = index;
     }
 
-    /// Sending or switching rooms closes them all.
+    /// Sending or switching rooms closes them all, and what Escape closed
+    /// is of the text that went: a word there in the next one suggests.
     pub fn clear(&mut self, client: &mut Client) {
         self.mention_at = None;
+        self.mention_dismissed = None;
+        self.emoji_dismissed = None;
+        self.time_dismissed = None;
         self.mentions.clear();
         self.mentions_for = None;
         self.emoji_word = None;
@@ -585,7 +589,7 @@ fn face<'a>(ctx: crate::ctx::Ctx<'a>, key: &str, size: u32, plays: bool) -> Elem
             if let Some(playing) = playing {
                 return playing.into();
             }
-            emoji.and_then(|emoji| ctx.picture(&emoji.picture, size, size, false))
+            emoji.and_then(|emoji| ctx.sharp_picture(&emoji.picture, size, false))
         }
         None => emojis::get(key).and_then(|emoji| ctx.emoji_picture(emoji.as_str(), size)),
     };
@@ -616,6 +620,26 @@ pub fn suggesting(ctx: crate::ctx::Ctx<'_>, which: Writing) -> bool {
         }
 }
 
+/// How many rows of suggestions fit over `which`, under up to two
+/// headings, in this window.
+fn rows_fit(ctx: crate::ctx::Ctx<'_>, which: Writing) -> usize {
+    // What's under and over the field too: its foot, a reply's bar, margins.
+    let mut taken = crate::composer::writing(ctx, which).height() + 110.0;
+    if which == Writing::Draft && !ctx.state.staged().is_empty() {
+        taken += crate::uploads::TRAY;
+    }
+    let room = ctx.look.window.height - taken - 12.0 - 2.0 * HEADING;
+    (room / ROW).max(0.0) as usize
+}
+
+/// The rows shown of `count` where `fit` fit, three at least: all, or those
+/// round the one `lit`, so the keys never light one out of view.
+fn rows_shown(count: usize, lit: usize, fit: usize) -> std::ops::Range<usize> {
+    let fit = fit.max(3).min(count);
+    let from = lit.saturating_sub(fit / 2).min(count - fit);
+    from..from + fit
+}
+
 /// The suggestions over `which`, as wide as it, in their frame; none
 /// while they're for the other field.
 pub fn suggestions_view<'a>(
@@ -627,6 +651,7 @@ pub fn suggestions_view<'a>(
     }
     let theme = ctx.look.theme;
     let mut list = column![].padding(6);
+    let fit = rows_fit(ctx, which);
     match shown_suggestions(ctx)? {
         Shown::Commands(rows, heading) => {
             list = crate::commands::command_list_view(
@@ -638,8 +663,12 @@ pub fn suggestions_view<'a>(
         }
         Shown::Mentions(found) => {
             let lit = ctx.composer.suggest.lit(found.len());
+            let shown = rows_shown(found.len(), lit, fit);
             for (index, candidate) in found.iter().enumerate() {
-                if index == 0 || found[index - 1].group != candidate.group {
+                if !shown.contains(&index) {
+                    continue;
+                }
+                if index == shown.start || found[index - 1].group != candidate.group {
                     list = list.push(heading(
                         theme,
                         match (candidate.group, candidate.channel) {
@@ -670,7 +699,11 @@ pub fn suggestions_view<'a>(
             ));
             let seconds = time_of(typed);
             let lit = ctx.composer.suggest.lit(TIME_STYLES.len());
+            let rows = rows_shown(TIME_STYLES.len(), lit, fit);
             for (index, (style, name)) in TIME_STYLES.iter().enumerate() {
+                if !rows.contains(&index) {
+                    continue;
+                }
                 let shown =
                     backcord_core::clock::render_timestamps(&format!("<t:{seconds}:{style}>"));
                 list = list.push(suggestion_row(
@@ -704,18 +737,20 @@ pub fn suggestions_view<'a>(
                 .map(|(_, name)| name.as_str())
                 .unwrap_or_default();
             let emoji_count = ctx.composer.suggest.emoji.len();
-            if emoji_count > 0 {
+            let count = emoji_count + ctx.composer.suggest.stickers.len();
+            let lit = ctx.composer.suggest.lit(count);
+            let shown = rows_shown(count, lit, fit);
+            if shown.start < emoji_count {
                 list = list.push(heading(
                     theme,
                     backcord_iced_kit::i18n::t(format!("EMOJI MATCHING :{query}")),
                 ));
             }
-            let lit = ctx
-                .composer
-                .suggest
-                .lit(emoji_count + ctx.composer.suggest.stickers.len());
             let pictures = &ctx.composer.suggest.emoji_pictures;
             for (index, found) in ctx.composer.suggest.emoji.iter().enumerate() {
+                if !shown.contains(&index) {
+                    continue;
+                }
                 // An animated one plays, as in Discord's suggestions.
                 let face = match pictures.get(index).and_then(Option::as_deref) {
                     Some(url) => picture_face(ctx, url, EMOJI),
@@ -753,7 +788,7 @@ pub fn suggestions_view<'a>(
                 ));
             }
             let stickers = &ctx.composer.suggest.stickers;
-            if !stickers.is_empty() {
+            if shown.end > emoji_count {
                 list = list.push(heading(
                     theme,
                     backcord_iced_kit::i18n::t(format!("STICKERS MATCHING {query}")),
@@ -761,7 +796,10 @@ pub fn suggestions_view<'a>(
             }
             for (at, sticker) in stickers.iter().enumerate() {
                 let index = emoji_count + at;
-                let face = match ctx.picture(&sticker.picture, STICKER, STICKER, false) {
+                if !shown.contains(&index) {
+                    continue;
+                }
+                let face = match ctx.sharp_picture(&sticker.picture, STICKER, false) {
                     Some(handle) => Pic::square(handle, STICKER as f32).into(),
                     None => {
                         Element::from(Space::new().width(STICKER as f32).height(STICKER as f32))
@@ -909,8 +947,26 @@ fn picture_face<'a>(ctx: crate::ctx::Ctx<'a>, url: &str, size: u32) -> Element<'
     if let Some(playing) = ctx.playing_emoji(url, size, &ctx.pictures.players) {
         return playing.into();
     }
-    match ctx.picture(url, size, size, false) {
+    match ctx.sharp_picture(url, size, false) {
         Some(handle) => Pic::square(handle, side).into(),
         None => Space::new().width(side).height(side).into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rows_shown;
+
+    /// In a short window the list shows the rows round the lit one, never
+    /// fewer than three, and all where they fit.
+    #[test]
+    fn a_short_window_shows_the_rows_round_the_lit_one() {
+        assert_eq!(rows_shown(10, 4, 15), 0..10);
+        assert_eq!(rows_shown(10, 0, 4), 0..4);
+        assert_eq!(rows_shown(10, 5, 4), 3..7);
+        assert_eq!(rows_shown(10, 9, 4), 6..10);
+        assert_eq!(rows_shown(10, 9, 0), 7..10);
+        assert_eq!(rows_shown(2, 1, 0), 0..2);
+        assert_eq!(rows_shown(0, 0, 5), 0..0);
     }
 }

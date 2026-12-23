@@ -1,0 +1,9 @@
+# Advisories `cargo audit` (scripts/check) lets through, each with why.
+# Remove one when its crate has a fixed version.
+[advisories]
+ignore = [
+  # rsa: the Marvin timing attack, with no fixed version. It needs an attacker
+  # to time many decryptions; linking by QR code decrypts three messages per
+  # attempt, with a key made for it (docs/discord/README.md).
+  "RUSTSEC-2023-0071",
+]

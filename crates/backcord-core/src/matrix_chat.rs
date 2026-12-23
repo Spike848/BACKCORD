@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use futures_util::{Stream, StreamExt};
+use futures_util::{FutureExt, Stream, StreamExt};
 use matrix_sdk::{
     Client, ComposerDraft, ComposerDraftType, Room, RoomMemberships,
     attachment::{AttachmentInfo, BaseFileInfo, BaseImageInfo},
@@ -58,8 +58,9 @@ use crate::{
     chat::{
         Attachment, ChatMember, ChatMessage, ChatRoom, ChatServer, Command, Contact, Delivery,
         Direction, Event, ForwardFailure, History, MAX_MESSAGE_BYTES, MAX_PREVIEW_DOWNLOAD_BYTES,
-        Notification, Picture, Placement, Reaction, Reactor, Reacts, Reply, Role, RoomIndex, Start,
-        decode_preview, decode_view, notification_text, plain_snippet, sort_members,
+        Notification, OutgoingFile, Picture, Placement, Reaction, Reactor, Reacts, Reply, Role,
+        RoomIndex, Start, decode_preview, decode_view, notification_text, plain_snippet,
+        sort_members,
     },
     matrix_media,
     network::Network,
@@ -146,6 +147,9 @@ impl OpenRoom {
         let (_, stream) = timeline.subscribe().await;
         *updates = Box::pin(stream.map(|_| ()));
         self.timeline = Arc::new(timeline);
+        // This timeline has none of the replied-to messages the one before
+        // it fetched: they're asked for anew, or would load for ever.
+        self.requested.retain(|key| !key.starts_with('$'));
         self.focused = focused;
         self.start = false;
         true
@@ -209,6 +213,16 @@ pub(crate) struct Matrix {
     online: bool,
     restart_sync: bool,
     stale_voice_checked: bool,
+    half_sent: Option<HalfSent>,
+}
+
+/// A message whose sending failed after some of its files were queued: sent
+/// again as it was, those don't go twice.
+struct HalfSent {
+    room: String,
+    files: Vec<PathBuf>,
+    /// How many of them, from the first, were queued.
+    queued: usize,
 }
 
 impl Matrix {
@@ -304,6 +318,7 @@ impl Matrix {
             online: false,
             restart_sync: true,
             stale_voice_checked: false,
+            half_sent: None,
         }
     }
 
@@ -352,6 +367,10 @@ impl Matrix {
         let client = &self.client;
         match wake {
             Wake::Rooms => {
+                // A sync changes many rooms at once: one list says it all.
+                while self.rooms_changes.try_recv().is_ok() {}
+                while self.space_changes.try_recv().is_ok() {}
+                while let Some(Some(())) = self.room_info.next().now_or_never() {}
                 let _ = events.send(Event::Rooms(room_index(client).await));
             }
             Wake::Members(room) => {
@@ -528,16 +547,32 @@ impl Matrix {
                 typing_notice(client, &room, false);
                 // A Matrix message carries one file, so each goes on its own,
                 // then the text. Matrix has no spoiler for a file.
-                let mut result = Ok(());
-                for file in &files {
-                    result = attach(session, open.as_ref(), &room, &file.path).await;
+                let mut result = sendable(&body, reply.as_deref(), &files).await;
+                let files: Vec<PathBuf> = files.into_iter().map(|file| file.path).collect();
+                let mut queued = self
+                    .half_sent
+                    .take_if(|half| half.room == room)
+                    .filter(|half| half.files == files)
+                    .map_or(0, |half| half.queued);
+                for file in files.iter().skip(queued) {
                     if result.is_err() {
                         break;
+                    }
+                    result = attach(session, open.as_ref(), &room, file).await;
+                    if result.is_ok() {
+                        queued += 1;
                     }
                 }
                 if result.is_ok() && (files.is_empty() || !body.trim().is_empty()) {
                     let reply = reply.as_deref().map(|item| (item, !options.quiet_reply));
                     result = send(session, open.as_ref(), &room, &body, reply).await;
+                }
+                if result.is_err() && queued > 0 {
+                    self.half_sent = Some(HalfSent {
+                        room: room.clone(),
+                        files,
+                        queued,
+                    });
                 }
                 let _ = events.send(Event::SendResult { room, body, result });
             }
@@ -666,8 +701,25 @@ impl Matrix {
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                let result = save_attachment(client, open.as_ref(), &room, &item, &path).await;
-                let _ = events.send(Event::Saved { room, name, result });
+                match saved_source(open.as_ref(), &room, &item).await {
+                    // It can be gigabytes, and the actor carries out one
+                    // command at a time, Discord's too: it saves on its own,
+                    // also once its room closes.
+                    Ok(source) => {
+                        let (client, events) = (client.clone(), events.clone());
+                        tokio::spawn(async move {
+                            let result = save_attachment(&client, &source, &path).await;
+                            let _ = events.send(Event::Saved { room, name, result });
+                        });
+                    }
+                    Err(why) => {
+                        let _ = events.send(Event::Saved {
+                            room,
+                            name,
+                            result: Err(why),
+                        });
+                    }
+                }
             }
             // Matrix's images download as they open.
             Command::ViewImage { ahead: true, .. } => {}
@@ -1389,6 +1441,41 @@ fn check_text(body: &str) -> Result<(), &'static str> {
     }
 }
 
+/// Whether all of a message can go, looked at before any of it does: its
+/// text, what it replies to and each of its files.
+async fn sendable(
+    body: &str,
+    reply: Option<&str>,
+    files: &[OutgoingFile],
+) -> Result<(), &'static str> {
+    if files.is_empty() || !body.trim().is_empty() {
+        check_text(body)?;
+        if let Some(item) = reply
+            && !matches!(parse_item(item), Some(TimelineEventItemId::EventId(_)))
+        {
+            return Err("You can reply once that message has been sent.");
+        }
+    }
+    for file in files {
+        check_file(&file.path).await?;
+    }
+    Ok(())
+}
+
+/// The size of the file at `path`, when it can be sent.
+async fn check_file(path: &Path) -> Result<u64, &'static str> {
+    const UNREAD: &str = "BACKCORD could not read that file.";
+    let metadata = tokio::fs::metadata(path).await.map_err(|_| UNREAD)?;
+    if !metadata.is_file() {
+        return Err("Choose a file to send.");
+    }
+    if metadata.len() > MAX_ATTACHMENT_BYTES {
+        return Err("Files must be 50 MB or smaller.");
+    }
+    tokio::fs::File::open(path).await.map_err(|_| UNREAD)?;
+    Ok(metadata.len())
+}
+
 async fn send(
     session: &Session,
     open: Option<&OpenRoom>,
@@ -1596,16 +1683,7 @@ async fn attach(
     path: &Path,
 ) -> Result<(), &'static str> {
     let timeline = writable(session, open, room).await?;
-    let metadata = tokio::fs::metadata(path)
-        .await
-        .map_err(|_| "BACKCORD could not read that file.")?;
-    if !metadata.is_file() {
-        return Err("Choose a file to send.");
-    }
-    if metadata.len() > MAX_ATTACHMENT_BYTES {
-        return Err("Files must be 50 MB or smaller.");
-    }
-    let size = UInt::new(metadata.len());
+    let size = UInt::new(check_file(path).await?);
     let mime = mime_for(path);
     let info = if mime.type_() == mime::IMAGE {
         let file = path.to_owned();
@@ -1753,17 +1831,16 @@ async fn view_image(
     });
 }
 
-async fn save_attachment(
-    client: &Client,
+/// The attachment of an item in the open room, to save.
+async fn saved_source(
     open: Option<&OpenRoom>,
     room: &str,
     item: &str,
-    path: &Path,
-) -> Result<(), &'static str> {
+) -> Result<MediaSource, &'static str> {
     let timeline =
         active_timeline(open, room).ok_or("Open this conversation again, then retry.")?;
     let id = parse_item(item).ok_or("This file is no longer available.")?;
-    let source = timeline
+    timeline
         .items()
         .await
         .iter()
@@ -1771,8 +1848,15 @@ async fn save_attachment(
         .find(|event| event.identifier() == id)
         .and_then(attachment_source)
         .map(|(source, _)| source)
-        .ok_or("This file is no longer available.")?;
-    matrix_media::save(client, &source, MAX_SAVE_BYTES, path)
+        .ok_or("This file is no longer available.")
+}
+
+async fn save_attachment(
+    client: &Client,
+    source: &MediaSource,
+    path: &Path,
+) -> Result<(), &'static str> {
+    matrix_media::save(client, source, MAX_SAVE_BYTES, path)
         .await
         .map_err(|failed| match failed {
             matrix_media::Failed::TooLarge => "This file is larger than BACKCORD saves.",
@@ -2009,6 +2093,8 @@ async fn publish_timeline(
                             image: true,
                             dimensions,
                             preview_failed: matches!(cached, Some(None)),
+                            placeholder: None,
+                            shown_size: None,
                             placement: Placement::Message,
                             gif: None,
                             url: None,
@@ -2016,6 +2102,7 @@ async fn publish_timeline(
                             video: false,
                             preview: cached.flatten(),
                             description: None,
+                            ..Default::default()
                         }];
                     }
                     MessageType::File(_) | MessageType::Video(_) | MessageType::Audio(_) => {
@@ -2029,12 +2116,15 @@ async fn publish_timeline(
                             dimensions: None,
                             preview: None,
                             preview_failed: false,
+                            placeholder: None,
+                            shown_size: None,
                             placement: Placement::Message,
                             gif: None,
                             url: None,
                             spoiler: false,
                             video: false,
                             description: None,
+                            ..Default::default()
                         }];
                     }
                     _ => text.body().clone_into(&mut message.body),
@@ -2166,6 +2256,26 @@ mod tests {
     };
 
     const HOMESERVER: &str = "http://localhost:18008";
+
+    #[tokio::test]
+    async fn nothing_of_a_message_goes_unless_all_of_it_can() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = |name: &str| OutgoingFile {
+            path: folder.path().join(name),
+            spoiler: false,
+            name: None,
+            description: None,
+            voice: None,
+        };
+        std::fs::write(folder.path().join("a.txt"), "a").unwrap();
+        let files = [file("a.txt")];
+        assert_eq!(sendable("", None, &files).await, Ok(()));
+        assert!(sendable("", None, &[]).await.is_err(), "it says nothing");
+        let long = "a".repeat(MAX_MESSAGE_BYTES + 1);
+        assert!(sendable(&long, None, &files).await.is_err());
+        let files = [file("a.txt"), file("gone.txt")];
+        assert!(sendable("", None, &files).await.is_err());
+    }
 
     #[test]
     fn mentions_are_the_people_linked() {

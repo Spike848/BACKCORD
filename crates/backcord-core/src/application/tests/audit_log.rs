@@ -74,7 +74,7 @@ fn words(words: &AuditWords) -> String {
         .spans()
         .map(|span| match span {
             AuditSpan::Text(text) => text.to_owned(),
-            AuditSpan::Bold(text) => format!("**{text}**"),
+            AuditSpan::Bold(text) | AuditSpan::Own(text) => format!("**{text}**"),
             AuditSpan::Time(seconds) => format!("**<{seconds}>**"),
         })
         .collect()
@@ -114,6 +114,30 @@ fn audit_log_opens_with_view_audit_log_before_bans() {
         result: Ok(ServerSettingsPage::AuditLog(log(vec![]))),
     });
     assert!(page(&app).rows.is_empty() && !page(&app).older && !page(&app).failed);
+}
+
+/// The log's own words in bold ("3 users") and an occurrence's time come
+/// apart from names, for the window to write in its language.
+#[test]
+fn the_logs_own_words_and_times_are_apart_from_names() {
+    let mut app = open();
+    let mut moved = entry(50, 26, None, "1");
+    moved.options = json!({"channel_id": "14", "count": "3"});
+    let mut skipped = entry(5, 200, Some("88"), "1");
+    skipped.options = json!({"event_exception_id": at(120)});
+    let mut listed = log(vec![moved, skipped]);
+    listed.names.insert("88".into(), "Party".into());
+    app.apply(Event::ServerSettingsLoaded {
+        server: SERVER.into(),
+        section: SettingsSection::AuditLog,
+        result: Ok(ServerSettingsPage::AuditLog(listed)),
+    });
+    let rows = &page(&app).rows;
+    let moved: Vec<AuditSpan<'_>> = rows[0].title.spans().collect();
+    assert_eq!(moved[0], AuditSpan::Bold("alice"));
+    assert_eq!(moved[2], AuditSpan::Own("3 users"));
+    let skipped = rows[1].title.spans().last();
+    assert_eq!(skipped, Some(AuditSpan::Time(1_790_000_000 + 120 * 60)));
 }
 
 #[test]
@@ -186,7 +210,10 @@ fn entries_read_as_discords_sentences_and_lines() {
     );
     let rows = &page(&app).rows;
     assert_eq!(lines(&rows[0]), ["With reason **spam**"]);
-    assert_eq!(rows[0].kind, AuditKind::Delete);
+    assert_eq!(
+        (rows[0].kind, rows[0].target),
+        (AuditKind::Delete, AuditTarget::User)
+    );
     let actor = rows[0]
         .actor
         .map(|index| &page(&app).actors[index as usize].1);
@@ -220,6 +247,22 @@ fn entries_read_as_discords_sentences_and_lines() {
     // A deletion shows only its reason.
     assert!(rows[4].lines.is_empty());
     assert_eq!(lines(&rows[5]), ["Set the topic to **cats**"]);
+}
+
+#[test]
+fn a_blocked_harmful_link_has_words() {
+    let mut app = open();
+    app.apply(Event::ServerSettingsLoaded {
+        server: SERVER.into(),
+        section: SettingsSection::AuditLog,
+        result: Ok(ServerSettingsPage::AuditLog(log(vec![entry(
+            1,
+            180,
+            Some("5"),
+            "5",
+        )]))),
+    });
+    assert_eq!(titles(&app), ["A message with a harmful link was blocked"]);
 }
 
 #[test]
@@ -267,7 +310,7 @@ fn filters_and_older_pages_ask_discord_and_drop_what_came_too_late() {
         AuditQuery {
             before: None,
             user: Some("5".into()),
-            action: None
+            ..AuditQuery::default()
         }
     );
     assert!(page(&app).rows.is_empty() && page(&app).fetching());
@@ -284,6 +327,65 @@ fn filters_and_older_pages_ask_discord_and_drop_what_came_too_late() {
         result: Err("no".into()),
     });
     assert!(page(&app).failed && !page(&app).fetching());
+
+    // Try Again asks for the same, and older entries that don't come leave
+    // those listed.
+    let again = app.dispatch(Action::AuditLog(AuditInput::Retry));
+    let query = asked(&again).cloned().unwrap();
+    assert_eq!(
+        (query.before.as_ref(), query.user.as_deref()),
+        (None, Some("5"))
+    );
+    assert!(!page(&app).failed);
+    let first: Vec<_> = (0..AUDIT_PAGE as u64)
+        .map(|n| entry(1000 + n, 20, Some("5"), &n.to_string()))
+        .collect();
+    app.apply(Event::AuditLogLoaded {
+        server: SERVER.into(),
+        query,
+        result: Ok(log(first)),
+    });
+    let listed = page(&app).rows.len();
+    let more = app.dispatch(Action::AuditLog(AuditInput::More));
+    app.apply(Event::AuditLogLoaded {
+        server: SERVER.into(),
+        query: asked(&more).cloned().unwrap(),
+        result: Err("no".into()),
+    });
+    assert!(page(&app).older_failed && page(&app).older && !page(&app).failed);
+    assert_eq!(page(&app).rows.len(), listed);
+    let more = app.dispatch(Action::AuditLog(AuditInput::More));
+    assert!(asked(&more).is_some() && !page(&app).older_failed);
+}
+
+#[test]
+fn opened_from_mod_view_only_what_was_done_to_its_member_shows() {
+    let mut app = open();
+    let effects = app.open_audit_log_of(SERVER.into(), "5".into(), "mallory".into());
+    let query = asked(&effects).cloned().unwrap();
+    assert_eq!(query.target.as_deref(), Some("5"));
+    assert!(page(&app).fetching() && page(&app).of.is_some());
+    app.apply(Event::AuditLogLoaded {
+        server: SERVER.into(),
+        query,
+        result: Ok(log(vec![entry(0, 20, Some("5"), "1")])),
+    });
+    assert_eq!(page(&app).rows.len(), 1);
+    // The filters keep to them, until everyone shows again.
+    let filtered = app.dispatch(Action::AuditLog(AuditInput::Action(Some(20))));
+    let query = asked(&filtered).cloned().unwrap();
+    assert_eq!(
+        (query.target.as_deref(), query.action),
+        (Some("5"), Some(20))
+    );
+    app.apply(Event::AuditLogLoaded {
+        server: SERVER.into(),
+        query,
+        result: Ok(log(vec![])),
+    });
+    let everyone = app.dispatch(Action::AuditLog(AuditInput::Anyone));
+    assert_eq!(asked(&everyone).unwrap().target, None);
+    assert!(page(&app).of.is_none());
 }
 
 #[test]

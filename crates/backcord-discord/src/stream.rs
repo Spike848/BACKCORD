@@ -41,6 +41,20 @@ pub struct StreamServer {
     pub rtc_server_id: String,
     pub token: String,
     pub endpoint: String,
+    /// The call's key in end-to-end encryption, which its streams share,
+    /// told to the worker that connects; see [`Self::with_key`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dave_key: Option<crate::dave_keys::Key>,
+}
+
+impl StreamServer {
+    /// This server, with the key of the call going on.
+    pub fn with_key(&self) -> Self {
+        Self {
+            dave_key: crate::dave_keys::current(),
+            ..self.clone()
+        }
+    }
 }
 
 /// A stream started or watched, until Discord has said where it's served.
@@ -87,6 +101,7 @@ impl Opening {
             rtc_server_id: self.rtc_server_id.clone()?,
             token,
             endpoint,
+            dave_key: None,
         })
     }
 }
@@ -141,6 +156,7 @@ mod tests {
                 rtc_server_id: "rtc".into(),
                 token: "t".into(),
                 endpoint: "e:443".into(),
+                dave_key: None,
             })
         );
     }

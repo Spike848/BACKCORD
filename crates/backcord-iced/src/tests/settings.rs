@@ -120,6 +120,160 @@ fn the_discord_theme_takes_phoenixs_face() {
     assert_eq!(face(), UiFace::DmSans);
 }
 
+/// A color theme's tile shows its blend at once and keeps it: the chat is
+/// the blend, menus stay opaque, the background picture gives way, and the
+/// next start has it. Choosing a normal theme takes it off.
+#[test]
+fn a_color_theme_shows_through_the_window_until_a_theme_is_chosen() {
+    use crate::settings::{ThemeEvent, appearance_event, colour_themes::Event as Blend};
+    let (mut app, folder) = preview();
+    as_installed(&mut app);
+    assert!(crate::backdrop::showing(&app), "BACKDOOR's own picture");
+    let _ = app.update(appearance_event(ThemeEvent::Blend(Blend::Ready(11))));
+    assert_eq!(app.theme.id, "backdoor", "over the theme chosen");
+    assert!(crate::colour_theme::ground(&app).is_some());
+    assert!(app.theme.chat.a < 0.01, "the blend is the chat's ground");
+    assert!(app.theme.sidebar.a < 1.0);
+    for ground in [app.theme_over.menu, app.theme_over.raised, app.theme.raised] {
+        assert!(ground.a > 0.99, "opaque");
+    }
+    assert!(!crate::backdrop::built_in(&app.layout.prefs), "gives way");
+    assert!(crate::backdrop::view(&app).is_none(), "one ground");
+    assert_eq!(stored(&folder)["colour_theme"]["dark"], true);
+    let again = start(&folder, true);
+    assert!(again.theme.chat.a < 0.01, "the next start too");
+    assert_eq!(again.theme_solid.chat, app.theme_solid.chat);
+    // A light blend over a dark theme turns the text dark.
+    let _ = app.update(appearance_event(ThemeEvent::Blend(Blend::Ready(0))));
+    assert!(!app.theme.dark);
+    choose_card(&mut app, "discord");
+    assert_eq!(app.layout.prefs.colour_theme, None);
+    assert_eq!(stored(&folder)["colour_theme"], serde_json::Value::Null);
+    assert!(crate::colour_theme::ground(&app).is_none());
+    assert!((app.theme.chat.a - 1.0).abs() < f32::EPSILON);
+}
+
+/// The theme is dressed in the blend from itself each time, not from what
+/// the last time made of it.
+#[test]
+fn a_color_theme_shown_again_is_the_same() {
+    use crate::settings::{ThemeEvent, appearance_event, colour_themes::Event as Blend};
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Appearance);
+    let _ = app.update(appearance_event(ThemeEvent::Blend(Blend::Ready(12))));
+    let (shown, solid) = (app.theme.clone(), app.theme_solid.clone());
+    for _ in 0..3 {
+        let _ = app.update(Message::Backdrop(crate::backdrop::Event::ResetMenus));
+    }
+    assert!(app.theme == shown && app.theme_solid == solid);
+}
+
+/// Customize your theme shows the blend being made in the whole window;
+/// Back, Escape and closing Settings put back what was there, Apply keeps.
+#[test]
+fn customize_your_theme_previews_and_back_restores() {
+    use crate::settings::{ThemeEvent, appearance_event, colour_themes::Event as Blend};
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Appearance);
+    let blend = |event| appearance_event(ThemeEvent::Blend(event));
+    app.themes.choose(folder.path(), "backdoor");
+    let before = app.theme.clone();
+    let _ = app.update(blend(Blend::Open));
+    assert!(shows(&app, "Surprise Me!"));
+    let _ = app.update(blend(Blend::Hex("#00aa66".into())));
+    let live = app.theme_solid.chat;
+    let _ = app.update(blend(Blend::Amount(10)));
+    assert_ne!(app.theme_solid.chat, live, "at once");
+    let _ = app.update(blend(Blend::Back));
+    assert!(!shows(&app, "Surprise Me!"));
+    assert!(app.theme == before, "as it was");
+    assert!(stored(&folder)["colour_theme"].is_null(), "nothing kept");
+    // Escape is Back while it's open, and Settings stays.
+    let _ = app.update(blend(Blend::Open));
+    let _ = app.update(Message::Key(
+        Key::Named(key::Named::Escape),
+        Default::default(),
+    ));
+    assert!(app.win.settings.is_open());
+    assert!(app.theme == before);
+    let _ = app.update(blend(Blend::Open));
+    let _ = app.update(Message::Settings(Event::Close));
+    assert!(app.theme == before, "closed without Apply");
+    open(&mut app, Section::Appearance);
+    let _ = app.update(blend(Blend::Open));
+    let _ = app.update(blend(Blend::Dark(false)));
+    let _ = app.update(blend(Blend::Apply));
+    assert!(!app.theme.dark);
+    assert_eq!(stored(&folder)["colour_theme"]["dark"], false);
+    // The section's Reset takes it off, over the same theme.
+    let _ = app.update(blend(Blend::Clear));
+    assert!(app.theme == before);
+}
+
+/// Customize your theme is down the window's right edge, its Back and Apply
+/// in sight however small the window, and what moves behind it moves.
+#[test]
+fn customize_your_theme_fits_a_small_window() {
+    use crate::settings::{ThemeEvent, appearance_event, colour_themes::Event as Blend};
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Appearance);
+    assert!(!app.win.settings.get().expect("open").customizing());
+    let _ = app.update(appearance_event(ThemeEvent::Blend(Blend::Open)));
+    assert!(app.win.settings.get().expect("open").customizing());
+    for words in ["Appearance", "Colors", "Controls", "Color Intensity"] {
+        assert!(shows(&app, words), "{words}");
+    }
+    app.shell.frame = iced::Size::new(480.0, 420.0);
+    crate::window_bar::fit_window(&mut app);
+    let mut ui =
+        iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    let [back, apply] = ["Back", "Apply"].map(|words| super::last(&mut ui, words));
+    for button in [back, apply] {
+        assert!(button.y < 420.0, "{button:?}");
+        assert!((480.0 - 304.0..480.0).contains(&button.x), "{button:?}");
+    }
+    assert!(back.x < apply.x);
+}
+
+/// An exported look carries the color theme, and an imported one shows it
+/// after its picture; a background picture chosen takes it off.
+#[test]
+fn a_color_theme_goes_with_an_exported_look() {
+    use crate::settings::{ThemeEvent, appearance_event, colour_themes::Event as Blend};
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Appearance);
+    let _ = app.update(appearance_event(ThemeEvent::Blend(Blend::Ready(3))));
+    let kept = app.layout.prefs.colour_theme.clone().expect("a blend");
+    let look = crate::backdrop::look_export(&app.layout.prefs);
+    let read: backcord_core::theme::blend::Blend =
+        serde_json::from_value(look["colour_theme"].clone()).expect("a blend");
+    assert_eq!(kept, read);
+    let picture = folder.path().join("backdrop.png");
+    let _ = app.update(Message::Backdrop(crate::backdrop::Event::Picked(Some(Ok(
+        picture.to_string_lossy().into_owned(),
+    )))));
+    assert_eq!(app.layout.prefs.colour_theme, None);
+    let _ = app.update(Message::Backdrop(crate::backdrop::Event::ColourTheme(read)));
+    assert_eq!(app.layout.prefs.colour_theme, Some(kept));
+    assert!(app.theme.chat.a < 0.01);
+}
+
+/// Themes lists Discord's four looks apart from the others.
+#[test]
+fn discords_themes_have_a_section_of_their_own() {
+    let (mut app, _folder) = preview();
+    tall(&mut app);
+    let _ = app.update(Message::Settings(Event::Open(Section::Appearance)));
+    for words in [
+        "Default Discord themes",
+        "Color themes",
+        "Discord Onyx",
+        "BACKDOOR",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+}
+
 /// Black Glass is chosen as any theme; in a window not made see-through
 /// (the tests', as on Linux) it's its palette, opaque, and Appearance asks
 /// for no restart.
@@ -227,6 +381,133 @@ fn a_built_in_theme_brings_the_rest_of_themes_back() {
     );
 }
 
+/// The settings `start` turned off for the older tests, never set again,
+/// as a fresh install has them, and BACKDOOR's background made; Settings
+/// open on Themes.
+fn as_installed(app: &mut App) {
+    open(app, Section::Appearance);
+    let prefs = &mut app.layout.prefs;
+    prefs.flaming_buttons = None;
+    prefs.neon_icons = None;
+    prefs.avatar_neon = None;
+    prefs.backdrop_off = None;
+    crate::backdrop::make_now(app);
+}
+
+/// A built-in theme's card pressed, with the background's part of it.
+fn choose_card(app: &mut App, id: &str) {
+    let _ = app.update(crate::settings::appearance_event(
+        crate::settings::ThemeEvent::Choose(id.into()),
+    ));
+    let _ = app.update(crate::backdrop::reset_look());
+}
+
+/// A fresh install shows BACKDOOR with its own background, faint neon
+/// icons and strong rings, and no fire or avatar neon.
+#[test]
+fn a_fresh_install_shows_backdoors_whole_look() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let fresh = crate::layout::Layout::read(folder.path()).prefs;
+    assert_eq!(crate::pictures::neon(&fresh), 5);
+    assert_eq!(fresh.ring_glow(), 75);
+    assert!(crate::backdrop::built_in(&fresh));
+    let (mut app, _folder) = preview();
+    as_installed(&mut app);
+    assert_eq!(crate::backdrop::built_in_shown(&app), Some(10));
+    assert!(
+        app.theme.chat.a < 0.01,
+        "the picture shows through the chat"
+    );
+    assert!(app.ctx().flames.is_none(), "no fire");
+    assert_eq!(app.layout.prefs.avatar_neon, None);
+}
+
+/// What a person turned off or removed stays so under BACKDOOR, after a
+/// restart too, until its card or a Reset brings its look back.
+#[test]
+fn backdoors_look_removed_stays_away_until_asked_back() {
+    let _corners = super::CORNERS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (mut app, folder) = preview();
+    as_installed(&mut app);
+    let pref = |pref| Message::Settings(Event::Pref(pref));
+    let _ = app.update(pref(crate::settings::Pref::NeonIcons(false)));
+    let _ = app.update(pref(crate::settings::Pref::NeonGlow(20, true)));
+    let _ = app.update(Message::Backdrop(crate::backdrop::Event::Remove));
+    assert!(!crate::backdrop::showing(&app));
+    assert_eq!(stored(&folder)["backdrop_off"], true);
+    let kept = crate::layout::Layout::read(folder.path()).prefs;
+    assert!(!crate::backdrop::built_in(&kept), "removed for good");
+    assert_eq!(crate::pictures::neon(&kept), 0, "off for good");
+    assert_eq!(kept.ring_glow(), 20);
+    // The background's Reset brings it back, and only it.
+    assert!(!crate::backdrop::background_unset(&app.layout.prefs));
+    let _ = app.update(crate::backdrop::reset_background());
+    assert!(crate::backdrop::built_in(&app.layout.prefs));
+    assert!(crate::backdrop::background_unset(&app.layout.prefs));
+    assert_eq!(crate::pictures::neon(&app.layout.prefs), 0);
+    // The card brings all of it.
+    let _ = app.update(Message::Backdrop(crate::backdrop::Event::Remove));
+    choose_card(&mut app, "backdoor");
+    assert!(crate::backdrop::built_in(&app.layout.prefs));
+    assert_eq!(crate::pictures::neon(&app.layout.prefs), 5);
+    assert_eq!(app.layout.prefs.ring_glow(), 75);
+    assert_eq!(backcord_iced_kit::style::glow(), 75);
+}
+
+/// Another theme shows nothing of BACKDOOR's look, chosen by its card or
+/// not; back on BACKDOOR, it's there again.
+#[test]
+fn another_theme_has_nothing_of_backdoors_look() {
+    let _corners = super::CORNERS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (mut app, _folder) = preview();
+    app.themes.custom.push(light());
+    let bare = |app: &App| {
+        assert!(!crate::backdrop::showing(app));
+        assert!((app.theme.chat.a - 1.0).abs() < f32::EPSILON);
+        assert_eq!(crate::pictures::neon(&app.layout.prefs), 0);
+    };
+    as_installed(&mut app);
+    choose_card(&mut app, "discord");
+    bare(&app);
+    assert_eq!(
+        backcord_iced_kit::style::glow(),
+        backcord_iced_kit::style::DEFAULT_GLOW
+    );
+    assert!(app.choose_theme("backdoor"));
+    crate::backdrop::make_now(&mut app);
+    assert_eq!(crate::backdrop::built_in_shown(&app), Some(10));
+    assert_eq!(backcord_iced_kit::style::glow(), 75);
+    assert!(app.choose_theme("custom:1"), "one made before");
+    bare(&app);
+    assert_eq!(app.layout.prefs.neon_icons, None, "nothing written");
+}
+
+/// A colour of BACKDOOR changed makes a copy of the person's own, which
+/// keeps the look it was made in.
+#[test]
+fn a_copy_of_backdoor_keeps_its_look() {
+    use crate::settings::{ThemeEvent, appearance_event};
+    let (mut app, folder) = preview();
+    as_installed(&mut app);
+    let accent = backcord_core::theme::Theme::NAMES
+        .iter()
+        .position(|name| *name == "accent")
+        .expect("accent");
+    let _ = app.update(appearance_event(ThemeEvent::QuickPick(Some(accent))));
+    let _ = app.update(appearance_event(ThemeEvent::QuickHsv([0.3, 0.5, 0.5])));
+    assert!(app.theme.id.starts_with("custom:"), "{}", app.theme.id);
+    assert_eq!(crate::pictures::neon(&app.layout.prefs), 5);
+    assert_eq!(app.layout.prefs.ring_glow(), 75);
+    let kept = stored(&folder);
+    assert_eq!(kept["neon_icons"], true);
+    assert_eq!(kept["neon_glow"], 75);
+    assert_eq!(kept["backdrop_opacity"], 10);
+}
+
 /// A light theme of the person's own, as the tests' only light one.
 fn light() -> backcord_core::theme::Custom {
     use backcord_core::theme::{BACKDOOR, Colour, Custom, Theme};
@@ -302,6 +583,19 @@ fn a_custom_theme_is_made_edited_and_deleted_in_appearance() {
         chat,
         "#203040".into(),
     )));
+    // A text too near its grounds says so, and one press mends it.
+    let muted = backcord_core::theme::Theme::NAMES
+        .iter()
+        .position(|name| *name == "muted")
+        .expect("muted");
+    let _ = app.update(theme(crate::settings::ThemeEvent::Colour(
+        muted,
+        "#203040".into(),
+    )));
+    assert!(present(&app, "Make it readable"));
+    let _ = app.update(theme(crate::settings::ThemeEvent::Readable(muted)));
+    assert_ne!(app.theme.muted, app.theme.chat);
+    assert!(crate::theme::contrast(app.theme.muted, app.theme.chat) >= crate::theme::READS);
     let _ = app.update(theme(crate::settings::ThemeEvent::Name("Harbour".into())));
     interact(&mut app, |ui| {
         ui.click("Save").expect("Save");
@@ -693,8 +987,10 @@ fn keybinds_are_added_chosen_recorded_and_removed() {
         .unwrap();
     let _ = app.update(keybind(KeybindEvent::Action(0, deafen)));
     assert!(shows(&app, "Toggle Deafen"));
+    assert!(app.hears_restart());
     let _ = app.update(Message::Settings(Event::Record(Target::Row(0), true)));
     assert!(app.recording_keybind());
+    assert!(!app.hears_restart(), "Ctrl+R may be the keybind");
     let d = backcord_core::keybinds::Key {
         scancode: 32,
         name: "D".into(),
@@ -708,6 +1004,7 @@ fn keybinds_are_added_chosen_recorded_and_removed() {
         })));
     }
     assert!(!app.recording_keybind());
+    assert!(app.hears_restart(), "recorded: Ctrl+R restarts again");
     let layout = stored(&folder);
     assert_eq!(layout["keybinds"][0]["action"], "toggle_deafen");
     assert_eq!(layout["keybinds"][0]["keys"]["name"], "D");
@@ -857,7 +1154,7 @@ fn phoenix_animations_start_on_and_switch_every_kinds_timing() {
         motion::{self, Kind},
     };
     let ms = Duration::from_millis;
-    let timings = || [Kind::Popup, Kind::Screen, Kind::Pill, Kind::Wheel].map(Kind::timing);
+    let timings = || [Kind::Popup, Kind::Screen, Kind::Wheel].map(Kind::timing);
     let (mut app, folder) = preview();
     open(&mut app, Section::Performance);
     assert!(
@@ -878,7 +1175,7 @@ fn phoenix_animations_start_on_and_switch_every_kinds_timing() {
     assert_eq!(app.layout.prefs.phoenix_animations, None);
     assert!(motion::phoenix(), "on unless turned off");
     let phoenix = timings();
-    let [popup, screen, pill, wheel] = phoenix;
+    let [popup, screen, wheel] = phoenix;
     assert_eq!(
         (popup.open, popup.close, popup.from, popup.dim_close),
         (ms(190), ms(135), 0.94, ms(135))
@@ -887,7 +1184,6 @@ fn phoenix_animations_start_on_and_switch_every_kinds_timing() {
         (screen.open, screen.close, screen.dim_open, screen.dim_close),
         (ms(140), ms(110), ms(100), ms(90))
     );
-    assert_eq!((pill.open, pill.close), (ms(175), ms(75)));
     assert_eq!(wheel.open, ms(150));
     let hover = Kind::Hover.timing();
     assert_eq!((hover.open, hover.close), (ms(130), ms(100)));
@@ -896,7 +1192,7 @@ fn phoenix_animations_start_on_and_switch_every_kinds_timing() {
     });
     assert_eq!(app.layout.prefs.phoenix_animations, Some(false));
     assert_eq!(stored(&folder)["phoenix_animations"], false);
-    let [popup, screen, pill, wheel] = timings();
+    let [popup, screen, wheel] = timings();
     assert_eq!(
         (popup.open, popup.close, popup.from, popup.dim_open),
         (
@@ -907,11 +1203,6 @@ fn phoenix_animations_start_on_and_switch_every_kinds_timing() {
         )
     );
     assert_eq!(screen, popup);
-    assert_eq!(
-        (pill.open, pill.close),
-        (Duration::ZERO, Duration::ZERO),
-        "at once"
-    );
     assert_eq!(wheel.open, flick::WHEEL_DURATION);
     let hover = Kind::Hover.timing();
     assert_eq!((hover.open, hover.close), (Duration::ZERO, Duration::ZERO));
@@ -1035,15 +1326,20 @@ fn themes_sections_fold_and_reset_on_their_own() {
         (&serde_json::Value::Null, &serde_json::Value::Null)
     );
     // Glow and motion: the theme's own neon, Phoenix's animations on.
+    use backcord_iced_kit::widgets::motion::Kind;
+    let menu = || Kind::Menu.timing().open;
+    let _ = app.update(pref(Pref::MenuMotion(true)));
+    assert!(!menu().is_zero());
+    let _ = app.update(pref(Pref::MenuMotion(false)));
+    assert!(menu().is_zero(), "menus open at once");
+    assert_eq!(stored(&folder)["menu_motion"], false);
     let _ = app.update(pref(Pref::PhoenixAnimations(false)));
     let _ = app.update(appearance_event(ThemeEvent::Reset(Part::Glow)));
+    assert!(!menu().is_zero() && app.layout.prefs.menu_motion.is_none());
     assert_eq!(app.layout.prefs.neon_glow, None);
     assert_eq!(app.layout.prefs.phoenix_animations, None);
     assert!(backcord_iced_kit::widgets::motion::phoenix());
-    assert_eq!(
-        backcord_iced_kit::style::glow(),
-        backcord_iced_kit::style::DEFAULT_GLOW
-    );
+    assert_eq!(backcord_iced_kit::style::glow(), 75, "BACKDOOR's own");
     // Window: the island's look; whether it shows stays.
     let _ = app.update(pref(Pref::Island(true)));
     let _ = app.update(pref(Pref::IslandGlow(90, true)));
@@ -1225,6 +1521,189 @@ fn testing(app: &App) -> bool {
         .settings
         .get()
         .is_some_and(|settings| settings.voice.testing && settings.voice.gate.is_some())
+}
+
+/// The call's microphone giving nothing: the dock says why, with Windows'
+/// settings where Windows mutes it, until dismissed; another trouble says
+/// itself again, and RNNoise takes over from a DeepFilterNet too heavy.
+#[test]
+fn the_dock_says_what_is_wrong_with_the_calls_microphone() {
+    use backcord_core::{noise::Suppressor, voice::Silence};
+    let (mut app, _folder) = preview();
+    in_a_call(&mut app, false);
+    let muted =
+        "Well, it looks like your input device is muted in Windows settings. Let's fix that!";
+    assert!(!shows(&app, muted));
+    change(&mut app, |state| {
+        state.voice.silence = Some(Silence::SystemMuted);
+    });
+    assert!(shows(&app, muted));
+    assert!(shows(&app, "Visit Windows settings"));
+    let put_away = Message::Call(crate::call::Event::Microphone(
+        crate::call::microphone_notice::Event::Dismiss,
+    ));
+    let _ = app.update(put_away);
+    assert!(!shows(&app, muted));
+    change(&mut app, |state| {
+        state.voice.silence = Some(Silence::NoInput);
+    });
+    assert!(shows(
+        &app,
+        "BACKCORD isn't detecting any input from your mic."
+    ));
+    assert!(!shows(&app, "Visit Windows settings"));
+    change(&mut app, |state| {
+        state.voice.silence = None;
+        state.voice.speakers_away = true;
+    });
+    assert!(shows(
+        &app,
+        "Your speakers went away: the default ones are used until they're back."
+    ));
+    change(&mut app, |state| {
+        state.voice.speakers_away = false;
+        state.voice.struggling = true;
+    });
+    interact(&mut app, |ui| {
+        ui.click("Use RNNoise").expect("the lighter one");
+    });
+    assert_eq!(app.layout.voice.noise_suppression, Suppressor::RNNoise);
+}
+
+/// The automatic sensitivity is on until one is chosen, the input profiles
+/// set the processing and Custom comes back as it was, attenuation is kept,
+/// and Reset Voice Settings asks, then puts it all back.
+#[test]
+fn voice_settings_have_discords_profiles_attenuation_and_reset() {
+    use crate::layout::InputProfile;
+    use backcord_core::noise::Suppressor;
+    let (mut app, folder) = preview();
+    let _volumes = crate::layout::tests::hold_volumes();
+    change(&mut app, |state| state.discord_linked = true);
+    open(&mut app, Section::Voice);
+    let voice = |event| Message::Settings(Event::Voice(event));
+    assert!(app.layout.voice.finds_sensitivity());
+    let _ = app.update(voice(VoiceEvent::FindSensitivity(false)));
+    assert!(!app.layout.voice.finds_sensitivity());
+    assert_eq!(stored(&folder)["automatic_sensitivity"], false);
+
+    let isolation = app.layout.voice.input_profile();
+    assert_eq!(isolation, InputProfile::VoiceIsolation);
+    app.layout.voice.noise_suppression = Suppressor::RNNoise;
+    assert_eq!(app.layout.voice.input_profile(), InputProfile::Custom);
+    let _ = app.update(voice(VoiceEvent::Profile(1)));
+    let now = &app.layout.voice;
+    assert_eq!(now.input_profile(), InputProfile::Studio);
+    assert!(now.studio_voice && now.noise_suppression == Suppressor::Off);
+    assert!(!now.microphone_wide(), "the microphone as it is");
+    let _ = app.update(voice(VoiceEvent::Profile(2)));
+    let now = &app.layout.voice;
+    assert_eq!(now.input_profile(), InputProfile::Custom);
+    assert!(!now.studio_voice && now.noise_suppression == Suppressor::RNNoise);
+    assert!(now.microphone_wide(), "widened again");
+    let _ = app.update(voice(VoiceEvent::Profile(1)));
+    let _ = app.update(voice(VoiceEvent::MicWide(true)));
+    let now = &app.layout.voice;
+    assert_eq!(now.input_profile(), InputProfile::Custom);
+    assert!(now.microphone_wide() && now.studio_voice, "asked for");
+    app.layout.voice.studio_voice = false;
+    app.layout.voice.echo_reduction = None;
+
+    assert!(shows(&app, "Streams you watch"));
+    assert_eq!(
+        shows(&app, "Other applications"),
+        backcord_core::attenuation::APPS
+    );
+    assert!(!shows(&app, "When others speak"), "nothing goes down");
+    let _ = app.update(voice(VoiceEvent::StreamAttenuation(60, true)));
+    assert!(shows(&app, "When others speak"));
+    assert_eq!(stored(&folder)["stream_attenuation"], 60);
+
+    app.layout.voice.stream_app = Some("game".into());
+    let _ = app.update(voice(VoiceEvent::AskReset(true)));
+    assert!(present(&app, "Cancel"));
+    assert_eq!(app.layout.voice.stream_attenuation, Some(60), "it asks");
+    let _ = app.update(voice(VoiceEvent::Reset));
+    let now = &app.layout.voice;
+    assert!(now.finds_sensitivity() && now.stream_attenuation.is_none());
+    assert_eq!(now.input_profile(), InputProfile::VoiceIsolation);
+    assert_eq!(now.stream_app.as_deref(), Some("game"), "not this page's");
+    assert!(stored(&folder)["stream_attenuation"].is_null());
+    assert!(!shows(&app, "Cancel"));
+}
+
+/// Quality of Service and the persistent verification codes are off until
+/// switched on, and kept; Reset Voice Settings turns them off again.
+#[test]
+fn how_calls_connect_is_chosen_and_kept() {
+    let voice = |event| Message::Settings(Event::Voice(event));
+    let (mut app, folder) = preview();
+    let _volumes = crate::layout::tests::hold_volumes();
+    open(&mut app, Section::Voice);
+    assert!(shows(&app, "Quality of Service"));
+    assert!(shows(&app, "Persistent verification codes"));
+    assert!(!app.layout.voice.quality_of_service && !app.layout.voice.persistent_codes);
+    let _ = app.update(voice(VoiceEvent::QualityOfService(true)));
+    let _ = app.update(voice(VoiceEvent::PersistentCodes(true)));
+    assert_eq!(stored(&folder)["quality_of_service"], true);
+    assert_eq!(stored(&folder)["persistent_codes"], true);
+    let _ = app.update(voice(VoiceEvent::Reset));
+    assert!(!app.layout.voice.quality_of_service && !app.layout.voice.persistent_codes);
+}
+
+/// Push to talk's sounds are off until turned on; the others play.
+#[test]
+fn push_to_talks_sounds_start_off() {
+    use crate::settings::Pref;
+    use backcord_core::sounds::Sound;
+    let (mut app, _folder) = preview();
+    let press = Sound::ALL
+        .iter()
+        .position(|&sound| sound == Sound::TalkStart)
+        .unwrap();
+    assert_eq!(app.layout.voice.sound_gain(Sound::TalkStart), 0.0);
+    assert_eq!(app.layout.voice.sound_gain(Sound::Moved), 1.0);
+    open(&mut app, Section::Notifications);
+    for (percent, kept) in [(100, Some(&100)), (0, None)] {
+        let _ = app.update(Message::Settings(Event::Pref(Pref::EachSound(
+            press, percent, true,
+        ))));
+        assert_eq!(app.layout.voice.each_sound.get(&Sound::TalkStart), kept);
+    }
+}
+
+/// A program run as administrator in front is told of once in a call, and
+/// Settings go on saying it.
+#[test]
+fn a_program_run_as_administrator_is_told_of_in_a_call() {
+    use backcord_core::keybinds::{Reach, Status, administrator_note};
+    let (mut app, _folder) = preview();
+    let told = |reach| {
+        crate::keybinds::Told::Status(Status {
+            reach,
+            given: Default::default(),
+        })
+    };
+    let count = app.keybinds.count;
+    let over = || told(Reach::EverywhereBut("game.exe".into()));
+    app.client.app.state.notice = None;
+    let _ = app.update(Message::Keybinds(count, over()));
+    assert_eq!(app.client.app.state.notice, None, "no call, no notice");
+    in_a_call(&mut app, false);
+    app.client.app.state.notice = None;
+    let _ = app.update(Message::Keybinds(count, over()));
+    assert_eq!(
+        app.client.app.state.notice,
+        Some(administrator_note("game.exe"))
+    );
+    app.client.app.state.notice = None;
+    let _ = app.update(Message::Keybinds(count, over()));
+    assert_eq!(app.client.app.state.notice, None, "once");
+    let _ = app.update(Message::Keybinds(count, told(Reach::Everywhere)));
+    assert_eq!(
+        app.keybinds.page_note(),
+        Some(administrator_note("game.exe"))
+    );
 }
 
 #[test]
@@ -1809,6 +2288,53 @@ fn the_voice_deesser_starts_off_and_is_kept() {
     assert!(!backcord_core::volume::voice_denoise());
 }
 
+/// Evening voices out is off unless turned on; attenuation's list leaves
+/// an application alone; and the mic test's advice does what it says.
+#[test]
+fn voices_even_out_apps_are_left_alone_and_the_mic_test_advises() {
+    use backcord_core::discord_audio::Check;
+    let (mut app, folder) = preview();
+    let _volumes = crate::layout::tests::hold_volumes();
+    change(&mut app, |state| state.discord_linked = true);
+    open(&mut app, Section::Voice);
+    let voice = |event| Message::Settings(Event::Voice(event));
+    assert!(!app.layout.voice.voice_level && !backcord_core::volume::voice_level());
+    let _ = app.update(voice(VoiceEvent::VoiceLevel(true)));
+    assert!(backcord_core::volume::voice_level());
+    assert_eq!(stored(&folder)["voice_level"], true);
+    let _ = app.update(voice(VoiceEvent::VoiceLevel(false)));
+
+    let _ = app.update(voice(VoiceEvent::AttenuationApps));
+    let _ = app.update(voice(VoiceEvent::AttenuationAppsFound(vec![
+        "Spotify".into(),
+    ])));
+    let _ = app.update(voice(VoiceEvent::AttenuateApp("Spotify".into(), false)));
+    assert_eq!(stored(&folder)["attenuation_spares"][0], "Spotify");
+    let _ = app.update(voice(VoiceEvent::Attenuation(50, true)));
+    assert_eq!(
+        shows(&app, "Spotify"),
+        backcord_core::attenuation::APPS,
+        "only where applications go down"
+    );
+    let _ = app.update(voice(VoiceEvent::AttenuateApp("Spotify".into(), true)));
+    assert!(app.layout.voice.attenuation_spares.is_empty());
+
+    app.win.settings.get_mut().expect("open").voice.checked = Some(Check::Quiet { slider: 180 });
+    assert!(shows(
+        &app,
+        "Your voice is quiet: others may struggle to hear you."
+    ));
+    interact(&mut app, |ui| {
+        ui.click("Set the microphone's volume to 180%")
+            .expect("the fix");
+    });
+    assert_eq!(app.layout.voice.microphone_volume, Some(180));
+    assert!(!shows(
+        &app,
+        "Your voice is quiet: others may struggle to hear you."
+    ));
+}
+
 /// The stereo widener and the panning under echo reduction: on at 20% and
 /// in the middle as they start, kept once set.
 #[test]
@@ -1997,13 +2523,12 @@ fn the_dynamic_island_shows_spotify_only_when_on_and_linked() {
     assert!(!crate::island::shown(&app), "nothing playing and no call");
 }
 
-/// Password & Security's devices, in the preview: listed as the page
-/// shows, this one apart, and every other one signed out once it's
-/// confirmed.
+/// Devices, in the preview: listed as the page shows, this one apart, and
+/// every other one signed out once it's confirmed.
 #[test]
 fn devices_show_this_one_apart_and_sign_out_once_confirmed() {
     let (mut app, _folder) = preview();
-    open(&mut app, Section::PasswordSecurity);
+    open(&mut app, Section::Devices);
     assert!(shows(&app, "CURRENT DEVICE"));
     assert!(shows(&app, "LINUX · BACKCORD"));
     assert!(shows(&app, "ANDROID · DISCORD ANDROID"));
@@ -2093,10 +2618,198 @@ fn account_folds_its_pages_and_a_search_finds_them() {
         Some(Section::PasswordSecurity)
     );
     assert!(shows(&app, "YubiKey"), "the preview's security key");
-    assert!(shows(&app, "CURRENT DEVICE"), "devices nested here");
+    assert!(!present(&app, "CURRENT DEVICE"), "on their own page");
     let _ = app.update(Message::Settings(Event::Search("status".into())));
     assert!(shows(&app, "Account Status"));
     assert!(!present(&app, "Themes"));
+}
+
+/// The column has Discord's groups and pages in Discord's order, then
+/// BACKCORD's own, then What's New and the way out.
+#[test]
+fn the_column_follows_discords_settings_then_backcords_own() {
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Account);
+    let mut above = 0.0;
+    let mut ui =
+        iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    for row in [
+        "User Settings",
+        "Password & Security",
+        "Account Status",
+        "Family Center",
+        "Authorized Apps",
+        "Devices",
+        "Connections",
+        "Clips",
+        "Data & Privacy",
+        "Billing Settings",
+        "Nitro",
+        "Server Boost",
+        "Subscriptions",
+        "Gift Inventory",
+        "Billing",
+        "App Settings",
+        "Themes",
+        "Accessibility",
+        "Voice & Video",
+        "Chat",
+        "Notifications",
+        "Keybinds",
+        "Language",
+        "Streamer Mode",
+        "Advanced",
+        "Activity Settings",
+        "Game Overlay",
+        "BACKCORD",
+        "Performance",
+        "Security",
+        "Updates",
+        "PLUGINS",
+        "Plugins",
+        "What's New",
+        "Back to sign in",
+    ] {
+        // The column's own, left of the page, under the last one: a name can
+        // be a page's title or be in the window behind too.
+        let found = ui.find(
+            |candidate: iced_test::selector::Candidate<'_>| match candidate {
+                iced_test::selector::Candidate::Text {
+                    content,
+                    visible_bounds: Some(bounds),
+                    ..
+                } if content == row && bounds.y > above && (72.0..320.0).contains(&bounds.x) => {
+                    Some(bounds)
+                }
+                _ => None,
+            },
+        );
+        above = found.unwrap_or_else(|_| panic!("{row} in its place")).y;
+    }
+    drop(ui);
+    interact(&mut app, |ui| {
+        ui.click("What's New").expect("its row");
+    });
+    assert_eq!(
+        app.win
+            .settings
+            .get()
+            .map(crate::settings::Settings::section),
+        Some(Section::About)
+    );
+}
+
+/// The names these pages had before still find them.
+#[test]
+fn old_names_find_the_new_pages() {
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::About);
+    for (old, new) in [
+        ("messages", "Chat"),
+        ("stream proof", "Streamer Mode"),
+        ("privacy & safety", "Data & Privacy"),
+        ("appearance", "Themes"),
+        ("game activity", "Registered Games"),
+    ] {
+        let _ = app.update(Message::Settings(Event::Search(old.into())));
+        // Registered Games is left out of the preview.
+        assert_eq!(present(&app, new), new != "Registered Games", "{old}");
+    }
+}
+
+/// Family Center with a teen linked and a request sent: a list opens
+/// further, and unlinking is asked about, Escape answering no; leaving the
+/// page drops what it showed.
+#[test]
+fn family_center_shows_links_and_the_week_and_asks_before_unlinking() {
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::FamilyCenter);
+    assert!(present(&app, "Robin") && present(&app, "Connected"));
+    assert!(present(&app, "Sam") && present(&app, "Cancel request"));
+    assert!(present(&app, "People messaged"));
+    assert!(!present(&app, "Heidi"), "past the first five");
+    assert!(!present(&app, "Show code"), "a parent's account has none");
+    let family = |event| Message::Settings(Event::Family(event));
+    let _ = app.update(family(crate::settings::FamilyEvent::More(
+        backcord_core::chat::FamilyKind::PeopleMessaged,
+    )));
+    assert!(present(&app, "Heidi"));
+    interact(&mut app, |ui| {
+        ui.click("Unlink").expect("Robin's");
+    });
+    assert!(shows(&app, "Unlink Robin"));
+    let settings = |input| family(crate::settings::FamilyEvent::Core(input));
+    let _ = app.update(settings(backcord_core::application::FamilyInput::Confirm));
+    assert!(shows(&app, "The preview can't change a Discord account."));
+    let _ = app.update(settings(backcord_core::application::FamilyInput::Ask(None)));
+    assert!(!present(&app, "Unlink Robin"));
+    open(&mut app, Section::Nitro);
+    assert!(app.client.state().family.overview.value.is_none());
+}
+
+/// Streamer Mode's switch is Stream Proof itself, and says to turn it on
+/// first where Plugins has it off.
+#[test]
+fn streamer_mode_turns_stream_proof_on() {
+    let (mut app, folder) = preview();
+    open(&mut app, Section::StreamerMode);
+    interact(&mut app, |ui| {
+        ui.click("Enable Streamer Mode").expect("the switch");
+    });
+    assert!(app.stream_proof.active);
+    interact(&mut app, |ui| {
+        ui.click("Hold Back Notifications").expect("the switch");
+    });
+    assert_eq!(stored(&folder)["stream_proof_quiet"], false);
+    interact(&mut app, |ui| {
+        ui.click("Enable Streamer Mode").expect("the switch");
+    });
+    assert!(!app.stream_proof.active);
+    let _ = app.update(Message::Settings(Event::Pref(
+        crate::settings::Pref::StreamProof(false),
+    )));
+    assert!(!present(&app, "Enable Streamer Mode"));
+    assert!(shows(&app, "Stream Proof"));
+}
+
+/// The column's head: a name that draws nothing gives way to the username,
+/// and one with a display name style is drawn in it.
+#[test]
+fn the_columns_head_never_loses_the_name_and_draws_its_style() {
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Voice);
+    change(&mut app, |state| {
+        state.account_name = Some("\u{3164}\u{200b}".into());
+        state.account_username = Some("alice.b".into());
+    });
+    assert!(shows(&app, "alice.b"));
+    // One in a style is drawn as a picture: no plain words of it are left in
+    // the head.
+    let head = |app: &App| {
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        ui.find(
+            |candidate: iced_test::selector::Candidate<'_>| match candidate {
+                iced_test::selector::Candidate::Text {
+                    content: "Alice",
+                    visible_bounds: Some(bounds),
+                    ..
+                } if bounds.y < 160.0 && (72.0..340.0).contains(&bounds.x) => Some(bounds),
+                _ => None,
+            },
+        )
+        .is_ok()
+    };
+    change(&mut app, |state| state.account_name = Some("Alice".into()));
+    assert!(head(&app));
+    change(&mut app, |state| {
+        state.account_style = Some(backcord_core::chat::NameStyle::new(
+            11,
+            2,
+            &[0xff_00_00, 0x00_00_ff],
+        ));
+    });
+    assert!(!head(&app), "in its style");
 }
 
 /// Account Info masks the email until it's revealed, shows the age group
@@ -2119,6 +2832,42 @@ fn account_info_masks_the_email_and_asks_before_deleting() {
     assert!(shows(&app, "Current Password"));
 }
 
+/// Signing out asks what goes with the account, and Escape closes the
+/// question alone. The preview, which keeps nothing, isn't offered to keep it.
+#[test]
+fn signing_out_asks_and_escape_stays() {
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Account);
+    app.win.settings.get_mut().expect("open").signing_out = true;
+    assert!(shows(&app, "Sign out?"));
+    assert!(shows(&app, "Sign out and delete"));
+    assert!(!present(&app, "Sign out and keep"));
+    let _ = app.update(Message::Key(
+        Key::Named(key::Named::Escape),
+        Default::default(),
+    ));
+    assert!(!present(&app, "Sign out?"));
+    assert!(app.win.settings.is_open());
+}
+
+/// Its three buttons, for an account that can be kept, are on one row.
+#[test]
+fn signing_outs_three_buttons_are_on_one_row() {
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Account);
+    app.client.app.state.preview = false;
+    app.client.app.state.account = Some("1".into());
+    app.client.app.state.discord_user = Some("1".into());
+    app.client.app.state.account_name = Some("alice".into());
+    app.win.settings.get_mut().expect("open").signing_out = true;
+    let mut ui =
+        iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    let [cancel, delete, keep] = ["Cancel", "Sign out and delete", "Sign out and keep"]
+        .map(|words| super::last(&mut ui, words));
+    assert!((delete.y - keep.y).abs() < 1.0, "{delete:?} {keep:?}");
+    assert!((cancel.y - keep.y).abs() < 1.0, "{cancel:?} {keep:?}");
+}
+
 /// Account Status shows the standing and the violations, active apart from
 /// expired, and a review asked for one says the preview can't send it.
 #[test]
@@ -2139,15 +2888,14 @@ fn account_status_lists_violations_and_asks_for_a_review() {
     assert!(shows(&app, "The preview can't change a Discord account."));
 }
 
-/// Activities & Authorizations, the column's last group: a search finds it
-/// by its name; Connections lists the preview's accounts with their
+/// Connections and Authorized Apps: a search finds both by the name
+/// Activities & Authorizations; Connections lists the preview's accounts with their
 /// choices, a revoked one offering Reconnect, and asks before unlinking;
 /// Authorized Apps shows what an app may do and asks before deauthorizing.
 #[test]
 fn activities_and_authorizations_list_connections_and_apps() {
     let (mut app, _folder) = preview();
     open(&mut app, Section::Extras);
-    assert!(shows(&app, "Activities & Authorizations"));
     let _ = app.update(Message::Settings(Event::Search("authoriz".into())));
     assert!(shows(&app, "Connections"));
     assert!(shows(&app, "Authorized Apps"));
@@ -2594,6 +3342,82 @@ fn the_window_corners_slider_keeps_its_radius() {
     assert_eq!(stored(&folder)["window_corners"], serde_json::Value::Null);
 }
 
+/// Media Discord marked goes by the account's content filters: blurred
+/// until clicked, blocked whatever is clicked, one's own never.
+#[test]
+fn sensitive_media_is_covered_as_the_accounts_filters_say() {
+    use crate::media::Cover;
+    use backcord_core::chat::{
+        Attachment, ChatMessage, Sensitive,
+        privacy::{MediaFrom, Privacy, Redaction},
+    };
+    let (mut app, _folder) = preview();
+    let mut message = ChatMessage {
+        item: "s".into(),
+        sender: "discord:7".into(),
+        attachments: vec![Attachment {
+            name: "a.png".into(),
+            image: true,
+            sensitive: Sensitive {
+                sexual: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let choose = |app: &mut App, redaction| {
+        let mut privacy = Privacy::default();
+        for from in [
+            MediaFrom::FriendDms,
+            MediaFrom::OtherDms,
+            MediaFrom::Servers,
+        ] {
+            privacy.media[from as usize] = redaction;
+        }
+        change(app, |state| {
+            state.discord_privacy = std::sync::Arc::new(privacy);
+        });
+    };
+    let cover = |app: &App, message: &ChatMessage| {
+        crate::message::attachments::cover(app.ctx(), message, 0)
+    };
+    choose(&mut app, Redaction::Show);
+    assert_eq!(cover(&app, &message), None);
+    choose(&mut app, Redaction::Blur);
+    assert_eq!(cover(&app, &message), Some(Cover::Sensitive));
+    let _ = crate::timeline::reveal(&mut app, "s", 0);
+    assert_eq!(cover(&app, &message), None, "clicked");
+    choose(&mut app, Redaction::Block);
+    assert_eq!(cover(&app, &message), Some(Cover::Blocked));
+    // In a list or a link's card there's no click: covered it stays, by
+    // the filters of the room it's from.
+    let in_list = |app: &App, message: &ChatMessage, room: Option<&str>| {
+        crate::message::attachments::cover_in_list(
+            app.ctx(),
+            room,
+            message,
+            &message.attachments[0],
+        )
+    };
+    choose(&mut app, Redaction::Blur);
+    assert!(in_list(&app, &message, Some("discord:10:11")).is_some());
+    let mut privacy = Privacy::default();
+    privacy.media[MediaFrom::Servers as usize] = Redaction::Show;
+    privacy.media[MediaFrom::OtherDms as usize] = Redaction::Block;
+    change(&mut app, |state| {
+        state.discord_privacy = std::sync::Arc::new(privacy);
+    });
+    assert!(in_list(&app, &message, Some("discord:10:11")).is_none());
+    assert!(
+        in_list(&app, &message, Some("discord:@me:5")).is_some(),
+        "a stranger's DM, whatever room is open"
+    );
+    choose(&mut app, Redaction::Block);
+    message.own = true;
+    assert_eq!(cover(&app, &message), None, "one's own");
+}
+
 #[test]
 fn messages_hide_reactions_and_show_spoilers_as_chosen() {
     use backcord_core::chat::{Attachment, ChatMessage, Reaction};
@@ -2618,12 +3442,15 @@ fn messages_hide_reactions_and_show_spoilers_as_chosen() {
             dimensions: Some((64, 64)),
             preview: None,
             preview_failed: false,
+            placeholder: None,
+            shown_size: None,
             placement: backcord_core::chat::Placement::Message,
             gif: None,
             spoiler: true,
             video: false,
             url: None,
             description: None,
+            ..Default::default()
         }],
         ..Default::default()
     };
@@ -2645,7 +3472,7 @@ fn messages_hide_reactions_and_show_spoilers_as_chosen() {
 }
 
 #[test]
-fn privacy_and_safety_asks_whether_dms_go_for_the_servers_joined_already() {
+fn content_and_social_asks_whether_dms_go_for_the_servers_joined_already() {
     use crate::settings::PrivacyEvent;
     use backcord_core::chat::{Command, DiscordCommand, PrivacyChange};
     let (mut app, _folder) = super::server::discord_server(0, |_, _| {});
@@ -2695,11 +3522,11 @@ fn privacy_and_safety_asks_whether_dms_go_for_the_servers_joined_already() {
     }
 }
 
-/// Privacy & Safety's "How Discord Uses My Data": the consents as Discord
+/// Data & Privacy's "How Discord Uses My Data": the consents as Discord
 /// says them, switching improvement off asking first, and the data request
 /// with its choice of kinds, then holding off the next one.
 #[test]
-fn privacy_and_safety_asks_for_the_data_and_changes_the_consents() {
+fn data_and_privacy_asks_for_the_data_and_changes_the_consents() {
     use crate::settings::DataEvent;
     use backcord_core::application::DataInput;
     use backcord_core::chat::{
@@ -2719,7 +3546,7 @@ fn privacy_and_safety_asks_for_the_data_and_changes_the_consents() {
     // The page is long: the window is made tall enough to show it whole.
     app.shell.frame.height = 6000.0;
     crate::window_bar::fit_window(&mut app);
-    let _ = app.update(Message::Settings(Event::Open(Section::Privacy)));
+    let _ = app.update(Message::Settings(Event::Open(Section::DataPrivacy)));
     assert_eq!(sent(&mut app), [DataAsk::Harvest, DataAsk::Consents]);
     app.client.apply(Core::Data(DataAnswer::Harvest(Ok(None))));
     app.client
@@ -2890,6 +3717,7 @@ fn a_key_renames_and_a_login_is_approved_from_its_link() {
     let _ = app.update(Message::Settings(Event::Security(
         crate::settings::SecurityEvent::Edit(None),
     )));
+    open(&mut app, Section::Devices);
     interact(&mut app, |ui| {
         ui.click("Approve a Login").expect("Devices' button");
     });
@@ -3105,12 +3933,11 @@ fn the_game_overlay_is_off_by_default_and_its_options_are_kept() {
 }
 
 /// Themes' Neon icons and text, after Flaming buttons in Glow and motion:
-/// off unless turned on, its strength's slider under it while it's on,
-/// both kept; Reset puts it back; a search finds it.
+/// switched on and off, its strength's slider under it while it's on,
+/// both kept; Reset puts it back as the theme has it; a search finds it.
 #[test]
 fn neon_icons_switch_and_its_intensity_in_glow_and_motion() {
     let (mut app, folder) = preview();
-    app.layout.prefs.neon_icons = None;
     open(&mut app, Section::Appearance);
     assert!(present(&app, "Neon icons and text"));
     assert!(!present(&app, "Neon icon intensity"), "off at first");
@@ -3134,8 +3961,13 @@ fn neon_icons_switch_and_its_intensity_in_glow_and_motion() {
     let _ = app.update(Message::Settings(Event::Theme(
         crate::settings::appearance::Event::Reset(crate::settings::appearance::Part::Glow),
     )));
-    assert_eq!(app.layout.prefs.neon_icons, None, "Reset puts it back off");
+    assert_eq!(app.layout.prefs.neon_icons, None, "Reset unsets it");
     assert_eq!(app.layout.prefs.neon_icons_glow, None);
+    assert_eq!(
+        crate::pictures::neon(&app.layout.prefs),
+        5,
+        "on again and faint, as BACKDOOR has it"
+    );
     let _ = app.update(Message::Settings(Event::Search("neon icons".into())));
     assert!(present(&app, "Themes"), "a search finds it");
 }
@@ -3389,6 +4221,26 @@ fn every_plugin_card_is_in_a_section() {
     assert!(missing.is_empty(), "no section for {missing:?}");
 }
 
+/// Plugins' filter shows only the plugins on or only those off, wherever
+/// their cards are at home, and leaves the list of switches whole.
+#[test]
+fn plugins_filter_by_on_and_off() {
+    use crate::settings::PluginFilter;
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Extras);
+    let all = crate::settings::plugin_switches(app.ctx()).len();
+    // In small letters, as the search box itself would read the same.
+    let _ = app.update(Message::Settings(Event::PluginSearch("fake nitro".into())));
+    assert!(shows(&app, "Fake Nitro"));
+    let _ = app.update(Message::Settings(Event::PluginFilter(PluginFilter::On)));
+    assert!(!shows(&app, "Fake Nitro"), "it's off");
+    let _ = app.update(Message::Settings(Event::PluginFilter(PluginFilter::Off)));
+    assert!(shows(&app, "Fake Nitro"));
+    assert_eq!(crate::settings::plugin_switches(app.ctx()).len(), all);
+    let _ = app.update(Message::Settings(Event::PluginSearch("qqzzqq".into())));
+    assert!(shows(&app, "No plugins found."));
+}
+
 /// Settings' sections fold: a page's under its heading, up to the next
 /// heading, and the column's groups under their names. What's folded is
 /// kept in layout.json, and a search shows every section open.
@@ -3455,7 +4307,7 @@ fn settings_sections_fold_kept_and_open_in_a_search() {
 /// its Reset, drawn in the icon's place, and Reset puts the icon back.
 #[test]
 fn themes_icons_take_a_preset_and_list_more_on_demand() {
-    use backcord_iced_kit::icons::{Pack, pack};
+    use backcord_iced_kit::icons::{Icon, Pack, pack};
     let (mut app, folder) = preview();
     let listed = |app: &App| {
         let mut ui = iced_test::Simulator::with_size(
@@ -3467,7 +4319,7 @@ fn themes_icons_take_a_preset_and_list_more_on_demand() {
         (
             found("Heart"),
             found("FileVideo"),
-            found("Show more (168)"),
+            found(&format!("Show more ({})", Icon::ALL.len() - 24)),
             found("Show less"),
             found("8-bit"),
         )
@@ -3705,6 +4557,26 @@ fn the_terminal_theme_lays_the_window_out_as_endcord() {
             .any(|row| matches!(row, crate::sidebar::SideRow::Top(_))),
         "the place open tops the tree"
     );
+    // F6 reaches that row too.
+    let top = app
+        .sidebar
+        .rows
+        .iter()
+        .find_map(|row| match row {
+            crate::sidebar::SideRow::Top(top) if top.open => Some(top.name.clone()),
+            _ => None,
+        })
+        .expect("the open row");
+    assert!(super::keyed(&app).iter().any(|(words, role, _)| {
+        *words == top
+            && matches!(
+                role,
+                crate::widgets::press::Role::Row {
+                    list: crate::widgets::press::Listed::Channels,
+                    selected: true,
+                }
+            )
+    }));
     // The picture, to look at by hand when BACKCORD_TERMINAL_SHOT names a
     // file.
     if let Ok(path) = std::env::var("BACKCORD_TERMINAL_SHOT") {
@@ -3803,6 +4675,26 @@ fn the_terminal_themes_profile_is_plain_lines() {
     }
 }
 
+/// A role's pale colour is kept on a dark theme and deepened on a light one
+/// until it reads on the chat; one that reads already is kept there too.
+#[test]
+fn role_colours_read_on_a_light_theme() {
+    use backcord_iced_kit::{style::hex, theme::contrast};
+    let (app, _folder) = preview();
+    let (pale, deep) = (0xf1_c4_0f, 0x20_22_25);
+    let mut theme = app.theme.clone();
+    crate::access::follow(&theme);
+    assert_eq!(crate::access::role(Some(pale)), Some(pale));
+    theme.dark = false;
+    theme.chat = iced::Color::WHITE;
+    theme.text = iced::Color::BLACK;
+    crate::access::follow(&theme);
+    let shown = crate::access::role(Some(pale)).expect("a colour");
+    assert!(contrast(hex(shown), theme.chat) >= 4.4, "{shown:06x}");
+    assert_eq!(crate::access::role(Some(deep)), Some(deep));
+    crate::access::follow(&app.theme);
+}
+
 /// A dragged panel's width moves its edge by whole pixels of the screen,
 /// whatever the display's scale.
 #[test]
@@ -3871,4 +4763,74 @@ fn passkeys_and_their_dialog_stay_inside_a_narrow_window() {
     let _ = app.sync();
     assert!(shows(&app, "Register a passkey or security key"));
     check(&app);
+}
+
+/// Accessibility's choices show at once and are kept, and Automatic keeps
+/// none.
+#[test]
+fn accessibility_choices_show_at_once_and_are_kept() {
+    use crate::settings::{Pref, accessibility::Setting};
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Accessibility);
+    tall(&mut app);
+    for words in [
+        "REDUCED MOTION",
+        "HIGH CONTRAST",
+        "ROLE COLORS",
+        "Always underline links",
+        "SPACE BETWEEN MESSAGE GROUPS",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    let set = |setting| Message::Settings(Event::Pref(Pref::Access(setting)));
+    let plain = app.theme.clone();
+    let _ = app.update(set(Setting::Contrast(1)));
+    assert_ne!(app.theme, plain, "the window's colours change at once");
+    assert_eq!(stored(&folder)["high_contrast"], true);
+    let _ = app.update(set(Setting::Contrast(0)));
+    assert_eq!(app.theme, plain);
+    assert!(stored(&folder)["high_contrast"].is_null(), "the system's");
+    let _ = app.update(set(Setting::RoleColours(2)));
+    assert_eq!(crate::access::role(Some(0xff_00_00)), None);
+    assert_eq!(stored(&folder)["role_colours"], 2);
+    let _ = app.update(set(Setting::GroupSpace(0)));
+    assert!(crate::access::group_gap() < 18.0);
+    crate::access::apply(&crate::layout::Prefs::default());
+}
+
+/// Settings' search lists the settings that go by the words typed under
+/// their page, and Enter opens the first one's page.
+#[test]
+fn a_search_finds_settings_by_other_words_and_goes_to_them() {
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Account);
+    let _ = app.update(Message::Settings(Event::Search("autostart".into())));
+    assert!(present(&app, "Advanced"));
+    assert!(shows(&app, "Start when you sign in"));
+    let _ = app.update(Message::Settings(Event::FindFirst));
+    let section = |app: &App| {
+        app.win
+            .settings
+            .get()
+            .map(crate::settings::Settings::section)
+    };
+    assert_eq!(section(&app), Some(Section::Advanced));
+    let _ = app.update(Message::Settings(Event::Search("colorblind".into())));
+    assert!(shows(&app, "Saturation"));
+    let _ = app.update(Message::Settings(Event::Search("krisp".into())));
+    let _ = app.update(Message::Settings(Event::FindPlugins));
+    assert_eq!(section(&app), Some(Section::Extras));
+    // One of Voice's advanced settings turns them on, or its page
+    // wouldn't have it; where it is lights up a moment.
+    let _ = app.update(Message::Settings(Event::Find(Section::Voice, "Voice gate")));
+    assert_eq!(section(&app), Some(Section::Voice));
+    assert!(app.layout.prefs.voice_advanced());
+    assert!(present(&app, "Voice gate"));
+    let _ = app.update(Message::Settings(Event::Landed(iced::Rectangle {
+        x: 0.0,
+        y: 80.0,
+        width: 100.0,
+        height: 20.0,
+    })));
+    assert!(present(&app, "Voice gate"), "under its light");
 }

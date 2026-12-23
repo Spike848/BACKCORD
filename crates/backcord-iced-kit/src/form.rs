@@ -18,12 +18,13 @@ use iced::{
 
 use crate::look::Look;
 use crate::{
-    controls::{self, Check, Item, Light, lights},
-    fonts::{BOLD, SEMIBOLD},
+    controls::{self, INPUT_EDGE, INPUT_RADIUS, lights},
+    fonts::{BOLD, MEDIUM, SEMIBOLD},
     icons::Icon,
     popover::{Popover, Side, Width},
     style::rounded,
     theme::Theme,
+    widgets::press::{Role, press},
 };
 
 /// A page's column: at most this wide, centred in the room there is with at
@@ -41,7 +42,10 @@ pub const TOGGLE_HEIGHT: f32 = 24.0;
 pub const KNOB: f32 = 18.0;
 /// A box's height: a readout, a key's capture; and a dropdown's.
 pub const BOX: f32 = 36.0;
-pub const DROPDOWN: f32 = 32.0;
+pub const DROPDOWN: f32 = 40.0;
+/// An option's row in a dropdown's list, and its mark.
+const OPTION: f32 = 40.0;
+const MARK: u32 = 20;
 /// A dropdown's list at its tallest.
 const LIST: f32 = 320.0;
 
@@ -51,6 +55,35 @@ pub fn title<'a, M: Clone + 'a>(
     label: impl text::IntoFragment<'a>,
 ) -> Element<'a, M> {
     text(label).size(24).font(BOLD).color(theme.text).into()
+}
+
+/// The title of a server settings page, as Discord's: 20 px semibold.
+pub fn headline<'a, M: Clone + 'a>(
+    theme: &Theme,
+    label: impl text::IntoFragment<'a>,
+) -> Element<'a, M> {
+    text(label).size(20).font(SEMIBOLD).color(theme.text).into()
+}
+
+/// A field's or a group's name on those pages: 16 px medium.
+pub fn label<'a, M: Clone + 'a>(
+    theme: &Theme,
+    label: impl text::IntoFragment<'a>,
+) -> Element<'a, M> {
+    text(label).size(16).font(MEDIUM).color(theme.text).into()
+}
+
+/// `parts` down a page, `gap` from the lines between them.
+pub fn divided<'a, M: Clone + 'a>(
+    theme: &Theme,
+    gap: f32,
+    parts: impl IntoIterator<Item = Element<'a, M>>,
+) -> Element<'a, M> {
+    let mut page = column![].spacing(gap).width(Length::Fill);
+    for (index, part) in parts.into_iter().enumerate() {
+        page = page.push((index > 0).then(|| rule(theme))).push(part);
+    }
+    page.into()
 }
 
 /// A group's heading: 12 px bold capitals in the muted ink.
@@ -82,9 +115,31 @@ pub fn note_in<'a, M: Clone + 'a>(
     text(words).size(14).color(ink).width(Length::Fill).into()
 }
 
+/// What a list or a card shows while it loads: `words` that say so, over
+/// the shapes of a few rows to come (`widgets::skeleton`).
+pub fn coming<'a, M: Clone + 'a>(
+    theme: &Theme,
+    words: impl text::IntoFragment<'a>,
+) -> Element<'a, M> {
+    let mut rows = column![note(theme, words)].spacing(12).width(Length::Fill);
+    for line in [180.0, 130.0, 210.0, 150.0] {
+        rows = rows.push(
+            crate::widgets::skeleton::face_row(
+                theme,
+                36.0,
+                8.0,
+                &[(line, 12.0), (line * 0.6, 10.0)],
+            )
+            .spacing(12)
+            .align_y(Alignment::Center),
+        );
+    }
+    rows.into()
+}
+
 /// What went wrong, on a form or a dialog: 14 px in the danger's ink.
 pub fn error<'a>(theme: &Theme, words: impl text::IntoFragment<'a>) -> iced::widget::Text<'a> {
-    text(words).size(14).color(theme.danger)
+    text(words).size(14).color(theme.danger_text)
 }
 
 /// The line between a page's parts.
@@ -208,6 +263,19 @@ impl<'a, M: Clone + 'a> Switch<'a, M> {
     pub fn view(self, look: Look<'_>) -> Element<'a, M> {
         let theme = look.theme;
         let enabled = self.message.is_some();
+        let key = {
+            use std::hash::{Hash as _, Hasher as _};
+            let mut hasher = std::hash::DefaultHasher::new();
+            self.label.hash(&mut hasher);
+            hasher.finish()
+        };
+        let keys = press(
+            self.label.to_string(),
+            Role::Switch(self.on),
+            theme.accent,
+            self.message.clone(),
+        )
+        .round(4.0, 3.0);
         let mut label =
             row![
                 text(self.label)
@@ -226,7 +294,7 @@ impl<'a, M: Clone + 'a> Switch<'a, M> {
         }
         let line = row![
             container(label).width(Length::Fill),
-            toggle(theme, self.on, self.message.clone())
+            toggle_of(theme, self.on, self.message.clone(), key)
         ]
         .spacing(12)
         .align_y(Alignment::Center);
@@ -235,12 +303,13 @@ impl<'a, M: Clone + 'a> Switch<'a, M> {
             .width(Length::Fill)
             .on_press_maybe(self.message)
             .style(|_, _| button::Style::default());
+        let face = keys.wrap(face);
         match self.description {
             Some(words) => column![face, note(theme, words)]
                 .spacing(4)
                 .width(Length::Fill)
                 .into(),
-            None => face.into(),
+            None => face,
         }
     }
 }
@@ -273,7 +342,7 @@ pub fn tri_state<'a, M: Clone + 'a>(
     for (choice, icon, fill) in [
         (Tri::Deny, Icon::X, theme.danger),
         (Tri::Pass, Icon::Slash, theme.faint),
-        (Tri::Allow, Icon::Check, theme.live),
+        (Tri::Allow, Icon::Check, crate::style::good(theme)),
     ] {
         let chosen = choice == state;
         let ink = if chosen {
@@ -304,15 +373,29 @@ pub fn tri_state<'a, M: Clone + 'a>(
         );
     }
     let line = theme.line;
-    container(choices)
+    let face = container(choices)
         .padding(1)
         .width(TRI_WIDTH)
         .height(TRI_HEIGHT)
         .style(move |_| container::Style {
             border: crate::style::edge(line, 6.0),
             ..Default::default()
-        })
-        .into()
+        });
+    let (words, at, before, after) = match state {
+        Tri::Deny => (crate::i18n::tr("Deny"), 1, None, Some(Tri::Pass)),
+        Tri::Pass => (
+            crate::i18n::tr("Neutral"),
+            2,
+            Some(Tri::Deny),
+            Some(Tri::Allow),
+        ),
+        Tri::Allow => (crate::i18n::tr("Allow"), 3, Some(Tri::Pass), None),
+    };
+    let choose = |to: Option<Tri>| on.and_then(|on| to.map(on));
+    press(words, Role::Choice { at, of: 3 }, theme.accent, None)
+        .choices(choose(before), choose(after))
+        .round(6.0, 1.0)
+        .wrap(face)
 }
 
 /// A permission's line: its title (with a lock saying why while `locked`
@@ -363,65 +446,135 @@ pub fn tri_line<'a, M: Clone + 'a>(
 
 /// A switch's toggle, as Discord's: a 48 by 24 pill, the accent's while on
 /// (lighter under the pointer), the field's while off, its knob at the end
-/// it's on.
+/// it's on, which it slides to when turned and stretches while held down
+/// (`widgets::motion::toggle`).
 pub fn toggle<'a, M: Clone + 'a>(theme: &Theme, on: bool, message: Option<M>) -> Element<'a, M> {
+    // Without words of its own, the ones before it say what it is.
+    press("", Role::Switch(on), theme.accent, message.clone())
+        .round(TOGGLE_HEIGHT / 2.0, 1.0)
+        .wrap(toggle_of(theme, on, message, 0))
+}
+
+/// [`toggle`] of the setting `key` names, so one that takes another's
+/// place, as a page changes, shows as it is rather than sliding there.
+fn toggle_of<'a, M: Clone + 'a>(
+    theme: &Theme,
+    on: bool,
+    message: Option<M>,
+    key: u64,
+) -> Element<'a, M> {
+    use crate::widgets::motion::Track;
     let enabled = message.is_some();
-    let knob_ink = match (enabled, on) {
-        (false, _) => theme.faint,
-        (true, true) => theme.on_accent,
-        (true, false) => theme.secondary,
+    let knob = |ink| if enabled { ink } else { theme.faint };
+    let ground = |rest, lit| {
+        if enabled {
+            [rest, lit]
+        } else {
+            [theme.field; 2]
+        }
     };
-    let knob = container(Space::new())
-        .width(KNOB)
-        .height(KNOB)
-        .style(move |_| rounded(knob_ink, KNOB / 2.0));
-    let (field, active, accent, accent_hover, line) = (
-        theme.field,
-        theme.active,
-        theme.accent,
-        theme.accent_hover,
-        theme.line,
-    );
-    button(
-        container(knob)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .align_y(Alignment::Center)
-            .align_x(if on { Alignment::End } else { Alignment::Start }),
-    )
-    .padding([0.0, (TOGGLE_HEIGHT - KNOB) / 2.0])
-    .width(TOGGLE_WIDTH)
-    .height(TOGGLE_HEIGHT)
-    .on_press_maybe(message)
-    .style(move |_, status| {
-        let lit = lights(status);
-        let ground = match (enabled, on, lit) {
-            (false, _, _) => field,
-            (true, true, false) => accent,
-            (true, true, true) => accent_hover,
-            (true, false, false) => field,
-            (true, false, true) => active,
-        };
-        button::Style {
-            background: Some(ground.into()),
+    let off = Track {
+        ground: ground(theme.field, theme.active),
+        edge: theme.line,
+        ink: knob(theme.secondary),
+        knob: KNOB,
+    };
+    let over = Track {
+        ground: ground(theme.accent, theme.accent_hover),
+        edge: if enabled {
+            Color::TRANSPARENT
+        } else {
+            theme.line
+        },
+        ink: knob(theme.on_accent),
+        knob: KNOB,
+    };
+    let room = button(Space::new())
+        .padding(0)
+        .width(TOGGLE_WIDTH)
+        .height(TOGGLE_HEIGHT)
+        .on_press_maybe(message)
+        .style(|_, _| button::Style::default());
+    let pill = crate::widgets::motion::toggle(room, on, enabled, [off, over], key);
+    if !crate::access::switch_marks() {
+        return pill;
+    }
+    // Accessibility's marks, at the end the knob isn't on: a line while on,
+    // a ring while off.
+    let ink = if on { over.ink } else { off.ink };
+    let side = if on { 2.0 } else { 8.0 };
+    let mark = container(Space::new())
+        .width(side)
+        .height(8)
+        .style(move |_| container::Style {
+            background: on.then(|| ink.into()),
             border: Border {
-                color: if on && enabled {
-                    Color::TRANSPARENT
-                } else {
-                    line
-                },
-                width: 1.0,
-                radius: (TOGGLE_HEIGHT / 2.0).into(),
+                color: ink,
+                width: if on { 0.0 } else { 2.0 },
+                radius: (side / 2.0).into(),
             },
             ..Default::default()
+        });
+    let mark = container(mark)
+        .width(TOGGLE_WIDTH)
+        .height(TOGGLE_HEIGHT)
+        .padding([0.0, if on { 11.0 } else { 8.0 }])
+        .align_x(if on { Alignment::Start } else { Alignment::End })
+        .align_y(Alignment::Center);
+    iced::widget::stack![pill, mark].into()
+}
+
+/// What shows before an option of a [`Dropdown`], and before it in the box
+/// once chosen.
+#[derive(Clone)]
+pub enum Mark {
+    /// An icon in the secondary ink: a channel's kind, what a choice does.
+    Icon(Icon),
+    /// An icon in a colour of its own: an Audit Log action's.
+    Tinted(Icon, Color),
+    /// A dot of a role's colour.
+    Dot(Color),
+    /// A picture: a role's icon, an emoji.
+    Picture(iced::widget::image::Handle),
+    /// A picture cut round: a person's avatar.
+    Round(iced::widget::image::Handle),
+}
+
+impl Mark {
+    fn view<'a, M: Clone + 'a>(&self, look: Look<'_>, enabled: bool) -> Element<'a, M> {
+        let side = MARK as f32;
+        let fade = if enabled { 1.0 } else { 0.45 };
+        let picture = |handle: &iced::widget::image::Handle, radius: f32| {
+            iced::widget::image(handle.clone())
+                .width(side)
+                .height(side)
+                .border_radius(radius)
+                .opacity(fade)
+        };
+        match self {
+            Self::Icon(icon) => look
+                .glyph(*icon, MARK, crate::style::faded(look.theme.secondary, fade))
+                .into(),
+            Self::Tinted(icon, ink) => look
+                .glyph(*icon, MARK, crate::style::faded(*ink, fade))
+                .into(),
+            Self::Dot(colour) => {
+                let colour = crate::style::faded(*colour, fade);
+                container(
+                    container(Space::new().width(12).height(12)).style(move |_| rounded(colour, 6)),
+                )
+                .center(side)
+                .into()
+            }
+            Self::Picture(handle) => picture(handle, 0.0).into(),
+            Self::Round(handle) => picture(handle, side / 2.0).into(),
         }
-    })
-    .into()
+    }
 }
 
 /// A dropdown: the chosen option in a box with a chevron, and while `open`
 /// the options in a list under it (over it without room), the chosen one
-/// ticked. Its owner keeps which is open: `toggle` opens and closes it, a
+/// on the active ground with a tick at its end, each with its [`Mark`]. Its owner keeps which is open: `toggle` opens and closes it, a
 /// press outside closes it, and `pick` says the option chosen. With no
 /// options it's greyed.
 pub struct Dropdown<'a, M> {
@@ -437,6 +590,8 @@ pub struct Dropdown<'a, M> {
     ticks: Option<Vec<bool>>,
     /// What the box reads, in place of the option chosen.
     face: Option<String>,
+    /// Each option's mark, by its place; none for those without.
+    marks: Vec<Option<Mark>>,
 }
 
 pub fn dropdown<'a, M: Clone + 'a>(
@@ -457,6 +612,7 @@ pub fn dropdown<'a, M: Clone + 'a>(
         enabled: true,
         ticks: None,
         face: None,
+        marks: Vec::new(),
     }
 }
 
@@ -485,6 +641,12 @@ impl<'a, M: Clone + 'a> Dropdown<'a, M> {
         self
     }
 
+    /// What shows before each option, in the options' order.
+    pub fn marks(mut self, marks: impl IntoIterator<Item = Option<Mark>>) -> Self {
+        self.marks = marks.into_iter().collect();
+        self
+    }
+
     /// Greyed, its list closed, while not `enabled`.
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
@@ -502,37 +664,57 @@ impl<'a, M: Clone + 'a> Dropdown<'a, M> {
                 .cloned()
                 .unwrap_or_default(),
         };
+        // The keys on it open its list, or close it again.
+        let keys = press(
+            shown.clone(),
+            Role::List {
+                open: self.open && enabled,
+            },
+            theme.accent,
+            enabled.then(|| self.toggle.clone()),
+        )
+        .closes((self.open && enabled).then(|| self.toggle.clone()))
+        .round(INPUT_RADIUS, 1.0);
         let ink = if enabled { theme.text } else { theme.faint };
+        // The option's mark stays with it in the box, but not beside a face
+        // that says something else.
+        let mark = (self.face.is_none())
+            .then(|| self.current.and_then(|index| self.marks.get(index)))
+            .flatten()
+            .and_then(Option::as_ref)
+            .map(|mark| mark.view(look, enabled));
         // The chevron keeps its place however long the choice's name.
-        let face = row![
-            container(
-                text(shown)
-                    .size(14)
-                    .color(ink)
-                    .wrapping(text::Wrapping::None)
+        let face = row![]
+            .push(mark)
+            .push(
+                container(
+                    text(shown)
+                        .size(16)
+                        .color(ink)
+                        .wrapping(text::Wrapping::None),
+                )
+                .width(Length::Fill)
+                .clip(true),
             )
-            .width(Length::Fill)
-            .clip(true),
-            look.glyph(
+            .push(look.glyph(
                 if self.open {
                     Icon::ChevronUp
                 } else {
                     Icon::ChevronDown
                 },
-                16,
+                18,
                 if enabled {
                     theme.secondary
                 } else {
                     theme.faint
                 },
-            )
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center);
-        let (ground, lit, edge, accent) = (
-            theme.active,
-            crate::theme::mix(theme.overlay, theme.active, 0.04),
-            theme.wash(0.06),
+            ))
+            .spacing(8)
+            .align_y(Alignment::Center);
+        let (ground, edge, edge_lit, accent) = (
+            theme.sunken,
+            theme.wash(INPUT_EDGE),
+            theme.wash(2.0 * INPUT_EDGE),
             theme.accent,
         );
         let open = self.open;
@@ -547,42 +729,91 @@ impl<'a, M: Clone + 'a> Dropdown<'a, M> {
         .height(self.height)
         .on_press_maybe(enabled.then(|| self.toggle.clone()))
         .style(move |_, status| button::Style {
-            background: Some(if lights(status) { lit } else { ground }.into()),
-            border: crate::style::edge(if open { accent } else { edge }, 4.0),
+            background: Some(ground.into()),
+            border: crate::style::edge(
+                if open {
+                    accent
+                } else if lights(status) {
+                    edge_lit
+                } else {
+                    edge
+                },
+                INPUT_RADIUS,
+            ),
             ..Default::default()
         });
         let list = (self.open && enabled).then(|| {
             let mut rows = column![].spacing(2);
             for (index, option) in self.options.iter().enumerate() {
-                let item = Item {
-                    picture: None,
-                    label: option.clone().into(),
-                    icon: None,
-                    danger: false,
-                    slot: false,
-                    disabled: false,
-                    subtitle: None,
-                    check: match &self.ticks {
-                        Some(ticked) => Check::Box(ticked.get(index).copied().unwrap_or_default()),
-                        None if Some(index) == self.current => Check::Current,
-                        None => Check::None,
-                    },
+                let ticked = self
+                    .ticks
+                    .as_ref()
+                    .map(|ticked| ticked.get(index).copied().unwrap_or_default());
+                let chosen = ticked.is_none() && Some(index) == self.current;
+                let end: Option<Element<'a, M>> = match ticked {
+                    Some(ticked) => Some(look.checkbox(ticked, false)),
+                    None => chosen.then(|| look.glyph(Icon::Check, 18, theme.accent).into()),
                 };
-                rows = rows.push(look.menu_item(item, Light::Pointer, (self.pick)(index)));
+                let mark = self
+                    .marks
+                    .get(index)
+                    .and_then(Option::as_ref)
+                    .map(|mark| mark.view(look, true));
+                let words = text(option.clone())
+                    .size(16)
+                    .color(theme.text)
+                    .wrapping(text::Wrapping::None);
+                let line = row![]
+                    .push(mark)
+                    .push(container(words).width(Length::Fill).clip(true))
+                    .push(end)
+                    .spacing(8)
+                    .align_y(Alignment::Center);
+                let (picked, lit) = (theme.wash(0.08), theme.wash(0.06));
+                let pick = (self.pick)(index);
+                let role = Role::Option {
+                    chosen: chosen || ticked == Some(true),
+                };
+                let keys = press(option.clone(), role, theme.accent, Some(pick.clone()))
+                    .closes(Some(self.toggle.clone()))
+                    .round(4.0, 0.0);
+                rows = rows.push(
+                    keys.wrap(
+                        button(
+                            container(line)
+                                .height(Length::Fill)
+                                .align_y(Alignment::Center),
+                        )
+                        .padding([0, 8])
+                        .width(Length::Fill)
+                        .height(OPTION)
+                        .on_press(pick)
+                        .style(move |_, status| button::Style {
+                            background: if chosen {
+                                Some(picked.into())
+                            } else {
+                                lights(status).then(|| lit.into())
+                            },
+                            border: Border::default().rounded(4),
+                            ..Default::default()
+                        }),
+                    ),
+                );
             }
-            iced::widget::opaque(
+            let list: Element<'a, M> = iced::widget::opaque(
                 container(
                     scroll_view(rows)
                         .style(crate::style::scrollbar(theme))
                         .height(Length::Shrink),
                 )
-                .padding(6)
+                .padding(8)
                 .max_height(LIST)
                 .width(Length::Fill)
                 .style(controls::menu_panel(theme)),
-            )
+            );
+            crate::widgets::motion::pop(list, 0, None)
         });
-        Popover::new(base, list, Side::Below)
+        Popover::new(keys.wrap(base), list, Side::Below)
             .width(Width::Same)
             .gap(4.0)
             .outside(self.toggle)
@@ -604,6 +835,30 @@ pub struct Choice<'a> {
 const RADIO: f32 = 20.0;
 const RADIO_DOT: f32 = 10.0;
 
+/// A radio button's face: a ring, with its dot in it once chosen.
+pub fn radio<'a, M: 'a>(on: bool, accent: Color, ring: Color) -> Element<'a, M> {
+    let dot: Element<'a, M> = if on {
+        container(Space::new())
+            .width(RADIO_DOT)
+            .height(RADIO_DOT)
+            .style(move |_| rounded(accent, RADIO_DOT / 2.0))
+            .into()
+    } else {
+        Space::new().into()
+    };
+    container(dot)
+        .center(RADIO)
+        .style(move |_| container::Style {
+            border: Border {
+                color: if on { accent } else { ring },
+                width: 2.0,
+                radius: (RADIO / 2.0).into(),
+            },
+            ..Default::default()
+        })
+        .into()
+}
+
 /// Exclusive choices as Discord's Safety Setup lists them: each a row with
 /// its radio button, title and what it means, the chosen one on a light
 /// wash, lit under the pointer; a choice not offered (or all while not
@@ -621,54 +876,46 @@ pub fn options<'a, M: Clone + 'a>(
         let usable = enabled && choice.offered;
         let fade = if choice.offered { 1.0 } else { 0.5 };
         let faded = |colour: Color| crate::style::faded(colour, fade);
-        let (accent, ring) = (faded(theme.accent), faded(theme.secondary));
-        let dot = container(Space::new())
-            .width(RADIO_DOT)
-            .height(RADIO_DOT)
-            .style(move |_| rounded(accent, RADIO_DOT / 2.0));
-        let radio = container(if on {
-            Element::from(dot)
-        } else {
-            Space::new().into()
-        })
-        .center(RADIO)
-        .style(move |_| container::Style {
-            border: Border {
-                color: if on { accent } else { ring },
-                width: 2.0,
-                radius: (RADIO / 2.0).into(),
-            },
-            ..Default::default()
-        });
+        let message = usable.then(|| on_choose(index));
+        let keys = press(
+            choice.title.to_string(),
+            Role::Option { chosen: on },
+            theme.accent,
+            message.clone(),
+        )
+        .round(6.0, 0.0);
+        let radio = radio(on, faded(theme.accent), faded(theme.secondary));
         let words = column![
             text(choice.title)
                 .size(16)
                 .font(SEMIBOLD)
                 .color(faded(choice.colour.unwrap_or(theme.text))),
+        ]
+        .push((!choice.description.is_empty()).then(|| {
             text(choice.description)
                 .size(14)
                 .color(faded(theme.secondary))
-                .width(Length::Fill),
-        ]
+                .width(Length::Fill)
+        }))
+        .width(Length::Fill)
         .spacing(2);
         let (chosen_ground, lit) = (theme.wash(0.08), theme.wash(0.05));
-        list = list.push(
-            button(row![radio, words].spacing(12).align_y(Alignment::Center))
-                .padding(10)
-                .width(Length::Fill)
-                .on_press_maybe(usable.then(|| on_choose(index)))
-                .style(move |_, status| button::Style {
-                    background: if on {
-                        Some(chosen_ground.into())
-                    } else if lights(status) {
-                        Some(lit.into())
-                    } else {
-                        None
-                    },
-                    border: Border::default().rounded(6),
-                    ..Default::default()
-                }),
-        );
+        let face = button(row![radio, words].spacing(12).align_y(Alignment::Center))
+            .padding(10)
+            .width(Length::Fill)
+            .on_press_maybe(message)
+            .style(move |_, status| button::Style {
+                background: if on {
+                    Some(chosen_ground.into())
+                } else if lights(status) {
+                    Some(lit.into())
+                } else {
+                    None
+                },
+                border: Border::default().rounded(6),
+                ..Default::default()
+            });
+        list = list.push(keys.wrap(face));
     }
     list.into()
 }
@@ -828,7 +1075,7 @@ pub fn colour_row<'a, M: Clone + 'a>(
         words = words.push(
             text(crate::i18n::tr("Not a colour"))
                 .size(12)
-                .color(theme.danger),
+                .color(theme.danger_text),
         );
     } else if !about.is_empty() {
         words = words.push(text(about).size(12).color(theme.muted));
@@ -1032,7 +1279,11 @@ impl Shake {
     }
 
     /// How far the bar's contents stand from their place.
+    /// Reduce motion leaves them be: the red alone says it.
     fn offset(self) -> f32 {
+        if crate::widgets::motion::reduce_motion() {
+            return 0.0;
+        }
         match self.left {
             0 => 0.0,
             left if left % 2 == 0 => -6.0,
@@ -1045,7 +1296,7 @@ impl Shake {
 const AREA_LINE: f32 = 20.0;
 const AREA_LINES: f32 = 4.0;
 const AREA_HEIGHT: f32 = 96.0;
-const AREA_RADIUS: f32 = 6.0;
+const AREA_RADIUS: f32 = INPUT_RADIUS;
 
 /// A text of a form several lines high: 96 px of the sunken ground, ringed
 /// while it has the keys, with how many characters are `left` under it
@@ -1073,17 +1324,19 @@ pub fn area<'a, M: Clone + 'a>(
         colors,
     )
     .enabled(enabled)
+    // Enter has nothing to send here: it breaks the line.
+    .breaks()
     .size(14.0)
     .line_height(AREA_LINE)
     .lines(AREA_LINES)
     .padding(iced::Padding::from([8.0, 10.0]))
     .radius(AREA_RADIUS)
     .ring(crate::style::faded(theme.accent, 0.8));
-    let sunken = theme.sunken;
+    let (sunken, edge) = (theme.sunken, theme.wash(INPUT_EDGE));
     let count = if left < 0 {
         text(crate::i18n::t(format!("Too long by {}", -left)))
             .size(12)
-            .color(theme.danger)
+            .color(theme.danger_text)
     } else {
         text(crate::i18n::t(format!("{left} left")))
             .size(12)
@@ -1093,8 +1346,13 @@ pub fn area<'a, M: Clone + 'a>(
         container(field)
             .height(AREA_HEIGHT)
             .width(Length::Fill)
+            // The field's own ground stays inside the edge.
+            .padding(1)
             .clip(true)
-            .style(move |_| rounded(sunken, AREA_RADIUS)),
+            .style(move |_| container::Style {
+                border: crate::style::edge(edge, AREA_RADIUS),
+                ..rounded(sunken, AREA_RADIUS)
+            }),
         container(count).align_right(Length::Fill)
     ]
     .spacing(4)

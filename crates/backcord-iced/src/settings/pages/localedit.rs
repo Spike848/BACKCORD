@@ -80,9 +80,10 @@ pub enum Setting {
     /// The draft is kept, and shows.
     EditSave,
     /// Choose a picture file for the icon or the banner; and the one
-    /// chosen, none when the dialog was closed.
+    /// chosen for what was being edited then, none when the dialog was
+    /// closed.
     PickFile(Field),
-    Picked(Field, Option<std::path::PathBuf>),
+    Picked(Field, (Kind, String), Option<std::path::PathBuf>),
     /// What's being edited shows as Discord has it again.
     EditReset,
     /// A kept edit, or a role of the server being edited, to edit.
@@ -232,13 +233,18 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
             cx.request(Request::Changed(Shown::Lists));
         }
         // The file dialog opens from Settings' update (`pick_file`).
-        Setting::PickFile(_) | Setting::Picked(_, None) => {}
-        Setting::Picked(field, Some(path)) => {
+        Setting::PickFile(_) | Setting::Picked(_, _, None) => {}
+        Setting::Picked(field, (kind, id), Some(path)) => {
             let picture = path
                 .extension()
                 .and_then(|kind| kind.to_str())
                 .is_some_and(|kind| edits::PICTURES.contains(&kind.to_lowercase().as_str()));
-            if picture && let Some(target) = &mut prefs.localedit_target {
+            // Another place may be edited by now: the picture isn't its.
+            if picture
+                && let Some(target) = &mut prefs.localedit_target
+                && target.kind == kind
+                && target.id == id
+            {
                 let address = edits::file_address(&path);
                 match field {
                     Field::Banner => target.edit.banner = address,
@@ -420,7 +426,11 @@ pub fn open_edit(app: &mut App, place: &str) -> Task<Message> {
 
 /// The file dialog for a server's icon or banner, as Custom Folder Icons
 /// opens its own; what's chosen comes back as [`Setting::Picked`].
-pub fn pick_file(field: Field) -> Task<Message> {
+pub fn pick_file(field: Field, prefs: &Prefs) -> Task<Message> {
+    let Some(target) = &prefs.localedit_target else {
+        return Task::none();
+    };
+    let place = (target.kind, target.id.clone());
     Task::perform(
         async {
             rfd::AsyncFileDialog::new()
@@ -430,7 +440,7 @@ pub fn pick_file(field: Field) -> Task<Message> {
                 .await
                 .map(|file| file.path().to_owned())
         },
-        move |path| pref(Pref::LocalEdit(Setting::Picked(field, path))),
+        move |path| pref(Pref::LocalEdit(Setting::Picked(field, place, path))),
     )
 }
 

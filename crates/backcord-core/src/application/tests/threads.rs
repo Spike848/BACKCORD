@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// A first page of archived threads that failed can be asked for again.
+#[test]
+fn a_failed_first_page_of_threads_is_asked_for_again() {
+    let (mut list, _) = ThreadList::open("discord:10:11".into(), true);
+    list.came(None, 0, Err("no".into()));
+    assert!(list.error.is_some() && !list.more && list.wants_more());
+    assert_eq!(list.more().len(), 1);
+    assert!(list.loading && list.error.is_none());
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn discord_threads_open_once_listed() {
@@ -279,12 +289,15 @@ fn discord_threads_show_beside_their_channel() {
                 dimensions: None,
                 preview: None,
                 preview_failed: false,
+                placeholder: None,
+                shown_size: None,
                 placement: chat::Placement::Message,
                 gif: None,
                 spoiler: false,
                 video: false,
                 url: None,
                 description: None,
+                ..Default::default()
             }],
             can_react: true,
             can_reply: true,
@@ -1116,6 +1129,11 @@ fn a_forums_header_sorts_filters_and_lays_out_its_posts_and_edits_its_tags() {
     assert!(app.forum_posts().unwrap().filtered);
     app.dispatch(Action::ForumView(ForumViewChange::Tag("8".into())));
     assert_eq!(names(&app), ["Middle", "Oldest"]);
+    // Or those with both.
+    app.dispatch(Action::ForumView(ForumViewChange::MatchAll(true)));
+    assert!(names(&app).is_empty());
+    assert!(app.forum_posts().unwrap().match_all);
+    app.dispatch(Action::ForumView(ForumViewChange::MatchAll(false)));
     // A tag the forum hasn't is no filter; chosen again, one goes.
     app.dispatch(Action::ForumView(ForumViewChange::Tag("99".into())));
     app.dispatch(Action::ForumView(ForumViewChange::Tag("8".into())));
@@ -1147,6 +1165,13 @@ fn a_forums_header_sorts_filters_and_lays_out_its_posts_and_edits_its_tags() {
         Some("Every tag needs a name.")
     );
     app.dispatch(Action::ForumTags(ForumTagsInput::Name(1, " Docs ".into())));
+    // The picker's emoji, a custom one by its id, then one typed.
+    app.dispatch(Action::ForumTags(ForumTagsInput::Pick(1, "idea:9".into())));
+    let picked = editor(&app).tags.swap_remove(1);
+    assert_eq!(
+        (picked.emoji_id.as_deref(), picked.emoji_name.as_deref()),
+        (Some("9"), Some("idea"))
+    );
     app.dispatch(Action::ForumTags(ForumTagsInput::Emoji(1, "📚".into())));
     app.dispatch(Action::ForumTags(ForumTagsInput::Moderated(1, true)));
     let effects = app.dispatch(Action::ForumTags(ForumTagsInput::Save));
@@ -1179,11 +1204,43 @@ fn a_forums_header_sorts_filters_and_lays_out_its_posts_and_edits_its_tags() {
     });
     assert!(!editor(&app).saving);
     assert!(editor(&app).error.is_some());
-    app.apply(Event::ForumTagsSaved {
+    // An earlier save's answer leaves an editor that isn't saving.
+    let saved = || Event::ForumTagsSaved {
         room: "discord:10:15".into(),
         result: Ok(()),
-    });
+    };
+    app.apply(saved());
+    assert!(app.state.forum().unwrap().editor.is_some());
+    app.dispatch(Action::ForumTags(ForumTagsInput::Save));
+    app.apply(saved());
     assert!(app.state.forum().unwrap().editor.is_none());
+    // The forum's own settings have it too, and save on their own.
+    app.dispatch(Action::OpenChannelSettings("discord:10:15".into()));
+    app.dispatch(Action::ForumTags(ForumTagsInput::Open));
+    assert!(
+        app.state.forum_tags_editor().is_none(),
+        "nothing loaded yet"
+    );
+    app.apply(Event::ChannelLoaded {
+        room: "discord:10:15".into(),
+        result: Ok(crate::chat::ChannelSettings {
+            name: "ideas".into(),
+            forum: Some(crate::chat::ForumDefaults::default()),
+            ..Default::default()
+        }),
+    });
+    app.dispatch(Action::ForumTags(ForumTagsInput::Open));
+    assert_eq!(app.state.forum_tags_editor().unwrap().tags.len(), 2);
+    assert!(app.state.forum().unwrap().editor.is_none());
+    app.dispatch(Action::ForumTags(ForumTagsInput::Name(0, "Bugs".into())));
+    assert_eq!(
+        app.dispatch(Action::ForumTags(ForumTagsInput::Save)).len(),
+        1
+    );
+    app.apply(saved());
+    assert!(app.state.forum_tags_editor().is_none());
+    app.dispatch(Action::ChannelSettings(ChannelInput::Close));
+    assert!(app.state.channel_settings.is_none());
     // Without Manage Channels, there's no Edit Tags.
     app.apply(snapshot(false));
     assert!(!app.may_edit_forum_tags("discord:10:15"));
@@ -1223,6 +1280,7 @@ fn a_forum_post_needs_a_title_a_message_and_a_tag_the_forum_requires() {
                  {"id": "8", "name": "Idea", "emoji_id": null, "emoji_name": "💡"},
                  {"id": "9", "name": "Done", "moderated": true, "emoji_id": null, "emoji_name": "✅"},
              ]},
+            {"id": "16", "type": 15, "name": "bugs", "position": 2},
         ],
     }))
     .unwrap();
@@ -1277,14 +1335,24 @@ fn a_forum_post_needs_a_title_a_message_and_a_tag_the_forum_requires() {
     assert_eq!(app.state.new_post().unwrap().tags, ["7"]);
     app.dispatch(Action::WriteNewPost {
         title: None,
-        body: Some("It closes.\n".into()),
+        body: Some("x".repeat(2_001)),
     });
+    assert!(backend(app.dispatch(Action::CreatePost)).is_empty());
+    assert_eq!(
+        error(&app).as_deref(),
+        Some("Discord messages are at most 2000 characters.")
+    );
+    app.dispatch(Action::WriteNewPost {
+        title: None,
+        body: Some("@Ann it closes.\n".into()),
+    });
+    app.state.members = Some(Ok(Arc::new(vec![member("2", "Ann")])));
     let posted = backend(app.dispatch(Action::CreatePost));
     assert!(matches!(
         posted.as_slice(),
         [Command::Discord(DiscordCommand::PostInForum { room, title, tags, body, files })]
             if *room == ideas && title == "Crash when pasting" && tags == &["7"]
-                && body == "It closes." && files.len() == 1 && files[0].path == crash
+                && body == "<@2> it closes." && files.len() == 1 && files[0].path == crash
     ));
     // Nothing changes while it's on its way, and a refusal says why.
     app.dispatch(Action::TogglePostTag("8".into()));
@@ -1302,7 +1370,7 @@ fn a_forum_post_needs_a_title_a_message_and_a_tag_the_forum_requires() {
         room: ideas.clone(),
         result: Ok("discord:10:70".into()),
     });
-    assert!(app.state.new_post.is_none());
+    assert!(app.state.new_posts.is_empty());
     assert!(app.state.staged().is_empty());
 
     // What was written stays while another room shows, and closing asks
@@ -1321,12 +1389,23 @@ fn a_forum_post_needs_a_title_a_message_and_a_tag_the_forum_requires() {
     app.dispatch(Action::StayInNewPost);
     assert!(!app.state.new_post().unwrap().leaving);
     app.dispatch(Action::LeaveNewPost);
-    assert!(app.state.new_post.is_none());
+    assert!(app.state.new_posts.is_empty());
 
     // Files dropped on the forum open the form.
     app.dispatch(Action::Stage(vec![crash]));
     assert!(app.state.new_post().is_some());
     assert_eq!(app.state.staged().len(), 1);
+
+    // Another forum's form is its own, and leaves this one as it was.
+    app.dispatch(Action::WriteNewPost {
+        title: Some("First".into()),
+        body: None,
+    });
+    app.dispatch(Action::SelectRoom("discord:10:16".into()));
+    app.dispatch(Action::NewPost);
+    assert_eq!(app.state.new_post().unwrap().title, "");
+    app.dispatch(Action::SelectRoom("discord:10:15".into()));
+    assert_eq!(app.state.new_post().unwrap().title, "First");
 }
 
 /// General's new-thread form, sent with `body` and waiting for Discord.

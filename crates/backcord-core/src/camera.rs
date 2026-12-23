@@ -10,8 +10,9 @@
 use std::{
     pin::Pin,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
+        mpsc::TryRecvError,
     },
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -170,11 +171,13 @@ fn stills(file: &std::path::Path, size: Size) -> Result<Vec<Still>> {
     use image::AnimationDecoder;
     let fit = |picture: image::RgbaImage| -> image::RgbaImage {
         let (width, height) = (picture.width(), picture.height());
-        if width <= size.0 && height <= size.1 {
+        // A side of one pixel can't be made even: it's doubled below.
+        if width <= size.0 && height <= size.1 && width >= 2 && height >= 2 {
             return picture;
         }
-        let scale =
-            (f64::from(size.0) / f64::from(width)).min(f64::from(size.1) / f64::from(height));
+        let scale = (f64::from(size.0) / f64::from(width))
+            .min(f64::from(size.1) / f64::from(height))
+            .min(1.0);
         image::imageops::resize(
             &picture,
             ((f64::from(width) * scale) as u32).max(2),
@@ -233,6 +236,9 @@ fn test_pattern() -> bool {
 /// the device opened twice came back "in use", the camera off.
 static OPENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// How long a camera that opened has to give its first picture.
+const FIRST_PICTURE: Duration = Duration::from_secs(10);
+
 /// A camera opening for a call, until its first picture: see
 /// [`Camera::start`].
 pub type Opening = Option<Pin<Box<dyn Future<Output = Result<Camera>> + Send>>>;
@@ -264,6 +270,10 @@ pub fn list() -> Vec<Device> {
     native::list(&mut devices);
     devices
 }
+
+/// Why a camera didn't open where Windows' privacy settings refuse it.
+#[cfg(windows)]
+const REFUSED: &str = "Windows doesn't let desktop apps use your camera. Turn it on in Windows Settings, under Privacy & security, Camera.";
 
 /// libwebrtc's capture module, through `native/camera.cc`.
 #[cfg(any(target_os = "linux", windows))]
@@ -389,6 +399,51 @@ mod native {
         unsafe { backcord_camera_list(listed, std::ptr::from_mut(devices).cast()) };
     }
 
+    /// Whether Windows' privacy settings keep desktop apps from the camera:
+    /// turned off for the device, for this person's apps, or for their
+    /// desktop apps, each kept as "Deny". Asked only once a camera didn't
+    /// open, to say why.
+    #[cfg(windows)]
+    fn refused_by_windows() -> bool {
+        use windows::{
+            Win32::{
+                Foundation::ERROR_SUCCESS,
+                System::Registry::{
+                    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW,
+                },
+            },
+            core::{PCWSTR, w},
+        };
+        let denied = |root: HKEY, key: PCWSTR| {
+            let mut value = [0u16; 16];
+            let mut size = std::mem::size_of_val(&value) as u32;
+            // SAFETY: the key and name are terminated, and at most `size`
+            // bytes are written to `value`; a longer one is an error.
+            let status = unsafe {
+                RegGetValueW(
+                    root,
+                    key,
+                    w!("Value"),
+                    RRF_RT_REG_SZ,
+                    None,
+                    Some(value.as_mut_ptr().cast()),
+                    Some(&mut size),
+                )
+            };
+            let said = value.split(|unit| *unit == 0).next().unwrap_or_default();
+            status == ERROR_SUCCESS && String::from_utf16_lossy(said) == "Deny"
+        };
+        let apps = w!(
+            "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\webcam"
+        );
+        let desktop_apps = w!(
+            "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\webcam\\NonPackaged"
+        );
+        denied(HKEY_LOCAL_MACHINE, apps)
+            || denied(HKEY_CURRENT_USER, apps)
+            || denied(HKEY_CURRENT_USER, desktop_apps)
+    }
+
     /// A camera filming through the module until dropped.
     pub(super) struct Camera {
         raw: *mut RawCamera,
@@ -429,6 +484,10 @@ mod native {
                 )
             };
             if raw.is_null() {
+                #[cfg(windows)]
+                if refused_by_windows() {
+                    bail!("{}", super::REFUSED);
+                }
                 bail!("Could not start your camera. It may be in use by another app.");
             }
             Ok(Self { raw, _sink: sink })
@@ -572,8 +631,15 @@ impl Camera {
         })
         .await?;
         let camera = camera?;
-        // The sink lasts as long as the camera, so this ends with a picture.
-        let _ = came.await;
+        // The sink lasts as long as the camera, so this ends with a picture,
+        // or with a camera that opened and films nothing.
+        if tokio::time::timeout(FIRST_PICTURE, came).await.is_err() {
+            tokio::task::spawn_blocking(move || {
+                drop(camera);
+                drop(gate);
+            });
+            bail!("Could not start your camera.");
+        }
         drop(gate);
         Ok(camera)
     }
@@ -728,6 +794,79 @@ impl Camera {
     }
 }
 
+/// A camera filming for a preview in the window until dropped. It opens and
+/// closes on a thread of its own, so a slow driver never holds the window.
+pub struct Preview {
+    /// Whether it opened, or why it didn't; none while it opens.
+    opened: Arc<OnceLock<std::result::Result<(), String>>>,
+    /// Tells the thread to close it, with [`OPENING`] held for that when it
+    /// was free, so the camera opening next waits.
+    close: std::sync::mpsc::Sender<Option<tokio::sync::MutexGuard<'static, ()>>>,
+}
+
+impl Preview {
+    /// Starts opening the camera `id`, or the first, once no other camera
+    /// is opening or closing, at a call's size.
+    pub fn open(id: Option<String>, sink: Sink) -> Self {
+        let opened = Arc::new(OnceLock::new());
+        let (close, closed) = std::sync::mpsc::channel();
+        let telling = opened.clone();
+        let film = move || {
+            let gate = OPENING.blocking_lock();
+            // Closed before its turn came: it never opens.
+            if !matches!(closed.try_recv(), Err(TryRecvError::Empty)) {
+                return;
+            }
+            let camera = match Camera::open(id.as_deref(), sink) {
+                Ok(camera) => camera,
+                Err(error) => {
+                    let _ = telling.set(Err(error.to_string()));
+                    return;
+                }
+            };
+            let _ = telling.set(Ok(()));
+            // Closed while it opened, it closes before the next opens.
+            let gate = if matches!(closed.try_recv(), Err(TryRecvError::Empty)) {
+                drop(gate);
+                closed.recv().ok().flatten()
+            } else {
+                Some(gate)
+            };
+            drop(camera);
+            drop(gate);
+        };
+        let spawned = std::thread::Builder::new()
+            .name("backcord-camera-preview".into())
+            .spawn(film);
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "could not start a camera's thread");
+            let _ = opened.set(Err("Could not start your camera.".to_owned()));
+        }
+        Self { opened, close }
+    }
+
+    /// Whether it's still opening.
+    pub fn opening(&self) -> bool {
+        self.opened.get().is_none()
+    }
+
+    /// Why it couldn't open, if it couldn't.
+    pub fn failed(&self) -> Option<&str> {
+        self.opened.get()?.as_ref().err().map(String::as_str)
+    }
+}
+
+impl Drop for Preview {
+    fn drop(&mut self) {
+        // Only once its thread is past taking the lock itself: held here
+        // before that, it would wait for it without end.
+        let gate = matches!(self.opened.get(), Some(Ok(())))
+            .then(|| OPENING.try_lock().ok())
+            .flatten();
+        let _ = self.close.send(gate);
+    }
+}
+
 impl Drop for Camera {
     fn drop(&mut self) {
         if let Some((stop, thread)) = self.thread.take() {
@@ -806,6 +945,39 @@ mod tests {
         while received.try_recv().is_ok() {}
         std::thread::sleep(Duration::from_millis(100));
         assert!(received.try_recv().is_err(), "stopped");
+    }
+
+    #[test]
+    fn a_preview_films_off_the_windows_thread_until_dropped() {
+        // SAFETY: tests that read this variable all set it the same way.
+        unsafe { std::env::set_var("BACKCORD_CAMERA_TEST_PATTERN", "1") };
+        let (frames, received) = std::sync::mpsc::channel();
+        let preview = Preview::open(
+            Some(TEST_PATTERN.into()),
+            Box::new(move |picture| {
+                let _ = frames.send(picture.width);
+            }),
+        );
+        let first = received.recv_timeout(Duration::from_secs(10));
+        assert_eq!(first, Ok(TEST_PATTERN_SIZE.0));
+        assert_eq!(preview.failed(), None);
+        drop(preview);
+        // The sink goes with the camera, once its thread closed it.
+        let started = Instant::now();
+        while received.recv_timeout(Duration::from_secs(5)).is_ok() {
+            assert!(started.elapsed() < Duration::from_secs(5), "still films");
+        }
+    }
+
+    #[test]
+    fn a_virtual_cameras_smallest_picture_still_films() {
+        let folder = std::env::temp_dir().join("backcord-tiny-camera");
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("tiny.png");
+        image::RgbaImage::new(1, 1).save(&file).unwrap();
+        let made = stills(&file, (WIDTH, HEIGHT, FPS)).unwrap();
+        assert_eq!((made[0].width, made[0].height), (2, 2));
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[tokio::test]

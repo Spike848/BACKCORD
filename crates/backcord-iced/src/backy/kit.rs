@@ -243,7 +243,11 @@ pub fn badge<'a>(theme: &Theme, words: impl Into<String>, tone: Tone) -> Element
             faded(theme.danger, 0.1),
             faded(theme.danger, 0.22),
         ),
-        Tone::Success => (theme.text, faded(theme.live, 0.16), faded(theme.live, 0.3)),
+        Tone::Success => (
+            theme.text,
+            faded(crate::style::good(theme), 0.16),
+            faded(crate::style::good(theme), 0.3),
+        ),
         Tone::Danger => (
             theme.danger_text,
             faded(theme.danger, 0.14),

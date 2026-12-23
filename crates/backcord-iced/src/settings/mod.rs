@@ -1,7 +1,8 @@
 //! Settings, with its Discord look: a card over the dimmed window, the
-//! sections down its left under the account and a search (Account folding
-//! its three pages under it, as Discord's own sidebar does), which build
-//! this is at their foot, and the chosen section's page on the right under its
+//! sections down its left under the account and a search, in the groups and
+//! the order of Discord's own settings and BACKCORD's after them (Account
+//! folding its three pages under it, as Discord's own sidebar does), which
+//! build this is at their foot, and the chosen section's page on the right under its
 //! title and the close button. Escape, the close button or a click outside
 //! closes it.
 //!
@@ -19,10 +20,13 @@
 
 pub(crate) mod appearance;
 pub mod backup;
+pub mod colour_themes;
 pub mod keybinds;
 mod pages;
+mod search;
 mod theme_parts;
 mod theme_preview;
+mod theme_reads;
 pub(crate) use pages::copy_sound;
 pub mod updates;
 
@@ -33,6 +37,8 @@ pub use pages::ComposingSetting;
 #[cfg(test)]
 pub use pages::DataEvent;
 pub use pages::Extra;
+#[cfg(test)]
+pub use pages::FamilyEvent;
 #[cfg(test)]
 pub use pages::GameEvent;
 #[cfg(test)]
@@ -50,6 +56,8 @@ pub use pages::SecurityEvent;
 /// What the tests change Translate Messages with.
 #[cfg(test)]
 pub(crate) use pages::Translation;
+#[cfg(test)]
+pub use pages::accessibility;
 pub use pages::apply_av;
 pub use pages::apply_local_decoration;
 #[cfg(test)]
@@ -86,8 +94,8 @@ pub use pages::presence_plugins;
 pub use pages::profile_plugins;
 pub use pages::purge_plugins;
 pub use pages::risky_plugins::{
-    ANCHOR_PERSON, FOLLOW_ME_PEOPLE, Job as RiskyJob, Risky, SHARE_BAN_PEOPLE, is_on as risky_on,
-    risky_text, run_job as run_risky_job, set_text as set_risky_text,
+    ANCHOR_PERSON, FOLLOW_ME_PEOPLE, Job as RiskyJob, Risky, SHARE_BAN_PEOPLE, idle_shares_notice,
+    is_on as risky_on, risky_text, run_job as run_risky_job, set_text as set_risky_text,
 };
 pub use pages::sendguard_settings;
 pub use pages::timed_messages;
@@ -107,7 +115,8 @@ pub mod voice;
 
 use crate::widgets::scroll_view;
 use backcord_core::application::{
-    Action, AppState, BoostQuestion, DataInput, InventoryInput, LinkedInput, SecurityInput,
+    Action, AppState, BillingInput, BoostQuestion, DataInput, FamilyInput, InventoryInput,
+    LinkedInput, SecurityInput,
 };
 use backcord_core::new_tags::{self, Page as NewPage};
 use iced::{
@@ -131,12 +140,6 @@ use appearance::Editor;
 pub use appearance::Event as ThemeEvent;
 #[cfg(test)]
 pub use theme_preview::LINGER;
-
-/// Tab on Themes: the next field takes the keys, or with Shift the one
-/// before.
-pub fn theme_focus(forward: bool) -> Message {
-    Message::Settings(Event::Theme(appearance::Event::Focus(forward)))
-}
 
 /// A beat while Themes' preview shows: it goes once nothing has changed
 /// for a moment.
@@ -163,6 +166,15 @@ pub fn mic_testing(settings: &Settings) -> bool {
     settings.section() == Section::Voice && settings.voice.testing
 }
 
+/// Whether the camera Voice & video tries is still opening.
+pub fn camera_opening(settings: &Settings) -> bool {
+    settings
+        .voice
+        .camera
+        .as_ref()
+        .is_some_and(|(camera, _)| camera.opening())
+}
+
 /// What a theme editor's change sends.
 #[cfg(test)]
 pub fn appearance_event(event: ThemeEvent) -> Message {
@@ -173,9 +185,18 @@ pub fn appearance_event(event: ThemeEvent) -> Message {
 /// column's width.
 const MARGIN: f32 = 72.0;
 const NAV: f32 = 266.0;
+/// The narrowest window a page has its whole width in.
+const BESIDE: f32 = NAV + form::COLUMN + 2.0 * form::PAGE_SIDE;
 /// A section's row in the column, a folded group's page's, the page's
 /// header over it.
 const NAV_ROW: f32 = 40.0;
+/// The column's head: the avatar, what's around it, and the room its name
+/// has beside it.
+const HEAD_FACE: f32 = 48.0;
+const HEAD_LEFT: f32 = 24.0;
+const HEAD_RIGHT: f32 = 16.0;
+const HEAD_GAP: f32 = 12.0;
+const HEAD_NAME: f32 = NAV - HEAD_LEFT - HEAD_FACE - HEAD_GAP - HEAD_RIGHT;
 const NAV_LEAF: f32 = 34.0;
 const HEADER: f32 = 48.0;
 /// The search's field, and the page's scrollable.
@@ -188,14 +209,26 @@ pub enum Section {
     /// Account Info: the account's card, username, email, phone, age
     /// group, and disabling or deleting it.
     Account,
-    /// The password, two-factor authentication and the devices signed in
-    /// to the Discord account.
+    /// The password and two-factor authentication.
     PasswordSecurity,
     /// The Discord account's standing and violations.
     AccountStatus,
+    /// The devices signed in to the Discord account.
+    Devices,
+    /// A parent's account and a teen's linked, and the week's activity.
+    FamilyCenter,
+    /// Nitro, Subscriptions and Billing (`pages/billing.rs`).
+    Nitro,
+    Subscriptions,
+    Billing,
     Voice,
+    /// Chat, as Discord names it.
     Messages,
     Notifications,
+    /// Streamer Mode: Stream Proof's switch and options.
+    StreamerMode,
+    /// Reduced motion, contrast, colours, spacing and zoom.
+    Accessibility,
     Discord,
     Advanced,
     Security,
@@ -204,9 +237,11 @@ pub enum Section {
     /// What costs drawing: the title bar and profiles' extras.
     Performance,
     Games,
-    /// Who can send DMs and friend requests, spam and media filters, and
-    /// who sees the full profile.
+    /// Content & Social: who can send DMs and friend requests, spam and
+    /// media filters, and who sees the full profile.
     Privacy,
+    /// Data & Privacy: what Discord does with the account's data.
+    DataPrivacy,
     /// Where the activity shows and who can join it.
     ActivityPrivacy,
     /// Clips: saving a stream's last seconds, and the clips saved.
@@ -255,9 +290,17 @@ impl Section {
             Section::Account => "account",
             Section::PasswordSecurity => "password-security",
             Section::AccountStatus => "account-status",
+            Section::Devices => "devices",
+            Section::FamilyCenter => "family-center",
+            Section::Nitro => "nitro",
+            Section::Subscriptions => "subscriptions",
+            Section::Billing => "billing",
+            Section::StreamerMode => "streamer-mode",
+            Section::DataPrivacy => "data-privacy",
             Section::Voice => "voice",
             Section::Messages => "messages",
             Section::Notifications => "notifications",
+            Section::Accessibility => "accessibility",
             Section::Discord => "blocked",
             Section::Advanced => "advanced",
             Section::Security => "security",
@@ -290,16 +333,24 @@ impl Section {
             Section::Account => backcord_iced_kit::i18n::tr("Account Info"),
             Section::PasswordSecurity => backcord_iced_kit::i18n::tr("Password & Security"),
             Section::AccountStatus => backcord_iced_kit::i18n::tr("Account Status"),
+            Section::Devices => backcord_iced_kit::i18n::tr("Devices"),
+            Section::FamilyCenter => backcord_iced_kit::i18n::tr("Family Center"),
+            Section::Nitro => backcord_iced_kit::i18n::tr("Nitro"),
+            Section::Subscriptions => backcord_iced_kit::i18n::tr("Subscriptions"),
+            Section::Billing => backcord_iced_kit::i18n::tr("Billing"),
+            Section::StreamerMode => backcord_iced_kit::i18n::tr("Streamer Mode"),
+            Section::DataPrivacy => backcord_iced_kit::i18n::tr("Data & Privacy"),
             Section::Voice => backcord_iced_kit::i18n::tr("Voice & Video"),
-            Section::Messages => backcord_iced_kit::i18n::tr("Messages"),
+            Section::Messages => backcord_iced_kit::i18n::tr("Chat"),
             Section::Notifications => backcord_iced_kit::i18n::tr("Notifications"),
+            Section::Accessibility => backcord_iced_kit::i18n::tr("Accessibility"),
             Section::Discord => backcord_iced_kit::i18n::tr("Blocked accounts"),
             Section::Advanced => backcord_iced_kit::i18n::tr("Advanced"),
             Section::Security => backcord_iced_kit::i18n::tr("Security"),
             Section::Appearance => backcord_iced_kit::i18n::tr("Themes"),
             Section::Performance => backcord_iced_kit::i18n::tr("Performance"),
-            Section::Games => backcord_iced_kit::i18n::tr("Game Activity"),
-            Section::Privacy => backcord_iced_kit::i18n::tr("Privacy & Safety"),
+            Section::Games => backcord_iced_kit::i18n::tr("Registered Games"),
+            Section::Privacy => backcord_iced_kit::i18n::tr("Content & Social"),
             Section::ActivityPrivacy => backcord_iced_kit::i18n::tr("Activity Privacy"),
             Section::Clips => backcord_iced_kit::i18n::tr("Clips"),
             Section::Overlay => backcord_iced_kit::i18n::tr("Game Overlay"),
@@ -324,9 +375,17 @@ impl Section {
             Section::Account => Icon::User,
             Section::PasswordSecurity => Icon::Lock,
             Section::AccountStatus => Icon::Verified,
+            Section::Devices => Icon::Smartphone,
+            Section::FamilyCenter => Icon::Users,
+            Section::Nitro => Icon::Gem,
+            Section::Subscriptions => Icon::Calendar,
+            Section::Billing => Icon::FileDocument,
+            Section::StreamerMode => Icon::Video,
+            Section::DataPrivacy => Icon::ShieldUser,
             Section::Voice => Icon::Mic,
             Section::Messages => Icon::MessageCircle,
             Section::Notifications => Icon::Bell,
+            Section::Accessibility => Icon::Eye,
             Section::Discord => Icon::Ban,
             Section::Advanced => Icon::Settings,
             Section::Security => Icon::Lock,
@@ -358,6 +417,7 @@ impl Section {
     fn terms(self) -> &'static [&'static str] {
         match self {
             Section::Appearance => &[
+                "Appearance",
                 "Phoenix animations",
                 "Speaking lights in profile colours",
                 "Flaming buttons",
@@ -372,9 +432,18 @@ impl Section {
                 "Spam",
                 "Sensitive content filters",
                 "Profile Privacy",
+                "Privacy & Safety",
+            ],
+            Section::DataPrivacy => &[
                 "How Discord Uses My Data",
                 "Request all of my data",
+                "Privacy & Safety",
             ],
+            // The names these had here before Discord's.
+            Section::Messages => &["Messages"],
+            Section::Games => &["Game Activity"],
+            Section::StreamerMode => &["Stream Proof"],
+            Section::About => &["What's New"],
             Section::ActivityPrivacy => &["Activity joining", "Allow friends to join my game"],
             Section::Language => &["Select a Language", "Translate Messages"],
             Section::Clips => &["Enable Clipping", "Clips Gallery", "Clipping Keybind"],
@@ -421,8 +490,8 @@ impl Section {
     }
 
     /// Whether a search for `query`, lowercase, finds it: by its title,
-    /// by a setting named apart from it, or by its group's for Activities
-    /// & Authorizations'.
+    /// by a setting named apart from it, or by Activities & Authorizations,
+    /// the name Connections and Authorized Apps go by together.
     fn found(self, query: &str) -> bool {
         query.is_empty()
             || self.title().to_lowercase().contains(query)
@@ -438,10 +507,12 @@ impl Section {
     }
 }
 
-/// The last group, Discord's Connections and Authorized Apps under the name
-/// BACKCORD gives them.
+/// Discord's Connections and Authorized Apps, by the name BACKCORD's search
+/// finds both with.
 const LINKED: &str = "Activities & Authorizations";
 const LINKED_PAGES: [Section; 2] = [Section::Connections, Section::AuthorizedApps];
+/// The pages of what the account pays for, which share a dialog.
+const BILLING_PAGES: [Section; 3] = [Section::Nitro, Section::Subscriptions, Section::Billing];
 
 /// The key the column's `group` is kept folded by.
 pub fn nav_key(group: &str) -> String {
@@ -455,37 +526,59 @@ const ACCOUNT_PAGES: [Section; 3] = [
     Section::AccountStatus,
 ];
 
-/// The column's groups and their sections, as Discord's settings group
-/// them; the first group's are Account's pages.
+/// The column's groups and their sections, as Discord's settings group and
+/// order them, then BACKCORD's own. The first group starts with Account and
+/// its pages.
 const GROUPS: [(&str, &[Section]); 6] = [
-    ("User Settings", &ACCOUNT_PAGES),
     (
-        "Billing Settings",
-        &[Section::ServerBoost, Section::GiftInventory],
+        "User Settings",
+        &[
+            Section::Account,
+            Section::PasswordSecurity,
+            Section::AccountStatus,
+            Section::FamilyCenter,
+            Section::AuthorizedApps,
+            Section::Devices,
+            Section::Connections,
+            Section::Clips,
+            Section::Privacy,
+            Section::DataPrivacy,
+        ],
     ),
     (
-        "Experience",
+        "Billing Settings",
         &[
-            Section::Voice,
-            Section::Messages,
-            Section::Notifications,
-            Section::Appearance,
-            Section::Performance,
+            Section::Nitro,
+            Section::ServerBoost,
+            Section::Subscriptions,
+            Section::GiftInventory,
+            Section::Billing,
         ],
     ),
     (
         "App Settings",
         &[
-            Section::Discord,
-            Section::Privacy,
-            Section::Games,
-            Section::ActivityPrivacy,
-            Section::Clips,
-            Section::Overlay,
+            Section::Appearance,
+            Section::Accessibility,
+            Section::Voice,
+            Section::Messages,
+            Section::Notifications,
             Section::Keybinds,
             Section::Language,
+            Section::StreamerMode,
             Section::Advanced,
+        ],
+    ),
+    (
+        "Activity Settings",
+        &[Section::ActivityPrivacy, Section::Games, Section::Overlay],
+    ),
+    (
+        "BACKCORD",
+        &[
+            Section::Performance,
             Section::Security,
+            Section::Discord,
             Section::About,
         ],
     ),
@@ -500,7 +593,6 @@ const GROUPS: [(&str, &[Section]); 6] = [
             Section::Stalking,
         ],
     ),
-    (LINKED, &LINKED_PAGES),
 ];
 
 /// Which dropdown is open, at most one.
@@ -529,7 +621,17 @@ pub struct Settings {
     pub mass_note: Option<String>,
     /// The word typed to confirm Delete all DMs.
     pub wipe_word: String,
+    /// The word typed to confirm a mass action of Friends Remover,
+    /// Relationship Pruner, Group Kicker or Purge Messages.
+    pub mass_word: String,
     pub query: String,
+    /// The settings the search finds by their names and other words.
+    found: Vec<&'static search::Entry>,
+    /// Where on the page the setting the search went to is, and since when
+    /// it's lit.
+    lit: Option<(iced::Rectangle, std::time::Instant)>,
+    /// How Notifications' test went.
+    pub notice_test: Option<NoticeTest>,
     pub open: Option<Drop>,
     /// The version was copied a moment ago, which the stamp and About say.
     pub copied: bool,
@@ -553,6 +655,9 @@ pub struct Settings {
     /// it last changed: it goes once nothing has for
     /// `theme_preview::LINGER`.
     pub glimpse: Option<(theme_preview::Glimpse, std::time::Instant)>,
+    /// Themes' Customize your theme while it's open: the window shows its
+    /// blend, kept only once it's applied.
+    blend: Option<colour_themes::Draft>,
     preview: Option<Theme>,
     /// Voice's state while it shows: the push-to-talk key being recorded,
     /// the camera being tried, the gate's meter, the entrance sounds.
@@ -574,6 +679,10 @@ pub struct Settings {
     pub blocked_search: String,
     /// Security's App Lock: a new password as it's typed.
     pub lock_password: String,
+    /// The current one, asked for to change it or to turn App Lock off, and
+    /// whether what was written there wasn't it.
+    pub lock_current: String,
+    pub lock_refused: bool,
     /// Status Cycler's field for the next status.
     pub status_draft: String,
     /// Text Replace's fields for a new rule and its test.
@@ -593,23 +702,36 @@ pub struct Settings {
     pub platform: Platform,
     /// Account's pages are folded away under it in the column.
     pub account_folded: bool,
-    /// Privacy & Safety asks whether allowing DMs or not goes for the
+    /// Content & Social asks whether allowing DMs or not goes for the
     /// servers joined already: what was chosen, while it asks.
     pub dms_question: Option<bool>,
+    /// Account Info asks what goes with the account signing out.
+    pub signing_out: bool,
     /// Account Info shows the email and the phone in full, not masked.
     pub reveal_email: bool,
     pub reveal_phone: bool,
-    /// The QR code of the authenticator app's secret being set up, made
-    /// once for its address.
+    /// What Family Center's page keeps of its own while it shows.
+    family: pages::FamilyView,
+    /// The QR code of the authenticator app's secret being set up, or of
+    /// Family Center's code, made once for its address.
     qr: std::cell::RefCell<Option<(String, iced::advanced::image::Handle, f32)>>,
+    /// The account's name in its display name style, as the column's head
+    /// and Account Info draw it, each at its size.
+    names: std::cell::RefCell<Vec<OwnName>>,
     /// Server Boost's search for the server a boost goes to.
     pub boost_search: String,
     /// Plugins' search, by name and what each does.
     pub plugin_search: String,
+    /// Which cards Plugins shows: all, those on or those off.
+    pub plugin_filter: PluginFilter,
     /// The plugin whose card shows what it does, by its name.
     pub plugin_info: Option<String>,
     /// Load Plugin's outcome: the plug-in's id, or why it didn't load.
     pub plugin_note: Option<Result<String, String>>,
+    /// The plug-in file work under way, off the window's thread.
+    pub plugin_busy: Option<PluginWork>,
+    /// The custom plug-in whose card asks whether to remove it, by its id.
+    pub plugin_leaving: Option<String>,
     /// Gift Inventory's code as typed, and whether Redeem found no code in
     /// it.
     pub redeem: String,
@@ -642,6 +764,76 @@ impl Settings {
         }
         kept.as_ref().map(|(_, code, side)| (code.clone(), *side))
     }
+}
+
+/// The account's name drawn in its style at a size: what it was drawn from,
+/// the font system's version among it (a font loaded since draws it again)
+/// and whether the theme is dark, and the picture.
+struct OwnName {
+    name: String,
+    key: (
+        backcord_core::chat::NameStyle,
+        u32,
+        iced::advanced::graphics::text::Version,
+        bool,
+    ),
+    picture: crate::paint::NamePicture,
+}
+
+/// How sending a test notification went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeTest {
+    Sent,
+    /// Windows has BACKCORD's notifications turned off.
+    Off,
+    /// Nothing here shows notifications.
+    Missing,
+}
+
+/// How long the setting a search went to stays lit.
+const LIT: std::time::Duration = std::time::Duration::from_millis(1200);
+
+/// Which of the plugins Plugins shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PluginFilter {
+    #[default]
+    All,
+    On,
+    Off,
+}
+
+impl PluginFilter {
+    pub const ALL: [PluginFilter; 3] = [PluginFilter::All, PluginFilter::On, PluginFilter::Off];
+
+    /// Whether it shows a plugin that is `on` or not.
+    pub fn shows(self, on: bool) -> bool {
+        match self {
+            PluginFilter::All => true,
+            PluginFilter::On => on,
+            PluginFilter::Off => !on,
+        }
+    }
+}
+
+/// Custom Plugins' file work, while it runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PluginWork {
+    Installing,
+    /// The plug-in going, by its id.
+    Removing(String),
+}
+
+/// Installs a plug-in from its file, off the window's thread, telling
+/// [`Event::PluginPicked`] how it went.
+pub fn install_plugin(path: std::path::PathBuf) -> Task<Message> {
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || backcord_core::plugins::install(&path))
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()))
+        },
+        |done| Message::Settings(Event::PluginPicked(done)),
+    )
 }
 
 /// BACKCORD's folders Advanced opens, as Discord's Folders does.
@@ -683,6 +875,16 @@ pub enum Event {
     Reopen,
     Close,
     Search(String),
+    /// A setting the search found, by its page and label: the page,
+    /// scrolled to it; the first one, on Enter; and the same words looked
+    /// for among the plugins.
+    Find(Section, &'static str),
+    FindFirst,
+    /// The page scrolled to it, and where on it it is; and its light out,
+    /// unless another was lit since.
+    Landed(iced::Rectangle),
+    Dim(std::time::Instant),
+    FindPlugins,
     /// A dropdown opened or closed.
     Drop(Drop),
     CopyVersion,
@@ -709,7 +911,11 @@ pub enum Event {
     /// Delete all DMs, in Bulk Actions: the word typed to confirm it, and
     /// its start or stop.
     WipeWord(String),
+    /// Advanced's Connection, copied as it reads.
+    CopyConnection(String),
     WipeDms(backcord_core::application::WipeInput),
+    /// The word typed to confirm a mass action of the risky plug-ins.
+    MassWord(String),
     /// Bulk Actions' friends list: saved to a file, or read from one.
     ExportFriends,
     /// Fake Typing's beat, every few seconds while it's on.
@@ -723,6 +929,8 @@ pub enum Event {
     /// that says what was copied (English; the notice is translated where
     /// it shows).
     CopyText(String, &'static str),
+    /// As [`Event::CopyText`], a secret.
+    CopySecret(String, &'static str),
     /// Video Download's end: the file's name, or why not.
     VideoDownloaded(Result<String, String>),
     FriendsSaved(Option<std::path::PathBuf>),
@@ -732,7 +940,7 @@ pub enum Event {
     /// The data package's DM channels, read off the window's thread, or
     /// why it couldn't be; none when no file was picked.
     PackageRead(Option<Result<Vec<backcord_core::data_package::PackageDm>, String>>),
-    FriendsPicked(Option<std::path::PathBuf>),
+    FriendsPicked(Option<Vec<String>>),
     SoundPadStop,
     SoundPicked(usize, Option<Result<crate::layout::ChosenSound, String>>),
     /// My Account's and the Discord page's buttons.
@@ -742,7 +950,7 @@ pub enum Event {
     Game(pages::GameEvent),
     Clips(pages::ClipsEvent),
     Overlay(pages::OverlayEvent),
-    /// Privacy & Safety's and Activity Privacy's choices.
+    /// Content & Social's and Activity Privacy's choices.
     Privacy(pages::PrivacyEvent),
     /// The data request, consents and email settings.
     Data(pages::DataEvent),
@@ -769,23 +977,34 @@ pub enum Event {
     AutoStatusFormat(crate::format::Style),
     /// Something done on Connections or Authorized Apps.
     Linked(LinkedInput),
+    /// Something on Family Center.
+    Family(pages::FamilyEvent),
     /// Something done on Server Boost or Gift Inventory.
     Inventory(InventoryInput),
+    /// Something done on Nitro, Subscriptions or Billing.
+    Billing(BillingInput),
     /// Server Boost's search for a server, as typed.
     BoostSearch(String),
     /// Plugins' search typed; a card's info button, by the plugin's name.
     PluginSearch(String),
+    /// Plugins' filter chosen: all, those on or those off.
+    PluginFilter(PluginFilter),
     PluginInfo(String),
     /// Custom plug-ins: Load Plugin's file, and what came of it; the
     /// folder; looking again; a plug-in on or off, reloaded or removed;
     /// the console cleared.
     PickPlugin,
-    PluginPicked(Option<Result<String, String>>),
+    /// Load Plugin's file, to install.
+    PluginChosen(std::path::PathBuf),
+    PluginPicked(Result<String, String>),
     PluginFolder,
     PluginsRescan,
     PluginEnable(String, bool),
     PluginReload(String),
+    /// A custom plug-in's Remove, which asks first; none takes it back.
+    PluginLeaving(Option<String>),
     PluginRemove(String),
+    PluginRemoved(Result<(), String>),
     PluginConsoleClear,
     /// GIF Transfer: the favourite GIFs saved to a file, or a file's added
     /// to them, and what came of it.
@@ -894,7 +1113,8 @@ impl Settings {
             cx.dispatch(Action::LoadPictures(pictures));
         }
         let link = crate::theme::rgb(cx.theme.link);
-        let mut body = crate::markdown::parse(written, &[], link, "auto-status", |_| true);
+        let mut body =
+            crate::markdown::parse_among(written, &[], &used, link, "auto-status", |_| true);
         crate::markdown::with_emoji(&mut body, &used);
         self.auto_status_shown = Some(std::sync::Arc::new(body));
     }
@@ -923,10 +1143,19 @@ impl Settings {
         self.section = Some(section);
         self.open = None;
         self.record = None;
+        self.lit = None;
+        self.notice_test = None;
+        if before != Some(section) {
+            let desktop = crate::desktop::desktop();
+            if desktop.reader_listens() {
+                desktop.tell_reader(section.title(), true);
+            }
+        }
         if let Some(before) = before.filter(|before| *before != section) {
             leave_new(cx, before);
         }
         if before == Some(Section::Appearance) && section != Section::Appearance {
+            self.leave_blend(cx);
             self.cancel_theme(cx);
         }
         if before == Some(Section::Voice) && section != Section::Voice {
@@ -938,20 +1167,32 @@ impl Settings {
         }
         // What a page left open goes with it; what Discord says of the
         // account, its devices and its standing are read afresh.
-        if before.is_some_and(|before| before != section && ACCOUNT_PAGES.contains(&before)) {
+        if before != Some(section) {
+            self.signing_out = false;
+        }
+        if before.is_some_and(|before| before != section && changes_account(before)) {
             cx.dispatch(Action::Security(SecurityInput::Edit(None)));
         }
-        if before == Some(Section::PasswordSecurity) && section != Section::PasswordSecurity {
+        if before.is_some_and(|before| before != section && BILLING_PAGES.contains(&before)) {
+            cx.dispatch(Action::Billing(BillingInput::Leave));
+        }
+        if before == Some(Section::Devices) && section != Section::Devices {
             cx.dispatch(Action::Security(SecurityInput::AskLogOut(None)));
+        }
+        if before == Some(Section::FamilyCenter) && section != Section::FamilyCenter {
+            pages::family_center::leave(self, cx);
         }
         let discord = discord_linked(cx.state()) || cx.state().preview;
         if discord && before != Some(section) {
             match section {
+                Section::FamilyCenter => pages::family_center::enter(cx),
                 Section::Account => {
                     cx.dispatch(Action::Security(SecurityInput::LoadAccount));
                 }
                 Section::PasswordSecurity => {
                     cx.dispatch(Action::Security(SecurityInput::LoadAccount));
+                }
+                Section::Devices => {
                     cx.dispatch(Action::Security(SecurityInput::ListDevices));
                 }
                 Section::AccountStatus => {
@@ -962,7 +1203,7 @@ impl Settings {
                     cx.dispatch(Action::Linked(LinkedInput::LoadConnections));
                 }
                 Section::AuthorizedApps => cx.dispatch(Action::Linked(LinkedInput::LoadApps)),
-                Section::Privacy => {
+                Section::DataPrivacy => {
                     cx.dispatch(Action::Data(DataInput::LoadPrivacy));
                     cx.dispatch(Action::Security(SecurityInput::LoadAccount));
                 }
@@ -972,6 +1213,13 @@ impl Settings {
                 }
                 Section::GiftInventory => {
                     cx.dispatch(Action::Inventory(InventoryInput::LoadGifts));
+                }
+                Section::Nitro | Section::Subscriptions => {
+                    cx.dispatch(Action::Billing(BillingInput::Load));
+                }
+                Section::Billing => {
+                    cx.dispatch(Action::Billing(BillingInput::Load));
+                    cx.dispatch(Action::Billing(BillingInput::LoadPayments));
                 }
                 _ => {}
             }
@@ -1005,6 +1253,18 @@ impl Settings {
         ])
     }
 
+    /// The setting `label` of the page `section`, which the search found:
+    /// the page shown and scrolled to it. One among Voice's advanced
+    /// settings turns them on, or the page wouldn't have it.
+    fn go_to(&mut self, section: Section, label: &'static str, cx: &mut Cx<'_>) -> Task<Message> {
+        if search::is_advanced(section, label) && !cx.layout.prefs.voice_advanced() {
+            cx.layout.prefs.voice_advanced = Some(true);
+            cx.keep("voice_advanced", true);
+        }
+        let shown = self.show(section, cx);
+        shown.chain(search::reveal(PAGE, label))
+    }
+
     pub fn update(&mut self, event: Event, cx: &mut Cx<'_>) -> Task<Message> {
         if let Some(glimpse) = self.glimpse_of(&event) {
             self.glimpse = Some((glimpse, std::time::Instant::now()));
@@ -1030,7 +1290,37 @@ impl Settings {
             // The root opens them on the section kept, open or not.
             Event::Reopen => {}
             Event::Close => cx.request(Request::Close(Screen::Settings)),
-            Event::Search(query) => self.query = query,
+            Event::Search(query) => {
+                self.found = search::find(&query);
+                self.query = query;
+            }
+            Event::Find(section, label) => return self.go_to(section, label, cx),
+            Event::FindFirst => {
+                let state = cx.state();
+                let first = self
+                    .found
+                    .iter()
+                    .find(|entry| listed(entry.section, state))
+                    .map(|entry| (entry.section, entry.label));
+                if let Some((section, label)) = first {
+                    return self.go_to(section, label, cx);
+                }
+            }
+            Event::Landed(spot) => {
+                let now = std::time::Instant::now();
+                self.lit = Some((spot, now));
+                return crate::after(LIT, Message::Settings(Event::Dim(now)));
+            }
+            Event::Dim(since) => {
+                if self.lit.is_some_and(|(_, lit)| lit == since) {
+                    self.lit = None;
+                }
+            }
+            Event::FindPlugins => {
+                self.plugin_search = self.query.trim().to_owned();
+                self.plugin_filter = PluginFilter::All;
+                return self.show(Section::Extras, cx);
+            }
             Event::Drop(drop) => {
                 self.open = (self.open != Some(drop)).then_some(drop);
                 // What opened may show pictures, such as the entrance
@@ -1049,6 +1339,8 @@ impl Settings {
             }
             Event::CopiedDone => self.copied = false,
             Event::Extra(extra) => {
+                // A word typed in one dialog confirms nothing in the next.
+                self.mass_word.clear();
                 {
                     use backcord_core::application::{Action, MassInput};
                     if extra == Some(pages::Extra::BulkActions) {
@@ -1123,7 +1415,26 @@ impl Settings {
                     pages::AUTO_STATUS_FIELD,
                 ));
             }
+            Event::Family(event) => return pages::family_center::update(self, event, cx),
             Event::Linked(input) => {
+                // An app deauthorized asks again before it's authorized.
+                // Discord's list knows it by name, not by application.
+                let gone = match cx.client.state().linked.asking.as_ref() {
+                    Some(backcord_core::application::Unlink::App { name, .. })
+                        if matches!(input, LinkedInput::Confirm) =>
+                    {
+                        Some(name.trim().to_owned())
+                    }
+                    _ => None,
+                };
+                if let Some(gone) = gone {
+                    let grants = &mut cx.layout.prefs.activity_grants;
+                    let before = grants.len();
+                    grants.retain(|_, grant| grant.name.trim() != gone);
+                    if grants.len() != before {
+                        cx.keep("activity_grants", &cx.layout.prefs.activity_grants);
+                    }
+                }
                 cx.dispatch(Action::Linked(input));
                 // A dialog, or the apps' icons, may show.
                 cx.touch();
@@ -1140,11 +1451,14 @@ impl Settings {
                 }
             }
             Event::BoostSearch(query) => self.boost_search = query,
+            Event::Billing(input) => cx.dispatch(Action::Billing(input)),
             Event::Backy(event) => return crate::backy::update(&mut self.backy, event, cx),
             Event::Hardening(event) => {
                 return crate::hardening::update(&mut self.hardening, event, cx);
             }
             Event::PluginSearch(query) => self.plugin_search = query,
+            Event::PluginFilter(filter) => self.plugin_filter = filter,
+            Event::PluginLeaving(id) => self.plugin_leaving = id,
             Event::PickPlugin => {
                 return Task::perform(
                     async move {
@@ -1153,20 +1467,23 @@ impl Settings {
                             .add_filter("plugin.toml, ZIP", &["toml", "zip"])
                             .pick_file()
                             .await?;
-                        let path = file.path().to_owned();
-                        Some(
-                            tokio::task::spawn_blocking(move || {
-                                backcord_core::plugins::install(&path)
-                            })
-                            .await
-                            .unwrap_or_else(|error| Err(error.to_string())),
-                        )
+                        Some(file.path().to_owned())
                     },
-                    |done| Message::Settings(Event::PluginPicked(done)),
+                    |path| match path {
+                        Some(path) => Message::Settings(Event::PluginChosen(path)),
+                        None => Message::Nothing,
+                    },
                 );
             }
-            Event::PluginPicked(None) => {}
-            Event::PluginPicked(Some(done)) => self.plugin_note = Some(done),
+            Event::PluginChosen(path) => {
+                self.plugin_note = None;
+                self.plugin_busy = Some(PluginWork::Installing);
+                return install_plugin(path);
+            }
+            Event::PluginPicked(done) => {
+                self.plugin_busy = None;
+                self.plugin_note = Some(done);
+            }
             Event::PluginFolder => {
                 if let Some(folder) = backcord_core::plugins::folder() {
                     if let Err(error) = std::fs::create_dir_all(&folder) {
@@ -1179,7 +1496,25 @@ impl Settings {
             Event::PluginEnable(id, on) => backcord_core::plugins::set_enabled(&id, on),
             Event::PluginReload(id) => backcord_core::plugins::reload(&id),
             Event::PluginRemove(id) => {
-                self.plugin_note = backcord_core::plugins::remove(&id).err().map(Err);
+                if self.plugin_busy.is_some() {
+                    return Task::none();
+                }
+                self.plugin_note = None;
+                self.plugin_leaving = None;
+                self.plugin_busy = Some(PluginWork::Removing(id.clone()));
+                // It waits for the plug-in to stop, then deletes its folder.
+                return Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || backcord_core::plugins::remove(&id))
+                            .await
+                            .unwrap_or_else(|error| Err(error.to_string()))
+                    },
+                    |done| Message::Settings(Event::PluginRemoved(done)),
+                );
+            }
+            Event::PluginRemoved(done) => {
+                self.plugin_busy = None;
+                self.plugin_note = done.err().map(Err);
             }
             Event::PluginConsoleClear => backcord_core::plugins::clear_console(),
             Event::ExportGifs => {
@@ -1304,7 +1639,7 @@ impl Settings {
             Event::Pref(pref) => {
                 // Local Edits' file dialog, for a server's icon or banner.
                 if let pages::Pref::LocalEdit(pages::localedit::Setting::PickFile(field)) = &pref {
-                    return pages::localedit::pick_file(*field);
+                    return pages::localedit::pick_file(*field, &cx.layout.prefs);
                 }
                 self.pref(pref, cx);
                 if self.extra == Some(pages::Extra::CustomActivity) {
@@ -1404,7 +1739,11 @@ impl Settings {
                     .and_then(|sounds| sounds.get(index))
                     .filter(|_| prefs.soundpad.unwrap_or(false))
                 {
-                    backcord_core::sounds::soundpad(path.into(), 1.0, 0.5, None);
+                    // Muted, it says why nothing played.
+                    if let Some(why) = backcord_core::sounds::soundpad(path.into(), 1.0, 0.5, None)
+                    {
+                        cx.dispatch(backcord_core::application::Action::Notice(why.to_owned()));
+                    }
                 }
             }
             Event::VideoDownloaded(done) => {
@@ -1419,11 +1758,20 @@ impl Settings {
                 ));
                 return iced::clipboard::write(text);
             }
+            Event::CopySecret(text, notice) => {
+                cx.dispatch(backcord_core::application::Action::Notice(
+                    notice.to_owned(),
+                ));
+                return crate::copy_secret(text);
+            }
             Event::PickVirtualCamera => {
                 return Task::perform(
                     async {
                         rfd::AsyncFileDialog::new()
-                            .add_filter("Picture or GIF", &["png", "jpg", "jpeg", "gif", "webp"])
+                            .add_filter(
+                                backcord_iced_kit::i18n::tr("Picture or GIF"),
+                                &["png", "jpg", "jpeg", "gif", "webp"],
+                            )
                             .pick_file()
                             .await
                             .map(|file| file.path().to_owned())
@@ -1503,7 +1851,10 @@ impl Settings {
                 return Task::perform(
                     async {
                         let path = rfd::AsyncFileDialog::new()
-                            .add_filter("Discord data package", &["zip"])
+                            .add_filter(
+                                backcord_iced_kit::i18n::tr("Discord data package"),
+                                &["zip"],
+                            )
                             .pick_file()
                             .await
                             .map(|file| file.path().to_owned())?;
@@ -1537,18 +1888,27 @@ impl Settings {
             Event::ImportFriends => {
                 return Task::perform(
                     async {
-                        rfd::AsyncFileDialog::new()
-                            .add_filter("CSV or text", &["csv", "txt"])
+                        let path = rfd::AsyncFileDialog::new()
+                            .add_filter(backcord_iced_kit::i18n::tr("CSV or text"), &["csv", "txt"])
                             .pick_file()
                             .await
-                            .map(|file| file.path().to_owned())
+                            .map(|file| file.path().to_owned())?;
+                        tokio::task::spawn_blocking(move || {
+                            // Without its zeros, the digits of a UTF-16
+                            // file, as Excel writes, read as any other's.
+                            let mut bytes = std::fs::read(path).unwrap_or_default();
+                            bytes.retain(|byte| *byte != 0);
+                            backcord_core::application::user_ids_in(&String::from_utf8_lossy(
+                                &bytes,
+                            ))
+                        })
+                        .await
+                        .ok()
                     },
-                    |path| Message::Settings(Event::FriendsPicked(path)),
+                    |users| Message::Settings(Event::FriendsPicked(users)),
                 );
             }
-            Event::FriendsPicked(Some(path)) => {
-                let text = std::fs::read_to_string(&path).unwrap_or_default();
-                let users = backcord_core::application::user_ids_in(&text);
+            Event::FriendsPicked(Some(users)) => {
                 self.mass_note = Some(format!("{} user ids found in the file.", users.len()));
                 if cx.layout.prefs.bulk_actions.unwrap_or(false) {
                     cx.dispatch(backcord_core::application::Action::MassActions(
@@ -1565,6 +1925,8 @@ impl Settings {
                 }
             }
             Event::WipeWord(word) => self.wipe_word = word,
+            Event::CopyConnection(words) => return iced::clipboard::write(words),
+            Event::MassWord(word) => self.mass_word = word,
             Event::WipeDms(input) => {
                 use backcord_core::application::{Action, WipeInput};
                 let start = input == WipeInput::Start;
@@ -1587,7 +1949,24 @@ impl Settings {
             Event::Overlay(event) => return self.overlay_event(event, cx),
             Event::Privacy(event) => self.privacy_event(event, cx),
             Event::Data(event) => self.data_event(event, cx),
-            Event::Voice(event) => self.voice_event(event, cx),
+            Event::Voice(event) => {
+                let asks = matches!(event, voice::Event::AttenuationApps);
+                self.voice_event(event, cx);
+                if asks && self.voice.attenuated.is_some() {
+                    return Task::perform(
+                        async {
+                            tokio::task::spawn_blocking(backcord_core::stream_audio::playing_apps)
+                                .await
+                                .unwrap_or_default()
+                        },
+                        |apps| {
+                            Message::Settings(Event::Voice(voice::Event::AttenuationAppsFound(
+                                apps,
+                            )))
+                        },
+                    );
+                }
+            }
             Event::Theme(event) => return self.theme_event(event, cx),
             Event::Backup(event) => return self.backup_event(event, cx),
             Event::Record(target, on) => self.record(target, on),
@@ -1600,7 +1979,14 @@ impl Settings {
     /// Escape closes an open dropdown, a dialog over the page (one Discord
     /// is answering stays), stops recording a key, then closes Settings.
     pub fn escape(&mut self, cx: &mut Cx<'_>) {
+        if self.blend.is_some() {
+            self.leave_blend(cx);
+            return;
+        }
         if self.open.take().is_some() {
+            return;
+        }
+        if std::mem::take(&mut self.signing_out) {
             return;
         }
         if self.extra.is_some() {
@@ -1628,11 +2014,26 @@ impl Settings {
             }
             return;
         }
+        let family = &cx.state().family;
+        if family.asking.is_some() {
+            if !family.busy {
+                cx.dispatch(Action::Family(FamilyInput::Ask(None)));
+            }
+            return;
+        }
         let inventory = &cx.state().inventory;
         if inventory.asking.is_some() {
             if !inventory.busy {
                 cx.dispatch(Action::Inventory(InventoryInput::Ask(None)));
             }
+            return;
+        }
+        let billing = &cx.state().billing;
+        if BILLING_PAGES.contains(&self.section())
+            && (billing.order.is_some() || billing.asking.is_some())
+        {
+            // The core keeps it open while an answer is waited for.
+            cx.dispatch(Action::Billing(BillingInput::Close));
             return;
         }
         if self.section() == Section::Stalking && self.backy.stalking.asking {
@@ -1676,11 +2077,13 @@ impl Closes for Settings {
     /// and the key's recording go with its state, and linking Discord from
     /// its page stops.
     fn close(&mut self, cx: &mut Cx<'_>, why: Why) {
+        self.signing_out = false;
         // The mic test's call hears again, muted as it was.
         self.end_mic_test(cx);
         if let Some(section) = self.section {
             leave_new(cx, section);
         }
+        self.leave_blend(cx);
         if self.preview.is_some() {
             cx.request(Request::Changed(ctx::Pref::Theme));
         }
@@ -1695,7 +2098,9 @@ impl Closes for Settings {
         cx.dispatch(Action::Security(SecurityInput::AskLogOut(None)));
         cx.dispatch(Action::Linked(LinkedInput::Ask(None)));
         cx.dispatch(Action::Inventory(InventoryInput::Ask(None)));
-        self.qr.take();
+        // What was read of payments isn't kept.
+        cx.dispatch(Action::Billing(BillingInput::Forget));
+        pages::family_center::leave(self, cx);
         // The pictures only its pages showed go with it.
         cx.touch();
         if why != Why::Window {
@@ -1718,6 +2123,30 @@ fn leave_new(cx: &mut Cx<'_>, section: Section) {
 /// Whether this account is linked to Discord, so its pages show.
 fn discord_linked(state: &AppState) -> bool {
     state.discord_linked || state.servers.iter().any(|server| server.discord)
+}
+
+/// Whether `section` has the dialogs that change the account.
+fn changes_account(section: Section) -> bool {
+    ACCOUNT_PAGES.contains(&section) || section == Section::Devices
+}
+
+/// Whether the column lists `section` here: Discord's own sections outside
+/// the preview, and the account's others for one linked to Discord.
+fn listed(section: Section, state: &AppState) -> bool {
+    match section {
+        Section::Discord | Section::Games | Section::Privacy | Section::ActivityPrivacy => {
+            !state.preview
+        }
+        Section::PasswordSecurity
+        | Section::AccountStatus
+        | Section::Devices
+        | Section::FamilyCenter
+        | Section::DataPrivacy
+        | Section::Nitro
+        | Section::Subscriptions
+        | Section::Billing => state.preview || discord_linked(state),
+        _ => true,
+    }
 }
 
 /// The card over the dimmed window, while Settings is open.
@@ -1768,6 +2197,49 @@ impl<'a> Page<'a> {
         discord_linked(self.cx.state)
     }
 
+    /// The light over the setting the search went to: a band that fades, or
+    /// an outline that stays as it is with Reduced motion.
+    fn lit(self) -> Element<'a, Message> {
+        use iced::advanced::{Renderer as _, renderer::Quad};
+        const AROUND: f32 = 8.0;
+        let Some((spot, since)) = self.s.lit else {
+            return Space::new().into();
+        };
+        let accent = self.cx.look.theme.accent;
+        let still = crate::access::still(&self.cx.layout.prefs);
+        let every = if still {
+            LIT
+        } else {
+            std::time::Duration::from_millis(33)
+        };
+        let band = crate::widgets::gauge(every, move |renderer, bounds| {
+            let gone = since.elapsed().as_secs_f32() / LIT.as_secs_f32();
+            let (edge, ground) = if still {
+                (1.0, 0.0)
+            } else {
+                let left = (1.0 - gone).clamp(0.0, 1.0);
+                (left, 0.18 * left)
+            };
+            renderer.fill_quad(
+                Quad {
+                    bounds,
+                    border: iced::border::rounded(8)
+                        .width(2)
+                        .color(Color { a: edge, ..accent }),
+                    ..Default::default()
+                },
+                Color {
+                    a: ground,
+                    ..accent
+                },
+            );
+        })
+        .height(spot.height + 2.0 * AROUND);
+        container(band)
+            .padding(iced::Padding::ZERO.top((spot.y - form::PAGE_TOP - AROUND).max(0.0)))
+            .into()
+    }
+
     fn view(self) -> Element<'a, Message> {
         let settings = self.s;
         let theme = self.cx.look.theme;
@@ -1783,9 +2255,17 @@ impl<'a> Page<'a> {
             Section::Account => self.account_page(),
             Section::PasswordSecurity => self.password_security_page(),
             Section::AccountStatus => self.account_status_page(),
+            Section::Devices => self.devices_page(),
+            Section::FamilyCenter => self.family_center_page(),
+            Section::Nitro => self.nitro_page(),
+            Section::Subscriptions => self.subscriptions_page(),
+            Section::Billing => self.billing_page(),
+            Section::StreamerMode => self.streamer_mode_page(),
+            Section::DataPrivacy => self.data_privacy_page(),
             Section::Voice => self.voice_page(),
             Section::Messages => self.messages_page(),
             Section::Notifications => self.notifications_page(),
+            Section::Accessibility => self.accessibility_page(),
             Section::Discord => self.discord_page(),
             Section::Advanced => self.advanced_page(),
             Section::Security => self.security_page(),
@@ -1838,6 +2318,11 @@ impl<'a> Page<'a> {
             .align_y(Alignment::Center),
             line
         ];
+        // Another page comes in its own way, under the header that stays.
+        let page: Element<'a, Message> =
+            crate::widgets::motion::enter(page, crate::widgets::motion::key(section.title()));
+        // Always a stack, so lighting a setting keeps the page's state.
+        let page = iced::widget::stack![page, self.lit()];
         let body = scroll_view(
             container(container(page).max_width(form::COLUMN))
                 .padding(iced::Padding {
@@ -1893,13 +2378,20 @@ impl<'a> Page<'a> {
             None => card.into(),
         };
         let card: Element<'a, Message> = iced::widget::stack![card, extra].into();
-        // An account's dialog, or the question before signing out.
-        let over = if ACCOUNT_PAGES.contains(&section) {
+        // The question before signing out, which the column asks on any page,
+        // or an account's dialog.
+        let over = if settings.signing_out {
+            self.sign_out_dialog()
+        } else if changes_account(section) {
             self.account_dialog().or_else(|| self.log_out_dialog())
         } else if LINKED_PAGES.contains(&section) {
             self.unlink_dialog()
+        } else if section == Section::FamilyCenter {
+            self.family_dialog()
         } else if section == Section::ServerBoost {
             self.boost_dialog()
+        } else if BILLING_PAGES.contains(&section) {
+            self.billing_dialog()
         } else if section == Section::Stalking {
             // Stalking's warning, the first time it's turned on.
             crate::backy::stalking_dialog(&settings.backy.stalking, self.cx)
@@ -1908,7 +2400,56 @@ impl<'a> Page<'a> {
         };
         let over: Element<'a, Message> = over.unwrap_or_else(|| iced::widget::Space::new().into());
         let card: Element<'a, Message> = iced::widget::stack![card, over].into();
-        crate::sheet::backdrop(theme, card, MARGIN, Message::Settings(Event::Close))
+        self.beside_blend(crate::sheet::backdrop(
+            theme,
+            card,
+            MARGIN,
+            Message::Settings(Event::Close),
+        ))
+    }
+
+    /// The account's name in its display name style, where it has one that
+    /// fits in `room`; else plain, cut short with an ellipsis.
+    fn account_name(self, size: f32, room: f32) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let name = self.cx.account.name.as_str();
+        let style = self
+            .cx
+            .state
+            .cosmetics
+            .style(self.cx.state.account_style.as_ref());
+        if let Some(style) = style
+            && let Some(look) = crate::looks::name_look(Some(style), name, false, theme.dark)
+        {
+            let version = iced::advanced::graphics::text::font_system()
+                .read()
+                .expect("font system")
+                .version();
+            let key = (*style, size as u32, version, theme.dark);
+            let mut drawn = self.s.names.borrow_mut();
+            let known = drawn
+                .iter()
+                .position(|made| made.name == name && made.key == key);
+            let at = known.unwrap_or_else(|| {
+                // One a size: the head's and Account Info's.
+                drawn.retain(|made| made.key.1 != key.1);
+                drawn.push(OwnName {
+                    name: name.to_owned(),
+                    key,
+                    picture: crate::paint::NamePicture::new(&look, name, size, 700),
+                });
+                drawn.len() - 1
+            });
+            let picture = &drawn[at].picture;
+            if picture.width <= room {
+                return picture.view();
+            }
+        }
+        crate::elide::elide(name)
+            .size(size)
+            .font(BOLD)
+            .color(theme.text)
+            .into()
     }
 
     /// The sections' column: the account with Edit Profile, the search,
@@ -1919,14 +2460,7 @@ impl<'a> Page<'a> {
         let theme = self.cx.look.theme;
         let account = self.cx.account;
         let linked = self.linked();
-        let mut names = column![
-            text(account.name.as_str())
-                .size(16)
-                .font(BOLD)
-                .color(theme.text)
-                .wrapping(text::Wrapping::None)
-        ]
-        .spacing(4);
+        let mut names = column![self.account_name(16.0, HEAD_NAME)].spacing(4);
         if linked {
             let (muted, ink) = (theme.muted, theme.text);
             names = names.push(
@@ -1945,16 +2479,27 @@ impl<'a> Page<'a> {
                 .style(controls::ink_style(muted, ink)),
             );
         }
+        // The avatar moves and wears its decoration, which reaches past it by
+        // a tenth on each side: nothing around it clips, nor the name, whose
+        // style's halo does too.
+        let state = self.cx.state;
         let head = row![
-            self.cx
-                .avatar(account.avatar.as_deref(), &account.name, 48.0, 24.0, 1.0),
-            container(names).width(Length::Fill).clip(true)
+            self.cx.face(
+                crate::pictures::Face::new(account.avatar.as_deref(), &account.name, HEAD_FACE)
+                    .decoration(
+                        state
+                            .cosmetics
+                            .decoration(state.account_decoration.as_deref()),
+                        true,
+                    )
+            ),
+            container(names).width(Length::Fill)
         ]
-        .spacing(12)
+        .spacing(HEAD_GAP)
         .align_y(Alignment::Center)
         .padding(iced::Padding {
-            left: 24.0,
-            right: 16.0,
+            left: HEAD_LEFT,
+            right: HEAD_RIGHT,
             ..iced::Padding::ZERO
         })
         .height(56);
@@ -1969,12 +2514,14 @@ impl<'a> Page<'a> {
             )
             .size(14)
             .padding([11, 12])
-            .on_input(|query| Message::Settings(Event::Search(query))),
+            .on_input(|query| Message::Settings(Event::Search(query)))
+            .on_submit(Message::Settings(Event::FindFirst)),
         )
         .padding([0, 16]);
         // As the page's own search reads it: spaces around it count for none.
         let query = settings.query.trim().to_lowercase();
         let mut entries = column![];
+        let mut found = 0;
         let folded_groups = &self.cx.layout.prefs.folded_settings;
         for (index, (group, sections)) in GROUPS.iter().enumerate() {
             // A group folds under its name with a click; a search shows
@@ -1990,10 +2537,9 @@ impl<'a> Page<'a> {
                 let name = button(
                     row![
                         self.cx.look.glyph(chevron, 12, theme.muted),
-                        text(backcord_iced_kit::i18n::tr(group))
+                        crate::elide::elide(backcord_iced_kit::i18n::tr(group))
                             .size(12)
-                            .color(theme.muted)
-                            .wrapping(text::Wrapping::None),
+                            .color(theme.muted),
                     ]
                     .spacing(4)
                     .align_y(Alignment::Center)
@@ -2020,22 +2566,44 @@ impl<'a> Page<'a> {
             }
             if index == 0 {
                 entries = entries.push(self.account_rows(&query));
-                continue;
             }
             for &section in *sections {
-                // Discord's own sections, outside the preview.
-                let discord_only = matches!(
-                    section,
-                    Section::Discord | Section::Games | Section::Privacy | Section::ActivityPrivacy
-                );
-                if discord_only && self.cx.state.preview {
+                // Account's own are under its row.
+                if ACCOUNT_PAGES.contains(&section) || !listed(section, self.cx.state) {
                     continue;
                 }
-                if !section.found(&query) {
+                if !section.found(&query) && !self.has_found(section) {
                     continue;
                 }
+                found += 1;
                 entries = entries.push(self.nav_row(section, settings.section() == section));
+                let leaves = self.found_rows(section);
+                if !leaves.is_empty() {
+                    entries = entries.push(crate::sheet::nav_leaves(theme, leaves));
+                }
             }
+        }
+        if found == 0 && !query.is_empty() && self.account_found(&query).is_empty() {
+            entries = entries.push(
+                container(
+                    text(backcord_iced_kit::i18n::tr("No results"))
+                        .size(14)
+                        .color(theme.muted),
+                )
+                .padding([8, 8]),
+            );
+        }
+        if query.is_empty() {
+            entries = entries.push(self.foot_rows());
+        }
+        if !query.is_empty() {
+            entries = entries.push(crate::sheet::nav_leaf(
+                self.cx.look,
+                backcord_iced_kit::i18n::tr("Search the plugins too"),
+                false,
+                NAV_LEAF,
+                Message::Settings(Event::FindPlugins),
+            ));
         }
         let list = scroll_view(container(entries).padding(iced::Padding {
             left: 16.0,
@@ -2058,6 +2626,97 @@ impl<'a> Page<'a> {
             .into()
     }
 
+    /// Discord's last rows: What's New, which opens Updates with this
+    /// version and a newer one's notes, and Log Out, which asks first (Back
+    /// to sign in in the preview, which has nothing to sign out of).
+    fn foot_rows(self) -> Element<'a, Message> {
+        let look = self.cx.look;
+        let tr = backcord_iced_kit::i18n::tr;
+        let row = |icon, label: &'static str, danger, message| {
+            crate::sheet::nav_row(
+                look,
+                icon,
+                label,
+                crate::sheet::NavState {
+                    selected: false,
+                    danger,
+                    fresh: false,
+                },
+                NAV_ROW,
+                message,
+            )
+        };
+        let out = if self.cx.state.preview {
+            row(
+                Icon::LogOut,
+                tr("Back to sign in"),
+                false,
+                Message::Settings(Event::Account(pages::AccountEvent::SignOut(false))),
+            )
+        } else {
+            row(
+                Icon::LogOut,
+                tr("Log Out"),
+                true,
+                Message::Settings(Event::Account(pages::AccountEvent::AskSignOut(true))),
+            )
+        };
+        column![
+            bar(look.theme.line, Length::Fill, 1),
+            row(
+                Icon::Announcement,
+                tr("What's New"),
+                false,
+                Message::Settings(Event::Open(Section::About)),
+            ),
+            out
+        ]
+        .spacing(8)
+        .padding(iced::Padding::ZERO.top(16.0))
+        .into()
+    }
+
+    /// Account's pages a search for `query` shows, all of them without one.
+    fn account_found(self, query: &str) -> Vec<Section> {
+        let discord = self.linked() || self.cx.state.preview;
+        let account = backcord_iced_kit::i18n::tr("Account");
+        let named = !query.is_empty() && account.to_lowercase().contains(query);
+        ACCOUNT_PAGES
+            .into_iter()
+            .filter(|page| discord || *page == Section::Account)
+            .filter(|page| {
+                query.is_empty()
+                    || named
+                    || page.title().to_lowercase().contains(query)
+                    || self.has_found(*page)
+            })
+            .collect()
+    }
+
+    /// Whether the search found settings on `section`.
+    fn has_found(self, section: Section) -> bool {
+        self.s.found.iter().any(|entry| entry.section == section)
+    }
+
+    /// The first settings the search found on `section`, each going to it.
+    fn found_rows(self, section: Section) -> Vec<Element<'a, Message>> {
+        self.s
+            .found
+            .iter()
+            .filter(|entry| entry.section == section)
+            .take(search::LISTED)
+            .map(|entry| {
+                crate::sheet::nav_leaf(
+                    self.cx.look,
+                    search::quiet(backcord_iced_kit::i18n::tr(entry.label)),
+                    false,
+                    NAV_LEAF,
+                    Message::Settings(Event::Find(section, entry.label)),
+                )
+            })
+            .collect()
+    }
+
     /// Account's row, and under it while unfolded its pages, indented past
     /// a guide line: Account Info alone for an account not linked to
     /// Discord, which has no others. A search shows the pages that match,
@@ -2065,14 +2724,8 @@ impl<'a> Page<'a> {
     fn account_rows(self, query: &str) -> Element<'a, Message> {
         let look = self.cx.look;
         let shown = self.s.section();
-        let discord = self.linked() || self.cx.state.preview;
         let account = backcord_iced_kit::i18n::tr("Account");
-        let named = !query.is_empty() && account.to_lowercase().contains(query);
-        let pages: Vec<Section> = ACCOUNT_PAGES
-            .into_iter()
-            .filter(|page| discord || *page == Section::Account)
-            .filter(|page| query.is_empty() || named || page.title().to_lowercase().contains(query))
-            .collect();
+        let pages = self.account_found(query);
         if pages.is_empty() {
             return Space::new().into();
         }
@@ -2090,14 +2743,19 @@ impl<'a> Page<'a> {
         if open {
             let leaves = pages
                 .into_iter()
-                .map(|page| {
-                    crate::sheet::nav_leaf(
+                .flat_map(|page| {
+                    let mut rows = vec![crate::sheet::nav_leaf(
                         look,
                         page.title(),
                         shown == page,
                         NAV_LEAF,
                         Message::Settings(Event::Open(page)),
-                    )
+                    )];
+                    let found = self.found_rows(page);
+                    if !found.is_empty() {
+                        rows.push(crate::sheet::nav_leaves(look.theme, found));
+                    }
+                    rows
                 })
                 .collect();
             rows = rows.push(crate::sheet::nav_leaves(look.theme, leaves));
@@ -2149,18 +2807,16 @@ impl<'a> Page<'a> {
         ];
         if !copied && !build.details.is_empty() {
             second = second.push(
-                text(format!(" · {}", build.details))
+                crate::elide::elide(format!(" · {}", build.details))
                     .size(12)
-                    .color(theme.muted)
-                    .wrapping(text::Wrapping::None),
+                    .color(theme.muted),
             );
         }
         let face = button(
             column![
-                text(build.headline.as_str())
+                crate::elide::elide(build.headline.as_str())
                     .size(12)
-                    .color(theme.muted)
-                    .wrapping(text::Wrapping::None),
+                    .color(theme.muted),
                 second
             ]
             .spacing(4),
@@ -2191,7 +2847,7 @@ impl<'a> Page<'a> {
 /// prerelease's in the accent, a development build's red.
 fn build_tint(theme: &crate::theme::Theme, tone: i32) -> Color {
     match tone {
-        0 => theme.live,
+        0 => crate::style::good(theme),
         1 => theme.accent,
         _ => theme.danger_text,
     }

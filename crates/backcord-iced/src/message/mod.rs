@@ -16,7 +16,7 @@ use crate::{
     controls::{self, placed},
     fonts::{BOLD, ITALIC, MEDIUM, SEMIBOLD, shown_name, style_font},
     looks::{self, Chip},
-    markdown::{FIRST_PART, Look},
+    markdown::Look,
     media::Gallery,
     pictures::{Face, Icon},
     piece::Piece,
@@ -30,28 +30,37 @@ use crate::{
 mod activity;
 pub mod attachments;
 mod embed;
+mod event;
 mod game_invite;
 pub mod glow;
 pub mod hover_bar;
 mod invite;
 pub mod linked;
+mod quest;
 mod reaction_chips;
+mod sounds;
 pub mod tc;
+mod upload_bar;
 
 pub use activity::ACTIVITY_CARD;
 pub use attachments::files;
+pub use embed::estimate as embed_estimate;
+pub use event::EVENT_CARD;
 pub use game_invite::GAME_INVITE_CARD;
 pub use invite::INVITE_CARD;
 pub use linked::LINKED_CARD;
+pub use quest::QUEST_CARD;
 pub use reaction_chips::{emoji_shortcode, reacts};
+pub use sounds::{SOUND_CHIP, failed as sound_failed, play as play_sound};
 
 /// The line above a reply or a command's answer, and its avatar.
 const HEADER_LINE: f32 = 22.0;
 const HEADER_AVATAR: f32 = 16.0;
 /// A custom emoji's picture on a reply's quote line.
 const REPLY_EMOJI: u32 = 16;
-/// An embed at its widest, its bar, its thumbnail at its widest, and the
-/// pieces its text is in the selection (left out of copies).
+/// A card under a message (an invite, an activity) at its widest, an
+/// embed's bar and its thumbnail at its widest, and the pieces its text is
+/// in the selection (left out of copies).
 const EMBED_WIDTH: f32 = 432.0;
 const EMBED_BAR: f32 = 4.0;
 const THUMBNAIL: f32 = 80.0;
@@ -81,6 +90,9 @@ pub const EPHEMERAL: u64 = 1 << 6;
 pub const OFFICIAL: u64 = 1 << 19;
 /// Discord's flag on an app's answer still to come.
 pub const LOADING: u64 = 1 << 7;
+/// Folding long messages: a text taller than the first is cut to the second,
+/// with Show more the third under it.
+pub const FOLD: (f32, f32, f32) = (LINE_HEIGHT * 15.0, LINE_HEIGHT * 12.0, 3.0);
 /// How long Discord's client waits for an answer still to come before it
 /// says the app didn't respond: 15 minutes from the message's time.
 const THINKING_SECS: u64 = 15 * 60;
@@ -355,21 +367,36 @@ pub fn message_content<'a>(
             .align_y(Alignment::Center),
         );
     }
+    let edited = (message.edited
+        && !message.deleted
+        && message.notice.is_none()
+        && !editing
+        && !ctx.layout.prefs.no_edited.unwrap_or(false))
+    .then(|| backcord_iced_kit::i18n::tr("(edited)"));
+    // A notice's own time follows its words, as Discord's does.
+    let mark: Option<(&'a str, f32)> = match edited {
+        Some(words) => Some((words, 10.0)),
+        None if message.notice.is_some() && message.timestamp != 0 => Some((&*look.time, 12.0)),
+        None => None,
+    };
     if editing {
         content = content.push(crate::edit::inline_edit(ctx));
     } else if !look.body.is_blank() {
-        let body = ctx.body_view(
+        let body = ctx.marked_view(
             &look.body,
             index,
-            FIRST_PART,
             Look {
                 size: text_size(ctx),
                 line_height: LINE_HEIGHT,
                 ink,
             },
+            mark,
         );
         content = content.push(if ctx.layout.collapse_long {
-            folding(ctx, index, body)
+            // Folded, the text's end is cut off, and the mark with it: it
+            // goes beside Show more then.
+            let cut_off = edited.filter(|_| look.body.ends_inline());
+            folding(ctx, index, body, cut_off)
         } else {
             body
         });
@@ -387,16 +414,11 @@ pub fn message_content<'a>(
                 .size(10)
                 .color(theme.danger_text),
         );
-    } else if message.edited
-        && message.notice.is_none()
-        && !editing
-        && !ctx.layout.prefs.no_edited.unwrap_or(false)
+    } else if let Some(edited) = edited
+        && (look.body.is_blank() || !look.body.ends_inline())
     {
-        content = content.push(
-            text(backcord_iced_kit::i18n::tr("(edited)"))
-                .size(10)
-                .color(theme.muted),
-        );
+        // After the text's last word otherwise.
+        content = content.push(text(edited).size(10).color(theme.muted));
     }
     // Encrypted Messages: a small lock under one its password opened.
     if message.sealed == chat::Sealed::Opened {
@@ -510,11 +532,20 @@ pub fn message_content<'a>(
     if let Some(invite) = &message.game_invite {
         content = content.push(game_invite::game_invite_card(ctx, invite));
     }
+    if !message.sounds.is_empty() {
+        content = content.push(sounds::chips(ctx, message));
+    }
     // A card for each invite the text links to, while Discord can say
     // what they invite to.
     if ctx.state.discord_online || ctx.state.preview {
         for code in &look.body.invites {
             content = content.push(invite::invite_card(ctx, message, code));
+        }
+        for link in &look.body.events {
+            content = content.push(event::event_card(ctx, link));
+        }
+        for id in &look.body.quests {
+            content = content.push(quest::quest_card(ctx, id));
         }
     }
     // A card for each Discord message the text links to, unless Settings'
@@ -803,7 +834,7 @@ fn thinking<'a>(ctx: crate::ctx::Ctx<'a>, message: &ChatMessage) -> Element<'a, 
             "The application did not respond",
         ))
         .size(text_size(ctx))
-        .color(theme.danger)
+        .color(theme.danger_text)
         .into()
     } else {
         text(backcord_iced_kit::i18n::t(format!(
@@ -858,7 +889,7 @@ fn terminal_reply<'a>(
             .push(words(
                 reply.author.as_str(),
                 size,
-                reply.color.map_or(theme.secondary, hex),
+                crate::access::role(reply.color).map_or(theme.secondary, hex),
             ))
             .push(words(">: ", size, BRACKET));
     }
@@ -914,20 +945,23 @@ fn gutter<'a>(
     if let Some(notice) = &message.notice {
         let (icon, ink) = match notice.kind {
             NoticeKind::Pinned(_) => (Icon::Pin, theme.muted),
-            NoticeKind::Joined => (Icon::UserPlus, theme.live),
-            NoticeKind::Added { .. } | NoticeKind::Followed => (Icon::ArrowRight, theme.live),
+            NoticeKind::Joined => (Icon::UserPlus, crate::style::good(theme)),
+            NoticeKind::Added { .. } | NoticeKind::Followed => {
+                (Icon::ArrowRight, crate::style::good(theme))
+            }
             NoticeKind::Removed { .. } | NoticeKind::Left => (Icon::ArrowLeft, theme.danger),
             NoticeKind::ThreadStarted => (Icon::Thread, theme.muted),
-            NoticeKind::Call => (Icon::Phone, theme.live),
+            NoticeKind::Call => (Icon::Phone, crate::style::good(theme)),
             NoticeKind::MissedCall => (Icon::PhoneOff, theme.danger),
             NoticeKind::PollResult => (Icon::ChartBar, theme.muted),
             NoticeKind::Renamed | NoticeKind::IconChanged => (Icon::Pencil, theme.muted),
-            NoticeKind::Boosted => (Icon::Gem, crate::style::hex(crate::members::BOOST)),
-            NoticeKind::Subscribed | NoticeKind::Upgraded => {
-                (Icon::StarFilled, crate::style::hex(crate::members::BOOST))
-            }
+            NoticeKind::Boosted => (Icon::Gem, crate::style::seen(theme, crate::members::BOOST)),
+            NoticeKind::Subscribed | NoticeKind::Upgraded => (
+                Icon::StarFilled,
+                crate::style::seen(theme, crate::members::BOOST),
+            ),
             NoticeKind::DiscoveryRemoved => (Icon::X, theme.danger),
-            NoticeKind::DiscoveryRelisted => (Icon::Check, theme.live),
+            NoticeKind::DiscoveryRelisted => (Icon::Check, crate::style::good(theme)),
             NoticeKind::DiscoveryWarning | NoticeKind::Raid => (Icon::TriangleAlert, theme.danger),
             NoticeKind::AutoMod | NoticeKind::Security => (Icon::Shield, theme.muted),
             NoticeKind::FalseAlarm => (Icon::Check, theme.muted),
@@ -947,10 +981,8 @@ fn gutter<'a>(
             .cosmetics
             .decoration(message.decoration.as_deref());
         let face = ctx.face(
-            Face::new(message.avatar.as_deref(), &message.author, AVATAR).decoration(
-                decoration,
-                ctx.pointed.message.as_deref() == Some(message.item.as_str()),
-            ),
+            Face::new(message.avatar.as_deref(), &message.author, AVATAR)
+                .decoration(decoration, true),
         );
         let face = mouse_area(face)
             .interaction(iced::mouse::Interaction::Pointer)
@@ -1029,7 +1061,7 @@ fn reply_line<'a>(
             .push(
                 text(format!("@{}", reply.author))
                     .size(14)
-                    .color(reply.color.map_or(theme.secondary, hex))
+                    .color(crate::access::role(reply.color).map_or(theme.secondary, hex))
                     .wrapping(text::Wrapping::None),
             );
         // Reply Timestamp: when the message it answers was sent.
@@ -1038,12 +1070,12 @@ fn reply_line<'a>(
         {
             let now = backcord_core::clock::now_ms() / 1000;
             line = line.push(
-                text(backcord_core::clock::sent(
+                text(backcord_iced_kit::i18n::t(backcord_core::clock::sent(
                     sent,
                     now,
                     ctx.layout.prefs.twelve_hour_clock,
                     false,
-                ))
+                )))
                 .size(11)
                 .color(theme.muted)
                 .wrapping(text::Wrapping::None),
@@ -1094,10 +1126,10 @@ fn reply_line<'a>(
         Some(item) => button(line)
             .padding(0)
             .width(Length::Fill)
-            .on_press(Message::Link(
-                format!("{}{item}", crate::links::JUMP_LINK),
-                Point::ORIGIN,
-            ))
+            .on_press(Message::Timeline(crate::timeline::Event::JumpQuoted(
+                look.item.clone(),
+                item.clone(),
+            )))
             .style(|_, _| button::Style::default())
             .into(),
         None => line.into(),
@@ -1117,7 +1149,7 @@ fn used_line<'a>(
     let user = text(used.user.as_str())
         .size(14)
         .font(MEDIUM)
-        .color(used.color.map_or(theme.secondary, hex));
+        .color(crate::access::role(used.color).map_or(theme.secondary, hex));
     let user: Element<'a, Message> = if used.sender.is_empty() {
         user.into()
     } else {
@@ -1245,6 +1277,13 @@ fn author_line<'a>(
         Some((first, second)) => (second.map(|second| (second, None)), Some(first)),
         None => (message.gradient, message.color),
     };
+    // Accessibility's Role colours: in the name, on a dot before it, or
+    // nowhere.
+    let role_dot = crate::access::role_dot(role_color);
+    let (gradient, role_color) = (
+        crate::access::role_gradient(gradient),
+        crate::access::role(role_color),
+    );
     // IRC Colors: a colour of their own for those without a role's.
     let irc = backcord_core::tweaks::Tweak::IrcColors.on() && !message.bot;
     let color = own_color
@@ -1302,7 +1341,9 @@ fn author_line<'a>(
         ];
         crate::widgets::Hover::new(name, under).into()
     };
-    let mut line = row![person_menu(ctx, index, message, name)]
+    let mut line = row![]
+        .push(role_dot)
+        .push(person_menu(ctx, index, message, name))
         .spacing(8)
         .align_y(Alignment::Center);
     if let Some((_, Some(icon))) = local {
@@ -1411,7 +1452,11 @@ fn author_line<'a>(
     if let Some((_, badge)) = bridged {
         line = line.push(crate::mp2_actions::origin_tag(badge));
     } else if message.bot {
-        line = line.push(ctx.bot_tag(1.0));
+        line = line.push(if message.verified_bot {
+            ctx.verified_tag()
+        } else {
+            ctx.bot_tag(1.0)
+        });
     } else if ctx
         .post_author
         .is_some_and(|author| author == message.sender)
@@ -1466,11 +1511,13 @@ fn full_date<'a>(
 
 /// A body that folds, when long messages fold: once it's a few lines past
 /// twelve, so Show more never uncovers only a line or two, it's cut to
-/// twelve with Show more under it.
+/// twelve with Show more under it, and `edited`, the mark cut off with the
+/// text's end.
 fn folding<'a>(
     ctx: crate::ctx::Ctx<'a>,
     index: usize,
     body: Element<'a, Message>,
+    edited: Option<&'a str>,
 ) -> Element<'a, Message> {
     let item = ctx.row_item(index);
     let whole = ctx.lanes.timeline.revealed.contains(&fold_key(&item));
@@ -1487,13 +1534,11 @@ fn folding<'a>(
     .padding(0)
     .on_press(Message::Timeline(crate::timeline::Event::Unfold(item)))
     .style(controls::ink_style(theme.link, theme.text));
-    Fold::new(
-        body,
-        more,
-        !whole,
-        (LINE_HEIGHT * 15.0, LINE_HEIGHT * 12.0, 3.0),
-    )
-    .into()
+    let mut under = row![more].spacing(6).align_y(Alignment::Center);
+    if let Some(edited) = edited.filter(|_| !whole) {
+        under = under.push(text(edited).size(10).color(theme.muted));
+    }
+    Fold::new(body, under, !whole, FOLD).into()
 }
 
 /// The thread a message started: its name, how many messages it has and
@@ -1548,9 +1593,6 @@ fn thread_chip<'a>(ctx: crate::ctx::Ctx<'a>, thread: &'a chat::ThreadLink) -> El
         .into()
 }
 
-/// How wide the bar under a message whose files go is.
-const UPLOAD_BAR: f32 = 200.0;
-
 /// What a message of one's own says while its files go, in Discord's
 /// words: "Processing (2/5)..." while Discord is asked where they go, then
 /// "Uploading 3 Files"; "Sending..." before either is known.
@@ -1571,7 +1613,7 @@ pub fn upload_words(message: &ChatMessage) -> String {
 
 /// How a message of one's own is going, under it: "Sending..." with Cancel
 /// while its files go, "Not sent yet" while the connection is down, or "Not
-/// sent" with Retry.
+/// sent" with Retry, and Edit for a text that can go back in the composer.
 fn delivery_line<'a>(
     ctx: crate::ctx::Ctx<'a>,
     message: &ChatMessage,
@@ -1580,6 +1622,11 @@ fn delivery_line<'a>(
     let theme = ctx.look.theme;
     let (words, retry, cancel) = match message.delivery {
         chat::Delivery::Sent => return None,
+        chat::Delivery::Behind => (
+            backcord_iced_kit::i18n::tr("Goes after the message before it.").to_owned(),
+            false,
+            true,
+        ),
         chat::Delivery::Sending if message.attachments.is_empty() => return None,
         chat::Delivery::Sending => (upload_words(message), false, true),
         chat::Delivery::Queued(until) => (
@@ -1605,6 +1652,8 @@ fn delivery_line<'a>(
             true,
         ),
         chat::Delivery::Failed => match message.refused.as_deref() {
+            // Nobody knows that it wasn't sent.
+            Some(why) if why == chat::UNANSWERED => (backcord_iced_kit::i18n::t(why), true, true),
             Some(why) => (
                 format!(
                     "{} {}",
@@ -1623,32 +1672,19 @@ fn delivery_line<'a>(
         },
     };
     let failed = message.delivery == chat::Delivery::Failed;
-    let mut line =
-        row![
-            text(words)
-                .size(14)
-                .color(if failed { theme.danger } else { theme.muted })
-        ]
-        .spacing(4)
-        .align_y(Alignment::Center);
+    let mut line = row![text(words).size(14).color(if failed {
+        theme.danger_text
+    } else {
+        theme.muted
+    })]
+    .spacing(4)
+    .align_y(Alignment::Center);
     if let Some(chat::UploadStage::Uploading { percent }) = message
         .upload
         .filter(|_| message.delivery == chat::Delivery::Sending)
     {
-        let (done, rest) = (theme.accent, theme.line);
-        let bar = row![
-            container(Space::new())
-                .width(Length::FillPortion(u16::from(percent).max(1)))
-                .height(4)
-                .style(move |_| crate::style::rounded(done, 2.0)),
-            container(Space::new())
-                .width(Length::FillPortion(100 - u16::from(percent.min(99))))
-                .height(4)
-                .style(move |_| crate::style::rounded(rest, 2.0)),
-        ]
-        .width(UPLOAD_BAR);
         line = line
-            .push(bar)
+            .push(upload_bar::upload_bar(percent, theme.accent, theme.line))
             .push(text(format!("{percent}%")).size(14).color(theme.muted));
         // Upload Details: how fast, and how long is left.
         if let Some(detail) = crate::mq1::upload_detail(&ctx.layout.prefs, message) {
@@ -1663,6 +1699,22 @@ fn delivery_line<'a>(
                 backcord_iced_kit::i18n::tr("Retry"),
                 controls::Kind::Ghost,
                 Some(Message::Write(Event::Retry(item.clone()))),
+            )
+            .small(),
+        );
+    }
+    let editable = ctx
+        .state
+        .unsent
+        .iter()
+        .any(|unsent| unsent.editable && unsent.item == *item);
+    if editable {
+        line = line.push(
+            controls::action(
+                theme,
+                backcord_iced_kit::i18n::tr("Edit"),
+                controls::Kind::Ghost,
+                Some(Message::Write(Event::TakeBack(item.clone()))),
             )
             .small(),
         );
@@ -1778,7 +1830,7 @@ fn scam_warning<'a>(ctx: crate::ctx::Ctx<'a>, domains: &[String]) -> Element<'a,
         ctx.look.glyph(Icon::TriangleAlert, 16, theme.danger),
         text(words)
             .size(14)
-            .color(theme.danger)
+            .color(theme.danger_text)
             .width(Length::Fill)
             .wrapping(text::Wrapping::WordOrGlyph)
     ]

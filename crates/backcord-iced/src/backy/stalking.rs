@@ -195,11 +195,14 @@ pub fn tick(stalking: &mut Stalking) {
     stalking.fresh();
 }
 
-/// Tells the notices waiting, while Stalking is on and stalks someone.
+/// Tells the notices waiting, while Stalking is on and stalks someone. It
+/// looks each second, and builds the window again only when there are any.
 pub fn subscription(app: &App) -> Option<iced::Subscription<Message>> {
     let prefs = &app.layout.prefs;
-    (on(prefs) && !targets(prefs).is_empty())
-        .then(|| iced::time::every(EVERY).map(|_| Message::StalkingTick))
+    (on(prefs) && !targets(prefs).is_empty()).then(|| {
+        iced::time::every(EVERY)
+            .filter_map(|_| stalking::notices_waiting().then_some(Message::StalkingTick))
+    })
 }
 
 /// The notices waiting go to BACKCORD's notifications, titled Stalking;

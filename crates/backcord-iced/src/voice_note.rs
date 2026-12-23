@@ -7,7 +7,14 @@
 //! Alt+R, Discord's Record Voice Message keybind (`shortcuts.rs`), starts a
 //! recording where the button would, and stops one going.
 
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicU64, Ordering::Relaxed},
+        mpsc,
+    },
+    time::Duration,
+};
 
 use backcord_core::{
     application::Action,
@@ -32,6 +39,11 @@ const SHORTEST_MS: u64 = 500;
 /// The name Discord's apps give a voice message's recording, which it's
 /// sent as.
 const FILE: &str = "voice-message.ogg";
+/// How long stopping a recording waits for its file before the bar says it's
+/// being saved: a disk writes one at once, unless it's busy or asleep.
+const SAVED_AT_ONCE: Duration = Duration::from_millis(50);
+/// Numbers the recordings saved, each one's file for its own bar.
+static SAVES: AtomicU64 = AtomicU64::new(0);
 /// How often the recording's time and level move.
 const TICK: Duration = Duration::from_millis(100);
 /// Bars of the recording's level as it goes, newest last.
@@ -45,6 +57,8 @@ pub enum VoiceNote {
         /// The level of each tick lately, from 0 to 1.
         levels: Vec<f32>,
     },
+    /// Stopped, its file still being written, by its number in [`SAVES`].
+    Saving { room: String, save: u64 },
     Recorded {
         room: String,
         path: PathBuf,
@@ -59,6 +73,7 @@ impl VoiceNote {
     fn room(&self) -> &str {
         match self {
             Self::Recording { room, .. }
+            | Self::Saving { room, .. }
             | Self::Recorded { room, .. }
             | Self::Failed { room, .. } => room,
         }
@@ -84,7 +99,13 @@ pub enum Event {
     /// The file made one, in its room: nothing when none was chosen or it
     /// was too short, else the recording or why not.
     FromFileDone(String, Option<Result<(PathBuf, VoiceClip), String>>),
+    /// The recording of this number written to its file, or why not.
+    Saved(u64, Kept),
 }
+
+/// A recording's file and what its message says of it: none when it was too
+/// short to send, or why it couldn't be written.
+type Kept = Result<Option<(PathBuf, VoiceClip)>, String>;
 
 fn message(event: Event) -> Message {
     Message::Write(ComposerEvent::Voice(event))
@@ -211,30 +232,75 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             else {
                 return Task::none();
             };
-            app.composer.voice = match recording.stop().and_then(keep) {
-                Ok(Some((path, clip))) => Some(VoiceNote::Recorded { room, path, clip }),
-                Ok(None) => None,
+            let recorded = match recording.stop() {
+                Ok(recorded) => recorded,
                 Err(error) => {
-                    tracing::warn!(
-                        error = format!("{error:#}"),
-                        "could not keep a voice message"
-                    );
-                    Some(VoiceNote::Failed {
-                        room,
-                        from_file: false,
-                    })
+                    app.composer.voice = kept(room, Err(format!("{error:#}")));
+                    return Task::none();
                 }
             };
+            // Written on a thread: a busy or sleeping disk held up the
+            // window.
+            let (done, saved) = mpsc::sync_channel(1);
+            let started = std::thread::Builder::new()
+                .name("backcord-voice-message-file".into())
+                .spawn(move || {
+                    done.send(keep(recorded).map_err(|error| format!("{error:#}")))
+                        .ok();
+                });
+            if let Err(error) = started {
+                app.composer.voice = kept(room, Err(error.to_string()));
+                return Task::none();
+            }
+            match saved.recv_timeout(SAVED_AT_ONCE) {
+                Ok(made) => {
+                    app.composer.voice = kept(room, made);
+                    Task::none()
+                }
+                Err(_) => {
+                    let save = SAVES.fetch_add(1, Relaxed);
+                    app.composer.voice = Some(VoiceNote::Saving { room, save });
+                    Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || saved.recv())
+                                .await
+                                .map_err(|error| error.to_string())
+                                .and_then(|made| made.map_err(|error| error.to_string()))
+                                .and_then(|made| made)
+                        },
+                        move |made| message(Event::Saved(save, made)),
+                    )
+                }
+            }
+        }
+        Event::Saved(save, made) => {
+            match app.composer.voice.take() {
+                Some(VoiceNote::Saving {
+                    room,
+                    save: waiting,
+                }) if waiting == save => {
+                    app.composer.voice = kept(room, made);
+                }
+                // Cancelled as it was written.
+                other => {
+                    app.composer.voice = other;
+                    if let Ok(Some((path, _))) = made {
+                        throw_away(&path);
+                    }
+                }
+            }
             Task::none()
         }
         Event::Cancel => {
-            // A recording going stops with its drop, and keeps nothing.
+            // A recording going stops with its drop, and keeps nothing; one
+            // being saved is deleted once it is.
+            // The composer's field, back in the bar's place, takes the keys.
             if let Some(VoiceNote::Recorded { path, .. }) = app.composer.voice.take() {
                 app.client.dispatch(Action::StopRecording);
                 throw_away(&path);
-                return app.sync();
+                return Task::batch([app.sync(), crate::composer::refocus(app)]);
             }
-            Task::none()
+            crate::composer::refocus(app)
         }
         Event::Play => {
             if let Some(VoiceNote::Recorded { room, path, .. }) = &app.composer.voice {
@@ -250,9 +316,24 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if let Some(VoiceNote::Recorded { room, path, clip }) = app.composer.voice.take() {
                 app.client
                     .dispatch(Action::SendVoiceMessage { room, path, clip });
-                return app.sync();
+                return Task::batch([app.sync(), crate::composer::refocus(app)]);
             }
             Task::none()
+        }
+    }
+}
+
+/// What the composer shows of a recording stopped in `room`, once its file
+/// is written.
+fn kept(room: String, made: Kept) -> Option<VoiceNote> {
+    match made {
+        Ok(made) => made.map(|(path, clip)| VoiceNote::Recorded { room, path, clip }),
+        Err(error) => {
+            tracing::warn!(error, "could not keep a voice message");
+            Some(VoiceNote::Failed {
+                room,
+                from_file: false,
+            })
         }
     }
 }
@@ -399,6 +480,16 @@ pub fn bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
             .align_y(Alignment::Center)
             .into()
         }
+        VoiceNote::Saving { .. } => row![
+            small(Icon::X, tr("Cancel"), theme.secondary, Event::Cancel),
+            text(tr("Saving…"))
+                .size(14)
+                .color(theme.muted)
+                .width(Length::Fill),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .into(),
         VoiceNote::Recorded { path, clip, .. } => {
             let item = backcord_core::chat::recorded_item(path);
             let playback = ctx
@@ -465,7 +556,7 @@ pub fn bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 tr("BACKCORD couldn't record from the microphone.")
             })
             .size(14)
-            .color(theme.danger)
+            .color(theme.danger_text)
             .width(Length::Fill),
             small(Icon::X, tr("Dismiss"), theme.secondary, Event::Cancel),
         ]

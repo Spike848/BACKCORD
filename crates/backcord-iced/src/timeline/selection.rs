@@ -425,12 +425,15 @@ mod tests {
                 dimensions: Some((400, 300)),
                 preview: None,
                 preview_failed: false,
+                placeholder: None,
+                shown_size: None,
                 placement: backcord_core::chat::Placement::Message,
                 gif: None,
                 spoiler: false,
                 video: false,
                 url: None,
                 description: None,
+                ..Default::default()
             }],
             ..Default::default()
         };

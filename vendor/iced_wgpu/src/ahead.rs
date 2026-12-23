@@ -1,0 +1,131 @@
+//! BACKCORD port: Direct3D 12's part of the start, which needs no window:
+//! the instance and its adapters. Finding them starts the driver, for a
+//! tenth of a second or more; asked with [`start_ahead`], a thread does it
+//! while the app reads its files and makes its window.
+
+use std::sync::{Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// An instance of Direct3D 12 alone and every adapter it found.
+pub(crate) struct Ready {
+    pub(crate) instance: wgpu::Instance,
+    pub(crate) adapters: Vec<wgpu::Adapter>,
+}
+
+/// What a window about to open takes.
+enum Ahead {
+    Looking(JoinHandle<Ready>),
+    Found(Ready),
+}
+
+static AHEAD: Mutex<Option<Ahead>> = Mutex::new(None);
+
+/// How long [`wait_for_card`] waits between two looks: the first, then
+/// twice as long each time, up to the last.
+const FIRST_WAIT: Duration = Duration::from_millis(250);
+const LAST_WAIT: Duration = Duration::from_secs(4);
+
+/// Whether a window draws with Direct3D 12 alone when it's there: on
+/// Windows, unless `WGPU_BACKEND` chose.
+fn wanted() -> bool {
+    cfg!(windows) && wgpu::Backends::from_env().is_none()
+}
+
+/// Looks for the adapters on a thread, for the window about to open. Only
+/// for a start that opens one: what's found is held until it does.
+pub fn start_ahead() {
+    if !wanted() || !crate::enabled::enabled() {
+        return;
+    }
+    let looking = std::thread::Builder::new()
+        .name("backcord-gpu-start".to_owned())
+        .spawn(look);
+    *AHEAD.lock().unwrap_or_else(PoisonError::into_inner) =
+        looking.ok().map(Ahead::Looking);
+}
+
+/// After the device was lost and every window closed: waits, for `within`
+/// at most, until a graphics card is there again, and keeps it for the
+/// window about to open. A driver being updated leaves only WARP for some
+/// seconds, and while anything still holds the lost device, Direct3D 12
+/// makes no other on that card. Whether one is there; true at once where a
+/// window looks for more than Direct3D 12. Blocks its thread.
+pub fn wait_for_card(within: Duration) -> bool {
+    if !wanted() || !crate::enabled::enabled() {
+        return true;
+    }
+    let start = Instant::now();
+    let mut wait = FIRST_WAIT;
+    loop {
+        let ready = look();
+        if has_card(&ready) {
+            *AHEAD.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some(Ahead::Found(ready));
+            return true;
+        }
+        // Let go before the next look, which finds nothing new otherwise.
+        drop(ready);
+        if start.elapsed() + wait > within {
+            return false;
+        }
+        std::thread::sleep(wait);
+        wait = next_wait(wait);
+    }
+}
+
+fn next_wait(wait: Duration) -> Duration {
+    (wait * 2).min(LAST_WAIT)
+}
+
+/// Whether a graphics card was found, not only WARP.
+fn has_card(ready: &Ready) -> bool {
+    ready
+        .adapters
+        .iter()
+        .any(|adapter| adapter.get_info().device_type != wgpu::DeviceType::Cpu)
+}
+
+fn look() -> Ready {
+    let instance =
+        wgpu::Instance::new(&crate::window::compositor::instance(
+            wgpu::Backends::DX12,
+        ));
+    let adapters = instance.enumerate_adapters(wgpu::Backends::DX12);
+    Ready { instance, adapters }
+}
+
+/// What [`start_ahead`] or [`wait_for_card`] found, waiting for it if it
+/// still looks, or else looked for now; none without a graphics card's
+/// Direct3D 12 adapter (Windows' own, WARP, draws on the processor), or when
+/// the window draws with something else.
+pub(crate) fn take() -> Option<Ready> {
+    if !wanted() {
+        return None;
+    }
+    let ahead = AHEAD.lock().unwrap_or_else(PoisonError::into_inner).take();
+    let ready = match ahead {
+        Some(Ahead::Looking(looking)) => looking.join().ok(),
+        Some(Ahead::Found(ready)) => Some(ready),
+        None => None,
+    }
+    .unwrap_or_else(look);
+    has_card(&ready).then_some(ready)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_card_is_looked_for_less_and_less_often() {
+        let mut wait = FIRST_WAIT;
+        let mut looks = vec![wait];
+        for _ in 0..6 {
+            wait = next_wait(wait);
+            looks.push(wait);
+        }
+        let millis: Vec<u128> = looks.iter().map(Duration::as_millis).collect();
+        assert_eq!(millis, [250, 500, 1000, 2000, 4000, 4000, 4000]);
+    }
+}

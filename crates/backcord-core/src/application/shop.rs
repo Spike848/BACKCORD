@@ -25,10 +25,10 @@ const FRESH_MS: u64 = 5 * 60_000;
 /// screen's first), are fetched to the disk cache ahead of the Shop's
 /// opening: about two screens of cards.
 pub const PRECACHED_PICTURES: usize = 48;
-/// How many of the products shown, in the Shop's order, have the moving
-/// pictures their previews play fetched to the disk cache while it shows,
-/// behind every picture shown: about the first screen of cards, so one
-/// pointed at plays at once, without waiting for the network.
+/// How many of the products after those in view, in the Shop's order, have
+/// the pictures their previews play fetched to the disk cache while it
+/// shows, behind every picture shown: about a screen of cards, so those
+/// scrolled to play at once, without waiting for the network.
 pub const PRECACHED_MOVING: usize = 24;
 
 /// Which products the Shop shows, as its filters choose.
@@ -178,13 +178,27 @@ pub struct Shop {
     /// The catalog was asked to be read ahead this session
     /// ([`ShopAsk::Precache`]).
     pub precached: bool,
-    /// The product whose card the pointer is on, whose preview plays.
-    pub pointed: Option<String>,
-    /// The moving pictures of the previews playing (the card pointed at's,
-    /// the details' and the checkout's), kept while they play.
+    /// The products whose cards are in view, by SKU, whose previews play.
+    pub in_view: Vec<String>,
+    /// The previews' stills of the cards in view, then of those a screen
+    /// away, kept while they are.
+    near: Vec<String>,
+    /// The moving pictures of the previews playing (the cards' in view, the
+    /// details' and the checkout's), kept while they play.
     playing: Vec<String>,
-    /// The moving pictures sent to the disk cache ahead this session.
-    moving_ahead: std::collections::HashSet<String>,
+    /// The pictures a wishlist's tiles in view and near show
+    /// ([`ShopInput::Wished`]), kept while they do, the Shop closed or not.
+    wished: Vec<String>,
+    /// The product [`ShopInput::Open`] waits for the catalog to show.
+    wanted: Option<String>,
+    /// The product it waited for isn't in the catalog, which its screen
+    /// says until something else is done there.
+    pub not_sold: bool,
+    /// A checkout closed after no answer came: opened again it's the same
+    /// one, which Discord charges once.
+    unsure: Option<Checkout>,
+    /// The pictures sent to the disk cache ahead this session.
+    sent_ahead: std::collections::HashSet<String>,
 }
 
 /// A run of products the Shop shows under a heading: a category's, or with
@@ -196,33 +210,51 @@ pub struct ShopSection<'a> {
 }
 
 impl Shop {
-    /// The pictures the Shop shows while `shown`: every product's preview,
-    /// which stay while it's open; see [`ShopCatalog::pictures`].
+    /// The pictures the Shop shows while `shown`, which stay meanwhile: the
+    /// stills of the cards in view and a screen away, then what plays; and,
+    /// shown or not, a wishlist's. A catalog's all at once would be hundreds
+    /// of large pictures, those in view waiting behind the rest.
     pub fn pictures(&self, shown: bool) -> impl Iterator<Item = &str> {
+        self.near
+            .iter()
+            .chain(&self.playing)
+            .filter(move |_| shown)
+            .chain(&self.wished)
+            .map(String::as_str)
+    }
+
+    /// Whether `cards` and `near` are what [`ShopInput::InView`] said last.
+    pub fn shows(&self, cards: &[String], near: &[String]) -> bool {
+        self.in_view == cards && self.near == near
+    }
+
+    /// Every picture its cards may have shown: what goes as it closes.
+    pub(super) fn every_picture(&self) -> impl Iterator<Item = String> {
         self.catalog
             .value
             .iter()
-            .filter(move |_| shown)
-            .flat_map(ShopCatalog::pictures)
-            .chain(
-                self.playing
-                    .iter()
-                    .filter(move |_| shown)
-                    .map(String::as_str),
-            )
+            .flat_map(|catalog| &catalog.categories)
+            .flat_map(|category| &category.products)
+            .flat_map(|product| {
+                product
+                    .preview_picture()
+                    .map(str::to_owned)
+                    .into_iter()
+                    .chain(product.moving_pictures())
+            })
     }
 
     /// The products whose previews play: the details' or the checkout's,
-    /// and the card pointed at.
+    /// and those of the cards in view.
     fn playing_products(&self) -> impl Iterator<Item = &ShopProduct> {
         let catalog = self.catalog.value.as_ref();
         [
             self.details.as_deref(),
             self.checkout.as_ref().map(|checkout| checkout.sku.as_str()),
-            self.pointed.as_deref(),
         ]
         .into_iter()
         .flatten()
+        .chain(self.in_view.iter().map(String::as_str))
         .filter_map(move |sku| catalog?.product(sku).map(|(_, product)| product))
     }
 
@@ -300,12 +332,15 @@ impl Shop {
 }
 
 impl AppState {
+    /// Whether the Shop's screen, with its cards, is the DM list's.
+    pub fn shop_screen(&self) -> bool {
+        self.navigation == Navigation::DirectMessages && self.dm_screen == Some(DmScreen::Shop)
+    }
+
     /// Whether the Shop shows: its screen in the DM list, or its details
     /// or checkout over the window.
     pub fn shop_shown(&self) -> bool {
-        (self.navigation == Navigation::DirectMessages && self.dm_screen == Some(DmScreen::Shop))
-            || self.shop.details.is_some()
-            || self.shop.checkout.is_some()
+        self.shop_screen() || self.shop.details.is_some() || self.shop.checkout.is_some()
     }
 }
 
@@ -314,9 +349,18 @@ impl AppState {
 pub enum ShopInput {
     /// Read the catalog, unless one under way or fresh.
     Load,
-    /// The pointer came onto a product's card, by SKU, or left them all:
-    /// its preview plays, and its moving pictures stay while it does.
-    Point(Option<String>),
+    /// Which cards are in view changed: the products' SKUs, whose previews
+    /// play, and the stills of those and of the cards a screen away.
+    InView {
+        cards: Vec<String>,
+        near: Vec<String>,
+    },
+    /// Open the Shop on a product, by its SKU: its details show as soon as
+    /// a catalog has it.
+    Open(String),
+    /// The pictures a wishlist's tiles show now: those it no longer shows
+    /// go. None once no wishlist shows.
+    Wished(Vec<String>),
     /// Read it again.
     Reload,
     Search(String),
@@ -391,11 +435,13 @@ impl Application {
     }
 
     /// What the Shop plays may have changed: the moving pictures of the
-    /// previews playing are kept while they play, and those of the first
-    /// cards shown go to the disk cache ahead, each once a session, so a
-    /// card pointed at plays at once. Nothing while the Shop doesn't show,
-    /// nor in the preview.
+    /// previews playing are kept while they play; and the pictures of the
+    /// cards after those in view, then every other card's still, go to the
+    /// disk cache ahead, each once a session, so what's scrolled to, or
+    /// what a filter finds, shows and plays at once. Nothing while the Shop
+    /// doesn't show, nor in the preview.
     pub(super) fn shop_moved(&mut self) -> Vec<Effect> {
+        self.show_wanted();
         let shown = self.state.shop_shown();
         let nitro = self.discord_nitro();
         let shop = &self.state.shop;
@@ -404,12 +450,33 @@ impl Application {
             .flat_map(ShopProduct::moving_pictures)
             .collect();
         let ahead: Vec<String> = if shown && !self.state.preview {
-            shop.sections(nitro)
-                .iter()
-                .flat_map(|section| section.products.iter())
-                .take(PRECACHED_MOVING)
-                .flat_map(|product| product.moving_pictures())
-                .filter(|url| !shop.moving_ahead.contains(url))
+            let sections = shop.sections(nitro);
+            let products = || sections.iter().flat_map(|section| section.products.iter());
+            // From the first card in view on, or from the Shop's top.
+            let first = shop
+                .in_view
+                .first()
+                .and_then(|sku| products().position(|product| product.sku == *sku))
+                .unwrap_or(0);
+            let mut seen = std::collections::HashSet::new();
+            products()
+                .skip(first)
+                .take(shop.in_view.len() + PRECACHED_MOVING)
+                .flat_map(|product| {
+                    product
+                        .preview_picture()
+                        .map(str::to_owned)
+                        .into_iter()
+                        .chain(product.moving_pictures())
+                })
+                .chain(
+                    shop.catalog
+                        .value
+                        .iter()
+                        .flat_map(ShopCatalog::pictures)
+                        .map(str::to_owned),
+                )
+                .filter(|url| !shop.sent_ahead.contains(url) && seen.insert(url.clone()))
                 .collect()
         } else {
             Vec::new()
@@ -419,16 +486,69 @@ impl Application {
         if ahead.is_empty() {
             return vec![];
         }
-        shop.moving_ahead.extend(ahead.iter().cloned());
+        shop.sent_ahead.extend(ahead.iter().cloned());
         vec![Effect::Backend(Command::Discord(
             DiscordCommand::PrefetchPictures(ahead),
         ))]
     }
 
+    /// The product [`ShopInput::Open`] waits for shows its details once the
+    /// catalog has it. One the whole catalog lacks isn't sold now, and none
+    /// is waited for once the Shop's screen closed.
+    fn show_wanted(&mut self) {
+        let on_screen = self.state.shop_screen();
+        let shop = &mut self.state.shop;
+        let Some(sku) = shop.wanted.take_if(|_| on_screen) else {
+            shop.wanted = None;
+            return;
+        };
+        let found = shop
+            .catalog
+            .value
+            .as_ref()
+            .map(|catalog| catalog.product(&sku).is_some());
+        match found {
+            Some(true) if shop.checkout.is_none() => {
+                shop.details = Some(sku);
+                shop.use_error = None;
+                shop.used = false;
+            }
+            Some(true) => {}
+            Some(false) if !shop.catalog.loading => {
+                shop.not_sold = shop.catalog.error.is_none();
+            }
+            // The catalog that comes may have it.
+            _ => shop.wanted = Some(sku),
+        }
+    }
+
     fn shop_input_now(&mut self, input: ShopInput) -> Vec<Effect> {
+        if !matches!(input, ShopInput::InView { .. } | ShopInput::Wished(_)) {
+            self.state.shop.not_sold = false;
+        }
         match input {
-            ShopInput::Point(sku) => {
-                self.state.shop.pointed = sku;
+            ShopInput::Open(sku) => {
+                let home = Action::Navigate(Navigation::DirectMessages);
+                let mut effects = self.dispatch(home);
+                effects.extend(self.dispatch(Action::OpenDmScreen(DmScreen::Shop)));
+                // Already open, its catalog may be old or have failed.
+                effects.extend(self.shop_input_now(ShopInput::Load));
+                self.state.shop.wanted = Some(sku);
+                effects
+            }
+            ShopInput::Wished(urls) => {
+                let was = std::mem::replace(&mut self.state.shop.wished, urls);
+                let wished = &self.state.shop.wished;
+                let gone: Vec<String> = was
+                    .into_iter()
+                    .filter(|url| !wished.contains(url))
+                    .collect();
+                self.let_go_unless_shown(gone);
+                vec![]
+            }
+            ShopInput::InView { cards, near } => {
+                self.state.shop.in_view = cards;
+                self.state.shop.near = near;
                 vec![]
             }
             ShopInput::Load | ShopInput::Reload => {
@@ -510,7 +630,12 @@ impl Application {
                     .as_ref()
                     .is_some_and(|checkout| checkout.stage != CheckoutStage::Sending)
                 {
-                    shop.checkout = None;
+                    let kept = shop.checkout.take().filter(|checkout| {
+                        matches!(checkout.stage, CheckoutStage::Failed { unsure: true, .. })
+                    });
+                    if kept.is_some() {
+                        shop.unsure = kept;
+                    }
                 }
                 vec![]
             }
@@ -554,6 +679,16 @@ impl Application {
             .find(|method| !method.invalid)
             .map(|method| method.id.clone());
         shop.details = None;
+        if let Some(kept) = shop
+            .unsure
+            .take_if(|kept| kept.sku == sku && kept.pay == pay && kept.gift == gift)
+        {
+            shop.checkout = Some(kept);
+            return match pay {
+                ShopPay::Money => self.preview_checkout(),
+                ShopPay::Orbs => vec![],
+            };
+        }
         shop.checkout = Some(Checkout {
             sku,
             pay,
@@ -700,6 +835,10 @@ impl Application {
     /// Reads the Shop's catalog ahead, once a session, a little after
     /// Discord connects (the backend waits), so the Shop opens at once:
     /// not in the preview, nor once the Shop has read it itself.
+    #[cfg_attr(
+        not(feature = "discord"),
+        allow(dead_code, reason = "only Discord uses it")
+    )]
     pub(super) fn precache_shop(&mut self) -> Vec<Effect> {
         let shop = &mut self.state.shop;
         if self.state.preview
@@ -834,6 +973,21 @@ impl Application {
             }
         }
     }
+}
+
+/// The preview's wishlist: what its Shop sells.
+pub(super) fn preview_wishlist() -> Vec<crate::chat::WishlistItem> {
+    let ShopCatalog {
+        categories, owned, ..
+    } = preview_catalog();
+    categories
+        .into_iter()
+        .flat_map(|category| category.products)
+        .map(|product| crate::chat::WishlistItem {
+            owned: owned.contains(&product.sku),
+            product,
+        })
+        .collect()
 }
 
 /// The preview's Shop: a few products, owned and not, priced in euros and

@@ -422,6 +422,14 @@ impl<T> Loaded<T> {
             Err(error) => self.error = Some(error),
         }
     }
+
+    /// No answer can come any more: a read under way fails, or another
+    /// would never start.
+    pub(super) fn stopped(&mut self) {
+        if self.loading {
+            self.finish(Err(STOPPED.into()));
+        }
+    }
 }
 
 /// The account's settings as Account Info, Password & Security and Account
@@ -981,17 +989,23 @@ impl Application {
         }
     }
 
+    /// Discord's answer to agreeing to its new terms: once taken, its
+    /// USER_REQUIRED_ACTION_UPDATE ends the banner.
+    pub(super) fn agreements_accepted(&mut self, result: Result<(), String>) {
+        self.state.accepting_agreements = false;
+        if let Err(error) = result {
+            self.state.notice = Some(error);
+        }
+    }
+
     /// What Discord answered a dialog's step with: the next step, or the
     /// dialog closes with what changed said under the account's card, and
     /// what Discord says of the account is read again. A disabled or
     /// deleted account signs out; a page to go on in opens in the browser.
     pub(super) fn account_changed(&mut self, result: Result<AccountAnswer, String>) -> Vec<Effect> {
-        // The agreement to Discord's new terms, which no dialog sent: once
-        // taken, Discord's USER_REQUIRED_ACTION_UPDATE ends the banner.
-        if std::mem::take(&mut self.state.accepting_agreements) {
-            if let Err(error) = result {
-                self.state.notice = Some(error);
-            }
+        // A login turned down as its dialog closed: another dialog's own
+        // answer, or one owed, is still to come.
+        if matches!(result, Ok(AccountAnswer::LoginTurnedDown)) {
             return vec![];
         }
         let security = &mut self.state.security;
@@ -1002,7 +1016,7 @@ impl Application {
         let Some(editor) = security.editor.as_mut() else {
             return vec![];
         };
-        let was_busy = std::mem::replace(&mut editor.busy, false);
+        editor.busy = false;
         let answer = match result {
             Ok(answer) => answer,
             Err(error) => {
@@ -1036,9 +1050,6 @@ impl Application {
                 editor.token = Some(handshake);
                 editor.step = Some(Step::Code);
             }
-            // A login turned down as its dialog closed: the next dialog's
-            // own answer is still to come.
-            (_, _, AccountAnswer::LoginTurnedDown) => editor.busy = was_busy,
             (Some(Dialog::BackupCodes), _, AccountAnswer::BackupNonce(nonce)) => {
                 editor.token = Some(nonce);
                 editor.step = Some(Step::Code);
@@ -1068,6 +1079,9 @@ impl Application {
             }
             (Some(Dialog::DisableAccount | Dialog::DeleteAccount), _, AccountAnswer::Done) => {
                 security.editor = None;
+                // A message on its way can't hold up signing out: its
+                // account is gone.
+                self.state.sending = None;
                 return self.logout();
             }
             (Some(editing), _, AccountAnswer::Done) => {

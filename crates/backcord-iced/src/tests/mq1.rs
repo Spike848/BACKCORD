@@ -187,6 +187,7 @@ fn fake_messages_show_here_and_send_nothing() {
 #[test]
 fn image_commands_send_a_pictures_link() {
     let (mut app, _folder) = in_general(vec![said("e:1", "ann", "first")]);
+    app.client.gone = true;
     assert_eq!(
         enter(&mut app, "/img meme drake | a | b"),
         ["/img meme drake | a | b"]
@@ -238,12 +239,15 @@ fn upload_details_say_how_fast_the_files_go() {
             dimensions: None,
             preview: None,
             preview_failed: false,
+            placeholder: None,
+            shown_size: None,
             placement: Default::default(),
             spoiler: false,
             video: false,
             gif: None,
             url: None,
             description: None,
+            ..Default::default()
         }];
         message
     };
@@ -363,6 +367,7 @@ fn image_markup_marks_a_waiting_picture_and_replaces_it() {
         crate::modify_attachment::Event::Open(false, 0),
     ));
     assert!(!shows(&app, "Crop and Draw…"));
+    assert!(shows(&app, "Crop and Rotate…"), "it still cuts and turns");
     set(&mut app, Setting::On(Mq1::ImageMarkup, true));
     assert!(shows(&app, "Crop and Draw…"));
     let markup = |app: &mut App, event: Markup| {
@@ -385,6 +390,23 @@ fn image_markup_marks_a_waiting_picture_and_replaces_it() {
     assert_eq!(shown.marks[0].mark, Mark::Crop);
     markup(&mut app, Markup::Undo);
     assert_eq!(app.mq1.markup.as_ref().expect("open").marks.len(), 1);
+    // Turned, the marks go with the picture; Rotate three times more, back.
+    markup(&mut app, Markup::Rotate);
+    let shown = app.mq1.markup.as_ref().expect("open");
+    assert_eq!(shown.turn.quarters, 1);
+    assert_eq!(
+        (shown.marks[0].from, shown.marks[0].to),
+        ((1.0, 0.0), (0.0, 0.5))
+    );
+    for _ in 0..3 {
+        markup(&mut app, Markup::Rotate);
+    }
+    let shown = app.mq1.markup.as_ref().expect("open");
+    assert_eq!(shown.turn, Default::default());
+    assert_eq!(
+        (shown.marks[0].from, shown.marks[0].to),
+        ((0.0, 0.0), (0.5, 1.0))
+    );
     // Saved: the cut picture is where the original was.
     let marks = app.mq1.markup.as_ref().expect("open").marks.clone();
     let written = Sheet::open(&picture)
@@ -399,5 +421,20 @@ fn image_markup_marks_a_waiting_picture_and_replaces_it() {
     assert_eq!(staged.len(), 2);
     assert_eq!(staged[0].path, written);
     assert_eq!(staged[0].description, "A blank sheet", "it stays described");
+    assert_eq!(staged[1].name, "notes.txt");
+    // A marked picture that can't go leaves the original where it was.
+    markup(&mut app, Markup::Open(false, 0));
+    markup(
+        &mut app,
+        Markup::Opened(written.clone(), Some(Arc::new(Sheet::blank(100, 100)))),
+    );
+    markup(
+        &mut app,
+        Markup::Saved(written.clone(), Some(folder.path().join("missing.png"))),
+    );
+    let staged = app.client.state().staged();
+    assert_eq!(staged.len(), 2);
+    assert_eq!(staged[0].path, written);
+    assert_eq!(staged[0].description, "A blank sheet");
     assert_eq!(staged[1].name, "notes.txt");
 }

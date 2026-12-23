@@ -11,7 +11,7 @@ use backcord_core::{
 };
 use iced::{
     Alignment, Element, Length, Padding, Point, Size,
-    widget::{button, column, container, mouse_area, row, text, tooltip},
+    widget::{button, column, container, mouse_area, row, tooltip},
 };
 
 use crate::{
@@ -105,7 +105,10 @@ impl Account {
 fn custom_words(status: &CustomStatus) -> (String, Option<String>) {
     let text = status.text.trim();
     match (&status.emoji, &status.emoji_id) {
-        (_, Some(id)) => (one_line(text), backcord_core::discord::emoji_picture(id)),
+        (_, Some(id)) => (
+            one_line(text),
+            backcord_core::discord::custom_emoji_picture(id, status.emoji_animated),
+        ),
         (Some(emoji), None) if text.is_empty() => (emoji.clone(), None),
         (Some(emoji), None) => (one_line(&format!("{emoji} {text}")), None),
         (None, None) => (one_line(text), None),
@@ -117,7 +120,15 @@ pub fn account(state: &AppState) -> Account {
     // The profile's name, else the account's id with a Matrix id's server
     // left off.
     let id = state.account.as_deref().unwrap_or("Preview");
-    let name = state.account_name.as_deref().unwrap_or_else(|| {
+    // A name that draws nothing (kept from before, or typed so) would leave
+    // the card and Settings' column with no name: the username shows there.
+    let blank = backcord_core::backcord_discord::ready::blank_name;
+    let name = match state.account_name.as_deref() {
+        Some(name) if !blank(name) => Some(name),
+        Some(_) => state.account_username.as_deref(),
+        None => None,
+    };
+    let name = name.unwrap_or_else(|| {
         id.strip_prefix('@')
             .and_then(|rest| rest.split_once(':'))
             .map_or(id, |(local, _)| local)
@@ -231,12 +242,18 @@ pub fn update(app: &mut App, event: Event) -> iced::Task<Message> {
             return iced::Task::none();
         }
         Event::Mute if app.account.in_call => {
+            if app.account.muted {
+                crate::call::explain_server(app);
+            }
             app.client
                 .dispatch(backcord_core::application::Action::Voice(
                     voice::Command::Mute(!app.account.muted),
                 ));
         }
         Event::Deafen if app.account.in_call => {
+            if app.account.deafened {
+                crate::call::explain_server(app);
+            }
             app.client
                 .dispatch(backcord_core::application::Action::Voice(
                     voice::Command::Deafen(!app.account.deafened),
@@ -281,6 +298,14 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     if let Some(suggestion) = crate::call::new_device::view(ctx) {
         body = body.push(suggestion).push(bar(edge, Length::Fill, 1));
     }
+    // The Quest bar on the card's side toward the lists, so the account's
+    // row stays where what opens from it is placed.
+    let quest = crate::quest_bar::view(ctx);
+    let top = crate::free_layout::card_top(ctx.layout);
+    let (over, under) = if top { (None, quest) } else { (quest, None) };
+    if let Some(quest) = over {
+        body = body.push(quest).push(bar(edge, Length::Fill, 1));
+    }
     // Free Layout may float the dock apart (`free_layout::voice_card`).
     let dock = if crate::free_layout::voice_apart(ctx.layout) {
         None
@@ -291,7 +316,10 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     if let Some(dock) = dock {
         body = body.push(dock).push(bar(edge, Length::Fill, 1));
     }
-    let body = body.push(account_row(ctx, docked));
+    let mut body = body.push(account_row(ctx, docked));
+    if let Some(quest) = under {
+        body = body.push(bar(edge, Length::Fill, 1)).push(quest);
+    }
     container(
         container(container(body).padding(1).clip(true)).style(move |_| container::Style {
             background: Some(ground.into()),
@@ -335,7 +363,7 @@ fn account_row<'a>(ctx: crate::ctx::Ctx<'a>, docked: bool) -> Element<'a, Messag
         Face::new(account.avatar.as_deref(), &account.name, AVATAR)
             .round()
             .ring(speaking_ring(ctx, account))
-            .decoration(decoration, pointed)
+            .decoration(decoration, true)
             .dot(
                 account
                     .presence
@@ -344,17 +372,18 @@ fn account_row<'a>(ctx: crate::ctx::Ctx<'a>, docked: bool) -> Element<'a, Messag
     );
     let face = ring_and_dot(ctx, account, face);
     let second: Element<'a, Message> = if pointed && !account.username.is_empty() {
-        text(account.username.as_str())
+        crate::elide::elide(account.username.as_str())
             .size(12)
             .color(theme.secondary)
-            .wrapping(text::Wrapping::None)
             .into()
     } else {
         let words = ctx.status_line(
             &account.status,
             StatusInk {
                 ink: theme.secondary,
-                ..StatusInk::under_name(ctx.look.theme, 1.0)
+                // Moving always, not only under the pointer: pointed at,
+                // the username takes its place.
+                ..StatusInk::under_name(ctx.look.theme, 1.0).playing(true)
             },
         );
         // In a call, Discord's small speaker first, in the call's green.
@@ -374,11 +403,10 @@ fn account_row<'a>(ctx: crate::ctx::Ctx<'a>, docked: bool) -> Element<'a, Messag
     let names = mouse_area(
         container(
             column![
-                text(account.name.as_str())
+                crate::elide::elide(account.name.as_str())
                     .size(14)
                     .font(BOLD)
-                    .color(theme.text)
-                    .wrapping(text::Wrapping::None),
+                    .color(theme.text),
                 second
             ]
             .spacing(1)
@@ -569,14 +597,14 @@ fn account_row<'a>(ctx: crate::ctx::Ctx<'a>, docked: bool) -> Element<'a, Messag
     .padding([0.0, PAD])
     .height(ROW)
     .align_y(Alignment::Center);
-    // The account's nameplate covers the row to the card's edge, brighter
-    // and playing under the pointer: its foot's corners (and its top's,
+    // The account's nameplate covers the row to the card's edge, playing,
+    // and brighter under the pointer: its foot's corners (and its top's,
     // with no call above it) are those inside the card's edge.
     let inside = inside_edge();
     let top = if docked { 0.0 } else { inside };
     let corners = [top, top, inside, inside];
     let size = Size::new(row_width(ctx.layout), ROW);
-    match crate::members::account_plate_covering(ctx, size, corners, pointed, pointed) {
+    match crate::members::account_plate_covering(ctx, size, corners, pointed, true) {
         Some((plate, palette)) => PlateRow::new(card, Some(plate), palette, ground, 0.0, 1.0)
             .account()
             .corners(corners)
@@ -740,7 +768,7 @@ fn ring_and_dot<'a>(
     if account.presence.is_none() {
         let ink = match account.dot {
             Dot::Preview => theme.accent,
-            Dot::Online => theme.live,
+            Dot::Online => crate::style::good(theme),
             Dot::Offline => theme.faint,
         };
         let ground = theme.raised;

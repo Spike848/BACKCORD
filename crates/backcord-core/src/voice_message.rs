@@ -1,30 +1,43 @@
-//! The voice message playing in the conversation view. Its recording, a
-//! small Ogg Opus file, downloads whole, then decodes a packet at a time on
-//! a thread of its own as it plays on the speakers chosen for calls, as
-//! fast and loud as the person chose, from wherever they move it to. At its
-//! end it goes back to the start, kept to play again. One plays at a time;
+//! The voice message, or sound file, playing in the conversation view. It
+//! plays as it downloads, from its first bytes on, and from wherever it's moved
+//! to before the rest is there ([`crate::playback::download`]); what came of it
+//! stays for a while to play again ([`crate::played`]). It decodes a packet at
+//! a time on a thread of its own as it plays on the speakers chosen for calls,
+//! as fast and loud as the person chose. At its end it goes back to the start,
+//! kept to play again. One plays at a time;
 //! dropping it stops it and lets its recording go. A screen BACKCORD shares
 //! with its sound hears it too ([`crate::stream_media`]).
 
 use std::{
     future::Future,
-    io::Cursor,
+    io::{Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicU32, Ordering::Relaxed},
+        atomic::{
+            AtomicBool, AtomicU32,
+            Ordering::{Relaxed, SeqCst},
+        },
         mpsc,
     },
     time::Duration,
 };
 
 use anyhow::{Context, Result};
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use backcord_discord::api::FilePart;
+use futures_util::Stream;
+use tokio::{
+    sync::mpsc::{UnboundedReceiver, UnboundedSender},
+    task::JoinHandle,
+};
 
 use crate::{
-    audio_io::{Output, RATE},
+    audio_io::{LastingOutput, RATE},
     chat::{VoicePlayback, VoiceTuning},
-    video::Video,
-    video_player::Resampler,
+    played::{Played, Reach},
+    stream_worker::Control as Arrival,
+    video::{Source, Video},
+    video_player::{Download, Progress, Resampler},
 };
 
 /// How often the time played goes to the UI as it plays.
@@ -53,7 +66,7 @@ enum Control {
 /// What the player's download and thread tell it.
 #[derive(Debug, PartialEq)]
 pub enum Report {
-    /// The recording downloaded and started playing; how long it is, when
+    /// Enough of the recording downloaded to play it; how long it is, when
     /// its file says.
     Loaded(Option<u64>),
     /// It has played this many milliseconds.
@@ -68,10 +81,14 @@ pub enum Report {
 }
 
 /// How fast and loud it plays, which the person may change as it plays: an
-/// [`f32`] each, by its bits; muted, it plays at no volume.
+/// [`f32`] each, by its bits; muted, it plays at no volume. And what makes its
+/// thread give up waiting for bytes that haven't arrived.
 struct Tuning {
     speed: AtomicU32,
     volume: AtomicU32,
+    /// Set when it moves elsewhere, or stops.
+    interrupt: Arc<AtomicBool>,
+    stopped: AtomicBool,
 }
 
 impl Tuning {
@@ -79,6 +96,29 @@ impl Tuning {
         Self {
             speed: AtomicU32::new(tuning.speed.to_bits()),
             volume: AtomicU32::new(Self::volume(tuning).to_bits()),
+            interrupt: Arc::new(AtomicBool::new(false)),
+            stopped: AtomicBool::new(false),
+        }
+    }
+
+    fn stop(&self) {
+        self.stopped.store(true, SeqCst);
+        self.interrupt.store(true, SeqCst);
+    }
+
+    fn stopped(&self) -> bool {
+        self.stopped.load(SeqCst)
+    }
+
+    fn interrupted(&self) -> bool {
+        self.interrupt.load(SeqCst)
+    }
+
+    /// Lets reads wait again after an interruption, unless it stopped.
+    fn resume(&self) {
+        self.interrupt.store(false, SeqCst);
+        if self.stopped() {
+            self.interrupt.store(true, SeqCst);
         }
     }
 
@@ -105,6 +145,109 @@ impl Tuning {
     }
 }
 
+/// A recording to play: a file still downloading, or one on this device.
+pub(crate) struct Recording {
+    path: PathBuf,
+    progress: Arc<Progress>,
+    /// What downloads it, and keeps its file.
+    download: Option<(Arc<Played>, JoinHandle<()>)>,
+}
+
+impl Recording {
+    /// The whole file at `path`.
+    pub(crate) fn on_disk(path: &Path) -> Result<Self> {
+        let size = std::fs::metadata(path)
+            .context("could not read the recording")?
+            .len();
+        Ok(Self {
+            path: path.to_path_buf(),
+            progress: Arc::new(Progress::whole(size)),
+            download: None,
+        })
+    }
+
+    /// Starts downloading what's missing of `file`, as
+    /// [`crate::playback::download`] does.
+    pub(crate) fn downloading<F, P, S, B>(
+        file: Arc<Played>,
+        warming: Option<JoinHandle<()>>,
+        size: Option<u64>,
+        reach: Reach,
+        fetch: F,
+    ) -> Result<Self>
+    where
+        F: FnMut(u64, Option<u64>) -> P + Send + 'static,
+        P: Future<Output = Result<FilePart<S>>> + Send,
+        S: Stream<Item = Result<B>> + Unpin + Send,
+        B: std::ops::Deref<Target = [u8]> + Send,
+    {
+        let (ask, needed) = tokio::sync::mpsc::unbounded_channel();
+        let (tell, mut told) = tokio::sync::mpsc::unbounded_channel();
+        let size = file.size().or(size);
+        let progress = Arc::new(Progress::asking(size, ask));
+        let download =
+            crate::playback::download(file.clone(), warming, size, reach, fetch, (needed, tell))?;
+        let hearing = progress.clone();
+        tokio::spawn(async move {
+            let mut ended = false;
+            while let Some(arrival) = told.recv().await {
+                ended |= matches!(arrival, Arrival::Downloaded { .. });
+                hearing.hear(&arrival);
+            }
+            // Stopped before its end: nothing more comes.
+            if !ended {
+                hearing.hear(&Arrival::Downloaded { size: None });
+            }
+        });
+        Ok(Self {
+            path: file.path().to_path_buf(),
+            progress,
+            download: Some((file, download)),
+        })
+    }
+
+    /// Opens it, giving up when `tuning` is interrupted. With its length
+    /// `known`, its end isn't read for it, which may not be there yet.
+    fn open(&self, tuning: &Tuning, known: bool) -> Result<Video<'static>> {
+        let hidden = Arc::new(AtomicBool::new(known));
+        let video = Video::open_sound(Unsized {
+            file: Download::open(&self.path, self.progress.clone(), tuning.interrupt.clone())?,
+            hidden: hidden.clone(),
+        })
+        .context("not a sound BACKCORD can play")?;
+        hidden.store(false, Relaxed);
+        Ok(video)
+    }
+}
+
+/// A file whose size isn't told while it's `hidden`: FFmpeg reads an Ogg
+/// file's end for its length only when it knows where that is.
+struct Unsized {
+    file: Download,
+    hidden: Arc<AtomicBool>,
+}
+
+impl Read for Unsized {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.file.read(buffer)
+    }
+}
+
+impl Seek for Unsized {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.file.seek(to)
+    }
+}
+
+impl Source for Unsized {
+    fn size(&mut self) -> Option<u64> {
+        if self.hidden.load(Relaxed) {
+            return None;
+        }
+        self.file.size()
+    }
+}
+
 pub struct Player {
     pub playback: VoicePlayback,
     /// Plays, pauses or moves it; dropping it stops it.
@@ -114,57 +257,61 @@ pub struct Player {
     /// Moves its thread hasn't made yet, whose positions before them are
     /// out of date.
     moves: usize,
-    download: tokio::task::JoinHandle<()>,
+    download: Option<(Arc<Played>, JoinHandle<()>)>,
 }
 
 impl Drop for Player {
     fn drop(&mut self) {
-        self.download.abort();
+        self.tuning.stop();
+        if let Some((_, download)) = &self.download {
+            download.abort();
+        }
     }
 }
 
 impl Player {
-    /// Starts downloading `playback`'s recording with `download`, then plays
-    /// it from the start on `speakers`, tuned as `tuning` says; or with
-    /// `paused_at`, waits there paused.
-    pub fn start<F>(
+    /// Plays `playback`'s `recording` from the start on `speakers` as it
+    /// downloads, tuned as `tuning` says; or with `paused_at`, waits there
+    /// paused.
+    pub(crate) fn start(
         playback: VoicePlayback,
         speakers: Option<String>,
         tuning: VoiceTuning,
         paused_at: Option<u64>,
-        download: F,
-    ) -> Self
-    where
-        F: Future<Output = Result<Vec<u8>>> + Send + 'static,
-    {
+        mut recording: Recording,
+    ) -> Self {
         let (control, controls) = mpsc::channel();
         let tuning = Arc::new(Tuning::new(tuning));
         let tuned = tuning.clone();
         let (reported, reports) = tokio::sync::mpsc::unbounded_channel();
-        let download = tokio::spawn(async move {
-            let data = match download.await {
-                Ok(data) => data,
-                Err(error) => {
+        let download = recording.download.take();
+        let known = playback.duration_ms.is_some();
+        let failed = reported.clone();
+        let started = std::thread::Builder::new()
+            .name("backcord-voice-message".into())
+            .spawn(move || {
+                let open = || recording.open(&tuned, known);
+                let speakers = speakers.as_deref();
+                let failed = || recording.progress.has_failed();
+                let played = play_on(
+                    open, &failed, speakers, &controls, &tuned, &reported, paused_at,
+                );
+                if let Err(error) = played {
                     tracing::warn!(
                         error = format!("{error:#}"),
-                        "could not download a voice message"
+                        "could not play a voice message"
                     );
-                    let _ = reported.send(Report::Failed(
-                        "BACKCORD couldn't download this voice message.",
-                    ));
-                    return;
+                    let _ = reported.send(Report::Failed(if failed() {
+                        "BACKCORD couldn't download this voice message."
+                    } else {
+                        "BACKCORD couldn't play this voice message."
+                    }));
                 }
-            };
-            let started = std::thread::Builder::new()
-                .name("backcord-voice-message".into())
-                .spawn(move || {
-                    let speakers = speakers.as_deref();
-                    play_on(&data, speakers, &controls, &tuned, &reported, paused_at);
-                });
-            if let Err(error) = started {
-                tracing::warn!(%error, "could not start a voice message");
-            }
-        });
+            });
+        if let Err(error) = started {
+            tracing::warn!(%error, "could not start a voice message");
+            let _ = failed.send(Report::Failed("BACKCORD couldn't play this voice message."));
+        }
         Self {
             playback: VoicePlayback {
                 loading: true,
@@ -197,6 +344,11 @@ impl Player {
         self.playback.position_ms = at_ms;
         self.moves += 1;
         let _ = self.control.send(Control::Move(at_ms));
+        // A wait for bytes elsewhere gives way to it; while it still opens,
+        // which that would fail, the move is taken once it's open.
+        if !self.playback.loading {
+            self.tuning.interrupt.store(true, SeqCst);
+        }
     }
 
     /// Waits for news of it. Cancel safe.
@@ -245,7 +397,7 @@ trait Speakers {
     fn latency(&self) -> Duration;
 }
 
-impl Speakers for Output<i16> {
+impl Speakers for LastingOutput<i16> {
     fn write(&mut self, samples: &[i16]) -> Result<()> {
         // Audio Scope draws it.
         crate::mp3_scope::feed(samples);
@@ -256,28 +408,32 @@ impl Speakers for Output<i16> {
                 .iter()
                 .map(|&sample| f32::from(sample) / -f32::from(i16::MIN)),
         );
-        Output::write(self, samples)
+        // Speakers that go away as it plays, such as headphones, leave it
+        // playing on the default ones rather than ending it.
+        LastingOutput::write(self, samples);
+        Ok(())
     }
 
     fn latency(&self) -> Duration {
-        Output::latency(self)
+        LastingOutput::latency(self)
     }
 }
 
-/// The player's thread: plays the recording, from the start each time it's
-/// played after its end, or paused where it's moved to then, until the
-/// player is dropped. The speakers are open only while it plays or pauses.
+/// The player's thread: plays what `open` opens, whose download `failed`
+/// tells of, from the start each time it's played after its end, or paused
+/// where it's moved to then, until the player is dropped. The speakers are open only while it plays or pauses.
 fn play_on(
-    data: &[u8],
+    open: impl Fn() -> Result<Video<'static>>,
+    failed: &dyn Fn() -> bool,
     speakers: Option<&str>,
     controls: &mpsc::Receiver<Control>,
     tuning: &Tuning,
     reports: &UnboundedSender<Report>,
     mut paused_at: Option<u64>,
-) {
+) -> Result<()> {
     loop {
         // Little queued, so pausing is heard at once.
-        let played = Output::<i16>::open_or_default(
+        let played = LastingOutput::<i16>::open(
             speakers,
             "Voice message",
             RATE,
@@ -286,26 +442,18 @@ fn play_on(
         )
         .context("could not open the speakers")
         .and_then(|mut output| {
-            let ended = play(data, &mut output, controls, tuning, reports, paused_at)?;
+            let ended = play(&open, &mut output, controls, tuning, reports, paused_at)?;
             if ended {
-                output.drain().context("could not finish playing")?;
+                output.drain();
+                // It ended where its download did.
+                anyhow::ensure!(!failed(), "the download failed");
             }
             Ok(ended)
-        });
-        match played {
-            Ok(true) => {
-                let _ = reports.send(Report::Finished);
-            }
-            Ok(false) => return,
-            Err(error) => {
-                tracing::warn!(
-                    error = format!("{error:#}"),
-                    "could not play a voice message"
-                );
-                let _ = reports.send(Report::Failed("BACKCORD couldn't play this voice message."));
-                return;
-            }
+        })?;
+        if !played {
+            return Ok(());
         }
+        let _ = reports.send(Report::Finished);
         paused_at = loop {
             match controls.recv() {
                 Ok(Control::Play(true)) => break None,
@@ -314,25 +462,34 @@ fn play_on(
                     let _ = reports.send(Report::Moved(at));
                     break Some(at);
                 }
-                Err(_) => return,
+                Err(_) => return Ok(()),
             }
         };
     }
 }
 
-/// Decodes `data` a packet at a time into `speakers`, pausing, playing and
-/// moving as `controls` says, at the speed and volume `tuning` has at each
-/// packet; with `paused_at`, it starts there paused. True once it played to
+/// Decodes what `open` opens a packet at a time into `speakers`, pausing,
+/// playing and moving as `controls` says, at the speed and volume `tuning`
+/// has at each packet; with `paused_at`, it starts there paused. True once it played to
 /// its end; false when the player was dropped.
-fn play(
-    data: &[u8],
+fn play<'a>(
+    open: impl Fn() -> Result<Video<'a>>,
     speakers: &mut impl Speakers,
     controls: &mpsc::Receiver<Control>,
     tuning: &Tuning,
     reports: &UnboundedSender<Report>,
     paused_at: Option<u64>,
 ) -> Result<bool> {
-    let mut file = Video::open_sound(Cursor::new(data)).context("not a sound BACKCORD can play")?;
+    let mut file = loop {
+        tuning.resume();
+        match open() {
+            Ok(file) => break file,
+            Err(_) if tuning.stopped() => return Ok(false),
+            // A move came as it opened; it's made once it's open.
+            Err(_) if tuning.interrupted() => {}
+            Err(error) => return Err(error),
+        }
+    };
     let (rate, channels) = file.sound.context("the file has no sound")?;
     let mut resampler = Resampler::new(rate, channels);
     let mut tempo = Tempo::new();
@@ -348,17 +505,46 @@ fn play(
     let mut moving = paused_at;
     // Since a move, the time before which what's decoded is left out.
     let mut from = None;
+    // Whether another move, or stopping, interrupted a move.
+    let mut astray = false;
     loop {
-        if let Some(at) = moving.take() {
-            file.seek(at.saturating_sub(PREROLL_MS))?;
+        if let Some(mut at) = moving.take() {
+            tuning.resume();
+            // Only the last of several moves, as dragging makes, is worth
+            // going to: the seek below waits for its bytes to download, and
+            // the moves waiting here would no longer interrupt it.
+            while let Ok(control) = controls.try_recv() {
+                match control {
+                    Control::Play(play) => playing = play,
+                    Control::Move(next) => {
+                        let _ = reports.send(Report::Moved(next));
+                        at = next;
+                    }
+                }
+            }
+            astray = false;
+            if let Err(error) = file.seek(at.saturating_sub(PREROLL_MS)) {
+                if !tuning.interrupted() {
+                    return Err(error);
+                }
+                astray = true;
+            }
             resampler.reset();
             tempo = Tempo::new();
             through = at as f64 * f64::from(RATE) / 1000.0;
             reported = at;
             from = Some(at);
         }
-        let Some(time) = file.decode_sound()? else {
-            break;
+        let decoded = file.decode_sound();
+        if tuning.stopped() {
+            return Ok(false);
+        }
+        let interrupted = astray || (tuning.interrupted() && !matches!(decoded, Ok(Some(_))));
+        let time = match decoded {
+            _ if interrupted => None,
+            Ok(Some(time)) => time,
+            Ok(None) => break,
+            Err(error) => return Err(error),
         };
         // Paused, it waits until told to play on: what's queued, 100 ms at
         // most, plays out. A move goes there before anything more.
@@ -382,6 +568,10 @@ fn play(
                     moving = Some(at);
                 }
             }
+        }
+        // Interrupted by a move made already, it goes on from where it was.
+        if interrupted && moving.is_none() {
+            moving = Some(millis(through));
         }
         if moving.is_some() {
             continue;
@@ -432,7 +622,7 @@ fn louder(frames: &[[f32; 2]], gain: f32, samples: &mut Vec<i16>) {
         frames
             .iter()
             .flatten()
-            .map(|sample| ((sample * gain).clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16),
+            .map(|sample| ((sample * gain).clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16),
     );
 }
 
@@ -552,6 +742,112 @@ impl Tempo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Plays `data`, all there.
+    fn play(
+        data: &[u8],
+        speakers: &mut impl Speakers,
+        controls: &mpsc::Receiver<Control>,
+        tuning: &Tuning,
+        reports: &UnboundedSender<Report>,
+        paused_at: Option<u64>,
+    ) -> Result<bool> {
+        let open = || Video::open_sound(std::io::Cursor::new(data)).context("not a sound");
+        super::play(open, speakers, controls, tuning, reports, paused_at)
+    }
+
+    /// What the player tells next, which it does within seconds.
+    fn next(reports: &mut UnboundedReceiver<Report>) -> Report {
+        for _ in 0..1_000 {
+            if let Ok(report) = reports.try_recv() {
+                return report;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the player told nothing");
+    }
+
+    /// The recording as a file of which only `there` bytes arrived, and the
+    /// bytes it's waited for at.
+    fn arriving(there: u64) -> (tempfile::NamedTempFile, Recording, UnboundedReceiver<u64>) {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let data = recording();
+        std::fs::write(file.path(), &data).unwrap();
+        let (ask, asked) = tokio::sync::mpsc::unbounded_channel();
+        let size = Some(data.len() as u64);
+        let progress = Arc::new(Progress::asking(size, ask));
+        progress.hear(&Arrival::Arrived {
+            from: 0,
+            to: there,
+            size,
+        });
+        let recording = Recording {
+            path: file.path().to_path_buf(),
+            progress,
+            download: None,
+        };
+        (file, recording, asked)
+    }
+
+    /// Plays `recording`, its length known, on a thread of its own: whether
+    /// it ended, and how many samples played.
+    fn playing(
+        recording: Recording,
+        controls: mpsc::Receiver<Control>,
+        tuning: Arc<Tuning>,
+        reported: UnboundedSender<Report>,
+    ) -> std::thread::JoinHandle<(bool, usize)> {
+        std::thread::spawn(move || {
+            let mut speakers = Kept::default();
+            let open = || recording.open(&tuning, true);
+            let ended = super::play(open, &mut speakers, &controls, &tuning, &reported, None);
+            (ended.unwrap(), speakers.0.len())
+        })
+    }
+
+    #[test]
+    fn plays_before_its_file_is_whole_and_stops_as_it_waits() {
+        let size = recording().len() as u64;
+        for whole in [true, false] {
+            let (_file, recording, _asked) = arriving(size * 3 / 4);
+            let progress = recording.progress.clone();
+            let (_control, controls) = mpsc::channel();
+            let (reported, mut reports) = tokio::sync::mpsc::unbounded_channel();
+            let tuning = Arc::new(normal());
+            let thread = playing(recording, controls, tuning.clone(), reported);
+            assert!(matches!(next(&mut reports), Report::Loaded(_)));
+            assert!(
+                matches!(next(&mut reports), Report::Position(_)),
+                "it plays with part of its file"
+            );
+            if whole {
+                progress.hear(&Arrival::Downloaded { size: Some(size) });
+                let (ended, samples) = thread.join().unwrap();
+                assert!(ended && samples > RATE as usize * 3, "{samples}");
+            } else {
+                tuning.stop();
+                assert!(!thread.join().unwrap().0);
+            }
+        }
+    }
+
+    #[test]
+    fn moves_as_it_waits_for_its_file() {
+        let size = recording().len() as u64;
+        let (_file, recording, mut asked) = arriving(size * 3 / 4);
+        let progress = recording.progress.clone();
+        let (control, controls) = mpsc::channel();
+        let (reported, mut reports) = tokio::sync::mpsc::unbounded_channel();
+        let tuning = Arc::new(normal());
+        let thread = playing(recording, controls, tuning.clone(), reported);
+        assert!(asked.blocking_recv().is_some());
+        control.send(Control::Move(1500)).unwrap();
+        tuning.interrupt.store(true, SeqCst);
+        // It takes the move before the rest of the file comes.
+        while next(&mut reports) != Report::Moved(1500) {}
+        progress.hear(&Arrival::Downloaded { size: Some(size) });
+        assert!(thread.join().unwrap().0);
+    }
 
     /// Speakers that keep what they're given, at once.
     #[derive(Default)]

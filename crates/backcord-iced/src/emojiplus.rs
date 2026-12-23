@@ -640,7 +640,7 @@ pub fn with_emotes(body: &mut Body) {
         }
     }
     if any {
-        body.jumbo = crate::markdown::only_emoji(&body.plain().replace(EMOJI_MARK, "🙂"));
+        body.jumbo = crate::markdown::is_jumbo(body);
     }
 }
 

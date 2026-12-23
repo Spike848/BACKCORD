@@ -494,7 +494,7 @@ pub fn view<'a>(scan: Option<&'a Scan>, ctx: Ctx<'a>) -> Option<Element<'a, Mess
                     block = block.push(
                         text(t(format!("Where it was taken: {lat:.5}, {lon:.5}")))
                             .size(13)
-                            .color(theme.danger),
+                            .color(theme.danger_text),
                     );
                     if let Some(link) = report.map_link() {
                         block = block.push(action(

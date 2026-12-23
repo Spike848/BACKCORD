@@ -575,19 +575,19 @@ fn act(app: &mut App, chosen: Act) -> Task<Message> {
         }
         Act::Restart => app.update(Message::Shell(crate::shell::Event::Restart)),
         Act::RecordMic => {
-            let notice = match app.mic_recording.take() {
-                Some(recording) => save_mic_recording(recording),
-                None => match crate::hardening::mic_refused(app) {
-                    Some(refused) => refused,
-                    None => {
-                        let microphone = app.client.state().voice.microphone.clone();
-                        app.mic_recording = Some(backcord_core::recorder::Recording::start(
-                            microphone.as_deref(),
-                            backcord_core::recorder::Keep::VoiceMessage,
-                        ));
-                        "Recording your microphone: choose Record My Microphone again to stop and save it.".to_owned()
-                    }
-                },
+            if let Some(recording) = app.mic_recording.take() {
+                return saving_mic_recording(recording);
+            }
+            let notice = match crate::hardening::mic_refused(app) {
+                Some(refused) => refused,
+                None => {
+                    let microphone = app.client.state().voice.microphone.clone();
+                    app.mic_recording = Some(backcord_core::recorder::Recording::start(
+                        microphone.as_deref(),
+                        backcord_core::recorder::Keep::VoiceMessage,
+                    ));
+                    "Recording your microphone: choose Record My Microphone again to stop and save it.".to_owned()
+                }
             };
             app.client.dispatch(Action::Notice(notice));
             app.sync()
@@ -626,14 +626,26 @@ fn act(app: &mut App, chosen: Act) -> Task<Message> {
 
 /// Record My Mic turned off while it records: its row to stop it is gone,
 /// so the recording ends and is saved.
-pub(crate) fn record_mic_off(app: &mut App) {
+pub(crate) fn record_mic_off(app: &mut App) -> Task<Message> {
     if app.layout.prefs.record_mic.unwrap_or(false) {
-        return;
+        return Task::none();
     }
-    if let Some(recording) = app.mic_recording.take() {
-        let notice = save_mic_recording(recording);
-        app.client.dispatch(Action::Notice(notice));
-    }
+    app.mic_recording
+        .take()
+        .map_or_else(Task::none, saving_mic_recording)
+}
+
+/// Stops the recording and saves it off the window's thread, as a long one
+/// takes a while to write, then tells of it.
+fn saving_mic_recording(recording: backcord_core::recorder::Recording) -> Task<Message> {
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || save_mic_recording(recording))
+                .await
+                .unwrap_or_else(|error| format!("Couldn't save the recording: {error}"))
+        },
+        Message::RiskyNotice,
+    )
 }
 
 /// Record My Mic: stops the recording and saves it in Downloads as an

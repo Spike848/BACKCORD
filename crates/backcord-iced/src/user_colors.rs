@@ -51,9 +51,24 @@ pub fn offset_of(prefs: &crate::layout::Prefs, user: &str) -> Option<i32> {
         return None;
     }
     let user = backcord_core::discord::sender_user(user).unwrap_or(user);
-    offsets(prefs.user_timezones.as_deref()?)
-        .into_iter()
-        .find_map(|(id, minutes)| (id == user).then_some(minutes))
+    let text = prefs.user_timezones.as_deref()?;
+    // Read again only when the setting changes: every message's header asks.
+    thread_local! {
+        static READ: std::cell::RefCell<(String, std::collections::HashMap<String, i32>)> =
+            std::cell::RefCell::default();
+    }
+    READ.with_borrow_mut(|(read, zones)| {
+        if read != text {
+            // The first line of an id counts.
+            *zones = offsets(text)
+                .into_iter()
+                .rev()
+                .map(|(id, minutes)| (id.to_owned(), minutes))
+                .collect();
+            text.clone_into(read);
+        }
+        zones.get(user).copied()
+    })
 }
 
 /// Timezones' lines as written: each an id and an offset from UTC.
@@ -105,6 +120,22 @@ mod tests {
             vec![("1", 60), ("2", -330), ("3", 540)]
         );
         assert_eq!(super::local_time(0, 90, false), "01:30");
+    }
+
+    #[test]
+    fn a_changed_timezone_is_read_again() {
+        let mut prefs = crate::layout::Prefs {
+            timezones: Some(true),
+            user_timezones: Some("1 +1, 2 -5:30, 1 +9".into()),
+            ..Default::default()
+        };
+        assert_eq!(super::offset_of(&prefs, "1"), Some(60), "the first line");
+        assert_eq!(super::offset_of(&prefs, "2"), Some(-330));
+        prefs.user_timezones = Some("1 +2".into());
+        assert_eq!(super::offset_of(&prefs, "1"), Some(120));
+        assert_eq!(super::offset_of(&prefs, "2"), None, "taken out");
+        prefs.timezones = Some(false);
+        assert_eq!(super::offset_of(&prefs, "1"), None, "off");
     }
 
     #[test]

@@ -69,12 +69,12 @@ pub fn found_marked(
     let when = if message.timestamp == 0 {
         String::new()
     } else {
-        backcord_core::clock::sent(
+        backcord_iced_kit::i18n::t(backcord_core::clock::sent(
             message.timestamp,
             now,
             app.layout.prefs.twelve_hour_clock,
             false,
-        )
+        ))
     };
     Found {
         message,
@@ -92,15 +92,18 @@ pub fn found_view<'a>(
     found_card(ctx, found, jump, None)
 }
 
-/// A search result's card, as [`found_view`]; with `reply`, Reply beside
-/// Jump as the pointer is over it (Reply from Search, in Plugins).
+/// The card of a search's result, found in `room`, as [`found_view`]; with
+/// `reply`, Reply beside Jump as the pointer is over it (Reply from Search,
+/// in Plugins); `keyed` is the one the arrow keys are on.
 pub fn found_reply_view<'a>(
     ctx: crate::ctx::Ctx<'a>,
+    room: Option<&str>,
     found: &'a Found,
     jump: Message,
     reply: Option<Message>,
+    keyed: bool,
 ) -> Element<'a, Message> {
-    found_card_with(ctx, found, jump, None, reply)
+    found_card_with(ctx, room, found, jump, (None, reply), keyed)
 }
 
 /// A found message's card, as [`found_view`]; with `unpin`, the pins'
@@ -111,19 +114,20 @@ pub fn found_card<'a>(
     jump: Message,
     unpin: Option<Message>,
 ) -> Element<'a, Message> {
-    found_card_with(ctx, found, jump, unpin, None)
+    found_card_with(ctx, None, found, jump, (unpin, None), false)
 }
 
 fn found_card_with<'a>(
     ctx: crate::ctx::Ctx<'a>,
+    room: Option<&str>,
     found: &'a Found,
     jump: Message,
-    unpin: Option<Message>,
-    reply: Option<Message>,
+    (unpin, reply): (Option<Message>, Option<Message>),
+    keyed: bool,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let message = &found.message;
-    let name_ink = message.color.map_or(theme.text, hex);
+    let name_ink = crate::access::role(message.color).map_or(theme.text, hex);
     let mut words = column![
         container(
             row![
@@ -168,12 +172,13 @@ fn found_card_with<'a>(
         for &(at, cell) in gallery.cells.iter().take(FOUND_PICTURES) {
             shown.push(at);
             let attachment = &message.attachments[at];
+            let cover = crate::message::attachments::cover_in_list(ctx, room, message, attachment);
             let shot = ctx.shot(
                 Shot::new(attachment.preview.as_ref(), cell.size())
                     .radius(crate::message::PICTURE_RADIUS)
-                    .covered(attachment.spoiler && !ctx.spoilers_shown()),
+                    .cover(cover),
             );
-            let shot: Element<'a, Message> = if attachment.video && !attachment.spoiler {
+            let shot: Element<'a, Message> = if attachment.video && cover.is_none() {
                 stack![
                     shot,
                     container(crate::message::attachments::play_badge(ctx)).center(Length::Fill)
@@ -217,7 +222,13 @@ fn found_card_with<'a>(
     let content = row![container(face).align_y(Alignment::Start), words]
         .spacing(12)
         .padding(12);
-    let (rest, lit, edge) = (theme.chat, theme.hover, theme.line);
+    let lit = theme.hover;
+    // The one the arrow keys are on.
+    let (rest, edge) = if keyed {
+        (theme.hover, theme.accent)
+    } else {
+        (theme.chat, theme.line)
+    };
     let card = button(content)
         .padding(0)
         .width(Length::Fill)

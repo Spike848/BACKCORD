@@ -28,6 +28,7 @@ use crate::{
     ctx::{Cx, Focus, Request},
     field::{self, Draft},
     fonts::{BOLD, MEDIUM, SEMIBOLD},
+    looks,
     pictures::Icon,
     slot::{Closes, Slot, Why},
     style::{faded, rounded},
@@ -36,6 +37,7 @@ use crate::{
 };
 
 mod badges;
+pub(crate) mod board;
 mod card;
 mod colour;
 mod menus;
@@ -122,7 +124,9 @@ pub enum Event {
     /// banner colour's box.
     Picture(ProfilePicture),
     Pick(ProfilePicture),
-    Picked(ProfilePicture, PathBuf),
+    /// The file chosen, for the profile edited then: a server's, by its id,
+    /// or the main one.
+    Picked(ProfilePicture, Option<String>, PathBuf),
     Reset(ProfilePicture),
     Pop(Option<Pop>),
     /// A theme colour chosen on its pad.
@@ -159,8 +163,13 @@ pub enum Event {
     Insert(String),
     /// The choice of a collectible opened for a kind, or closed.
     Wardrobe(Option<backcord_core::chat::CollectibleKind>),
+    /// The choice's search, as typed.
+    WardrobeFind(String),
     /// More of the shop's collectibles in their choice.
     ShopMore,
+    /// The pointer came onto a collectible in the choice, by its SKU, or
+    /// left it.
+    Point(String, bool),
     /// The badges' window opened, or closed.
     Badges(bool),
     /// A badge pressed: picked, and with Nitro being dragged.
@@ -174,6 +183,12 @@ pub enum Event {
     /// The badges' confirmation opened, or closed.
     BadgeConfirm(bool),
     BadgeSave,
+    /// On the Board tab, and in the window that adds games to it.
+    Board(board::Event),
+    /// One of the last avatars chosen to wear again, or taken off the list,
+    /// by its id.
+    RecentAvatar(String),
+    ForgetAvatar(String),
     /// A collectible chosen for the preview, or with none its kind taken off.
     Choose(backcord_core::chat::CollectibleKind, Option<String>),
     /// The choice's confirmation opened, or closed.
@@ -216,10 +231,18 @@ pub struct Editor {
     wardrobe: Option<backcord_core::chat::CollectibleKind>,
     /// How many of the shop's the choice shows.
     shop_shown: usize,
+    /// What the choice's search says: only items whose names have it show.
+    wardrobe_query: String,
+    /// The collectible pointed at in the choice, which plays.
+    pointed: Option<String>,
     /// The choice asks whether to wear what was chosen.
     confirming: bool,
     /// The badges' window, while it's open.
     badges: Option<badges::Draft>,
+    /// The window that adds games to the board, while it's open.
+    board: Option<board::Picker>,
+    /// The game on the board whose tags show to change, by its list and id.
+    tagging: Option<(backcord_core::chat::BoardList, String)>,
     /// Better Image Editor and Unlocked Avatar Zoom: a new picture being
     /// framed.
     crop: Option<crate::crop_step::Crop>,
@@ -248,11 +271,20 @@ impl Editor {
             typing: None,
             wardrobe: None,
             shop_shown: wardrobe::SHOP_PAGE,
+            wardrobe_query: String::new(),
+            pointed: None,
             confirming: false,
             badges: None,
+            board: None,
+            tagging: None,
             crop: None,
             made: (0, 0),
         }
+    }
+
+    /// The card while an effect is being chosen, whose preview plays it.
+    pub(super) fn effect_choice(&self) -> Option<&Shown> {
+        (self.wardrobe == Some(backcord_core::chat::CollectibleKind::Effect)).then_some(&self.shown)
     }
 
     /// Ends what's being edited or open on the card.
@@ -316,6 +348,13 @@ fn preview(state: &AppState, editor: &ProfileEditor) -> ProfileView {
             .find(|server| server_id(&server.id) == chosen)
             .and_then(|server| server.tag.clone()),
     };
+    // A name that draws nothing shows as the username, as it does elsewhere.
+    let name = written(&editor.name, fallback.map(|own| &own.name));
+    let name = if backcord_core::backcord_discord::ready::blank_name(&name) {
+        text(fallback.map(|own| &own.handle))
+    } else {
+        name
+    };
     let profile = chat::Profile {
         // The account's own while Discord's answer is awaited, so the card
         // keeps its own tabs.
@@ -323,7 +362,7 @@ fn preview(state: &AppState, editor: &ProfileEditor) -> ProfileView {
             .map(|own| own.id.clone())
             .or_else(|| state.discord_user.clone())
             .unwrap_or_default(),
-        name: written(&editor.name, fallback.map(|own| &own.name)),
+        name,
         handle: text(fallback.map(|own| &own.handle)),
         avatar: picture(
             ProfilePicture::Avatar,
@@ -353,7 +392,7 @@ fn preview(state: &AppState, editor: &ProfileEditor) -> ProfileView {
         server_icon: fallback.and_then(|own| own.server_icon.clone()),
         theme: editor.theme().ok().flatten(),
         style: editor.name_style().map(Arc::new),
-        widgets: fallback.map(|own| own.widgets.clone()).unwrap_or_default(),
+        widgets: editor.board().to_vec(),
         board_asked: fallback.is_some_and(|own| own.board_asked),
         board_named: fallback.is_some_and(|own| own.board_named),
         wishlist_place: fallback.and_then(|own| own.wishlist_place.clone()),
@@ -564,11 +603,16 @@ impl Editor {
                         Task::none()
                     };
                 }
-                if core.resettable(kind) {
+                // The main profile's avatar has the last ones to choose from.
+                let recent = kind == ProfilePicture::Avatar && core.main();
+                if recent || core.resettable(kind) {
                     editor.pop = Some(match kind {
                         ProfilePicture::Avatar => Pop::Avatar,
                         ProfilePicture::Banner => Pop::Banner,
                     });
+                    if recent {
+                        cx.dispatch(Action::OpenRecentAvatars);
+                    }
                     return Task::none();
                 }
                 return editor.update(Event::Pick(kind), cx);
@@ -583,6 +627,11 @@ impl Editor {
                     ProfilePicture::Avatar => backcord_iced_kit::i18n::tr("Change Avatar"),
                     ProfilePicture::Banner => backcord_iced_kit::i18n::tr("Change Banner"),
                 };
+                let server = cx
+                    .state()
+                    .profile_editor
+                    .as_ref()
+                    .and_then(|core| core.server.clone());
                 return Task::perform(
                     async move {
                         rfd::AsyncFileDialog::new()
@@ -596,12 +645,21 @@ impl Editor {
                             .map(|file| file.path().to_owned())
                     },
                     move |path| match path {
-                        Some(path) => message(Event::Picked(kind, path)),
+                        Some(path) => message(Event::Picked(kind, server, path)),
                         None => Message::Nothing,
                     },
                 );
             }
-            Event::Picked(kind, path) => {
+            Event::Picked(kind, server, path) => {
+                // Another profile may be edited by now: it isn't its.
+                if cx
+                    .state()
+                    .profile_editor
+                    .as_ref()
+                    .is_none_or(|core| core.server != server)
+                {
+                    return Task::none();
+                }
                 if let Some(task) = open_crop(editor, kind, path.clone(), cx) {
                     return task;
                 }
@@ -648,6 +706,8 @@ impl Editor {
             Event::Wardrobe(kind) => {
                 editor.wardrobe = kind;
                 editor.shop_shown = wardrobe::SHOP_PAGE;
+                editor.wardrobe_query.clear();
+                editor.pointed = None;
                 editor.confirming = false;
                 editor.pop = None;
                 // What was chosen and not worn goes with the choice.
@@ -657,6 +717,20 @@ impl Editor {
                 }
             }
             Event::ShopMore => editor.shop_shown += wardrobe::SHOP_PAGE,
+            Event::WardrobeFind(query) => {
+                editor.wardrobe_query = query;
+                editor.shop_shown = wardrobe::SHOP_PAGE;
+            }
+            Event::Point(sku, entered) => {
+                // One left after the next was entered is no longer it.
+                if entered {
+                    editor.pointed = Some(sku);
+                } else if editor.pointed.as_ref() == Some(&sku) {
+                    editor.pointed = None;
+                }
+                cx.request(Request::Ask);
+                return Task::none();
+            }
             Event::Badges(open) => {
                 editor.pop = None;
                 editor.badges = open.then(badges::Draft::default);
@@ -701,6 +775,12 @@ impl Editor {
                     cx.dispatch(Action::ArrangeBadges { order, hidden });
                 }
             }
+            Event::Board(event) => return board::update(editor, event, cx),
+            Event::RecentAvatar(id) => {
+                editor.pop = None;
+                cx.dispatch(Action::ChooseRecentAvatar(id));
+            }
+            Event::ForgetAvatar(id) => cx.dispatch(Action::DeleteRecentAvatar(id)),
             Event::Choose(kind, sku) => {
                 editor.confirming = false;
                 cx.dispatch(Action::ChooseCollectible(Some((kind, sku))));
@@ -836,6 +916,9 @@ impl Editor {
             }
             return Task::none();
         }
+        if self.board.take().is_some() {
+            return operation::focus(crate::app::NOBODY);
+        }
         if self.confirming {
             self.confirming = false;
             return Task::none();
@@ -906,6 +989,13 @@ fn close_button<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             theme.hover,
             8.0,
         ));
+    let face = crate::widgets::press::key_button(
+        backcord_iced_kit::i18n::tr("Close"),
+        theme.accent,
+        8.0,
+        Some(message(Event::Close)),
+        face,
+    );
     iced::widget::tooltip(
         face,
         crate::controls::tip(theme, backcord_iced_kit::i18n::tr("Close")),
@@ -970,6 +1060,7 @@ pub(super) fn editor_pictures(ctx: crate::ctx::Ctx<'_>) -> Vec<String> {
     let cosmetics = ctx.state.cosmetics;
     let mut urls: Vec<String> = [
         profile.avatar.clone(),
+        profile.avatar.as_deref().and_then(chat::moving_banner),
         profile.banner.clone(),
         profile.banner.as_deref().and_then(chat::moving_banner),
     ]
@@ -977,19 +1068,33 @@ pub(super) fn editor_pictures(ctx: crate::ctx::Ctx<'_>) -> Vec<String> {
     .flatten()
     .filter(|url| !url.starts_with("picked:"))
     .collect();
-    urls.extend(
-        cosmetics
-            .decoration(profile.decoration.as_deref())
-            .map(str::to_owned),
-    );
+    let decoration = cosmetics.decoration(profile.decoration.as_deref());
+    urls.extend(decoration.map(str::to_owned));
+    // It plays on the card.
+    if cosmetics.moving {
+        urls.extend(decoration.map(looks::animated_url));
+    }
+    let core = ctx.state.profile_editor.as_ref();
+    urls.extend(crate::profile::typing_style::pictures(
+        core.and_then(|core| core.typing_style.as_ref()),
+        editor.typing.as_ref(),
+    ));
     urls.extend(profile.badges.iter().map(|badge| badge.icon.clone()));
     urls.extend(profile.server_icon.clone());
     urls.extend(editor.shown.look.thought.emoji.clone());
     if let Some(kind) = editor.wardrobe {
-        urls.extend(wardrobe::pictures(ctx, kind, editor.shop_shown));
+        urls.extend(wardrobe::pictures(ctx, editor, kind));
     }
     if editor.badges.is_some() {
         urls.extend(badges::pictures(ctx));
+    }
+    if editor.board.is_some() {
+        urls.extend(board::pictures(ctx));
+    }
+    if editor.pop == Some(Pop::Avatar)
+        && let Some(chat::RecentAvatars::Loaded(avatars)) = core.map(|core| &core.recent_avatars)
+    {
+        urls.extend(avatars.iter().map(|avatar| avatar.picture.clone()));
     }
     urls.extend(
         cosmetics
@@ -997,11 +1102,11 @@ pub(super) fn editor_pictures(ctx: crate::ctx::Ctx<'_>) -> Vec<String> {
             .and_then(|tag| tag.badge.as_deref())
             .map(str::to_owned),
     );
-    // The effect's still, on its tile.
+    // The effect's still, on its tile, and its layers while it's chosen.
     urls.extend(crate::profile::cosmetic::effect_pictures(
         ctx.state,
         &editor.shown,
-        false,
+        editor.effect_choice().is_some(),
     ));
     // The frame's layers, round the preview and on its tile.
     urls.extend(crate::profile::cosmetic::frame_pictures(
@@ -1213,19 +1318,15 @@ pub fn profile_editor_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, M
     if let Some(draft) = &editor.badges {
         layers = layers.push(badges::view(ctx, draft));
     }
+    if let Some(picker) = &editor.board {
+        layers = layers.push(board::view(ctx, editor, picker, core, &inks));
+    }
     if let Some(crop) = &editor.crop {
         layers =
             layers.push(crate::crop_step::view(ctx, crop).map(|event| message(Event::Crop(event))));
     }
     if let Some(kind) = editor.wardrobe {
-        layers = layers.push(wardrobe::view(
-            ctx,
-            &editor.shown,
-            kind,
-            worn(ctx, kind),
-            editor.shop_shown,
-            editor.confirming,
-        ));
+        layers = layers.push(wardrobe::view(ctx, editor, kind, worn(ctx, kind)));
     }
     Some(opaque(layers))
 }
@@ -1314,7 +1415,7 @@ fn editor_tabs<'a>(
         let label = match entry {
             Tab::Board => backcord_iced_kit::i18n::tr("Board"),
             Tab::Activity => backcord_iced_kit::i18n::tr("Activity"),
-            Tab::Friends | Tab::Servers => continue,
+            Tab::Wishlist | Tab::Friends | Tab::Servers => continue,
         };
         heads = heads.push(crate::controls::tab(
             crate::controls::Tab {
@@ -1340,7 +1441,7 @@ fn editor_tabs<'a>(
             .width(Length::Fill)
             .height(1)
             .style(move |_| rounded(rule_ink, 0)),
-        crate::profile::full::editor_tab_page(ctx, &editor.shown, tab, inks, board_note(ctx)),
+        crate::profile::full::editor_tab_page(ctx, editor, tab, inks, board_note(ctx)),
     ]
     .spacing(16)
     .padding(Padding {

@@ -22,7 +22,7 @@ use windows_sys::Win32::{
     },
     UI::{
         Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
-        HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
+        HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
         Shell::{
             DefSubclassProc, QUNS_RUNNING_D3D_FULL_SCREEN, RemoveWindowSubclass,
             SHQueryUserNotificationState, SetWindowSubclass,
@@ -256,11 +256,14 @@ fn follow_monitor(window: HWND, front: HWND) {
         if GetDpiForMonitor(target, MDT_EFFECTIVE_DPI, &mut dpi, &mut unused) != 0 || dpi == 0 {
             dpi = 96;
         }
+        // Its size there: Windows scales it to that monitor once it moves.
+        let from = GetDpiForWindow(window).max(96) as i32;
+        let scaled = |length: i32| length * dpi as i32 / from;
         let corner = CORNER.load(Ordering::Relaxed);
         let (x, y) = place(
             info.rcMonitor,
-            frame.right - frame.left,
-            frame.bottom - frame.top,
+            scaled(frame.right - frame.left),
+            scaled(frame.bottom - frame.top),
             MARGIN * dpi as i32 / 96,
             corner & RIGHT != 0,
             corner & BOTTOM != 0,

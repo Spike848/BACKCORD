@@ -168,7 +168,7 @@ fn list<'a>(shown: &'a PermissionsView, cx: Ctx<'a>) -> Element<'a, Message> {
         );
         for permission in &group.rows {
             let mark = if permission.held {
-                cx.look.glyph(Icon::Check, MARK, theme.live)
+                cx.look.glyph(Icon::Check, MARK, crate::style::good(theme))
             } else {
                 cx.look.glyph(Icon::X, MARK, theme.danger)
             };

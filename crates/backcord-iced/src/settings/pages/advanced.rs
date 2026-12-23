@@ -66,6 +66,7 @@ impl<'a> Page<'a> {
                 self.cx.layout.developer_mode,
                 Pref::DeveloperMode,
             ),
+            self.local_access(),
             self.media_cache(),
             self.app_icon(),
             self.folders(),
@@ -75,6 +76,9 @@ impl<'a> Page<'a> {
                 .color(theme.faint)
                 .into(),
         ]);
+        if self.linked() {
+            parts.push(self.discord_connection());
+        }
         parts.extend(self.homed_plugins(crate::settings::Section::Advanced));
         form::page(parts)
     }
@@ -245,9 +249,6 @@ impl<'a> Page<'a> {
         ])
     }
 
-    /// While the GPU setting differs from what draws now: when it takes
-    /// effect, and Restart BACKCORD. The renderer is chosen once as BACKCORD
-    /// starts (`graphics::plan`).
     /// Settings' Performance: the GPU, BACKCORD in the background, moving
     /// pictures, effects and glass, each on or off where they cost.
     pub(in crate::settings) fn performance_tweaks(self) -> Vec<Element<'a, Message>> {
@@ -269,10 +270,11 @@ impl<'a> Page<'a> {
                 self.flip(
                     backcord_iced_kit::i18n::tr("Prefer the power-saving GPU"),
                     backcord_iced_kit::i18n::tr("On a computer with two graphics cards, BACKCORD draws on the integrated one, which uses less power, from its next start. Off, it takes the fastest."),
-                    prefs.gpu_low_power.unwrap_or(false),
+                    crate::graphics::low_power(prefs),
                     Pref::GpuLowPower,
                 ),
         ]);
+        parts.push(self.drawing_row());
         parts.extend(self.restart_row());
         parts.extend([
                 self.flip(
@@ -281,11 +283,22 @@ impl<'a> Page<'a> {
                     self.cx.layout.voice.gpu_encoding.unwrap_or(true),
                     Pref::GpuEncoding,
                 ),
+        ]);
+        // Only Windows' decoders so far (the core's `decode/gpu.rs`).
+        if cfg!(windows) {
+            parts.push(self.flip(
+                tr("Decode streams with the GPU"),
+                tr("Streams you watch, calls with several cameras and large videos in messages use the graphics card's video decoder when they're in H264 or H265, from the next one you open. When it can't, BACKCORD decodes on the processor. Until you choose, BACKCORD turns this on by itself once your card has passed a short check."),
+                self.cx.layout.voice.decodes_on_gpu(),
+                Pref::GpuDecoding,
+            ));
+        }
+        parts.extend([
             form::rule(theme),
             form::heading(theme, tr("BACKCORD IN THE BACKGROUND")),
             self.flip(
                 backcord_iced_kit::i18n::tr("Enable Game Mode"),
-                backcord_iced_kit::i18n::tr("Reduce BACKCORD's CPU and GPU usage while a game is running: while BACKCORD isn't in front, animations hold still and the window redraws less often."),
+                backcord_iced_kit::i18n::tr("Reduce BACKCORD's CPU and GPU usage while a game is running: while BACKCORD isn't in front, moving pictures show fewer frames and the window redraws less often."),
                 prefs.game_mode.unwrap_or(true),
                 Pref::GameMode,
             ),
@@ -352,6 +365,47 @@ impl<'a> Page<'a> {
         parts
     }
 
+    /// What draws the window now: the graphics card and what it's driven
+    /// through, or the processor, and why when the setting doesn't say it.
+    /// Turned off by a GPU that failed, Try the GPU again turns it on.
+    fn drawing_row(self) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let prefs = &self.cx.layout.prefs;
+        let said = |text: &std::sync::Mutex<String>| {
+            text.lock().map(|text| text.clone()).unwrap_or_default()
+        };
+        let failed = prefs.gpu_failures.is_some();
+        let words = if crate::renderer::gpu() {
+            let presents = said(&iced_wgpu::PRESENTS);
+            drawing_with(
+                &said(&iced_wgpu::ADAPTER),
+                presents.split(' ').next().unwrap_or_default(),
+            )
+        } else if failed {
+            backcord_iced_kit::i18n::tr(
+                "Drawing on the processor: the graphics card didn't work last time. BACKCORD's log says why.",
+            )
+            .to_owned()
+        } else {
+            backcord_iced_kit::i18n::tr("Drawing on the processor.").to_owned()
+        };
+        let note = form::note(theme, words);
+        if !failed || prefs.gpu_rendering != Some(false) {
+            return note;
+        }
+        let again = action(
+            theme,
+            backcord_iced_kit::i18n::tr("Try the GPU again"),
+            Kind::Plain,
+            Some(Message::Settings(Event::Pref(Pref::GpuRendering(true)))),
+        )
+        .small();
+        form::beside(note, again)
+    }
+
+    /// While the GPU setting differs from what draws now: when it takes
+    /// effect, and Restart BACKCORD. The renderer is chosen once as BACKCORD
+    /// starts (`graphics::plan`).
     fn restart_row(self) -> Option<Element<'a, Message>> {
         let gpu = self.cx.layout.prefs.gpu_rendering.unwrap_or(true);
         if gpu == crate::renderer::gpu() {
@@ -382,6 +436,19 @@ impl<'a> Page<'a> {
     }
 }
 
+/// That `adapter` draws, through `backend` as wgpu names it.
+fn drawing_with(adapter: &str, backend: &str) -> String {
+    let backend = match backend {
+        "Dx12" => "Direct3D 12",
+        "Gl" => "OpenGL",
+        other => other,
+    };
+    if adapter.is_empty() || backend.is_empty() {
+        return backcord_iced_kit::i18n::tr("Drawing with the graphics card.").to_owned();
+    }
+    backcord_iced_kit::i18n::t(format!("Drawing with {adapter} through {backend}."))
+}
+
 /// `bytes` as Settings shows a size: "512 MB", "1.5 GB".
 fn size_text(bytes: u64) -> String {
     const MB: u64 = 1024 * 1024;
@@ -406,5 +473,17 @@ mod tests {
         assert_eq!(super::size_text(512 * 1024 * 1024), "512 MB");
         assert_eq!(super::size_text(1024 * 1024 * 1024), "1 GB");
         assert_eq!(super::size_text(1536 * 1024 * 1024), "1.5 GB");
+    }
+
+    #[test]
+    fn the_graphics_card_drawing_is_named() {
+        assert_eq!(
+            super::drawing_with("Some Card 4", "Dx12"),
+            "Drawing with Some Card 4 through Direct3D 12."
+        );
+        assert_eq!(
+            super::drawing_with("", ""),
+            "Drawing with the graphics card."
+        );
     }
 }

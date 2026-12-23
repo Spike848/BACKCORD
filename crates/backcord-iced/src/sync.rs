@@ -23,8 +23,9 @@ use crate::{
     after,
     app::{App, Message, Messages},
     client::REPORT_EVERY,
+    lists_seen::{RailSeen, SideSeen},
     looks::{self, MemberLine},
-    members::{PITCH, TOP},
+    members::{TOP, pitch},
     rail::rail,
     sidebar::sidebar,
     theme::rgb,
@@ -57,10 +58,13 @@ impl Scroll {
     }
 
     /// The rows of `height` each, after `top`, to build out of `count`: those
-    /// in view and [`MARGIN`] beyond.
+    /// in view and [`MARGIN`] beyond. A list grown short enough to fit reports
+    /// nothing, so one scrolled further than its rows reach is at their end.
     pub fn range(&self, count: usize, height: f32, top: f32) -> (usize, usize) {
-        let first = ((self.offset - top - MARGIN) / height).floor().max(0.0) as usize;
-        let last = (((self.offset - top + self.height + MARGIN) / height)
+        let most = (top + count as f32 * height - self.height).max(0.0);
+        let offset = self.offset.min(most);
+        let first = ((offset - top - MARGIN) / height).floor().max(0.0) as usize;
+        let last = (((offset - top + self.height + MARGIN) / height)
             .ceil()
             .max(0.0) as usize)
             .min(count);
@@ -87,13 +91,22 @@ pub struct Measuring<'a> {
 const CARD_PICTURES: usize = 60;
 
 /// What the rail, the sidebar, the header and the history's edge are made
-/// from, as one number: the rooms' and servers' changes, where the window
-/// is, the people lists' changes, the topic, the history's state.
-pub fn lists_key(state: &backcord_core::application::AppState, theme: &str) -> u64 {
+/// from, as one number: the rooms' and servers' changes, and the rest
+/// ([`lists_rest`]).
+pub fn lists_key(state: &backcord_core::application::AppState, rest: u64) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    (state.list_changes, rest).hash(&mut hasher);
+    hasher.finish()
+}
+
+/// What the lists are made from besides the rooms and servers, as one
+/// number: where the window is, the people lists' changes but for what
+/// friends are up to, the topic, the history's state.
+pub fn lists_rest(state: &backcord_core::application::AppState, theme: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::hash::DefaultHasher::new();
     (
-        state.list_changes,
         state.category_changes,
         &state.navigation,
         &state.selected,
@@ -124,7 +137,7 @@ pub fn lists_key(state: &backcord_core::application::AppState, theme: &str) -> u
         backcord_core::voice::Phase::Joining | backcord_core::voice::Phase::Leaving
     );
     (moving, state.busy, state.online, state.trusted).hash(&mut hasher);
-    (state.people_changes, theme).hash(&mut hasher);
+    (state.people_set_changes, theme).hash(&mut hasher);
     hasher.finish()
 }
 
@@ -132,11 +145,29 @@ impl App {
     /// Makes the rail, the sidebar, the header and the history's edge
     /// again, keeping each that comes out the same.
     pub(crate) fn make_lists(&mut self) {
+        self.remake_lists(false);
+    }
+
+    /// [`Self::make_lists`]; with `rooms_only`, nothing but the rooms and
+    /// servers changed since, so the rail and the sidebar are made again
+    /// only when what they show of those did (`lists_seen.rs`).
+    fn remake_lists(&mut self, rooms_only: bool) {
         let state = self.client.state();
-        let mut rail = rail(state, crate::rail::Local::of(&self.layout));
-        crate::questify::rail_tile(&mut rail, state, &self.layout.prefs);
-        if self.rail.items != rail {
-            self.rail.items = rail;
+        let local = crate::rail::Local::of(&self.layout);
+        let seen = RailSeen::of(state, &local);
+        let kept =
+            rooms_only && matches!(&self.lists_seen.rail, Some(before) if before.same(&seen));
+        if !kept {
+            #[cfg(test)]
+            {
+                self.lists_seen.made.0 += 1;
+            }
+            let mut rail = rail(state, local);
+            crate::questify::rail_tile(&mut rail, state, &self.layout.prefs);
+            if self.rail.items != rail {
+                self.rail.take(rail);
+            }
+            self.lists_seen.rail = Some(seen);
         }
         let home = crate::rail::home(state);
         if self.rail.home != home {
@@ -148,54 +179,97 @@ impl App {
         };
         let state = self.client.state();
         let head = crate::sidebar::side_header(&self.client.app);
-        let mut side = crate::sidebar::lead_rows(&head);
-        if state.navigation == Navigation::Favorites {
-            let new_category = self
-                .sidebar
-                .renaming
-                .as_ref()
-                .is_some_and(|(id, _)| id == crate::sidebar::favorites::NEW_CATEGORY);
-            side.extend(crate::sidebar::favorites::rows(
-                state,
-                &self.sidebar.filter,
-                self.theme.dark,
-                self.client.app.voice_status_offered(),
-                new_category,
-                crate::sidebar::Extras::of(&self.layout.prefs),
-            ));
+        let extras = crate::sidebar::Extras::of(&self.layout.prefs);
+        let sets_status = self.client.app.voice_status_offered();
+        // The Terminal theme's tree lists every server's place too.
+        let terminal = crate::terminal::on(&self.theme);
+        let seen = (!terminal)
+            .then(|| {
+                SideSeen::of(
+                    state,
+                    &categories,
+                    &self.layout.collapsed,
+                    &self.sidebar.filter,
+                    self.theme.dark,
+                    sets_status,
+                    extras,
+                )
+            })
+            .flatten();
+        let kept = rooms_only
+            && self.sidebar.header == head
+            && matches!(
+                (&self.lists_seen.side, &seen),
+                (Some(before), Some(now)) if before.same(now)
+            );
+        self.lists_seen.side = seen;
+        if kept {
+            // A stage starts, ends or fills with no change to its channel.
+            for row in &mut self.sidebar.rows {
+                if let crate::sidebar::SideRow::Room(room) = row
+                    && room.voice
+                    && !room.direct
+                {
+                    let stage = self.client.app.live_stage(&room.id);
+                    if room.stage != stage {
+                        room.stage = stage;
+                    }
+                }
+            }
         } else {
-            side.extend(sidebar(
-                state,
-                &categories,
-                &self.layout.collapsed,
-                &self.sidebar.filter,
-                self.theme.dark,
-                self.client.app.voice_status_offered(),
-                crate::sidebar::Extras::of(&self.layout.prefs),
-            ));
-        }
-        // A stage channel's live stage, for its card.
-        for row in &mut side {
-            if let crate::sidebar::SideRow::Room(room) = row
-                && room.voice
-                && !room.direct
+            #[cfg(test)]
             {
-                room.stage = self.client.app.live_stage(&room.id);
+                self.lists_seen.made.1 += 1;
             }
-        }
-        // The Terminal theme's tree: the DMs and every server at the top,
-        // the open one's rows under it, each led by its branch.
-        let side = if crate::terminal::on(&self.theme) {
-            let (side, leads) = crate::terminal::tree(state, side);
-            if self.sidebar.tree != leads {
-                self.sidebar.tree = leads;
+            let mut side = crate::sidebar::lead_rows(&head);
+            if state.navigation == Navigation::Favorites {
+                let new_category = self
+                    .sidebar
+                    .renaming
+                    .as_ref()
+                    .is_some_and(|(id, _)| id == crate::sidebar::favorites::NEW_CATEGORY);
+                side.extend(crate::sidebar::favorites::rows(
+                    state,
+                    &self.sidebar.filter,
+                    self.theme.dark,
+                    sets_status,
+                    new_category,
+                    extras,
+                ));
+            } else {
+                side.extend(sidebar(
+                    state,
+                    &categories,
+                    &self.layout.collapsed,
+                    &self.sidebar.filter,
+                    self.theme.dark,
+                    sets_status,
+                    extras,
+                ));
             }
-            side
-        } else {
-            side
-        };
-        if self.sidebar.rows != side {
-            self.sidebar.rows = side;
+            // A stage channel's live stage, for its card.
+            for row in &mut side {
+                if let crate::sidebar::SideRow::Room(room) = row
+                    && room.voice
+                    && !room.direct
+                {
+                    room.stage = self.client.app.live_stage(&room.id);
+                }
+            }
+            // The Terminal theme's tree: the DMs and every server at the
+            // top, the open one's rows under it, each led by its branch.
+            let side = if terminal {
+                let (side, leads) = crate::terminal::tree(state, side);
+                if self.sidebar.tree != leads {
+                    self.sidebar.tree = leads;
+                }
+                side
+            } else {
+                side
+            };
+            if self.sidebar.rows != side {
+                self.sidebar.take(side, &state.navigation, !terminal);
+            }
         }
         // User Voice Show: who in the member list is in voice, and where.
         let voices = crate::members::voices(state, &self.layout.prefs);
@@ -217,6 +291,9 @@ impl App {
             self.sidebar.arranging = None;
         }
         if self.sidebar.header != head {
+            if self.sidebar.header.server != head.server {
+                self.sidebar.open_top();
+            }
             self.sidebar.header = head;
         }
         let header = crate::header::header(state, &self.header, rgb(self.theme.mention));
@@ -233,6 +310,7 @@ impl App {
         crate::arrange::moving_targets(self);
         crate::arrange::dm_moving_listed(self);
         crate::sidebar::folders::keep_listed(self);
+        crate::rail::keep_picked(self);
         // The open inbox follows the rooms' unread marks.
         crate::window_bar::inbox_sync(self);
         // The tab in front follows the room on screen.
@@ -367,11 +445,14 @@ impl App {
         }
         // The lists and the header change with the rooms and servers, not
         // with each message or presence: they're made again only then.
-        let key =
-            lists_key(state, &self.theme.id) ^ crate::questify::rail_key(state, &self.layout.prefs);
+        let rest = lists_rest(state, &self.theme.id)
+            ^ crate::questify::rail_key(state, &self.layout.prefs);
+        let key = lists_key(state, rest);
         if self.lists_shown != Some(key) {
+            let rooms_only = self.lists_shown.is_some() && self.lists_seen.rest == Some(rest);
             self.lists_shown = Some(key);
-            self.make_lists();
+            self.lists_seen.rest = Some(rest);
+            self.remake_lists(rooms_only);
         } else if self.inbox.is_some() {
             // The open inbox takes in what Discord sent back (mentions,
             // bookmarks), which the lists' key doesn't count.
@@ -402,6 +483,8 @@ impl App {
             crate::look_plugins::sync(self),
             crate::mp3::sync(self),
             crate::mq3_mermaid::sync(self),
+            crate::shop::follow(self),
+            crate::profile::wishlist::follow(self),
         ];
         if let Some(offset) = kept_offset {
             tasks.push(iced::widget::operation::scroll_to(
@@ -451,12 +534,17 @@ impl App {
             self.composer.edit.reset("");
         }
         if switched {
-            self.selected = state.selected.clone();
+            crate::timeline::scroll::moved_room(self);
+            self.selected = self.client.state().selected.clone();
             self.timeline.from_end = 0.0;
             self.timeline.at_end = true;
             self.timeline.latest_due = false;
             self.timeline.left_at = None;
+            // The core counts a room's jumps anew as it opens.
+            self.timeline.jumped = None;
+            self.timeline.forget_origins();
             // The composer shows the room's own draft.
+            let state = self.client.state();
             self.composer.draft.reset(state.draft());
             self.composer.draft_known = state.draft().to_owned();
             self.timeline.selection = None;
@@ -472,6 +560,14 @@ impl App {
                     y: Some(0.0),
                 },
             ));
+        }
+        // Another place's members show from the first: another server's, or
+        // another group's.
+        if kept_offset.is_some()
+            || (switched && !matches!(self.client.state().navigation, Navigation::Server(_)))
+        {
+            self.roster.scroll.offset = 0.0;
+            tasks.push(crate::members::to_top());
         }
         // The core changed the draft itself, as when a message it sent went.
         let state = self.client.state();
@@ -526,6 +622,14 @@ impl App {
             let messages = self.client.state().messages.clone();
             let old = std::mem::replace(&mut self.timeline.messages, messages);
             self.measure(&old, edge_changed);
+            if messages_changed && !switched && crate::widgets::come::arrivals() {
+                let at_end = self.timeline.at_end && !self.client.state().detached;
+                let view = self.timeline.in_view(0.0);
+                let timeline = &mut self.timeline;
+                timeline
+                    .fresh
+                    .follow(&old, &timeline.messages, at_end, view);
+            }
             tasks.push(crate::timeline::scroll::keep_reading(self, reading));
             // Sent from a window of older messages, or Jump to present: the
             // newest show at the end once they've replaced the window.
@@ -533,6 +637,16 @@ impl App {
                 self.timeline.latest_due = false;
                 tasks.push(crate::timeline::scroll::go_to_end(self));
             }
+            // Whatever was sent here while earlier messages were read shows.
+            if messages_changed
+                && !switched
+                && !self.timeline.at_end
+                && !self.client.state().detached
+                && crate::timeline::scroll::sent_here(&old, &self.timeline.messages)
+            {
+                tasks.push(crate::timeline::scroll::go_to_end(self));
+            }
+            tasks.push(crate::timeline::scroll::return_to_place(self));
             tasks.push(self.report());
         }
         tasks.push(crate::timeline::scroll::follow_jumps(self));
@@ -547,10 +661,12 @@ impl App {
             let mut cx = crate::ctx::cx!(self);
             tasks.push(self.viewer.sync(&mut cx));
         }
+        crate::image_viewer::fetch_ahead(self);
         tasks.push(crate::thread::thread_sync(self));
+        crate::playback::volume_sync(self);
         crate::header_popovers::popovers_sync(self);
         crate::search::search_sync(self);
-        crate::forum::forum_sync(self);
+        tasks.push(crate::forum::forum_sync(self));
         self.modal.sync(self.client.state(), &self.theme);
         tasks.push(crate::menus::menu_apps_sync(self));
         if self.client.state().browse.is_none() && !self.sidebar.browse_filter.is_empty() {
@@ -571,14 +687,17 @@ impl App {
         self.learned_status_sync();
         self.auto_bump_sync();
         self.rejoin_voice_sync();
-        // An activity's button link Discord has told, followed as any link.
+        // An activity's button link Discord has told, followed as any link
+        // of a stranger's wording: it asks first.
         if let Some(url) = self.client.app.state.activity_link.take() {
+            let url = backcord_core::links::labelled("", &url);
             tasks.push(crate::links::follow_link(self, &url, iced::Point::ORIGIN));
         }
         crate::suggest::mentions_sync(self);
         self.person.sync(self.client.state());
         tasks.push(self.server_settings_sync());
         tasks.push(self.server_dialogs.sync(self.client.state()));
+        crate::server_dialogs::abouts_sync(self);
         tasks.push(self.channel_settings_sync());
         // Who Reacted: the faces of the reactions in view.
         crate::server_plugins::want_faces(self);
@@ -627,10 +746,13 @@ impl App {
         let mut tasks = Vec::new();
         if let Some(events) = self.client.take_events() {
             self.backend_generation += 1;
+            self.backend_left = false;
             let generation = self.backend_generation;
-            let (task, handle) = Task::run(crate::app::batches(events), Message::Events)
-                .chain(Task::done(Message::Stopped(generation)))
-                .abortable();
+            let batches = crate::app::batches(events);
+            let (task, handle) =
+                Task::run(batches, move |batch| Message::Events(generation, batch))
+                    .chain(Task::done(Message::Stopped(generation)))
+                    .abortable();
             self.backend_events = Some(handle.abort_on_drop());
             tasks.push(task);
         }
@@ -942,12 +1064,30 @@ impl App {
                 match same {
                     Some(before) => old_heights[before],
                     None => {
-                        row_height(
-                            &messages[index],
-                            look,
-                            width,
-                            if index == 0 { edge } else { 0.0 },
-                        ) + if last { foot } else { 0.0 }
+                        let folds = self.layout.collapse_long
+                            && !revealed.contains(&crate::message::fold_key(&messages[index].item));
+                        let edge = if index == 0 { edge } else { 0.0 };
+                        let estimate = row_height(&messages[index], look, width, edge, folds);
+                        if last {
+                            return estimate + foot;
+                        }
+                        // The same message changed (a reaction, a bot's card
+                        // edited): what it was drawn at says more than an
+                        // estimate anew, so it changes as the estimate does.
+                        let was = before(index).filter(|&before| {
+                            before + 1 < old_heights.len()
+                                && old_looks[before].same_spot(look)
+                                && (before == 0) == (index == 0)
+                                && !(index == 0 && edge_changed)
+                        });
+                        match was {
+                            Some(before) => timeline::changed_height(
+                                old_heights[before],
+                                row_height(&old[before], &old_looks[before], width, edge, folds),
+                                estimate,
+                            ),
+                            None => estimate,
+                        }
                     }
                 }
             })
@@ -988,6 +1128,7 @@ impl App {
             self.timeline.at_end = self.timeline.from_end <= 2.0;
             return Task::batch([back, self.report(), self.ask()]);
         }
+        crate::playback::volume_sync(self);
         Task::batch([self.report(), self.ask()])
     }
 
@@ -1018,7 +1159,7 @@ impl App {
 
     /// Pictures the rows built show but the core doesn't have yet: avatars
     /// and icons, decorations' and nameplates' stills, tag badges, and the
-    /// moving versions of what's under the pointer or on the open card.
+    /// moving versions of those that move.
     fn wanted(&self) -> Vec<String> {
         self.pictures_shown(true)
     }
@@ -1029,30 +1170,57 @@ impl App {
     pub fn pictures_shown(&self, missing: bool) -> Vec<String> {
         let state = self.client.state();
         let cosmetics = state.cosmetics;
+        // Whatever moves plays wherever it shows (`pictures::plays`), so
+        // each still's moving picture is wanted with it: decided here for
+        // them all. The window's focus or its being minimized doesn't count,
+        // or they'd be let go and fetched again each time.
+        let prefs = &self.layout.prefs;
+        let play = crate::mp5_animate::everywhere(
+            prefs.animate,
+            prefs.reduce_motion == Some(true),
+            false,
+            true,
+        );
+        // Whether those of decorations and nameplates are, too; none where
+        // what shows them names its own.
+        let all = play.then_some(cosmetics.moving);
+        let follow = std::cell::Cell::new(all);
         let mut urls: Vec<String> = Vec::new();
+        // After every still, which stand in for them until they come.
+        let mut movers: Vec<String> = Vec::new();
+        let lacks = |url: &str, wanted: &[String]| {
+            !missing
+                || (!state.pictures.contains_key(url)
+                    && !self.client.app.picture_requested(url)
+                    && !wanted.iter().any(|wanted| wanted == url))
+        };
         let mut want = |url: Option<&str>| {
-            if let Some(url) = url
-                && !url.is_empty()
-                && (!missing
-                    || (!state.pictures.contains_key(url)
-                        && !self.client.app.picture_requested(url)))
-                && !(missing && urls.iter().any(|wanted| wanted == url))
-            {
+            let Some(url) = url.filter(|url| !url.is_empty()) else {
+                return;
+            };
+            if lacks(url, &urls) {
                 urls.push(url.to_owned());
             }
+            if let Some(moving) = follow
+                .get()
+                .and_then(|cosmetics| looks::moving_face(url, cosmetics))
+                && lacks(&moving, &movers)
+            {
+                movers.push(moving);
+            }
         };
+        let moving = |still: Option<&str>| still.and_then(backcord_core::chat::moving_banner);
         // The open profile's first: it's what the person is looking at,
-        // and its moving avatar and banner are the largest to come.
+        // and its moving avatar and banner are the largest to come. It and
+        // the editor name the decorations of theirs that play.
+        follow.set(all.map(|_| false));
         for url in crate::profile::profile_pictures(self.ctx()) {
             want(Some(&url));
         }
+        follow.set(all);
         // LarpCord's: the profiles shown with it, and its panel's preview.
         for url in crate::larpcord::pictures(self) {
             want(Some(&url));
-        }
-        // Every server tag's badge, so the tag picker has them at once.
-        for server in state.servers.iter() {
-            want(server.tag.as_ref().and_then(|tag| tag.badge.as_deref()));
         }
         // The icons of the servers the call's soundboard has sounds from,
         // for its rail.
@@ -1098,7 +1266,7 @@ impl App {
         }
         // The custom emoji of voice channels' statuses, and the icons of the
         // Activities going on in them.
-        for room in &state.rooms {
+        for room in self.lists_seen.totals(state).voiced.iter() {
             if room.voice_status.is_some() {
                 for (_, picture, _) in &room.voice_status_emoji {
                     want(Some(picture));
@@ -1109,7 +1277,31 @@ impl App {
                 want(icon.as_deref());
             }
         }
+        // The custom emoji of the topic over the messages, and of the
+        // topics in Browse Channels.
+        let browsed = state.browse.iter().flat_map(|browse| &browse.rows);
+        for emoji in state
+            .topic
+            .iter()
+            .flat_map(|topic| &topic.emoji)
+            .chain(browsed.flat_map(|channel| &channel.topic_emoji))
+        {
+            want(Some(&emoji.picture));
+        }
+        // Those of a bot's form, and of Message Preview.
+        let form = state.interaction_modal.iter().flat_map(|form| &form.fields);
+        for emoji in form.flat_map(|field| &field.emoji) {
+            want(Some(&emoji.picture));
+        }
+        let laid = self.composer.preview.iter();
+        for run in laid
+            .flat_map(|(_, body)| &body.parts)
+            .flat_map(|part| &part.runs)
+        {
+            want(run.emoji.as_ref().map(|(url, _)| url.as_str()));
+        }
         let mut faces = 0;
+        let hidden = crate::rail::hidden_people(state);
         for item in &self.rail.items {
             want(item.icon.as_deref());
             // A closed folder shows its first servers' icons.
@@ -1123,18 +1315,20 @@ impl App {
             // The server pointed at: every face its card shows, past the
             // cap on those fetched ahead.
             if self.pointed.rail.as_deref() == Some(item.id.as_str()) {
-                for person in item.busy.0.iter().flat_map(|room| room.people.iter()) {
-                    want(person.avatar.as_deref());
+                for face in crate::rail::card_pictures(&item.busy, &hidden) {
+                    want(Some(face));
                 }
+                want(moving(item.icon.as_deref()).as_deref());
             }
-            for room in item.busy.0.iter().take(crate::rail::CARD_ROOMS) {
-                for person in room.people.iter().take(crate::rail::CARD_FACES + 4) {
-                    if faces < CARD_PICTURES {
-                        faces += 1;
-                        want(person.avatar.as_deref());
-                    }
+            follow.set(None);
+            for face in crate::rail::card_pictures(&item.busy, &hidden) {
+                if faces == CARD_PICTURES {
+                    break;
                 }
+                faces += 1;
+                want(Some(face));
             }
+            follow.set(all);
         }
         let mut top = 0.0;
         let viewport = self.sidebar.viewport();
@@ -1150,19 +1344,16 @@ impl App {
             {
                 want(room.avatar.as_deref());
                 want(room.status.emoji.as_deref());
+                for emoji in &room.peek_emoji {
+                    want(Some(&emoji.picture));
+                }
                 want(room.decoration.as_deref());
                 want(room.tag.as_ref().and_then(|(_, badge)| badge.as_deref()));
-                if room.selected || self.pointed.side.as_deref() == Some(room.id.as_str()) {
-                    if let Some((plate, _)) = &room.nameplate {
-                        want(Some(plate));
-                        want(Some(&looks::animated_url(plate)));
-                    }
-                    want(
-                        room.decoration
-                            .as_deref()
-                            .map(looks::animated_url)
-                            .as_deref(),
-                    );
+                let pointed = self.pointed.side.as_deref() == Some(room.id.as_str());
+                if (room.selected || pointed)
+                    && let Some((plate, _)) = &room.nameplate
+                {
+                    want(Some(plate));
                 }
                 for person in &room.people {
                     want(person.avatar.as_deref());
@@ -1186,10 +1377,13 @@ impl App {
                 want(Some(&url));
             }
         }
+        // The Shop names those of its previews that play.
         if crate::shop::dialog_open(self.client.state()) {
+            follow.set(None);
             for url in crate::shop::pictures(self.ctx()) {
                 want(Some(&url));
             }
+            follow.set(all);
         }
         for url in crate::badge_directory::pictures(self.client.state()) {
             want(Some(&url));
@@ -1248,8 +1442,7 @@ impl App {
         for account in &state.signed_out_accounts {
             want(account.avatar.as_deref());
         }
-        // The account card's avatar, decoration and nameplate, moving under
-        // the pointer.
+        // The account card's decoration and nameplate.
         let decoration = cosmetics.decoration(state.account_decoration.as_deref());
         let plate = state
             .account_nameplate
@@ -1258,18 +1451,6 @@ impl App {
             .map(|plate| &*plate.picture);
         want(decoration);
         want(plate);
-        if self.account_pointed {
-            want(decoration.map(looks::animated_url).as_deref());
-            want(plate.map(looks::animated_url).as_deref());
-            // Its moving avatar, which plays under the pointer.
-            want(
-                self.account
-                    .avatar
-                    .as_deref()
-                    .and_then(backcord_core::chat::moving_banner)
-                    .as_deref(),
-            );
-        }
         // The open server's banner, over its channels.
         if self.sidebar.header.server.is_some() {
             want(self.sidebar.header.banner.as_deref());
@@ -1283,6 +1464,7 @@ impl App {
             want(moving.as_deref());
         }
         want(self.header.avatar.as_deref());
+        want(self.header.activity.emoji.as_deref());
         // A call ringing shows who calls, wherever the window is.
         for room in crate::call::ringing(state) {
             want(room.avatar.as_deref());
@@ -1333,6 +1515,9 @@ impl App {
             for emoji in &message.emoji {
                 want(Some(&emoji.picture));
             }
+            for sound in &message.sounds {
+                want(sound.picture.as_deref());
+            }
             // Twitch Emotes: the emotes its text names.
             if let Some(look) = look {
                 crate::emojiplus::pictures_of(&look.body.body, |url| want(Some(url)));
@@ -1371,14 +1556,23 @@ impl App {
                     .tag(message.tag.as_ref())
                     .and_then(|tag| tag.badge.as_deref()),
             );
-            if self.pointed.message.as_deref() == Some(message.item.as_str()) {
-                want(decoration.map(looks::animated_url).as_deref());
+            // The message under the pointer, where it alone plays.
+            if prefs.animate == crate::layout::Animate::Pointed
+                && self.pointed.message.as_deref() == Some(message.item.as_str())
+            {
+                for still in [decoration, message.avatar.as_deref()] {
+                    want(
+                        still
+                            .and_then(|url| looks::moving_face(url, cosmetics.moving))
+                            .as_deref(),
+                    );
+                }
             }
         }
         let (first, last) = self
             .roster
             .scroll
-            .range(self.roster.lines.len(), PITCH, TOP);
+            .range(self.roster.lines.len(), pitch(), TOP);
         for line in &self.roster.lines[first..last] {
             match line {
                 MemberLine::Heading { icon, .. } => want(icon.as_deref()),
@@ -1389,20 +1583,6 @@ impl App {
                     want(look.role_icon.as_deref());
                     want(look.tag.as_ref().and_then(|(_, badge)| badge.as_deref()));
                     want(look.status.emoji.as_deref());
-                    if self.pointed.member.as_ref() == Some(&look.id) {
-                        want(
-                            look.decoration
-                                .as_deref()
-                                .map(looks::animated_url)
-                                .as_deref(),
-                        );
-                        want(
-                            look.nameplate
-                                .as_ref()
-                                .map(|(picture, _)| looks::animated_url(picture))
-                                .as_deref(),
-                        );
-                    }
                 }
             }
         }
@@ -1435,13 +1615,20 @@ impl App {
         }
         if crate::call::stage::stage_shown(self) {
             for person in &state.voice.participants {
-                want(person.avatar.as_deref());
-                // The game they play, its icon in its pill.
+                want(person.avatar.as_deref()); // The game they play, its icon in its pill.
                 want(
                     crate::call::stage::game(self, person)
                         .and_then(|game| game.large_image.as_deref()),
                 );
             }
+        }
+        // The decorations round the call's avatars, which play for as long
+        // as it shows, and the faces in a call offered to join.
+        for decoration in crate::call::stage::decorations(self)
+            .into_iter()
+            .chain(crate::call::dm::offered_pictures(self))
+        {
+            want(Some(decoration));
         }
         for url in crate::search_popout::pictures(self)
             .into_iter()
@@ -1452,10 +1639,15 @@ impl App {
         if let Some(url) = self.icon.as_ref().map(|icon| icon.url.clone()) {
             want(Some(&url));
         }
-        for url in crate::friends::friends_pictures(self)
-            .into_iter()
-            .chain(crate::window_bar::inbox_pictures(self))
-        {
+        // The Shop's page names its own.
+        if crate::friends::dm_screen(self) == Some(backcord_core::application::DmScreen::Shop) {
+            follow.set(None);
+        }
+        for url in crate::friends::friends_pictures(self) {
+            want(Some(&url));
+        }
+        follow.set(all);
+        for url in crate::window_bar::inbox_pictures(self) {
             want(Some(&url));
         }
         for url in crate::reactions::pictures(self.client.state()) {
@@ -1468,6 +1660,20 @@ impl App {
             .unwrap_or_default();
         for url in server_settings {
             want(Some(&url));
+        }
+        if let Some(backcord_core::application::SettingsPage::Soundboard(page)) = self
+            .client
+            .state()
+            .server_settings
+            .as_ref()
+            .and_then(|core| core.page.as_ref())
+        {
+            for url in page.pictures() {
+                want(Some(&url));
+            }
+        }
+        for url in crate::server_dialogs::about_pictures(&self.server_dialogs) {
+            want(Some(url));
         }
         for url in crate::server_dialogs::pictures(self.client.state())
             .into_iter()
@@ -1502,6 +1708,11 @@ impl App {
         {
             want(Some(&url));
         }
+        // Every server tag's badge, so the tag picker has them at once; after what shows now.
+        for server in state.servers.iter() {
+            want(server.tag.as_ref().and_then(|tag| tag.badge.as_deref()));
+        }
+        urls.append(&mut movers);
         urls
     }
 
@@ -1521,6 +1732,7 @@ impl App {
         self.client.want_pictures(urls);
         self.icons_ahead();
         self.effects_ahead();
+        crate::rail::moving_ahead(self);
         self.sync()
     }
 
@@ -1648,5 +1860,17 @@ mod rejoin_voice_tests {
             "gone"
         );
         assert_eq!(voice_to_rejoin(None, Some("1"), true, listed), None);
+    }
+
+    /// A list that fits reports no scroll: one that was scrolled far down a
+    /// longer list showed none of its rows.
+    #[test]
+    fn a_list_grown_short_still_builds_its_rows() {
+        let scroll = super::Scroll {
+            offset: 5000.0,
+            height: 600.0,
+        };
+        assert_eq!(scroll.range(10, 44.0, 8.0), (0, 10));
+        assert_eq!(scroll.range(1000, 44.0, 8.0).0, 106);
     }
 }

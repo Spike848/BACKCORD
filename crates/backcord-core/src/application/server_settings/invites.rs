@@ -33,6 +33,11 @@ pub struct SecurityDraft {
     pub dms: bool,
     /// What it opened with: Save waits for a change.
     pub was: (u8, bool, bool),
+    /// Whether a time was picked: the pauses on now then take it too.
+    pub timed: bool,
+    /// When the pauses it opened with end, in Unix seconds: invites', then
+    /// DMs'. `u64::MAX` is a pause with no end.
+    pub ends: (Option<u64>, Option<u64>),
     pub saving: bool,
     pub error: Option<String>,
 }
@@ -40,6 +45,19 @@ pub struct SecurityDraft {
 impl SecurityDraft {
     pub fn changed(&self) -> bool {
         (self.hours, self.invites, self.dms) != self.was
+            || (self.timed && (self.invites || self.dms))
+    }
+
+    /// The ends the pauses on now keep, until a time is picked: changing
+    /// one of the two leaves the other as it was.
+    pub fn kept(&self) -> (Option<u64>, Option<u64>) {
+        if self.timed {
+            return (None, None);
+        }
+        (
+            self.ends.0.filter(|_| self.invites),
+            self.ends.1.filter(|_| self.dms),
+        )
     }
 }
 
@@ -69,7 +87,10 @@ impl InvitesPage {
             invite
                 .inviter
                 .as_ref()
-                .map(|inviter| inviter.name.to_lowercase())
+                .map(|inviter| {
+                    let name = inviter.username.as_ref().unwrap_or(&inviter.name);
+                    name.to_lowercase()
+                })
                 .unwrap_or_default()
         });
         self.invites = invites;
@@ -91,14 +112,30 @@ impl InvitesPage {
             .is_some_and(|until| until > now)
     }
 
-    /// Opens Security Actions with what's paused now.
+    /// Opens Security Actions with what's paused now: a pause with no end
+    /// opens as one, else saving anything else would give it an end.
     pub(super) fn open_security(&mut self, now: u64) {
-        let was = (DEFAULT_PAUSE, self.paused(now), self.dms_paused(now));
+        let forever = self.settings.has("INVITES_DISABLED") && crate::extras::pause_forever();
+        let hours = if forever { 0 } else { DEFAULT_PAUSE };
+        let was = (hours, self.paused(now), self.dms_paused(now));
+        let ends = (
+            if self.settings.has("INVITES_DISABLED") {
+                Some(u64::MAX)
+            } else {
+                self.settings.invites_paused_until
+            },
+            self.settings.dms_paused_until,
+        );
         self.security = Some(SecurityDraft {
             hours: was.0,
             invites: was.1,
             dms: was.2,
             was,
+            timed: false,
+            ends: (
+                ends.0.filter(|until| *until > now),
+                ends.1.filter(|until| *until > now),
+            ),
             saving: false,
             error: None,
         });
@@ -116,6 +153,7 @@ impl InvitesPage {
             invites: draft.invites,
             dms: draft.dms,
             hours: draft.hours,
+            kept: draft.kept(),
         })
     }
 

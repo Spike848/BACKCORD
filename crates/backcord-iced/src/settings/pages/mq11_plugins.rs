@@ -136,7 +136,9 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
             if !key.starts_with('~') {
                 keep_text(cx.client.root(), &cx.layout.prefs);
             }
-            if key == MEMORY_MB || key == MEMORY_HARD {
+            if key == MEMORY_MB {
+                mq11::settle_ceiling(&cx.layout.prefs);
+            } else if key == MEMORY_HARD {
                 mq11::apply_ceiling(&cx.layout.prefs);
             }
         }
@@ -280,7 +282,7 @@ impl<'a> Page<'a> {
                 );
                 options.push(form::note(
                     theme,
-                    tr("The secret is the setup key a site shows beside its QR code. The keys are kept in BACKCORD's settings file on this PC, unencrypted, as a phone app keeps them: anyone with that file can make your codes."),
+                    tr("The secret is the setup key a site shows beside its QR code. The keys are kept in BACKCORD's settings file on this PC, encrypted with a key from the system's credential store, where there is one: the file alone can't make your codes."),
                 ));
             }
             Mq11::MemoryCeiling => {
@@ -354,8 +356,15 @@ impl<'a> Page<'a> {
                     )
                     .into(),
                 );
-                options
-                    .push(field(theme, prefs, VLESS_PORT, tr("Local port (empty: 10808)")).into());
+                options.push(
+                    field(
+                        theme,
+                        prefs,
+                        VLESS_PORT,
+                        tr("Local port (empty: a free one)"),
+                    )
+                    .into(),
+                );
                 let link = text_of(prefs, VLESS_LINK);
                 if !link.trim().is_empty()
                     && let Err(error) = backcord_core::mq11_vless::parse(link)
@@ -368,7 +377,7 @@ impl<'a> Page<'a> {
                 }
                 options.push(form::note(
                     theme,
-                    tr("Takes effect at the next start, in place of Security's proxy. Get Xray-core from its project's releases; BACKCORD writes its config to vless-tunnel.json in its data folder, starts it with a SOCKS5 door on this PC only, and stops it on closing. Messages, pictures and the gateway go through it; voice may not."),
+                    tr("Takes effect at the next start, in place of Security's proxy. Get Xray-core from its project's releases; BACKCORD starts it with a SOCKS5 door on this PC only, which only BACKCORD has the password of, and stops it on closing. If it doesn't start, nothing connects until you retry or choose to connect directly. Messages, pictures and the gateway go through it; a call's sound and video do with Voice Relay on."),
                 ));
             }
         }

@@ -11,7 +11,7 @@ use iced::{
     Element, Length, Point, Rectangle, Size, Theme, Vector,
     advanced::{
         Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer,
-        widget::{Operation, Tree},
+        widget::{Id, Operation, Tree},
     },
 };
 
@@ -36,6 +36,10 @@ pub enum Width {
     /// the widget's (or its right, `Popover::right`).
     Own(f32),
 }
+
+/// The id an operation meets as it comes to an open popup, before what's in
+/// it: Tab goes among a popup's own fields.
+pub const POPUP: &str = "popup";
 
 /// The space kept between a popup and the window's edges.
 const MARGIN: f32 = 8.0;
@@ -311,6 +315,7 @@ impl<M: Clone> overlay::Overlay<M, Theme, Renderer> for Open<'_, '_, M> {
     }
 
     fn operate(&mut self, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
+        operation.container(Some(&Id::new(POPUP)), layout.bounds());
         self.popup
             .as_widget_mut()
             .operate(self.tree, layout, renderer, operation);

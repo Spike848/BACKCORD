@@ -19,8 +19,8 @@ use super::{
 };
 use crate::chat::{
     ApplicationStatus, Ban, BansAction, GuildSettings, MfaMethod, RoleMember, ServerPicture,
-    ServerProfile, ServerSettingsChange, ServerSettingsPage, SettingsSection, TagChange,
-    TagSettings,
+    ServerProfile, ServerSettingsChange, ServerSettingsPage, ServerTrait, SettingsSection,
+    TagChange, TagSettings,
 };
 
 /// A server icon as Discord's client crops it, and its preview at the
@@ -35,6 +35,8 @@ const BACKGROUND_PREVIEW: (u32, u32) = (480, 270);
 /// under its 256 KB, and its preview at the size the editor shows it.
 const ROLE_ICON: (u32, u32) = (128, 128);
 const ROLE_ICON_PREVIEW: (u32, u32) = (64, 64);
+/// A webhook's avatar, square, as large as messages show one.
+const WEBHOOK: (u32, u32) = (256, 256);
 
 /// Carries out a command about a server's settings or a two-factor prompt,
 /// or gives back any other.
@@ -146,7 +148,7 @@ pub(super) fn command(
                         .await
                         .map(|roles| ServerSettingsPage::Roles(super::roles::page(roles))),
                     SettingsSection::AuditLog => discord
-                        .audit_log(&guild, None, None, None)
+                        .audit_log(&guild, None, None, None, None)
                         .await
                         .map(|log| ServerSettingsPage::AuditLog(super::audit_log::parse(&log))),
                     SettingsSection::Members => {
@@ -251,6 +253,9 @@ pub(super) fn command(
                     ServerPicture::RoleIcon => {
                         read_shaped(&path, ROLE_ICON, ROLE_ICON_PREVIEW, "a role icon")
                     }
+                    ServerPicture::Webhook => {
+                        read_shaped(&path, WEBHOOK, ICON_PREVIEW, "a webhook's avatar")
+                    }
                     ServerPicture::Emoji => super::expressions::read_emoji(&path),
                     ServerPicture::Sticker => super::expressions::read_sticker(&path),
                 };
@@ -326,7 +331,7 @@ pub(super) fn command(
                     ServerSettingsChange::Roles { positions, role } => {
                         super::roles::save(&discord, &guild, positions, role).await
                     }
-                    ServerSettingsChange::ActivityAlerts { features, channel } => {
+                    ServerSettingsChange::SafetyFeatures { features, channel } => {
                         let mut body = Map::new();
                         if let Some(features) = features {
                             body.insert("features".into(), features.into());
@@ -466,6 +471,22 @@ fn server_profile(profile: DiscordProfile) -> ServerProfile {
         name: profile.name,
         description: profile.description,
         icon: profile.icon,
+        banner: profile.banner,
+        traits: profile
+            .traits
+            .into_iter()
+            .map(|one| ServerTrait {
+                emoji_id: one.emoji_id,
+                emoji: one.emoji,
+                animated: one.animated,
+                label: one.label,
+            })
+            .collect(),
+        visibility: profile.visibility,
+        discoverable: profile.discoverable,
+        members: profile.members,
+        online: profile.online,
+        created_ms: profile.created_ms,
     }
 }
 
@@ -477,6 +498,7 @@ fn server_tag(tag: DiscordTag) -> TagSettings {
         secondary: tag.secondary,
         badge_url: tag.badge_url,
         packs: Vec::new(),
+        private: tag.private,
     }
 }
 
@@ -524,15 +546,16 @@ async fn save_vanity(
     };
     let saved = discord
         .stepping_up(|| discord.save_vanity(guild, code.as_deref()))
-        .await?;
+        .await
+        .map_err(|error| anyhow::anyhow!("the Custom Invite Link wasn't saved: {error}"))?;
     settings.vanity_code = saved.code;
     settings.vanity_uses = Some(saved.uses);
     Ok(ServerSettingsPage::Guild(settings))
 }
 
 /// What Discord's client sends for Server Tag, for `PATCH
-/// /guilds/{id}/profile`: the tag with its badge and colours, or a null
-/// tag to take it off.
+/// /guilds/{id}/profile`: the tag with its badge and colours (null for the
+/// badge's own), or a null tag to take it off.
 fn tag_body(tag: Option<&TagChange>) -> Value {
     match tag {
         Some(tag) => serde_json::json!({
@@ -568,6 +591,7 @@ pub(super) fn guild_settings(settings: DiscordSettings) -> GuildSettings {
         rules_channel: settings.rules_channel,
         updates_channel: settings.updates_channel,
         locale: settings.locale,
+        description: settings.description,
         widget: None,
         vanity_code: settings.vanity_code,
         vanity_uses: None,
@@ -637,6 +661,9 @@ fn profile_body(change: &ServerSettingsChange) -> Value {
         name,
         description,
         icon,
+        banner,
+        traits,
+        visibility,
     } = change
     else {
         return Value::Object(body);
@@ -649,6 +676,31 @@ fn profile_body(change: &ServerSettingsChange) -> Value {
     }
     if let Some(icon) = icon {
         body.insert("icon".into(), picture(icon));
+    }
+    // A colour takes the place of a picture, which Discovery's servers may
+    // have for a banner.
+    if let Some(banner) = banner {
+        body.insert("brand_color_primary".into(), banner.as_deref().into());
+        body.insert("custom_banner".into(), Value::Null);
+    }
+    if let Some(traits) = traits {
+        let traits: Vec<Value> = traits
+            .iter()
+            .enumerate()
+            .map(|(position, one)| {
+                serde_json::json!({
+                    "emoji_id": one.emoji_id,
+                    "emoji_name": one.emoji,
+                    "emoji_animated": one.animated,
+                    "label": one.label,
+                    "position": position,
+                })
+            })
+            .collect();
+        body.insert("traits".into(), traits.into());
+    }
+    if let Some(visibility) = visibility {
+        body.insert("visibility".into(), (*visibility).into());
     }
     Value::Object(body)
 }
@@ -664,8 +716,33 @@ mod tests {
             name: Some("Crew".into()),
             description: None,
             icon: Some(None),
+            banner: None,
+            traits: None,
+            visibility: None,
         };
         assert_eq!(profile_body(&change), json!({"name": "Crew", "icon": null}));
+        let change = ServerSettingsChange::Profile {
+            name: None,
+            description: None,
+            icon: None,
+            banner: Some(Some("#e81d1e".into())),
+            traits: Some(vec![ServerTrait {
+                emoji: Some("penguin".into()),
+                label: "Chill".into(),
+                ..Default::default()
+            }]),
+            visibility: Some(2),
+        };
+        assert_eq!(
+            profile_body(&change),
+            json!({
+                "brand_color_primary": "#e81d1e",
+                "custom_banner": null,
+                "traits": [{"emoji_id": null, "emoji_name": "penguin",
+                            "emoji_animated": false, "label": "Chill", "position": 0}],
+                "visibility": 2,
+            })
+        );
     }
 
     #[test]
@@ -673,13 +750,23 @@ mod tests {
         let tag = TagChange {
             tag: "CREW".into(),
             badge: 21,
-            primary: "#ff1c90".into(),
-            secondary: "#ff7fc0".into(),
+            primary: Some("#ff1c90".into()),
+            secondary: Some("#ff7fc0".into()),
         };
         assert_eq!(
             tag_body(Some(&tag)),
             json!({"tag": "CREW", "badge": 21, "badge_color_primary": "#ff1c90",
                    "badge_color_secondary": "#ff7fc0"})
+        );
+        let plain = TagChange {
+            primary: None,
+            secondary: None,
+            ..tag
+        };
+        assert_eq!(
+            tag_body(Some(&plain)),
+            json!({"tag": "CREW", "badge": 21, "badge_color_primary": null,
+                   "badge_color_secondary": null})
         );
         assert_eq!(tag_body(None), json!({"tag": null}));
     }

@@ -23,7 +23,7 @@ use crate::{
     api::Api,
     cache,
     event::Event,
-    gateway::{Closed, Dispatch, Gateway, Reconnects, TooManyIdentifies},
+    gateway::{Closed, Dispatch, Gateway, Invalidated, Reconnects, TooManyIdentifies},
     member_list::Presence,
     message::{self, Names},
     ready,
@@ -66,7 +66,15 @@ pub(super) struct Shared {
     pub(super) kept: Option<ClientState>,
     /// The cache's asks for the connected session's, as it saves.
     pub(super) asked: mpsc::UnboundedReceiver<oneshot::Sender<ClientState>>,
+    /// Takes the session's as every handle is dropped, for the last save.
+    pub(super) last: Option<oneshot::Sender<ClientState>>,
 }
+
+/// What the status says while BACKCORD connects again.
+pub(super) const RECONNECTING: &str = "Can't reach Discord. Reconnecting...";
+/// How long a lost connection may take to resume before the window says so:
+/// most take a moment, and nothing need blink for it.
+const UNSAID: Duration = Duration::from_secs(3);
 
 pub(super) async fn run(
     mut token: String,
@@ -79,6 +87,8 @@ pub(super) async fn run(
     );
     let snapshots = shared.snapshots.clone();
     let mut reconnects = Reconnects::default();
+    crate::network::watch();
+    let mut network = crate::network::changes();
     // Auto Delete's deleter, for as long as the service runs.
     let _deleter = AbortOnDrop(tokio::spawn(super::auto_delete::run(shared.api.clone())));
     let _automations = AbortOnDrop(tokio::spawn(super::automate::run(shared.api.clone())));
@@ -107,7 +117,15 @@ pub(super) async fn run(
         if !current.is_empty() && current != token {
             token = current;
         }
-        snapshots.send_modify(|snapshot| Arc::make_mut(snapshot).status = Status::Connecting);
+        // What changes from here on may be why this try fails.
+        network.mark_unchanged();
+        // Said to have no internet, and still without: it goes on saying so
+        // while BACKCORD tries, rather than blinking with each try.
+        let without = crate::network::words().is_some()
+            && matches!(snapshots.borrow().status, Status::Offline(_));
+        if !without {
+            snapshots.send_modify(|snapshot| Arc::make_mut(snapshot).status = Status::Connecting);
+        }
         let state = client_state::identify(&snapshots.borrow(), shared.kept.as_ref());
         let connect = async {
             // Without one kept, the page goes first, so the first identify
@@ -144,7 +162,10 @@ pub(super) async fn run(
                     Ended::Failed(error) => (error, Some(started.elapsed())),
                 }
             }
-            Err(error) => (error, None),
+            Err(error) => {
+                crate::mq5_stats::dropped(&error);
+                (error, None)
+            }
         };
         tracing::warn!(
             %error,
@@ -207,6 +228,10 @@ pub(super) async fn run(
         } else {
             None
         };
+        // A network found again, or Reconnect, connects now: not past
+        // Discord's hourly limit, nor sooner than it asks after it ended a
+        // session.
+        let hurries = held.is_none() && error.downcast_ref::<Invalidated>().is_none();
         let (status, wait) = match held {
             Some(wait) => (
                 format!(
@@ -216,7 +241,7 @@ pub(super) async fn run(
                 wait,
             ),
             None => (
-                "Can't reach Discord. Reconnecting...".to_owned(),
+                crate::network::words().unwrap_or(RECONNECTING).to_owned(),
                 reconnects.wait(&error, up),
             ),
         };
@@ -225,11 +250,26 @@ pub(super) async fn run(
             snapshot.status = Status::Offline(status);
             snapshot.voice = VoiceMap::default();
         });
+        crate::mq5_stats::tries_after(wait);
         let wait = tokio::time::sleep(wait);
         tokio::pin!(wait);
+        if up.is_some() {
+            // The session heard of those that came while it ran.
+            network.mark_unchanged();
+        }
         loop {
             tokio::select! {
                 () = &mut wait => break,
+                () = crate::network::changed(&mut network), if hurries => {
+                    reconnects.start_over();
+                    // A moment for the network's names to resolve.
+                    let soon = Instant::now()
+                        + Duration::from_millis(rand::random_range(300..1_000));
+                    if soon < wait.deadline() {
+                        crate::mq5_stats::tries_after(soon - Instant::now());
+                        wait.as_mut().reset(soon);
+                    }
+                }
                 request = requests.recv() => match request {
                     Some(request) => refuse(request, &mut shared),
                     None => return,
@@ -280,10 +320,6 @@ pub(super) async fn relogin(api: &Api, token: &str) {
     let old = api.login();
     api.relogin(token);
     let token = token.to_owned();
-    {
-        let (old, token) = (old.clone(), token.clone());
-        let _ = tokio::task::spawn_blocking(move || cache::relogin(&old, &token)).await;
-    }
     // The next start signs in with what is saved: a refreshed login that
     // didn't reach the credential store would start with the one Discord
     // replaced. Tried again a few times, a while apart, on a task of its
@@ -293,7 +329,14 @@ pub(super) async fn relogin(api: &Api, token: &str) {
         let mut tries = 0;
         loop {
             match token::refreshed(&old, &token) {
-                Ok(()) => return,
+                // The files after the login: closed in between, the next start
+                // has the login they're noted under and gives them over
+                // (`token::claim`). The other way round, it would start with
+                // the login before, and none of the files.
+                Ok(()) => {
+                    cache::relogin(&old, &token);
+                    return;
+                }
                 Err(error) if tries < 3 => {
                     tries += 1;
                     tracing::warn!(%error, tries, "could not save Discord's refreshed login yet");
@@ -375,6 +418,7 @@ async fn connected_session(
         Err(error) => return Ended::Failed(error),
     };
     crate::startup::servers(merged.partial, merged.servers);
+    crate::dave_keys::signed_in(&tracker.me, ready["static_client_session_id"].as_str());
     shared
         .spotify
         .send_if_modified(|accounts| accounts.keep(&tracker.me, &ready["connected_accounts"]));
@@ -415,10 +459,15 @@ async fn connected_session(
         )));
     let quiet = tracker.next_quiet(now_ms());
     let mut session = Session {
+        losing: gateway.losing(),
+        lost: None,
+        network: crate::network::changes(),
         gateway,
         publisher: Publisher::new(shared.snapshots.clone()),
         acks: ReadAcks::new(shared.api.clone()),
         list_presences: None,
+        member_rows: None,
+        member_rows_due: Box::pin(tokio::time::sleep(MEMBER_ROWS_STILL)),
         status_ends: Box::pin(tokio::time::sleep(status_left(&tracker))),
         status_lapses: Box::pin(tokio::time::sleep(until(tracker.status_until))),
         mute_end: tracker.unreads.next_mute_end(),
@@ -469,6 +518,9 @@ const SETTLED: std::time::Duration = std::time::Duration::from_secs(15);
 /// How long presences for the member list on screen gather before it shows
 /// them.
 const LIST_PRESENCES_TOGETHER: Duration = Duration::from_millis(150);
+/// How long the member list is still before its rows are asked for: a
+/// scrollbar dragged through them would fill the gateway's queue.
+const MEMBER_ROWS_STILL: Duration = Duration::from_millis(150);
 
 /// Trims again once the start has settled: what the window, the open
 /// channel's history, its pictures and the member list freed while they
@@ -486,6 +538,12 @@ fn trim_once_settled() {
 
 /// A connected session, and what it waits on.
 struct Session<'a> {
+    /// Tells as the connection is lost, and as its session resumed.
+    losing: watch::Receiver<bool>,
+    /// The connection is lost: the wait before the window says so.
+    lost: Option<Pin<Box<Sleep>>>,
+    /// The network's changes, which change what's said meanwhile.
+    network: watch::Receiver<u64>,
     gateway: Gateway,
     tracker: Tracker,
     shared: &'a mut Shared,
@@ -497,6 +555,10 @@ struct Session<'a> {
     /// Presences the member list on screen took in, shown together once
     /// [`LIST_PRESENCES_TOGETHER`] has passed.
     list_presences: Option<Pin<Box<Sleep>>>,
+    /// Where the member list was last scrolled to, by its server and first
+    /// row, asked for once it's still for [`MEMBER_ROWS_STILL`].
+    member_rows: Option<(String, usize)>,
+    member_rows_due: Pin<Box<Sleep>>,
     /// When the custom status ends by itself.
     status_ends: Pin<Box<Sleep>>,
     /// When the status set for a while ends, and goes back to online.
@@ -589,6 +651,27 @@ impl Session<'_> {
                     self.publisher.changed();
                     Ok(())
                 }
+                () = changed(&mut self.losing) => {
+                    if !*self.losing.borrow_and_update() {
+                        self.lost = None;
+                        if std::mem::take(&mut self.publisher.offline) {
+                            self.publisher.changed();
+                        }
+                    } else if self.lost.is_none() && !self.publisher.offline {
+                        self.lost = Some(Box::pin(tokio::time::sleep(UNSAID)));
+                    }
+                    Ok(())
+                }
+                () = async { if let Some(lost) = self.lost.as_mut() { lost.as_mut().await } }, if self.lost.is_some() => {
+                    self.lost = None;
+                    self.publisher.offline = true;
+                    self.publisher.changed();
+                    Ok(())
+                }
+                () = crate::network::changed(&mut self.network), if self.publisher.offline => {
+                    self.publisher.changed();
+                    Ok(())
+                }
                 () = self.publisher.due(), if self.publisher.stale() => {
                     self.publisher.publish(&mut self.tracker, &self.shared.lists);
                     self.quiets_changed();
@@ -597,7 +680,11 @@ impl Session<'_> {
                 request = requests.recv() => match request {
                     Some(request) => self.request(request).await,
                     None => {
-                        self.shared.kept = Some(self.tracker.take_kept());
+                        // Before the gateway closes, which the last save
+                        // needn't wait for.
+                        if let Some(last) = self.shared.last.take() {
+                            last.send(self.tracker.take_kept()).ok();
+                        }
                         self.gateway.close().await;
                         return Ended::Dropped;
                     }
@@ -655,6 +742,14 @@ impl Session<'_> {
                     self.shared.lists.show_presences(&self.tracker);
                     Ok(())
                 }
+                () = self.member_rows_due.as_mut(), if self.member_rows.is_some() => {
+                    match self.member_rows.take() {
+                        Some((guild, first)) => {
+                            self.shared.lists.scrolled(&mut self.gateway, &guild, first).await
+                        }
+                        None => Ok(()),
+                    }
+                }
                 Some(reply) = self.shared.asked.recv() => {
                     let _ = reply.send(self.tracker.kept_state());
                     Ok(())
@@ -690,6 +785,14 @@ impl Session<'_> {
                 channel,
                 reply,
             } => {
+                // Asked now, it would join once the session resumes, long
+                // after whoever asked was told it failed.
+                if gateway.is_lost() {
+                    let _ = reply.send(Err(anyhow!(
+                        "Discord isn't connected right now. Try again in a moment."
+                    )));
+                    return Ok(());
+                }
                 crate::voice_regions::refresh();
                 let sent = gateway
                     .update_voice_state(server(&guild), Some(&channel), true, false, false)
@@ -760,6 +863,13 @@ impl Session<'_> {
                 Ok(())
             }
             Request::Peek { guild } => self.shared.lists.peek(gateway, guild).await,
+            Request::ScrollMembers { guild, first } => {
+                self.member_rows = Some((guild, first));
+                self.member_rows_due
+                    .as_mut()
+                    .reset(tokio::time::Instant::now() + MEMBER_ROWS_STILL);
+                Ok(())
+            }
             Request::View { guild, channel } => {
                 self.shared.viewing = channel.clone().map(|channel| (guild.clone(), channel));
                 let threads = self.tracker.view(&guild, channel.as_deref());
@@ -1133,7 +1243,7 @@ impl Session<'_> {
             Event::GuildMemberListUpdate => {
                 self.searches.list_update(data);
                 if self.shared.lists.update(&self.tracker, data) {
-                    self.publisher.changed();
+                    self.publisher.counted();
                 }
             }
             Event::GuildMembersChunk | Event::RateLimited => {
@@ -1198,10 +1308,14 @@ impl Session<'_> {
         if previewed {
             self.publisher.changed();
         }
+        // A server's message that tells of nothing only moves its unread
+        // marks.
+        let mut only_counts = *event == Event::GuildMemberListUpdate;
         if *event == Event::MessageCreate
             && let Some(message) = message
         {
             let verdict = self.tracker.verdict(data);
+            only_counts = data["guild_id"].is_string() && !verdict.notify && !verdict.keyword;
             if verdict.notify || verdict.keyword {
                 let guild = data["guild_id"].as_str().map(str::to_owned);
                 let _ = self.shared.live.send(Live::Notify {
@@ -1231,7 +1345,11 @@ impl Session<'_> {
             }
         }
         if applied.unwrap_or_else(|| self.tracker.apply(event, data)) {
-            self.publisher.changed();
+            if only_counts {
+                self.publisher.counted();
+            } else {
+                self.publisher.changed();
+            }
             // The busiest events, which never change a DM or its latest
             // message, don't look for previews to ask.
             if !matches!(
@@ -1342,6 +1460,9 @@ impl Session<'_> {
         if *event == Event::UserUpdate {
             self.shared.lists.user_changed(&self.tracker, data);
             let _ = self.shared.live.send(Live::Names);
+            if data["linked_users"].is_array() {
+                let _ = self.shared.live.send(Live::FamilyLinks);
+            }
         }
         if !awaited && let Some(moved) = self.tracker.moved(event, data) {
             let _ = self.shared.live.send(moved);
@@ -1674,6 +1795,7 @@ mod tests {
             beside: None,
             kept: None,
             asked: mpsc::unbounded_channel().1,
+            last: None,
         };
         let (requests, mut received) = mpsc::unbounded_channel();
         let session = tokio::spawn(async move {

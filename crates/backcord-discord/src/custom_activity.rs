@@ -91,24 +91,30 @@ pub fn set_custom_activity(activity: Option<CustomActivity>) {
     });
 }
 
+/// How long until an activity's pictures are asked for again, when Discord
+/// couldn't be reached.
+const PICTURES_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Gives the activity to show as the one chosen changes, its pictures
 /// asked of Discord, until the receiver goes.
 pub(crate) fn start(api: Arc<Api>) -> watch::Receiver<Option<Arc<Value>>> {
     let (shown, receiver) = watch::channel(None);
     let mut chosen = CHOSEN.subscribe();
     tokio::spawn(async move {
-        // When it was set: a new day keeps it.
+        // When it was set: a new day, or its pictures asked for again,
+        // keeps it.
         let mut since = crate::service::now_ms();
-        let mut new_day = false;
+        let mut same = false;
         loop {
             let activity = chosen.borrow_and_update().clone();
-            if !std::mem::take(&mut new_day) {
+            if !std::mem::take(&mut same) {
                 since = crate::service::now_ms();
             }
             // Times of day are today's, so they're set again at midnight.
             let daily = activity
                 .as_ref()
                 .is_some_and(|activity| matches!(activity.times, 2 | 3));
+            let mut incomplete = false;
             let value = match activity {
                 None => None,
                 Some(activity) => {
@@ -116,6 +122,7 @@ pub(crate) fn start(api: Arc<Api>) -> watch::Receiver<Option<Arc<Value>>> {
                         Ok(value) => value,
                         Err(error) => {
                             tracing::warn!(%error, "Custom Activity: its pictures couldn't be had");
+                            incomplete = crate::api::may_work_later(&error);
                             plain(&activity, since, chrono::Local::now())
                         }
                     };
@@ -127,8 +134,9 @@ pub(crate) fn start(api: Arc<Api>) -> watch::Receiver<Option<Arc<Value>>> {
                 () = shown.closed() => return,
                 result = chosen.changed() => if result.is_err() { return; },
                 () = tokio::time::sleep(until_tomorrow(chrono::Local::now())), if daily => {
-                    new_day = true;
+                    same = true;
                 }
+                () = tokio::time::sleep(PICTURES_RETRY), if incomplete => same = true,
             }
         }
     });

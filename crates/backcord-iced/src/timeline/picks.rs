@@ -108,26 +108,31 @@ pub fn box_from(app: &mut App, y: f32) {
     let timeline = &mut app.timeline;
     let y = y - timeline.lead();
     let count = timeline.messages.len().min(timeline.heights.len());
-    timeline.box_from = (count > 0).then(|| {
-        let index = timeline.tops[1..=count]
-            .partition_point(|end| *end <= y)
-            .min(count - 1);
-        (
-            Arc::from(timeline.messages[index].item.as_str()),
-            y - timeline.tops[index],
-        )
-    });
+    timeline.box_from = None;
+    if count == 0 {
+        return;
+    }
+    let index = timeline.tops[1..=count]
+        .partition_point(|end| *end <= y)
+        .min(count - 1);
+    timeline.box_over = super::scroll::over_message(timeline, index);
+    timeline.box_from = Some((
+        Arc::from(timeline.messages[index].item.as_str()),
+        y - timeline.tops[index],
+    ));
 }
 
 /// Where the box being dragged starts now among what the list holds, down
-/// from its top: on the row it started on, wherever that row went.
+/// from its top: on the message it started on, wherever its row went, and
+/// whatever came or went over it there (the history's edge, a date).
 pub fn box_start(timeline: &crate::timeline::Timeline) -> Option<f32> {
     let (item, into) = timeline.box_from.as_ref()?;
     let index = timeline
         .messages
         .iter()
         .position(|message| *message.item == **item)?;
-    Some(timeline.tops.get(index)? + into + timeline.lead())
+    let moved = super::scroll::over_message(timeline, index) - timeline.box_over;
+    Some(timeline.tops.get(index)? + into + moved + timeline.lead())
 }
 
 /// The messages picked that still show, as they're ordered in the timeline.
@@ -271,7 +276,7 @@ pub fn choose(app: &mut App, pick: MessagePick) -> Task<Message> {
             let text = messages
                 .iter()
                 .filter(|message| !message.body.is_empty())
-                .map(|message| format!("{}: {}", message.author, message.body))
+                .map(|message| format!("{}: {}", message.author, message.as_text()))
                 .collect::<Vec<_>>()
                 .join("\n");
             Task::batch([iced::clipboard::write(text), focus])

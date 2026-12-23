@@ -255,7 +255,7 @@ contatore, che l'originale non salvava, ora resta in `store`.
 ## 8. Come installarlo in BACKCORD
 
 1. Crea una cartella con `plugin.toml` e `main.lua` (o uno ZIP della cartella).
-2. **Impostazioni → Plug-in → Plug-in personali → Carica plug-in…** e scegli
+2. **Impostazioni → Plugin → Plugin personali → Carica plugin…** e scegli
    `plugin.toml` o lo ZIP.
 3. Il plugin parte spento: accendilo dalla sua scheda. Errori e `print` sono
    nella **Console**.

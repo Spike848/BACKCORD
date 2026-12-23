@@ -9,14 +9,17 @@ use std::{
 
 use backcord_core::{
     application::{AppState, Application, DmScreen, ListedCategory, MenuChoice, Navigation},
-    chat::{ChatRoom, MarkKind, Permission, Presence, VoicePerson},
+    chat::{
+        ChatRoom, CustomEmoji, MarkKind, Permission, Presence, RequestPreview, SettingsSection,
+        VoicePerson,
+    },
     discord,
     network::Network,
 };
 
-use crate::{controls::count_badge, looks::Status, pictures::Icon};
+use crate::{controls::count_badge, looks::Status, markdown::Body, pictures::Icon};
 
-use super::{DM_ROW, GAP, HEADING, NAV_ROW, PERSON, ROW, STATUS};
+use super::{GAP, HEADING, NAV_ROW, PERSON, STATUS, dm_tall, lead::BoostGoal, room_tall};
 
 /// A conversation's row.
 #[derive(Clone, Debug, PartialEq)]
@@ -67,10 +70,10 @@ pub struct Room {
     /// limit).
     pub people: Vec<VoicePerson>,
     pub voice_limit: u32,
-    /// A busy voice channel's status, drawn under its row.
-    pub voice_status: Option<Arc<str>>,
-    /// Its custom emoji: `:name:`, picture address, moving.
-    pub voice_status_emoji: Vec<(String, String, bool)>,
+    /// When a busy voice channel's call started, in Unix seconds.
+    pub voice_started: Option<u64>,
+    /// A busy voice channel's status, laid out for its line under the row.
+    pub voice_status: Option<Arc<Body>>,
     /// The voice channel this account is in and may set the status of:
     /// its status line, or "Set a channel status" without one, sets it.
     pub sets_status: bool,
@@ -89,6 +92,8 @@ pub struct Room {
     pub count: String,
     /// Message Peek: a DM's latest message on one line, and when it came.
     pub peek: Option<(String, String)>,
+    /// The custom emoji in it.
+    pub peek_emoji: Vec<CustomEmoji>,
     /// Last Online: when a DM's person, offline now, was last seen online,
     /// in Unix milliseconds.
     pub last_online: Option<u64>,
@@ -102,7 +107,7 @@ pub struct Room {
 }
 
 /// What the plugins add to the rows, as their settings say.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Extras {
     /// Unread Count Badge, and whether it counts in muted servers.
     pub counts: bool,
@@ -206,16 +211,27 @@ pub fn last_online_words(at: u64, now: u64) -> String {
     backcord_iced_kit::i18n::t(format!("Last online {ago} ago"))
 }
 
+/// A DM's latest message in short: its text, or what files it carries.
+pub(crate) fn said(preview: &RequestPreview) -> std::borrow::Cow<'_, str> {
+    match preview.files {
+        _ if !preview.text.is_empty() => preview.text.as_str().into(),
+        0 => "".into(),
+        1 => backcord_iced_kit::i18n::tr("Sent a file").into(),
+        files => backcord_iced_kit::i18n::t(format!("Sent {files} files")).into(),
+    }
+}
+
 /// Message Peek's line for a DM's latest message, and its time: the clock's
 /// today, else the day; none for a message with nothing to say.
-fn peek(preview: &backcord_core::chat::RequestPreview) -> Option<(String, String)> {
-    if preview.text.is_empty() {
+fn peek(preview: &RequestPreview) -> Option<(String, String)> {
+    let said = said(preview);
+    if said.is_empty() {
         return None;
     }
     let line = if preview.own {
-        backcord_iced_kit::i18n::t(format!("You: {}", preview.text))
+        backcord_iced_kit::i18n::t(format!("You: {said}"))
     } else {
-        preview.text.clone()
+        said.into_owned()
     };
     let seconds = preview.at / 1000;
     let today = backcord_core::clock::date(backcord_core::clock::now_ms() / 1000);
@@ -232,9 +248,9 @@ impl Room {
     pub(super) fn row_height(&self) -> f32 {
         // The Terminal theme's tree: a line each, a DM's too.
         if self.direct && !crate::terminal::active() {
-            DM_ROW
+            dm_tall()
         } else {
-            ROW
+            room_tall()
         }
     }
 
@@ -271,6 +287,13 @@ pub enum SideRow {
     /// Room for the server's banner at the list's top: the banner stays
     /// behind it and fades as the list scrolls over it, as Discord's.
     Banner,
+    /// The Boost Goal bar, while the server shows it, and the line after it.
+    Goal(BoostGoal),
+    LeadLine,
+    /// The room over the first of the server's rows, without that line.
+    LeadSpace,
+    /// The line between the server's rows and its channels.
+    LeadEnd,
     /// The server's events ("N Events"), as a row at the list's top.
     Events {
         label: String,
@@ -283,14 +306,24 @@ pub enum SideRow {
     /// Channels & Roles, as a row at the list's top: the server's
     /// onboarding questions to answer again.
     ChannelsRoles,
-    /// Browse Channels, at the top of a Community server's list.
+    /// Browse Channels in its place, for a Community server without
+    /// onboarding.
     Browse {
         open: bool,
     },
+    /// Members, the page of the server's settings, for those who may open
+    /// it.
+    Members,
+    /// Server Boosts, which opens Server Boost.
+    Boosts,
     /// "PINNED CHANNELS" over a server's pinned channels, and the line after
     /// them.
     Pinned,
     PinnedEnd,
+    /// "SUGGESTED" over the channels this account doesn't follow that show
+    /// all the same, open or mentioning it, and the line after them.
+    Suggested,
+    SuggestedEnd,
     /// A folder of DMs: its id and name, how many DMs it lists, whether it's
     /// folded, and its DMs' unread mark and mentions.
     DmFolder {
@@ -325,8 +358,16 @@ impl SideRow {
             SideRow::ChannelsRoles => "channels-roles".into(),
             SideRow::ServerGuide => "server-guide".into(),
             SideRow::Browse { .. } => "browse".into(),
+            SideRow::Goal(_) => "boost-goal".into(),
+            SideRow::LeadLine => "lead-line".into(),
+            SideRow::LeadSpace => "lead-space".into(),
+            SideRow::LeadEnd => "lead-end".into(),
+            SideRow::Members => "server-members".into(),
+            SideRow::Boosts => "server-boosts".into(),
             SideRow::Pinned => "pinned".into(),
             SideRow::PinnedEnd => "pinned-end".into(),
+            SideRow::Suggested => "suggested".into(),
+            SideRow::SuggestedEnd => "suggested-end".into(),
             SideRow::Heading { fold, .. } => format!("heading:{fold}"),
             SideRow::DmFolder { id, .. } => id.clone(),
             SideRow::Room(room) => room.id.clone(),
@@ -343,14 +384,21 @@ impl SideRow {
             }
             SideRow::DmHeading => 40.0,
             SideRow::Banner => super::BANNER - GAP,
-            SideRow::Events { .. } => 6.0 + ROW,
+            SideRow::Goal(_) => super::lead::GOAL,
+            SideRow::LeadSpace => 4.0,
             SideRow::EventPrompt(_) => EVENT_PROMPT,
-            SideRow::ChannelsRoles | SideRow::ServerGuide => ROW,
-            SideRow::Browse { .. } => 6.0 + ROW + 6.0,
-            SideRow::Pinned => 36.0,
-            SideRow::PinnedEnd => 9.0,
+            SideRow::Events { .. }
+            | SideRow::ServerGuide
+            | SideRow::ChannelsRoles
+            | SideRow::Browse { .. }
+            | SideRow::Members
+            | SideRow::Boosts => room_tall(),
+            SideRow::Pinned | SideRow::Suggested => 36.0,
+            SideRow::PinnedEnd | SideRow::SuggestedEnd | SideRow::LeadLine | SideRow::LeadEnd => {
+                9.0
+            }
             SideRow::Heading { .. } => heading_height(),
-            SideRow::Top(_) => ROW,
+            SideRow::Top(_) => room_tall(),
             SideRow::DmFolder { .. } => super::DM_FOLDER,
             SideRow::Room(room) => {
                 room.row_height()
@@ -370,7 +418,7 @@ impl SideRow {
 /// line.
 pub(super) fn heading_height() -> f32 {
     if crate::terminal::active() {
-        ROW
+        room_tall()
     } else {
         HEADING
     }
@@ -398,9 +446,19 @@ pub struct SideHeader {
     /// The host's prompt for their event about to start, under the
     /// events row.
     pub prompt: Option<EventPrompt>,
+    /// Its boosts toward the next level, while its owner shows the bar.
+    pub goal: Option<BoostGoal>,
     /// Channels & Roles shows under the events: the server has its
     /// onboarding questions to answer again, as its menu's Channels & Roles.
     pub channels_roles: bool,
+    /// Browse Channels shows there instead, and whether it's open: a
+    /// Community server without onboarding.
+    pub browse: Option<bool>,
+    /// Members shows: this account may open that page of its settings.
+    pub members: bool,
+    /// Server Boosts shows: it's a Discord server, and the account a
+    /// person's.
+    pub boosts: bool,
     /// Server Guide shows above Channels & Roles: the server has one.
     pub server_guide: bool,
 }
@@ -415,6 +473,8 @@ pub fn side_header(app: &Application) -> SideHeader {
             .find(|server| &server.id == id)
             .map_or_else(SideHeader::default, |server| {
                 let choices = app.header_choices(id);
+                let online = state.discord_online;
+                let onboarding = app.server_onboarding(id);
                 SideHeader {
                     server: Some(server.id.clone()),
                     name: server.name.clone(),
@@ -426,9 +486,17 @@ pub fn side_header(app: &Application) -> SideHeader {
                     invite: choices.contains(&MenuChoice::Invite),
                     events: (!server.events.is_empty() || app.may(id, Permission::CreateEvents))
                         .then_some(server.events.len()),
-                    channels_roles: choices.contains(&MenuChoice::ChannelsRoles),
+                    goal: server.boosts.map(BoostGoal::of),
+                    channels_roles: onboarding && choices.contains(&MenuChoice::ChannelsRoles),
+                    browse: (online && server.community && !onboarding)
+                        .then_some(state.browse.is_some()),
+                    members: online
+                        && app
+                            .settings_sections(id)
+                            .contains(&SettingsSection::Members),
+                    boosts: server.discord && !backcord_core::botlogin::active(),
                     prompt: event_prompt(app, id),
-                    server_guide: state.discord_online && app.server_guide(id),
+                    server_guide: online && app.server_guide(id),
                 }
             }),
         Navigation::DirectMessages => SideHeader::default(),
@@ -533,7 +601,7 @@ pub fn room_icon(room: &ChatRoom) -> Icon {
 /// The list's rows, from the core's state: on the DM home Friends and
 /// Requests, the heading and the DMs (pinned first), message requests and
 /// spam left to their screen; in a server its pinned channels under their
-/// heading, then each category's heading and channels, folded as
+/// heading and the suggested ones under theirs, then each category's heading and channels, folded as
 /// `collapsed` says, a channel's threads after it. `filter` keeps the
 /// conversations whose names hold it. `sets_status` is the voice channel
 /// whose status this account may set from its row
@@ -649,11 +717,6 @@ pub fn sidebar(
         Navigation::Server(id) => state.servers.iter().find(|server| &server.id == id),
         Navigation::DirectMessages | Navigation::Favorites => None,
     };
-    if server.is_some_and(|server| server.community) && state.discord_online {
-        rows.push(SideRow::Browse {
-            open: state.browse.is_some(),
-        });
-    }
     // A Discord server's pinned channels come first, each with its
     // threads, under a heading of their own, and leave their categories.
     let pinned = server.map_or(&[][..], |server| server.pinned.as_slice());
@@ -662,14 +725,28 @@ pub fn sidebar(
             .iter()
             .position(|id| *id == room.id || room.parent.as_ref() == Some(id))
     };
+    // After them, those the list leaves out but for being open or
+    // mentioning this account, as Discord's client suggests them, so its
+    // categories hold only what's followed.
+    let suggests = server.is_some() && listed.iter().any(|room| room.unlisted);
     let mut in_pinned = 0;
-    if !pinned.is_empty() {
-        listed.sort_by_cached_key(|room| pinned_at(room).unwrap_or(usize::MAX));
+    if !pinned.is_empty() || suggests {
+        listed.sort_by_cached_key(|room| match pinned_at(room) {
+            Some(at) => at,
+            None if room.unlisted => usize::MAX - 1,
+            None => usize::MAX,
+        });
         in_pinned = listed
             .iter()
             .take_while(|room| pinned_at(room).is_some())
             .count();
     }
+    // Where the categories start.
+    let in_top = in_pinned
+        + listed[in_pinned..]
+            .iter()
+            .take_while(|room| suggests && room.unlisted)
+            .count();
     let folded = server
         .and_then(|server| collapsed.get(&server.id))
         .filter(|_| query.is_empty());
@@ -686,6 +763,12 @@ pub fn sidebar(
         fold: category.id.clone(),
         collapsed: is_folded(&category.id),
     };
+    // The channel of the thread that's open, which a fold keeps with it.
+    let open_parent = state
+        .selected
+        .as_ref()
+        .and_then(|id| scoped.iter().find(|room| room.id == *id))
+        .and_then(|room| room.parent.as_deref());
     let mut next_category = 0;
     let mut category: Option<(Option<&str>, &str)> = None;
     let (mut listed_text, mut listed_voice) = (false, false);
@@ -698,7 +781,13 @@ pub fn sidebar(
         if !direct && index == in_pinned && in_pinned > 0 {
             rows.push(SideRow::PinnedEnd);
         }
-        if !direct && index >= in_pinned {
+        if !direct && index == in_pinned && in_top > in_pinned {
+            rows.push(SideRow::Suggested);
+        }
+        if !direct && index == in_top && in_top > in_pinned {
+            rows.push(SideRow::SuggestedEnd);
+        }
+        if !direct && index >= in_top {
             let heading = if room.capabilities.categories {
                 let this = (room.category_id.as_deref(), room.category.as_str());
                 (category.replace(this) != Some(this) && !room.category.is_empty()).then(|| {
@@ -769,15 +858,21 @@ pub fn sidebar(
         if folder.is_some_and(|folder| folder.collapsed) && query.is_empty() && !selected {
             continue;
         }
-        // Under a folded category only the open channel, unread ones and
-        // voice channels with people in them stay, as in Discord; with
-        // Cleaner Channel Groups only the open one and this account's
-        // voice channel.
+        // Under a folded category only the open channel, unread ones, those
+        // that mention this account though muted, those with such threads or
+        // posts, and voice channels with people in them stay, as in Discord;
+        // with Cleaner Channel Groups only the open one and this account's
+        // voice channel. A thread that stays keeps its channel over it.
         if !direct
-            && index >= in_pinned
+            && index >= in_top
             && under_fold
             && !(selected
-                || (!extras.cleaner_groups && (unread || !room.people.is_empty()))
+                || open_parent == Some(room.id.as_str())
+                || (!extras.cleaner_groups
+                    && (unread
+                        || room.mentions > 0
+                        || posts.contains_key(room.id.as_str())
+                        || !room.people.is_empty()))
                 || voice_room == Some(room.id.as_str()))
         {
             continue;
@@ -979,15 +1074,12 @@ pub(super) fn room_row(state: &AppState, room: &ChatRoom, made: &Made<'_>) -> Ro
         } else {
             0
         },
+        voice_started: room.voice_started.filter(|_| room.voice && !room.direct),
         voice_status: room
             .voice_status
-            .clone()
-            .filter(|_| room.voice && !room.direct),
-        voice_status_emoji: if room.voice && !room.direct {
-            room.voice_status_emoji.clone()
-        } else {
-            Vec::new()
-        },
+            .as_deref()
+            .filter(|_| room.voice && !room.direct)
+            .map(|status| Arc::new(voice_status(status, &room.voice_status_emoji))),
         sets_status: sets_status == Some(room.id.as_str()),
         activities: if room.voice && !room.direct {
             room.voice_activities.clone()
@@ -1013,6 +1105,12 @@ pub(super) fn room_row(state: &AppState, room: &ChatRoom, made: &Made<'_>) -> Ro
             .as_deref()
             .filter(|_| extras.peek && room.direct && !room.request)
             .and_then(peek),
+        peek_emoji: room
+            .preview
+            .as_deref()
+            .filter(|_| extras.peek && room.direct && !room.request)
+            .map(|preview| preview.emoji.clone())
+            .unwrap_or_default(),
         last_online: room
             .person
             .as_deref()
@@ -1030,13 +1128,29 @@ pub(super) fn room_row(state: &AppState, room: &ChatRoom, made: &Made<'_>) -> Ro
             && room
                 .preview
                 .as_deref()
-                .is_some_and(|preview| !preview.own && !preview.text.is_empty()),
+                .is_some_and(|preview| !preview.own && !said(preview).is_empty()),
         streak: room
             .person
             .as_deref()
             .filter(|_| room.direct && !room.request && room.network == Network::Discord)
             .and_then(backcord_core::backcord_discord::people_plus::streak),
     }
+}
+
+/// A voice channel's status laid out, its custom emoji by `:name:`, picture
+/// and whether it moves.
+fn voice_status(status: &str, emoji: &[(String, String, bool)]) -> Body {
+    let emoji: Vec<_> = emoji
+        .iter()
+        .map(|(text, picture, animated)| CustomEmoji {
+            text: text.clone(),
+            id: String::new(),
+            animated: *animated,
+            usable: true,
+            picture: picture.clone(),
+        })
+        .collect();
+    crate::markdown::one_line(status, &[], &emoji, 0, "voice-status")
 }
 
 /// Where a DM goes in the list: pinned first, in the order they were
@@ -1057,8 +1171,9 @@ fn dm_place(state: &AppState, room: &str) -> (usize, usize) {
 }
 
 /// The rows at the top of a server's list, before its channels: room for
-/// its banner, its events and Channels & Roles. They scroll with the
-/// channels.
+/// its banner, its Boost Goal bar and a line, its events, Channels & Roles
+/// or Browse Channels, Members and Server Boosts, and a line. They scroll
+/// with the channels.
 pub fn lead_rows(head: &SideHeader) -> Vec<SideRow> {
     let mut rows = Vec::new();
     if head.server.is_none() {
@@ -1067,6 +1182,10 @@ pub fn lead_rows(head: &SideHeader) -> Vec<SideRow> {
     if head.banner.is_some() {
         rows.push(SideRow::Banner);
     }
+    if let Some(goal) = head.goal {
+        rows.extend([SideRow::Goal(goal), SideRow::LeadLine]);
+    }
+    let first = rows.len();
     if let Some(events) = head.events {
         let label = match events {
             0 => backcord_iced_kit::i18n::tr("Events").to_owned(),
@@ -1083,6 +1202,20 @@ pub fn lead_rows(head: &SideHeader) -> Vec<SideRow> {
     }
     if head.channels_roles {
         rows.push(SideRow::ChannelsRoles);
+    } else if let Some(open) = head.browse {
+        rows.push(SideRow::Browse { open });
+    }
+    if head.members {
+        rows.push(SideRow::Members);
+    }
+    if head.boosts {
+        rows.push(SideRow::Boosts);
+    }
+    if rows.len() > first {
+        if head.goal.is_none() {
+            rows.insert(first, SideRow::LeadSpace);
+        }
+        rows.push(SideRow::LeadEnd);
     }
     rows
 }

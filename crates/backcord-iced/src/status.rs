@@ -25,7 +25,10 @@ use crate::{
     pictures::{Icon, Mark},
     style::{corners, hex, rounded},
     theme::rgb,
-    widgets::{Anchor, Pic, Place},
+    widgets::{
+        Anchor, Pic, Place,
+        press::{Role, key_button, press},
+    },
 };
 
 /// The popover's width, its banner's height, its rows' and its status
@@ -90,6 +93,9 @@ pub enum Event {
     SwitchTo(String),
     /// To the sign-in, for another account.
     AddAccount,
+    /// To the sign-in, for the saved account with this id, which Discord
+    /// signed out.
+    LogInAgain(String),
     /// Forgets a saved account, by its id.
     ForgetAccount(String),
     /// Bot Accounts: Add a Bot Account's field shows or goes, what's
@@ -258,6 +264,19 @@ impl Status {
                 cx.dispatch(Action::SwitchAccount(Some(id)));
             }
             Event::AddAccount => {
+                self.popover = None;
+                // One more would drop the least recently used.
+                if cx.state().accounts_full() {
+                    cx.dispatch(Action::Notice(backcord_iced_kit::i18n::t(format!(
+                        "BACKCORD keeps {} accounts at most. Forget one in Switch Accounts first.",
+                        backcord_core::backcord_discord::token::MOST_SAVED
+                    ))));
+                    return Task::none();
+                }
+                cx.dispatch(Action::SwitchAccount(None));
+            }
+            // The root types what it signs in with (`App::status_event`).
+            Event::LogInAgain(_) => {
                 self.popover = None;
                 cx.dispatch(Action::SwitchAccount(None));
             }
@@ -543,7 +562,7 @@ impl<'a> View<'a> {
         if custom && card.is_none() {
             body = body.push(self.cx.status_line(
                 &account.status,
-                StatusInk::under_name(self.cx.look.theme, 1.0),
+                StatusInk::under_name(self.cx.look.theme, 1.0).playing(true),
             ));
         }
         // The card lists its activities itself; without it, what it plays.
@@ -603,11 +622,24 @@ impl<'a> View<'a> {
                 .width(Length::Fill)
                 .style(controls::lit_style(None, theme.active, 4.0))
                 .on_press(message(Event::UseMode(at)));
+                let pick = key_button(
+                    mode.label.as_str(),
+                    theme.accent,
+                    4.0,
+                    Some(message(Event::UseMode(at))),
+                    pick,
+                );
                 let forget = iced::widget::tooltip(
-                    button(self.cx.look.glyph(Icon::X, 14, theme.muted))
-                        .padding(4)
-                        .style(controls::lit_style(None, theme.active, 4.0))
-                        .on_press(message(Event::ForgetMode(at))),
+                    key_button(
+                        backcord_iced_kit::i18n::tr("Remove"),
+                        theme.accent,
+                        4.0,
+                        Some(message(Event::ForgetMode(at))),
+                        button(self.cx.look.glyph(Icon::X, 14, theme.muted))
+                            .padding(4)
+                            .style(controls::lit_style(None, theme.active, 4.0))
+                            .on_press(message(Event::ForgetMode(at))),
+                    ),
                     controls::tip(theme, backcord_iced_kit::i18n::tr("Remove")),
                     iced::widget::tooltip::Position::Top,
                 );
@@ -652,12 +684,18 @@ impl<'a> View<'a> {
             second = second.push(self.accounts_row(popover.accounts));
             if popover.accounts {
                 let mut saved_list = column![].spacing(2);
-                for saved in state
-                    .saved_accounts
-                    .iter()
-                    .filter(|saved| state.discord_user.as_deref() != Some(saved.id.as_str()))
-                {
-                    saved_list = saved_list.push(self.saved_account(saved));
+                // Those Discord signed out keep their places among them.
+                let mut ended = state.signed_out_accounts.iter().peekable();
+                for (index, saved) in state.saved_accounts.iter().enumerate() {
+                    while let Some(account) = ended.next_if(|account| account.before <= index) {
+                        saved_list = saved_list.push(self.ended_account(account));
+                    }
+                    if state.discord_user.as_deref() != Some(saved.id.as_str()) {
+                        saved_list = saved_list.push(self.saved_account(saved));
+                    }
+                }
+                for account in ended {
+                    saved_list = saved_list.push(self.ended_account(account));
                 }
                 // Many accounts scroll, by the wheel, under a few rows' height:
                 // a thin scrollbar, with room kept for it on the right, so it
@@ -727,6 +765,8 @@ impl<'a> View<'a> {
                 ),
             ),
         )
+        // Where Tab's places in it begin.
+        .id(iced::widget::Id::new(backcord_iced_kit::popover::POPUP))
         .max_height(room.max(120.0));
         let place = Place::new(opaque(card), Point::new(left, at), 8.0);
         Some(if top {
@@ -788,7 +828,12 @@ impl<'a> View<'a> {
             container(
                 self.cx.face(
                     crate::pictures::Face::new(account.avatar.as_deref(), &account.name, 80.0)
-                        .decoration(state.account_decoration.as_deref(), true)
+                        .decoration(
+                            state
+                                .cosmetics
+                                .decoration(state.account_decoration.as_deref()),
+                            true,
+                        )
                 )
             )
             .padding(4),
@@ -799,11 +844,10 @@ impl<'a> View<'a> {
         }
         let mut name = row![match card {
             Some(shown) => crate::profile::body::profile_name(self.cx, shown, 20.0, inks.ink),
-            None => text(account.name.as_str())
+            None => crate::elide::elide(account.name.as_str())
                 .size(20)
                 .font(BOLD)
                 .color(inks.ink)
-                .wrapping(text::Wrapping::None)
                 .into(),
         }]
         .spacing(6)
@@ -866,7 +910,7 @@ impl<'a> View<'a> {
             lines = lines.push(
                 text(backcord_iced_kit::i18n::t(lasted))
                     .size(12)
-                    .color(theme.live),
+                    .color(crate::style::good(theme)),
             );
         }
         let raised = theme.raised;
@@ -881,7 +925,7 @@ impl<'a> View<'a> {
 
     /// A row of the popover's: its icon, its words.
     fn popover_row(self, label: &'a str, icon: Icon, pressed: Message) -> Element<'a, Message> {
-        self.cx.look.menu_item_sized(
+        let row = self.cx.look.menu_item_sized(
             Item {
                 picture: None,
                 label: label.into(),
@@ -893,9 +937,10 @@ impl<'a> View<'a> {
                 check: Check::None,
             },
             Light::Pointer,
-            pressed,
+            pressed.clone(),
             ROW,
-        )
+        );
+        key_button(label, self.cx.look.theme.accent, 4.0, Some(pressed), row)
     }
 
     /// Phoenix's Focus Mode, ticked while on; turned on in Do Not Disturb,
@@ -921,6 +966,14 @@ impl<'a> View<'a> {
             message(Event::FocusMode),
             ROW + 12.0,
         );
+        let row = press(
+            backcord_iced_kit::i18n::tr("Focus Mode"),
+            Role::Switch(on),
+            theme.accent,
+            Some(message(Event::FocusMode)),
+        )
+        .round(4.0, -1.0)
+        .wrap(row);
         if !asks {
             return row;
         }
@@ -979,7 +1032,7 @@ impl<'a> View<'a> {
         .spacing(8)
         .align_y(Alignment::Center);
         let active = theme.active;
-        button(
+        let row = button(
             container(line)
                 .height(Length::Fill)
                 .align_y(Alignment::Center),
@@ -988,8 +1041,14 @@ impl<'a> View<'a> {
         .height(ROW)
         .width(Length::Fill)
         .on_press(message(Event::Accounts))
-        .style(controls::lit_style(None, active, 4.0))
-        .into()
+        .style(controls::lit_style(None, active, 4.0));
+        key_button(
+            backcord_iced_kit::i18n::tr("Switch Accounts"),
+            theme.accent,
+            4.0,
+            Some(message(Event::Accounts)),
+            row,
+        )
     }
 
     /// Bot Accounts: where a bot's token is written, hidden as it's typed,
@@ -1022,25 +1081,83 @@ impl<'a> View<'a> {
         .into()
     }
 
+    /// The cross that forgets a saved account.
+    fn forget_account(self, id: &str) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let forget = message(Event::ForgetAccount(id.to_owned()));
+        iced::widget::tooltip(
+            key_button(
+                backcord_iced_kit::i18n::tr("Forget"),
+                theme.accent,
+                4.0,
+                Some(forget.clone()),
+                button(self.cx.look.glyph(Icon::X, 14, theme.muted))
+                    .padding(4)
+                    .on_press(forget)
+                    .style(controls::lit_style(None, theme.active, 4.0)),
+            ),
+            controls::tip(theme, backcord_iced_kit::i18n::tr("Forget")),
+            iced::widget::tooltip::Position::Top,
+        )
+        .into()
+    }
+
+    /// A saved account Discord signed out: pressed, the sign-in shows with
+    /// what it signs in with typed.
+    fn ended_account(
+        self,
+        account: &'a backcord_core::chat::SignedOutAccount,
+    ) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let words = column![
+            crate::elide::elide(account.name.as_str())
+                .size(16)
+                .color(theme.muted),
+            crate::elide::elide(backcord_iced_kit::i18n::tr("Log in again"))
+                .size(12)
+                .color(theme.danger_text),
+        ]
+        .width(Length::Fill)
+        .clip(true);
+        let line = row![
+            self.cx.face(crate::pictures::Face::new(
+                account.avatar.as_deref(),
+                &account.name,
+                24.0
+            )),
+            words,
+            self.forget_account(&account.id),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        let again = message(Event::LogInAgain(account.id.clone()));
+        let row = button(line)
+            .padding([6, 8])
+            .width(Length::Fill)
+            .on_press(again.clone())
+            .style(controls::lit_style(None, theme.active, 4.0));
+        key_button(account.name.as_str(), theme.accent, 4.0, Some(again), row)
+    }
+
     /// A saved account: pressed, BACKCORD switches to it; its cross forgets
     /// it.
     fn saved_account(self, saved: &'a backcord_core::chat::SavedAccount) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
-        let forget = iced::widget::tooltip(
-            button(self.cx.look.glyph(Icon::X, 14, theme.muted))
-                .padding(4)
-                .on_press(message(Event::ForgetAccount(saved.id.clone())))
-                .style(controls::lit_style(None, theme.active, 4.0)),
-            controls::tip(theme, backcord_iced_kit::i18n::tr("Forget")),
-            iced::widget::tooltip::Position::Top,
-        );
+        let forget = self.forget_account(&saved.id);
         // Account Windows: this account in a window of its own, beside.
         let window = backcord_core::extras::account_windows().then(|| {
+            let opens = message(Event::OpenWindow(saved.id.clone()));
             iced::widget::tooltip(
-                button(self.cx.look.glyph(Icon::Plus, 14, theme.muted))
-                    .padding(4)
-                    .on_press(message(Event::OpenWindow(saved.id.clone())))
-                    .style(controls::lit_style(None, theme.active, 4.0)),
+                key_button(
+                    backcord_iced_kit::i18n::tr("Open in Another Window"),
+                    theme.accent,
+                    4.0,
+                    Some(opens.clone()),
+                    button(self.cx.look.glyph(Icon::Plus, 14, theme.muted))
+                        .padding(4)
+                        .on_press(opens)
+                        .style(controls::lit_style(None, theme.active, 4.0)),
+                ),
                 controls::tip(
                     theme,
                     backcord_iced_kit::i18n::tr("Open in Another Window").to_owned(),
@@ -1061,14 +1178,9 @@ impl<'a> View<'a> {
         let line = row![
             self.cx.face(crate::pictures::Face::new(avatar, name, 24.0)),
             // A long name is cut at the buttons, not drawn over them.
-            container(
-                text(name)
-                    .size(16)
-                    .color(theme.secondary)
-                    .wrapping(text::Wrapping::None),
-            )
-            .width(Length::Fill)
-            .clip(true),
+            container(crate::elide::elide(name).size(16).color(theme.secondary),)
+                .width(Length::Fill)
+                .clip(true),
         ];
         let mut line = line;
         // Bot Accounts: a bot wears its badge.
@@ -1080,12 +1192,13 @@ impl<'a> View<'a> {
         }
         let line = line.push(forget).spacing(10).align_y(Alignment::Center);
         let active = theme.active;
-        button(line)
+        let switch = message(Event::SwitchTo(saved.id.clone()));
+        let row = button(line)
             .padding([6, 8])
             .width(Length::Fill)
-            .on_press(message(Event::SwitchTo(saved.id.clone())))
-            .style(controls::lit_style(None, active, 4.0))
-            .into()
+            .on_press(switch.clone())
+            .style(controls::lit_style(None, active, 4.0));
+        key_button(name, theme.accent, 4.0, Some(switch), row)
     }
 
     /// The status as it is, which shows the others to choose.
@@ -1123,7 +1236,7 @@ impl<'a> View<'a> {
             theme.muted,
         ));
         let active = theme.active;
-        button(
+        let row = button(
             container(line)
                 .height(Length::Fill)
                 .align_y(Alignment::Center),
@@ -1136,8 +1249,8 @@ impl<'a> View<'a> {
         })
         .width(Length::Fill)
         .on_press(message(Event::Expand))
-        .style(controls::lit_style(None, active, 4.0))
-        .into()
+        .style(controls::lit_style(None, active, 4.0));
+        key_button(name, theme.accent, 4.0, Some(message(Event::Expand)), row)
     }
 
     /// One of Discord's statuses: its dot, its name and what it means, a
@@ -1176,8 +1289,15 @@ impl<'a> View<'a> {
             .width(Length::Fill)
             .on_press(message(Event::Choose(key)))
             .style(controls::lit_style(None, active, 4.0));
+        let chosen = key_button(
+            name,
+            theme.accent,
+            4.0,
+            Some(message(Event::Choose(key))),
+            chosen,
+        );
         if key == "online" {
-            return chosen.into();
+            return chosen;
         }
         // How long it lasts, as Discord's submenu offers.
         let chevron = button(
@@ -1197,6 +1317,13 @@ impl<'a> View<'a> {
         .height(Length::Fill)
         .on_press(message(Event::Durations(key)))
         .style(controls::lit_style(None, active, 4.0));
+        let chevron = key_button(
+            backcord_iced_kit::i18n::tr("Duration"),
+            theme.accent,
+            4.0,
+            Some(message(Event::Durations(key))),
+            chevron,
+        );
         row![chosen, chevron]
             .spacing(2)
             .height(Length::Shrink)
@@ -1212,7 +1339,7 @@ impl<'a> View<'a> {
     ) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let active = theme.active;
-        button(
+        let row = button(
             text(backcord_iced_kit::i18n::tr(label))
                 .size(14)
                 .color(theme.secondary),
@@ -1225,8 +1352,14 @@ impl<'a> View<'a> {
         })
         .width(Length::Fill)
         .on_press(message(Event::ChooseFor(key, minutes)))
-        .style(controls::lit_style(None, active, 4.0))
-        .into()
+        .style(controls::lit_style(None, active, 4.0));
+        key_button(
+            backcord_iced_kit::i18n::tr(label),
+            theme.accent,
+            4.0,
+            Some(message(Event::ChooseFor(key, minutes))),
+            row,
+        )
     }
 }
 
@@ -1314,16 +1447,29 @@ impl<'a> View<'a> {
                     }
                     None => words.clone(),
                 };
-                let pick = button(text(shown).size(14).color(theme.text))
-                    .padding([6, 10])
-                    .width(Length::Fill)
-                    .style(controls::lit_style(None, theme.active, 4.0))
-                    .on_press_maybe((!editor.saving).then(|| message(Event::UsePreset(at))));
-                let forget = iced::widget::tooltip(
-                    button(self.cx.look.glyph(Icon::X, 14, theme.muted))
-                        .padding(6)
+                let using = (!editor.saving).then(|| message(Event::UsePreset(at)));
+                let pick = key_button(
+                    shown.clone(),
+                    theme.accent,
+                    4.0,
+                    using.clone(),
+                    button(text(shown).size(14).color(theme.text))
+                        .padding([6, 10])
+                        .width(Length::Fill)
                         .style(controls::lit_style(None, theme.active, 4.0))
-                        .on_press(message(Event::ForgetPreset(at))),
+                        .on_press_maybe(using),
+                );
+                let forget = iced::widget::tooltip(
+                    key_button(
+                        backcord_iced_kit::i18n::tr("Delete preset"),
+                        theme.accent,
+                        4.0,
+                        Some(message(Event::ForgetPreset(at))),
+                        button(self.cx.look.glyph(Icon::X, 14, theme.muted))
+                            .padding(6)
+                            .style(controls::lit_style(None, theme.active, 4.0))
+                            .on_press(message(Event::ForgetPreset(at))),
+                    ),
                     controls::tip(theme, backcord_iced_kit::i18n::tr("Delete preset")),
                     iced::widget::tooltip::Position::Top,
                 );
@@ -1423,6 +1569,9 @@ pub(crate) fn open_window(root: &std::path::Path, id: &str) -> std::io::Result<(
             .env(backcord_core::backcord_discord::token::WINDOW_ACCOUNT, id)
             .env_remove("BACKCORD_RESTARTED")
             .env_remove("BACKCORD_GPU_FALLBACK_REASON")
+            // This one's proxy or tunnel, unless it has its own (`tunnel.rs`).
+            .env_remove("BACKCORD_WORKER_NETWORK")
+            .envs(backcord_core::discord::network_env())
             .spawn()
     });
     if let Err(error) = &started {

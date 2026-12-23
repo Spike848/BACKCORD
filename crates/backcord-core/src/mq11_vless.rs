@@ -2,21 +2,65 @@
 //! the person's own VLESS server, where their provider blocks Discord. It
 //! doesn't speak VLESS itself: it writes a config for Xray-core, which the
 //! person installs, from their `vless://` link, starts it with a SOCKS5
-//! door on this PC only, and sends its connections through that door as
-//! Security's proxy does. Xray stops when BACKCORD closes.
+//! door on this PC only, which asks for a name and password made for this
+//! run, and sends its connections through that door as Security's proxy
+//! does. Xray stops when BACKCORD closes.
 
 use std::{
-    net::{SocketAddr, TcpStream},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     path::Path,
     process::Child,
     sync::Mutex,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
 
-/// The local port the SOCKS5 door takes unless another is set.
-pub const DEFAULT_PORT: u16 = 10808;
+/// How long Xray has to open its door.
+const OPENS_WITHIN: Duration = Duration::from_secs(8);
+
+/// The SOCKS5 door Xray opens on this PC: its port, and the name and
+/// password it asks for, so no other program here goes through the
+/// person's server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Door {
+    pub port: u16,
+    pub user: String,
+    pub password: String,
+}
+
+impl Door {
+    /// A door on the port `asked` names, or on a free one when it's empty,
+    /// with a login of its own.
+    pub fn new(asked: &str) -> Result<Self, String> {
+        let port = match asked.trim() {
+            "" => 0,
+            port => port
+                .parse::<u16>()
+                .ok()
+                .filter(|port| *port > 0)
+                .ok_or("the local port isn't a number from 1 to 65535")?,
+        };
+        // Free now: what already answers there isn't the person's Xray, or
+        // is one BACKCORD can't tell from another program.
+        let free = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+            .and_then(|listener| listener.local_addr())
+            .map_err(|_| format!("another program uses the local port {port}"))?;
+        Ok(Self {
+            port: free.port(),
+            user: uuid::Uuid::new_v4().simple().to_string(),
+            password: uuid::Uuid::new_v4().simple().to_string(),
+        })
+    }
+
+    /// Its address, as Security's proxy is written.
+    pub fn proxy(&self) -> String {
+        format!(
+            "socks5h://{}:{}@127.0.0.1:{}",
+            self.user, self.password, self.port
+        )
+    }
+}
 
 /// A `vless://` link read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,9 +139,9 @@ fn decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Xray-core's config for `link`: a SOCKS5 door on 127.0.0.1:`port`, and
-/// everything through the VLESS server.
-pub fn xray_config(link: &Link, port: u16) -> Value {
+/// Xray-core's config for `link`: `door` on 127.0.0.1, and everything
+/// through the VLESS server.
+pub fn xray_config(link: &Link, door: &Door) -> Value {
     let network = link.field("type").unwrap_or("tcp");
     let security = link.field("security").unwrap_or("none");
     let mut user =
@@ -164,9 +208,13 @@ pub fn xray_config(link: &Link, port: u16) -> Value {
         "log": { "loglevel": "warning" },
         "inbounds": [{
             "listen": "127.0.0.1",
-            "port": port,
+            "port": door.port,
             "protocol": "socks",
-            "settings": { "auth": "noauth", "udp": true },
+            "settings": {
+                "auth": "password",
+                "accounts": [{ "user": door.user, "pass": door.password }],
+                "udp": true,
+            },
         }],
         "outbounds": [
             {
@@ -175,10 +223,12 @@ pub fn xray_config(link: &Link, port: u16) -> Value {
                 "settings": { "vnext": [{ "address": link.host, "port": link.port, "users": [user] }] },
                 "streamSettings": stream,
             },
-            { "tag": "direct", "protocol": "freedom" },
         ],
     })
 }
+
+/// Xray's config in the data folder, while Xray starts.
+const CONFIG: &str = "vless-tunnel.json";
 
 /// The Xray BACKCORD started.
 static XRAY: Mutex<Option<Child>> = Mutex::new(None);
@@ -188,17 +238,46 @@ fn listening(port: u16) -> bool {
     TcpStream::connect_timeout(&address, Duration::from_millis(150)).is_ok()
 }
 
-/// Writes `config` and starts `xray` with it, waiting up to three seconds
-/// for its door to open; a door already open on `port` is taken as an
-/// Xray still running from before. Gives the proxy address to use.
-pub fn start(xray: &Path, config_file: &Path, config: &Value, port: u16) -> Result<String, String> {
-    let proxy = format!("socks5://127.0.0.1:{port}");
-    if listening(port) {
-        tracing::info!(port, "VLESS Tunnel: its port already answers; using it");
-        return Ok(proxy);
+/// Starts Xray as VLESS Tunnel's fields say, `link` the person's server,
+/// `port` the door's (empty for a free one) and `xray` the program (empty
+/// for the one on the PATH), and gives the proxy address to use.
+pub fn open(root: &Path, link: &str, port: &str, xray: &str) -> Result<String, String> {
+    let link = parse(link)?;
+    let door = Door::new(port)?;
+    let xray = match xray.trim() {
+        "" => "xray",
+        path => path.trim_matches('"'),
+    };
+    let config = xray_config(&link, &door);
+    let config_file = root.join(CONFIG);
+    let started = start(Path::new(xray), &config_file, &config, door.port);
+    // Xray has read it; it names the person's server and the door's login.
+    let _ = std::fs::remove_file(&config_file);
+    started.map(|()| door.proxy())
+}
+
+/// Writes `config` for this account of the computer alone.
+fn write_config(file: &Path, config: &Value) -> std::io::Result<()> {
+    use std::io::Write;
+    let _ = std::fs::remove_file(file);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
-    let written = serde_json::to_vec_pretty(config).map_err(|error| error.to_string())?;
-    std::fs::write(config_file, written).map_err(|error| error.to_string())?;
+    options
+        .open(file)?
+        .write_all(&serde_json::to_vec_pretty(config)?)
+}
+
+/// Writes `config` and starts `xray` with it, waiting for its door to open.
+/// One that ends, as when it can't have its port, or doesn't open it in time
+/// is an error, and isn't left running.
+fn start(xray: &Path, config_file: &Path, config: &Value, port: u16) -> Result<(), String> {
+    stop();
+    write_config(config_file, config).map_err(|error| error.to_string())?;
     let mut command = std::process::Command::new(xray);
     command
         .arg("run")
@@ -214,27 +293,27 @@ pub fn start(xray: &Path, config_file: &Path, config: &Value, port: u16) -> Resu
         command.creation_flags(0x0800_0000);
     }
     let mut child = command.spawn().map_err(|error| error.to_string())?;
-    for _ in 0..30 {
-        if listening(port) {
+    let since = Instant::now();
+    let mut answered = false;
+    while since.elapsed() < OPENS_WITHIN {
+        // Looked at after the door too: another program that took the port
+        // first answers there while Xray ends.
+        if let Ok(Some(status)) = child.try_wait() {
+            return Err(format!("Xray ended at once ({status})"));
+        }
+        if answered {
             *XRAY
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(child);
             tracing::info!(port, "VLESS Tunnel: Xray is up");
-            return Ok(proxy);
+            return Ok(());
         }
-        if let Ok(Some(status)) = child.try_wait() {
-            return Err(format!("Xray ended at once ({status})"));
-        }
+        answered = listening(port);
         std::thread::sleep(Duration::from_millis(100));
     }
-    *XRAY
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(child);
-    tracing::warn!(
-        port,
-        "VLESS Tunnel: Xray started but its port doesn't answer yet"
-    );
-    Ok(proxy)
+    let _ = child.kill();
+    let _ = child.wait();
+    Err("Xray started but didn't open its local port".to_owned())
 }
 
 /// Stops the Xray BACKCORD started, if one runs.
@@ -253,6 +332,44 @@ pub fn stop() {
 mod tests {
     use super::*;
 
+    fn door() -> Door {
+        Door {
+            port: 10808,
+            user: "me".into(),
+            password: "secret".into(),
+        }
+    }
+
+    /// Each run's door has a login of its own, on a free port; a port
+    /// something already listens on is refused, never trusted.
+    #[test]
+    fn a_door_is_new_each_time_and_never_someone_elses() {
+        let (one, other) = (Door::new("").unwrap(), Door::new(" ").unwrap());
+        assert!(one.port > 0);
+        assert_ne!(one.password, other.password);
+        assert_eq!(door().proxy(), "socks5h://me:secret@127.0.0.1:10808");
+        let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = taken.local_addr().unwrap().port();
+        assert!(Door::new(&port.to_string()).is_err());
+        assert!(Door::new("70000").is_err());
+        assert!(Door::new("0").is_err());
+    }
+
+    /// An Xray that isn't there is an error, and leaves no config behind.
+    #[test]
+    fn a_tunnel_that_cant_start_says_so() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let missing = folder.path().join("no-xray-here");
+        let opened = open(
+            folder.path(),
+            "vless://id@example.org:443",
+            "",
+            &missing.display().to_string(),
+        );
+        assert!(opened.is_err());
+        assert!(!folder.path().join(CONFIG).exists());
+    }
+
     #[test]
     fn a_reality_link_becomes_xrays_config() {
         let link = parse(
@@ -261,9 +378,18 @@ mod tests {
         .expect("a link");
         assert_eq!(link.host, "example.org");
         assert_eq!(link.port, 443);
-        let config = xray_config(&link, 10808);
-        assert_eq!(config["inbounds"][0]["listen"], "127.0.0.1");
-        assert_eq!(config["inbounds"][0]["port"], 10808);
+        let config = xray_config(&link, &door());
+        let inbound = &config["inbounds"][0];
+        assert_eq!(inbound["listen"], "127.0.0.1");
+        assert_eq!(inbound["port"], 10808);
+        assert_eq!(inbound["settings"]["auth"], "password");
+        assert_eq!(inbound["settings"]["accounts"][0]["user"], "me");
+        assert_eq!(inbound["settings"]["accounts"][0]["pass"], "secret");
+        assert_eq!(
+            config["outbounds"].as_array().map(Vec::len),
+            Some(1),
+            "no way out but the tunnel"
+        );
         let out = &config["outbounds"][0];
         assert_eq!(out["protocol"], "vless");
         let user = &out["settings"]["vnext"][0]["users"][0];
@@ -284,7 +410,7 @@ mod tests {
         )
         .expect("a link");
         assert_eq!(link.host, "2001:db8::1");
-        let stream = &xray_config(&link, 1080)["outbounds"][0]["streamSettings"];
+        let stream = &xray_config(&link, &door())["outbounds"][0]["streamSettings"];
         assert_eq!(stream["network"], "ws");
         assert_eq!(stream["wsSettings"]["path"], "/ws");
         assert_eq!(stream["wsSettings"]["headers"]["Host"], "cdn.example.com");

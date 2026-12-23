@@ -9,8 +9,15 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE_FILES = ("Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain.toml", "README.md", "LICENSE", ".gitignore")
+SOURCE_FILES = ("Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain.toml", "README.md", "LICENSE", "THIRD_PARTY.md",
+                "flake.nix", "flake.lock", ".gitignore")
 SOURCE_DIRECTORIES = (".cargo", "src", "ui", "packaging", "crates", "scripts", "nix", "vendor", "testing", "docs")
+OWN_NOTICES = {
+    "THIRD_PARTY.md": "THIRD_PARTY.md",
+    "crates/backcord-core/src/mr2_facefinder.LICENSE": "LICENSE-facefinder.txt",
+    "crates/backcord-core/assets/keyboard-switches/CREDITS.md": "CREDITS-keyboard-switches.md",
+    "crates/backcord-iced/assets/wallpapers/CREDITS.md": "CREDITS-wallpapers.md",
+}
 # The Cargo features of each flavour: discord is the release, full adds
 # Matrix as a separate preview. scripts/build-windows builds with these, and
 # the packagers' cargo metadata, which lists the dependencies' licenses, must
@@ -23,7 +30,7 @@ FEATURES = {
 RENDERING = {
     "ui_framework": "iced 0.14, with the patches in vendor/iced_runtime, vendor/iced_wgpu and "
                     "vendor/iced_tiny_skia, and cosmic-text 0.15, with those in vendor/cosmic-text",
-    "renderer_default": "tiny-skia",
+    "renderer_default": "wgpu",
     "renderers": "tiny-skia, wgpu (Settings: Render with the GPU)",
 }
 
@@ -90,7 +97,7 @@ def source_snapshot(metadata, base, temporary, destination):
         shutil.copytree(rtc_root, source / "upstream/matrix-rust-rtc",
                         ignore=shutil.ignore_patterns(".git", "target", "node_modules"))
     # Every file takes the commit's time, so two builds of one commit, such as
-    # a nightly's Linux and Windows jobs, zip the same snapshot.
+    # a release's Linux and Windows ones, zip the same snapshot.
     committed = int(subprocess.check_output(["git", "log", "-1", "--format=%ct"], cwd=ROOT, timeout=30))
     for path in source.rglob("*"):
         os.utime(path, (committed, committed), follow_symlinks=False)
@@ -110,6 +117,9 @@ def dependency_notices(metadata, package, licenses, webrtc):
         if license_file(path) or path.name == "README.md":
             shutil.copy2(path, font_notices / path.name)
     shutil.copy2(ROOT / "src/LICENSE-emojibase.txt", licenses / "LICENSE-emojibase.txt")
+    # What BACKCORD's own code and assets take from others.
+    for source, name in OWN_NOTICES.items():
+        shutil.copy2(ROOT / source, licenses / name)
     for item in sorted(metadata["packages"], key=lambda value: (value["name"], value["version"])):
         if item["name"] == "backcord":
             continue

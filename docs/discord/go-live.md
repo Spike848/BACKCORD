@@ -21,12 +21,13 @@ others, until a click shows it large. A click beside the large one gives
 the grid back, still watched. Someone who films as well has a second tile
 for the stream. While the call is off
 screen, the large tile's stream or camera, or else the stream being watched,
-or this account's own, shows in a corner (`StreamPip`), as Discord's
+or this account's own, shows in a corner (`call/corner.rs`), as Discord's
 picture in picture does. STREAM_UPDATE's `paused` on a watched stream
 says its streamer paused it, as their app is minimised; the tile says so
 ([calls](../client/calls.md)). STREAM_CREATE and STREAM_UPDATE name a stream's
 viewers in `viewer_ids`; BACKCORD keeps them for the stream it shares and the one
-it watches, and shows them over the stream (`ViewerStack`) and as a count in
+it watches, and shows them over the stream (`stream_viewers`
+in `call/stage/mod.rs`) and as a count in
 the voice panel; a click on it returns to the call. This account's
 own stream has a tile of its own, which opens large as others' do, without
 watching it through Discord: it shows the worker's preview.
@@ -37,7 +38,8 @@ video file runs there too (`Job::Play`, `video_player`), which also keeps
 FFmpeg's reading of files people sent out of the window's process. A
 video file shared as the stream is read from disk as it plays
 (`stream_worker::OnDisk`), not into memory whole first: a 3 GB recording
-took 3 GB for the whole stream. Its
+took 3 GB for the whole stream. Of a file with more frames a second than
+the stream's, only as many go out. Its
 frames carry their time, which the seek bar shows.
 Where the worker can't be started (BACKCORD's file moved, renamed or taken
 by an antivirus while it runs, "file not found"), the job runs on a thread
@@ -238,7 +240,7 @@ quality 92. The worker reports it as a data URI, and BACKCORD uploads it with
 later, up to three times; a newer still replaces an upload not done yet, and
 stopping the share cancels it. None is uploaded while the account hides its
 stream previews: `disable_stream_previews` in its settings' `voice_and_video`
-(field 10), which Settings › Voice & video › Show Stream Previews and the
+(field 10), which Settings › Voice & Video › Show Stream Previews and the
 share window gear's "Hide stream preview" both set, as Discord's client does,
 for every client of the account; the worker still makes its stills.
 
@@ -305,7 +307,11 @@ at the stream's rate, 48 kHz stereo, so nothing is resampled on the way. A
 whole screen gets BACKCORD's media on every system; a shared window does on
 Linux, where the stream hears every application anyway, but not on Windows,
 where it hears the window's application alone and BACKCORD's windows can't be
-shared. When the system's sound can't be captured, as before Windows 10's
+shared. An application chosen for a screen's sound that isn't running is
+waited for, and heard again when it's restarted. The worker has no settings
+of its own: whether the stream has sound, the application chosen and Stream
+Bitrate's cap go with its job (`Job::Share`'s `sound` and `bitrate`), and
+the first two again with `Control::Sound` when they change meanwhile. When the system's sound can't be captured, as before Windows 10's
 2004 update, the stream carries BACKCORD's media alone. The file goes when
 sharing stops. `its_sound_reaches_a_shared_screen` and
 `mixes_backcords_media_but_not_the_call` check it.
@@ -430,6 +436,96 @@ against x264's defaults. The bitrate peaks at the target over half a second's
 buffer; a second's buffer let a second reach twice the cap, and a two-frame
 buffer starved keyframes. Capped CRF ran past Discord's cap.
 
+## Decoding on the GPU
+
+On Windows, "Decode streams with the GPU" in Settings, Advanced, has the
+graphics card decode H264 and H265 (`decode/gpu.rs`), through Media
+Foundation's decoders on a Direct3D 11 device: the streams you watch, cameras
+in a call, videos in messages, and a video file shared as a stream. The choice
+lives in `layout.json` as `gpu_decoding`, and reaches a worker with its
+`Job::Watch`, `Job::Play` or `Job::Share`, so it applies from the next one
+opened. AV1 and VP8 stay on the processor. The call's details say which decoder
+runs and where.
+
+Until it's chosen, it's off, and turns on by itself once the card passed a
+check (`decode/proof.rs`): 20 seconds after a stream or video first wanted it, a
+worker process encodes 45 frames of a moving 1080p picture in H264, decodes
+them on the card and on the processor, and compares them. The card passes when
+no sample is more than 3 levels off and a frame takes it 8 ms at most on
+average. How it went is kept in `card-decoding.txt` in the data folder with the
+card and its driver's version, and another card or driver is checked anew. That
+it's trying is written first: a card whose check ends the worker counts as
+failed, and one whose check BACKCORD or the computer didn't outlive is tried
+once more.
+
+- A stream always goes to the card.
+- A camera does when two others already decode and its tile has at least
+  480 by 270 pixels (`Decoder::for_camera`): a few cost the processor little,
+  and one thread decodes them all, waiting for the card each time. The card's
+  decoder opens on a thread of its own while the processor decodes, and takes
+  over at the next keyframe, which the camera is asked for.
+- A video file does when its longer side is 1920 or more and it's 4:2:0 at 8
+  bits, or in H265 at 10 (`decode/gpu_file.rs`). `native/video.c` still reads the file and
+  hands over its packets, which `decode/annex_b.rs` turns into Annex B with
+  the parameter sets before each keyframe. The decoder gives pictures in the
+  order they show; each takes its time from the packet with the nearest time.
+  Moving flushes it. A file of joined clips whose parameters change midway goes
+  to the processor. A picture drawn at half its size or less is first made a
+  half or a quarter as large on the card (`decode/gpu_scale.rs`), so less of it
+  crosses to memory; a card that can't do so hands it over whole. Streams
+  always come whole, as their size is reported and clips keep it.
+
+A process's decoders share one Direct3D device (`Card::shared`), let go of
+with the last of them. Each stream and each video plays in a worker process
+of its own, so each of those still has its own device: sharing one would take
+one worker for all of them, and one stream's crash would then end the others.
+
+Each picture is copied back to memory as I420 and goes on as the
+processor's do, so what the card saves is the decoding, not the copy or the
+scaling to RGBA. H265 also needs Windows' HEVC extension. Media Foundation
+loads when a decoder first opens, since Windows N has none.
+
+The processor decodes a stream or camera instead when the card's decoder
+doesn't open, fails, takes more than 8 frames without a picture, or gives more
+than 30 in a row 3 frames late or too slowly (40 ms for a stream, 8 for a
+camera). It takes over at a keyframe, the frame at hand if it is one; until
+then the streamer is asked for one, as after any frame that wouldn't decode.
+No live decoder tries the card again in that process for a minute. A file goes
+on from the keyframe before, past what was queued already
+(`Video::fall_back`).
+
+Two tests run by hand on Windows, from the test program alone:
+`the_card_decodes_as_the_processor_does` prints the time and processor time a
+frame takes on the card and on the processor, what each decoder adds in
+memory, and the largest difference between their pictures;
+`the_card_plays_files_as_the_processor_does` compares files' pictures and
+times, moving in them too, and at half their size. A third,
+`the_card_passes_its_check`, makes the check BACKCORD makes by itself.
+
+### Showing frames without the copy
+
+Not built. A frame now goes from the card to memory, to RGBA, and back to the
+card as iced's image. It could stay there:
+
+1. The worker has the card's video processor turn the NV12 picture into one of
+   three or so BGRA textures shared by handle (`SHARED_NTHANDLE`), at the
+   tile's size, and signals a shared fence.
+2. It duplicates the handles into BACKCORD's process, and its reports say which
+   texture is ready and the fence's value, in place of a slot in the mapping.
+3. BACKCORD opens them on wgpu's Direct3D 12 device
+   (`ID3D12Device::OpenSharedHandle`), wraps each as a wgpu texture through
+   wgpu-hal, and a primitive in `vendor/iced_wgpu` draws it after the queue
+   waits for the fence. The texture isn't written again until BACKCORD hands it
+   back.
+
+It isn't contained: both sides must be on the same card (compare the
+adapters' LUIDs), and memory frames must stay for the software renderer,
+Vulkan and another card, and for what reads pixels (clips, screenshots,
+Upscale, AI Smoothness). wgpu-hal 27 also uses `windows` 0.58 while the core
+uses 0.62, so interfaces cross only as raw pointers. Measure the copy first:
+it's worth building if it's a good part of what a stream still costs with the
+card decoding.
+
 ## Encoding on the GPU
 
 With "Encode streams with the GPU" in Settings, Advanced, on unless turned off,
@@ -533,7 +629,9 @@ The length goes to workers in the `Job` (`clips`) and changes with
 `Control::ClipLength`; `voice::Command::Clip(path)` sends `Control::Clip` to
 the stream watched last, else the one shared, and the worker writes the
 file on a thread of its own, answering `Report::Clipped`, which
-`voice::State::clip` (`ClipNote`) tells the window. The file is MP4, written by
+`voice::State::clip` (`ClipNote`) tells the window. A stream that stops
+while a clip is saved finishes it first: the worker ends once it's written,
+within two minutes, and the call goes on meanwhile. The file is MP4, written by
 BACKCORD (`clips/mp4.rs`, as libwebrtc's FFmpeg has no muxers): the video
 as it came (H264 and H265 as length-prefixed units with their parameter
 sets in avcC or hvcC, AV1 with av1C from its sequence header, VP8 with

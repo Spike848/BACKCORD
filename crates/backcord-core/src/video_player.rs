@@ -25,9 +25,11 @@ use std::{
 };
 
 use anyhow::{Context, Result};
+use tokio::sync::mpsc::UnboundedSender;
 
 use crate::{
-    audio_io::Output,
+    audio_io::LastingOutput,
+    decode::CardFunctions,
     frames::Writer,
     stream_media::{Lane, Mix},
     stream_worker::{Control, Report},
@@ -48,19 +50,43 @@ const SOUND_SLACK_MS: u64 = 80;
 /// How long the clock waits for the speakers to open before the video
 /// plays on without them; their sound joins once they do.
 const SPEAKERS_WAIT: Duration = Duration::from_secs(1);
+/// A picture this far behind the clock isn't drawn, up to this many in a row,
+/// so a machine that can't keep up spends its time decoding on.
+const LATE_MS: u64 = 100;
+const MOST_LATE: u32 = 3;
+/// Moves this close together are a drag along the video: each shows the
+/// keyframe before it at once, while the picture itself is decoded.
+const DRAG: Duration = Duration::from_millis(300);
+/// What the person reads when the file can't be downloaded.
+const NOT_DOWNLOADED: &str = "BACKCORD couldn't download this video.";
 /// The slowest and fastest it plays.
 const MIN_SPEED: f32 = 0.25;
 const MAX_SPEED: f32 = 4.0;
 
 /// A file BACKCORD is still downloading, perhaps out of order: reading reads
 /// only the bytes BACKCORD said arrived, and waits for the rest.
-struct Download {
+pub(crate) struct Download {
     file: File,
     /// Where the next read starts, as the file's own position is.
     at: u64,
     progress: Arc<Progress>,
     /// Set when a read should give up: BACKCORD stops or moves elsewhere.
     interrupt: Arc<AtomicBool>,
+}
+
+impl Download {
+    pub(crate) fn open(
+        path: &std::path::Path,
+        progress: Arc<Progress>,
+        interrupt: Arc<AtomicBool>,
+    ) -> Result<Self> {
+        Ok(Self {
+            file: File::open(path).context("could not open the file")?,
+            at: 0,
+            progress,
+            interrupt,
+        })
+    }
 }
 
 /// Which bytes of a file are there: sorted, separate, half-open ranges.
@@ -83,6 +109,16 @@ impl Ranges {
                 (from.min(start), to.max(end))
             });
         self.0.splice(first..last, [joined]);
+    }
+
+    /// Each range, in order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        self.0.iter().copied()
+    }
+
+    /// How many bytes are there in all.
+    pub(crate) fn bytes(&self) -> u64 {
+        self.iter().map(|(from, to)| to - from).sum()
     }
 
     /// How many bytes from `at` are there in a row.
@@ -108,6 +144,9 @@ impl Ranges {
 pub struct Progress {
     state: Mutex<Arrival>,
     arrived: Condvar,
+    /// Told the byte a read waits for as it starts to, by a player in the
+    /// download's own process.
+    ask: Option<UnboundedSender<u64>>,
 }
 
 #[derive(Default)]
@@ -130,7 +169,38 @@ impl Progress {
                 ..Arrival::default()
             }),
             arrived: Condvar::new(),
+            ask: None,
         }
+    }
+
+    /// As [`Self::new`], telling `ask` where reads wait.
+    pub(crate) fn asking(size: Option<u64>, ask: UnboundedSender<u64>) -> Self {
+        Self {
+            ask: Some(ask),
+            ..Self::new(size)
+        }
+    }
+
+    /// The progress of a file that's all there.
+    pub(crate) fn whole(size: u64) -> Self {
+        let progress = Self::new(Some(size));
+        progress.downloaded(size);
+        progress
+    }
+
+    /// Takes what the download says of the file.
+    pub(crate) fn hear(&self, control: &Control) {
+        match *control {
+            Control::Arrived { from, to, size } => self.arrived(from, to, size),
+            Control::Downloaded { size: Some(size) } => self.downloaded(size),
+            Control::Downloaded { size: None } => self.failed(),
+            _ => {}
+        }
+    }
+
+    /// Whether the download failed.
+    pub(crate) fn has_failed(&self) -> bool {
+        self.lock().failed
     }
 
     fn lock(&self) -> MutexGuard<'_, Arrival> {
@@ -192,6 +262,12 @@ impl Read for Download {
                 return Err(std::io::ErrorKind::Interrupted.into());
             }
             state.needed = Some(self.at);
+            if let Some(ask) = &self.progress.ask
+                && state.reported != Some(self.at)
+            {
+                state.reported = Some(self.at);
+                let _ = ask.send(self.at);
+            }
             state = self
                 .progress
                 .arrived
@@ -310,7 +386,7 @@ struct State {
     /// The picture showing is the last one, drawn again at another size:
     /// Play starts over, as it does at the end.
     at_end: bool,
-    /// The speakers failed: the video plays on without its sound.
+    /// No speakers opened: the video plays on without its sound.
     sound_lost: bool,
     /// The speakers are opening: the clock waits for them until then.
     speakers_opening: Option<Instant>,
@@ -318,6 +394,12 @@ struct State {
     seek: Option<u64>,
     /// After a move, the next picture shows even while paused.
     show_next: bool,
+    /// When the person last moved, and whether they're dragging along the
+    /// video, with no keyframe shown for this move yet.
+    moved: Option<Instant>,
+    dragging: bool,
+    /// That keyframe, to show until the picture moved to comes.
+    glimpse: Option<Picture>,
     /// The largest pictures are drawn.
     size: (u32, u32),
     /// When the picture showing shows in the file.
@@ -352,6 +434,9 @@ impl Shared {
                 speakers_opening: None,
                 seek: None,
                 show_next: true,
+                moved: None,
+                dragging: false,
+                glimpse: None,
                 size,
                 shown: None,
                 playing: true,
@@ -393,6 +478,8 @@ pub struct Playing {
     /// Where its sound goes to a screen BACKCORD shares, while it does
     /// ([`crate::stream_media`]).
     pub media: Option<std::path::PathBuf>,
+    /// Whether the graphics card may decode it.
+    pub hardware: bool,
 }
 
 /// Plays the video until BACKCORD stops it, reporting what it does.
@@ -405,12 +492,7 @@ pub fn play(
 ) -> Result<()> {
     let progress = Arc::new(Progress::new(job.size));
     let interrupt = Arc::new(AtomicBool::new(false));
-    let download = Download {
-        file: File::open(&job.path).context("could not open the video")?,
-        at: 0,
-        progress: progress.clone(),
-        interrupt: interrupt.clone(),
-    };
+    let download = Download::open(&job.path, progress.clone(), interrupt.clone())?;
     let shared = Arc::new(Shared::new((job.width, job.height), job.volume, interrupt));
     shared.lock().media = job.media.as_deref().and_then(open_media);
     // The speakers open while the file does: the first picture shows as
@@ -421,9 +503,10 @@ pub fn play(
     let decoder = {
         let shared = shared.clone();
         let sound = job.sound;
+        let cards = crate::decode::cards_for_files(job.hardware);
         std::thread::Builder::new()
             .name("backcord-video-decoder".into())
-            .spawn(move || decode(download, sound, &shared))
+            .spawn(move || decode(download, sound, cards, &shared))
             .context("could not start decoding the video")?
     };
     let speaker = if job.sound {
@@ -434,7 +517,7 @@ pub fn play(
                 .name("backcord-video-sound".into())
                 .spawn(move || {
                     // About 100 ms queued: enough to ride out a busy moment.
-                    let output = Output::<f32>::open_or_default(
+                    let output = LastingOutput::<f32>::open(
                         speakers.as_deref(),
                         "Video",
                         RATE,
@@ -483,11 +566,18 @@ fn show(
 ) -> Result<()> {
     let mut opened = false;
     let mut finished = false;
+    // What plays ran out as it played: the clock waits for enough to play on
+    // without stopping again at once. A move starts afresh.
+    let mut starved = false;
+    let mut generation = 0;
     while !stop.load(Ordering::Relaxed) {
         let wait = {
             let state = shared.lock();
             match state.pictures.front() {
-                _ if !state.playing => Duration::from_millis(100),
+                // Paused, the picture moved to still shows as soon as it comes.
+                _ if !state.playing && (!state.show_next || state.ended) => {
+                    Duration::from_millis(100)
+                }
                 Some(picture) => Duration::from_millis(
                     picture.time.saturating_sub(state.clock.now()).clamp(1, 20),
                 ),
@@ -518,17 +608,43 @@ fn show(
                 sound: file.sound,
             });
         }
+        // Speakers slow to open: what they'd have played by now goes, or the
+        // sound queued would fill up, stop the decoder and hold the clock.
+        if state
+            .speakers_opening
+            .is_some_and(|until| Instant::now() >= until)
+            && drop_passed(&mut state)
+        {
+            shared.changed.notify_all();
+        }
         // The clock waits while there's nothing to play.
         let now = state.clock.now();
-        let waiting = (state.pictures.is_empty()
+        let empty = state.pictures.is_empty()
             && !state.ended
-            && !state.sound.iter().any(|sound| sound.next_time() >= now))
+            && !state.sound.iter().any(|sound| sound.next_time() >= now);
+        let moved = std::mem::replace(&mut generation, state.generation) != state.generation;
+        starved = !moved
+            && if empty {
+                starved || state.clock.since.is_some()
+            } else {
+                starved && !refilled(&state)
+            };
+        let waiting = empty
+            || starved
             || state
                 .speakers_opening
                 .is_some_and(|until| Instant::now() < until);
         let running = state.playing && !waiting;
         state.clock.run(running);
         let now = state.clock.now();
+        if let Some(picture) = state.glimpse.take()
+            && state.pictures.is_empty()
+            && writer.fits(picture.width, picture.height)
+        {
+            writer.write_timed(picture.width, picture.height, picture.time, |pixels| {
+                pixels.copy_from_slice(&picture.rgba);
+            });
+        }
         let mut shown = false;
         while let Some(picture) = state.pictures.front() {
             let due = state.show_next || (state.playing && picture.time <= now);
@@ -578,7 +694,11 @@ fn take(shared: &Shared, progress: &Progress, control: Control) {
             state.playing = false;
             state.clock.run(false);
         }
-        Control::Seek(time_ms) => move_to(shared, &mut state, time_ms),
+        Control::Seek(time_ms) => {
+            move_to(shared, &mut state, time_ms);
+            let before = state.moved.replace(Instant::now());
+            state.dragging = before.is_some_and(|before| before.elapsed() < DRAG);
+        }
         Control::Speed(speed) => state
             .clock
             .set_speed(f64::from(speed.clamp(MIN_SPEED, MAX_SPEED))),
@@ -598,21 +718,44 @@ fn take(shared: &Shared, progress: &Progress, control: Control) {
                 }
             }
         }
-        Control::Arrived { from, to, size } => progress.arrived(from, to, size),
-        Control::Downloaded { size } => match size {
-            Some(size) => progress.downloaded(size),
-            None => progress.failed(),
-        },
+        Control::Arrived { .. } | Control::Downloaded { .. } => progress.hear(&control),
         Control::Send(_)
         | Control::Switch(_)
         | Control::Quality { .. }
         | Control::Blur(_)
+        | Control::Sound(_)
         | Control::Limit { .. }
         | Control::ClipLength(_)
         | Control::ClipWith { .. }
         | Control::Clip(_) => {}
     }
     shared.changed.notify_all();
+}
+
+/// Drops the queued sound that ends before the clock; whether any went.
+fn drop_passed(state: &mut State) -> bool {
+    let now = state.clock.now();
+    let mut dropped = false;
+    while let Some(sound) = state.sound.front() {
+        let frames = sound.frames_left();
+        if sound.next_time() + frames as u64 * 1000 / u64::from(RATE) >= now {
+            break;
+        }
+        state.sound_frames = state.sound_frames.saturating_sub(frames);
+        state.sound.pop_front();
+        dropped = true;
+    }
+    dropped
+}
+
+/// Whether enough is queued to play on after it ran out: all the decoder keeps
+/// ahead, or half a second of sound with a picture.
+fn refilled(state: &State) -> bool {
+    let sound_ms = state.sound_frames as u64 * 1000 / u64::from(RATE);
+    state.ended
+        || state.pictures.len() >= QUEUED_PICTURES
+        || sound_ms >= QUEUED_SOUND_MS
+        || (sound_ms >= SOUND_AHEAD_MS && !state.pictures.is_empty())
 }
 
 /// Whether the video has played to its end, with nothing left to show or
@@ -632,6 +775,7 @@ fn move_to(shared: &Shared, state: &mut State, time_ms: u64) {
     state.ended = false;
     state.at_end = false;
     state.show_next = true;
+    state.dragging = false;
     state.clock.set(time_ms);
     // A read in progress gives way to the move; while the video still opens
     // its reads aren't interrupted, which would fail the open, and the
@@ -642,14 +786,16 @@ fn move_to(shared: &Shared, state: &mut State, time_ms: u64) {
 }
 
 /// The decoder's thread: opens the file, then keeps the queues filled.
-fn decode(download: Download, sound: bool, shared: &Shared) {
+fn decode(download: Download, sound: bool, cards: Option<&'static CardFunctions>, shared: &Shared) {
     let progress = download.progress.clone();
-    let mut video = match Video::try_open(download, sound) {
+    let mut video = match Video::open_on(download, sound, cards) {
         Ok(video) => video,
         Err(why) => {
             let mut state = shared.lock();
             // A download that failed isn't the file's fault.
-            if !state.stop && !progress.lock().failed {
+            if progress.has_failed() {
+                state.failed = Some(NOT_DOWNLOADED.to_owned());
+            } else if !state.stop {
                 tracing::info!(?why, "a video can't play");
                 state.failed = Some(why.to_string());
             }
@@ -668,9 +814,13 @@ fn decode(download: Download, sound: bool, shared: &Shared) {
         height: video.height,
         sound: resampler.is_some(),
     });
-    // Pictures and sound before a move's time are decoded, not shown.
+    // Pictures and sound before a move's time are decoded, not shown; after
+    // the graphics card failed, up to where each had got.
     let mut skip_until = 0;
+    let mut sound_until = 0;
     let mut last_picture = 0;
+    // Since the last move, when the last sound taken ends.
+    let mut heard = None;
     // Since the last move, the last picture skipped, and whether one came
     // to show.
     let mut skipped = None;
@@ -678,6 +828,8 @@ fn decode(download: Download, sound: bool, shared: &Shared) {
     // Reading on to sound held back all the pictures it may; it goes on
     // once some are taken.
     let mut held = false;
+    // Pictures in a row too late to draw.
+    let mut late = 0;
     loop {
         let (generation, size, sound_only) = {
             let mut state = shared.lock();
@@ -686,8 +838,10 @@ fn decode(download: Download, sound: bool, shared: &Shared) {
                     return;
                 }
                 if let Some(time_ms) = state.seek.take() {
-                    drop(state);
+                    // Under the lock: a stop or another move asked for from
+                    // here on interrupts again, and isn't cleared.
                     shared.interrupt.store(false, Ordering::Relaxed);
+                    drop(state);
                     if let Err(error) = video.seek(time_ms) {
                         tracing::debug!(
                             error = format!("{error:#}"),
@@ -698,9 +852,11 @@ fn decode(download: Download, sound: bool, shared: &Shared) {
                         resampler.reset();
                     }
                     skip_until = time_ms;
+                    sound_until = time_ms;
                     skipped = None;
                     queued = false;
                     held = false;
+                    heard = None;
                     state = shared.lock();
                     continue;
                 }
@@ -732,10 +888,20 @@ fn decode(download: Download, sound: bool, shared: &Shared) {
             }
         } else {
             held = false;
+            let (width, height) = fit(video.width, video.height, size.0, size.1);
+            video.shown_at(width, height);
             video.decode()
         };
+        // The keyframe a move starts from.
+        let first = !queued && skipped.is_none() && matches!(next, Ok(Next::Picture(_)));
         let mut state = shared.lock();
         if state.generation != generation || state.seek.is_some() {
+            // A drag moved on meanwhile. It still shows, or a drag faster
+            // than the decoder would show nothing till it stops.
+            if first && state.dragging {
+                drop(state);
+                glimpse(&mut video, size, shared);
+            }
             continue;
         }
         match next {
@@ -744,10 +910,24 @@ fn decode(download: Download, sound: bool, shared: &Shared) {
                 last_picture = time;
                 if time < skip_until {
                     skipped = Some(time);
+                    if first && std::mem::take(&mut state.dragging) {
+                        drop(state);
+                        glimpse(&mut video, size, shared);
+                    }
                     continue;
                 }
                 queued = true;
                 any_picture = true;
+                if late < MOST_LATE
+                    && state.playing
+                    && !state.show_next
+                    && state.clock.since.is_some()
+                    && time + LATE_MS < state.clock.now()
+                {
+                    late += 1;
+                    continue;
+                }
+                late = 0;
                 drop(state);
                 let (width, height) = fit(video.width, video.height, size.0, size.1);
                 let mut rgba = vec![0; width as usize * height as usize * 4];
@@ -779,15 +959,17 @@ fn decode(download: Download, sound: bool, shared: &Shared) {
                 resampler.follow(sound.rate, sound.channels);
                 let samples = resampler.run(sound.samples);
                 let time = time.unwrap_or_else(|| {
-                    state.sound.back().map_or(skip_until, |sound| {
+                    state.sound.back().map_or(sound_until, |sound| {
                         sound.time
                             + sound.samples.len() as u64 / CHANNELS as u64 * 1000 / u64::from(RATE)
                     })
                 });
                 let length = samples.len() / CHANNELS;
-                if time + length as u64 * 1000 / u64::from(RATE) <= skip_until {
+                let end = time + length as u64 * 1000 / u64::from(RATE);
+                if length == 0 || end <= sound_until {
                     continue;
                 }
+                heard = Some(end);
                 state.sound_frames += length;
                 state.sound.push_back(Sound {
                     time,
@@ -800,9 +982,32 @@ fn decode(download: Download, sound: bool, shared: &Shared) {
             Ok(Next::End) => state.ended = true,
             // A read a move or stop interrupted; the loop takes the move.
             Err(_) if shared.interrupt.load(Ordering::Relaxed) => {}
+            // The graphics card failed: the processor goes on from the
+            // keyframe before, past what's queued already.
+            Err(_) if !progress.has_failed() && video.fall_back() => {
+                drop(state);
+                if queued {
+                    skip_until = last_picture + 1;
+                }
+                sound_until = heard.unwrap_or(sound_until);
+                let from = if resampler.is_some() {
+                    skip_until.min(sound_until)
+                } else {
+                    skip_until
+                };
+                if let Err(error) = video.seek(from) {
+                    tracing::debug!(
+                        error = format!("{error:#}"),
+                        "could not go back in the video"
+                    );
+                }
+                held = false;
+            }
             Err(error) => {
                 tracing::debug!(error = format!("{error:#}"), "the video stopped decoding");
-                if !any_picture && !progress.lock().failed {
+                if progress.has_failed() {
+                    state.failed = Some(NOT_DOWNLOADED.to_owned());
+                } else if !any_picture {
                     let why = error
                         .downcast_ref::<Unplayable>()
                         .cloned()
@@ -813,6 +1018,25 @@ fn decode(download: Download, sound: bool, shared: &Shared) {
             }
         }
     }
+}
+
+/// Has the picture `video` decoded last show until the one moved to does.
+fn glimpse(video: &mut Video<'_>, size: (u32, u32), shared: &Shared) {
+    let (width, height) = fit(video.width, video.height, size.0, size.1);
+    let mut rgba = vec![0; width as usize * height as usize * 4];
+    if video.picture(&mut rgba, width, height).is_err() {
+        return;
+    }
+    let mut state = shared.lock();
+    state.glimpse = state.show_next.then(|| Picture {
+        // Where the person moved to, which the seek bar follows.
+        time: state.clock.now(),
+        width,
+        height,
+        rgba,
+    });
+    drop(state);
+    shared.changed.notify_all();
 }
 
 /// The lanes of a screen BACKCORD shares at `path`, for the video's sound.
@@ -829,8 +1053,9 @@ fn open_media(path: &std::path::Path) -> Option<Arc<Mix>> {
 }
 
 /// The sound thread: plays queued sound when the clock reaches it; at
-/// another speed, stretched to it at the same pitch ([`Tempo`]).
-fn play_sound(mut output: Output<f32>, shared: &Shared) {
+/// another speed, stretched to it at the same pitch ([`Tempo`]). Speakers
+/// that go away, such as headphones, leave it playing on the default ones.
+fn play_sound(mut output: LastingOutput<f32>, shared: &Shared) {
     // 10 ms at a time.
     let frames = RATE as usize / 100;
     let mut generation = None;
@@ -902,18 +1127,11 @@ fn play_sound(mut output: Output<f32>, shared: &Shared) {
         if let Some(media) = media.filter(|_| chunk.iter().any(|&sample| sample != 0.0)) {
             media.push(Lane::Video, chunk.iter().copied());
         }
-        if let Err(error) = output.write(&chunk) {
-            tracing::warn!(
-                error = format!("{error:#}"),
-                "stopped playing the video's sound"
-            );
-            lose_sound(shared);
-            return;
-        }
+        output.write(&chunk);
     }
 }
 
-/// The speakers failed: the sound queued goes and no more is decoded, so
+/// No speakers opened: the sound queued goes and no more is decoded, so
 /// the pictures, which wait on it, play on silently.
 fn lose_sound(shared: &Shared) {
     let mut state = shared.lock();
@@ -962,16 +1180,32 @@ fn take_sound(state: &mut State, target: u64, wanted: usize, chunk: &mut Vec<f32
     chunk.resize(wanted * CHANNELS, 0.0);
 }
 
-/// Turns sound of any rate and channels into [`RATE`] stereo, by linear
-/// interpolation.
+/// How many input frames each side of an output frame it's made from, at the
+/// rate of the slower of the two; and the places between two input frames the
+/// filter is worked out for, the others mixed from the nearest two.
+const SIDE: usize = 32;
+const PHASES: usize = 256;
+/// Where the filter cuts, of the highest pitch both rates hold: just under it,
+/// so what's past it, which would fold back as noise, is gone.
+const CUT: f64 = 0.95;
+/// The shape of its Kaiser window: 80 dB down past the cut.
+const KAISER: f64 = 8.0;
+
+/// Turns sound of any rate and channels into [`RATE`] stereo, through a
+/// windowed sinc filter, which keeps music's treble where drawing lines between
+/// the samples dulled it and added pitches of its own. Sound at [`RATE`]
+/// passes as it is.
 pub(crate) struct Resampler {
     channels: usize,
     /// Input frames for each output frame.
     step: f64,
-    /// Where the next output frame falls, in input frames after `last`.
+    /// Input still needed, from the first frame the next output is made from.
+    input: Vec<[f32; 2]>,
+    /// Where the next output frame falls in `input`.
     position: f64,
-    /// The previous input's last frame, or none at the start.
-    last: Option<[f32; 2]>,
+    /// The filter at each of [`PHASES`] places and one more, a row each; made
+    /// once it's needed.
+    filter: Vec<f32>,
 }
 
 impl Resampler {
@@ -979,21 +1213,51 @@ impl Resampler {
         Self {
             channels,
             step: f64::from(rate) / f64::from(RATE),
+            input: Vec::new(),
             position: 0.0,
-            last: None,
+            filter: Vec::new(),
         }
     }
 
     pub(crate) fn reset(&mut self) {
+        self.input.clear();
         self.position = 0.0;
-        self.last = None;
+    }
+
+    /// Half the filter's length, in input frames.
+    fn side(&self) -> usize {
+        (SIDE as f64 * self.step.max(1.0)).ceil() as usize
+    }
+
+    /// The filter's rows, each `2 * side` weights that add to 1.
+    fn made(&self, side: usize) -> Vec<f32> {
+        let cut = CUT / self.step.max(1.0);
+        let mut filter = Vec::with_capacity((PHASES + 1) * 2 * side);
+        for phase in 0..=PHASES {
+            let from = 1.0 - side as f64 - phase as f64 / PHASES as f64;
+            let row: Vec<f64> = (0..2 * side)
+                .map(|at| {
+                    let away = from + at as f64;
+                    let turn = std::f64::consts::PI * cut * away;
+                    let sinc = if turn == 0.0 { 1.0 } else { turn.sin() / turn };
+                    let across = away / side as f64;
+                    sinc * bessel(KAISER * (1.0 - across * across).max(0.0).sqrt())
+                })
+                .collect();
+            let sum: f64 = row.iter().sum();
+            filter.extend(row.iter().map(|weight| (weight / sum) as f32));
+        }
+        filter
     }
 
     /// Takes sound at `rate` with `channels` from now on, as a file's
     /// decoder can change them partway.
     pub(crate) fn follow(&mut self, rate: u32, channels: usize) {
-        if rate > 0 {
-            self.step = f64::from(rate) / f64::from(RATE);
+        let step = f64::from(rate) / f64::from(RATE);
+        if rate > 0 && step != self.step {
+            self.step = step;
+            self.filter.clear();
+            self.reset();
         }
         if channels > 0 {
             self.channels = channels;
@@ -1001,35 +1265,64 @@ impl Resampler {
     }
 
     pub(crate) fn run(&mut self, input: &[f32]) -> Vec<f32> {
-        let frames: Vec<[f32; 2]> = input
-            .chunks_exact(self.channels.max(1))
-            .map(stereo)
-            .collect();
-        let Some(&end) = frames.last() else {
-            return Vec::new();
-        };
+        let mut frames = input.chunks_exact(self.channels.max(1)).map(stereo);
         if self.step == 1.0 {
-            return frames.into_iter().flatten().collect();
+            return frames.flatten().collect();
         }
-        // At the start, the first frame stands in for the one before it.
-        if self.last.is_none() {
-            self.position = 1.0;
+        let side = self.side();
+        if self.filter.is_empty() {
+            self.filter = self.made(side);
         }
-        let first = *self.last.get_or_insert(frames[0]);
-        let at = |index: usize| if index == 0 { first } else { frames[index - 1] };
-        let mut output = Vec::with_capacity((frames.len() as f64 / self.step) as usize * 2 + 4);
-        while self.position < frames.len() as f64 {
-            let index = self.position as usize;
-            let fraction = (self.position - index as f64) as f32;
-            let (from, to) = (at(index), at(index + 1));
-            output.push(from[0] + (to[0] - from[0]) * fraction);
-            output.push(from[1] + (to[1] - from[1]) * fraction);
+        if self.input.is_empty() {
+            // At the start, the first frame stands in for those before it.
+            let Some(first) = frames.next() else {
+                return Vec::new();
+            };
+            self.input.resize(side + 1, first);
+            self.position = side as f64;
+        }
+        self.input.extend(frames);
+        let taps = 2 * side;
+        let ready = (self.input.len() as f64 - self.position).max(0.0);
+        let mut output = Vec::with_capacity((ready / self.step) as usize * 2 + 4);
+        while self.position as usize + side < self.input.len() {
+            let at = self.position as usize;
+            let phase = (self.position - at as f64) * PHASES as f64;
+            let row = phase as usize;
+            let part = (phase - row as f64) as f32;
+            let weights = self.filter[row * taps..(row + 2) * taps].split_at(taps);
+            let (mut left, mut right) = (0.0, 0.0);
+            for ((frame, one), next) in self.input[at + 1 - side..]
+                .iter()
+                .zip(weights.0)
+                .zip(weights.1)
+            {
+                let weight = one + (next - one) * part;
+                left += frame[0] * weight;
+                right += frame[1] * weight;
+            }
+            output.extend([left, right]);
             self.position += self.step;
         }
-        self.position -= frames.len() as f64;
-        self.last = Some(end);
+        // What no output needs any more goes.
+        let gone = (self.position as usize + 1 - side).min(self.input.len());
+        self.input.drain(..gone);
+        self.position -= gone as f64;
         output
     }
+}
+
+/// The modified Bessel function of the first kind, order 0, which a Kaiser
+/// window is made from.
+fn bessel(at: f64) -> f64 {
+    let half = at / 2.0;
+    let mut term = 1.0;
+    let mut sum = 1.0;
+    for order in 1..32 {
+        term *= (half / f64::from(order)).powi(2);
+        sum += term;
+    }
+    sum
 }
 
 /// One frame of any channels as stereo: surround's centre goes to both sides.
@@ -1059,18 +1352,38 @@ mod tests {
 
     #[test]
     fn resamples_to_48_khz_stereo() {
-        let mut resampler = Resampler::new(24_000, 1);
-        let first = resampler.run(&[0.0, 1.0, 0.0, -1.0]);
-        let second = resampler.run(&[0.0, 1.0]);
-        // Twice the frames, but for the last's, each on both sides,
-        // continuing across calls.
-        assert_eq!((first.len() + second.len()) / 2, 10);
-        let left: Vec<f32> = first.iter().chain(&second).step_by(2).copied().collect();
-        assert_eq!(left, [0.0, 0.5, 1.0, 0.5, 0.0, -0.5, -1.0, -0.5, 0.0, 0.5]);
-        assert_eq!(
-            first.iter().step_by(2).collect::<Vec<_>>(),
-            first.iter().skip(1).step_by(2).collect::<Vec<_>>()
-        );
+        // A tone at each rate, in uneven parts, comes out as the same tone at
+        // 48 kHz, continuing across them, on both sides.
+        for rate in [8_000u32, 24_000, 44_100, 96_000] {
+            let turn = |at: usize, rate: u32| {
+                (std::f64::consts::TAU * 1_000.0 * at as f64 / f64::from(rate)).sin() as f32
+            };
+            let input: Vec<f32> = (0..rate as usize / 5).map(|at| turn(at, rate)).collect();
+            let mut resampler = Resampler::new(rate, 1);
+            let mut output = Vec::new();
+            for part in input.chunks(1_151) {
+                output.extend(resampler.run(part));
+            }
+            let frames: Vec<&[f32]> = output.chunks_exact(2).collect();
+            // All but the last few milliseconds, which wait for what follows.
+            assert!(
+                (9_300..=9_600).contains(&frames.len()),
+                "{rate}: {}",
+                frames.len()
+            );
+            for (at, frame) in frames.iter().enumerate().skip(400) {
+                assert_eq!(frame[0], frame[1]);
+                let wanted = turn(at, 48_000);
+                assert!((frame[0] - wanted).abs() < 2e-3, "{rate} at {at}");
+            }
+        }
+        // A pitch 48 kHz can't hold goes, rather than coming back as another.
+        let shrill: Vec<f32> = (0..19_200)
+            .map(|at| (std::f64::consts::TAU * 30_000.0 * f64::from(at) / 96_000.0).sin() as f32)
+            .collect();
+        let output = Resampler::new(96_000, 1).run(&shrill);
+        assert!(output[1_000..].iter().all(|sample| sample.abs() < 2e-3));
+        assert!(Resampler::new(44_100, 2).run(&[]).is_empty());
         let same = Resampler::new(48_000, 2).run(&[0.1, 0.2, 0.3, 0.4]);
         assert_eq!(same, [0.1, 0.2, 0.3, 0.4]);
     }
@@ -1151,6 +1464,7 @@ mod tests {
             speakers: None,
             volume: 1.0,
             media: None,
+            hardware: false,
         };
         let player = {
             let stop = stop.clone();
@@ -1203,6 +1517,7 @@ mod tests {
             speakers: None,
             volume: 1.0,
             media: None,
+            hardware: false,
         };
         let player = {
             let stop = stop.clone();
@@ -1355,7 +1670,7 @@ mod tests {
             let shared = Arc::new(Shared::new((80, 80), 1.0, interrupt));
             let decoder = {
                 let shared = shared.clone();
-                std::thread::spawn(move || decode(download, true, &shared))
+                std::thread::spawn(move || decode(download, true, None, &shared))
             };
             let started = Instant::now();
             while shared.lock().pictures.len() < QUEUED_PICTURES {
@@ -1394,7 +1709,7 @@ mod tests {
         let shared = Arc::new(Shared::new((80, 80), 1.0, interrupt));
         let decoder = {
             let shared = shared.clone();
-            std::thread::spawn(move || decode(download, true, &shared))
+            std::thread::spawn(move || decode(download, true, None, &shared))
         };
         lose_sound(&shared);
         let started = Instant::now();
@@ -1421,6 +1736,28 @@ mod tests {
         shared.lock().stop = true;
         shared.changed.notify_all();
         decoder.join().unwrap();
+    }
+
+    /// Speakers slow to open leave the sound queued behind the clock: it
+    /// goes, so the decoder reads on and the clock isn't held for good.
+    #[test]
+    fn sound_passed_while_the_speakers_open_goes() {
+        let shared = Shared::new((80, 80), 1.0, Arc::new(AtomicBool::new(false)));
+        let mut state = shared.lock();
+        let frames = RATE as usize / 10;
+        for time in [0, 100, 200] {
+            state.sound.push_back(Sound {
+                time,
+                samples: vec![0.0; frames * CHANNELS],
+                at: 0,
+            });
+            state.sound_frames += frames;
+        }
+        state.clock.set(150);
+        assert!(drop_passed(&mut state));
+        assert_eq!(state.sound.len(), 2, "the one playing now stays");
+        assert_eq!(state.sound_frames, 2 * frames);
+        assert!(!drop_passed(&mut state));
     }
 
     #[test]
@@ -1453,6 +1790,31 @@ mod tests {
     }
 
     #[test]
+    fn it_plays_on_once_enough_is_queued() {
+        let shared = Shared::new((80, 80), 1.0, Arc::new(AtomicBool::new(false)));
+        let mut state = shared.lock();
+        let picture = || Picture {
+            time: 0,
+            width: 2,
+            height: 2,
+            rgba: vec![0; 16],
+        };
+        assert!(!refilled(&state));
+        state.pictures.push_back(picture());
+        assert!(!refilled(&state), "one picture would run out at once");
+        state.sound_frames = RATE as usize;
+        assert!(refilled(&state), "with a second of sound");
+        state.sound_frames = 0;
+        state
+            .pictures
+            .extend(std::iter::repeat_with(picture).take(QUEUED_PICTURES));
+        assert!(refilled(&state));
+        state.pictures.clear();
+        state.ended = true;
+        assert!(refilled(&state), "nothing more comes");
+    }
+
+    #[test]
     fn ranges_join_and_tell_their_gaps() {
         let mut ranges = Ranges::default();
         ranges.add(10, 20);
@@ -1464,6 +1826,7 @@ mod tests {
         assert_eq!(ranges.gap(35), (40, None));
         ranges.add(20, 30);
         assert_eq!(ranges, Ranges(vec![(10, 40)]), "touching ranges join");
+        assert_eq!(ranges.bytes(), 30);
         ranges.add(0, 5);
         ranges.add(3, 50);
         assert_eq!(ranges, Ranges(vec![(0, 50)]));
@@ -1566,6 +1929,7 @@ mod tests {
             speakers: None,
             volume: 1.0,
             media: None,
+            hardware: false,
         };
         let player = {
             let stop = stop.clone();

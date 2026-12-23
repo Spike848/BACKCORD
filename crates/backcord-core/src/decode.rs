@@ -1,14 +1,47 @@
 //! Decoding a watched Go Live stream: VP8 with libvpx and H264 with FFmpeg,
 //! both inside libwebrtc, through native/decode.c; AV1 with libwebrtc's
 //! dav1d, through native/av1.c; and H265 with the HEVC decoder of
-//! vendor/ffmpeg-src's FFmpeg, through native/hevc.c, where it's built.
+//! vendor/ffmpeg-src's FFmpeg, through native/hevc.c, where it's built. On
+//! Windows the graphics card can take H264 and H265 instead (`decode/gpu.rs`),
+//! a video file's too (`decode/gpu_file.rs`).
 
-use std::ffi::{c_int, c_uchar, c_uint};
+use std::{
+    ffi::{c_int, c_uchar, c_uint, c_void},
+    sync::mpsc::{Receiver, TryRecvError},
+    time::Duration,
+};
 
 use anyhow::{Result, bail};
 use backcord_discord::rtp::Codec;
 
 use crate::picture::Colours;
+
+#[cfg(any(windows, test))]
+mod annex_b;
+#[cfg(windows)]
+mod gpu;
+#[cfg(windows)]
+mod gpu_file;
+#[cfg(windows)]
+mod gpu_scale;
+#[cfg(windows)]
+pub(crate) mod proof;
+
+/// Only Windows' cards decode so far, so there's none to check elsewhere.
+#[cfg(not(windows))]
+pub(crate) mod proof {
+    pub(crate) fn look() {}
+
+    pub(crate) fn ask() {}
+
+    pub(crate) fn proved() -> bool {
+        false
+    }
+
+    pub(crate) fn prove() -> anyhow::Result<()> {
+        anyhow::bail!("only Windows' graphics cards decode so far")
+    }
+}
 
 #[repr(C)]
 struct Raw {
@@ -71,15 +104,129 @@ pub const DECODES: &[Codec] = if cfg!(hevcdec) {
     &[Codec::Av1, Codec::H264, Codec::Vp8]
 };
 
-pub struct Decoder {
+/// A picture the graphics card decoded from a video file, as native/video.c
+/// has it: planes in 4:2:0, valid until the next call on the card's decoder.
+#[repr(C)]
+pub(crate) struct CardPlanes {
+    pub width: c_int,
+    pub height: c_int,
+    /// The picture's own height, when the card gave it smaller.
+    pub whole_height: c_int,
+    /// 8 bits, or 10, a sample then taking two bytes.
+    pub depth: c_int,
+    pub data: [*const c_uchar; 3],
+    /// Bytes a row.
+    pub stride: [c_int; 3],
+    /// 0 for BT.601's colours, 1 for BT.709's, 2 for BT.2020's, -1 when the
+    /// file doesn't say.
+    pub matrix: c_int,
+    pub full_range: c_int,
+    /// The time of the packet it came from, in the stream's units.
+    pub pts: i64,
+}
+
+/// How native/video.c has the graphics card decode a file's pictures.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct CardFunctions {
+    /// The least the longer side of pictures given to the card.
+    pub least_side: c_int,
+    /// A decoder for H264, or H265, by the file's `avcC` or `hvcC`; null
+    /// when the card doesn't take it.
+    pub open: unsafe extern "C" fn(c_int, *const c_uchar, c_int) -> *mut c_void,
+    /// Gives it a packet: its bytes (null at the end), its time in the
+    /// stream's units and in 100 ns, whether it's a keyframe, and whether
+    /// its picture stays hidden. Negative when it can't go on.
+    pub send:
+        unsafe extern "C" fn(*mut c_void, *const c_uchar, usize, i64, i64, c_int, c_int) -> c_int,
+    /// Its next picture in the order they show: 1 with one, 0 when it wants
+    /// a packet or has ended, negative when it can't go on.
+    pub receive: unsafe extern "C" fn(*mut c_void, *mut CardPlanes) -> c_int,
+    /// Says the size its pictures are drawn at: one much larger may come
+    /// smaller, never under it.
+    pub shown: unsafe extern "C" fn(*mut c_void, c_int, c_int),
+    /// Forgets what it held, after the file moved.
+    pub flush: unsafe extern "C" fn(*mut c_void),
+    pub free: unsafe extern "C" fn(*mut c_void),
+}
+
+/// The graphics card for a video about to play, when it's `wanted`; none
+/// anywhere but on Windows.
+pub(crate) fn cards_for_files(wanted: bool) -> Option<&'static CardFunctions> {
+    #[cfg(windows)]
+    let cards = Some(&gpu_file::FUNCTIONS);
+    #[cfg(not(windows))]
+    let cards = None;
+    cards.filter(|_| wanted)
+}
+
+/// The graphics card for the tests' small files.
+#[cfg(all(test, windows))]
+pub(crate) fn cards_for_tests() -> &'static CardFunctions {
+    static ANY_SIZE: CardFunctions = gpu_file::ANY_SIZE;
+    &ANY_SIZE
+}
+
+/// The longest one of a stream's frames may take the graphics card, time
+/// and again: two and a half frames at 60 a second.
+const SLOW_STREAM: Duration = Duration::from_millis(40);
+/// The same for a camera's: one thread decodes them all.
+const SLOW_CAMERA: Duration = Duration::from_millis(8);
+/// Cameras go to the graphics card once this many others decode: a few
+/// cost the processor little, and each takes the card a trip there and back.
+const CAMERAS_FOR_CARD: usize = 2;
+/// The least pixels a camera's tile has for it: smaller ones come smaller.
+const CAMERA_PIXELS_FOR_CARD: u32 = 480 * 270;
+
+/// A decoder on the graphics card. An error means it can't go on, and isn't
+/// used again.
+trait Hardware: Send {
+    fn engine(&self) -> &'static str;
+    /// Decodes a whole frame: whether there's a picture for it.
+    fn decode(&mut self, frame: &[u8]) -> Result<bool>;
+    /// The last picture decoded.
+    fn picture(&self) -> Picture<'_>;
+}
+
+/// A library's decoder, on the processor.
+struct Software {
     raw: *mut Raw,
-    codec: Codec,
     decode: DecodeFn,
     free: FreeFn,
 }
 
-// SAFETY: no library keeps thread-local state; one thread uses the decoder at a time.
+pub struct Decoder {
+    codec: Codec,
+    threads: u32,
+    /// The graphics card's decoder, until it fails.
+    hardware: Option<Box<dyn Hardware>>,
+    /// The processor's, from the start or once the card's failed.
+    software: Option<Software>,
+    /// The processor's took over and hasn't had a keyframe, without which
+    /// the frames show only smears.
+    waiting: bool,
+    /// The graphics card's, opening on a thread of its own while the
+    /// processor decodes; then open, for the next keyframe.
+    opening: Option<Receiver<Box<dyn Hardware>>>,
+    ready: Option<Box<dyn Hardware>>,
+}
+
+// SAFETY: no library keeps thread-local state, nor do Windows' decoders,
+// which any thread may call; one thread uses the decoder at a time.
 unsafe impl Send for Decoder {}
+
+/// Whether `frame`, in Annex B, holds a picture decoding can start from:
+/// H264's IDR, or H265's random access pictures (types 16 to 21).
+fn starts_afresh(codec: Codec, frame: &[u8]) -> bool {
+    frame.windows(4).any(|bytes| {
+        bytes[..3] == [0, 0, 1]
+            && match codec {
+                Codec::H264 => bytes[3] & 0x1f == 5,
+                Codec::H265 => (16..=21).contains(&((bytes[3] >> 1) & 0x3f)),
+                Codec::Av1 | Codec::Vp8 => false,
+            }
+    })
+}
 
 /// A decoded picture, valid until the decoder's next frame.
 pub struct Picture<'a> {
@@ -94,17 +241,205 @@ pub struct Picture<'a> {
     /// the others not read yet.
     pub said: Option<Colours>,
     pub full_range: bool,
+    /// Pictures of earlier frames that came along with this one, and were let
+    /// go of for it.
+    pub skipped: u32,
 }
 
 impl Decoder {
     /// A decoder on up to four threads, for a stream shown large.
     pub fn new(codec: Codec) -> Result<Self> {
-        let threads = std::thread::available_parallelism().map_or(1, |cores| cores.get().min(4));
-        Self::with_threads(codec, threads as u32)
+        Self::with_threads(codec, threads_for_large())
+    }
+
+    /// A decoder on the graphics card, where it has one for `codec`: on
+    /// Windows, for H264 and H265. Anywhere else, and from the moment it
+    /// fails, the processor decodes as with [`Self::new`].
+    pub fn on_gpu(codec: Codec) -> Result<Self> {
+        Self::on_card(codec, threads_for_large(), SLOW_STREAM).map_or_else(|| Self::new(codec), Ok)
+    }
+
+    /// A decoder for a camera shown at `shown` while `others` decode: on one
+    /// thread, as a tile is small and every thread keeps frames of its own,
+    /// or on the graphics card, when Settings let it and there are enough. The
+    /// card opens on a thread of its own, as every camera waits for this one,
+    /// and takes over at a keyframe ([`Self::wants_keyframe`]).
+    pub fn for_camera(codec: Codec, others: usize, shown: (u32, u32)) -> Result<Self> {
+        let worth = others >= CAMERAS_FOR_CARD
+            && shown.0.saturating_mul(shown.1) >= CAMERA_PIXELS_FOR_CARD
+            && matches!(codec, Codec::H264 | Codec::H265)
+            && crate::stream_worker::hardware_decoding();
+        let mut decoder = Self::with_threads(codec, 1)?;
+        if worth {
+            decoder.opening = open_aside(codec, SLOW_CAMERA);
+        }
+        Ok(decoder)
+    }
+
+    /// Whether the graphics card's decoder just opened, and takes over at the
+    /// next keyframe: said once, for the caller to ask for one.
+    pub fn wants_keyframe(&mut self) -> bool {
+        match self.opening.as_ref().map(Receiver::try_recv) {
+            Some(Ok(hardware)) => {
+                self.ready = Some(hardware);
+                self.opening = None;
+                true
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.opening = None;
+                false
+            }
+            Some(Err(TryRecvError::Empty)) | None => false,
+        }
+    }
+
+    /// The graphics card's decoder, given up on for the processor's, on
+    /// `threads`, when frames keep taking longer than `slow`.
+    #[cfg(windows)]
+    fn on_card(codec: Codec, threads: u32, slow: Duration) -> Option<Self> {
+        match gpu::open(codec, slow) {
+            Ok(hardware) => {
+                tracing::info!(engine = hardware.engine(), "the graphics card decodes");
+                Some(Self {
+                    codec,
+                    threads,
+                    hardware: Some(hardware),
+                    software: None,
+                    waiting: false,
+                    opening: None,
+                    ready: None,
+                })
+            }
+            Err(error) => {
+                tracing::info!(
+                    ?codec,
+                    error = format!("{error:#}"),
+                    "decoding on the processor"
+                );
+                None
+            }
+        }
+    }
+
+    /// Only Windows' cards decode so far.
+    #[cfg(not(windows))]
+    fn on_card(_: Codec, _: u32, _: Duration) -> Option<Self> {
+        None
+    }
+
+    /// Whether the processor took over from the graphics card and has had no
+    /// keyframe yet: its errors ask for one, and it goes on from there.
+    pub fn waits_for_keyframe(&self) -> bool {
+        self.waiting
     }
 
     /// A decoder on `threads` threads; each keeps frames of its own.
     pub fn with_threads(codec: Codec, threads: u32) -> Result<Self> {
+        Ok(Self {
+            codec,
+            threads,
+            hardware: None,
+            software: Some(Software::open(codec, threads)?),
+            waiting: false,
+            opening: None,
+            ready: None,
+        })
+    }
+
+    /// What decodes: Media Foundation on the graphics card, or a library on
+    /// the processor.
+    pub fn engine(&self) -> &'static str {
+        if let Some(hardware) = &self.hardware {
+            return hardware.engine();
+        }
+        match self.codec {
+            Codec::Vp8 => "libvpx",
+            Codec::H264 => "FFmpeg H264",
+            Codec::H265 => "FFmpeg HEVC",
+            Codec::Av1 => "dav1d",
+        }
+    }
+
+    pub fn codec(&self) -> Codec {
+        self.codec
+    }
+
+    /// Decodes a whole frame. None while the decoder holds it back. When the
+    /// graphics card's decoder fails, the processor's takes this frame if
+    /// it's a keyframe; until one comes each frame is an error, on which the
+    /// caller asks for one.
+    pub fn decode(&mut self, frame: &[u8]) -> Result<Option<Picture<'_>>> {
+        if self.ready.is_some() && starts_afresh(self.codec, frame) {
+            self.hardware = self.ready.take();
+            self.software = None;
+            tracing::info!(engine = self.engine(), "the graphics card takes over");
+        }
+        let on_gpu = match self.hardware.as_mut().map(|gpu| gpu.decode(frame)) {
+            Some(Ok(false)) => return Ok(None),
+            Some(Ok(true)) => true,
+            Some(Err(error)) => {
+                tracing::warn!(
+                    codec = ?self.codec,
+                    error = format!("{error:#}"),
+                    "the graphics card stopped decoding, so the processor does"
+                );
+                self.hardware = None;
+                self.waiting = true;
+                false
+            }
+            None => false,
+        };
+        if on_gpu {
+            return Ok(self.hardware.as_ref().map(|gpu| gpu.picture()));
+        }
+        if self.waiting && !starts_afresh(self.codec, frame) {
+            bail!("the processor's decoder waits for a keyframe");
+        }
+        self.waiting = false;
+        if self.software.is_none() {
+            self.software = Some(Software::open(self.codec, self.threads)?);
+        }
+        match self.software.as_mut() {
+            Some(software) => software.decode(self.codec, frame),
+            None => Ok(None),
+        }
+    }
+}
+
+/// Opens the graphics card's decoder on a thread of its own. Nothing comes
+/// when it doesn't open.
+#[cfg(windows)]
+fn open_aside(codec: Codec, slow: Duration) -> Option<Receiver<Box<dyn Hardware>>> {
+    let (opened, opening) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("backcord-card-opens".into())
+        .spawn(move || match gpu::open(codec, slow) {
+            Ok(hardware) => {
+                let _ = opened.send(hardware);
+            }
+            Err(error) => tracing::info!(
+                ?codec,
+                error = format!("{error:#}"),
+                "decoding on the processor"
+            ),
+        })
+        .ok()?;
+    Some(opening)
+}
+
+/// Only Windows' cards decode so far.
+#[cfg(not(windows))]
+fn open_aside(_: Codec, _: Duration) -> Option<Receiver<Box<dyn Hardware>>> {
+    None
+}
+
+/// The threads a stream shown large decodes on: up to four.
+fn threads_for_large() -> u32 {
+    std::thread::available_parallelism().map_or(1, |cores| cores.get().min(4)) as u32
+}
+
+impl Software {
+    fn open(codec: Codec, threads: u32) -> Result<Self> {
         let threads = threads.max(1) as c_uint;
         // Null means the codec couldn't start.
         let (raw, decode, free): (_, DecodeFn, FreeFn) = match codec {
@@ -140,32 +475,13 @@ impl Decoder {
         if raw.is_null() {
             bail!("could not start the {codec:?} decoder");
         }
-        Ok(Self {
-            raw,
-            codec,
-            decode,
-            free,
-        })
-    }
-
-    /// The library that decodes, all of them on the CPU.
-    pub fn engine(&self) -> &'static str {
-        match self.codec {
-            Codec::Vp8 => "libvpx",
-            Codec::H264 => "FFmpeg H264",
-            Codec::H265 => "FFmpeg HEVC",
-            Codec::Av1 => "dav1d",
-        }
-    }
-
-    pub fn codec(&self) -> Codec {
-        self.codec
+        Ok(Self { raw, decode, free })
     }
 
     /// What the last picture decoded said of its colours: its matrix, when
     /// BT.601's or BT.709's, and whether it's in the full range.
-    fn colour(&self) -> (Option<Colours>, bool) {
-        if !matches!(self.codec, Codec::Vp8 | Codec::H264) {
+    fn colour(&self, codec: Codec) -> (Option<Colours>, bool) {
+        if !matches!(codec, Codec::Vp8 | Codec::H264) {
             return (None, false);
         }
         let (mut matrix, mut full_range) = (-1, 0);
@@ -180,7 +496,7 @@ impl Decoder {
     }
 
     /// Decodes a whole frame. None while the decoder holds it back.
-    pub fn decode(&mut self, frame: &[u8]) -> Result<Option<Picture<'_>>> {
+    fn decode(&mut self, codec: Codec, frame: &[u8]) -> Result<Option<Picture<'_>>> {
         let mut raw = RawPicture {
             width: 0,
             height: 0,
@@ -195,7 +511,7 @@ impl Decoder {
         // decoder, which `Picture` borrows.
         let decoded = unsafe { (self.decode)(self.raw, frame.as_ptr(), frame.len(), &mut raw) };
         match decoded {
-            ..0 => bail!("could not decode a {:?} frame ({decoded})", self.codec),
+            ..0 => bail!("could not decode a {codec:?} frame ({decoded})"),
             0 => Ok(None),
             _ => {
                 if raw.width <= 0
@@ -204,11 +520,11 @@ impl Decoder {
                     || raw.u_stride <= 0
                     || raw.v_stride <= 0
                 {
-                    bail!("the {:?} decoder gave an empty picture", self.codec);
+                    bail!("the {codec:?} decoder gave an empty picture");
                 }
                 let (width, height) = (raw.width as u32, raw.height as u32);
                 let chroma = height.div_ceil(2) as usize;
-                let (said, full_range) = self.colour();
+                let (said, full_range) = self.colour(codec);
                 // SAFETY: the decoder's planes hold `height` rows of luma and
                 // half as many of each chroma plane, at these strides.
                 let plane = |data: *const c_uchar, stride: c_int, rows: usize| unsafe {
@@ -227,6 +543,7 @@ impl Decoder {
                     ],
                     said,
                     full_range,
+                    skipped: 0,
                 }))
             }
         }
@@ -266,7 +583,7 @@ impl Picture<'_> {
     }
 }
 
-impl Drop for Decoder {
+impl Drop for Software {
     fn drop(&mut self) {
         // SAFETY: raw came from the constructor `free` belongs with, and
         // is freed once.
@@ -276,6 +593,8 @@ impl Drop for Decoder {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    use super::proof::{difference, moving};
     use super::*;
 
     fn fixture(name: &str) -> Vec<u8> {
@@ -304,6 +623,248 @@ mod tests {
             "{codec:?} decoded to a picture, not a flat colour"
         );
         assert!(decoder.decode(b"not video").is_err() || codec != Codec::Vp8);
+    }
+
+    /// A graphics card that decodes `good` frames, then fails.
+    struct Card {
+        good: u32,
+        grey: Vec<u8>,
+    }
+
+    impl Hardware for Card {
+        fn engine(&self) -> &'static str {
+            "a card"
+        }
+
+        fn decode(&mut self, _: &[u8]) -> Result<bool> {
+            if self.good == 0 {
+                bail!("the card went away");
+            }
+            self.good -= 1;
+            Ok(true)
+        }
+
+        fn picture(&self) -> Picture<'_> {
+            Picture {
+                width: 2,
+                height: 2,
+                y: &self.grey[..4],
+                u: &self.grey[4..5],
+                v: &self.grey[5..],
+                strides: [2, 1, 1],
+                said: None,
+                full_range: false,
+                skipped: 0,
+            }
+        }
+    }
+
+    /// When the graphics card fails, the processor goes on from the next
+    /// keyframe, the very frame it failed on if that's one; the frames
+    /// before it are errors, so the watcher asks for one.
+    #[test]
+    fn the_processor_takes_over_from_a_failing_card() {
+        let with = |good| Decoder {
+            codec: Codec::H264,
+            threads: 1,
+            hardware: Some(Box::new(Card {
+                good,
+                grey: vec![128; 6],
+            })),
+            software: None,
+            waiting: false,
+            opening: None,
+            ready: None,
+        };
+        let recording = fixture("stream-h264.h264");
+        let keyframe = first_unit(&recording, 9);
+        assert!(starts_afresh(Codec::H264, keyframe));
+        let later = [0, 0, 0, 1, 0x41, 0x9a];
+        assert!(!starts_afresh(Codec::H264, &later));
+
+        let mut decoder = with(1);
+        assert_eq!(decoder.engine(), "a card");
+        assert_eq!(decoder.decode(&later).unwrap().unwrap().width, 2);
+        assert!(decoder.decode(&later).is_err(), "no keyframe yet");
+        assert_eq!(decoder.engine(), "FFmpeg H264");
+        assert!(decoder.decode(&later).is_err(), "still none");
+        assert_eq!(decoder.decode(keyframe).unwrap().unwrap().width, 320);
+
+        let mut decoder = with(0);
+        assert_eq!(decoder.decode(keyframe).unwrap().unwrap().width, 320);
+    }
+
+    /// A card that opens while the processor decodes asks for a keyframe
+    /// once, and takes over at the next one.
+    #[test]
+    fn the_card_takes_over_at_a_keyframe() {
+        let recording = fixture("stream-h264.h264");
+        let keyframe = first_unit(&recording, 9);
+        let mut decoder = Decoder::with_threads(Codec::H264, 1).unwrap();
+        let (opened, opening) = std::sync::mpsc::channel();
+        decoder.opening = Some(opening);
+        assert!(!decoder.wants_keyframe(), "still opening");
+        opened
+            .send(Box::new(Card {
+                good: 5,
+                grey: vec![128; 6],
+            }) as Box<dyn Hardware>)
+            .unwrap();
+        assert!(decoder.wants_keyframe());
+        assert!(!decoder.wants_keyframe(), "said once");
+        let _ = decoder.decode(&[0, 0, 0, 1, 0x41, 0x9a]);
+        assert_eq!(decoder.engine(), "FFmpeg H264");
+        assert_eq!(decoder.decode(keyframe).unwrap().unwrap().width, 2);
+        assert_eq!(decoder.engine(), "a card");
+    }
+
+    #[test]
+    fn a_recorded_h265_stream_starts_afresh() {
+        let recording = fixture("stream-h265.h265");
+        assert!(starts_afresh(Codec::H265, first_unit(&recording, 35 << 1)));
+        // A trailing picture, type 1.
+        assert!(!starts_afresh(Codec::H265, &[0, 0, 1, 2, 1, 0xd0]));
+    }
+
+    /// The processor time this process has taken, on all its threads, and
+    /// the memory only it holds, in MiB.
+    #[cfg(windows)]
+    fn used() -> (Duration, f64) {
+        use windows::Win32::{
+            Foundation::FILETIME,
+            System::{
+                ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
+                Threading::{GetCurrentProcess, GetProcessTimes},
+            },
+        };
+        let mut times = [FILETIME::default(); 4];
+        let [made, ended, kernel, user] = &mut times;
+        let mut counters = PROCESS_MEMORY_COUNTERS {
+            cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: this process's own handle, and places that outlive the
+        // calls, the counters of the size they say.
+        unsafe {
+            GetProcessTimes(GetCurrentProcess(), made, ended, kernel, user).unwrap();
+            GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb).unwrap();
+        }
+        let ticks =
+            |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+        (
+            Duration::from_nanos((ticks(times[2]) + ticks(times[3])) * 100),
+            counters.PagefileUsage as f64 / f64::from(1 << 20),
+        )
+    }
+
+    /// Decodes `frames`, one each `pace` or as fast as it goes, and prints
+    /// how long each took and the processor time.
+    #[cfg(windows)]
+    fn measure(what: &str, decoder: &mut Decoder, frames: &[Vec<u8>], pace: Option<Duration>) {
+        let (mut took, mut worst, mut pictures) = (Duration::ZERO, Duration::ZERO, 0);
+        let (before, _) = used();
+        let started = std::time::Instant::now();
+        for (at, frame) in frames.iter().enumerate() {
+            if let Some(pace) = pace {
+                std::thread::sleep((pace * at as u32).saturating_sub(started.elapsed()));
+            }
+            let began = std::time::Instant::now();
+            pictures += u32::from(decoder.decode(frame).unwrap().is_some());
+            let one = began.elapsed();
+            took += one;
+            worst = worst.max(one);
+        }
+        let (after, _) = used();
+        let each = |time: Duration| time.as_secs_f64() * 1000.0 / frames.len() as f64;
+        eprintln!(
+            "  {what:<28} {:>6.2} ms a frame (worst {:>6.2}), {:>6.2} ms of processor time a frame, {pictures} pictures",
+            each(took),
+            worst.as_secs_f64() * 1000.0,
+            each(after - before),
+        );
+    }
+
+    /// The graphics card's pictures are the processor's, within 3 levels,
+    /// and what each costs. On Windows, from the test program alone, no
+    /// files needed:
+    /// `backcord_core-<hash>.exe the_card_decodes --ignored --nocapture --test-threads=1`
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs a graphics card that decodes video"]
+    fn the_card_decodes_as_the_processor_does() {
+        const FRAMES: usize = 180;
+        const SIXTY: Option<Duration> = Some(Duration::from_micros(16_667));
+        for (codec, size) in [
+            (Codec::H264, (1920, 1080)),
+            (Codec::H265, (1920, 1080)),
+            (Codec::H264, (1280, 720)),
+        ] {
+            let Some((encoder, frames)) = moving(codec, size, FRAMES) else {
+                eprintln!("{codec:?}: NOT MEASURED, no encoder here makes it");
+                continue;
+            };
+            let bytes: usize = frames.iter().map(Vec::len).sum();
+            eprintln!(
+                "{codec:?} {}x{}, {} frames of {} kB by {encoder}",
+                size.0,
+                size.1,
+                frames.len(),
+                bytes / frames.len() / 1000
+            );
+            let card = || {
+                Decoder::on_card(codec, 1, Duration::from_secs(1))
+                    .unwrap_or_else(|| panic!("the card doesn't open for {codec:?}"))
+            };
+            let mut first = card();
+            measure("card", &mut first, &frames, None);
+            measure("card, 60 a second", &mut first, &frames, SIXTY);
+            assert!(first.hardware.is_some(), "it never fell back");
+            drop(first);
+            for threads in [1, threads_for_large()] {
+                let name = format!("processor, {threads} threads");
+                let mut processor = Decoder::with_threads(codec, threads).unwrap();
+                measure(&name, &mut processor, &frames, None);
+                measure(
+                    &format!("{name}, 60 a second"),
+                    &mut processor,
+                    &frames,
+                    SIXTY,
+                );
+            }
+            // The same pictures.
+            let (mut on_card, mut processor) = (card(), Decoder::with_threads(codec, 1).unwrap());
+            let mut largest = 0;
+            for (at, frame) in frames.iter().enumerate() {
+                let theirs = on_card.decode(frame).unwrap();
+                let theirs = theirs.unwrap_or_else(|| panic!("no picture for frame {at}"));
+                let ours = processor.decode(frame).unwrap();
+                let ours = ours.unwrap_or_else(|| panic!("no picture for frame {at}"));
+                if at == 0 {
+                    eprintln!(
+                        "  colours: card {:?} full {}, processor {:?} full {}",
+                        theirs.said, theirs.full_range, ours.said, ours.full_range
+                    );
+                }
+                largest = largest.max(difference(&ours, &theirs));
+            }
+            eprintln!("  largest difference: {largest} levels");
+            assert!(largest <= 3, "{codec:?} differs by {largest} levels");
+            drop((on_card, processor));
+            assert!(!gpu::in_use(), "the card is let go of");
+            // What one more decoder costs, on the one device they share.
+            let (_, mut before) = used();
+            let mut open = Vec::new();
+            for count in 1..=4 {
+                let mut one = card();
+                for frame in &frames[..10] {
+                    one.decode(frame).unwrap();
+                }
+                open.push(one);
+                let (_, after) = used();
+                eprintln!("  decoder {count} on the card: {:+.1} MiB", after - before);
+                before = after;
+            }
+        }
     }
 
     /// The recordings' colours as their decoders read them: in the limited

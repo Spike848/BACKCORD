@@ -169,22 +169,120 @@ fn translate(english: &str, depth: u8) -> String {
     }
     for (pieces, italian) in templates() {
         if let Some(words) = fit(pieces, english) {
-            let words: Vec<String> = words.into_iter().map(|word| filled(word, depth)).collect();
+            // "{} days" in another template's place is a count, not a
+            // name that ends in the same word ("Happy days").
+            if depth > 0 && counts(pieces) && !words[0].contains(|c: char| c.is_ascii_digit()) {
+                continue;
+            }
+            let last = words.len() - 1;
+            let why = tells_why(pieces);
+            let several = lists_reasons(pieces);
+            let words: Vec<String> = words
+                .into_iter()
+                .enumerate()
+                .map(|(at, word)| {
+                    if several && at == last {
+                        reasons(word, depth)
+                    } else if why && at == last {
+                        translate(word, depth + 1)
+                    } else {
+                        filled(word, depth)
+                    }
+                })
+                .collect();
             return fill(italian, &words);
         }
     }
     english.to_owned()
 }
 
+/// Whether a template is a count and what it counts, as in "{} days".
+fn counts(pieces: &[&str]) -> bool {
+    matches!(pieces, ["", unit] if unit
+        .strip_prefix(' ')
+        .is_some_and(|unit| !unit.is_empty() && unit.chars().all(char::is_alphabetic)))
+}
+
+/// Whether a template's last place is why something failed, as in
+/// "Couldn't save the rule: {}": Discord's or the core's words, not a name.
+fn tells_why(pieces: &[&str]) -> bool {
+    matches!(pieces, [.., before, ""] if before.ends_with(": "))
+        && pieces.iter().any(|piece| {
+            ["n't ", "not ", "refused", "failed"]
+                .iter()
+                .any(|word| piece.contains(word))
+        })
+}
+
+/// Whether a template's last place is a paced job's reasons, as in
+/// "{} of {} members moved. Not done: {}".
+fn lists_reasons(pieces: &[&str]) -> bool {
+    matches!(pieces, [.., before, ""] if before.ends_with("Not done: "))
+}
+
+/// A paced job's reasons, "Missing Permissions (×2); Unknown Message",
+/// each in Italian on its own with its count kept.
+fn reasons(listed: &str, depth: u8) -> String {
+    listed
+        .split("; ")
+        .map(|reason| {
+            let (why, count) = match reason.rfind(" (×") {
+                Some(at) if reason.ends_with(')') => reason.split_at(at),
+                _ => (reason, ""),
+            };
+            format!("{}{count}", translate(why, depth + 1))
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
 /// A word in a template's place, in Italian when it is one of the table's
 /// own words ("today", "5 minutes") and as it is when it's a name: one
 /// starting with a capital ("Lounge", "Voice", a server's or person's name)
-/// is a name, which the table's same English word mustn't turn Italian.
+/// is a name, which the table's same English word mustn't turn Italian. A
+/// whole sentence, with its full stop, is no name.
 fn filled(word: &str, depth: u8) -> String {
-    if word.chars().next().is_some_and(char::is_uppercase) && table().contains_key(word) {
+    if is_grouped(word) {
+        return word.replace(',', ".");
+    }
+    let sentence = word.contains(' ') && word.ends_with('.');
+    if !sentence
+        && word.chars().next().is_some_and(char::is_uppercase)
+        && table().contains_key(word)
+    {
         return word.to_owned();
     }
     translate(word, depth + 1)
+}
+
+/// Whether `word` is a number with its thousands apart as English writes
+/// them, "1,234".
+fn is_grouped(word: &str) -> bool {
+    let mut groups = word.split(',');
+    let digits = |group: &str| group.bytes().all(|byte| byte.is_ascii_digit());
+    groups
+        .next()
+        .is_some_and(|first| (1..=3).contains(&first.len()) && digits(first))
+        && word.contains(',')
+        && groups.all(|group| group.len() == 3 && digits(group))
+}
+
+/// `count` with its thousands apart as the interface's language writes
+/// them: "1,234" in English, "1.234" in Italian.
+pub fn grouped(count: u64) -> String {
+    apart(count, if english() { ',' } else { '.' })
+}
+
+fn apart(count: u64, mark: char) -> String {
+    let digits = count.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (at, digit) in digits.char_indices() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            out.push(mark);
+        }
+        out.push(digit);
+    }
+    out
 }
 
 /// The words in place of each `{}` when `text` fits the template cut into
@@ -246,7 +344,7 @@ fn fill(italian: &str, words: &[String]) -> String {
             inside.parse::<usize>().ok()
         };
         match index.and_then(|index| words.get(index)) {
-            Some(word) => out.push_str(word),
+            Some(word) => push_word(&mut out, word),
             None => out.push_str(&rest[open..open + close + 2]),
         }
         rest = &after[close + 1..];
@@ -255,9 +353,111 @@ fn fill(italian: &str, words: &[String]) -> String {
     out
 }
 
+/// A template's word after what `out` says so far. "fino a" joins the
+/// article a time or a date takes: "fino alle 21:41", "fino al 5 dicembre",
+/// "fino a domani alle 9:00".
+fn push_word(out: &mut String, word: &str) {
+    const MONTHS: [&str; 12] = [
+        "gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic",
+    ];
+    const DAYS: [&str; 9] = [
+        "Oggi",
+        "Domani",
+        "Lunedì",
+        "Martedì",
+        "Mercoledì",
+        "Giovedì",
+        "Venerdì",
+        "Sabato",
+        "Domenica",
+    ];
+    if !out.ends_with(" fino a ") {
+        out.push_str(word);
+        return;
+    }
+    let mut parts = word.split(' ');
+    let (first, second) = (
+        parts.next().unwrap_or_default(),
+        parts.next().unwrap_or_default(),
+    );
+    let number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let time = first
+        .split_once(':')
+        .is_some_and(|(hour, minutes)| number(hour) && number(minutes));
+    let date = number(first) && MONTHS.iter().any(|month| second.starts_with(month));
+    if time || date {
+        // "a " gives way to the article.
+        out.truncate(out.len() - "a ".len());
+        out.push_str(match (time, first) {
+            (true, _) if first.starts_with("1:") => "all'",
+            (true, _) => "alle ",
+            (false, "8" | "11") => "all'",
+            (false, _) => "al ",
+        });
+        out.push_str(word);
+    } else if DAYS.contains(&first) && second == "alle" {
+        out.push_str(&word.to_lowercase());
+    } else {
+        out.push_str(word);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "Silenziato fino a 21:41" and "fino a Domani" read wrong.
+    #[test]
+    fn until_a_time_or_a_date_takes_its_article() {
+        for (english, italian) in [
+            ("Muted until 21:41", "Silenziato fino alle 21:41"),
+            ("Muted until 1:05 PM", "Silenziato fino all'1:05 PM"),
+            (
+                "Muted until 5 December 2026, 21:41",
+                "Silenziato fino al 5 dicembre 2026, 21:41",
+            ),
+            (
+                "Muted until 8 May 2026, 21:41",
+                "Silenziato fino all'8 maggio 2026, 21:41",
+            ),
+            (
+                "Muted until Tomorrow at 21:41",
+                "Silenziato fino a domani alle 21:41",
+            ),
+            (
+                "A message carries up to 10 files.",
+                "Un messaggio può contenere fino a 10 file.",
+            ),
+        ] {
+            assert_eq!(translate(english, 0), italian);
+        }
+    }
+
+    #[test]
+    fn thousands_are_apart_as_italian_writes_them() {
+        assert_eq!(translate("1,234 Online", 0), "1.234 online");
+        assert_eq!(translate("1,234,567 members", 0), "1.234.567 membri");
+        for other in ["12", "1,23", "1,2345", ",123", "1,234,", "1234,567"] {
+            assert!(!is_grouped(other), "{other}");
+        }
+        assert_eq!(apart(999, '.'), "999");
+        assert_eq!(apart(3999, '.'), "3.999");
+        assert_eq!(apart(1_234_567, ','), "1,234,567");
+    }
+
+    /// A name that ends as a count does stays a name; a count of days
+    /// with no line of its own turns Italian, and so do Last Online's days.
+    #[test]
+    fn a_count_in_a_template_is_a_number_and_what_it_counts() {
+        assert_eq!(
+            translate("Muted until Happy days", 0),
+            "Silenziato fino a Happy days"
+        );
+        assert_eq!(translate("Expires in 2 days", 0), "Scade tra 2 giorni");
+        assert_eq!(translate("2 minutes ago", 0), "2 minuti fa");
+        assert_eq!(translate("Last online 3 d ago", 0), "Online 3 g fa");
+        assert_eq!(translate("Due 2d 3h ago", 0), "Scaduto 2g 3h fa");
+    }
 
     #[test]
     fn a_template_takes_the_words_in_its_place() {
@@ -315,6 +515,55 @@ mod tests {
         assert!(!named.contains(&voice) || voice == "Voice", "{named}");
         let worded = translate(&english("today"), 0);
         assert!(worded.contains(&today), "{worded}");
+    }
+
+    /// Why something failed reads in Italian after what failed, though it
+    /// starts with a capital as a name does.
+    #[test]
+    fn a_failures_reason_turns_italian_too() {
+        for why in [
+            "You don't have permission to do that in this server.",
+            "Missing Permissions",
+        ] {
+            let reason = translate(why, 0);
+            assert_ne!(reason, why);
+            assert_eq!(
+                translate(&format!("Could not pin the message: {why}"), 0),
+                format!("Impossibile fissare il messaggio: {reason}")
+            );
+        }
+    }
+
+    /// A paced job's reasons turn Italian one by one, their counts kept.
+    #[test]
+    fn a_paced_jobs_reasons_turn_italian() {
+        assert_eq!(
+            translate(
+                "7 of 10 members moved. Not done: Missing Permissions (×2); Unknown Message; …",
+                0
+            ),
+            "7 di 10 membri spostati. Non riusciti: Permessi mancanti (×2); Messaggio sconosciuto; …"
+        );
+    }
+
+    #[test]
+    fn dates_with_the_day_first_turn_italian() {
+        for (english, italian) in [
+            ("14 November 2026", "14 novembre 2026"),
+            ("3 May 2026, 14:30", "3 maggio 2026, 14:30"),
+            ("14 November 2026 at 21:00", "14 novembre 2026 alle 21:00"),
+            (
+                "November 14, 2026 at 9:00 PM",
+                "14 novembre 2026 alle 9:00 PM",
+            ),
+            (
+                "Today at 21:00 – Tomorrow at 02:00",
+                "Oggi alle 21:00 – Domani alle 02:00",
+            ),
+            ("Est. Nov 2026", "Dal nov 2026"),
+        ] {
+            assert_eq!(translate(english, 0), italian);
+        }
     }
 
     #[test]

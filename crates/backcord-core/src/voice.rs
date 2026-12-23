@@ -61,6 +61,9 @@ pub struct Participant {
     pub video: Option<crate::picture::Feed>,
     /// The address of their avatar; see [`crate::chat::DiscordCommand::Pictures`].
     pub avatar: Option<String>,
+    /// The address of the decoration they wear around it, on Discord: the
+    /// one they set for the call's server, else their own.
+    pub decoration: Option<Arc<str>>,
     /// On a Discord stage, in its audience rather than among its speakers.
     /// The audience comes after the speakers in the call's list.
     pub audience: bool,
@@ -209,6 +212,24 @@ impl ReceiveLimit {
 
 static RECEIVE_HEIGHT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static RECEIVE_FPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Quality of Service: whether Discord calls connected from now on mark
+/// their packets as voice, for routers that send those first.
+pub fn set_quality_of_service(on: bool) {
+    #[cfg(feature = "discord")]
+    backcord_discord::qos::set(on);
+    #[cfg(not(feature = "discord"))]
+    let _ = on;
+}
+
+/// Whether the verification codes of this account's Discord calls stay the
+/// same from call to call, from the next on.
+pub fn set_persistent_codes(on: bool) {
+    #[cfg(feature = "discord")]
+    backcord_discord::dave_keys::set_persistent(on);
+    #[cfg(not(feature = "discord"))]
+    let _ = on;
+}
 
 /// Sets the limit every call's cameras and streams follow from now on.
 pub fn set_receive_limit(limit: ReceiveLimit) {
@@ -465,8 +486,8 @@ pub struct IncomingVideo {
     pub inbound: Option<backcord_discord::inbound::InboundStats>,
 }
 
-/// How a video coming in is decoded and shown: the decoder (each on the
-/// CPU), frames shown a second, frames that wouldn't decode, and the
+/// How a video coming in is decoded and shown: the decoder
+/// (`call_details::decoder` says where it runs), frames shown a second, frames that wouldn't decode, and the
 /// times the picture froze and for how long in all.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Decoded {
@@ -496,6 +517,9 @@ pub struct StreamStats {
     /// How the stream's uplink is doing, once a receiver report came.
     #[serde(default)]
     pub pacing: Option<Pacing>,
+    /// Its privacy code, 30 digits, while it's end-to-end encrypted.
+    #[serde(default)]
+    pub privacy_code: Option<String>,
 }
 
 /// Reads the call's [`LinkStats`], which the call measures all along and
@@ -572,6 +596,20 @@ pub enum CameraPhase {
     On,
 }
 
+/// Why a microphone gives nothing, as Discord's notices say it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Silence {
+    /// Nothing at all from the device, for no reason BACKCORD can tell.
+    NoInput,
+    /// Muted in Windows' sound settings.
+    SystemMuted,
+    /// At zero volume in Windows' sound settings.
+    SystemZeroVolume,
+    /// It gave sound, then nothing at all, as a headset's mute switch
+    /// leaves it, while the system doesn't mute it.
+    HardwareMute,
+}
+
 #[derive(Clone, Debug)]
 pub struct State {
     pub phase: Phase,
@@ -628,6 +666,16 @@ pub struct State {
     pub reactions: Vec<Reaction>,
     /// The last clip asked for in the call.
     pub clip: Option<ClipNote>,
+    /// Why the call's microphone, on and unmuted, has given nothing for a
+    /// while.
+    pub silence: Option<Silence>,
+    /// DeepFilterNet keeps falling behind the microphone: this computer is
+    /// too busy for it.
+    pub struggling: bool,
+    /// The microphone, or the speakers, chosen went away during the call:
+    /// the default ones stand in until they're back.
+    pub microphone_away: bool,
+    pub speakers_away: bool,
 }
 
 /// How long a sound played in a call shows, for playing again, after it
@@ -863,6 +911,10 @@ impl Default for State {
             echoes: Vec::new(),
             reactions: Vec::new(),
             clip: None,
+            silence: None,
+            struggling: false,
+            microphone_away: false,
+            speakers_away: false,
         }
     }
 }
@@ -889,6 +941,10 @@ impl State {
         self.soundboard = None;
         self.echoes.clear();
         self.reactions.clear();
+        self.silence = None;
+        self.struggling = false;
+        self.microphone_away = false;
+        self.speakers_away = false;
     }
 }
 

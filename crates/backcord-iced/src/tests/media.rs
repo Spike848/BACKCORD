@@ -30,12 +30,15 @@ fn viewing(app: &mut crate::app::App) {
                 dimensions: Some((40, 30)),
                 preview: Some(picture),
                 preview_failed: false,
+                placeholder: None,
+                shown_size: None,
                 placement: Placement::Message,
                 gif: None,
                 spoiler: false,
                 video: false,
                 url: None,
                 description: None,
+                ..Default::default()
             }],
             ..Default::default()
         })]);
@@ -242,12 +245,15 @@ fn picture_at(name: &str, side: u32, placement: Placement, spoiler: bool) -> Att
         dimensions: Some((side, side)),
         preview: None,
         preview_failed: false,
+        placeholder: None,
+        shown_size: None,
         placement,
         gif: None,
         spoiler,
         video: false,
         url: Some(format!("https://example.com/{name}").into()),
         description: None,
+        ..Default::default()
     }
 }
 
@@ -366,8 +372,10 @@ fn an_app_cards_thumbnail_uncovers_opens_and_has_its_menu() {
         bot: true,
         cards: vec![Card {
             framed: true,
+            spoiler: false,
             color: None,
             rows: vec![CardRow::Text {
+                mentions: Vec::new(),
                 text: "Today's map".into(),
                 beside: Some(Beside::Thumbnail(0)),
             }],
@@ -375,6 +383,37 @@ fn an_app_cards_thumbnail_uncovers_opens_and_has_its_menu() {
         attachments: vec![picture_at("t.png", 85, Placement::Component(0), true)],
         ..Default::default()
     });
+}
+
+#[test]
+fn a_spoiler_container_hides_whole_until_clicked() {
+    use backcord_core::chat::{Beside, Card, CardRow};
+    let (mut app, _folder) = preview();
+    let message = ChatMessage {
+        bot: true,
+        cards: vec![Card {
+            framed: true,
+            spoiler: true,
+            color: None,
+            rows: vec![CardRow::Text {
+                mentions: Vec::new(),
+                text: "Today's map".into(),
+                beside: Some(Beside::Thumbnail(0)),
+            }],
+        }],
+        attachments: vec![picture_at("t.png", 85, Placement::Component(0), true)],
+        ..Default::default()
+    };
+    only(&mut app, message);
+    assert!(!shows(&app, "Today's map"), "its text too");
+    let at = bounds_of(&app, "SPOILER").center();
+    let uncovered = clicked(&app, at, iced::mouse::Button::Left);
+    apply(&mut app, uncovered);
+    assert!(shows(&app, "Today's map"));
+    assert!(
+        !shows(&app, "SPOILER"),
+        "one click shows its picture as well"
+    );
 }
 
 #[test]
@@ -1007,6 +1046,7 @@ fn a_store_button_on_a_bots_message_without_its_app_opens_the_bots_store_checkou
             sender: "discord:42".into(),
             cards: vec![Card {
                 framed: false,
+                spoiler: false,
                 color: None,
                 rows: vec![CardRow::Buttons(vec![CardButton {
                     emoji: None,
@@ -1084,12 +1124,15 @@ fn a_text_files_card_expands_to_its_first_lines_coloured() {
             dimensions: None,
             preview: None,
             preview_failed: false,
+            placeholder: None,
+            shown_size: None,
             placement: Placement::Message,
             gif: None,
             spoiler: false,
             video: false,
             url: Some("https://cdn.example/main.rs".into()),
             description: None,
+            ..Default::default()
         }],
         ..Default::default()
     };
@@ -1106,6 +1149,89 @@ fn a_text_files_card_expands_to_its_first_lines_coloured() {
         crate::timeline::Event::PreviewFile("n".into(), 0),
     ));
     assert!(app.client.state().file_previews.is_empty(), "collapsed");
+}
+
+/// More lines than the card's box shows: View whole file opens them all,
+/// numbered, wrapped or not, in another language, and Escape closes it.
+#[test]
+fn a_long_text_file_opens_whole_with_its_lines_numbered() {
+    use crate::{app::Message, file_view::Event};
+    use backcord_core::application::{FilePreview, file_preview_key};
+    use backcord_core::chat::{Attachment, ChatMessage, Placement};
+    let (mut app, _folder) = preview();
+    let log = ChatMessage {
+        item: "n".into(),
+        author: "Sam".into(),
+        timestamp: 1,
+        attachments: vec![Attachment {
+            name: "main.rs".into(),
+            size: Some(64),
+            image: false,
+            dimensions: None,
+            preview: None,
+            preview_failed: false,
+            placeholder: None,
+            shown_size: None,
+            placement: Placement::Message,
+            gif: None,
+            spoiler: false,
+            video: false,
+            url: Some("https://cdn.example/main.rs".into()),
+            description: None,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let text = (1..=300)
+        .map(|line| format!("let a{line} = {line};"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    change(&mut app, |state| {
+        state.messages = std::sync::Arc::new(vec![std::sync::Arc::new(log)]);
+        state.file_previews.insert(
+            file_preview_key("n", 0),
+            FilePreview::Shown(text.as_str().into(), false),
+        );
+    });
+    super::interact(&mut app, |ui| {
+        ui.click("View whole file").expect("the card's button");
+    });
+    assert!(shows(&app, "300 lines"));
+    assert!(super::present(&app, "1"), "the first line's number");
+    assert!(!super::present(&app, "299"), "only those in view are built");
+    let _ = app.update(Message::FileView(Event::Scrolled(290.0 * 18.0)));
+    assert!(super::present(&app, "299"));
+    let _ = app.update(Message::FileView(Event::Wrap(true)));
+    let _ = app.update(Message::FileView(Event::Languages));
+    let _ = app.update(Message::FileView(Event::Language(0)));
+    super::redraw(&app);
+    let shown = app.file_view.as_ref().expect("still open");
+    assert!(shown.wrap, "wrapped");
+    // Ctrl+F finds in the file, not in the channel, and goes there.
+    let _ = app.update(Message::Search(crate::search::Event::Focus {
+        channel: true,
+    }));
+    let _ = app.update(Message::FileView(Event::Scrolled(0.0)));
+    let _ = app.update(Message::FileView(Event::Words("LET A25".into())));
+    assert!(shows(&app, "1 of 11"), "a25, then a250 to a259");
+    assert!(super::present(&app, "25"));
+    let _ = app.update(Message::FileView(Event::Next(false)));
+    assert!(shows(&app, "11 of 11"), "round to the last");
+    assert!(super::present(&app, "259"), "in view");
+    let _ = app.update(Message::FileView(Event::Words("nowhere".into())));
+    assert!(shows(&app, "No matches"));
+    // Escape closes Find, then the file.
+    let escape = || {
+        Message::Key(
+            iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+            iced::keyboard::Modifiers::default(),
+        )
+    };
+    let _ = app.update(escape());
+    assert!(app.file_view.is_some(), "only Find closed");
+    assert!(!shows(&app, "No matches"));
+    let _ = app.update(escape());
+    assert!(app.file_view.is_none(), "closed");
 }
 
 /// A solid `side` px square of `rgba`.
@@ -1177,6 +1303,7 @@ fn an_apps_buttons_show_their_emoji_and_wrap_whole() {
             emoji: vec![load.clone()],
             cards: vec![Card {
                 framed: true,
+                spoiler: false,
                 color: None,
                 rows: vec![
                     CardRow::Select {
@@ -1253,6 +1380,28 @@ fn an_apps_buttons_show_their_emoji_and_wrap_whole() {
     }
 }
 
+/// A picture on its way shows its placeholder over the whole of its place.
+#[test]
+fn a_picture_on_its_way_shows_its_placeholder() {
+    let (mut app, _folder) = preview();
+    const MAGENTA: [u8; 4] = [255, 0, 255, 255];
+    only(
+        &mut app,
+        ChatMessage {
+            attachments: vec![Attachment {
+                placeholder: Some(solid(32, MAGENTA)),
+                ..picture_at("cat.png", 200, Placement::Message, false)
+            }],
+            ..Default::default()
+        },
+    );
+    let mut ui =
+        iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    let (left, top, right, bottom) =
+        box_of(&super::drawn(&mut ui), MAGENTA).expect("the placeholder");
+    assert!(right - left >= 196 && bottom - top >= 196);
+}
+
 /// A picture with see-through parts shows what is behind it, as
 /// Discord's do: no ground of its own behind a card's thumbnail once it
 /// has come.
@@ -1272,9 +1421,11 @@ fn a_see_through_thumbnail_shows_its_card_behind_it() {
                 }],
                 cards: vec![Card {
                     framed: true,
+                    spoiler: false,
                     color: None,
                     rows: vec![CardRow::Text {
                         text: "Welcome".into(),
+                        mentions: Vec::new(),
                         beside: Some(Beside::Thumbnail(0)),
                     }],
                 }],
@@ -1390,26 +1541,32 @@ fn a_cut_of_a_replaced_picture_doesnt_close_the_editor() {
         ZOOM,
         false,
     );
+    let old = crop.round;
     let mut slot = Some(crop);
     let _ = update(
         &mut slot,
-        Event::Chosen(Some("/b.png".into())),
+        Event::Chosen(old, Some("/b.png".into())),
         &mut crate::ctx::cx!(app),
     );
+    let new = slot.as_ref().expect("still open").round;
     let _ = update(
         &mut slot,
-        Event::Saved(0, Some("/a-cut.png".into())),
+        Event::Saved(old, Some("/a-cut.png".into())),
         &mut crate::ctx::cx!(app),
     );
     assert!(slot.is_some(), "the old cut doesn't apply");
-    let _ = update(&mut slot, Event::Loaded(0, None), &mut crate::ctx::cx!(app));
+    let _ = update(
+        &mut slot,
+        Event::Loaded(old, None),
+        &mut crate::ctx::cx!(app),
+    );
     assert!(
         slot.is_some(),
         "nor does the old picture's read answer for the new"
     );
     let _ = update(
         &mut slot,
-        Event::Saved(1, Some("/b-cut.png".into())),
+        Event::Saved(new, Some("/b-cut.png".into())),
         &mut crate::ctx::cx!(app),
     );
     assert!(slot.is_none(), "the new picture's cut applies");
@@ -1428,6 +1585,7 @@ fn an_activity_and_a_checkpoint_stay_inside_a_narrow_card() {
     let long = "Massimiliano_DellaRovereDiSanGiovanniInPersicetoEDintorni_1234567890";
     let card = Card {
         framed: true,
+        spoiler: false,
         color: None,
         rows: vec![
             CardRow::Activity(Box::new(CardActivity {

@@ -21,12 +21,16 @@ pub fn dismiss_notice(app: &mut App) -> iced::Task<Message> {
     app.sync()
 }
 
-/// The preview's note, that the GPU failed to start, Matrix's verification
+/// The preview's note, that the GPU failed to start or the settings
+/// didn't read, Matrix's verification
 /// and the core's notice, stacked over the conversation or the call.
 pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> impl Iterator<Item = Element<'a, Message>> {
     [
         preview_banner(ctx),
+        network_banner(ctx),
+        offline_banner(ctx),
         gpu_banner(ctx),
+        settings_banner(ctx),
         crash_banner(ctx),
         crate::signin::verify_banner(ctx),
         required_banner(ctx),
@@ -47,7 +51,10 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> impl Iterator<Item = Element<'a, Me
 pub fn height(ctx: crate::ctx::Ctx<'_>) -> f32 {
     let preview = if ctx.state.preview { 34.0 } else { 0.0 };
     let others = [
+        crate::tunnel::shows(&ctx.layout.prefs),
+        offline(ctx.state).is_some(),
         gpu_banner(ctx).is_some(),
+        ctx.settings_notice.is_some(),
         crash_banner(ctx).is_some(),
         crate::signin::verify_banner(ctx).is_some(),
         // Told without building them: their words are made and translated.
@@ -65,6 +72,109 @@ pub fn height(ctx: crate::ctx::Ctx<'_>) -> f32 {
     preview + others as f32 * 42.0
 }
 
+/// That nothing connects, as the proxy or tunnel that is on can't be used,
+/// with Retry and Connect directly; that a captcha waits to be let into the
+/// browser, around it; or that this run was asked to connect without it
+/// (`tunnel.rs`). It stays, on the sign-in screen too.
+pub fn network_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
+    use crate::tunnel::Event;
+    let button = |label: &'static str, kind, event| -> Element<'a, Message> {
+        action(
+            ctx.look.theme,
+            backcord_iced_kit::i18n::tr(label),
+            kind,
+            Some(Message::Tunnel(event)),
+        )
+        .small()
+        .into()
+    };
+    if crate::tunnel::asks() {
+        return Some(line(
+            ctx,
+            Icon::TriangleAlert,
+            backcord_iced_kit::i18n::tr(crate::tunnel::ASKS).to_owned(),
+            vec![
+                button("Cancel", Kind::Plain, Event::LeaveCaptcha),
+                button("Open in browser", Kind::Primary, Event::ShowCaptcha),
+            ],
+        ));
+    }
+    let (words, closed) = crate::tunnel::notice(&ctx.layout.prefs)?;
+    let buttons = if crate::chatwin::is_child() {
+        // The way on is the main window's.
+        Vec::new()
+    } else if closed {
+        vec![
+            button("Connect directly", Kind::Plain, Event::Direct),
+            button("Retry", Kind::Primary, Event::Retry),
+        ]
+    } else {
+        vec![button("Restart BACKCORD", Kind::Plain, Event::Retry)]
+    };
+    Some(line(ctx, Icon::TriangleAlert, words, buttons))
+}
+
+/// What the network itself keeps BACKCORD from Discord by, while it does:
+/// none at all (airplane mode), one without the internet, or one with a
+/// sign-in page of its own. Discord being out of reach otherwise is said by
+/// the account's card alone.
+pub fn offline(state: &backcord_core::application::AppState) -> Option<&str> {
+    use backcord_core::discord::{NO_INTERNET, OFFLINE, SIGN_IN};
+    if state.preview || state.online {
+        return None;
+    }
+    state
+        .account_status
+        .as_deref()
+        .filter(|words| [OFFLINE, NO_INTERNET, SIGN_IN].contains(words))
+}
+
+/// Where a network's sign-in page shows: the page Windows itself opens for
+/// one, which such a network answers with its own.
+const NETWORK_SIGN_IN: &str = "http://www.msftconnecttest.com/redirect";
+
+/// [`offline`], with a way on: Reconnect now, and the network's own page
+/// when it has one. It goes by itself once BACKCORD connects.
+pub fn offline_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
+    let words = offline(ctx.state)?;
+    let theme = ctx.look.theme;
+    let mut buttons: Vec<Element<'a, Message>> = Vec::with_capacity(2);
+    let signs_in = words == backcord_core::discord::SIGN_IN;
+    if signs_in {
+        buttons.push(
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Open sign-in page"),
+                Kind::Primary,
+                Some(Message::NetworkSignIn),
+            )
+            .small()
+            .into(),
+        );
+    }
+    buttons.push(
+        action(
+            theme,
+            backcord_iced_kit::i18n::tr("Reconnect"),
+            if signs_in { Kind::Plain } else { Kind::Primary },
+            Some(Message::Account(crate::account::Event::Reconnect)),
+        )
+        .small()
+        .into(),
+    );
+    Some(line(
+        ctx,
+        Icon::TriangleAlert,
+        backcord_iced_kit::i18n::t(words),
+        buttons,
+    ))
+}
+
+/// Opens the network's sign-in page in the browser.
+pub fn network_sign_in() {
+    crate::browser::open(NETWORK_SIGN_IN);
+}
+
 /// That the GPU failed to start, so BACKCORD draws on the CPU, until
 /// dismissed.
 pub fn gpu_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
@@ -73,6 +183,18 @@ pub fn gpu_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> 
             ctx,
             backcord_iced_kit::i18n::tr(crate::graphics::NOTICE),
             Message::Shell(crate::shell::Event::DismissGpuNotice),
+        )
+    })
+}
+
+/// That the settings didn't read, and which BACKCORD goes on with
+/// (`layout::recover`), until dismissed.
+pub fn settings_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
+    ctx.settings_notice.map(|recovered| {
+        banner(
+            ctx,
+            recovered.words(),
+            Message::Shell(crate::shell::Event::DismissSettingsNotice),
         )
     })
 }

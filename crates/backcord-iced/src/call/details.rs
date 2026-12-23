@@ -107,8 +107,8 @@ pub struct Details {
     /// so an earlier one's progress isn't taken for the latest's.
     pub trace: Option<Trace>,
     pub traces: u32,
-    /// The tallest picture each camera and stream coming in has had while
-    /// watched, by its video's key: one that comes much smaller since says
+    /// The shorter side of the largest picture each camera and stream coming
+    /// in has had while watched, by its video's key: one that comes much smaller since says
     /// its quality dropped.
     pub tallest: std::collections::HashMap<String, u32>,
 }
@@ -178,7 +178,7 @@ pub(super) fn read_link(app: &mut App) {
         .retain(|key, _| incoming.iter().any(|video| video_key(video) == *key));
     for video in incoming {
         let tallest = details.tallest.entry(video_key(video)).or_default();
-        *tallest = (*tallest).max(video.height);
+        *tallest = (*tallest).max(video.height.min(video.width));
     }
 }
 
@@ -229,9 +229,11 @@ pub fn incoming_info(app: &App, key: &str) -> Option<(String, bool)> {
         words.push_str(" · ");
         words.push_str(codec);
     }
-    let tallest = details.tallest.get(key).copied().unwrap_or(video.height);
+    // By its shorter side, which a phone turned round keeps.
+    let short = video.height.min(video.width);
+    let tallest = details.tallest.get(key).copied().unwrap_or(short);
     // A quarter shorter than it was, as from 1080p to 720p.
-    let reduced = video.height * 4 <= tallest * 3;
+    let reduced = short * 4 <= tallest * 3;
     Some((words, reduced))
 }
 
@@ -1517,18 +1519,6 @@ const INCOMING_NOTE: &str = "As it reaches you, measured each second: the size d
 
 fn privacy_page<'a>(ctx: crate::ctx::Ctx<'a>, code: Vec<String>) -> Element<'a, Message> {
     let theme = ctx.look.theme;
-    let mut rows = column![].spacing(6).padding(10);
-    for groups in code.chunks(3) {
-        let mut line = row![];
-        for group in groups {
-            line = line.push(
-                container(text(group.clone()).size(18).font(BOLD).color(theme.text))
-                    .center_x(Length::Fill),
-            );
-        }
-        rows = rows.push(line);
-    }
-    let sunken = theme.sunken;
     let copied = ctx.call.details.copied;
     let copy = controls::action(
         theme,
@@ -1551,20 +1541,99 @@ fn privacy_page<'a>(ctx: crate::ctx::Ctx<'a>, code: Vec<String>) -> Element<'a, 
             backcord_iced_kit::i18n::tr(PRIVACY_NOTE).to_owned(),
             theme.secondary
         ),
-        container(rows)
-            .width(Length::Fill)
-            .style(move |_| rounded(sunken, 6)),
+        code_box(ctx, &code),
         container(copy).center_x(Length::Fill),
         controls::bar(theme.line, Length::Fill, 1.0),
         detail_note(
             backcord_iced_kit::i18n::tr(PRIVATE_NOTE).to_owned(),
             theme.secondary
         ),
+        stream_codes(ctx),
         peers(ctx),
     ]
     .spacing(10)
     .into()
 }
+
+/// A privacy code's groups of digits, three a line, in a sunken box.
+fn code_box<'a>(ctx: crate::ctx::Ctx<'a>, code: &[String]) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let mut rows = column![].spacing(6).padding(10);
+    for groups in code.chunks(3) {
+        let mut line = row![];
+        for group in groups {
+            line = line.push(
+                container(text(group.clone()).size(18).font(BOLD).color(theme.text))
+                    .center_x(Length::Fill),
+            );
+        }
+        rows = rows.push(line);
+    }
+    let sunken = theme.sunken;
+    container(rows)
+        .width(Length::Fill)
+        .style(move |_| rounded(sunken, 6))
+        .into()
+}
+
+/// The code of each stream watched and of this account's own, as Discord's
+/// Stream Privacy Code: a stream is encrypted apart from its call, among
+/// its streamer and viewers. Nothing without a stream.
+fn stream_codes<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let tr = backcord_iced_kit::i18n::tr;
+    let Some(stats) = ctx.call.details.stats.as_ref() else {
+        return column![].into();
+    };
+    let voice = &ctx.state.voice;
+    let own = stats
+        .stream
+        .as_ref()
+        .and_then(|stream| stream.privacy_code.as_deref())
+        .map(|code| (tr("Your screen").to_owned(), code));
+    let watched = stats
+        .incoming
+        .iter()
+        .filter(|video| video.stream)
+        .filter_map(|video| {
+            let code = video.inbound.as_ref()?.privacy_code.as_deref()?;
+            let watching = voice.watching.iter().find(|one| one.user == video.user)?;
+            let name = backcord_iced_kit::i18n::t(format!("{}'s screen", watching.name));
+            Some((name, code))
+        });
+    let mut list = column![].spacing(10);
+    let mut any = false;
+    for (name, code) in own.into_iter().chain(watched) {
+        if !any {
+            any = true;
+            list = list
+                .push(controls::bar(theme.line, Length::Fill, 1.0))
+                .push(
+                    text(tr("Stream Privacy Code"))
+                        .size(16)
+                        .font(BOLD)
+                        .color(theme.text),
+                )
+                .push(detail_note(
+                    tr(STREAM_CODE_NOTE).to_owned(),
+                    theme.secondary,
+                ));
+        }
+        list = list
+            .push(
+                text(name)
+                    .size(14)
+                    .font(BOLD)
+                    .color(theme.text)
+                    .wrapping(text::Wrapping::WordOrGlyph),
+            )
+            .push(code_box(ctx, &words::groups(code)));
+    }
+    list.into()
+}
+
+/// What Stream Privacy Code says of the codes.
+const STREAM_CODE_NOTE: &str = "Each stream has a code of its own, which changes as viewers come and go. The streamer and everyone watching see the same numbers.";
 
 /// How far the people's codes go before they scroll.
 const PEERS_HEIGHT: f32 = 260.0;
@@ -1615,12 +1684,12 @@ fn peers<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             Verified::Yes => text(tr("Verified"))
                 .size(12)
                 .font(BOLD)
-                .color(theme.live)
+                .color(crate::style::good(theme))
                 .into(),
             Verified::KeyChanged => text(tr("Key changed"))
                 .size(12)
                 .font(BOLD)
-                .color(theme.danger)
+                .color(theme.danger_text)
                 .into(),
             Verified::No => Space::new().into(),
         };
@@ -1660,7 +1729,7 @@ fn peers<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         ]
         .spacing(4);
         if standing == Verified::KeyChanged {
-            entry = entry.push(detail_note(tr(KEY_CHANGED).to_owned(), theme.danger));
+            entry = entry.push(detail_note(tr(KEY_CHANGED).to_owned(), theme.danger_text));
         }
         list = list.push(entry.push(button));
     }

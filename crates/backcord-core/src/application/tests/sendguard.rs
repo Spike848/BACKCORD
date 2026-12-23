@@ -61,6 +61,38 @@ fn a_held_message_leaves_the_composer_and_goes_when_let_go() {
     assert_eq!(app.state.draft(), "Next", "what was written since stays");
 }
 
+/// What the effects keep as the room's draft, the last of them.
+fn kept(effects: &[Effect]) -> Option<&str> {
+    effects.iter().rev().find_map(|effect| match effect {
+        Effect::Backend(Command::SaveDraft { room, body }) if room == "dm" => Some(body.as_str()),
+        _ => None,
+    })
+}
+
+#[test]
+fn whats_held_is_kept_as_the_draft_until_it_goes() {
+    let mut app = connected();
+    app.dispatch(Action::SetDraft("Hello".into()));
+    assert_eq!(kept(&hold(&mut app)), Some("Hello"));
+    let effects = app.dispatch(Action::SetDraft("Next".into()));
+    assert_eq!(kept(&effects), Some("Hello\nNext"));
+    // Read back meanwhile, it doesn't show in the composer too.
+    app.dispatch(Action::SetDraft(String::new()));
+    app.apply(Event::Draft {
+        room: "dm".into(),
+        body: "Hello".into(),
+    });
+    assert_eq!(app.state.draft(), "");
+    app.dispatch(Action::SetDraft("Next".into()));
+    let id = app.sendguard_held()[0].id;
+    let effects = app.dispatch(Action::Sendguard(SendguardAct::Release {
+        id,
+        not_before: None,
+    }));
+    assert_eq!(sends(&effects).len(), 1);
+    assert_eq!(kept(&effects), Some("Next"));
+}
+
 #[test]
 fn undo_puts_the_text_and_the_reply_back() {
     let mut app = connected();
@@ -172,6 +204,26 @@ fn the_threads_composer_holds_too_and_lets_go_as_the_thread_closes() {
         .position(|effect| matches!(effect, Effect::Backend(Command::Aside(None))))
         .expect("the thread closes");
     assert!(sent < closed, "before it closes");
+    assert!(app.sendguard_held().is_empty());
+}
+
+#[test]
+fn what_a_thread_holds_goes_before_another_shows_beside() {
+    let mut app = connected();
+    app.state.aside = Some(Default::default());
+    let aside = app.state.aside.as_mut().expect("the thread beside");
+    aside.room = "general".into();
+    aside.ready = true;
+    app.dispatch(Action::SetAsideDraft("In the thread".into()));
+    app.dispatch(Action::Sendguard(SendguardAct::HoldAside(
+        SystemTime::now() + Duration::from_secs(5),
+    )));
+    let effects = app.show_aside("games".into());
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Backend(Command::Send { room, .. }), .., Effect::Backend(Command::Aside(Some(to)))]
+            if room == "general" && to == "games"
+    ));
     assert!(app.sendguard_held().is_empty());
 }
 

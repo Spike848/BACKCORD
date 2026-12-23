@@ -80,14 +80,12 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Reorder<'_, M> {
     }
 
     fn diff(&self, tree: &mut Tree) {
+        let listed = tree.children.len();
         tree.diff_children(&self.rows);
-        // A list of another length isn't the one being dragged.
-        let dragging = tree.state.downcast_mut::<Dragging>();
-        if dragging
-            .0
-            .is_some_and(|(index, _, _)| index >= self.rows.len())
-        {
-            dragging.0 = None;
+        // A list of another length isn't the one being dragged: the row at
+        // that place may be another now, so letting go moves nothing.
+        if listed != self.rows.len() {
+            tree.state.downcast_mut::<Dragging>().0 = None;
         }
     }
 
@@ -149,7 +147,8 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Reorder<'_, M> {
                 // The cursor, as the press's start: in a scrolled page or
                 // under the own title bar the raw position is elsewhere.
                 iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
-                    if let Some(position) = cursor.position() {
+                    // Off the list too, where a scrollable lifts it.
+                    if let Some(position) = cursor.land().position() {
                         *offset = position.y - *start;
                     }
                     shell.request_redraw();
@@ -340,6 +339,23 @@ fn target(index: usize, offset: f32, height: f32, rows: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn a_drag_ends_when_a_row_comes_or_goes() {
+        let rows = |count: usize| -> Element<'static, ()> {
+            let rows = (0..count).map(|_| Element::from(iced::widget::Space::new()));
+            Reorder::new(rows.collect(), vec![true; count], 10.0, |_, _| ()).into()
+        };
+        let mut tree = Tree::new(rows(3));
+        tree.state.downcast_mut::<Dragging>().0 = Some((1, 0.0, 50.0));
+        tree.diff(rows(3));
+        let held = tree.state.downcast_ref::<Dragging>().0;
+        assert!(held.is_some(), "the same list drawn again");
+        tree.diff(rows(2));
+        assert!(tree.state.downcast_ref::<Dragging>().0.is_none());
+    }
+
     #[test]
     fn a_row_goes_to_the_whole_row_it_is_nearest() {
         assert_eq!(super::target(2, 0.0, 40.0, 5), 2);

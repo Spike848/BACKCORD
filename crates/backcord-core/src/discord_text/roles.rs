@@ -9,8 +9,16 @@ use serde_json::{Value, json};
 
 use super::{channels::SEARCH_PAUSE, commands::NOT_DISCORD, own_profile::picture, *};
 use crate::chat::{
-    RoleAction, RoleChange, RoleDetail, RoleManager, RoleMember, ServerRoles, ServerSettingsPage,
+    MembersFilter, MembersQuery, RoleAction, RoleChange, RoleDetail, RoleManager, RoleMember,
+    ServerRoles, ServerSettingsPage, role_moves,
 };
+
+/// The searches of a role's holders asked for so far: typing on leaves the
+/// ones before unsent. Apart from Add Members' own, which would drop them.
+static HOLDER_SEARCHES: AtomicU64 = AtomicU64::new(0);
+
+/// How many of a role's holders a search of them all lists at most.
+const HOLDERS_FOUND: usize = 100;
 
 /// Carries out a [`DiscordCommand::RoleAction`], or gives back any other
 /// command.
@@ -33,7 +41,23 @@ pub(super) fn command(
                 result: Err(why),
                 count: None,
             }),
-            RoleAction::FindMembers(_) => Ok(()),
+            RoleAction::FindMembers(query) => {
+                events.send(Event::RoleFindFailed { server, query, why })
+            }
+            RoleAction::FindHolders { role, query } => events.send(Event::RoleSearched {
+                server,
+                role,
+                query,
+                result: Err(why),
+            }),
+            // Manage Members waits for who holds it, not for a save.
+            RoleAction::AddMembers { role, .. } | RoleAction::RemoveMember { role, .. } => events
+                .send(Event::RoleHolders {
+                    server,
+                    role,
+                    result: Err(why),
+                    count: None,
+                }),
             RoleAction::Links(role) | RoleAction::ClearLinks(role) => {
                 events.send(Event::RoleLinks {
                     server,
@@ -106,6 +130,11 @@ pub(super) fn command(
                     Ok(found) => found,
                     Err(error) => {
                         tracing::debug!(%error, "could not search Discord members");
+                        let _ = events.send(Event::RoleFindFailed {
+                            server,
+                            query,
+                            why: format!("Discord didn't send the members: {error}"),
+                        });
                         return;
                     }
                 };
@@ -117,6 +146,33 @@ pub(super) fn command(
                     server,
                     query,
                     members,
+                });
+            });
+        }
+        RoleAction::FindHolders { role, query } => {
+            let search = HOLDER_SEARCHES.fetch_add(1, Ordering::Relaxed) + 1;
+            tokio::spawn(async move {
+                tokio::time::sleep(SEARCH_PAUSE).await;
+                if HOLDER_SEARCHES.load(Ordering::Relaxed) != search {
+                    return;
+                }
+                let ask = MembersQuery {
+                    text: query.clone(),
+                    limit: HOLDERS_FOUND,
+                    filter: Box::new(MembersFilter {
+                        roles: vec![role.clone()],
+                        ..MembersFilter::default()
+                    }),
+                    ..MembersQuery::default()
+                };
+                let result = super::people::members(&discord, &guild, &server, &ask, &events)
+                    .await
+                    .map(|(found, _)| found.into_iter().map(|listed| listed.person).collect());
+                let _ = events.send(Event::RoleSearched {
+                    server,
+                    role,
+                    query,
+                    result,
                 });
             });
         }
@@ -191,26 +247,22 @@ async fn act(
             // only the places that change go, so roles above this
             // account's stay out of it.
             let now = discord.roles_page(guild).await?.roles;
-            let mut order: Vec<&str> = now
+            let before: Vec<(&str, i64)> = now
                 .iter()
-                .map(|known| known.id.as_str())
-                .filter(|id| *id != copy && *id != guild)
+                .filter(|known| known.id != guild)
+                .map(|known| (known.id.as_str(), known.position))
+                .collect();
+            let mut order: Vec<&str> = before
+                .iter()
+                .map(|(id, _)| *id)
+                .filter(|id| *id != copy)
                 .collect();
             let below = order
                 .iter()
                 .position(|id| *id == role.id)
                 .map_or(order.len(), |at| at + 1);
             order.insert(below, &copy);
-            let count = order.len() as i64 + 1;
-            let positions: Vec<(String, i64)> = order
-                .into_iter()
-                .enumerate()
-                .map(|(index, id)| (id.to_owned(), count - 1 - index as i64))
-                .filter(|(id, position)| {
-                    now.iter()
-                        .any(|known| known.id == *id && known.position != *position)
-                })
-                .collect();
+            let positions = role_moves(&before, &order);
             if !positions.is_empty() {
                 discord
                     .stepping_up(|| discord.save_roles(guild, &positions, None))
@@ -228,6 +280,7 @@ async fn act(
         | RoleAction::Links(_)
         | RoleAction::ClearLinks(_)
         | RoleAction::FindMembers(_)
+        | RoleAction::FindHolders { .. }
         | RoleAction::AddMembers { .. }
         | RoleAction::RemoveMember { .. } => None,
     };

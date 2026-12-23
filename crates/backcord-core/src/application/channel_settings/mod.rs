@@ -9,8 +9,8 @@
 
 use super::*;
 use crate::chat::{
-    ChannelKind, ChannelOverwrite, ChannelSettings, OverwriteChange, Permission, RoleMember,
-    ServerInvite, VoiceRegion, Webhook,
+    ChannelKind, ChannelOverwrite, ChannelSettings, ForumDefaults, OverwriteChange, Permission,
+    RoleMember, ServerInvite, VoiceRegion, Webhook,
 };
 
 mod overwrites;
@@ -30,6 +30,10 @@ pub const BITRATE_FLOOR: u32 = 8_000;
 const BITRATE_DEFAULT_LIMIT: u32 = 96_000;
 /// The most people a voice channel's user limit may name.
 pub const USER_LIMIT_MOST: u32 = 99;
+/// Discord's flag for a channel hidden as a spoiler until it's opened.
+pub const SPOILER_CHANNEL: u64 = 1 << 21;
+/// Discord's flag for a forum whose posts must take a tag.
+pub const REQUIRE_TAG: u64 = 1 << 4;
 
 /// A page of a channel's settings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -65,6 +69,8 @@ pub struct ChannelSettingsScreen {
     /// once opened.
     pub invites: Option<Vec<ServerInvite>>,
     pub webhooks: Option<WebhooksPage>,
+    /// A forum's tags, while Overview's Edit Tags is open.
+    pub tags: Option<ForumTagsEditor>,
     /// Discord is taking a change.
     pub saving: bool,
     pub error: Option<String>,
@@ -76,12 +82,15 @@ pub struct ChannelSettingsScreen {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChannelInput {
     Section(ChannelSection),
-    /// Overview's fields: the name, topic, slowmode in seconds, and age
-    /// restriction.
+    /// Overview's fields: the name, topic, slowmode in seconds, and Content
+    /// Visibility: a spoiler, age-restricted, or neither.
     Name(String),
     Topic(String),
     Slowmode(u32),
-    Nsfw(bool),
+    Visibility {
+        spoiler: bool,
+        nsfw: bool,
+    },
     /// Makes a text channel an announcement channel, or not.
     Announcement(bool),
     /// A voice channel's: its user limit, 0 for none; its bitrate in bits
@@ -93,6 +102,15 @@ pub enum ChannelInput {
     VideoQuality(u8),
     /// Hide After Inactivity, in minutes, one of [`places::ARCHIVE_AFTER`].
     ArchiveAfter(u32),
+    /// A forum's: the emoji a post offers to react with, as the emoji
+    /// picker gives it, none for no emoji; whether each post takes a tag;
+    /// how its posts sort, and whether they show as a gallery, until the
+    /// person looking chooses; and its new posts' slowmode.
+    PostReaction(Option<String>),
+    RequireTag(bool),
+    PostSort(ForumSort),
+    PostGallery(bool),
+    PostSlowmode(u32),
     /// Shows a role's or member's overwrite, by its id.
     Select(String),
     /// Sets a permission, by its bit number, in the shown overwrite.
@@ -132,11 +150,44 @@ impl ChannelSettingsScreen {
     /// Overview's draft, cleaned up as Discord would take it, if it changed.
     pub fn overview_change(&self) -> Option<ChannelSettings> {
         let (original, draft) = self.overview.as_ref()?;
+        // A name left as it is isn't a change, even one Discord wouldn't
+        // give a channel now.
+        let name = if draft.name == original.name {
+            original.name.clone()
+        } else {
+            channel_name(&draft.name, self.kind)
+        };
         let draft = ChannelSettings {
-            name: channel_name(&draft.name, self.kind),
+            name,
             ..draft.clone()
         };
         (draft != *original).then_some(draft)
+    }
+
+    /// Overview's draft of what a forum chooses for its posts; none for
+    /// another channel.
+    fn forum_draft(&mut self) -> Option<&mut ForumDefaults> {
+        self.overview.as_mut()?.1.forum.as_mut()
+    }
+
+    /// No answer can come any more: the draft stays, to be saved again, and
+    /// the settings close, which they don't while Discord takes a change.
+    pub(super) fn stopped(&mut self) {
+        if std::mem::take(&mut self.saving) {
+            self.permissions.pending = None;
+            self.error = Some(STOPPED.into());
+            // A role or member being added isn't there.
+            let page = &mut self.permissions;
+            if !page.has(&page.selected) {
+                page.selected.clone_from(&page.everyone);
+            }
+        }
+        if let Some(page) = self.webhooks.as_mut().filter(|page| page.busy) {
+            page.loaded(Err(STOPPED.into()));
+        }
+        if let Some(editor) = &mut self.tags {
+            editor.stopped();
+        }
     }
 
     /// Why Overview's draft can't be saved as it is.
@@ -152,11 +203,14 @@ impl ChannelSettingsScreen {
                 places::CHANNEL_NAME_LIMIT
             ));
         }
-        if draft.topic.chars().count() > places::CHANNEL_TOPIC_LIMIT {
-            return Some(format!(
-                "Topics can be up to {} characters.",
-                places::CHANNEL_TOPIC_LIMIT
-            ));
+        let forum = draft.forum.is_some();
+        let limit = places::topic_limit(forum);
+        if draft.topic.chars().count() > limit {
+            return Some(if forum {
+                format!("Post guidelines can be up to {limit} characters.")
+            } else {
+                format!("Topics can be up to {limit} characters.")
+            });
         }
         None
     }
@@ -236,6 +290,7 @@ impl Application {
             regions: vec![],
             invites: None,
             webhooks: None,
+            tags: None,
             saving: false,
             error: None,
             nudge: 0,
@@ -655,6 +710,10 @@ impl Application {
                 });
             self.overwrite_name(&room, &shown)
         });
+        let reaction = match &input {
+            ChannelInput::PostReaction(Some(key)) => Some(self.picked_emoji(key)),
+            _ => None,
+        };
         let Some(screen) = self.state.channel_settings.as_mut() else {
             return vec![];
         };
@@ -676,20 +735,28 @@ impl Application {
             ChannelInput::Name(_)
                 | ChannelInput::Topic(_)
                 | ChannelInput::Slowmode(_)
-                | ChannelInput::Nsfw(_)
+                | ChannelInput::Visibility { .. }
                 | ChannelInput::Announcement(_)
                 | ChannelInput::UserLimit(_)
                 | ChannelInput::Bitrate(_)
                 | ChannelInput::Region(_)
                 | ChannelInput::VideoQuality(_)
                 | ChannelInput::ArchiveAfter(_)
+                | ChannelInput::PostReaction(_)
+                | ChannelInput::RequireTag(_)
+                | ChannelInput::PostSort(_)
+                | ChannelInput::PostGallery(_)
+                | ChannelInput::PostSlowmode(_)
         );
         if overview_field && screen.saving {
             return vec![];
         }
         match input {
             ChannelInput::Section(section) => {
-                if section == screen.section || !sections.contains(&section) {
+                // An Overview Discord didn't send is asked for again.
+                let unsent = section == ChannelSection::Overview && screen.overview.is_none();
+                let again = unsent && screen.error.is_some();
+                if (section == screen.section && !again) || !sections.contains(&section) {
                     return vec![];
                 }
                 if changed || screen.saving {
@@ -710,6 +777,11 @@ impl Application {
                         screen.webhooks = None;
                         return vec![Effect::Backend(Command::Discord(
                             DiscordCommand::ChannelWebhooks { room, action: None },
+                        ))];
+                    }
+                    ChannelSection::Overview if unsent => {
+                        return vec![Effect::Backend(Command::Discord(
+                            DiscordCommand::ChannelSettings { room },
                         ))];
                     }
                     _ => {}
@@ -775,9 +847,47 @@ impl Application {
                     draft.archive_after = minutes;
                 }
             }
-            ChannelInput::Nsfw(on) => {
+            ChannelInput::PostReaction(_) => {
+                if let Some(forum) = screen.forum_draft() {
+                    forum.reaction = reaction;
+                }
+            }
+            ChannelInput::PostSort(sort) => {
+                if let Some(forum) = screen.forum_draft() {
+                    forum.by_creation = sort == ForumSort::Creation;
+                }
+            }
+            ChannelInput::PostGallery(gallery) => {
+                // A media channel is one whatever it says.
+                if let Some(forum) = screen.forum_draft().filter(|forum| !forum.media) {
+                    forum.gallery = gallery;
+                }
+            }
+            ChannelInput::PostSlowmode(seconds) => {
+                if let Some(forum) = screen
+                    .forum_draft()
+                    .filter(|_| places::SLOWMODES.contains(&seconds))
+                {
+                    forum.post_slowmode = seconds;
+                }
+            }
+            ChannelInput::RequireTag(on) => {
+                if let Some((_, draft)) = &mut screen.overview
+                    && draft.forum.is_some()
+                {
+                    draft.flags &= !REQUIRE_TAG;
+                    if on {
+                        draft.flags |= REQUIRE_TAG;
+                    }
+                }
+            }
+            ChannelInput::Visibility { spoiler, nsfw } => {
                 if let Some((_, draft)) = &mut screen.overview {
-                    draft.nsfw = on;
+                    draft.nsfw = nsfw;
+                    draft.flags &= !SPOILER_CHANNEL;
+                    if spoiler {
+                        draft.flags |= SPOILER_CHANNEL;
+                    }
                 }
             }
             ChannelInput::Announcement(on) => {
@@ -862,6 +972,7 @@ impl Application {
                 };
                 adding.query.clone_from(&query);
                 adding.found.clear();
+                adding.failed = None;
                 if query.trim().is_empty() {
                     return vec![];
                 }
@@ -1157,6 +1268,24 @@ impl Application {
             return false;
         };
         adding.found = members.to_vec();
+        adding.failed = None;
+        true
+    }
+
+    /// Discord didn't search for what the picker asked, which says why.
+    /// Whether it was the picker's.
+    pub(super) fn overwrite_find_failed(&mut self, server: &str, query: &str, why: &str) -> bool {
+        let Some(adding) = self
+            .state
+            .channel_settings
+            .as_mut()
+            .filter(|screen| screen.server == server)
+            .and_then(|screen| screen.permissions.adding.as_mut())
+            .filter(|adding| adding.query == query)
+        else {
+            return false;
+        };
+        adding.failed = Some(why.to_owned());
         true
     }
 

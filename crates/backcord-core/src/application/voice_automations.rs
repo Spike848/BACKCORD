@@ -535,7 +535,7 @@ impl Application {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "discord"))]
 mod tests {
     use super::super::preview::preview_room;
     use super::*;

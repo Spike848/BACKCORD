@@ -252,13 +252,30 @@ impl<'a> View<'a> {
         {
             body.push(form::note_in(
                 t(format!("You can accept Quests again on {}.", day(until))),
-                theme.danger,
+                theme.danger_text,
             ));
         }
-        let shown = page.shown(now);
+        let mut shown = page.shown(now);
+        // The quest a link opened the page for comes first.
+        if let Some(linked) = &page.linked
+            && let Some(list) = &page.list.value
+        {
+            if let Some(at) = shown.iter().position(|found| found.id == *linked) {
+                let found = shown.remove(at);
+                shown.insert(0, found);
+            } else if let Some(found) = list.quests.iter().find(|found| found.id == *linked) {
+                // Hidden, ended or claimed: opened by its link all the same.
+                shown.insert(0, found);
+            } else {
+                body.push(form::note(
+                    theme,
+                    tr("The Quest you opened isn't one Discord offers this account."),
+                ));
+            }
+        }
         if page.list.value.is_none() {
             if let Some(error) = &page.list.error {
-                body.push(form::note_in(t(error), theme.danger));
+                body.push(form::note_in(t(error), theme.danger_text));
                 body.push(
                     action(
                         theme,
@@ -269,7 +286,7 @@ impl<'a> View<'a> {
                     .into(),
                 );
             } else {
-                body.push(form::note(theme, tr("Loading the Quests...")));
+                body.push(form::coming(theme, tr("Loading the Quests...")));
             }
         } else if shown.is_empty() {
             body.push(form::note(
@@ -463,7 +480,7 @@ impl<'a> View<'a> {
             card = card.push(form::note(theme, words));
         }
         if let Some(error) = page.errors.get(&found.id) {
-            card = card.push(form::note_in(t(error), theme.danger));
+            card = card.push(form::note_in(t(error), theme.danger_text));
         }
         card = card.push(self.quest_buttons(page, found, now));
         let card = container(card)
@@ -529,7 +546,8 @@ impl<'a> View<'a> {
                 container(Space::new().height(6))
                     .width(Length::FillPortion(filled))
                     .style(move |_| rounded(theme.accent, 3.0)),
-                Space::new().width(Length::FillPortion(1000 - filled)),
+                // None left: a portion of 0 would take all the room.
+                Space::new().width(Length::FillPortion((1000 - filled).max(1))),
             ]
             .into()
         };
@@ -632,6 +650,19 @@ impl<'a> View<'a> {
                 Some(quest(QuestInput::OpenLink(link.clone()))),
             ));
         }
+        details = details
+            .push(
+                text(tr("Why am I seeing this Quest?"))
+                    .size(14)
+                    .font(BOLD)
+                    .color(theme.text),
+            )
+            .push(form::note(
+                theme,
+                tr(
+                    "Discord chooses the Quests it offers each account, and doesn't tell apps why it chose this one. What it may use to personalize Discord for you is in Settings > Data & Privacy.",
+                ),
+            ));
         details.into()
     }
 
@@ -819,7 +850,7 @@ impl<'a> View<'a> {
         let Some(claimed) = &page.claimed.value else {
             return vec![match &page.claimed.error {
                 Some(error) => column![
-                    form::note_in(t(error), theme.danger),
+                    form::note_in(t(error), theme.danger_text),
                     action(
                         theme,
                         tr("Try again"),
@@ -829,7 +860,7 @@ impl<'a> View<'a> {
                 ]
                 .spacing(8)
                 .into(),
-                None => form::note(theme, tr("Loading the Quests...")),
+                None => form::coming(theme, tr("Loading the Quests...")),
             }];
         };
         if claimed.is_empty() {
@@ -891,7 +922,7 @@ impl<'a> View<'a> {
             });
         }
         if let Some(error) = page.errors.get(&found.id) {
-            card = card.push(form::note_in(t(error), theme.danger));
+            card = card.push(form::note_in(t(error), theme.danger_text));
         }
         container(card)
             .padding(12)

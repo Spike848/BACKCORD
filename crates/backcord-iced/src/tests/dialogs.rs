@@ -383,3 +383,77 @@ fn the_account_popover_shows_the_accounts_own_card_while_open() {
     assert!(app.status.popover.is_none());
     assert!(app.profiles.account.is_none(), "let go as it closes");
 }
+
+/// A dialog that opens over Settings has the keys: Escape closes it and
+/// leaves Settings, and nothing gives them to the composer meanwhile.
+#[test]
+fn a_dialog_over_settings_takes_escape_and_the_keys() {
+    use crate::settings::{Event as SettingsEvent, Section};
+    let (mut app, _folder) = preview();
+    assert!(!app.dialog_holds_keys());
+    let _ = app.update(Message::Settings(SettingsEvent::Open(Section::Voice)));
+    app.leaving = Some("https://example.org".into());
+    assert!(app.dialog_holds_keys());
+    press(&mut app, key::Named::Escape);
+    assert!(app.leaving.is_none(), "the dialog on top goes");
+    assert!(app.win.settings.is_open(), "Settings stays");
+    press(&mut app, key::Named::Escape);
+    assert!(!app.win.settings.is_open());
+    assert!(!app.dialog_holds_keys());
+}
+
+/// The quick switcher's, the command palette's and the channel tabs' keys
+/// do nothing under a dialog.
+#[test]
+fn a_dialog_open_keeps_the_switchers_and_the_tabs_keys_out() {
+    use crate::{tabs::Event as Tabs, window_bar};
+    let (mut app, _folder) = preview();
+    app.shell.own_title_bar = true;
+    window_bar::fit_window(&mut app);
+    app.leaving = Some("https://example.org".into());
+    let _ = app.update(Message::Switcher(SwitcherEvent::Toggle));
+    let _ = app.update(Message::Switcher(SwitcherEvent::Commands));
+    assert!(app.client.state().switcher.is_none());
+    let open = app.layout.channel_tabs.open.len();
+    let _ = app.update(Message::Bar(window_bar::Event::Tabs(Tabs::NewFromCurrent)));
+    assert_eq!(app.layout.channel_tabs.open.len(), open, "under a dialog");
+    app.leaving = None;
+    let _ = app.update(Message::Bar(window_bar::Event::Tabs(Tabs::NewFromCurrent)));
+    assert!(app.layout.channel_tabs.open.len() > open);
+}
+
+/// F6 passes over the servers while Focus View hides them: it would stay at
+/// a list with no rows.
+#[test]
+fn f6_passes_over_the_servers_focus_view_hides() {
+    use crate::{app::focus::list_shown, widgets::press::Listed};
+    let (mut app, _folder) = preview();
+    assert!(list_shown(&app, Listed::Servers));
+    app.layout.focus_view = true;
+    assert!(!list_shown(&app, Listed::Servers));
+}
+
+/// F6 goes from the composer up into the messages and back, not under a
+/// dialog.
+#[test]
+fn f6_goes_between_the_composer_and_the_messages() {
+    let f6 = |app: &mut App, back: bool| {
+        let modifiers = if back {
+            iced::keyboard::Modifiers::SHIFT
+        } else {
+            Default::default()
+        };
+        let _ = app.update(Message::Key(Key::Named(key::Named::F6), modifiers));
+    };
+    let (mut app, _folder) = preview();
+    assert!(!app.timeline.messages.is_empty());
+    app.leaving = Some("https://example.org".into());
+    f6(&mut app, true);
+    assert!(app.keyed.is_none(), "under a dialog");
+    app.leaving = None;
+    f6(&mut app, true);
+    let last = app.timeline.messages.last().expect("one").item.clone();
+    assert_eq!(app.keyed.as_ref(), Some(&last));
+    f6(&mut app, false);
+    assert!(app.keyed.is_none(), "the composer's");
+}

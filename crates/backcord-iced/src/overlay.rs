@@ -266,7 +266,9 @@ pub fn theme(app: &App) -> iced::Theme {
 /// After the call or Settings changed: the overlay opens as a call starts
 /// with it on, and closes as the call ends or it's turned off.
 pub fn sync(app: &mut App) -> Task<Message> {
-    let wanted = app.layout.overlay.enabled && app.client.state().voice.active();
+    // Not while the graphics card is waited for: it opens once it's back.
+    let wanted =
+        app.layout.overlay.enabled && app.client.state().voice.active() && app.shell.lost.is_none();
     match (wanted, app.overlay.id) {
         (true, None) => open(app),
         (false, Some(id)) => {
@@ -376,7 +378,17 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let prefs = &app.layout.overlay;
     let theme = &app.theme;
     let tr = backcord_iced_kit::i18n::tr;
-    let ctx = app.ctx();
+    // It shows over a game while the main window is minimized.
+    let motion = &app.layout.prefs;
+    let ctx = crate::ctx::Ctx {
+        plays: crate::mp5_animate::everywhere(
+            motion.animate,
+            motion.reduce_motion == Some(true),
+            false,
+            app.shell.focused,
+        ),
+        ..app.ctx()
+    };
     let ground = Color {
         a: prefs.opacity.clamp(0.0, 1.0),
         ..Color::from_rgb8(0x11, 0x12, 0x14)
@@ -422,11 +434,17 @@ pub fn view(app: &App) -> Element<'_, Message> {
         if prefs.names.shows(person.speaking) {
             line = line.push(
                 container(
-                    text(person.user.as_str())
+                    crate::elide::elide(person.user.as_str())
                         .size(if prefs.large_avatars { 14 } else { 12 })
                         .color(crate::call::stage::marked_ink(person).unwrap_or(Color::WHITE))
-                        .wrapping(text::Wrapping::None),
+                        // The mic's or headphones' mark after it.
+                        .reserve(if person.deafened || person.muted {
+                            22.0
+                        } else {
+                            0.0
+                        }),
                 )
+                .width(Length::Shrink)
                 .padding([2, 6])
                 .style(panel),
             );

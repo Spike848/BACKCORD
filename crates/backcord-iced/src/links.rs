@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use backcord_core::application::Action;
+use backcord_core::{application::Action, chat::LinkUse};
 use iced::{Task, widget::operation};
 
 use crate::app::{App, Message, Messages};
@@ -18,7 +18,8 @@ pub const COPY_LINK: &str = "backcord:copy/";
 
 /// A link in the timeline's text was clicked: a spoiler shows, a
 /// mention or author opens their card, a jump goes to its message, a
-/// web address opens in the browser (a masked one once asked).
+/// web address opens in the browser (a masked one, or one whose site looks
+/// like another, once asked).
 pub fn follow_link(app: &mut App, link: &str, at: iced::Point) -> Task<Message> {
     if let Some((item, index)) = backcord_core::spoiler::target(link) {
         app.timeline
@@ -72,8 +73,27 @@ pub fn follow_link(app: &mut App, link: &str, at: iced::Point) -> Task<Message> 
         }
         Some(backcord_core::mention::Target::Role(role)) => return app.show_role(role, at),
         // An app's command is written in the composer, as Discord's client does.
-        Some(backcord_core::mention::Target::Command(name)) => {
-            return crate::timeline::update(app, crate::timeline::Event::UseCommand(name));
+        Some(backcord_core::mention::Target::Command(command)) => {
+            // `name:id`, of which the composer takes the name.
+            let name = command.rsplit_once(':').map_or(&*command, |(name, _)| name);
+            let used = crate::timeline::Event::UseCommand(name.to_owned());
+            return crate::timeline::update(app, used);
+        }
+        // One of the server's own pages opens, for the server on screen.
+        Some(backcord_core::mention::Target::Tag(tag)) => {
+            let backcord_core::application::Navigation::Server(server) =
+                app.client.state().navigation.clone()
+            else {
+                return Task::none();
+            };
+            let action = match backcord_core::mention::page(&tag) {
+                Some("customize") => Action::OpenMembership(server),
+                Some("browse") => Action::BrowseChannels,
+                Some("guide") => Action::OpenServerGuide(server),
+                _ => return Task::none(),
+            };
+            app.client.dispatch(action);
+            return app.sync();
         }
         // A timestamp only shows its full date, under the pointer.
         Some(backcord_core::mention::Target::Time { .. }) => return Task::none(),
@@ -97,12 +117,16 @@ pub fn follow_link(app: &mut App, link: &str, at: iced::Point) -> Task<Message> 
         };
     }
     // A masked link, whose words aren't where it goes, asks first.
-    // One to a site trusted from that question opens at once.
-    if let Some(target) = backcord_core::links::masked(link) {
-        let host = backcord_core::links::host(target).to_ascii_lowercase();
-        if app.layout.trusted_domains.contains(&host) && backcord_core::links::openable(target) {
-            crate::browser::open(target);
-            return Task::none();
+    // So does any whose site's letters could pass for another's. One to a
+    // site trusted from that question opens at once.
+    let asks = backcord_core::links::masked(link).or_else(|| {
+        (backcord_core::links::openable(link) && backcord_core::links::lookalike(link))
+            .then_some(link)
+    });
+    if let Some(target) = asks {
+        let host = backcord_core::links::ascii_host(target);
+        if app.layout.trusted_domains.contains(&host) {
+            return use_link(app, target, LinkUse::Open);
         }
         app.leaving = Some(target.to_owned());
         app.trust_leaving = false;
@@ -110,8 +134,7 @@ pub fn follow_link(app: &mut App, link: &str, at: iced::Point) -> Task<Message> 
     }
     // Anything else goes to the browser, which refuses, with a notice,
     // what Hardening's Block unsafe links keeps out.
-    crate::browser::open(link);
-    Task::none()
+    use_link(app, link, LinkUse::Open)
 }
 
 /// What one of Discord's own links does here: an action for the core,
@@ -151,5 +174,33 @@ pub(crate) fn discord_link(
         DiscordRoute::Gift { code } => Action::OpenGiftLink(code),
         DiscordRoute::Template { code } => Action::OpenTemplateLink(code),
         DiscordRoute::Event { guild, event } => Action::OpenEventLink { guild, event },
+        DiscordRoute::Quest { quest } => {
+            Action::Quests(backcord_core::application::QuestInput::Show(quest))
+        }
     }))
+}
+
+/// Opens `link`, copies it or searches its picture; an attachment whose
+/// link ran out by a new one Discord signs for it, a moment later.
+pub fn use_link(app: &mut App, link: &str, to: LinkUse) -> Task<Message> {
+    if !app.client.state().preview && backcord_core::discord::attachment_ran_out(link) {
+        app.client
+            .dispatch(Action::AttachmentLink(link.to_owned(), to));
+        return Task::none();
+    }
+    apply_link(link, to)
+}
+
+/// [`use_link`] with a link that's good.
+pub fn apply_link(link: &str, to: LinkUse) -> Task<Message> {
+    match to {
+        LinkUse::Open => crate::browser::open(link),
+        LinkUse::Copy => return iced::clipboard::write(link.to_owned()),
+        LinkUse::Search(engine) => {
+            if let Some(page) = crate::image_viewer::image_search(engine, link) {
+                crate::browser::open(&page);
+            }
+        }
+    }
+    Task::none()
 }

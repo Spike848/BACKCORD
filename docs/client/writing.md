@@ -16,8 +16,9 @@ draft for the open room, which
 also tells the room this account is typing, and which is kept across
 restarts: Matrix's in the session store, Discord's in
 `discord-drafts.json` beside the account, encrypted for the login as
-its cached messages are, written a second after typing rests (or as
-BACKCORD closes or the account changes, for what was typed last) and
+its cached messages are, written a second after typing rests, at most five
+after it began (or as BACKCORD closes, Windows signs out or the account
+changes, for what was typed last) and
 cleared once the message is sent (the quick switcher reads them all
 the first time it opens, for its Drafts); its outline lightens while
 it has the keys. Enter sends, Shift+Enter breaks the line, Up in an
@@ -62,7 +63,7 @@ File", whose Create Thread shows greyed until threads come; its Create
 Poll opens Create a Poll, see [dialogs](dialogs.md); its Invite to Listen Along
 shows while this account's Spotify plays, see [Listen
 Along](../discord/people.md#listen-along)), from Ctrl+V (files
-copied in a file manager, or a picture, which
+copied in a file manager, or a picture with no text beside it, which
 the root crate's `paste.rs` reads and saves as `image.<extension>` in a
 folder removed as BACKCORD closes; text otherwise; files are looked for
 even with ten waiting, so the core says why they can't go, and not where
@@ -77,7 +78,10 @@ Windows, where winit says nothing of where, the root crate's
 made once as files come over the window) every 40 ms while they hover
 and as they're let go. A drag
 shows Discord's card, "Upload to #general", and a drop that can't go whole
-says why until Got It. They wait over the text as
+says why until Got It. With Shift held as they're let go, and nothing written
+or waiting there nor a command being filled in, they're sent at once as Enter would send them (the platform's
+pointer says whether it's held, as another app's drag has the keys; on Wayland
+only what the window last heard). They wait over the text as
 tiles: a picture's preview (made off the window's thread at 240 px and
 let go with its file) or a file's icon, either under the SPOILER cover
 once marked, the name and size, the pencil, the spoiler button where the
@@ -85,7 +89,13 @@ room has spoilers, and the X. The pencil opens Modify Attachment
 (`modify_attachment.rs`) over the window: Filename, a picture's
 Description (Alt Text) and Mark as spoiler, then Cancel and Save, which
 hands them to the core (`Action::ModifyStaged`); Escape or a click outside
-closes it.
+closes it. A picture that isn't a GIF also has Crop and Rotate, which opens
+Edit Image (`mq1_markup.rs`): a drag keeps a part, Rotate and Flip turn it
+with what's marked on it, Undo and Reset take that back, and Save writes a
+PNG that takes the original's place among the files; one that's replaced
+or not used goes at once, and copies made to upload that are two days old
+go as BACKCORD starts (`uploads::tidy_all`). With Image Markup, in
+Plugins, it's Crop and Draw, with the mosaic, boxes and arrows too.
 
 ### Voice messages
 
@@ -127,10 +137,10 @@ and go with it when it's saved (`Action::AddEditFiles`,
 files are; the message keeps the files it had unless they're taken off.
 See [messages](../discord/messages.md) for what Discord is sent.
 
-### Extra Features for writing
+### Plugins for writing
 
-Each off until its card in Extra Features turns it on
-(`settings/pages/composing.rs`; the window's side is `composing.rs`):
+Each a card in Settings → Plugins, Quick Reply and Message Click Actions on
+until turned off and the rest off until turned on (`settings/pages/composing.rs`; the window's side is `composing.rs`):
 
 - Quick Reply: Ctrl+Up and Ctrl+Down, wherever the window's keys go,
   pick the message to reply to, Up from the newest, lit as the reply's
@@ -168,14 +178,29 @@ Each off until its card in Extra Features turns it on
   sent one by one as their time comes, checked every ten seconds, every
   second once one is near, only while the plug-in is on, in the room on
   screen or not (straight to Discord, as a notification's reply goes). One
-  sent stays listed until Discord took it; one refused, or whose answer
+  sent stays listed until Discord itself took it (`Event::SendEnded`, or
+  the edit's answer when Message Burst joined it to the last message), on
+  screen or not; one refused, or whose answer
   never came as the backend stopped, waits with those missed. Those whose
   time passed while BACKCORD was closed aren't sent: on connecting it asks,
   each to Send or Discard, or Send All, Discard All or Later. Editing one
   that went meanwhile says it was already sent rather than queue it
-  again. Its dialog
+  again. Cancel on one handed over takes it back while it waits for a
+  connection or a slowmode, and says so when it's too late. Its dialog
   in Settings, and the Schedule dialog under its form, list those waiting
-  with Edit and Cancel. Text only: no reply or files go with them.
+  with Edit and Cancel. Whom it mentions is settled as it's scheduled
+  (`ScheduledMessage::wired`), as another room may show when it goes; one
+  edited from another room keeps its mentions only if its text stays. Text
+  only: no reply or files go with them. Of several BACKCORDs on one folder
+  and account, the one holding `discord-scheduled-<account>.lock` has the
+  queue (`cache::hold_scheduled`); another says so when asked to schedule or
+  edit one, and takes the queue once that one closed. A chat window never
+  does.
+- Message Preview: the draft over the composer as it'll show once sent
+  (`Application::preview_text`): it goes through what sending changes
+  (`Application::outgoing_body`, which a message, an edit, a post's first
+  message and a forward's note all go out through) and back through what
+  shows a message, so its mentions, times and emoji are a message's.
 
 Three more, from `settings/pages/quick_tools.rs` (the window's side is
 `quick_tools.rs`, the core's `backcord_core::quick_tools`):
@@ -198,7 +223,13 @@ Three more, from `settings/pages/quick_tools.rs` (the window's side is
   into `<t:SECONDS:t>` for today, leaving what's in backticks, longer
   numbers and other timestamps alone (`quick_tools::times_to_timestamps`).
 
-Over the field typed in last (`suggest.rs`), an `@` or `#` word suggests
+An address pasted over selected words links them, as `[words](address)`
+(`composer::linked_words`): not as plain text, in code, over an address or
+over several lines.
+
+In a window too short for all its rows, the list of suggestions shows those
+round the lit one (`suggest::rows_shown`). Over the field typed in last
+(`suggest.rs`), an `@` or `#` word suggests
 the people, roles and channels the core finds, and a `:name` word of two
 letters or more the emoji whose names hold it, a server's own first
 (`backcord_core::emoji`), and in the composer, once Chat's "Show stickers
@@ -238,7 +269,7 @@ room the composer's GIF and sticker button (one for both: the GIFs, or
 the stickers where there are no GIFs; lit and closing it while either
 shows) and its emoji button open one panel of three tabs over them, on
 the menus' frosted glass (`widgets::frost`) as the text formatting panel
-is (498 by 486; its left edge drags it wider, up to 8 px
+is (498 by 486, less tall in a window too short for it; its left edge drags it wider, up to 8 px
 right of the server rail or the window's edge, its grids following, the
 width kept in `layout.json` as `picker_width`, and a double click puts it
 back); elsewhere, and for the edit or a reaction,
@@ -268,11 +299,20 @@ Frequently Used, every server's own (the open server's first) and
 Discord's packs in 96 px tiles; the foot names the sticker pointed at, or
 the collection on the rail. A click anywhere in the picker leaves the keys
 with its search (a press nothing in it takes comes to the frame as
-`Event::Pressed`), so typing goes on searching. The tabs share
+`Event::Pressed`), so typing goes on searching. The search leaves Up and
+Down to the grid (`picker::step_key`): Down goes to its first tile, the
+arrows from tile to tile (in the GIFs, down their own column), which is
+ringed, scrolls into sight and is named at the foot, Enter picks it as a
+click does, and Up from the top row, or typing, goes back to the search,
+which has Left and Right while no tile is chosen. An emoji search lists
+the closest names first (the whole name, its start, a word's start, the
+rest), those locked here last. The tabs share
 `picker::kit`; each holds
 its layout while it shows and lets go of it, and of the pictures it made,
 when another shows or the picker closes, and the GIFs' and stickers'
-pictures are asked of the core only for the tiles in sight. The custom
+pictures are asked of the core only for the tiles in sight and near it:
+the GIFs' up to 600 px above and two screens below, those in sight first,
+and those still on their way before what a scroll adds. The custom
 emoji's pictures are the core's: as the emoji grid scrolls into other
 rows (`emoji_reach`), those within three screens are asked for with
 `Action::LoadPicturesFirst`, those in sight first, and the rest let go of
@@ -296,14 +336,18 @@ brightness under a veil of the chat's ground, drawn the same way. While
 moving pictures don't play (`pictures::plays`) the dots stand level, the
 words hold still, and neither asks for frames. Someone typing alone with a
 custom typing indicator has their three emojis in the dots' place (`Emojis`),
-16 px each, rising in a wave, swelling in a pulse or rocking for a ring, each a
+16 px each, an animated one playing, rising in a wave, swelling in a pulse or rocking for a ring, each a
 little after the one before, and their word in the line ("Sam is yapping...",
 `AppState::typing_styles`). Under a message of one's own that didn't go:
 Discord's "Processing (2/5)..." while Discord gives its files their
 places, then "Uploading 3 Files" with a bar and how many percent went
-(`ChatMessage::upload`, told four times a second while it changes), with
-Cancel; "Sending..." before either is known; "Not sent yet" while
-the connection is down, "Not sent" with Retry; under an answer only this
+(`ChatMessage::upload`, told four times a second while it changes; the bar
+runs from one to the next, `message/upload_bar.rs`), with
+Cancel, which stops the upload (another channel opened doesn't); "Sending..." before either is known; "Not sent yet" while
+the connection is down, "Goes after the message before it" behind one whose
+files are going, "Not sent" with Retry; and Edit on a text that waits or
+failed, which cancels it and puts it back in the composer
+(`Action::TakeBack`); under an answer only this
 account sees, "Only you can see this · Dismiss message".
 
 Rows are built only near the view at heights worked out ahead; once built,
@@ -396,7 +440,7 @@ messages](timeline.md#translating-messages).
 ### Long messages
 
 Discord takes 2,000 characters in a message, 4,000 with Nitro (not Nitro
-Basic). With Extra Features' Split Long Messages, on by default, a longer
+Basic). With Plugins' Split Long Messages, on by default, a longer
 message is sent as several (`backcord-core/src/split.rs`): each part cut at
 a blank line, a line's end or a space in the second half of what fits, and
 inside a word only when nothing else does; a mention, emoji or channel
@@ -418,8 +462,9 @@ window's subscription), and Enter sends nothing until it ends, as Discord's
 composer holds it; app commands aren't held. The countdown is the window's
 (`Composer::slow_until`) and starts only for the channel's own composer.
 
-From 200 characters before the limit, the composer's foot shows Discord's
-counter at its right: the characters left, and past the limit how many too
+The composer's foot counts what's written at its right, as `12/2000`, its
+place kept while nothing is, so the box doesn't move. From 200 characters
+before the limit it's Discord's counter: the characters left, and past the limit how many too
 many, in red when the feature is off (its tooltip says "Message is too
 long"). Past the limit the + menu offers "Upload your message as a file".
 With the feature off, Enter opens Discord's "Your message is too long."
@@ -427,7 +472,8 @@ with its length and the limit, Back and Upload as File (Enter), and a text
 pasted past the limit goes as a file at once, as Discord's composer makes
 it (Ctrl+Shift+V keeps it text). As a file, the text is written to
 `message.txt` in a folder of its own under the system's temporary folder
-(`backcord-text-files`) and waits with the message's files; the
+(`backcord-text-files`, where the next one written deletes those over a
+day old) and waits with the message's files; the
 composer empties once it's staged.
 
 ### Secret Guard, Undo Send and Confirm Mass Mentions
@@ -454,6 +500,8 @@ before sending) and the limit is checked.
   over the window (`Layer::Sendguard`) listing each with its middle hidden
   ("Discord token: MTIz•••89AB"), with Edit, which leaves the text in the
   composer, and Send Anyway; Enter doesn't answer it and Escape is Edit.
+  Send Anyway sends only in the room it asked about: with another showing
+  by then, nothing goes.
   Set to block, it only goes back. The thread's composer and an edit
   saved (unless its text didn't change) are asked the same way, and so
   are the message added in Forward To, as it's sent, and Schedule
@@ -483,16 +531,24 @@ before sending) and the limit is checked.
   to 120. When it ends the window lets it go on its next beat, one message
   at a time; in a slowed channel it waits the slowmode out, or with Send
   Queue goes into the queue. Timed Messages' clock, lit when it was held,
-  arms as it goes, however it goes (`Sendguard::went`). The backend sends only in the channel on screen, so
-  what's held goes at once before another room shows
-  (`Application::select_showing`) and as BACKCORD quits, which then waits a
-  moment and a half before ending. One the backend refuses, or can't take
+  arms as it goes, however it goes (`Sendguard::went`).
+  While it's held, its text is saved with the room's draft, before what's
+  written since (`Application::sendguard_keep`), so BACKCORD ending without
+  closing loses neither.
+  What's held goes at once before another room shows
+  (`Application::select_showing`) and as BACKCORD quits, which then waits
+  until it has gone (`sendguard::leave`), at least a second and a half and
+  at most 30 seconds; what's still on its way then, or refused, is saved as
+  its room's draft, without its files, unless it's kept to show on the next
+  start. Quit waits for any other message on its way too. Quitting again meanwhile changes
+  nothing. One the backend refuses, or can't take
   as it stopped (`Application::backend_failed`), comes back to its room's
   composer under why. Switching accounts or signing out puts what's held
   back as its room's draft, saved (`sendguard_put_back`); its files can't
   stay, as no composer's do. The thread's composer holds the same
   way (`SendguardAct::HoldAside`), its bar in the thread's pane, and what
-  it holds goes as the thread closes (`close_aside`). App commands, Plus
+  it holds goes as the thread closes (`close_aside`) or another takes its
+  place (`show_aside`). App commands, Plus
   Reacts, Sed Edit, Message Burst's edit, edits and Scheduled Messages
   aren't held.
 
@@ -549,7 +605,7 @@ kept in `layout.json` as `mp1_on` and `mp1_text`, by key.
 
 An app's form (`bot_modal.rs`) shows over
 the dimmed window: its title, then its parts in order (Markdown to read,
-a line or a paragraph to write, a select menu with its dropdown, radio
+its mentions, times and emoji shown as a message's, a line or a paragraph to write, a select menu with its dropdown, radio
 buttons, checkboxes, a checkbox of its own, files to upload with Choose
 files and each file's Remove, or a note for a part BACKCORD can't fill),
 why it failed, and Cancel and Submit ("Submitting…" while Discord

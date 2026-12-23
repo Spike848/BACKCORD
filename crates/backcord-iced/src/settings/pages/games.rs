@@ -184,7 +184,7 @@ impl<'a> Page<'a> {
         let draft = &settings.game;
         let shown = state.discord_show_game;
         let mut parts = vec![
-            form::title(theme, backcord_iced_kit::i18n::tr("Game activity")),
+            form::title(theme, backcord_iced_kit::i18n::tr("Registered Games")),
             switch(
                 backcord_iced_kit::i18n::tr("Share the game you play"),
                 shown,
@@ -207,11 +207,12 @@ impl<'a> Page<'a> {
             parts.push(
                 column![
                     row![
-                        text(name.as_str())
-                            .size(16)
-                            .color(theme.text)
-                            .width(Length::Fill)
-                            .wrapping(text::Wrapping::None),
+                        iced::widget::container(
+                            crate::elide::elide(name.as_str())
+                                .size(16)
+                                .color(theme.text)
+                        )
+                        .width(Length::Fill),
                         action(
                             theme,
                             backcord_iced_kit::i18n::tr("Edit"),

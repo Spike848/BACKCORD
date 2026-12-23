@@ -94,23 +94,12 @@ pub fn for_worker() -> Option<String> {
     serde_json::to_string(&get()?).ok()
 }
 
-/// A new random key: 128 bits from the system's hash seeds and the
-/// clock, as letters and digits.
+/// A new random key, for this and BACKCORD's other doors on this computer
+/// (Socket, the MCP server): 128 bits from the system's own cryptographic
+/// randomness, as 32 hex digits. Not from `RandomState`, whose seeds are
+/// made for hash tables: a thread's next ones follow from its first.
 pub fn new_key() -> String {
-    use std::fmt::Write as _;
-    use std::hash::{BuildHasher, Hasher};
-    let mut key = String::with_capacity(32);
-    for turn in 0..2u64 {
-        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-        hasher.write_u64(turn);
-        hasher.write_u128(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |since| since.as_nanos()),
-        );
-        let _ = write!(key, "{:016x}", hasher.finish());
-    }
-    key
+    format!("{:032x}", rand::random::<u128>())
 }
 
 /// This PC's address on its network: the one the system would send from
@@ -264,9 +253,14 @@ fn jpeg(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The most clients answered at once, about.
+const CLIENTS: usize = 40;
+
 fn accept(listener: &TcpListener, shared: &Arc<Shared>) {
     while !shared.stop.load(Ordering::Relaxed) {
         match listener.accept() {
+            // Each client has a thread: past enough of them, none is taken.
+            Ok(_) if Arc::strong_count(shared) > CLIENTS => {}
             Ok((stream, _)) => {
                 let shared = shared.clone();
                 let _ = std::thread::Builder::new()

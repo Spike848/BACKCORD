@@ -209,7 +209,7 @@ fn local_roles_and_the_channel_preview_show_where_they_should() {
 
     let _ = app.update(Message::Mq8b(Mq8bEvent::Previewed(
         "discord:10:4".into(),
-        vec![("Ann".into(), "hello".into())],
+        vec![("Ann".into(), "hello".into(), 0)],
     )));
     assert!(
         mq8b::preview_card(app.ctx(), "discord:10:4").is_none(),

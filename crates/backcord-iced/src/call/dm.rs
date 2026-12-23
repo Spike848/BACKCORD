@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use backcord_core::chat::ChatRoom;
+use backcord_core::chat::{ChatRoom, VoicePerson};
 use iced::{
     Alignment, Border, Color, Element, Length, Padding,
     advanced::{Shell, renderer},
@@ -19,9 +19,9 @@ use crate::{
     controls::{self, Kind, call_button},
     dialog::dialog,
     fonts::BOLD,
-    pictures::Icon,
+    pictures::{Face, Icon},
     style::{card_shadow, fill, rounded},
-    widgets::{At, Hooks, Inner, Renderer, Wrap},
+    widgets::{At, Hooks, Inner, Renderer, Wrap, motion},
 };
 
 /// A DM's call panel above its messages: the least it takes while in the
@@ -35,6 +35,14 @@ const SHARE_FOCUSED: f32 = 1.8;
 /// The incoming call's card, and how far under the window's top it shows.
 const INCOMING_WIDTH: f32 = 300.0;
 const INCOMING_TOP: f32 = 64.0;
+/// About how tall the card is, which a short window raises it for.
+const INCOMING_TALL: f32 = 290.0;
+/// The faces of those in a call offered to join: their side, the room for
+/// two decorations side by side, each 6 px out of its avatar, and the most
+/// that show, the rest counted.
+const FACE: f32 = 56.0;
+const FACES_GAP: f32 = 12.0;
+const FACES_MOST: usize = 8;
 
 /// The open DM, where it has calls.
 pub fn dm_call(app: &App) -> Option<&ChatRoom> {
@@ -70,7 +78,9 @@ pub fn dm_panel_height(app: &App, below_header: f32) -> f32 {
 /// The DM's call above its messages, while it shows.
 pub fn dm_call_view(app: &App) -> Option<Element<'_, Message>> {
     let room = dm_call_shown(app)?;
-    let below_header = app.window.height - crate::header::HEIGHT - 1.0;
+    // The banners show under the header too, as the stage's size has them.
+    let below_header =
+        app.window.height - crate::header::HEIGHT - 1.0 - crate::banners::height(app.ctx());
     let height = dm_panel_height(app, below_header);
     let body = if crate::call::stage::voice_here(app) {
         crate::call::stage::call_panel(app)
@@ -91,18 +101,80 @@ pub fn dm_call_view(app: &App) -> Option<Element<'_, Message>> {
     )
 }
 
+/// Those in the call the open DM ([`call_invite`]) or voice channel offers
+/// to join, while this account isn't in it.
+pub fn offered(app: &App) -> &[VoicePerson] {
+    if crate::call::stage::voice_here(app) {
+        return &[];
+    }
+    let room = if crate::call::stage::voice_selected(app) {
+        app.client.state().selected_room()
+    } else {
+        dm_call_shown(app)
+    };
+    room.map_or(&[][..], |room| room.people.as_slice())
+}
+
+/// The addresses of the pictures of the faces that offer shows: their
+/// avatars and the decorations they wear.
+pub fn offered_pictures(app: &App) -> Vec<&str> {
+    let cosmetics = app.client.state().cosmetics;
+    offered(app)
+        .iter()
+        .take(FACES_MOST)
+        .flat_map(|person| {
+            [
+                person.avatar.as_deref(),
+                cosmetics.decoration(person.decoration.as_deref()),
+            ]
+        })
+        .flatten()
+        .collect()
+}
+
+/// How many of `people` show their face in `width`, the last place kept for
+/// the count of the others when they don't all fit.
+fn faces_fit(people: usize, width: f32) -> usize {
+    let places = ((width + FACES_GAP) / (FACE + FACES_GAP)).max(1.0) as usize;
+    let places = places.min(FACES_MOST);
+    if people <= places { people } else { places - 1 }
+}
+
+/// The faces of `people` in a row no wider than `width`, then how many more
+/// there are.
+pub fn faces<'a>(app: &'a App, people: &'a [VoicePerson], width: f32) -> Element<'a, Message> {
+    let theme = &app.theme;
+    let cosmetics = app.client.state().cosmetics;
+    let fit = faces_fit(people.len(), width);
+    let mut faces = row![].spacing(FACES_GAP);
+    for person in &people[..fit] {
+        faces = faces.push(
+            app.ctx().face(
+                Face::new(person.avatar.as_deref(), &person.name, FACE)
+                    .decoration(cosmetics.decoration(person.decoration.as_deref()), true),
+            ),
+        );
+    }
+    if fit < people.len() {
+        let raised = theme.raised;
+        let more = text(format!("+{}", people.len() - fit))
+            .size(16)
+            .font(BOLD)
+            .color(theme.secondary);
+        faces = faces.push(
+            container(more)
+                .center(FACE)
+                .style(move |_| rounded(raised, FACE / 2.0)),
+        );
+    }
+    faces.into()
+}
+
 /// A DM's call this account isn't in: who is, and a way to join it, or to
 /// answer it when it rings.
 fn call_invite<'a>(app: &'a App, room: &'a ChatRoom) -> Element<'a, Message> {
     let theme = &app.theme;
-    let mut faces = row![].spacing(8);
-    for person in &room.people {
-        faces =
-            faces.push(
-                app.ctx()
-                    .avatar(person.avatar.as_deref(), &person.name, 56.0, 28.0, 1.0),
-            );
-    }
+    let width = crate::call::stage::stage_size(app).width - 2.0 * 20.0;
     let incoming = room.incoming;
     let note = match (incoming, room.people.is_empty()) {
         (true, true) => backcord_iced_kit::i18n::tr("Incoming call.").to_owned(),
@@ -131,13 +203,16 @@ fn call_invite<'a>(app: &'a App, room: &'a ChatRoom) -> Element<'a, Message> {
         } else {
             backcord_iced_kit::i18n::tr("Join the call")
         },
-        theme.live,
+        crate::style::good(theme),
         theme,
         can_join.then(|| Message::Call(Event::Answer(room.id.clone(), true))),
     ));
+    if incoming {
+        buttons = buttons.push(video_button(app, room, can_join));
+    }
     container(
         column![
-            faces,
+            faces(app, &room.people, width),
             text(note)
                 .size(16)
                 .color(theme.secondary)
@@ -152,12 +227,37 @@ fn call_invite<'a>(app: &'a App, room: &'a ChatRoom) -> Element<'a, Message> {
     .into()
 }
 
-/// A call ringing this account in a DM that isn't open, at the window's top
-/// until it's answered or stops.
+/// Answers `room`'s ringing call with the camera on.
+fn video_button<'a>(app: &'a App, room: &ChatRoom, can_join: bool) -> Element<'a, Message> {
+    let theme = &app.theme;
+    call_button(
+        app.look().glyph(Icon::Video, 22, iced::Color::WHITE),
+        backcord_iced_kit::i18n::tr("Video"),
+        crate::style::good(theme),
+        theme,
+        can_join.then(|| Message::Call(Event::AnswerVideo(room.id.clone()))),
+    )
+}
+
+/// A screen of its own is over the whole window: Settings, but while the
+/// theme is tried on the window, a server's or a channel's.
+pub fn screen_over(app: &App) -> bool {
+    app.win
+        .settings
+        .get()
+        .is_some_and(|settings| !settings.customizing())
+        || app.server_screen.get().is_some()
+        || app.channel_screen.get().is_some()
+}
+
+/// A call ringing this account in a DM that isn't open, or is under another
+/// screen, at the window's top until it's answered or stops.
 pub fn incoming_view(app: &App) -> Option<Element<'_, Message>> {
     let state = app.client.state();
-    // The open DM's own call answers in its panel.
-    let room = ringing(state).find(|room| state.selected.as_ref() != Some(&room.id))?;
+    // The open DM's own call answers in its panel, while that shows.
+    let covered = screen_over(app) || crate::call::stage::full_shown(app);
+    let room = ringing(state).find(|room| covered || state.selected.as_ref() != Some(&room.id))?;
+    let can_join = state.can_join_voice(&room.id);
     let theme = &app.theme;
     let detail = if room.person.is_some() || room.people.is_empty() {
         backcord_iced_kit::i18n::tr("Incoming call").to_owned()
@@ -171,8 +271,9 @@ pub fn incoming_view(app: &App) -> Option<Element<'_, Message>> {
                 .avatar(room.avatar.as_deref(), &room.name, 72.0, 36.0, 1.0),
         )
         .center(92),
-        theme.live,
+        crate::style::good(theme),
         3.0,
+        crate::pictures::plays(app),
     );
     let answer = |accept: bool| Message::Call(Event::Answer(room.id.clone(), accept));
     let card = column![
@@ -199,12 +300,13 @@ pub fn incoming_view(app: &App) -> Option<Element<'_, Message>> {
                 call_button(
                     app.look().glyph(Icon::Phone, 22, iced::Color::WHITE),
                     backcord_iced_kit::i18n::tr("Accept"),
-                    theme.live,
+                    crate::style::good(theme),
                     theme,
-                    Some(answer(true)),
+                    can_join.then(|| answer(true)),
                 ),
+                video_button(app, room, can_join),
             ]
-            .spacing(20)
+            .spacing(16)
         )
         .padding(Padding {
             top: 6.0,
@@ -217,7 +319,7 @@ pub fn incoming_view(app: &App) -> Option<Element<'_, Message>> {
     let (ground, edge) = (theme.raised, theme.edge);
     let card = opaque(
         container(card)
-            .width(INCOMING_WIDTH)
+            .width(INCOMING_WIDTH.min(app.window.width - 16.0))
             .style(move |_| container::Style {
                 background: Some(ground.into()),
                 border: crate::style::edge(edge, 12.0),
@@ -225,15 +327,11 @@ pub fn incoming_view(app: &App) -> Option<Element<'_, Message>> {
                 ..Default::default()
             }),
     );
-    Some(
-        // Over the list: a card's video playing leaves it out.
-        container(column![
-            Space::new().height(INCOMING_TOP),
-            crate::web_video::cover(card)
-        ])
-        .center_x(Length::Fill)
-        .into(),
-    )
+    let top = INCOMING_TOP.min((app.window.height - INCOMING_TALL).max(8.0));
+    let card = motion::pop(card, motion::key(&room.id), None);
+    // Over the list: a card's video playing leaves it out.
+    let layer = column![Space::new().height(top), crate::web_video::cover(card)];
+    Some(container(layer).center_x(Length::Fill).into())
 }
 
 /// What switching calls asks, while it asks: to leave the call this
@@ -376,8 +474,9 @@ fn don_t_show_again(app: &App) -> Element<'_, Message> {
 }
 
 /// The call's layers over the window: the stage full screen, the
-/// corner picture, a call ringing, the question before switching, the
-/// camera's preview before it goes on.
+/// corner picture, the question before switching, the camera's preview
+/// before it goes on. A call ringing is over the screens too, on its own
+/// ([`incoming_view`]).
 pub fn call_layers(app: &App) -> Vec<Element<'_, Message>> {
     let mut layers = Vec::new();
     // Over the window: a card's video playing leaves them out, which is
@@ -391,9 +490,6 @@ pub fn call_layers(app: &App) -> Vec<Element<'_, Message>> {
     if let Some(corner) = crate::call::corner::corner_view(app) {
         layers.push(corner);
     }
-    if let Some(incoming) = incoming_view(app) {
-        layers.push(incoming);
-    }
     if let Some(switch) = switch_view(app) {
         layers.push(app.switch_popup(switch));
     }
@@ -405,10 +501,12 @@ pub fn call_layers(app: &App) -> Vec<Element<'_, Message>> {
 
 /// A round ring of `color`, `width` px, under its child, its opacity
 /// pulsing between 0.05 and 0.85 once a second (`0.45 + 0.4 × sin`), drawn
-/// anew every [`PULSE_FRAME`] while it shows: a call ringing.
+/// anew every [`PULSE_FRAME`] while it shows: a call ringing. It stands
+/// still at its brightest while moving pictures do.
 pub struct Pulse {
     color: Color,
     width: f32,
+    plays: bool,
 }
 
 impl Pulse {
@@ -416,14 +514,24 @@ impl Pulse {
         child: impl Into<Element<'a, Message>>,
         color: Color,
         width: f32,
+        plays: bool,
     ) -> Wrap<'a, Self, Message> {
-        Wrap::new(child, Self { color, width })
+        Wrap::new(
+            child,
+            Self {
+                color,
+                width,
+                plays,
+            },
+        )
     }
 }
 
 /// How often the ring is drawn anew: a fade over a second needs no more
 /// than 30 frames a second, whatever the screen's rate.
 const PULSE_FRAME: Duration = Duration::from_millis(33);
+/// The ring's opacity while it stands still: its pulse's brightest.
+const STILL: f32 = 0.85;
 
 /// When it began, and the time of the frame being drawn.
 #[derive(Default)]
@@ -449,7 +557,9 @@ impl Hooks<Message> for Pulse {
         shell: &mut Shell<'_, Message>,
         child: &mut Inner<'_, '_, Message>,
     ) {
-        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
+        if !self.plays {
+            *state = PulseState::default();
+        } else if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
             state.began.get_or_insert(*now);
             state.now = Some(*now);
             shell.request_redraw_at(*now + backcord_iced_kit::widgets::paced(PULSE_FRAME));
@@ -465,9 +575,10 @@ impl Hooks<Message> for Pulse {
         child: &mut dyn FnMut(&mut Renderer),
     ) {
         use iced::advanced::Renderer as _;
-        let elapsed = match (state.began, state.now) {
-            (Some(began), Some(now)) => now.duration_since(began),
-            _ => Duration::ZERO,
+        let opacity = match (state.began, state.now) {
+            _ if !self.plays => STILL,
+            (Some(began), Some(now)) => pulse_opacity(now.duration_since(began)),
+            _ => pulse_opacity(Duration::ZERO),
         };
         let bounds = at.bounds;
         renderer.fill_quad(
@@ -475,7 +586,7 @@ impl Hooks<Message> for Pulse {
                 bounds,
                 border: Border {
                     color: Color {
-                        a: self.color.a * pulse_opacity(elapsed),
+                        a: self.color.a * opacity,
                         ..self.color
                     },
                     width: self.width,
@@ -491,6 +602,20 @@ impl Hooks<Message> for Pulse {
 
 #[cfg(test)]
 mod tests {
+    /// Everyone's face shows where they fit; else the last place counts the
+    /// others, and a row too narrow for any only counts them.
+    #[test]
+    fn faces_that_dont_fit_are_counted() {
+        use super::faces_fit;
+        assert_eq!(faces_fit(0, 600.0), 0);
+        assert_eq!(faces_fit(4, 4.0 * 68.0 - 12.0), 4);
+        assert_eq!(faces_fit(5, 4.0 * 68.0 - 12.0), 3);
+        assert_eq!(faces_fit(40, 4000.0), 7);
+        assert_eq!(faces_fit(8, 4000.0), 8);
+        assert_eq!(faces_fit(3, 20.0), 0);
+        assert_eq!(faces_fit(1, -5.0), 1);
+    }
+
     #[test]
     fn the_ring_pulses_once_a_second() {
         use std::time::Duration;

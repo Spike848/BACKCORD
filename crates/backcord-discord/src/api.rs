@@ -15,6 +15,8 @@ use crate::{
     mfa, scheduled_event, search,
 };
 
+mod billing;
+
 const API: &str = "https://discord.com/api/v9";
 /// The web client's page, which carries its build number.
 const WEB_APP: &str = "https://discord.com/app";
@@ -595,6 +597,64 @@ pub fn code(error: &anyhow::Error) -> Option<u64> {
         .map(|refusal| refusal.code)
 }
 
+/// Where a request that got no answer may have ended up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lost {
+    /// Nothing went to Discord: no connection could be made.
+    Unreached,
+    /// The connection broke, or no answer came in time: Discord may have
+    /// taken it.
+    Unsure,
+    /// It broke while a message's files went, before the message did:
+    /// Discord has no message.
+    Upload,
+}
+
+/// Why a message's files didn't go, in the error's chain: the message itself
+/// was never posted. It says what the failure under it says.
+#[derive(Debug)]
+struct Unposted(String);
+
+impl std::fmt::Display for Unposted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unposted {}
+
+/// Marks a failure of a message's files, for [`lost`].
+pub(crate) fn unposted(error: anyhow::Error) -> anyhow::Error {
+    let said = error.to_string();
+    error.context(Unposted(said))
+}
+
+/// Whether a request failed for want of a connection rather than by
+/// Discord's answer, and whether Discord may have got it all the same.
+pub fn lost(error: &anyhow::Error) -> Option<Lost> {
+    let upload = error.is::<Unposted>();
+    if upload && error.is::<Stalled>() {
+        return Some(Lost::Upload);
+    }
+    let error = error.downcast_ref::<reqwest::Error>()?;
+    if error.is_connect() {
+        Some(Lost::Unreached)
+    } else if error.is_request() || error.is_timeout() || error.is_body() || error.is_decode() {
+        // An answer cut short counts too: Discord took the request.
+        Some(if upload { Lost::Upload } else { Lost::Unsure })
+    } else {
+        None
+    }
+}
+
+/// Whether a download failed before Discord answered it: the network, or
+/// all of Discord, is out of reach, which says nothing about the file.
+pub fn unanswered(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<reqwest::Error>().is_some_and(|error| {
+        error.status().is_none() && (error.is_connect() || error.is_request() || error.is_timeout())
+    })
+}
+
 /// Whether a failed [`Api::download`] may work if tried later: Discord was
 /// out of reach, failed or asked BACKCORD to slow down, rather than refusing the
 /// file or BACKCORD refusing what came.
@@ -615,7 +675,7 @@ pub fn may_work_later(error: &anyhow::Error) -> bool {
 }
 
 pub struct Api {
-    http: Client,
+    http: crate::fresh_http::FreshHttp,
     /// Empty without a login; Discord may refresh it in READY.
     token: RwLock<String>,
     /// The API's base URL: Discord's, or the test server's.
@@ -639,32 +699,71 @@ fn replaced_login(sent_with: Option<&str>, current: &str) -> bool {
 /// connection, as a browser's requests to one host do.
 const DOWNLOADS: usize = 8;
 
+/// The most redirects a request follows, as reqwest's own.
+const REDIRECTS: usize = 10;
+
+/// Whether a request to `first`, redirected on from `from`, goes to `to`:
+/// never from HTTPS to HTTP, and one to Discord's API, which carries the
+/// login and a two-factor pass, only on the same host.
+fn follows(first: &reqwest::Url, from: &reqwest::Url, to: &reqwest::Url) -> bool {
+    if from.scheme() == "https" && to.scheme() != "https" {
+        return false;
+    }
+    !first.path().starts_with("/api/")
+        || (first.host_str() == to.host_str()
+            && first.port_or_known_default() == to.port_or_known_default())
+}
+
+/// [`follows`] for the client. A redirect not followed is the answer.
+fn redirects() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        let previous = attempt.previous();
+        if previous.len() > REDIRECTS {
+            return attempt.error("too many redirects");
+        }
+        let goes = match (previous.first(), previous.last()) {
+            (Some(first), Some(from)) => follows(first, from, attempt.url()),
+            _ => false,
+        };
+        if goes {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    })
+}
+
 impl Api {
     pub fn new(token: String) -> Result<Self> {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         // Bot Accounts: a bot's requests say they're a bot's, and carry
         // none of the cookies Discord gave this device's people.
-        let http = if crate::botlogin::is_bot(&token) {
-            crate::net::configure(Client::builder()).user_agent(crate::botlogin::user_agent())
-        } else {
-            crate::net::configure(Client::builder())
-                .user_agent(client::user_agent())
-                .cookie_provider(crate::cookies::jar())
-        };
-        let http = http
-            .connect_timeout(std::time::Duration::from_secs(15))
-            // Requests to a host share one HTTP/2 connection. While some are
-            // waiting, a ping that goes unanswered closes it, so the next
-            // request opens a new one rather than waiting on a lost one.
-            .http2_keep_alive_interval(std::time::Duration::from_secs(10))
-            .http2_keep_alive_timeout(std::time::Duration::from_secs(10))
-            // Kept open, and pinged, while nothing is asked, as a browser
-            // keeps its connection to Discord: the next channel opened after
-            // a quiet spell doesn't wait for a new TCP and TLS handshake.
-            .http2_keep_alive_while_idle(true)
-            .pool_idle_timeout(std::time::Duration::from_secs(300))
-            .build()
-            .context("could not set up HTTPS")?;
+        let bot = crate::botlogin::is_bot(&token);
+        let http = crate::fresh_http::FreshHttp::new(move || {
+            let http = if bot {
+                crate::net::configure(Client::builder()).user_agent(crate::botlogin::user_agent())
+            } else {
+                crate::net::configure(Client::builder())
+                    .user_agent(client::user_agent())
+                    .cookie_provider(crate::cookies::jar())
+            };
+            http.redirect(redirects())
+                .connect_timeout(std::time::Duration::from_secs(15))
+                // Requests to a host share one HTTP/2 connection. While some
+                // are waiting, a ping that goes unanswered closes it, so the
+                // next request opens a new one rather than waiting on a lost
+                // one.
+                .http2_keep_alive_interval(std::time::Duration::from_secs(10))
+                .http2_keep_alive_timeout(std::time::Duration::from_secs(10))
+                // Kept open, and pinged, while nothing is asked, as a browser
+                // keeps its connection to Discord: the next channel opened
+                // after a quiet spell doesn't wait for a new TCP and TLS
+                // handshake.
+                .http2_keep_alive_while_idle(true)
+                .pool_idle_timeout(std::time::Duration::from_secs(300))
+                .build()
+                .context("could not set up HTTPS")
+        })?;
         let base = match client::test_server() {
             Some(server) => format!("{server}/api/v9"),
             None => API.to_owned(),
@@ -703,6 +802,7 @@ impl Api {
         let read = async {
             let mut response = self
                 .http
+                .now()
                 .get(WEB_APP)
                 .header(header::ACCEPT, "text/html")
                 .send()
@@ -717,18 +817,22 @@ impl Api {
             }
             anyhow::Ok(())
         };
-        match tokio::time::timeout(std::time::Duration::from_secs(10), read).await {
-            Ok(Ok(())) if client::knows_build_number() => {
-                let number = client::known_build_number();
-                let _ =
-                    tokio::task::spawn_blocking(move || crate::cache::keep_build_number(number))
-                        .await;
+        let page = async {
+            match tokio::time::timeout(std::time::Duration::from_secs(10), read).await {
+                Ok(Ok(())) if client::knows_build_number() => {
+                    let number = client::known_build_number();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        crate::cache::keep_build_number(number);
+                    })
+                    .await;
+                }
+                Ok(Ok(())) => tracing::warn!("Discord's web page gave no build number"),
+                Ok(Err(error)) => tracing::warn!(%error, "could not read Discord's web page"),
+                Err(_) => tracing::warn!("Discord's web page didn't load"),
             }
-            Ok(Ok(())) => tracing::warn!("Discord's web page gave no build number"),
-            Ok(Err(error)) => tracing::warn!(%error, "could not read Discord's web page"),
-            Err(_) => tracing::warn!("Discord's web page didn't load"),
-        }
-        self.learn_desktop_version().await;
+        };
+        // Together: a first start, and a sign-in's code, wait for both.
+        tokio::join!(page, self.learn_desktop_version());
     }
 
     /// Reads the desktop app's current version from Discord's update
@@ -754,6 +858,7 @@ impl Api {
         let read = async {
             let answer: Value = self
                 .http
+                .now()
                 .get(url)
                 .send()
                 .await?
@@ -800,11 +905,13 @@ impl Api {
         if crate::botlogin::is_bot(&self.token()) {
             return self
                 .http
+                .now()
                 .request(method, format!("{}{path}", self.base))
                 .header(header::USER_AGENT, crate::botlogin::user_agent());
         }
         let mut request = self
             .http
+            .now()
             .request(method, format!("{}{path}", self.base))
             .header(header::USER_AGENT, client::user_agent());
         for (name, value) in client::client_hints() {
@@ -846,7 +953,7 @@ impl Api {
             let Ok(request) = self.request(Method::GET, "/users/@me").build() else {
                 return false;
             };
-            match self.http.execute(request).await {
+            match self.http.now().execute(request).await {
                 Ok(response) => {
                     let status = response.status();
                     tracing::info!(status = status.as_u16(), attempt, "the login checked");
@@ -1029,7 +1136,8 @@ impl Api {
             }
         }
         let response = self
-            .send_checked(with_json(request, &form), true, false)
+            // Discord takes a captcha's solution once.
+            .send_checked(with_json(request, &form), solved.is_none(), false)
             .await?;
         let status = response.status();
         let answer = body(response).await;
@@ -1234,7 +1342,9 @@ impl Api {
                 request = request.header(name, value);
             }
         }
-        let answer = self.json(with_json(request, &json!({}))).await?;
+        let answer = self
+            .json_unless_solved(with_json(request, &json!({})), solved.is_some())
+            .await?;
         let ticket = answer["ticket"]
             .as_str()
             .context("Discord didn't start the passkey sign-in.")?
@@ -1275,7 +1385,9 @@ impl Api {
                 request = request.header(name, value);
             }
         }
-        let answer = self.json(with_json(request, &body)).await?;
+        let answer = self
+            .json_unless_solved(with_json(request, &body), solved.is_some())
+            .await?;
         login_token(&answer)
     }
 
@@ -1386,7 +1498,10 @@ impl Api {
             }
         }
         let answer = self
-            .json_or_null(with_json(request, &json!({"login": login})))
+            .json_unless_solved(
+                with_json(request, &json!({"login": login})),
+                solved.is_some(),
+            )
             .await?;
         Ok(match answer["method"].as_str() {
             Some("one_time_login") => Forgot::OneTimeLogin,
@@ -1982,10 +2097,45 @@ impl Api {
             .await
     }
 
+    /// Family Center: the account's links and the week's activity.
+    pub(crate) async fn family_center(&self) -> Result<Value> {
+        self.json(self.request(Method::GET, "/family-center/@me"))
+            .await
+    }
+
+    /// The code a parent links this teen's account with.
+    pub(crate) async fn family_link_code(&self) -> Result<Value> {
+        self.json(self.request(Method::GET, "/family-center/@me/link-code"))
+            .await
+    }
+
+    /// Changes a Family Center link, or asks for one.
+    pub(crate) async fn change_family_link(
+        &self,
+        change: &crate::family_center::Change,
+    ) -> Result<()> {
+        let (method, body) = change.asks();
+        self.empty(with_json(
+            self.request(method, "/users/@me/linked-users"),
+            &body,
+        ))
+        .await
+    }
+
     /// The account's standing and violations.
     pub async fn safety_hub(&self) -> Result<Value> {
         self.json(self.request(Method::GET, "/safety-hub/@me"))
             .await
+    }
+
+    /// Gives Discord the public half of this sign-in's verification key, so
+    /// others' clients can tell it's this account's.
+    pub(crate) async fn upload_voice_key(&self, body: &Value) -> Result<()> {
+        self.empty(with_json(
+            self.request(Method::PUT, "/voice/public-keys"),
+            body,
+        ))
+        .await
     }
 
     /// Asks Discord to review a violation, saying why (its appeal signal)
@@ -2048,6 +2198,7 @@ impl Api {
         const LIMIT: u64 = 32 * 1024 * 1024;
         let mut request = self
             .http
+            .now()
             .get(format!("{}/detectables/games-v1.json", crate::ready::cdn()));
         if let Some(etag) = etag {
             request = request.header(header::IF_NONE_MATCH, etag);
@@ -2803,6 +2954,49 @@ impl Api {
         .await
     }
 
+    /// This account's last avatars, at most six: `{avatars: [{id,
+    /// storage_hash, description}]}`.
+    pub(crate) async fn recent_avatars(&self) -> Result<Value> {
+        self.json(self.request(Method::GET, "/users/@me/avatars"))
+            .await
+    }
+
+    /// Takes one of the last avatars off the list, by its id.
+    pub(crate) async fn delete_recent_avatar(&self, id: &str) -> Result<()> {
+        let path = format!("/users/@me/avatars/{}", encode(id));
+        self.empty(self.request(Method::DELETE, &path)).await
+    }
+
+    /// Replaces this account's board with `{widgets: [...]}`; Discord
+    /// answers with the widgets it kept.
+    pub(crate) async fn set_widgets(&self, body: &Value) -> Result<()> {
+        self.empty(with_json(
+            self.request(Method::PUT, "/users/@me/widgets"),
+            body,
+        ))
+        .await
+    }
+
+    /// The games Discord suggests for this account's board:
+    /// `{suggested_games: [id], suggested_wishlist_games: [id]}`.
+    pub(crate) async fn suggested_games(&self) -> Result<Value> {
+        self.json(self.request(Method::GET, "/users/@me/widgets/suggested-games"))
+            .await
+    }
+
+    /// The people Discord suggests as friends: `[{suggested_user, reasons,
+    /// mutual_friends_count, contact_names}]`.
+    pub(crate) async fn friend_suggestions(&self) -> Result<Value> {
+        self.json(self.request(Method::GET, "/friend-suggestions"))
+            .await
+    }
+
+    /// Takes someone off the friend suggestions.
+    pub(crate) async fn dismiss_friend_suggestion(&self, user: &str) -> Result<()> {
+        let path = format!("/friend-suggestions/{}", encode(user));
+        self.empty(self.request(Method::DELETE, &path)).await
+    }
+
     /// What someone did lately, as the client fetches it for their profile's
     /// Activity tab: `{entries: [{content_type, extra, ...}]}`.
     pub async fn outbox(&self, user: &str) -> Result<Value> {
@@ -2925,15 +3119,28 @@ impl Api {
             progress.prepared(length as u64);
         }
         let body = crate::upload_progress::Counted::new(data, progress.cloned());
+        let stalled = crate::upload_progress::stalled(
+            body.given(),
+            length as u64,
+            crate::upload_progress::STALL,
+            crate::upload_progress::ANSWER,
+        );
         // The upload URL is signed, so it takes no login.
-        let response = self
+        let sending = self
             .http
+            .now()
             .put(url)
             .header(header::CONTENT_LENGTH, length)
             .body(reqwest::Body::wrap(body))
-            .send()
-            .await
-            .context("Can't reach Discord's file storage.")?;
+            .send();
+        // However long a file takes, as long as its bytes go.
+        let response = tokio::select! {
+            response = sending => response.context("Can't reach Discord's file storage.")?,
+            () = stalled => {
+                return Err(anyhow::Error::new(Stalled)
+                    .context("Can't reach Discord's file storage."));
+            }
+        };
         if !response.status().is_success() {
             bail!("Discord's file storage answered {}.", response.status());
         }
@@ -3147,19 +3354,22 @@ impl Api {
     }
 
     /// Who reacted to a message with `emoji` (itself, or `name:id` for a
-    /// custom one), as user objects: up to `limit`, by user id, after the
-    /// user `after`. Super reactions aren't among them.
+    /// custom one), or with `burst` gave its super reaction, as user
+    /// objects: up to `limit`, by user id, after the user `after`. See
+    /// <https://docs.discord.com/developers/resources/message#get-reactions>.
     pub async fn reactors(
         &self,
         channel: &str,
         message: &str,
         emoji: &str,
+        burst: bool,
         after: Option<&str>,
         limit: u32,
     ) -> Result<Vec<Value>> {
         let mut path = format!(
-            "/channels/{channel}/messages/{message}/reactions/{}?limit={limit}&type=0",
-            encode(emoji)
+            "/channels/{channel}/messages/{message}/reactions/{}?limit={limit}&type={}",
+            encode(emoji),
+            u8::from(burst)
         );
         if let Some(after) = after {
             let _ = write!(path, "&after={after}");
@@ -3516,6 +3726,16 @@ impl Api {
             .await
     }
 
+    /// Sends `user`, whom Discord suggested, a friend request from the
+    /// suggestions.
+    pub(crate) async fn add_suggested_friend(&self, user: &str) -> Result<()> {
+        let path = format!("/users/@me/relationships/{user}");
+        let body = json!({ "from_friend_suggestion": true });
+        let request = with_json(self.request(Method::PUT, &path), &body);
+        self.empty(request.header("X-Context-Properties", context("Friends")))
+            .await
+    }
+
     /// Accepts the friend request `user` sent this account. Discord wants it
     /// said that a stranger's request is welcome: one from someone with no
     /// friend and no small server in common needs `confirm_stranger_request`,
@@ -3776,7 +3996,7 @@ impl Api {
                 request = request.header(name, value);
             }
         }
-        self.json(request).await
+        self.json_unless_solved(request, solved.is_some()).await
     }
 
     /// The reward code this account claimed for a quest.
@@ -4151,6 +4371,13 @@ impl Api {
         self.json_or_null(self.request(Method::GET, &path)).await
     }
 
+    /// Marks one of a Server Guide's tasks done for this account, by its
+    /// channel.
+    pub async fn complete_new_member_action(&self, guild: &str, channel: &str) -> Result<()> {
+        let path = format!("/guilds/{guild}/new-member-action/{channel}");
+        self.empty(self.request(Method::POST, &path)).await
+    }
+
     /// Withdraws this account's application to join a server, as Discord's
     /// Withdraw does.
     pub async fn withdraw_join_request(&self, guild: &str) -> Result<()> {
@@ -4229,14 +4456,15 @@ impl Api {
     }
 
     /// A page of a server's audit log, newest first: before an entry's id,
-    /// by one user, or of one action, as Audit Log asks; it takes View
-    /// Audit Log.
+    /// by one user, or of one action, as Audit Log asks, or what was done
+    /// to `target` alone, as Mod View asks; it takes View Audit Log.
     pub async fn audit_log(
         &self,
         guild: &str,
         before: Option<&str>,
         user: Option<&str>,
         action: Option<u16>,
+        target: Option<&str>,
     ) -> Result<Value> {
         let mut path = format!("/guilds/{guild}/audit-logs?limit={AUDIT_PAGE}");
         if let Some(before) = before {
@@ -4247,6 +4475,9 @@ impl Api {
         }
         if let Some(action) = action {
             let _ = write!(path, "&action_type={action}");
+        }
+        if let Some(target) = target {
+            let _ = write!(path, "&target_id={}", encode(target));
         }
         self.json(self.request(Method::GET, &path)).await
     }
@@ -4607,10 +4838,26 @@ impl Api {
         .await
     }
 
-    /// Renames a webhook and moves it to another channel.
-    pub async fn edit_webhook(&self, webhook: &str, name: &str, channel: &str) -> Result<Value> {
+    /// Changes a webhook's name, its channel and its `avatar` (a data URI,
+    /// or null for the default): those given, the rest staying as they are.
+    pub async fn edit_webhook(
+        &self,
+        webhook: &str,
+        name: Option<&str>,
+        channel: Option<&str>,
+        avatar: Option<&Value>,
+    ) -> Result<Value> {
         let path = format!("/webhooks/{webhook}");
-        let body = json!({"name": name, "channel_id": channel});
+        let mut body = json!({});
+        if let Some(name) = name {
+            body["name"] = json!(name);
+        }
+        if let Some(channel) = channel {
+            body["channel_id"] = json!(channel);
+        }
+        if let Some(avatar) = avatar {
+            body["avatar"] = avatar.clone();
+        }
         self.json(with_json(self.request(Method::PATCH, &path), &body))
             .await
     }
@@ -5083,7 +5330,7 @@ impl Api {
                 request = request.header(name, value);
             }
         }
-        self.json(request).await
+        self.json_unless_solved(request, solved.is_some()).await
     }
 
     /// A channel object, as `GET /channels/{id}` gives it.
@@ -5320,6 +5567,21 @@ impl Api {
         self.read_file(url, limit).await
     }
 
+    /// Downloads a file as [`Self::download`] does, handing `coming` all
+    /// that came of it so far as each part arrives, so a moving picture's
+    /// first frame can show before the rest is in, and how long the whole
+    /// is when the server told.
+    pub async fn download_coming(
+        &self,
+        url: &str,
+        limit: usize,
+        coming: &mut (dyn FnMut(&[u8], Option<u64>) + Send),
+    ) -> Result<Vec<u8>> {
+        allowed(url)?;
+        let _turn = self.downloads.acquire().await?;
+        self.read_file_coming(url, limit, coming).await
+    }
+
     /// Downloads a file as [`Self::download`] does, without waiting for a
     /// turn: one someone opened, such as the image the viewer shows, which
     /// shouldn't wait behind the previews and avatars a channel asks for.
@@ -5348,6 +5610,18 @@ impl Api {
     /// A file over `limit` is refused as soon as its size is told, not once
     /// that much of it came.
     async fn read_file(&self, url: &str, limit: usize) -> Result<Vec<u8>> {
+        self.read_file_coming(url, limit, &mut |_: &[u8], _: Option<u64>| {})
+            .await
+    }
+
+    /// [`Self::read_file`], handing `coming` what came so far with each
+    /// part, and the length told.
+    async fn read_file_coming(
+        &self,
+        url: &str,
+        limit: usize,
+        coming: &mut (dyn FnMut(&[u8], Option<u64>) + Send),
+    ) -> Result<Vec<u8>> {
         let mut response = self.get_file(url).await?;
         let told = response.content_length();
         if told.is_some_and(|size| size > limit as u64) {
@@ -5359,6 +5633,7 @@ impl Api {
             if data.len() > limit {
                 return Err(TooLarge.into());
             }
+            coming(&data, told);
         }
         Ok(data)
     }
@@ -5389,6 +5664,34 @@ impl Api {
         Ok(size)
     }
 
+    /// Asks for an attachment's link signed anew, once its signature ran out.
+    pub async fn renew_attachment(&self, url: &str) -> Result<String> {
+        let renewed = self.renew_attachments(&[url.to_owned()]).await?;
+        let (_, renewed) = renewed
+            .into_iter()
+            .next()
+            .context("Discord gave no new link")?;
+        Ok(renewed)
+    }
+
+    /// Asks for several attachments' links signed anew in one request, 50 at
+    /// most: each with its new one, those Discord gives.
+    pub async fn renew_attachments(&self, urls: &[String]) -> Result<Vec<(String, String)>> {
+        let body = json!({ "attachment_urls": urls });
+        let request = self.request(Method::POST, "/attachments/refresh-urls");
+        let answer = self.json(with_json(request, &body)).await?;
+        Ok(answer["refreshed_urls"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|link| {
+                let renewed = link["refreshed"].as_str()?;
+                allowed(renewed).ok()?;
+                Some((link["original"].as_str()?.to_owned(), renewed.to_owned()))
+            })
+            .collect())
+    }
+
     /// Asks Discord's CDN or media proxy for a file's bytes from `from`, up
     /// to `to` when given, as a browser asks for the part of a video it
     /// plays: an HTTP Range request. A server that doesn't take ranges sends
@@ -5414,7 +5717,7 @@ impl Api {
             None => format!("bytes={from}-"),
         };
         let response = self
-            .send_file(self.http.get(url).header(header::RANGE, range))
+            .send_file(self.files(url)?.get(url).header(header::RANGE, range))
             .await?;
         let (start, size) = if response.status() == StatusCode::PARTIAL_CONTENT {
             response
@@ -5457,7 +5760,16 @@ impl Api {
 
     /// Asks for a file, giving up if Discord doesn't answer within [`STALL`].
     async fn get_file(&self, url: &str) -> Result<Response> {
-        self.send_file(self.http.get(url)).await
+        self.send_file(self.files(url)?.get(url)).await
+    }
+
+    /// The client the file at `url` is asked for with.
+    fn files(&self, url: &str) -> Result<Client> {
+        if crate::message::unlocked_media(url) && !known(url) {
+            outside(url).cloned()
+        } else {
+            Ok(self.http.now())
+        }
     }
 
     /// Sends a request for a file as [`Self::get_file`] does.
@@ -5526,6 +5838,19 @@ impl Api {
     /// `null`.
     async fn json_or_null(&self, request: RequestBuilder) -> Result<Value> {
         let response = self.execute(request).await?;
+        let body = noted_bytes(response)
+            .await
+            .context("could not read Discord's answer")?;
+        if body.is_empty() {
+            return Ok(Value::Null);
+        }
+        serde_json::from_slice(&body).context("could not understand Discord's answer")
+    }
+
+    /// [`Self::json_or_null`], sent again after a 429 only when no captcha's
+    /// solution goes with it (`solved`): Discord takes a solution once.
+    async fn json_unless_solved(&self, request: RequestBuilder, solved: bool) -> Result<Value> {
+        let response = self.send_request(request, !solved).await?;
         let body = noted_bytes(response)
             .await
             .context("could not read Discord's answer")?;
@@ -5604,7 +5929,11 @@ impl Api {
             match crate::botlogin::verdict(method.as_str(), &path) {
                 crate::botlogin::Verdict::Send => {}
                 crate::botlogin::Verdict::Refuse => {
-                    tracing::debug!(%method, %path, "not asked as a bot");
+                    tracing::debug!(
+                        %method,
+                        path = %crate::devtools::redact_path(&path),
+                        "not asked as a bot"
+                    );
                     return Err(crate::botlogin::BotOnly.into());
                 }
                 crate::botlogin::Verdict::Done => {
@@ -5651,6 +5980,8 @@ impl Api {
             let response = client
                 .execute(request)
                 .await
+                // Its address may hold a gift's code or a webhook's token.
+                .map_err(reqwest::Error::without_url)
                 .context("Can't reach Discord.");
             let mut response = match response {
                 Ok(response) => response,
@@ -5686,6 +6017,8 @@ impl Api {
                 .extensions_mut()
                 .insert(crate::devtools::RequestId(noted));
             let status = response.status();
+            // For the log, without gifts' codes and tokens.
+            let path = crate::devtools::redact_path(&path);
             tracing::info!(
                 method = %method,
                 host = %host,
@@ -5810,6 +6143,15 @@ pub fn lasting_refusal(error: &anyhow::Error) -> bool {
     })
 }
 
+/// Whether Discord won't let this account have what was asked (403).
+pub fn forbidden(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<Refused>()
+            .is_some_and(|Refused(status)| *status == StatusCode::FORBIDDEN)
+    })
+}
+
 /// Whether a link is one of the click trackers Discord's emails send their
 /// buttons through: an HTTPS address on one of Discord's own hosts, or on
 /// the mail service's that Discord's emails use.
@@ -5910,6 +6252,9 @@ fn refusal(status: StatusCode, body: &Value) -> anyhow::Error {
         ),
         (_, Some(TOO_MANY_SERVERS)) => {
             anyhow!("You're in as many servers as Discord allows. Leave one to join another.")
+        }
+        (_, Some(TOO_MANY_PINS)) => {
+            anyhow!("This channel has as many pinned messages as Discord allows. Unpin one first.")
         }
         (_, Some(SERVER_FULL)) => anyhow!("This server is full."),
         (_, Some(INVITES_PAUSED)) => anyhow!("This server has paused invites."),
@@ -6040,6 +6385,8 @@ const GIFT_SUBSCRIPTION_INCOMPATIBLE: u64 = 100023;
 const GIFT_INVOICE_OPEN: u64 = 100024;
 const INVITES_PAUSED: u64 = 40069;
 const UNKNOWN_EVENT: u64 = 10070;
+/// A channel with as many pinned messages as it takes.
+const TOO_MANY_PINS: u64 = 30003;
 /// Forwarding a message whose content this account can't read.
 const FORWARD_UNREADABLE: u64 = 160014;
 const MISSING_PERMISSIONS: u64 = 50013;
@@ -6059,12 +6406,14 @@ fn encoded_context(context: &Value) -> String {
 }
 
 /// A new message's body as Discord's client sends it, before attachments
-/// and a reply.
+/// and a reply. With `enforce_nonce`, one sent again because its answer was
+/// lost isn't posted twice: Discord gives back the one it has.
 fn message_body(content: &str, nonce: &str) -> Value {
     json!({
         "mobile_network_type": "unknown",
         "content": content,
         "nonce": nonce,
+        "enforce_nonce": true,
         "tts": false,
         "flags": 0,
     })
@@ -6179,24 +6528,50 @@ fn encode(segment: &str) -> String {
     encoded
 }
 
-/// Refuses a file from anywhere but Discord's CDN and media proxy, the GIF
-/// providers and games' pictures, or the test server.
+/// Refuses a file from anywhere but where [`known`] says, or a site Unlock
+/// Embeds shows a picture or video of ([`outside`]).
 fn allowed(url: &str) -> Result<()> {
-    let test_file = client::test_server()
-        .and_then(|server| url.strip_prefix(server))
-        .is_some_and(|path| path.starts_with('/'));
-    if !discord_file(url)
-        && !test_file
-        && !crate::gifs::provider_media(url)
-        && !crate::activity::outside_picture(url)
-        && !crate::message::unlocked_media(url)
-        && !crate::people_plus::picture_allowed(url)
-        && !crate::larp::picture_allowed(url)
-        && !crate::emojiplus_hosts::picture_allowed(url)
-    {
+    if !known(url) && !crate::message::unlocked_media(url) {
         bail!("not a Discord file");
     }
     Ok(())
+}
+
+/// Whether `url` is on Discord's CDN or media proxy, one of the GIF
+/// providers' or games' pictures, or the test server's.
+fn known(url: &str) -> bool {
+    let test_file = client::test_server()
+        .and_then(|server| url.strip_prefix(server))
+        .is_some_and(|path| path.starts_with('/'));
+    test_file
+        || discord_file(url)
+        || crate::gifs::provider_media(url)
+        || crate::activity::outside_picture(url)
+        || crate::people_plus::picture_allowed(url)
+        || crate::larp::picture_allowed(url)
+        || crate::emojiplus_hosts::picture_allowed(url)
+}
+
+/// The client for a site a message names, which Unlock Embeds shows a
+/// picture or video of: without Discord's cookies, and only to the internet
+/// (`safe_fetch.rs`), as anyone who can write here chooses the address.
+fn outside(url: &str) -> Result<&'static Client> {
+    static CLIENT: std::sync::OnceLock<Option<Client>> = std::sync::OnceLock::new();
+    let parsed = reqwest::Url::parse(url).context("not a web address")?;
+    if !crate::safe_fetch::public_url(&parsed) {
+        bail!(crate::safe_fetch::LOCAL);
+    }
+    CLIENT
+        .get_or_init(|| {
+            crate::safe_fetch::builder(5)
+                .user_agent(client::user_agent())
+                .connect_timeout(std::time::Duration::from_secs(15))
+                .https_only(true)
+                .build()
+                .ok()
+        })
+        .as_ref()
+        .context("could not set up HTTPS")
 }
 
 /// Whether `url` is on Discord's CDN or its media proxy, which serves
@@ -6281,6 +6656,48 @@ mod desktop_version_tests {
 
 #[cfg(test)]
 mod tests {
+    /// A request to the API stays on its host, over HTTPS; a file's may go
+    /// to another.
+    #[test]
+    fn a_request_with_the_login_is_redirected_on_its_own_host_only() {
+        let url = |link: &str| reqwest::Url::parse(link).unwrap();
+        let api = url("https://discord.com/api/v9/users/@me");
+        let same = url("https://discord.com/api/v10/users/@me");
+        assert!(super::follows(&api, &api, &same));
+        assert!(!super::follows(
+            &api,
+            &api,
+            &url("https://example.com/api/v9")
+        ));
+        assert!(!super::follows(
+            &api,
+            &api,
+            &url("http://discord.com/api/v9")
+        ));
+        assert!(!super::follows(
+            &api,
+            &same,
+            &url("https://discord.com:8443/")
+        ));
+        let local = url("http://127.0.0.1:9000/api/v9/users/@me");
+        assert!(super::follows(
+            &local,
+            &local,
+            &url("http://127.0.0.1:9000/api")
+        ));
+        let picture = url("https://cdn.discordapp.com/a.png");
+        assert!(super::follows(
+            &picture,
+            &picture,
+            &url("https://example.com/a.png")
+        ));
+        assert!(!super::follows(
+            &picture,
+            &picture,
+            &url("http://example.com/a.png")
+        ));
+    }
+
     /// The click trackers Discord's emails send their buttons through are
     /// asked where they lead; any other site's link never is.
     #[test]
@@ -6293,6 +6710,63 @@ mod tests {
         assert!(!tracked("https://discord.com.evil.example/ls/click"));
         assert!(!tracked("https://evildiscord.com/ls/click"));
         assert!(!tracked("https://example.com/?next=discord.com"));
+    }
+
+    /// Only a request nothing answered is lost: one that found nobody to
+    /// connect to for certain, one whose connection closed perhaps.
+    #[tokio::test]
+    async fn a_request_with_no_connection_is_lost_and_a_refused_one_isnt() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/a.png", listener.local_addr().unwrap());
+        let api = super::Api::anonymous().unwrap();
+        tokio::spawn(async move {
+            // Hangs up on the first request, and then nobody listens.
+            let (socket, _) = listener.accept().await.unwrap();
+            drop(listener);
+            drop(socket);
+        });
+        let request = || async {
+            anyhow::Context::context(
+                api.http.now().get(&url).send().await,
+                "Can't reach Discord.",
+            )
+            .unwrap_err()
+        };
+        assert_eq!(super::lost(&request().await), Some(super::Lost::Unsure));
+        assert_eq!(super::lost(&request().await), Some(super::Lost::Unreached));
+        let slow = super::SlowDown(std::time::Duration::from_secs(1));
+        assert_eq!(super::lost(&anyhow::Error::new(slow)), None);
+        assert_eq!(super::lost(&anyhow::anyhow!("Missing Permissions")), None);
+        // While its files went, no message was posted.
+        let stalled = super::unposted(anyhow::Error::new(super::Stalled).context("No storage."));
+        assert_eq!(stalled.to_string(), "No storage.");
+        assert_eq!(super::lost(&stalled), Some(super::Lost::Upload));
+        let refused = super::unposted(anyhow::anyhow!("Too large."));
+        assert_eq!(super::lost(&refused), None);
+    }
+
+    /// An answer that breaks off halfway leaves it unsure whether Discord
+    /// did what was asked.
+    #[tokio::test]
+    async fn an_answer_cut_short_is_lost() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut api = super::Api::anonymous().unwrap();
+        api.base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut chunk = [0; 4096];
+            let _ = socket.read(&mut chunk).await.unwrap();
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{\"id\"")
+                .await
+                .unwrap();
+        });
+        let error = api
+            .json(api.request(super::Method::GET, "/x"))
+            .await
+            .unwrap_err();
+        assert_eq!(super::lost(&error), Some(super::Lost::Unsure));
     }
 
     /// A Discord on this computer that refuses `/x` with a 401 of no code
@@ -6506,6 +6980,74 @@ mod tests {
         }
     }
 
+    /// A message sent again after its answer was lost isn't posted twice.
+    #[test]
+    fn a_message_goes_with_its_nonce_enforced() {
+        let body = super::message_body("hi", "7");
+        assert_eq!(body["nonce"], "7");
+        assert_eq!(body["enforce_nonce"], true);
+    }
+
+    /// Discord takes a captcha's solution once: a 429 sends the request
+    /// again only without one.
+    #[tokio::test]
+    async fn a_captchas_solution_goes_once() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut read = vec![];
+                // The body ends with its JSON's brace.
+                while !read.ends_with(b"}") {
+                    let mut chunk = [0; 4096];
+                    let got = socket.read(&mut chunk).await.unwrap();
+                    assert!(got > 0, "the request was cut short");
+                    read.extend_from_slice(&chunk[..got]);
+                }
+                count.fetch_add(1, Ordering::Relaxed);
+                let body = r#"{"message":"Slow down","retry_after":0.01,"global":false}"#;
+                let answer = format!(
+                    "HTTP/1.1 429 Too Many Requests\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        let mut api = super::Api::anonymous().unwrap();
+        api.base = format!("http://{address}/api/v9");
+        let captcha = crate::captcha::Captcha::from_body(&serde_json::json!({
+            "captcha_key": ["captcha-required"],
+            "captcha_service": "hcaptcha",
+            "captcha_sitekey": "site",
+        }))
+        .unwrap();
+        let context = serde_json::json!({});
+        let solved = Some((&captcha, "solution"));
+        assert!(
+            api.accept_invite("code", "session", &context, solved)
+                .await
+                .is_err()
+        );
+        assert_eq!(asked.load(Ordering::Relaxed), 1);
+        assert!(
+            api.accept_invite("code", "session", &context, None)
+                .await
+                .is_err()
+        );
+        assert_eq!(asked.load(Ordering::Relaxed), 3);
+    }
+
     /// What reaches the server when a tag is chosen and when it's taken off.
     #[tokio::test]
     async fn a_server_tag_goes_to_its_own_endpoint() {
@@ -6572,6 +7114,21 @@ mod tests {
     }
 
     #[test]
+    fn an_outside_picture_never_comes_from_this_network() {
+        for home in [
+            "https://127.0.0.1/a.png",
+            "https://192.168.1.1/a.png",
+            "https://localhost/a.png",
+            "a.png",
+        ] {
+            assert!(super::outside(home).is_err(), "{home}");
+        }
+        assert!(super::outside("https://example.com/a.png").is_ok());
+        assert!(super::known("https://cdn.discordapp.com/a/b.png"));
+        assert!(!super::known("https://example.com/a.png"));
+    }
+
+    #[test]
     fn downloads_only_from_discord() {
         assert!(super::discord_file(
             "https://cdn.discordapp.com/attachments/1/2/a.png"
@@ -6608,6 +7165,12 @@ mod tests {
         assert_eq!(
             refusal(StatusCode::BAD_REQUEST, &unreadable).to_string(),
             "You can't forward a message whose content you can't read."
+        );
+
+        let pins = json!({"code": 30003, "message": "Maximum number of pins reached for the channel (50)"});
+        assert_eq!(
+            refusal(StatusCode::BAD_REQUEST, &pins).to_string(),
+            "This channel has as many pinned messages as Discord allows. Unpin one first."
         );
 
         let denied = json!({"code": 50013, "message": "Missing Permissions"});

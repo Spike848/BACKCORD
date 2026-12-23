@@ -19,7 +19,7 @@ default = ["discord"]
 # Matrix: sign-in, encrypted rooms and MatrixRTC voice.
 matrix = ["dep:keyring", "dep:matrix-sdk", "dep:matrix-sdk-ui", "dep:matrix-sdk-crypto", "dep:matrix-rtc-livekit", "dep:matrix-rtc-core", "dep:matrix-rtc-media", "dep:mime", "dep:url"]
 # Discord through the account linked on this device; see docs/discord/README.md.
-discord = ["dep:mlua", "dep:toml", "dep:reqwest", "dep:backcord-discord", "dep:rand", "dep:base64", "dep:nnnoiseless", "dep:deep_filter", "dep:ndarray", "dep:x264-src", "dep:ffmpeg-src", "dep:thorvg-sys"]
+discord = ["dep:mlua", "dep:toml", "dep:reqwest", "dep:base64", "dep:nnnoiseless", "dep:deep_filter", "dep:ndarray", "dep:x264-src", "dep:ffmpeg-src", "dep:thorvg-sys"]
 # Sample states other crates' tests start from, such as a Discord server
 # whose member menu they check; and meters that open no microphone, so the
 # window's tests never read the one of whoever runs them.
@@ -60,7 +60,7 @@ livekit.workspace = true
 ndarray = { version = "0.17", optional = true }
 # RNNoise, a Rust port: Discord voice's other noise suppressor, to compare.
 nnnoiseless = { version = "0.5.2", default-features = false, optional = true }
-rand = { version = "0.9", optional = true }
+rand = "0.9"
 # The stream worker hands video frames to the UI through a shared mapping.
 memmap2 = "0.9"
 # Encrypted Archives, in Security: a file packed in a ZIP encrypted with
@@ -88,13 +88,15 @@ pulldown-cmark = { version = "0.13", default-features = false }
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-backcord-discord = { path = "../backcord-discord", optional = true }
+# Not optional: the chat model shares its types (activities, the App
+# Directory, call statistics) with every build, Matrix alone too.
+backcord-discord = { path = "../backcord-discord" }
 # Go Live's and the camera's H264 encoder, built from source; see native/h264.c.
 x264-src = { path = "../../vendor/x264-src", optional = true }
 # Go Live's hardware encoders, FFmpeg's, built from source; see native/hwenc.c.
 ffmpeg-src = { path = "../../vendor/ffmpeg-src", optional = true }
 tempfile.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["process"] }
 # The composer's spellcheck reads Hunspell's dictionaries where the system
 # has no spell checker of its own (`spelling.rs`).
 spellbook = "0.4"
@@ -142,9 +144,15 @@ windows = { version = "0.62", features = [
     "Storage_Streams",
     "Win32_Foundation",
     "Win32_Globalization",
+    # Watched streams decoded on the graphics card (decode/gpu.rs).
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
     "Win32_Media_KernelStreaming",
+    "Win32_Media_MediaFoundation",
     "Win32_Media_Multimedia",
     "Win32_NetworkManagement_IpHelper",
     "Win32_Security",
@@ -152,19 +160,24 @@ windows = { version = "0.62", features = [
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Console",
     "Win32_System_Diagnostics_ToolHelp",
+    # The workers' own limits (confine.rs).
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Performance",
     "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_System_Variant",
     "Win32_UI_HiDpi",
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
-# Microphone VST Plugins' editor windows (`mr1_vst.rs`) and Quiet Call's
-# thread (`mr1_quiet.rs`), with the features
+# Microphone VST Plugins' editor windows (`mr1_vst.rs`), Quiet Call's
+# thread (`mr1_quiet.rs`) and Windows' folders and links
+# (`system_program.rs`), with the features
 # the app's own windows already build.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # What `#[implement]` expands to names it.
 windows-core = "0.62"
 # Waiting on Windows' media controls' answers (`IAsyncOperation::join`).

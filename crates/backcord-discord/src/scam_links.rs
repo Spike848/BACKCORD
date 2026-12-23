@@ -141,15 +141,17 @@ async fn fetch() -> anyhow::Result<String> {
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(60))
         .build()?;
-    let bytes = client
+    let mut answer = client
         .get(SOURCE)
         .send()
         .await
         .context("GitHub didn't answer")?
-        .error_for_status()?
-        .bytes()
-        .await?;
-    anyhow::ensure!(bytes.len() <= MOST, "the list is too big");
+        .error_for_status()?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = answer.chunk().await? {
+        anyhow::ensure!(bytes.len() + chunk.len() <= MOST, "the list is too big");
+        bytes.extend_from_slice(&chunk);
+    }
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 

@@ -6,7 +6,7 @@
 use backcord_core::{application::Action, chat::RelationshipChange};
 use iced::{
     Alignment, Element, Length,
-    widget::{column, row, text},
+    widget::{column, row},
 };
 
 use super::{AccountEvent, account_message};
@@ -15,7 +15,6 @@ use crate::{
     app::Message,
     controls::{Kind, action},
     ctx::{Cx, Request, Screen},
-    fonts::BOLD,
     form::{self},
     people::StatusInk,
     pictures::Icon,
@@ -32,9 +31,18 @@ impl Settings {
                 cx.request(Request::Close(Screen::Settings));
                 Action::OpenStatusEditor
             }
-            AccountEvent::SignOut => {
+            AccountEvent::AskSignOut(asking) => {
+                self.signing_out = asking;
+                return;
+            }
+            AccountEvent::SignOut(keep) => {
+                self.signing_out = false;
                 cx.request(Request::Close(Screen::Settings));
-                Action::Logout
+                if keep {
+                    Action::LogoutKeeping
+                } else {
+                    Action::Logout
+                }
             }
             AccountEvent::Unlink => Action::UnlinkDiscord,
             AccountEvent::Unblock(user) => Action::ChangeRelationship {
@@ -59,7 +67,67 @@ impl Settings {
     }
 }
 
+/// The Sign out dialog's width with its three buttons, on one row where the
+/// window has the room.
+const THREE_BUTTONS: f32 = 540.0;
+
 impl<'a> Page<'a> {
+    /// Asks, before signing out, whether what's kept of the account on this
+    /// computer goes too, while it's asked.
+    pub(in crate::settings) fn sign_out_dialog(self) -> Option<Element<'a, Message>> {
+        if !self.s.signing_out {
+            return None;
+        }
+        let state = self.cx.state;
+        let look = self.cx.look;
+        let theme = look.theme;
+        let tr = backcord_iced_kit::i18n::tr;
+        let cancel = account_message(AccountEvent::AskSignOut(false));
+        let open = !state.busy && state.sending.is_none();
+        let keeps = state.keepable_account().is_some();
+        let mut parts = vec![look.dialog_head(tr("Sign out?"), cancel.clone())];
+        if keeps {
+            parts.push(form::note(
+                theme,
+                tr("Keep this computer's data, and its drafts, bookmarks and scheduled messages are back when you sign in to this account again. The sign-in screen goes on offering it."),
+            ));
+        }
+        parts.push(form::note(
+            theme,
+            tr("Delete it, and they're gone from this computer for good. Your messages on Discord and your other accounts here aren't touched."),
+        ));
+        let mut buttons: Vec<Element<'a, Message>> = vec![
+            action(theme, tr("Cancel"), Kind::Ghost, Some(cancel.clone())).into(),
+            action(
+                theme,
+                tr("Sign out and delete"),
+                Kind::Danger,
+                open.then(|| account_message(AccountEvent::SignOut(false))),
+            )
+            .into(),
+        ];
+        if keeps {
+            buttons.push(
+                action(
+                    theme,
+                    tr("Sign out and keep"),
+                    // Not the accent, which is red in some themes: the one
+                    // red button is the one that deletes.
+                    Kind::Plain,
+                    open.then(|| account_message(AccountEvent::SignOut(true))),
+                )
+                .into(),
+            );
+        }
+        parts.push(backcord_iced_kit::dialog::buttons(buttons));
+        let width = (look.window.width - 48.0).min(if keeps {
+            THREE_BUTTONS
+        } else {
+            backcord_iced_kit::dialog::CONFIRM_WIDTH
+        });
+        Some(look.framed(parts, width, cancel))
+    }
+
     pub(in crate::settings) fn account_page(self) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let state = self.cx.state;
@@ -70,17 +138,19 @@ impl<'a> Page<'a> {
             row![
                 self.cx.face(
                     crate::pictures::Face::new(account.avatar.as_deref(), &account.name, 64.0)
-                        .decoration(state.account_decoration.as_deref(), false)
+                        .decoration(
+                            state
+                                .cosmetics
+                                .decoration(state.account_decoration.as_deref()),
+                            true,
+                        )
                 ),
                 column![
-                    text(account.name.as_str())
-                        .size(20)
-                        .font(BOLD)
-                        .color(theme.text)
-                        .wrapping(text::Wrapping::None),
+                    // As wide as the card has beside the avatar at the least.
+                    self.account_name(20.0, 240.0),
                     self.cx.status_line(
                         &account.status,
-                        StatusInk::under_name(self.cx.look.theme, 1.0)
+                        StatusInk::under_name(self.cx.look.theme, 1.0).playing(true)
                     )
                 ]
                 .spacing(2)
@@ -141,7 +211,7 @@ impl<'a> Page<'a> {
                 theme,
                 backcord_iced_kit::i18n::tr("Back to sign in"),
                 Kind::Plain,
-                Some(account_message(AccountEvent::SignOut)),
+                Some(account_message(AccountEvent::SignOut(false))),
             )
             .icon(self.cx.look.icon(Icon::LogOut, 18, ink))
         } else {
@@ -150,7 +220,7 @@ impl<'a> Page<'a> {
                 backcord_iced_kit::i18n::tr("Sign out"),
                 Kind::Danger,
                 (!state.busy && state.sending.is_none())
-                    .then_some(account_message(AccountEvent::SignOut)),
+                    .then_some(account_message(AccountEvent::AskSignOut(true))),
             )
             .icon(self.cx.look.icon(
                 Icon::LogOut,

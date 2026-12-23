@@ -91,6 +91,8 @@ pub struct Scanner {
     pub selected: BTreeSet<String>,
     /// Clear history asks first.
     clearing: bool,
+    /// Purge selected asks first.
+    purging: bool,
     /// What the last Purge selected left out.
     note: Option<String>,
     /// Presence Lab's, Mutual Scanner's and Stalking's parts.
@@ -220,6 +222,10 @@ pub fn apply(prefs: &Prefs) {
 
 /// Changes a setting, keeps it in `layout.json` and hands it to the core.
 pub fn set(setting: Setting, cx: &mut Cx<'_>) {
+    let protects = matches!(
+        setting,
+        Setting::ProtectDms(_) | Setting::Channels(_) | Setting::Users(_)
+    );
     let prefs = &mut cx.layout.prefs;
     match setting {
         Setting::Record(on) => {
@@ -296,6 +302,10 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
         }
     }
     apply(&cx.layout.prefs);
+    // Media Only and Text Only stop at once in a chat protected now.
+    if protects && crate::auto_purge::stop_protected(cx.client, &cx.layout.prefs) {
+        cx.touch();
+    }
 }
 
 /// What a purge leaves alone, as `prefs` say.
@@ -327,7 +337,9 @@ pub enum Event {
     Pick(String),
     /// Every message on the page shown picked, or let go.
     PickShown(bool),
+    /// Purge selected, which asks first, and its answer.
     Purge,
+    ConfirmPurge(bool),
     /// Cancel the purge going on.
     Stop,
     Clear,
@@ -424,7 +436,13 @@ pub fn update(scanner: &mut Scanner, event: Event, cx: &mut Cx<'_>) -> Task<Mess
                 }
             }
         }
-        Event::Purge => purge(scanner, cx),
+        Event::Purge => scanner.purging = true,
+        Event::ConfirmPurge(go) => {
+            scanner.purging = false;
+            if go {
+                purge(scanner, cx);
+            }
+        }
         Event::Stop => cx.dispatch(Action::StopPurgeSent),
         Event::Clear => scanner.clearing = true,
         Event::ConfirmClear(clear) => {
@@ -773,6 +791,33 @@ fn history<'a>(scanner: &'a Scanner, cx: Ctx<'a>) -> Element<'a, Message> {
             .spacing(12)
             .align_y(Alignment::Center),
         );
+        if scanner.purging && !running && !scanner.selected.is_empty() {
+            body = body.push(form::note_in(
+                t(format!(
+                    "Delete the {} selected messages from Discord? The protected ones stay. This can't be undone.",
+                    scanner.selected.len()
+                )),
+                theme.text,
+            ));
+            body = body.push(form::buttons([
+                action(
+                    theme,
+                    tr("Cancel"),
+                    Kind::Plain,
+                    Some(message(Event::ConfirmPurge(false))),
+                )
+                .small()
+                .into(),
+                action(
+                    theme,
+                    tr("Delete"),
+                    Kind::Danger,
+                    Some(message(Event::ConfirmPurge(true))),
+                )
+                .small()
+                .into(),
+            ]));
+        }
         for group in groups(&shown, scanner, cx) {
             body = body.push(group);
         }
@@ -905,10 +950,14 @@ fn record_row<'a>(
     if record.reply.is_some() {
         tags.push(tr("In reply").to_owned());
     }
-    let preview = if record.preview.is_empty() {
-        tr("(no text)")
+    let preview: std::borrow::Cow<'a, str> = if record.preview.is_empty() {
+        tr("(no text)").into()
+    } else if record.content.contains('<') {
+        // Its emoji and mentions by name, before it's cut.
+        let written = cx.app.written(record.guild.as_deref(), &record.content);
+        backcord_core::send_trail::preview(&written).into()
     } else {
-        record.preview.as_str()
+        record.preview.as_str().into()
     };
     let face = row![
         cx.look.checkbox(picked, false),

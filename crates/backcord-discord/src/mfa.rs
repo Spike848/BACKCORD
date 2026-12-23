@@ -134,6 +134,19 @@ impl std::fmt::Display for Required {
 
 impl std::error::Error for Required {}
 
+/// The person cancelled a prompt: the error of the request that waited on
+/// it, which tells a row of them to stop rather than ask again.
+#[derive(Clone, Copy, Debug)]
+pub struct Cancelled;
+
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Two-factor authentication was cancelled.")
+    }
+}
+
+impl std::error::Error for Cancelled {}
+
 tokio::task_local! {
     /// The token `POST /mfa/finish` gave, for the requests a confirmed
     /// action sends again.

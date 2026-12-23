@@ -94,7 +94,7 @@ impl<'a> View<'a> {
         let shown = explore.shown();
         let mut list = column![].spacing(8);
         if explore.servers.is_empty() && explore.loading {
-            list = list.push(form::note(theme, tr("Loading the servers...")));
+            list = list.push(form::coming(theme, tr("Loading the servers...")));
         } else if let Some(error) = explore
             .error
             .as_ref()
@@ -103,7 +103,7 @@ impl<'a> View<'a> {
             list = list
                 .push(form::note_in(
                     backcord_iced_kit::i18n::t(error),
-                    theme.danger,
+                    theme.danger_text,
                 ))
                 .push(action(
                     theme,
@@ -262,7 +262,7 @@ impl<'a> View<'a> {
             words = words.push(
                 text(backcord_iced_kit::i18n::t(error))
                     .size(12)
-                    .color(theme.danger)
+                    .color(theme.danger_text)
                     .width(Length::Fill),
             );
         }

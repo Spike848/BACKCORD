@@ -6,14 +6,19 @@
 //! their connection here, in TLS to an `https://` proxy as reqwest does. A call's sound
 //! and video go over UDP straight to Discord's voice servers, or through a
 //! SOCKS5 server's UDP relay with Voice Relay (`mr1_relay.rs`). Set once as BACKCORD starts: a change takes effect on the
-//! next start.
+//! next start. A proxy or tunnel that is on and can't be used closes the
+//! network instead ([`block`]): nothing goes straight behind the person's back.
+//! Web views go the same way, at a door of theirs ([`web_way`]).
 
 use std::{
     collections::HashMap,
     io,
-    net::{IpAddr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     pin::Pin,
-    sync::{Arc, Mutex, OnceLock, RwLock},
+    sync::{
+        Arc, Mutex, OnceLock, RwLock, Weak,
+        atomic::{AtomicBool, AtomicU16, Ordering},
+    },
     task::{Context, Poll},
     time::{Duration, Instant},
 };
@@ -22,18 +27,30 @@ use rustls::{ClientConfig, pki_types::ServerName};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
     net::TcpStream,
+    sync::oneshot,
 };
 
 /// The proxy's address, such as `socks5://127.0.0.1:1080`, and the
 /// DNS-over-HTTPS server's (its JSON API), when set.
 static PROXY: RwLock<Option<String>> = RwLock::new(None);
 static DOH: RwLock<Option<String>> = RwLock::new(None);
+/// Whether the network is closed ([`block`]).
+static BLOCKED: AtomicBool = AtomicBool::new(false);
+/// The proxy of a closed network, which nothing answers at.
+const DEAD: &str = "http://127.0.0.1:9";
+/// What a connection refused by a closed network says.
+const CLOSED: &str = "the proxy or tunnel set in BACKCORD isn't working, so nothing connects";
 
 /// Sets the proxy and the encrypted DNS server every connection from now on
 /// goes through; none for straight connections and the system's lookups. A
-/// proxy that isn't one [`valid_proxy`] takes is left out.
+/// proxy that isn't one [`valid_proxy`] takes closes the network.
 pub fn set(proxy: Option<String>, doh: Option<String>) {
-    let proxy = proxy.filter(|proxy| valid_proxy(proxy));
+    if proxy.as_deref().is_some_and(|proxy| !valid_proxy(proxy)) {
+        block();
+    }
+    let proxy = proxy
+        .filter(|proxy| valid_proxy(proxy))
+        .map(|proxy| names_at_proxy(&proxy));
     let doh = doh.filter(|doh| doh.starts_with("https://"));
     tracing::info!(
         proxy = proxy.is_some(),
@@ -44,6 +61,46 @@ pub fn set(proxy: Option<String>, doh: Option<String>) {
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = proxy;
     *DOH.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = doh;
+}
+
+/// `proxy` with its names looked up at the proxy: `socks5://` has reqwest
+/// look each host up on this computer first, which tells the network's DNS
+/// where BACKCORD goes; `socks5h://` hands the proxy the name.
+fn names_at_proxy(proxy: &str) -> String {
+    const LOCAL: &str = "socks5://";
+    let proxy = proxy.trim();
+    match proxy.get(..LOCAL.len()) {
+        Some(scheme) if scheme.eq_ignore_ascii_case(LOCAL) => {
+            format!("socks5h://{}", &proxy[LOCAL.len()..])
+        }
+        _ => proxy.to_owned(),
+    }
+}
+
+/// Closes the network until BACKCORD starts again: the proxy or tunnel the
+/// person turned on can't be used, and going straight would show their
+/// network what they hid from it. Every request and WebSocket fails.
+pub fn block() {
+    BLOCKED.store(true, Ordering::Relaxed);
+}
+
+/// Whether the network is closed ([`block`]).
+pub fn blocked() -> bool {
+    BLOCKED.load(Ordering::Relaxed)
+}
+
+/// Whether connections go through a proxy or tunnel, or nowhere as it can't
+/// be used: what BACKCORD can't send that way is refused, or asked about.
+pub fn proxied() -> bool {
+    blocked() || proxy().is_some()
+}
+
+/// An error while the network is closed, for what connects by itself.
+pub(crate) fn open_network() -> io::Result<()> {
+    if blocked() {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, CLOSED));
+    }
+    Ok(())
 }
 
 pub(crate) fn proxy() -> Option<String> {
@@ -57,6 +114,51 @@ fn doh() -> Option<String> {
     DOH.read()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone()
+}
+
+/// How a stream's worker or a chat window, a process of its own with its own
+/// connection to Discord, is told how this one connects ([`for_worker`]).
+pub const WORKER_ENV: &str = "BACKCORD_WORKER_NETWORK";
+
+/// The proxy, the encrypted DNS and Voice Relay as set here, for a worker's
+/// environment; none while everything goes straight.
+pub fn for_worker() -> Option<String> {
+    let (proxy, doh, (mode, server)) = (proxy(), doh(), crate::mr1_relay::setting());
+    if proxy.is_none() && doh.is_none() && mode == "off" && !blocked() {
+        return None;
+    }
+    Some(
+        serde_json::json!({
+            "proxy": proxy,
+            "doh": doh,
+            "relay": mode,
+            "relay_server": server,
+            "blocked": blocked(),
+        })
+        .to_string(),
+    )
+}
+
+/// A stream's worker or a chat window: connects as the BACKCORD that started
+/// it does. One
+/// that can't read how connects nowhere.
+pub fn worker_from_env() {
+    let Ok(told) = std::env::var(WORKER_ENV) else {
+        return;
+    };
+    let Ok(told) = serde_json::from_str::<serde_json::Value>(&told) else {
+        block();
+        return;
+    };
+    let word = |key: &str| told[key].as_str().map(str::to_owned);
+    if told["blocked"].as_bool().unwrap_or(false) {
+        block();
+    }
+    set(word("proxy"), word("doh"));
+    crate::mr1_relay::set_from(
+        told["relay"].as_str().unwrap_or("off"),
+        word("relay_server"),
+    );
 }
 
 /// Whether `address` is a proxy BACKCORD can use: `http://`, `https://`,
@@ -74,20 +176,261 @@ pub fn valid_proxy(address: &str) -> bool {
 /// Hardening's request firewall (`firewall.rs`) first while it or the
 /// request log is on. Only then: any proxy added turns off reqwest's use
 /// of the system's, which BACKCORD otherwise keeps.
-pub(crate) fn configure(mut builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+pub(crate) fn configure(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    configure_as(builder, proxy().as_deref(), blocked())
+}
+
+/// [`configure`] with `address` as the proxy, or with the network closed.
+fn configure_as(
+    mut builder: reqwest::ClientBuilder,
+    address: Option<&str>,
+    closed: bool,
+) -> reqwest::ClientBuilder {
+    if closed {
+        return builder.proxy(dead());
+    }
     if crate::firewall::hooked() {
         builder = builder.proxy(crate::firewall::proxy());
     }
-    if let Some(address) = proxy() {
-        match reqwest::Proxy::all(address.trim()) {
-            Ok(proxy) => builder = builder.proxy(proxy),
-            Err(error) => tracing::warn!(%error, "BACKCORD can't use that proxy"),
-        }
+    if let Some(address) = address {
+        builder = builder.proxy(reqwest::Proxy::all(address.trim()).unwrap_or_else(|error| {
+            tracing::warn!(%error, "BACKCORD can't use that proxy; nothing connects");
+            dead()
+        }));
     }
     if doh().is_some() {
         builder = builder.dns_resolver(Arc::new(Doh));
     }
     builder
+}
+
+/// The proxy nothing answers at, so a request fails instead of going
+/// straight.
+fn dead() -> reqwest::Proxy {
+    reqwest::Proxy::all(DEAD).expect("a fixed address")
+}
+
+/// A client's builder for requests that aren't the account's, such as the
+/// update check's: with what [`configure`] sets, over HTTPS alone, also
+/// where a redirect leads.
+pub fn https_client() -> reqwest::ClientBuilder {
+    // It can be made before any other request has chosen rustls' provider.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    configure(reqwest::Client::builder()).https_only(true)
+}
+
+/// How a web view connects ([`web_way`]); kept for as long as the view lives.
+pub struct WebWay {
+    /// What to add to the browser's arguments, with a space before it: none
+    /// for a straight connection.
+    pub arguments: String,
+    /// The door it goes through, which closes with the last view.
+    _door: Option<Arc<Door>>,
+}
+
+/// The way a web view opened now connects: straight, or through the proxy,
+/// at a door on this computer, as Chromium signs in to no SOCKS5 proxy. An
+/// error while the network is closed, or when the door can't open; the view
+/// then mustn't.
+pub fn web_way() -> io::Result<WebWay> {
+    static OPEN: Mutex<Weak<Door>> = Mutex::new(Weak::new());
+    /// The door's port, the same for the whole run where it can be: WebView2
+    /// takes no other arguments while its last browser is still ending.
+    static PORT: AtomicU16 = AtomicU16::new(0);
+    open_network()?;
+    let Some(proxy) = proxy() else {
+        return Ok(WebWay {
+            arguments: String::new(),
+            _door: None,
+        });
+    };
+    let mut open = OPEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let door = if let Some(door) = open.upgrade() {
+        door
+    } else {
+        let door = Arc::new(Door::open(proxy, PORT.load(Ordering::Relaxed))?);
+        PORT.store(door.port, Ordering::Relaxed);
+        *open = Arc::downgrade(&door);
+        door
+    };
+    Ok(WebWay {
+        arguments: web_arguments(door.port),
+        _door: Some(door),
+    })
+}
+
+/// Chromium's arguments to go through the door at `port` alone: no lookups
+/// of its own, and no WebRTC around it over UDP. It reaches this computer's
+/// own addresses, where the captcha's page is served, without a proxy.
+fn web_arguments(port: u16) -> String {
+    format!(
+        " --proxy-server=socks5://127.0.0.1:{port} \
+         --host-resolver-rules=\"MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost\" \
+         --force-webrtc-ip-handling-policy=disable_non_proxied_udp"
+    )
+}
+
+/// A SOCKS5 server on this computer's loopback address, without a login,
+/// that hands each connection to the proxy: open only while a web view uses
+/// it, and on Windows only to BACKCORD's own ([`crate::web_door`]).
+struct Door {
+    port: u16,
+    /// Dropped to close it.
+    stop: Option<oneshot::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Door {
+    /// Opens it at `port`, or at a free one when that's 0 or taken.
+    fn open(proxy: String, port: u16) -> io::Result<Self> {
+        let bind = |port| std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port));
+        let listener = bind(port).or_else(|_| bind(0))?;
+        listener.set_nonblocking(true)?;
+        let port = listener.local_addr()?.port();
+        let tls = crate::websocket::config().map_err(io::Error::other)?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let (stop, stopped) = oneshot::channel();
+        let thread = std::thread::Builder::new()
+            .name("backcord-web-door".into())
+            .spawn(move || {
+                runtime.block_on(web_door(listener, proxy.into(), tls, stopped));
+                // Its connections end with it; a lookup going on isn't
+                // waited for.
+                runtime.shutdown_background();
+            })?;
+        Ok(Self {
+            port,
+            stop: Some(stop),
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for Door {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        // Waited for, so its port is free again for the next view.
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Takes the web views' connections until `stopped`.
+async fn web_door(
+    listener: std::net::TcpListener,
+    proxy: Arc<str>,
+    tls: Arc<ClientConfig>,
+    mut stopped: oneshot::Receiver<()>,
+) {
+    let port = listener.local_addr().map_or(0, |address| address.port());
+    let listener = match tokio::net::TcpListener::from_std(listener) {
+        Ok(listener) => listener,
+        Err(error) => return tracing::warn!(%error, "the web views' door can't open"),
+    };
+    let mut refused = false;
+    loop {
+        tokio::select! {
+            _ = &mut stopped => return,
+            accepted = listener.accept() => match accepted {
+                Ok((_, from)) if !crate::web_door::is_our_web_view(from, port) => {
+                    // Once, as another program can knock as often as it likes.
+                    if !std::mem::replace(&mut refused, true) {
+                        tracing::warn!("refused a program at the web views' door that isn't ours");
+                    }
+                }
+                Ok((stream, _)) => {
+                    let (proxy, tls) = (proxy.clone(), tls.clone());
+                    tokio::spawn(async move {
+                        if let Err(error) = web_visit(stream, &proxy, tls).await {
+                            tracing::debug!(%error, "a web view's connection ended");
+                        }
+                    });
+                }
+                Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+            },
+        }
+    }
+}
+
+/// One connection of a web view's, through the proxy.
+async fn web_visit(mut inside: TcpStream, proxy: &str, tls: Arc<ClientConfig>) -> io::Result<()> {
+    let _ = inside.set_nodelay(true);
+    let (host, port) =
+        tokio::time::timeout(Duration::from_secs(10), web_ask(&mut inside)).await??;
+    let opened = tokio::time::timeout(Duration::from_secs(30), through(proxy, &host, port, tls))
+        .await
+        .unwrap_or_else(|late| Err(late.into()));
+    let mut outside = match opened {
+        Ok(outside) => outside,
+        Err(error) => {
+            inside.write_all(&web_answer(1)).await?;
+            return Err(error);
+        }
+    };
+    inside.write_all(&web_answer(0)).await?;
+    tokio::io::copy_bidirectional(&mut inside, &mut outside).await?;
+    Ok(())
+}
+
+/// The door's answer to what was asked of it, by SOCKS5's codes: 0 is done.
+fn web_answer(code: u8) -> [u8; 10] {
+    [5, code, 0, 1, 0, 0, 0, 0, 0, 0]
+}
+
+/// Where a SOCKS5 client on `stream` asks to go: a host, an IPv6 address in
+/// brackets, and a port. Only a connection is taken, never SOCKS5's UDP or
+/// listening.
+async fn web_ask<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S) -> io::Result<(String, u16)> {
+    let strange = |what: &str| io::Error::new(io::ErrorKind::InvalidData, what.to_owned());
+    let mut hello = [0u8; 2];
+    stream.read_exact(&mut hello).await?;
+    if hello[0] != 5 {
+        return Err(strange("not SOCKS5"));
+    }
+    let mut ways = vec![0u8; usize::from(hello[1])];
+    stream.read_exact(&mut ways).await?;
+    if !ways.contains(&0) {
+        stream.write_all(&[5, 0xff]).await?;
+        return Err(strange("a login the door has none for"));
+    }
+    stream.write_all(&[5, 0]).await?;
+    let mut head = [0u8; 4];
+    stream.read_exact(&mut head).await?;
+    let host = match head[3] {
+        1 => {
+            let mut ip = [0u8; 4];
+            stream.read_exact(&mut ip).await?;
+            Ipv4Addr::from(ip).to_string()
+        }
+        3 => {
+            let mut length = [0u8; 1];
+            stream.read_exact(&mut length).await?;
+            let mut name = vec![0u8; usize::from(length[0])];
+            stream.read_exact(&mut name).await?;
+            // It can go into an HTTP proxy's CONNECT line: no spaces, no
+            // line ends.
+            if name.is_empty() || !name.iter().all(u8::is_ascii_graphic) {
+                return Err(strange("no host's name"));
+            }
+            String::from_utf8_lossy(&name).into_owned()
+        }
+        4 => {
+            let mut ip = [0u8; 16];
+            stream.read_exact(&mut ip).await?;
+            format!("[{}]", Ipv6Addr::from(ip))
+        }
+        _ => return Err(strange("an address of no known kind")),
+    };
+    let mut port = [0u8; 2];
+    stream.read_exact(&mut port).await?;
+    if head[0] != 5 || head[1] != 1 {
+        stream.write_all(&web_answer(7)).await?;
+        return Err(strange("only connections are taken"));
+    }
+    Ok((host, u16::from_be_bytes(port)))
 }
 
 /// A connection to a host, as [`through`] opens it: plain TCP, or the TLS
@@ -223,25 +566,52 @@ pub(crate) async fn connect_any(host: &str, port: u16) -> io::Result<TcpStream> 
     Err(last)
 }
 
-/// `host`'s addresses: itself if it's one, else from the encrypted DNS
-/// (the system's should it fail), else the system's.
-async fn resolve(host: &str) -> io::Result<Vec<IpAddr>> {
+/// `host`'s addresses: itself if it's one, this computer for its own name,
+/// else from the encrypted DNS when one is set, else the system's. The
+/// system's never stands in for an encrypted DNS that fails: the lookup
+/// would show on the network, or be answered by what the person avoids.
+/// Only the proxy's own name may be the local network's.
+pub(crate) async fn resolve(host: &str) -> io::Result<Vec<IpAddr>> {
     if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
         return Ok(vec![ip]);
     }
-    if let Some(server) = doh() {
-        match lookup(&server, host).await {
+    if let Some(server) = doh().filter(|_| !is_this_computer(host)) {
+        let failed = match lookup(&server, host).await {
             Ok(found) if !found.is_empty() => return Ok(found),
-            Ok(_) => tracing::debug!(host, "the encrypted DNS knows no address"),
+            Ok(_) => io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("the encrypted DNS knows no address for {host}"),
+            ),
             Err(error) => {
                 tracing::warn!(error = format!("{error:#}"), host, "encrypted DNS failed");
+                io::Error::other(format!(
+                    "the encrypted DNS didn't answer for {host}: {error:#}"
+                ))
             }
+        };
+        if !proxy().is_some_and(|proxy| is_host_of(&proxy, host)) {
+            return Err(failed);
         }
     }
     Ok(tokio::net::lookup_host((host, 0))
         .await?
         .map(|address| address.ip())
         .collect())
+}
+
+/// Whether `host` is a name of this computer's own, which no DNS server is
+/// asked about.
+fn is_this_computer(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host == "localhost" || host.ends_with(".localhost")
+}
+
+/// Whether `host` is where the proxy at `address` listens.
+pub(crate) fn is_host_of(address: &str, host: &str) -> bool {
+    url::Url::parse(address.trim()).is_ok_and(|url| {
+        url.host_str()
+            .is_some_and(|named| named.eq_ignore_ascii_case(host))
+    })
 }
 
 /// Each host's addresses, and until when they hold.
@@ -296,8 +666,8 @@ async fn lookup(server: &str, host: &str) -> anyhow::Result<Vec<IpAddr>> {
             break;
         }
     }
-    // No address isn't kept: for an hour, one passing failure would send
-    // that host to the system's plaintext DNS all along.
+    // No address isn't kept: for an hour, one passing failure would keep
+    // that host out of reach.
     if found.is_empty() {
         return Ok(found);
     }
@@ -316,10 +686,10 @@ fn doh_client() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let mut builder = reqwest::Client::builder().timeout(Duration::from_secs(8));
-        if let Some(address) = proxy()
-            && let Ok(proxy) = reqwest::Proxy::all(address.trim())
-        {
-            builder = builder.proxy(proxy);
+        if blocked() {
+            builder = builder.proxy(dead());
+        } else if let Some(address) = proxy() {
+            builder = builder.proxy(reqwest::Proxy::all(address.trim()).unwrap_or_else(|_| dead()));
         }
         builder.build().unwrap_or_default()
     })
@@ -519,6 +889,211 @@ mod tests {
         assert!(!valid_proxy("ftp://proxy.example:21"));
         assert!(!valid_proxy("127.0.0.1:1080"));
         assert!(!valid_proxy(""));
+    }
+
+    #[test]
+    fn a_socks5_proxy_looks_names_up_itself() {
+        assert_eq!(
+            names_at_proxy(" SOCKS5://me:p%40ss@127.0.0.1:1080 "),
+            "socks5h://me:p%40ss@127.0.0.1:1080"
+        );
+        for kept in ["socks5h://127.0.0.1:1080", "http://proxy.example:8080", ""] {
+            assert_eq!(names_at_proxy(kept), kept);
+        }
+    }
+
+    /// A SOCKS5 proxy is asked for the host by its name, so this computer
+    /// never looks it up: `discord.invalid` has no address to find.
+    #[tokio::test]
+    async fn a_request_through_socks5_hands_over_the_name() {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("socks5://{}", listener.local_addr().unwrap());
+        let asked = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut hello = [0u8; 2];
+            stream.read_exact(&mut hello).await.unwrap();
+            let mut ways = vec![0u8; usize::from(hello[1])];
+            stream.read_exact(&mut ways).await.unwrap();
+            stream.write_all(&[5, 0]).await.unwrap();
+            let mut head = [0u8; 5];
+            stream.read_exact(&mut head).await.unwrap();
+            assert_eq!(head[3], 3, "a name, not an address");
+            let mut name = vec![0u8; usize::from(head[4])];
+            stream.read_exact(&mut name).await.unwrap();
+            String::from_utf8(name).unwrap()
+        });
+        let client = configure_as(
+            reqwest::Client::builder().timeout(Duration::from_secs(10)),
+            Some(&names_at_proxy(&address)),
+            false,
+        )
+        .build()
+        .unwrap();
+        let _ = client.get("http://discord.invalid/").send().await;
+        assert_eq!(asked.await.unwrap(), "discord.invalid");
+    }
+
+    /// While the network is closed a request never reaches its host, not
+    /// even one that would answer.
+    #[tokio::test]
+    async fn a_closed_network_reaches_nothing() {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = format!("http://{}/", listener.local_addr().unwrap());
+        let client = configure_as(
+            reqwest::Client::builder().timeout(Duration::from_secs(10)),
+            None,
+            true,
+        )
+        .build()
+        .unwrap();
+        assert!(client.get(host).send().await.is_err());
+        let reached = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
+        assert!(reached.is_err(), "nothing connected to it");
+    }
+
+    #[test]
+    fn this_computers_names_and_the_proxys_stay_off_the_encrypted_dns() {
+        assert!(is_this_computer("localhost"));
+        assert!(is_this_computer("App.LocalHost."));
+        assert!(!is_this_computer("discord.com"));
+        assert!(!is_this_computer("localhost.example"));
+        assert!(is_host_of("socks5h://me@Router.lan:1080", "router.lan"));
+        assert!(!is_host_of("socks5h://router.lan:1080", "discord.com"));
+        assert!(!is_host_of("not an address", "discord.com"));
+    }
+
+    /// What the door makes of `asked`, after a greeting without a login,
+    /// and the last code it answers with, if any.
+    async fn asked(asked: &[u8]) -> (io::Result<(String, u16)>, Option<u8>) {
+        let (mut browser, mut door) = tokio::io::duplex(1024);
+        browser.write_all(&[5, 1, 0]).await.unwrap();
+        browser.write_all(asked).await.unwrap();
+        let found = web_ask(&mut door).await;
+        drop(door);
+        let mut answers = Vec::new();
+        browser.read_to_end(&mut answers).await.unwrap();
+        assert_eq!(answers[..2], [5, 0]);
+        (found, answers.get(3).copied())
+    }
+
+    #[tokio::test]
+    async fn the_web_views_door_takes_connections_alone() {
+        let mut name = vec![5, 1, 0, 3, 11];
+        name.extend(b"example.com");
+        name.extend(443u16.to_be_bytes());
+        let (found, _) = asked(&name).await;
+        assert_eq!(found.unwrap(), ("example.com".to_owned(), 443));
+
+        let (found, _) = asked(&[5, 1, 0, 1, 192, 0, 2, 7, 0, 80]).await;
+        assert_eq!(found.unwrap(), ("192.0.2.7".to_owned(), 80));
+
+        let mut six = vec![5, 1, 0, 4];
+        six.extend("2001:db8::1".parse::<Ipv6Addr>().unwrap().octets());
+        six.extend([1, 187]);
+        let (found, _) = asked(&six).await;
+        assert_eq!(found.unwrap(), ("[2001:db8::1]".to_owned(), 443));
+
+        // SOCKS5's UDP, which would go around an HTTP proxy.
+        let (found, code) = asked(&[5, 3, 0, 1, 0, 0, 0, 0, 0, 0]).await;
+        assert!(found.is_err());
+        assert_eq!(code, Some(7));
+
+        // A line of its own for an HTTP proxy.
+        let (found, _) = asked(b"\x05\x01\x00\x03\x05a\r\nb:\x00\x50").await;
+        assert!(found.is_err());
+    }
+
+    /// The door is open while a web view holds it, and no longer.
+    #[test]
+    fn the_web_views_door_closes_with_the_last_view() {
+        let door = Door::open("socks5h://127.0.0.1:9".to_owned(), 0).unwrap();
+        let port = door.port;
+        assert!(
+            web_arguments(port).starts_with(&format!(" --proxy-server=socks5://127.0.0.1:{port} "))
+        );
+        let connect = || std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port));
+        let held = connect().unwrap();
+        drop(door);
+        assert!(connect().is_err());
+        drop(held);
+    }
+
+    /// Every HTTP client goes through this module, so none forgets the proxy
+    /// or tunnel; the others are named here with why.
+    #[test]
+    fn no_http_client_goes_around_the_proxy() {
+        const OTHERS: [(&str, &str); 7] = [
+            ("backcord-discord/src/net.rs", "this module"),
+            (
+                "backcord-discord/src/translate.rs",
+                "a translation server on this computer",
+            ),
+            (
+                "backcord-core/src/plugins.rs",
+                "refused while a proxy or tunnel is on",
+            ),
+            ("backcord-core/src/experiment.rs", "Matrix's"),
+            ("backcord-core/src/matrix_", "Matrix's"),
+            ("backcord-core/src/session/", "Matrix's"),
+            ("backcord-core/src/voice_demo.rs", "Matrix's"),
+        ];
+        fn sources(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    if path.file_name().is_some_and(|name| name != "tests") {
+                        sources(&path, found);
+                    }
+                } else if path.extension().is_some_and(|kind| kind == "rs")
+                    && path.file_name().is_some_and(|name| name != "tests.rs")
+                {
+                    found.push(path);
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut files = Vec::new();
+        sources(&root.join("src"), &mut files);
+        for each in std::fs::read_dir(root.join("crates")).unwrap() {
+            let source = each.unwrap().path().join("src");
+            if source.is_dir() {
+                sources(&source, &mut files);
+            }
+        }
+        assert!(files.len() > 100, "the sources are there");
+        let mut around = Vec::new();
+        for file in files {
+            let name = file.to_string_lossy().replace('\\', "/");
+            if OTHERS.iter().any(|(other, _)| name.contains(other)) {
+                continue;
+            }
+            let text: String = std::fs::read_to_string(&file)
+                .unwrap()
+                .split_whitespace()
+                .collect();
+            // A file's own tests come last.
+            let code = text.split("#[cfg(test)]modtests{").next().unwrap_or("");
+            for made in [
+                "Client::builder()",
+                "ClientBuilder::new()",
+                "reqwest::Client::new()",
+                "reqwest::get(",
+            ] {
+                for (at, _) in code.match_indices(made) {
+                    let before = code[..at].trim_end_matches("reqwest::");
+                    // Matrix's own client isn't an HTTP one.
+                    if !before.ends_with("configure(") && !before.ends_with("matrix_sdk::") {
+                        around.push(format!("{name}: {made}"));
+                    }
+                }
+            }
+        }
+        assert!(
+            around.is_empty(),
+            "make these with net::configure or net::https_client: {around:#?}"
+        );
     }
 
     #[test]

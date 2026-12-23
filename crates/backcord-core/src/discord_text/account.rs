@@ -8,7 +8,7 @@ use super::{
     channels::SEARCH_PAUSE,
     channels::SharedPreviews,
     commands::NOT_DISCORD,
-    render::{chat_badges, chat_profile, found_in, hits_in, with_previews},
+    render::{chat_badges, chat_profile, found_in, hits_in, rendered, with_previews},
     *,
 };
 use crate::chat::{
@@ -382,6 +382,7 @@ pub(super) fn command(
                         Err(error) => {
                             tracing::warn!(%error, "could not fetch a Discord profile");
                             let _ = events.send(Event::Profile {
+                                room: Some(room),
                                 user,
                                 result: Err(error.to_string()),
                             });
@@ -399,6 +400,7 @@ pub(super) fn command(
                         .filter(|sku| frame && discord.kept_frame(sku).is_none());
                     let mut badges = profile.badges.clone();
                     let _ = events.send(Event::Profile {
+                        room: Some(room),
                         user: user.clone(),
                         result: Ok(framed(profile)),
                     });
@@ -456,6 +458,7 @@ pub(super) fn command(
             }
             (discord, _) => {
                 let _ = events.send(Event::Profile {
+                    room: Some(room),
                     user,
                     result: Err(discord.err().unwrap_or(NOT_DISCORD).into()),
                 });
@@ -517,15 +520,30 @@ pub(super) fn command(
                             error = format!("{error:#}"),
                             "could not change a friend request"
                         );
-                        let _ = events.send(Event::Error(format!(
+                        let why = format!(
                             "Could not {} the friend request: {error}",
                             if add { "send or accept" } else { "remove" }
-                        )));
+                        );
+                        let _ = events.send(if add {
+                            Event::Error(why)
+                        } else {
+                            Event::Removed {
+                                place: user,
+                                result: Err(why),
+                            }
+                        });
                     }
                 });
             }
             Err(why) => {
-                let _ = events.send(Event::Error(why.into()));
+                let _ = events.send(if add {
+                    Event::Error(why.into())
+                } else {
+                    Event::Removed {
+                        place: user,
+                        result: Err(why.into()),
+                    }
+                });
             }
         }
         return None;
@@ -601,6 +619,7 @@ pub(super) fn command(
                     text: custom.text,
                     emoji_name: custom.emoji,
                     emoji_id: custom.emoji_id,
+                    emoji_animated: custom.emoji_animated,
                     expires_at_ms: custom.expires_at_ms,
                 });
                 // Made now, so changes keep the order they were asked in.
@@ -659,7 +678,7 @@ pub(super) fn command(
                 tokio::spawn(async move {
                     let saved = async {
                         let data = discord.sound_file(&id).await?;
-                        tokio::fs::write(&path, data).await?;
+                        super::link::write_whole(&path, data).await?;
                         anyhow::Ok(())
                     };
                     let result = saved.await.map_err(|error| {
@@ -804,11 +823,14 @@ pub(super) fn command(
                         );
                         error.to_string()
                     });
-                    let _ = events.send(Event::ShowGameSet(result));
+                    let _ = events.send(Event::ShowGameSet { shown, result });
                 });
             }
             Err(why) => {
-                let _ = events.send(Event::ShowGameSet(Err(why.into())));
+                let _ = events.send(Event::ShowGameSet {
+                    shown,
+                    result: Err(why.into()),
+                });
             }
         }
         return None;
@@ -1207,6 +1229,12 @@ pub(super) fn command(
         }
         return None;
     }
+    if let Command::Discord(DiscordCommand::ScrollMembers { room, first }) = &command {
+        if let (Ok(discord), Some((guild, _))) = (discord, discord::parse_room(room)) {
+            discord.scroll_members(guild, *first);
+        }
+        return None;
+    }
     if let Command::Discord(DiscordCommand::ViewServer { room }) = &command {
         if let (Ok(discord), Some((guild, _))) = (discord, discord::parse_room(room)) {
             discord.view(guild, None);
@@ -1393,6 +1421,7 @@ pub(super) fn command(
         max_uses,
         temporary,
         guest,
+        ask,
     }) = command
     {
         let channel = discord::parse_room(&room).map(|(_, channel)| channel.to_owned());
@@ -1414,12 +1443,13 @@ pub(super) fn command(
                         tracing::warn!(error = format!("{error:#}"), "could not make an invite");
                         format!("Could not make an invite: {error}")
                     });
-                    let _ = events.send(Event::InviteMade { room, result });
+                    let _ = events.send(Event::InviteMade { room, ask, result });
                 });
             }
             (discord, _) => {
                 let _ = events.send(Event::InviteMade {
                     room,
+                    ask,
                     result: Err(discord.err().unwrap_or(NOT_DISCORD).into()),
                 });
             }
@@ -1431,6 +1461,7 @@ pub(super) fn command(
         application,
         max_age,
         max_uses,
+        ask,
     }) = command
     {
         let channel = discord::parse_room(&room).map(|(_, channel)| channel.to_owned());
@@ -1448,12 +1479,13 @@ pub(super) fn command(
                             );
                             format!("Could not make an invite: {error}")
                         });
-                    let _ = events.send(Event::InviteMade { room, result });
+                    let _ = events.send(Event::InviteMade { room, ask, result });
                 });
             }
             (discord, _) => {
                 let _ = events.send(Event::InviteMade {
                     room,
+                    ask,
                     result: Err(discord.err().unwrap_or(NOT_DISCORD).into()),
                 });
             }
@@ -1560,6 +1592,9 @@ pub(super) fn command(
                 online: preview.online,
                 expires: preview.expires,
                 inviter: preview.inviter.clone(),
+                description: preview.description.clone(),
+                background: preview.background.clone(),
+                verified: preview.verified,
             }
         });
         match (discord, invite) {
@@ -1616,7 +1651,7 @@ pub(super) fn command(
                                 error = format!("{error:#}"),
                                 "could not look up a scheduled event"
                             );
-                            error.to_string()
+                            crate::chat::failure_text(&error)
                         });
                     let _ = events.send(Event::EventResolved { event, result });
                 });
@@ -2290,6 +2325,8 @@ fn manage_channel(
             region: settings.region.clone(),
             video_quality: settings.video_quality,
             archive_after: settings.archive_after,
+            flags: settings.flags,
+            forum: settings.forum.as_ref().map(forum_defaults),
         };
     tokio::spawn(async move {
         let (result, what) = match command {
@@ -2309,6 +2346,15 @@ fn manage_channel(
                             region: known.region,
                             video_quality: known.video_quality,
                             archive_after: known.archive_after,
+                            flags: known.flags,
+                            forum: known.forum.map(|forum| crate::chat::ForumDefaults {
+                                media: u64::from(known.kind)
+                                    == backcord_discord::forum::GUILD_MEDIA,
+                                reaction: forum.reaction.as_ref().map(discord::picked_emoji),
+                                by_creation: forum.by_creation,
+                                gallery: forum.gallery,
+                                post_slowmode: forum.post_slowmode,
+                            }),
                         })
                         .map_err(|error| format!("Couldn't load the channel: {error}")),
                     None => Err(NOT_DISCORD.into()),
@@ -2322,6 +2368,7 @@ fn manage_channel(
                 parent,
                 copy_of,
                 settings: chosen,
+                overwrites,
             } => {
                 let guild = discord::parse_server(&server)
                     .unwrap_or_default()
@@ -2330,7 +2377,19 @@ fn manage_channel(
                     ChannelKind::Text => 0,
                     ChannelKind::Voice => 2,
                     ChannelKind::Category => 4,
+                    ChannelKind::Announcement => 5,
+                    ChannelKind::Stage => 13,
+                    ChannelKind::Forum => 15,
                 };
+                let overwrites: Vec<_> = overwrites
+                    .into_iter()
+                    .map(|overwrite| backcord_discord::ready::Overwrite {
+                        id: overwrite.id,
+                        member: overwrite.member,
+                        allow: overwrite.allow,
+                        deny: overwrite.deny,
+                    })
+                    .collect();
                 let parent = parent.as_deref().and_then(channel);
                 let copy_of = copy_of.as_deref().and_then(channel);
                 let chosen = settings(&chosen, code);
@@ -2342,6 +2401,7 @@ fn manage_channel(
                             parent.as_deref(),
                             copy_of.as_deref(),
                             &chosen,
+                            &overwrites,
                         )
                     })
                     .await
@@ -2406,8 +2466,10 @@ fn manage_channel(
             } => {
                 // Only the text and announcement channels' type changes.
                 let code = match kind {
-                    ChannelKind::Text => u8::from(was.announcement == Some(true)) * 5,
-                    ChannelKind::Voice => 2,
+                    ChannelKind::Text | ChannelKind::Forum | ChannelKind::Announcement => {
+                        u8::from(was.announcement == Some(true)) * 5
+                    }
+                    ChannelKind::Voice | ChannelKind::Stage => 2,
                     ChannelKind::Category => 4,
                 };
                 let (was, chosen) = (settings(&was, code), settings(&chosen, code));
@@ -2451,13 +2513,18 @@ fn manage_channel(
                     Some(id) => {
                         // Shaped as Discord's client sends a group's icon.
                         let picked = match icon {
-                            Some(path) => super::own_profile::read_shaped(
-                                std::path::Path::new(&path),
-                                (1024, 1024),
-                                (80, 80),
-                                "a group icon",
-                            )
-                            .map(|picked| Some(super::own_profile::picture(&Some(picked)))),
+                            // Decoded off the threads the connection runs on.
+                            Some(path) => tokio::task::spawn_blocking(move || {
+                                super::own_profile::read_shaped(
+                                    std::path::Path::new(&path),
+                                    (1024, 1024),
+                                    (80, 80),
+                                    "a group icon",
+                                )
+                                .map(|picked| Some(super::own_profile::picture(&Some(picked))))
+                            })
+                            .await
+                            .unwrap_or_else(|error| Err(error.to_string())),
                             None => Ok(None),
                         };
                         match picked {
@@ -2480,6 +2547,24 @@ fn manage_channel(
         });
         let _ = events.send(Event::ChannelSaved(result));
     });
+}
+
+/// What a forum's settings choose for its posts, as the service takes it.
+fn forum_defaults(forum: &crate::chat::ForumDefaults) -> backcord_discord::forum::Defaults {
+    use backcord_discord::forum::Emoji;
+    backcord_discord::forum::Defaults {
+        reaction: forum.reaction.as_ref().map(|emoji| match &emoji.id {
+            Some(id) => Emoji::Custom {
+                id: id.clone(),
+                name: emoji.name.clone(),
+                animated: false,
+            },
+            None => Emoji::Unicode(emoji.name.clone()),
+        }),
+        by_creation: forum.by_creation,
+        gallery: forum.gallery,
+        post_slowmode: forum.post_slowmode,
+    }
 }
 
 /// Gives a forum, by its room id, these tags, telling how it went.
@@ -2511,6 +2596,7 @@ fn save_forum_tags(
                 (Some(id), name) => Some(Emoji::Custom {
                     id,
                     name: name.unwrap_or_default(),
+                    animated: false,
                 }),
                 (None, Some(name)) if !name.is_empty() => Some(Emoji::Unicode(name)),
                 _ => None,
@@ -2590,6 +2676,16 @@ fn change_person(
     discord: Result<&Discord, &str>,
     events: &UnboundedSender<Event>,
 ) {
+    // What this account takes away answers by its id, whichever way it went.
+    let removed = match &command {
+        DiscordCommand::Relationship {
+            user,
+            change: RelationshipChange::Unfriend | RelationshipChange::Block,
+            ..
+        } => Some(user.clone()),
+        DiscordCommand::CloseDm { room } => Some(room.clone()),
+        _ => None,
+    };
     let discord = match discord {
         Ok(discord) => discord.clone(),
         Err(why) => {
@@ -2604,7 +2700,13 @@ fn change_person(
                 DiscordCommand::Member { change, .. } if from_dialog(&change) => {
                     Event::PersonSaved(Err(why.into()))
                 }
-                _ => Event::Error(why.into()),
+                _ => match removed {
+                    Some(place) => Event::Removed {
+                        place,
+                        result: Err(why.into()),
+                    },
+                    None => Event::Error(why.into()),
+                },
             });
             return;
         }
@@ -2834,9 +2936,18 @@ fn change_person(
             }
             _ => return,
         };
-        if let Err(error) = result {
+        let result = result.map_err(|error| {
             tracing::warn!(error = format!("{error:#}"), "could not {what}");
-            let _ = events.send(Event::Error(format!("Could not {what}: {error}")));
+            format!("Could not {what}: {error}")
+        });
+        match (removed, result) {
+            (Some(place), result) => {
+                let _ = events.send(Event::Removed { place, result });
+            }
+            (None, Err(why)) => {
+                let _ = events.send(Event::Error(why));
+            }
+            (None, Ok(())) => {}
         }
     });
 }
@@ -2992,6 +3103,9 @@ fn invite_preview(preview: &backcord_discord::invite::Preview) -> InvitePreview 
         online: preview.online,
         expires: preview.expires,
         inviter: preview.inviter.clone(),
+        description: preview.description.clone(),
+        background: preview.background.clone(),
+        verified: preview.verified,
     }
 }
 
@@ -3188,9 +3302,9 @@ fn inbox(
     });
 }
 
-/// The picture an inbox row shows, its first image not a spoiler, and how
-/// many more files it carries: of those attached, not link previews or
-/// stickers.
+/// The picture an inbox row shows, its first image neither a spoiler nor
+/// marked as sensitive, and how many more files it carries: of those
+/// attached, not link previews or stickers.
 pub(super) fn inbox_files(
     attachments: &[backcord_discord::message::Attachment],
 ) -> (Option<(String, u32, u32)>, usize) {
@@ -3199,7 +3313,7 @@ pub(super) fn inbox_files(
         .filter(|file| file.shown == backcord_discord::message::Shown::Message);
     let files = attached.clone().count();
     let picture = attached
-        .find(|file| file.image && !file.spoiler)
+        .find(|file| file.image && !file.spoiler && !file.sensitive.any())
         .map(|file| {
             let (width, height) = file.dimensions.unwrap_or((400, 300));
             (
@@ -3235,16 +3349,35 @@ pub(super) fn inbox_message(
         .unwrap_or(&message.author)
         .to_owned();
     let (picture, files) = inbox_files(&message.attachments);
-    let mut text = written_out(&message.content, value);
-    if text.is_empty()
+    let mut raw = backcord_discord::message::without_sound_tags(&message.content).into_owned();
+    if raw.is_empty()
         && let Some(embed) = value["embeds"].as_array().and_then(|embeds| embeds.first())
     {
-        text = [embed["title"].as_str(), embed["description"].as_str()]
+        raw = [embed["title"].as_str(), embed["description"].as_str()]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
             .join("\n");
     }
+    // As the timeline writes it, by the names known in its server.
+    let place = discord::parse_room(&room).map_or(discord::DM_GUILD, |(guild, _)| guild);
+    let raw = named_by(&raw, value, |id| discord.name(place, id).is_some());
+    let snapshot = discord.snapshots().borrow().clone();
+    let server = snapshot
+        .servers
+        .iter()
+        .find(|server| server.id == place)
+        .map(|server| &*server.server);
+    let (text, mentions) = rendered(discord, server, &raw);
+    let kind = if message.poll.is_some() {
+        Some("Poll")
+    } else {
+        message
+            .attachments
+            .iter()
+            .any(|file| file.shown == backcord_discord::message::Shown::Sticker)
+            .then_some("Sticker")
+    };
     Some(InboxMessage {
         at: backcord_discord::message::snowflake_ms(&message.id),
         avatar: Some(discord.avatar(guild, &message.author_id)),
@@ -3253,17 +3386,20 @@ pub(super) fn inbox_message(
         author,
         author_id: message.author_id,
         text,
+        mentions,
+        kind,
         picture,
         files,
     })
 }
 
-/// A message's text with its mentions of people written out as their
-/// names, and of roles and channels as Discord's client names unknown ones.
-fn written_out(content: &str, value: &serde_json::Value) -> String {
+/// Discord's markup with the people in it whom the message names, and
+/// BACKCORD doesn't know, by the name the message gives them; `known` says
+/// by id whom it knows.
+fn named_by(content: &str, value: &serde_json::Value, known: impl Fn(&str) -> bool) -> String {
     let mut text = content.to_owned();
     for person in value["mentions"].as_array().into_iter().flatten() {
-        let Some(id) = person["id"].as_str() else {
+        let Some(id) = person["id"].as_str().filter(|id| !known(id)) else {
             continue;
         };
         let name = person["global_name"]
@@ -3274,38 +3410,23 @@ fn written_out(content: &str, value: &serde_json::Value) -> String {
             text = text.replace(&marker, &format!("@{name}"));
         }
     }
-    // Roles and channels the message doesn't name.
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text.as_str();
-    while let Some(at) = rest.find('<') {
-        out.push_str(&rest[..at]);
-        let tail = &rest[at..];
-        let end = tail.find('>');
-        let replaced = end.and_then(|end| {
-            let inner = &tail[1..end];
-            let digits =
-                |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
-            if let Some(id) = inner.strip_prefix("@&") {
-                digits(id).then(|| "@ruolo".to_owned())
-            } else if let Some(id) = inner.strip_prefix('#') {
-                digits(id).then(|| "#canale".to_owned())
-            } else if let Some(id) = inner.strip_prefix('@') {
-                digits(id.trim_start_matches('!')).then(|| "@utente".to_owned())
-            } else {
-                None
-            }
-        });
-        match (replaced, end) {
-            (Some(replaced), Some(end)) => {
-                out.push_str(&replaced);
-                rest = &tail[end + 1..];
-            }
-            _ => {
-                out.push('<');
-                rest = &tail[1..];
-            }
-        }
+    text
+}
+
+#[cfg(test)]
+mod inbox_tests {
+    use super::named_by;
+
+    #[test]
+    fn people_unknown_go_by_the_name_the_message_gives() {
+        let value = serde_json::json!({"mentions": [
+            {"id": "1", "username": "ann", "global_name": "Ann"},
+            {"id": "2", "username": "bob"},
+        ]});
+        assert_eq!(
+            named_by("<@1> <@!2> <@3> <:pog:5>", &value, |id| id == "1"),
+            "<@1> @bob <@3> <:pog:5>",
+            "the rest is left for the names BACKCORD knows"
+        );
     }
-    out.push_str(rest);
-    out
 }

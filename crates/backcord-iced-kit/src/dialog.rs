@@ -63,11 +63,10 @@ impl<'a> crate::look::Look<'a> {
     ) -> Element<'a, M> {
         let theme = self.theme;
         let mut words = column![
-            text(name)
+            crate::elide::elide(name)
                 .size(16)
                 .font(BOLD)
-                .color(theme.text)
-                .wrapping(text::Wrapping::None),
+                .color(theme.text),
         ]
         .spacing(2)
         .width(Length::Fill);

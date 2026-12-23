@@ -296,12 +296,13 @@ impl Soundboard {
             self.files.clone(),
             id.to_owned(),
         );
+        // From here, so a stop is heard while it still downloads.
+        let turn = backcord_discord::soundpad::begin();
         tokio::spawn(async move {
             let played = async {
                 let samples = load(&discord, &files, &id).await?;
-                backcord_discord::soundpad::play(&samples, volume);
-                if here {
-                    hearing.play(samples, volume * 0.5);
+                if backcord_discord::soundpad::play(turn, &samples, volume) && here {
+                    hearing.play_turn(samples, volume * 0.5, turn);
                 }
                 anyhow::Ok(())
             };

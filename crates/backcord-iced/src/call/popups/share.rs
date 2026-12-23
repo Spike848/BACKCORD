@@ -91,6 +91,8 @@ pub struct Share {
     pub notify: bool,
     /// The call is a server's, where Discord tells friends of a stream.
     pub in_server: bool,
+    /// Taking the shown tab's pictures, which stops as this goes.
+    pub glancing: Option<iced::task::Handle>,
 }
 
 impl Share {
@@ -171,9 +173,29 @@ pub(super) fn list_sources(count: u64) -> Task<Message> {
     })
 }
 
-/// Pictures of the screens to share, from a worker, so capturing them
-/// takes memory only until they're in.
-pub(super) fn glance(ids: Vec<u64>, windows: Vec<u64>) -> Task<Message> {
+/// How often the thread that hands the worker's pictures over looks for one,
+/// and whether the window still wants them.
+const GLANCE_LOOK: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// The shown tab's pictures, live while it shows, in place of another's.
+fn glance_tab(share: &mut Share) -> Task<Message> {
+    let (mut screens, mut windows) = (vec![], vec![]);
+    for source in &share.sources[share.range(share.tab)] {
+        match source {
+            Source::Display(id) => screens.push(*id),
+            Source::Window(id) => windows.push(*id),
+            _ => {}
+        }
+    }
+    let (task, handle) = glance(screens, windows).abortable();
+    share.glancing = Some(handle.abort_on_drop());
+    task
+}
+
+/// Pictures of the screens and windows to share as they change, from a
+/// worker, so capturing them takes memory only while they show: it ends
+/// once the task is let go of.
+fn glance(ids: Vec<u64>, windows: Vec<u64>) -> Task<Message> {
     if ids.is_empty() && windows.is_empty() {
         return Task::none();
     }
@@ -182,6 +204,7 @@ pub(super) fn glance(ids: Vec<u64>, windows: Vec<u64>) -> Task<Message> {
         let (sender, receiver) = iced::futures::channel::mpsc::unbounded();
         std::thread::spawn(move || {
             use backcord_core::stream_worker::{Report, Worker};
+            use tokio::sync::mpsc::error::TryRecvError;
             let (_worker, mut reports) = match Worker::glance(ids, windows, GLANCE.0, GLANCE.1) {
                 Ok(started) => started,
                 Err(error) => {
@@ -189,7 +212,15 @@ pub(super) fn glance(ids: Vec<u64>, windows: Vec<u64>) -> Task<Message> {
                     return;
                 }
             };
-            while let Some(report) = reports.blocking_recv() {
+            while !sender.is_closed() {
+                let report = match reports.try_recv() {
+                    Ok(report) => report,
+                    Err(TryRecvError::Empty) => {
+                        std::thread::sleep(GLANCE_LOOK);
+                        continue;
+                    }
+                    Err(TryRecvError::Disconnected) => break,
+                };
                 match report {
                     Report::Screen {
                         id,
@@ -235,12 +266,6 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
                     _ => windows.push(listed),
                 }
             }
-            let id_of = |listed: &&backcord_core::stream_worker::Shareable| match listed.source {
-                Source::Display(id) | Source::Window(id) => Some(id),
-                _ => None,
-            };
-            let screen_ids: Vec<u64> = screens.iter().filter_map(id_of).collect();
-            let window_ids: Vec<u64> = windows.iter().filter_map(id_of).collect();
             // Where the system's dialog picks a screen or window, it's a
             // device's choice, before the cameras.
             let dialog = backcord_core::stream_worker::portal_picks();
@@ -278,6 +303,7 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
                 gear: false,
                 notify: app.call.notify_friends,
                 in_server,
+                glancing: None,
             };
             // The first tab with something in it, its first chosen.
             share.tab = [ShareTab::Applications, ShareTab::Screens, ShareTab::Devices]
@@ -285,13 +311,14 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
                 .find(|tab| !share.range(*tab).is_empty())
                 .unwrap_or(ShareTab::Screens);
             share.pick = share.range(share.tab).start;
-            let alone = share.dialog_alone();
-            app.call.share = Some(share);
-            if alone {
+            if share.dialog_alone() {
+                app.call.share = Some(share);
                 return share_event(app, ShareEvent::Go);
             }
+            let pictures = glance_tab(&mut share);
+            app.call.share = Some(share);
             app.call.popup = Some(Popup::Share);
-            return Task::batch([glance(screen_ids, window_ids), operation::focus(NOBODY)]);
+            return Task::batch([pictures, operation::focus(NOBODY)]);
         }
         ShareEvent::Picture(id, window, handle) => {
             if let Some(share) = &mut app.call.share {
@@ -340,6 +367,7 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
                 share.sources.push(Source::File(path));
                 share.pick = share.sources.len() - 1;
                 share.tab = ShareTab::Devices;
+                share.glancing = None;
             }
         }
         ShareEvent::FileChosen(None) => {}
@@ -349,12 +377,15 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
             }
         }
         ShareEvent::Tab(tab) => {
-            if let Some(share) = &mut app.call.share {
+            if let Some(share) = &mut app.call.share
+                && share.tab != tab
+            {
                 share.tab = tab;
                 let range = share.range(tab);
                 if !range.contains(&share.pick) && !range.is_empty() {
                     share.pick = range.start;
                 }
+                return glance_tab(share);
             }
         }
         ShareEvent::Gear(open) => {
@@ -416,7 +447,10 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
                 return Task::none();
             };
             let picked = share.sources.get(share.pick).cloned();
-            let command = if share.switching {
+            // The stream may have ended while the window was open: what's
+            // picked goes live then, rather than nothing.
+            let live = app.client.state().voice.sharing.is_some();
+            let command = if share.switching && live {
                 if let Some(picked) = picked {
                     backcord_core::stream_worker::pick(picked);
                 }
@@ -575,7 +609,7 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
             None => row![first],
         });
     }
-    let grid = scroll_view(grid)
+    let grid = scroll_view(grid.padding(Padding::ZERO.right(12)))
         .height(Length::Fill)
         .style(crate::style::scrollbar(theme));
     // The foot: the stream's mode and quality, the gear, Go Live.

@@ -255,7 +255,7 @@ async fn shows_a_forum_as_discords_client_does() {
     let crash = starter("Crash when pasting a GIF");
     let picture = crash.picture.expect("its screenshot");
     assert!(
-        picture.contains("/crash.png?format=webp&width=144&height=108"),
+        picture.contains("/crash.png?format=webp&quality=lossless&width=144&height=108"),
         "{picture}"
     );
     assert!(!crash.spoiler);
@@ -687,4 +687,20 @@ async fn edits_a_forums_tags_as_discords_client_does() {
         ..TagEdit::default()
     };
     assert!(discord.edit_forum_tags(&forum, &[long]).await.is_err());
+    // What its settings choose for its posts, and back.
+    let was = discord.channel_settings(&forum).await.unwrap();
+    let chosen = backcord_discord::forum::Defaults {
+        reaction: Some(Emoji::Unicode("🚀".into())),
+        by_creation: true,
+        gallery: true,
+        post_slowmode: 30,
+    };
+    let now = backcord_discord::service::ChannelSettings {
+        forum: Some(chosen.clone()),
+        ..was.clone()
+    };
+    discord.edit_channel(&forum, &was, &now).await.unwrap();
+    let saved = discord.channel_settings(&forum).await.unwrap();
+    assert_eq!(saved.forum, Some(chosen));
+    discord.edit_channel(&forum, &saved, &was).await.unwrap();
 }

@@ -105,6 +105,21 @@ pub fn clock<'a>(since: Instant) -> crate::widgets::LiveText<'a> {
     crate::widgets::live_text(Duration::from_secs(1), move || elapsed(gone(since)))
 }
 
+/// How long a voice channel's call has gone on, as a clock, from when
+/// Discord says it `started`, in Unix seconds; none in the tests, as
+/// [`clock`].
+pub fn call_clock<'a>(started: u64) -> crate::widgets::LiveText<'a> {
+    crate::widgets::live_text(Duration::from_secs(1), move || {
+        let now = if cfg!(test) {
+            started
+        } else {
+            backcord_core::clock::now_ms() / 1000
+        };
+        // This computer's clock may be behind Discord's.
+        elapsed(Duration::from_secs(now.saturating_sub(started)))
+    })
+}
+
 /// How long since `since`. In the tests, none: they compare drawings made
 /// one after another, which a clock turning a second between them would
 /// tell apart however long the test took.
@@ -158,7 +173,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     let theme = ctx.look.theme;
     let ready = voice_ready(voice);
     let tone = match voice.phase {
-        Phase::Connected => theme.live,
+        Phase::Connected => crate::style::good(theme),
         Phase::Disconnected => theme.danger,
         _ => theme.accent,
     };
@@ -470,7 +485,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 ))
                 .size(14)
                 .line_height(text::LineHeight::Absolute(18.0.into()))
-                .color(theme.danger)
+                .color(theme.danger_text)
                 .into(),
             ));
         }
@@ -482,6 +497,12 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 .color(theme.accent)
                 .into(),
         ));
+    }
+    if let Some(notice) = super::microphone_notice::view(ctx) {
+        dock = dock.push(container(notice).padding(Padding {
+            left: LEAD,
+            ..Padding::ZERO
+        }));
     }
     if let Some(note) = crate::clips::note_view(ctx) {
         dock = dock.push(note);
@@ -641,11 +662,10 @@ fn watchers_tip<'a>(
     words: String,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
-    let line = text(words)
+    let line = crate::elide::elide(words)
         .size(14)
-        .line_height(text::LineHeight::Absolute(16.0.into()))
-        .color(theme.muted)
-        .wrapping(text::Wrapping::None);
+        .line_height(16.0)
+        .color(theme.muted);
     let names = watcher_names(voice, sharing);
     if names.is_empty() {
         return line.into();

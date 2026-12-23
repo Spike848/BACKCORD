@@ -179,7 +179,7 @@ fn clip_as(app: &mut App, name: fn(chrono::DateTime<chrono::Local>) -> String) -
     let Some(folder) = app.layout.clips.folder() else {
         return Task::none();
     };
-    let path = folder.join(name(chrono::Local::now()));
+    let path = backcord_core::clips::unused(folder.join(name(chrono::Local::now())));
     app.client.dispatch(Action::Voice(Command::Clip(path)));
     app.sync()
 }
@@ -288,7 +288,7 @@ pub fn note_view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
                 tr("Unable to save clip")
             })
             .size(14)
-            .color(theme.danger),
+            .color(theme.danger_text),
             text(backcord_iced_kit::i18n::t(why))
                 .size(12)
                 .color(theme.secondary),

@@ -368,12 +368,15 @@ fn a_stickers_card_names_the_server_it_is_from_which_opens() {
             dimensions: None,
             preview: None,
             preview_failed: false,
+            placeholder: None,
+            shown_size: None,
             placement: Placement::Sticker,
             spoiler: false,
             video: false,
             gif: None,
             url: Some("https://media.discordapp.net/stickers/77.png?size=160".into()),
             description: None,
+            ..Default::default()
         });
         state.stickers.servers.push(ServerStickers {
             id: "70".into(),
@@ -420,12 +423,15 @@ fn a_stickers_card_goes_with_its_message() {
             dimensions: None,
             preview: None,
             preview_failed: false,
+            placeholder: None,
+            shown_size: None,
             placement: Placement::Sticker,
             spoiler: false,
             video: false,
             gif: None,
             url: Some("https://media.discordapp.net/stickers/77.png?size=160".into()),
             description: None,
+            ..Default::default()
         });
     });
     let index = app.client.state().messages[0].attachments.len() - 1;

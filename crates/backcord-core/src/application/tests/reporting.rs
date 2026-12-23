@@ -138,6 +138,7 @@ fn submitted(effects: Vec<Effect>) -> Option<(String, String, Value)> {
                 postback,
                 kind,
                 body,
+                ..
             }))),
         ] => Some((postback, kind, body)),
         _ => None,
@@ -274,8 +275,17 @@ fn the_message_report_walks_the_menu_and_sends_what_it_names() {
         "not while it goes"
     );
 
+    // An earlier dialog's report going isn't this one's.
+    app.apply(Event::Report(ReportAnswer::Sent {
+        ask: 0,
+        result: Ok(()),
+    }));
+    assert_eq!(walk(&app).step, ReportStep::Sending);
     // Discord takes it: the success node shows, with what more to do.
-    app.apply(Event::Report(ReportAnswer::Sent(Ok(()))));
+    app.apply(Event::Report(ReportAnswer::Sent {
+        ask: 1,
+        result: Ok(()),
+    }));
     assert_eq!(walk(&app).step, ReportStep::Sent);
     assert_eq!(walk(&app).node().unwrap().header, "Thanks");
     assert_eq!(
@@ -319,9 +329,10 @@ fn a_node_that_submits_on_arriving_does_and_a_refusal_can_be_gone_back_from() {
     let (_, _, body) = submitted(effects).expect("Spam submits as it's reached");
     assert_eq!(body["breadcrumbs"], json!([1, 3]));
     assert_eq!(body["elements"], json!({}));
-    app.apply(Event::Report(ReportAnswer::Sent(
-        Err("rate limited".into()),
-    )));
+    app.apply(Event::Report(ReportAnswer::Sent {
+        ask: 1,
+        result: Err("rate limited".into()),
+    }));
     assert_eq!(walk(&app).step, ReportStep::Refused);
     assert_eq!(walk(&app).node().unwrap().header, "Failed");
     assert_eq!(
@@ -336,7 +347,10 @@ fn a_node_that_submits_on_arriving_does_and_a_refusal_can_be_gone_back_from() {
     assert_eq!(walk(&app).step, ReportStep::Asking);
     assert_eq!(walk(&app).path, [1, 3]);
     // An answer that comes with nothing on its way is left.
-    app.apply(Event::Report(ReportAnswer::Sent(Ok(()))));
+    app.apply(Event::Report(ReportAnswer::Sent {
+        ask: 1,
+        result: Ok(()),
+    }));
     assert_eq!(walk(&app).step, ReportStep::Asking);
 }
 
@@ -414,7 +428,10 @@ fn a_person_is_reported_by_their_id_and_a_menu_of_another_kind_is_not_walked() {
             "breadcrumbs": [1, 3], "elements": {}, "user_id": "77", "reported_user_id": "77",
         })
     );
-    app.apply(Event::Report(ReportAnswer::Sent(Ok(()))));
+    app.apply(Event::Report(ReportAnswer::Sent {
+        ask: 1,
+        result: Ok(()),
+    }));
     assert_eq!(
         app.state.report_offer(ReportRemedy::DeleteMessage),
         ReportOffer::No,

@@ -4,13 +4,16 @@
 //! away by their X and given by Add Role where this account may), the
 //! permissions Discord calls elevated that they hold with All opening
 //! Permissions Viewer, Server Activity (their newest messages, each
-//! jumping to itself, and their messages or links in the search), and
-//! the moderation their menu offers as buttons. What it shows is the
+//! jumping to itself, and their messages or links in the search), what
+//! moderators did to them lately as Audit Log words it, and the
+//! moderation their menu offers as buttons. What it shows is the
 //! core's (`AppState::mod_view`), and their roles and permissions are
 //! read as it's drawn; it closes on Escape, its X or a click outside.
 
-use backcord_core::application::{Action, Fetched, MenuChoice, ModView, PermissionsOf, network_id};
-use backcord_core::chat::{MemberChange, ModViewMessages};
+use backcord_core::application::{
+    Action, AuditRow, Fetched, MenuChoice, ModView, PermissionsOf, network_id,
+};
+use backcord_core::chat::{MemberChange, ModViewMessage, ModViewMessages, SettingsSection};
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{
     Alignment, Element, Length, Padding, Task,
@@ -26,7 +29,10 @@ use crate::{
     form,
     menus::{Menu, MenuAct, MenuRow},
     pictures::Icon,
-    server_settings::people::{DISCORD_EPOCH, ago, join_method, time_left},
+    server_settings::{
+        moderation::{audit_icon, audit_ink, audit_sentence},
+        people::{DISCORD_EPOCH, ago, join_method, time_left},
+    },
     style::{edge, faded, rounded, scrollbar},
     widgets::scroll_view,
 };
@@ -55,6 +61,10 @@ pub enum Event {
     Search {
         links: bool,
     },
+    /// Asks again for what didn't come.
+    Retry,
+    /// The server's Audit Log, with only what was done to them.
+    AuditLog,
     /// A message of theirs: its channel opens at it.
     Jump {
         room: String,
@@ -162,6 +172,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.searching.put(query.clone(), query.len());
             app.client.dispatch(Action::Search(query));
         }
+        Event::Retry => app.client.dispatch(Action::RetryModView),
+        Event::AuditLog => app.client.dispatch(Action::ModViewAuditLog),
         Event::Jump { room, item } => {
             close(app);
             app.client.dispatch(Action::JumpInRoom { room, item });
@@ -190,11 +202,11 @@ pub fn view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
         .or_else(|| person.as_ref().and_then(|person| person.username.clone()));
     let color = person.as_ref().and_then(|person| person.color);
     let mut whose = row![
-        text(name)
+        // A long name is cut before the username and the X.
+        crate::elide::elide(name)
             .size(16)
             .font(SEMIBOLD)
-            .color(color.map_or(theme.text, crate::style::hex))
-            .wrapping(text::Wrapping::None),
+            .color(crate::access::role(color).map_or(theme.text, crate::style::hex)),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
@@ -248,6 +260,16 @@ pub fn view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
     ))
 }
 
+/// A role's name on its chip, a long one cut to fit the window.
+fn chip_name(name: &str) -> String {
+    const MOST: usize = 40;
+    if name.chars().count() <= MOST {
+        return name.to_owned();
+    }
+    let kept: String = name.chars().take(MOST).collect();
+    format!("{}…", kept.trim_end())
+}
+
 /// A section's heading.
 fn heading<'a>(cx: Ctx<'a>, words: &str) -> Element<'a, Message> {
     container(form::heading(cx.look.theme, words.to_uppercase()))
@@ -281,18 +303,19 @@ fn fact<'a>(cx: Ctx<'a>, label: &'static str, value: String, faint: bool) -> Ele
 fn day_ago(ms: u64, now: u64, account: bool) -> String {
     format!(
         "{} ({})",
-        backcord_core::clock::profile_day(ms / 1000),
+        t(backcord_core::clock::profile_day(ms / 1000)),
         ago(now.saturating_sub(ms) / 1000, account)
     )
 }
 
-/// Account, Signals, Roles, Mod Permissions and Server Activity.
+/// Account, Signals, Roles, Mod Permissions, Server Activity and the
+/// Moderator Action Log.
 fn sections<'a>(shown: &'a ModView, cx: Ctx<'a>) -> Element<'a, Message> {
     let theme = cx.look.theme;
     let now = backcord_core::clock::now_ms();
     let listed = shown.member.found().and_then(Option::as_ref);
     let waiting = |why: Option<&String>| match why {
-        Some(why) => (why.clone(), true),
+        Some(why) => (t(why), true),
         None => (tr("Loading…").to_owned(), true),
     };
     let failed = match &shown.member {
@@ -305,6 +328,21 @@ fn sections<'a>(shown: &'a ModView, cx: Ctx<'a>) -> Element<'a, Message> {
         bottom: 16.0,
         left: 24.0,
     });
+
+    if shown.failed() {
+        list = list.push(
+            container(
+                action(
+                    theme,
+                    tr("Try Again"),
+                    Kind::Plain,
+                    Some(Message::ModView(Event::Retry)),
+                )
+                .small(),
+            )
+            .padding(Padding::ZERO.top(16)),
+        );
+    }
 
     // Account.
     list = list.push(heading(cx, tr("Account")));
@@ -340,6 +378,18 @@ fn sections<'a>(shown: &'a ModView, cx: Ctx<'a>) -> Element<'a, Message> {
         }
     };
     list = list.push(fact(cx, "Join Method", method, faint));
+    // Whether they agreed to the server's rules, in one that asks.
+    if cx.app.asks_rules(&shown.server)
+        && !matches!((&shown.member, listed), (Fetched::Found(None), None))
+    {
+        let (agreed, faint) = match listed {
+            Some(member) if member.bypassed => (tr("Let in by a moderator").to_owned(), false),
+            Some(member) if member.pending => (tr("Not yet").to_owned(), false),
+            Some(_) => (tr("Yes").to_owned(), false),
+            None => waiting(failed),
+        };
+        list = list.push(fact(cx, "Agreed to Rules", agreed, faint));
+    }
 
     // Signals, those there are.
     let timed_out = cx.app.timed_out_until(&shown.place, &shown.user);
@@ -419,7 +469,7 @@ fn sections<'a>(shown: &'a ModView, cx: Ctx<'a>) -> Element<'a, Message> {
                 .width(DOT)
                 .height(DOT)
                 .style(move |_| rounded(ink, DOT / 2.0)),
-            text(choice.role.name.clone())
+            text(chip_name(&choice.role.name))
                 .size(12)
                 .font(SEMIBOLD)
                 .color(theme.text),
@@ -495,7 +545,7 @@ fn sections<'a>(shown: &'a ModView, cx: Ctx<'a>) -> Element<'a, Message> {
     for title in permissions.elevated {
         list = list.push(
             row![
-                cx.look.glyph(Icon::Check, MARK, theme.live),
+                cx.look.glyph(Icon::Check, MARK, crate::style::good(theme)),
                 text(tr(title)).size(14).color(theme.text)
             ]
             .spacing(8)
@@ -507,7 +557,93 @@ fn sections<'a>(shown: &'a ModView, cx: Ctx<'a>) -> Element<'a, Message> {
     // Server Activity.
     list = list.push(heading(cx, tr("Server Activity")));
     list = list.push(activity(shown, cx));
+
+    // Moderator Action Log, with View Audit Log.
+    if let Some(actions) = &shown.actions {
+        list = list.push(heading(cx, tr("Moderator Action Log")));
+        list = list.push(action_log(actions, cx));
+        // Here are the newest ten; the settings' page has them all.
+        let sections = cx.app.settings_sections(&shown.server);
+        if sections.contains(&SettingsSection::AuditLog) {
+            list = list.push(
+                container(
+                    action(
+                        theme,
+                        tr("Show All in Audit Log"),
+                        Kind::Plain,
+                        Some(Message::ModView(Event::AuditLog)),
+                    )
+                    .small(),
+                )
+                .padding(Padding::ZERO.top(10)),
+            );
+        }
+    }
     list.into()
+}
+
+/// What moderators did to them lately, each in Audit Log's words with when,
+/// and the reason and changes under it.
+fn action_log<'a>(actions: &'a Fetched<Vec<AuditRow>>, cx: Ctx<'a>) -> Element<'a, Message> {
+    let theme = cx.look.theme;
+    let quiet = |words: &'a str| text(words).size(14).color(theme.muted).into();
+    let rows = match actions {
+        Fetched::Loading => return quiet(tr("Loading…")),
+        Fetched::Failed(why) => return text(t(why)).size(14).color(theme.muted).into(),
+        Fetched::Found(rows) if rows.is_empty() => {
+            return quiet(tr("No moderator has done anything to them lately."));
+        }
+        Fetched::Found(rows) => rows,
+    };
+    let now = backcord_core::clock::now_ms() / 1000;
+    let mut part = column![].spacing(10);
+    for entry in rows {
+        let mut words = column![
+            audit_sentence(cx, &entry.title, 14, theme.secondary, now),
+            text(t(backcord_core::clock::calendar(
+                entry.end,
+                now,
+                cx.layout.prefs.twelve_hour_clock,
+            )))
+            .size(12)
+            .color(theme.muted),
+        ]
+        .spacing(2)
+        .width(Length::Fill);
+        for line in &entry.lines {
+            words = words.push(audit_sentence(cx, &line.words, 12, theme.muted, now));
+            if !line.items.is_empty() {
+                words = words.push(text(line.items.join(", ")).size(12).color(theme.muted));
+            }
+        }
+        part = part.push(
+            row![
+                cx.look
+                    .glyph(audit_icon(entry.action), MARK, audit_ink(theme, entry.kind)),
+                words
+            ]
+            .spacing(10),
+        );
+    }
+    part.into()
+}
+
+/// When a message was sent, by its id, on the clock chosen in Settings, as
+/// the chat words it; the core's own words for one whose id tells nothing.
+fn sent(message: &ModViewMessage, twelve_hour: bool) -> String {
+    let id = message
+        .item
+        .strip_prefix("d:")
+        .and_then(|id| id.parse::<u64>().ok());
+    let Some(id) = id else {
+        return message.time.clone();
+    };
+    t(backcord_core::clock::sent(
+        ((id >> 22) + DISCORD_EPOCH) / 1000,
+        backcord_core::clock::now_ms() / 1000,
+        twelve_hour,
+        false,
+    ))
 }
 
 /// Their newest messages in the server, and their messages or links in
@@ -517,12 +653,12 @@ fn activity<'a>(shown: &'a ModView, cx: Ctx<'a>) -> Element<'a, Message> {
     let mut part = column![].spacing(2);
     let ModViewMessages { total, recent } = match &shown.messages {
         Fetched::Loading => return text(tr("Loading…")).size(14).color(theme.muted).into(),
-        Fetched::Failed(why) => return text(why.as_str()).size(14).color(theme.muted).into(),
+        Fetched::Failed(why) => return text(t(why)).size(14).color(theme.muted).into(),
         Fetched::Found(found) => found,
     };
     let mut counts = row![
         text(tr("Messages")).size(14).color(theme.secondary),
-        text(total.to_string())
+        text(backcord_iced_kit::i18n::grouped(u64::from(*total)))
             .size(14)
             .font(MEDIUM)
             .color(theme.text),
@@ -568,7 +704,9 @@ fn activity<'a>(shown: &'a ModView, cx: Ctx<'a>) -> Element<'a, Message> {
         let line = column![
             row![
                 text(channel).size(12).font(SEMIBOLD).color(theme.secondary),
-                text(message.time.as_str()).size(12).color(theme.muted),
+                text(sent(message, cx.layout.prefs.twelve_hour_clock))
+                    .size(12)
+                    .color(theme.muted),
             ]
             .spacing(8),
             text(words)
@@ -633,4 +771,31 @@ fn actions(cx: Ctx<'_>) -> Element<'_, Message> {
         .padding([12, 24])
         .width(Length::Fill)
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Discord takes role names of 100 characters, wider than the window.
+    #[test]
+    fn a_long_roles_chip_is_cut() {
+        assert_eq!(chip_name("Mods"), "Mods");
+        assert_eq!(chip_name(&"x".repeat(100)).chars().count(), 41);
+    }
+
+    #[test]
+    fn a_messages_time_follows_the_clock_chosen() {
+        let mut message = ModViewMessage {
+            item: "d:175928847299117063".into(),
+            time: "12:00".into(),
+            ..ModViewMessage::default()
+        };
+        let (short, long) = (sent(&message, true), sent(&message, false));
+        assert!(short.ends_with("AM") || short.ends_with("PM"), "{short}");
+        assert!(!long.ends_with("AM") && !long.ends_with("PM"), "{long}");
+        // An id that isn't Discord's keeps the core's words.
+        message.item = "e:5".into();
+        assert_eq!(sent(&message, true), "12:00");
+    }
 }

@@ -3,7 +3,10 @@
 //! away.
 
 use crate::widgets::scroll_view;
-use backcord_core::{chat::ChatRoom, discord};
+use backcord_core::{
+    chat::{ChatRoom, RequestPreview},
+    discord,
+};
 use iced::{
     Alignment, Color, Element, Length, Padding,
     widget::{Space, button, column, container, mouse_area, row, text},
@@ -38,7 +41,7 @@ pub(super) struct Request<'a> {
     pub(super) since: Option<u64>,
     /// Their message request's room, its latest message and when it came.
     pub(super) room: Option<&'a str>,
-    pub(super) message: Option<&'a str>,
+    pub(super) message: Option<&'a RequestPreview>,
     pub(super) time: String,
     pub(super) unread: bool,
 }
@@ -77,7 +80,7 @@ pub(super) fn request_rows(
             row.time = if backcord_core::clock::date(seconds) == today {
                 backcord_core::clock::time_on(seconds, twelve_hour)
             } else {
-                backcord_core::clock::day(seconds)
+                backcord_iced_kit::i18n::t(backcord_core::clock::day(seconds))
             };
         }
     };
@@ -92,8 +95,7 @@ pub(super) fn request_rows(
             friend: Some(request.incoming),
             since: request.since,
             room: room.map(|room| room.id.as_str()),
-            message: room
-                .and_then(|room| room.preview.as_ref().map(|preview| preview.text.as_str())),
+            message: room.and_then(|room| room.preview.as_deref()),
             time: String::new(),
             unread: false,
         };
@@ -129,7 +131,7 @@ pub(super) fn request_rows(
                 friend: None,
                 since: None,
                 room: Some(&room.id),
-                message: room.preview.as_ref().map(|preview| preview.text.as_str()),
+                message: room.preview.as_deref(),
                 time: String::new(),
                 unread: false,
             };
@@ -380,15 +382,38 @@ pub(super) fn request_message<'a>(
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let unread = request.unread;
-    let (words, ink) = match request.message {
-        Some(message) if !message.is_empty() => {
-            (message, if unread { theme.text } else { theme.secondary })
-        }
-        _ => (
-            backcord_iced_kit::i18n::tr("Open to read their message"),
-            theme.muted,
-        ),
+    let said = request
+        .message
+        .map(crate::sidebar::said)
+        .filter(|said| !said.is_empty());
+    let ink = match said {
+        Some(_) if unread => theme.text,
+        Some(_) => theme.secondary,
+        None => theme.muted,
     };
+    let words: Element<'a, Message> =
+        match request.message {
+            // With custom emoji, one line with their pictures.
+            Some(message) if !message.emoji.is_empty() && !message.text.is_empty() => ctx
+                .inline_emoji_line(
+                    &[],
+                    &message.text,
+                    &message.emoji,
+                    crate::markdown::Look {
+                        size: 14.0,
+                        line_height: 18.0,
+                        ink,
+                    },
+                    18,
+                    true,
+                ),
+            _ => text(said.unwrap_or_else(|| {
+                backcord_iced_kit::i18n::tr("Open to read their message").into()
+            }))
+            .size(14)
+            .color(ink)
+            .into(),
+        };
     let mut end = row![].spacing(6).align_y(Alignment::Center);
     if unread {
         let (accent, on_accent) = (theme.accent, theme.on_accent);
@@ -429,7 +454,7 @@ pub(super) fn request_message<'a>(
             top: 2.0,
             ..Padding::ZERO
         }),
-        container(text(words).size(14).color(ink))
+        container(words)
             .max_height(40)
             .clip(true)
             .width(Length::Fill),

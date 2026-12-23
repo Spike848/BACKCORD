@@ -6,6 +6,13 @@ use crate::triangle;
 
 use std::sync::{Arc, RwLock};
 
+/// BACKCORD port: what `thread` made; one that panicked panics here.
+fn made<T>(thread: std::thread::ScopedJoinHandle<'_, T>) -> T {
+    thread
+        .join()
+        .unwrap_or_else(|panicked| std::panic::resume_unwind(panicked))
+}
+
 #[derive(Clone)]
 pub struct Engine {
     pub(crate) device: wgpu::Device,
@@ -30,23 +37,33 @@ impl Engine {
         antialiasing: Option<Antialiasing>, // TODO: Initialize AA pipelines lazily
         shell: Shell,
     ) -> Self {
+        // BACKCORD port: the shaders compiled at once, each kind of pipeline
+        // on a thread of its own, while the window waits for all of them.
+        #[cfg(any(feature = "image", feature = "svg"))]
+        let backend = _adapter.get_info().backend;
+        let (quad_pipeline, triangle_pipeline, _image) =
+            std::thread::scope(|threads| {
+                let quad =
+                    threads.spawn(|| quad::Pipeline::new(&device, format));
+                let triangle = threads.spawn(|| {
+                    triangle::Pipeline::new(&device, format, antialiasing)
+                });
+                #[cfg(any(feature = "image", feature = "svg"))]
+                let image =
+                    crate::image::Pipeline::new(&device, format, backend);
+                #[cfg(not(any(feature = "image", feature = "svg")))]
+                let image = ();
+                (made(quad), made(triangle), image)
+            });
+
         Self {
             format,
 
-            quad_pipeline: quad::Pipeline::new(&device, format),
+            quad_pipeline,
             text_pipeline: text::Pipeline::new(&device, &queue, format),
-            triangle_pipeline: triangle::Pipeline::new(
-                &device,
-                format,
-                antialiasing,
-            ),
-
+            triangle_pipeline,
             #[cfg(any(feature = "image", feature = "svg"))]
-            image_pipeline: {
-                let backend = _adapter.get_info().backend;
-
-                crate::image::Pipeline::new(&device, format, backend)
-            },
+            image_pipeline: _image,
 
             primitive_storage: Arc::new(RwLock::new(
                 primitive::Storage::default(),

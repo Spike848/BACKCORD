@@ -1,8 +1,14 @@
 //! App Lock, in Settings › Security: with a password set, BACKCORD starts
 //! locked, and locks again after the time without use chosen, or at once
-//! from Lock Now. Locked, the window shows only the lock and its password
-//! field, and notifications say only that a message came. The password is
+//! from Lock Now. Locked, the window shows only the lock, its password
+//! field and the title bar's own buttons, the other windows show nothing,
+//! and notifications say only that a message came. The password is
 //! kept salted and hashed (`layout.json`'s `app_lock_password_hash`), never itself.
+//!
+//! What reaches BACKCORD without its window (a shortcut, a notification, the
+//! tray, a later start, a keybind) passes [`refuses`], [`heard`] and
+//! [`keybind`] while it's locked. What goes on: the connection, calls, and
+//! muting, deafening and leaving a call.
 
 use std::time::Duration;
 
@@ -20,8 +26,11 @@ use crate::{
     pictures::Icon,
 };
 
+/// The conversation a notification names while locked: none of Discord's.
+pub const ROOM: &str = "backcord:locked";
 pub const FIELD: &str = "app-lock-password";
 pub const NEW_FIELD: &str = "app-lock-new-password";
+pub const CURRENT_FIELD: &str = "app-lock-current-password";
 /// The shortest password App Lock takes.
 pub const SHORTEST: usize = 8;
 /// How long without use before it locks again, by `app_lock_after`'s
@@ -35,6 +44,8 @@ pub const AFTER: [(&str, u64); 5] = [
 ];
 /// Five minutes, unless chosen.
 pub const AFTER_DEFAULT: usize = 2;
+/// What the lock and Settings say while no password is taken.
+pub const TOO_MANY: &str = "Too many wrong passwords. Wait a while before the next.";
 /// How often the time without use is looked at.
 const EVERY: Duration = Duration::from_secs(15);
 
@@ -45,6 +56,48 @@ pub struct Lock {
     pub typed: String,
     pub wrong: bool,
     pub reveal: bool,
+    /// Wrong passwords since the last right one, here and in Settings.
+    pub failures: u32,
+    /// None is taken until the wait after too many is over.
+    pub waiting: bool,
+}
+
+/// How many wrong passwords are free, and the first wait after one more,
+/// which doubles with each up to the longest.
+const FREE: u32 = 4;
+const FIRST_WAIT: u64 = 15;
+const LONGEST_WAIT: u64 = 15 * 60;
+
+/// How long after `failures` wrong passwords the next is taken.
+fn wait_after(failures: u32) -> Option<Duration> {
+    let doubled = failures.checked_sub(FREE + 1)?;
+    let seconds = FIRST_WAIT
+        .saturating_mul(2_u64.saturating_pow(doubled))
+        .min(LONGEST_WAIT);
+    Some(Duration::from_secs(seconds))
+}
+
+/// Whether `typed` is App Lock's password; a wrong one counts, and after
+/// too many the next waits, by the task.
+fn right(app: &mut App, typed: &str) -> (bool, Task<Message>) {
+    if app.lock.waiting {
+        return (false, Task::none());
+    }
+    let prefs = &app.layout.prefs;
+    let kept = prefs.app_lock_password_hash.as_deref().unwrap_or_default();
+    if backcord_core::security::lock_matches(typed, kept) {
+        app.lock.failures = 0;
+        return (true, Task::none());
+    }
+    app.lock.failures = app.lock.failures.saturating_add(1);
+    let wait = match wait_after(app.lock.failures) {
+        Some(wait) => {
+            app.lock.waiting = true;
+            crate::after(wait, message(Event::Waited))
+        }
+        None => Task::none(),
+    };
+    (false, wait)
 }
 
 #[derive(Clone, Debug)]
@@ -55,9 +108,14 @@ pub enum Event {
     /// The timer: has it been long enough without use?
     Check,
     LockNow,
-    /// Settings' new password, typed and set.
+    /// The wait after too many wrong passwords is over.
+    Waited,
+    /// Settings' new password, typed and set, with the current one, which
+    /// changing it and turning App Lock off ask for.
     NewPassword(String),
+    CurrentPassword(String),
     SetPassword,
+    TurnOff,
 }
 
 pub fn message(event: Event) -> Message {
@@ -88,7 +146,135 @@ pub fn shut(app: &mut App) -> Task<Message> {
     app.lock.typed.clear();
     app.lock.wrong = false;
     app.lock.reveal = false;
+    // Nor is what was open drawn going once it's unlocked, or kept till then.
+    crate::widgets::ghost::forget();
+    // An Activity's question can't be read under the lock: it's refused.
+    app.client
+        .dispatch(backcord_core::application::Action::WithdrawActivity(None));
+    // What told of messages, calls and friend requests before goes: it says
+    // whose they are, and its buttons answer them. So do the cards in the
+    // window.
+    app.shell.notified.clear();
+    app.shell.rung.clear();
+    app.shell.notices.clear();
+    if let Some(notifier) = &app.shell.notifier {
+        notifier.clear();
+    }
+    // Nobody reads the open conversation under the lock.
+    let reads = app.reads();
+    app.client
+        .dispatch(backcord_core::application::Action::Reading(reads));
     operation::focus(FIELD)
+}
+
+/// Windows was locked, or the computer goes to sleep: it locks with them,
+/// unless it was chosen to never lock by itself.
+pub fn left(app: &mut App) -> Task<Message> {
+    if app.lock.locked || after(&app.layout.prefs).is_none() {
+        return Task::none();
+    }
+    update(app, Event::LockNow)
+}
+
+/// Opens the lock, once its password was written here, or in the window
+/// that opened this one.
+pub fn open(app: &mut App) -> Task<Message> {
+    if !app.lock.locked {
+        return Task::none();
+    }
+    app.lock = Lock::default();
+    app.shell.notified.retain(|(room, _)| room != ROOM);
+    if let Some(notifier) = &app.shell.notifier {
+        notifier.read(ROOM);
+    }
+    crate::away::LAST_USE.store(
+        backcord_core::clock::now_ms(),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    let reads = app.reads();
+    app.client
+        .dispatch(backcord_core::application::Action::Reading(reads));
+    Task::batch([app.sync(), crate::composer::refocus(app)])
+}
+
+/// Whether `message` is let go while locked: what a person asks for that
+/// isn't one of the lock's own controls. What the backend, the timers and
+/// the windows tell passes.
+pub fn refuses(message: &Message) -> bool {
+    match message {
+        Message::Bar(event) => !crate::window_bar::frames(event),
+        Message::AppLock(event) => {
+            matches!(
+                event,
+                Event::NewPassword(_)
+                    | Event::CurrentPassword(_)
+                    | Event::SetPassword
+                    | Event::TurnOff
+            )
+        }
+        Message::Search(crate::search::Event::Focus { .. })
+        | Message::Settings(crate::settings::Event::Reopen | crate::settings::Event::Billing(_))
+        | Message::Call(crate::call::Event::OpenCall)
+        | Message::ChatWin(crate::chatwin::Event::Open(_))
+        | Message::Mq11(crate::mq11::Event::Run(_))
+        | Message::Shortcut(_)
+        | Message::Switcher(_)
+        | Message::OpenPicker(..)
+        | Message::Menu(_)
+        | Message::PersonMenu(..)
+        | Message::Combos(_)
+        | Message::Link(..)
+        | Message::Bell => true,
+        _ => false,
+    }
+}
+
+/// What the desktop heard, as it goes on while locked: a click on a
+/// notification, the tray's Settings or a command only shows the window,
+/// and nothing is answered, read, muted or joined.
+pub fn heard(heard: crate::desktop::Heard) -> Option<crate::desktop::Heard> {
+    use crate::desktop::{Heard, JUMP_LINK, ThumbarButton, TrayChoice, jump_choice};
+    Some(match heard {
+        Heard::Tray(TrayChoice::Settings | TrayChoice::Updates | TrayChoice::Status(_)) => {
+            Heard::Tray(TrayChoice::Open)
+        }
+        Heard::Opened(_)
+        | Heard::Replied { .. }
+        | Heard::MarkRead(_)
+        | Heard::MuteHour(_)
+        | Heard::Call { .. }
+        | Heard::FriendRequest { .. } => Heard::Opened(String::new()),
+        Heard::Launched {
+            link: Some(link),
+            token,
+        } => {
+            // The taskbar's menu passes here again, by its choice.
+            let jump = link
+                .strip_prefix(JUMP_LINK)
+                .is_some_and(|choice| jump_choice(choice).is_some());
+            let command = !jump && crate::mq11::is_action(&link);
+            Heard::Launched {
+                token,
+                link: (!command).then_some(link),
+            }
+        }
+        Heard::Drag(_) | Heard::Thumbar(ThumbarButton::Camera) => return None,
+        other => other,
+    })
+}
+
+/// Whether a keybind runs while locked: muting, deafening, leaving the
+/// call, the window to the front, and with `live`, ending the stream.
+pub fn keybind(action: backcord_core::keybinds::Action, live: bool) -> bool {
+    use backcord_core::keybinds::Action;
+    match action {
+        Action::ToggleMute
+        | Action::ToggleDeafen
+        | Action::DisconnectVoice
+        | Action::ShowWindow => true,
+        Action::ToggleGoLive => live,
+        _ => false,
+    }
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
@@ -103,24 +289,23 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
         Event::Unlock => {
-            let kept = app
-                .layout
-                .prefs
-                .app_lock_password_hash
-                .clone()
-                .unwrap_or_default();
-            if backcord_core::security::lock_matches(&app.lock.typed, &kept) {
-                app.lock.locked = false;
-                app.lock.typed.clear();
-                crate::away::LAST_USE.store(
-                    backcord_core::clock::now_ms(),
-                    std::sync::atomic::Ordering::Relaxed,
-                );
-                return Task::batch([app.sync(), crate::composer::refocus(app)]);
+            if app.lock.waiting || app.lock.typed.is_empty() {
+                return Task::none();
+            }
+            let typed = std::mem::take(&mut app.lock.typed);
+            let (right, wait) = right(app, &typed);
+            if right {
+                // The chat windows open with it.
+                crate::chatwin::tell_unlocked();
+                return open(app);
             }
             app.lock.wrong = true;
-            app.lock.typed.clear();
-            operation::focus(FIELD)
+            Task::batch([wait, operation::focus(FIELD)])
+        }
+        Event::Waited => {
+            app.lock.waiting = false;
+            app.lock.wrong = false;
+            Task::none()
         }
         Event::Check => {
             let Some(after) = after(&app.layout.prefs) else {
@@ -133,22 +318,45 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if app.lock.locked || quiet < after {
                 return Task::none();
             }
+            // A chat window in use locks once it's been quiet itself.
+            crate::chatwin::tell_locked(&app.layout.prefs, true);
             shut(app)
         }
-        Event::LockNow => shut(app),
+        Event::LockNow => {
+            if armed(&app.layout.prefs) {
+                crate::chatwin::tell_locked(&app.layout.prefs, false);
+            }
+            shut(app)
+        }
         Event::NewPassword(typed) => {
             if let Some(settings) = app.win.settings.get_mut() {
                 settings.lock_password = typed;
             }
             Task::none()
         }
+        Event::CurrentPassword(typed) => {
+            if let Some(settings) = app.win.settings.get_mut() {
+                settings.lock_current = typed;
+                settings.lock_refused = false;
+            }
+            Task::none()
+        }
         Event::SetPassword => {
+            let long = app
+                .win
+                .settings
+                .get()
+                .is_some_and(|settings| settings.lock_password.chars().count() >= SHORTEST);
+            if !long {
+                return Task::none();
+            }
+            let (known, wait) = current(app);
+            if !known {
+                return wait;
+            }
             let Some(settings) = app.win.settings.get_mut() else {
                 return Task::none();
             };
-            if settings.lock_password.chars().count() < SHORTEST {
-                return Task::none();
-            }
             let Some(hash) = backcord_core::security::lock_hash(&settings.lock_password) else {
                 return Task::none();
             };
@@ -157,7 +365,37 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.layout.prefs.app_lock_password_hash = Some(hash);
             Task::none()
         }
+        Event::TurnOff => {
+            let (known, wait) = current(app);
+            if known {
+                app.layout.prefs.app_lock = Some(false);
+                crate::layout::store(app.client.root(), "app_lock", false);
+            }
+            wait
+        }
     }
+}
+
+/// Whether Settings' field has the current password, or there's none yet;
+/// else it says so there. The field is emptied once it was right.
+fn current(app: &mut App) -> (bool, Task<Message>) {
+    if app.layout.prefs.app_lock_password_hash.is_none() {
+        return (true, Task::none());
+    }
+    let Some(settings) = app.win.settings.get_mut() else {
+        return (false, Task::none());
+    };
+    let typed = std::mem::take(&mut settings.lock_current);
+    // Not written yet: asked for, and no wrong try.
+    let (known, wait) = if typed.is_empty() {
+        (false, operation::focus(CURRENT_FIELD))
+    } else {
+        right(app, &typed)
+    };
+    if let Some(settings) = app.win.settings.get_mut() {
+        settings.lock_refused = !known;
+    }
+    (known, wait)
 }
 
 /// The timer that locks after the time without use, while it may.
@@ -166,12 +404,20 @@ pub fn subscription(app: &App) -> Option<Subscription<Message>> {
         .then(|| iced::time::every(EVERY).map(|_| message(Event::Check)))
 }
 
-/// A notification while locked: that a message came, and nothing of it.
+/// A notification while locked: that a message or a call came, and nothing
+/// of it, whose it is included.
 pub fn hidden(alert: backcord_core::chat::Alert) -> backcord_core::chat::Alert {
     backcord_core::chat::Alert {
+        room: ROOM.to_owned(),
         title: "BACKCORD".into(),
-        body: tr("New message").to_owned(),
+        body: if alert.call {
+            tr("Incoming call")
+        } else {
+            tr("New message")
+        }
+        .to_owned(),
         picture: None,
+        friend: None,
         ..alert
     }
 }
@@ -212,14 +458,16 @@ pub fn view(app: &App) -> Element<'_, Message> {
     .spacing(16)
     .align_x(Alignment::Center)
     .width(Length::Fixed(360.0));
-    if app.lock.wrong {
+    if app.lock.waiting {
+        card = card.push(form::error(theme, tr(TOO_MANY)));
+    } else if app.lock.wrong {
         card = card.push(form::error(theme, tr("Wrong password.")));
     }
     card = card.push(action(
         theme,
         tr("Unlock"),
         Kind::Primary,
-        (!app.lock.typed.is_empty()).then(|| message(Event::Unlock)),
+        (!app.lock.typed.is_empty() && !app.lock.waiting).then(|| message(Event::Unlock)),
     ));
     container(
         column![
@@ -233,4 +481,53 @@ pub fn view(app: &App) -> Element<'_, Message> {
     .height(Length::Fill)
     .center_x(Length::Fill)
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desktop::{Heard, ThumbarButton, TrayChoice};
+
+    #[test]
+    fn each_wrong_password_past_the_free_ones_waits_longer() {
+        assert_eq!(wait_after(0), None);
+        assert_eq!(wait_after(FREE), None);
+        assert_eq!(wait_after(FREE + 1), Some(Duration::from_secs(15)));
+        assert_eq!(wait_after(FREE + 2), Some(Duration::from_secs(30)));
+        assert_eq!(
+            wait_after(u32::MAX),
+            Some(Duration::from_secs(LONGEST_WAIT))
+        );
+    }
+
+    /// Locked, a notification's buttons, the tray's Settings and a command
+    /// only show the window; the call's own go on.
+    #[test]
+    fn what_comes_from_outside_the_window_only_shows_it() {
+        let shows =
+            |asked: Heard| matches!(heard(asked), Some(Heard::Opened(room)) if room.is_empty());
+        assert!(shows(Heard::Opened("riley".into())));
+        assert!(shows(Heard::MarkRead("riley".into())));
+        assert!(shows(Heard::MuteHour("riley".into())));
+        assert!(shows(Heard::Replied {
+            room: "riley".into(),
+            text: "Yes".into(),
+        }));
+        assert!(shows(Heard::Call {
+            room: "riley".into(),
+            answer: true,
+        }));
+        assert!(shows(Heard::FriendRequest {
+            user: "7".into(),
+            accept: true,
+        }));
+        assert!(matches!(
+            heard(Heard::Tray(TrayChoice::Settings)),
+            Some(Heard::Tray(TrayChoice::Open))
+        ));
+        assert!(heard(Heard::Thumbar(ThumbarButton::Camera)).is_none());
+        for kept in [TrayChoice::Mute, TrayChoice::Deafen, TrayChoice::Disconnect] {
+            assert!(matches!(heard(Heard::Tray(kept)), Some(Heard::Tray(same)) if same == kept));
+        }
+    }
 }

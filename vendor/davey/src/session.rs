@@ -10,7 +10,12 @@ use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::OpenMlsRustCrypto;
 #[cfg(feature = "pyo3")]
 use pyo3::prelude::*;
-use std::{borrow::Cow, collections::HashMap, fmt::Debug, num::NonZeroU16};
+use std::{
+  borrow::Cow,
+  collections::{HashMap, HashSet},
+  fmt::Debug,
+  num::NonZeroU16,
+};
 use tracing::{debug, trace, warn};
 
 use crate::{
@@ -84,6 +89,26 @@ pub enum SessionStatus {
   PENDING = 1,
   AWAITING_RESPONSE = 2,
   ACTIVE = 3,
+}
+
+/// BACKCORD: refuses a group in which someone appears more than once, or a
+/// member has no user id: such a leaf hears the call while everyone is shown
+/// the other's key.
+fn check_members(group: &MlsGroup) -> Result<(), InvalidMembers> {
+  let mut seen = HashSet::new();
+  for member in group.members() {
+    let user_id = u64::from_be_bytes(
+      member
+        .credential
+        .serialized_content()
+        .try_into()
+        .map_err(|_| InvalidMembers::MalformedCredential)?,
+    );
+    if !seen.insert(user_id) {
+      return Err(InvalidMembers::DuplicateUser(user_id));
+    }
+  }
+  Ok(())
 }
 
 /// Contains the commit and optional welcome for [dave_mls_commit_welcome (28)](https://daveprotocol.com/#dave_mls_commit_welcome-28).
@@ -468,6 +493,9 @@ impl DaveSession {
               debug!(
                 "Storing remove proposal for user {outgoing_user_id} (leaf index: {leaf_index})",
               );
+            } else {
+              // BACKCORD: nothing else is part of DAVE.
+              return Err(ProcessProposalsError::UnexpectedProposalType);
             }
 
             if proposal.proposal_or_ref_type() == ProposalOrRefType::Proposal {
@@ -594,6 +622,8 @@ impl DaveSession {
     }
 
     let group = staged_join.into_group(&self.provider)?;
+    // BACKCORD: before it's adopted.
+    check_members(&group)?;
 
     if let Some(mut pending_group) = self.group.take() {
       pending_group
@@ -640,6 +670,14 @@ impl DaveSession {
     match group.process_message(&self.provider, protocol_message) {
       Ok(message) => match message.into_content() {
         ProcessedMessageContent::StagedCommitMessage(staged_commit) => {
+          // BACKCORD: a proposal inside the commit itself went past
+          // `process_proposals` and the users it expects.
+          if staged_commit
+            .queued_proposals()
+            .any(|proposal| proposal.proposal_or_ref_type() != ProposalOrRefType::Reference)
+          {
+            return Err(ProcessCommitError::UnannouncedProposal);
+          }
           group.merge_staged_commit(&self.provider, *staged_commit)?;
         }
         _ => return Err(ProcessCommitError::ProcessedMessageNotStagedCommit),
@@ -651,6 +689,10 @@ impl DaveSession {
       }
       Err(error) => return Err(ProcessCommitError::ProcessingMessageFailed(error)),
     }
+    // BACKCORD: of the group the commit leaves, not of each proposal: one
+    // commit may remove someone's old leaf and add their new one. The caller
+    // answers with op 31 and starts over, so no key of this group is used.
+    check_members(group)?;
 
     debug!(
       "Commit processed successfully, our leaf index is {:?}, our epoch is {:?}",
@@ -940,5 +982,164 @@ impl Debug for DaveSession {
       .field("is_ready", &self.is_ready)
       .field("status", &self.status)
       .finish()
+  }
+}
+
+// BACKCORD: who a commit or a welcome may leave a group with.
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  const GROUP: u64 = 77;
+
+  /// Discord's voice server: the group's external sender.
+  struct Server(SignatureKeyPair);
+
+  impl Server {
+    fn new() -> Self {
+      Self(SignatureKeyPair::new(SignatureScheme::ECDSA_SECP256R1_SHA256).unwrap())
+    }
+
+    /// A session of `user`, with its key package.
+    fn session(&self, user: u64) -> (DaveSession, Vec<u8>) {
+      let mut session = DaveSession::new(1.try_into().unwrap(), user, GROUP, None).unwrap();
+      let sender = ExternalSender::new(
+        self.0.public().to_vec().into(),
+        BasicCredential::new(vec![0; 8]).into(),
+      );
+      session
+        .set_external_sender(&sender.tls_serialize_detached().unwrap())
+        .unwrap();
+      let package = session.create_key_package().unwrap();
+      (session, package)
+    }
+
+    fn add(&self, package: &[u8], epoch: u64) -> Vec<u8> {
+      let provider = OpenMlsRustCrypto::default();
+      let package = KeyPackageIn::tls_deserialize_exact_bytes(package)
+        .unwrap()
+        .validate(provider.crypto(), ProtocolVersion::Mls10)
+        .unwrap();
+      ExternalProposal::new_add::<OpenMlsRustCrypto>(
+        package,
+        GroupId::from_slice(&GROUP.to_be_bytes()),
+        GroupEpoch::from(epoch),
+        &self.0,
+        SenderExtensionIndex::new(0),
+      )
+      .unwrap()
+      .tls_serialize_detached()
+      .unwrap()
+    }
+
+    fn remove(&self, leaf: u32, epoch: u64) -> Vec<u8> {
+      ExternalProposal::new_remove::<OpenMlsRustCrypto>(
+        LeafNodeIndex::new(leaf),
+        GroupId::from_slice(&GROUP.to_be_bytes()),
+        GroupEpoch::from(epoch),
+        &self.0,
+        SenderExtensionIndex::new(0),
+      )
+      .unwrap()
+      .tls_serialize_detached()
+      .unwrap()
+    }
+  }
+
+  /// What op 27 carries for `messages`.
+  fn proposals(messages: &[Vec<u8>]) -> Vec<u8> {
+    VLBytes::new(messages.concat())
+      .tls_serialize_detached()
+      .unwrap()
+  }
+
+  /// `host` commits `messages` and adopts its commit.
+  fn commit(host: &mut DaveSession, messages: &[Vec<u8>]) -> CommitWelcome {
+    host
+      .process_proposals(ProposalsOperationType::APPEND, &proposals(messages), None)
+      .unwrap()
+      .expect("a commit")
+  }
+
+  #[test]
+  fn someone_twice_in_the_group_is_refused_by_everyone() {
+    let server = Server::new();
+    let (mut host, _) = server.session(10);
+    let (mut guest, package) = server.session(20);
+    let first = commit(&mut host, &[server.add(&package, 0)]);
+    host.process_commit(&first.commit).unwrap();
+    guest.process_welcome(&first.welcome.unwrap()).unwrap();
+
+    // Another key for user 20, whose first leaf stays.
+    let (mut other, package) = server.session(20);
+    let add = server.add(&package, 1);
+    let second = commit(&mut host, std::slice::from_ref(&add));
+    // The guest knows the proposal, as the server sends it to everyone.
+    guest
+      .process_proposals(ProposalsOperationType::APPEND, &proposals(&[add]), None)
+      .unwrap();
+    let refused = |result: Result<(), ProcessCommitError>| {
+      matches!(
+        result,
+        Err(ProcessCommitError::InvalidMembers(
+          InvalidMembers::DuplicateUser(20)
+        ))
+      )
+    };
+    assert!(refused(guest.process_commit(&second.commit)));
+    assert!(
+      refused(host.process_commit(&second.commit)),
+      "its own commit too"
+    );
+    assert!(matches!(
+      other.process_welcome(&second.welcome.unwrap()),
+      Err(ProcessWelcomeError::InvalidMembers(
+        InvalidMembers::DuplicateUser(20)
+      ))
+    ));
+    assert!(!other.is_ready());
+  }
+
+  /// DAVE's recovery: one commit removes someone's old leaf and adds them
+  /// with a new key package.
+  #[test]
+  fn someone_may_leave_and_come_back_in_one_commit() {
+    let server = Server::new();
+    let (mut host, _) = server.session(10);
+    let (mut guest, package) = server.session(20);
+    let first = commit(&mut host, &[server.add(&package, 0)]);
+    host.process_commit(&first.commit).unwrap();
+    guest.process_welcome(&first.welcome.unwrap()).unwrap();
+    let leaf = guest.own_leaf_index().unwrap().u32();
+
+    let (mut again, package) = server.session(20);
+    let second = commit(
+      &mut host,
+      &[server.add(&package, 1), server.remove(leaf, 1)],
+    );
+    host.process_commit(&second.commit).unwrap();
+    again.process_welcome(&second.welcome.unwrap()).unwrap();
+    assert_eq!(host.get_user_ids().unwrap().len(), 2);
+    let sealed = again.encrypt_opus(b"back again").unwrap().into_owned();
+    assert_eq!(
+      host.decrypt(20, MediaType::AUDIO, &sealed).unwrap(),
+      b"back again"
+    );
+  }
+
+  #[test]
+  fn someone_unexpected_is_never_added() {
+    let server = Server::new();
+    let (mut host, _) = server.session(10);
+    let (_, package) = server.session(20);
+    let result = host.process_proposals(
+      ProposalsOperationType::APPEND,
+      &proposals(&[server.add(&package, 0)]),
+      Some(&[10, 30]),
+    );
+    assert!(matches!(
+      result,
+      Err(ProcessProposalsError::UnexpectedUser(20))
+    ));
   }
 }

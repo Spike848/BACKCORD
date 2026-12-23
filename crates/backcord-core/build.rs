@@ -5,33 +5,7 @@
 
 use std::{env, path::PathBuf, process::Command};
 
-/// Loquendo's voice for Voice Narrator, built in when `BACKCORD_LOQUENDO`
-/// names its archive (kept outside the repository); an empty one when it's
-/// unset. A set variable that names no file stops the build: left out
-/// quietly, the voice would be missing from a release with nothing to say
-/// so.
-fn loquendo() {
-    println!("cargo:rerun-if-env-changed=BACKCORD_LOQUENDO");
-    let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR")).join("loquendo.zip");
-    match env::var_os("BACKCORD_LOQUENDO").map(PathBuf::from) {
-        Some(archive) => {
-            // Watched even while it's missing, so the build runs again once
-            // the file is there.
-            println!("cargo:rerun-if-changed={}", archive.display());
-            if !archive.is_file() {
-                panic!(
-                    "BACKCORD_LOQUENDO names {}, which is not a file; fix the path, or unset it to build without Loquendo's voice",
-                    archive.display()
-                );
-            }
-            std::fs::copy(&archive, &out).expect("could not take Loquendo's archive");
-        }
-        None => std::fs::write(&out, []).expect("could not write an empty Loquendo archive"),
-    }
-}
-
 fn main() {
-    loquendo();
     for file in [
         "vp8.c",
         "h264.c",

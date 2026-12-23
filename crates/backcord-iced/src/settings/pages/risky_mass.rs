@@ -1,13 +1,15 @@
 //! The later risky plug-ins' wiring: their settings handed to the Discord
 //! side and the core, and the buttons of Friends Remover, Relationship
-//! Pruner, Group Kicker and Purge Messages, with Stop while one works.
+//! Pruner, Group Kicker and Purge Messages, each started once the word
+//! shown is typed, with Stop while one works.
 
 use backcord_core::application::{VoiceAutomations, set_voice_automations};
 use backcord_core::backcord_discord::service::automate::{self, MassJob, Rotator};
-use backcord_iced_kit::i18n::tr;
+use backcord_iced_kit::i18n::{t, tr};
 use iced::{Element, Task};
 
 use super::risky_plugins::{Risky, is_on};
+use super::wipe_dms::confirmed;
 use crate::controls::{Kind, action};
 use crate::{app::Message, ctx::Ctx, form, layout::Prefs};
 
@@ -133,6 +135,33 @@ pub fn apply(prefs: &Prefs) {
     backcord_core::backcord_discord::client::set_fake_video(on(Risky::FakeCamera));
 }
 
+/// The entries of the list of those kept that `mass` goes by which aren't
+/// an ID, as a name is: whoever they mean wouldn't be kept.
+fn unread<'p>(prefs: &'p Prefs, mass: &Mass) -> Vec<&'p str> {
+    let key = match mass {
+        Mass::RemoveFriends(_) => "friends_keep",
+        Mass::LeaveServers => "servers_keep",
+        Mass::KickGroup | Mass::Purge | Mass::Stop => return Vec::new(),
+    };
+    text(prefs, key)
+        .split(|c: char| matches!(c, ',' | ';') || c.is_whitespace())
+        .filter(|entry| !entry.is_empty())
+        .filter(|entry| {
+            // A mention, as copied, is its ID.
+            let id = entry.trim_matches(['<', '@', '!', '>']);
+            automate::parse_ids(id) != [id]
+        })
+        .collect()
+}
+
+/// Says which entries of the list aren't IDs.
+fn unread_note(entries: &[&str]) -> String {
+    let entries = entries.join(", ");
+    t(format!(
+        "Not an ID in the list to keep: {entries}. It starts once each one is."
+    ))
+}
+
 /// The friends a removal takes: all but those kept.
 fn friends(state: &backcord_core::application::AppState, prefs: &Prefs) -> Vec<String> {
     let keep = ids(prefs, "friends_keep");
@@ -178,10 +207,22 @@ fn purge_count(prefs: &Prefs) -> usize {
         .min(automate::PURGE_MOST)
 }
 
-/// Starts a mass action, or stops the one going on.
-pub fn run(app: &crate::app::App, mass: Mass) -> Task<Message> {
+/// Starts a mass action, once its word is typed, or stops the one going on.
+pub fn run(app: &mut crate::app::App, mass: Mass) -> Task<Message> {
+    let typed = app
+        .win
+        .settings
+        .get()
+        .is_some_and(|settings| confirmed(&settings.mass_word));
+    if !matches!(mass, Mass::Stop) && !typed {
+        return Task::none();
+    }
     let prefs = &app.layout.prefs;
     let state = app.client.state();
+    let entries = unread(prefs, &mass);
+    if !entries.is_empty() {
+        return Task::done(Message::RiskyNotice(unread_note(&entries)));
+    }
     let job = match mass {
         Mass::Stop => {
             automate::stop_mass();
@@ -212,6 +253,10 @@ pub fn run(app: &crate::app::App, mass: Mass) -> Task<Message> {
         }
         _ => return Task::none(),
     };
+    // The next one asks for the word again.
+    if let Some(settings) = app.win.settings.get_mut() {
+        settings.mass_word.clear();
+    }
     let notice = if automate::start_mass(job) {
         "Started: see its settings for how it goes."
     } else {
@@ -220,18 +265,21 @@ pub fn run(app: &crate::app::App, mass: Mass) -> Task<Message> {
     Task::done(Message::RiskyNotice(tr(notice).to_owned()))
 }
 
-/// A mass action's buttons, and how the last one goes or went.
-pub(super) fn buttons<'a>(cx: &Ctx<'a>, risky: Risky) -> Vec<Element<'a, Message>> {
+/// A mass action's word to type, `typed` so far, its buttons, and how the
+/// last one goes or went.
+pub(super) fn buttons<'a>(cx: &Ctx<'a>, typed: &str, risky: Risky) -> Vec<Element<'a, Message>> {
     let prefs = &cx.layout.prefs;
     let theme = cx.look.theme;
     let state = cx.state;
     let on = is_on(prefs, risky);
+    let ready = on && confirmed(typed);
     let counted = |label: &'static str, count: usize, mass: Mass| -> Element<'a, Message> {
         action(
             theme,
             format!("{} ({count})", tr(label)),
             Kind::Danger,
-            (on && count > 0).then_some(Message::RiskyJob(super::risky_plugins::Job::Mass(mass))),
+            (ready && count > 0 && unread(prefs, &mass).is_empty())
+                .then_some(Message::RiskyJob(super::risky_plugins::Job::Mass(mass))),
         )
         .into()
     };
@@ -261,6 +309,33 @@ pub(super) fn buttons<'a>(cx: &Ctx<'a>, risky: Risky) -> Vec<Element<'a, Message
         Risky::PurgeMessages => vec![counted("Delete Messages", purge_count(prefs), Mass::Purge)],
         _ => return Vec::new(),
     };
+    let mut asks: Vec<Element<'a, Message>> = Vec::new();
+    // Each list with an entry that isn't an ID says so.
+    let lists: &[Mass] = match risky {
+        Risky::FriendsRemover => &[Mass::RemoveFriends(Risky::FriendsRemover)],
+        Risky::RelationshipPruner => &[
+            Mass::RemoveFriends(Risky::RelationshipPruner),
+            Mass::LeaveServers,
+        ],
+        _ => &[],
+    };
+    for mass in lists {
+        let entries = unread(prefs, mass);
+        if !entries.is_empty() {
+            asks.push(form::note_in(unread_note(&entries), theme.danger_text));
+        }
+    }
+    asks.push(form::note(theme, tr("There's no undo.")));
+    let word = tr("DELETE");
+    asks.push(
+        iced::widget::text_input(&t(format!("Type {word} to confirm")), typed)
+            .on_input(|typed| Message::Settings(crate::settings::Event::MassWord(typed)))
+            .padding(8)
+            .size(14)
+            .into(),
+    );
+    asks.append(&mut shown);
+    let mut shown = asks;
     let progress = automate::mass_progress();
     if progress.running {
         shown.push(form::note(
@@ -307,6 +382,27 @@ pub(super) fn buttons<'a>(cx: &Ctx<'a>, risky: Risky) -> Vec<Element<'a, Message
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A name in a list to keep would keep nobody: it's told, and nothing
+    /// starts.
+    #[test]
+    fn an_entry_to_keep_that_isnt_an_id_is_told() {
+        let mut prefs = Prefs::default();
+        let friends = Mass::RemoveFriends(Risky::FriendsRemover);
+        assert!(unread(&prefs, &friends).is_empty(), "an empty list");
+        prefs.risky_text.insert(
+            "friends_keep".into(),
+            "123456789012345678, <@876543210987654321>\n111111111111111111".into(),
+        );
+        assert!(unread(&prefs, &friends).is_empty());
+        prefs.risky_text.insert(
+            "friends_keep".into(),
+            "alice, 123456789012345678, 1234 bob".into(),
+        );
+        assert_eq!(unread(&prefs, &friends), ["alice", "1234", "bob"]);
+        assert!(unread(&prefs, &Mass::LeaveServers).is_empty());
+        assert!(unread(&prefs, &Mass::KickGroup).is_empty());
+    }
 
     #[test]
     fn the_settings_reach_the_core_only_while_on() {

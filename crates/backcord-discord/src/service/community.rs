@@ -93,6 +93,11 @@ impl Discord {
         Ok((guide?, progress.unwrap_or(Value::Null)))
     }
 
+    /// Marks one of a Server Guide's tasks done, by its channel.
+    pub async fn complete_guide_task(&self, guild: &str, channel: &str) -> Result<()> {
+        self.api.complete_new_member_action(guild, channel).await
+    }
+
     /// The @everyone role's permissions, as a server's guild object has
     /// them.
     pub async fn everyone_permissions(&self, guild: &str) -> Result<u64> {

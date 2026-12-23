@@ -149,7 +149,7 @@ fn fastest() -> Option<String> {
         .enable_all()
         .build()
         .ok()?;
-    let client = reqwest::Client::builder()
+    let client = backcord_discord::net::https_client()
         .user_agent(concat!("BACKCORD/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(6))
         .build()

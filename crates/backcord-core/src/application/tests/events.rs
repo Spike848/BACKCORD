@@ -105,6 +105,17 @@ fn the_events_dialog_lists_a_servers_events_and_asks_for_their_counts() {
 }
 
 #[test]
+fn the_backend_stopping_ends_the_events_dialogs_waits() {
+    let mut app = with_events();
+    app.dispatch(Action::Events(EventsAction::Open("discord:10".into())));
+    app.dispatch(Action::Events(EventsAction::ToggleInterest("50".into())));
+    app.stopped();
+    let dialog = app.state.events_dialog.as_ref().unwrap();
+    assert!(!dialog.loading && !dialog.busy && dialog.marking.is_none());
+    assert_eq!(dialog.error.as_deref(), Some(STOPPED));
+}
+
+#[test]
 fn a_recurring_events_rsvp_picker_answers_for_its_series_or_one_occurrence() {
     use crate::chat::RsvpStep;
     let mut app = with_events();
@@ -245,6 +256,9 @@ fn a_host_is_told_their_event_is_coming_and_starts_it_from_there() {
     );
     app.dispatch(Action::Events(EventsAction::DismissPrompt("50".into())));
     assert_eq!(prompt(&app, start + 60), None);
+    // Only this start's: the next of a recurring one asks again.
+    app.state.event_prompts_dismissed = vec![("50".into(), start - 7 * 86_400)];
+    assert_eq!(prompt(&app, start + 60), Some(("50".into(), true)));
     // Without Manage Events there's none.
     let app = with_events();
     assert_eq!(prompt(&app, start + 60), None);
@@ -461,9 +475,15 @@ fn events_are_made_and_changed_by_those_who_may() {
         EventsPage::List
     );
 
-    // Editing her own fills the form; deleting asks first.
+    // Editing her own fills the form; deleting asks first. An answer to
+    // what an earlier dialog asked leaves the form.
     app.dispatch(Action::Events(EventsAction::Back));
     app.dispatch(Action::Events(EventsAction::Edit("51".into())));
+    app.apply(Event::Events(EventsAnswer::Changed {
+        guild: "10".into(),
+        event: None,
+        result: Ok(()),
+    }));
     assert!(matches!(
         &app.state.events_dialog.as_ref().unwrap().page,
         EventsPage::Form(form) if form.location == "Park" && form.editing.as_deref() == Some("51")
@@ -478,6 +498,64 @@ fn events_are_made_and_changed_by_those_who_may() {
             event: "51".into()
         }
     );
+}
+
+#[test]
+fn an_edit_keeps_the_repeat_rule_unless_it_or_the_start_changed() {
+    let mut app = hosting(false);
+    change_server(&mut app, |server| {
+        let mut events = (*server.events).clone();
+        events[0].repeat = backcord_discord::scheduled_event::Repeat::Daily;
+        server.put_events(events);
+    });
+    app.dispatch(Action::Events(EventsAction::Open("discord:10".into())));
+    // Saves event 50 with a change, answering "Edit all Events" with yes.
+    let mut saved = |change: EventField| {
+        app.dispatch(Action::Events(EventsAction::Edit("50".into())));
+        app.dispatch(Action::Events(EventsAction::Field(change)));
+        app.dispatch(Action::Events(EventsAction::Save));
+        let effects = app.dispatch(Action::Events(EventsAction::Save));
+        let EventsCommand::Save { draft, .. } = events_command(&effects) else {
+            panic!("expected a save");
+        };
+        let keeps = draft.keep_repeat;
+        app.apply(Event::Events(EventsAnswer::Changed {
+            guild: "10".into(),
+            event: Some("50".into()),
+            result: Ok(()),
+        }));
+        keeps
+    };
+    assert!(saved(EventField::Name("Big quiz".into())));
+    assert!(!saved(EventField::StartDate("2030-01-05".into())));
+    assert!(!saved(EventField::Repeat(chat::EventRepeat::Weekly)));
+}
+
+#[test]
+fn a_new_events_kind_lets_go_of_a_channel_of_the_other_kind() {
+    let mut app = hosting(false);
+    change_server(&mut app, |server| {
+        server.put_role(
+            &serde_json::json!({"id": "20", "name": "Mods", "position": 2,
+            "permissions": (backcord_discord::ready::permission::CREATE_EVENTS
+                | backcord_discord::ready::permission::MANAGE_EVENTS).to_string()}),
+        );
+    });
+    app.dispatch(Action::Events(EventsAction::Open("discord:10".into())));
+    app.dispatch(Action::Events(EventsAction::New));
+    let field =
+        |app: &mut Application, field| app.dispatch(Action::Events(EventsAction::Field(field)));
+    let room = |app: &Application| match &app.state.events_dialog.as_ref().unwrap().page {
+        EventsPage::Form(form) => form.room.clone(),
+        _ => panic!("expected the form"),
+    };
+    let lounge = "discord:10:14".to_owned();
+    field(&mut app, EventField::Room(lounge.clone()));
+    field(&mut app, EventField::Kind(EVENT_VOICE));
+    field(&mut app, EventField::Kind(EVENT_EXTERNAL));
+    assert_eq!(room(&app), Some(lounge), "a voice channel suits both");
+    field(&mut app, EventField::Kind(EVENT_STAGE));
+    assert_eq!(room(&app), None, "the Lounge is no stage");
 }
 
 #[test]
@@ -670,12 +748,26 @@ fn an_event_goes_to_a_calendar_and_its_invite_links_to_it() {
     ));
     app.apply(Event::InviteMade {
         room,
+        ask: 1,
         result: Ok("abc".into()),
     });
     assert_eq!(
         app.state.invite.as_ref().unwrap().link.as_deref(),
         Some("https://discord.gg/abc?event=50")
     );
+}
+
+#[test]
+fn a_template_looked_up_before_create_my_own_doesnt_take_over() {
+    let mut app = discord_server();
+    app.dispatch(Action::NewServer(NewServerAction::Open));
+    app.dispatch(Action::NewServer(NewServerAction::Template(
+        "hgM48av5Q69A".into(),
+    )));
+    app.dispatch(Action::NewServer(NewServerAction::CreateOwn));
+    let dialog = app.state.new_server.as_ref().unwrap();
+    assert!(dialog.looking_up.is_none());
+    assert_eq!(dialog.step, NewServerStep::About);
 }
 
 #[test]

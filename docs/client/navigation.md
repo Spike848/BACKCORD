@@ -9,11 +9,16 @@ mentions; a click opens them, a right click offers Create Category; see
 [Favorites](../discord/servers.md#favorites)), the servers and
 folders, then the "Add a server" tile after the last of them, which opens Create Your Server (a plus
 cut from a disc on a raised ground, a step toward the rail's at rest; it has no menu and is
-there while Discord is connected or in the preview). Right under it, Quests
+there while Discord is connected or in the preview). A server or folder
+with mentions scrolled out of view is called for by a red pill with an
+arrow over the rail's top or bottom, which scrolls to the nearest on a click
+(`rail_arrows.rs`). Right under it, Quests
 (Discord's glyph, as Explore servers' tile is drawn) opens the
-[Quests page](../discord/quests.md), lit while it's open. Each tile has its pill at the
-rail's edge (open, pointed at, unread), its mentions in a red badge, a
-speaker at its top right, and its name in a tooltip;
+[Quests page](../discord/quests.md), lit while it's open. The open tile has
+a thin soft ring in the accent; a server or closed folder with nothing
+unread is slightly dimmed (`rail::READ`), so an unread one shows by its
+full brightness, as does any under the pointer. Each tile has its mentions
+in a red badge, a speaker at its top right, and its name in a tooltip;
 a server out of reach in a Discord outage shows faded, its tooltip "Name
 (unavailable in a Discord outage)".
 The speaker is green while this account is in a call there, and grey
@@ -26,16 +31,17 @@ the inactive (AFK) channel and muted channels (Discord leaves out only
 a channel muted itself, not one in a muted category), and aren't
 blocked or ignored. A muted server shows none unless this account is in
 a call there.
+A server's moving icon plays while pointed at, and is asked for only then.
 Under the pointer, a server with people in voice has a card for its
-tooltip, made then and only for it: its name, then each busy voice
-channel's name, by a screen when someone in it shares theirs, else a
-speaker, over its people's overlapping faces, the first four channels
-and six faces each, with how many more. Discord's card puts everyone in
-one row; by channel, it says who is together. A muted server still lists
-them, and so does the card list the people of muted channels and Stages
-(only the inactive channel and hidden ones are left out), though they
-don't count on the speaker; the faces it shows are fetched as the server
-is pointed at. Someone seen joining voice in one server leaves whatever
+tooltip, made then and only for it: its name, then the overlapping faces
+of everyone in voice after a speaker, and of those sharing a screen after
+a screen, the first six each, with how many more, as Discord's. Each face
+stands on a ground of its own, so a see-through avatar isn't a hole. A
+muted server still lists them, and so does the card list the people of
+muted channels and Stages (only the inactive channel and hidden ones are
+left out), though they don't count on the speaker; the faces it shows, and
+no others, are fetched ahead for the first servers and for the one
+pointed at (`rail::card_pictures`). Someone seen joining voice in one server leaves whatever
 other server's channel they were listed in, which a large server that
 isn't subscribed may never have said; a bot stays in each. A server
 pointed at is subscribed to as one opened is (`Action::PeekServer`, op 37
@@ -46,21 +52,42 @@ Ctrl and a click picks a server, ringed in the accent, or lets it go, and
 a box dragged from the rail's margins (or anywhere with Ctrl) picks every
 server it touches. A right click on one of several picked opens their
 menu: how many, then Mark as read, Mute server and Unmute server for all
-of them.
+of them. A server left, or of an account switched from, is picked no more.
 Whatever is picked (people, DMs, messages, servers) goes with a left
 click let go anywhere that doesn't take it, without Ctrl; a box or a drag
 stops when another press comes, the window loses its focus or the pointer
 leaves it, so nothing stays held in mid-air.
 A folder opens and closes on a click, its servers on a strip of its
 colour; closed it shows its first four servers' icons, and the speaker
-only for the call this account is in, as Discord's does.
+only for the call this account is in, as Discord's does. With Phoenix
+animations on, its servers unfold from it one shortly after another, its
+ground growing with them and the rows below making room, and fold back into
+it as it closes; else, and with Reduce Motion, it's there at once.
+
+The rail moves on springs (`widgets/rail_motion.rs` in the kit), each in
+its own widget: a redraw a frame only while something moves, and no view
+built for it. A tile (`Tile`) grows a touch under the pointer, gives under
+a press and springs back. A row (`Drift`) springs to its place from
+wherever it is; `Rail::take` compares the rows before and after a change,
+so a new server pops in and one left shrinks away (more than four at once,
+as on an account switch, are just there). A badge pops as its count comes
+or changes (`bounce`).
+
+A server's moving icon (its hash starts with `a_`) plays while the pointer
+is on its tile, in an open folder too, and rests on its still after. It
+plays whatever Messages' Animate choice is, which is of GIFs, emoji and
+stickers, and whether or not the window has the focus, as in Discord; only
+Reduce Motion keeps it still. The moving icons of the servers in view go to
+the disk cache ahead (`rail::moving_ahead`), each once a session, and
+decode only while pointed at; the still shows until the first frame.
 A right click on a server, a folder or an unread DM opens its menu, the
 one its row in the sidebar opens; a folder's marks its servers read while
 they aren't, and always offers Folder colour (`folder_colour.rs`, its own
 layer): a dialog with the folder's name, Discord's preset colours as
 swatches, the kit's colour pad with the colour's code under it
 (`form::colour_card`), a tile of how the folder will look, Reset (Discord's
-default colour), Cancel and Save, greyed until something changed. Enter in
+default colour), Cancel and Save, greyed until something changed. The name
+holds Discord's 32 characters. Enter in
 either field saves; Escape or a click outside closes it. It also offers
 Discord's Close All Folders, which closes every folder of the rail.
 
@@ -68,7 +95,7 @@ Two plugins place servers on the rail apart from Discord's order, kept
 only in `layout.json` (`rail::Local`). Hide Servers (`hide_servers`,
 `hidden_servers`) adds Hide Server to a server's menu: the server leaves
 the rail and the quick switcher, its channels too, until its dialog in
-Extra Features (which lists them, each with Show) or the server's menu
+Plugins (which lists them, each with Show) or the server's menu
 (Show Server) shows it again; with `hidden_servers_folder` the hidden
 servers show in a grey folder of their own, Hidden servers, at the rail's
 end, quiet while closed and with no menu. Server Pinner (`server_pinner`,
@@ -106,8 +133,14 @@ the conversations in no category and each category's heading (drawn as a
 DM folder's, without the folder, named in place, its menu renaming or
 deleting it) with what it holds, set in under it; a conversation dragged
 onto a heading goes into its category, onto another, before it. A category folds on a click,
-keeping the open channel, unread ones and busy voice channels, as
-Discord's does, and its menu's Collapse All Categories folds every
+keeping the open channel, unread ones, those that mention this account
+though muted, busy voice channels, and the channel of a thread that stays
+or of unread posts, as Discord's does; with Phoenix animations on and
+Reduce motion off its chevron turns, and over 160 ms its channels are covered or uncovered as the
+rows under them slide (`sidebar/unfold.rs` works each row's way out as the
+rows change, `widgets::Rows` draws it), which a channel made, deleted or moved and
+someone joining a voice channel play too; a fold turned back midway goes
+on from where the rows are. Its menu's Collapse All Categories folds every
 category of the server at once; under the pointer its heading offers a "+" that makes a
 channel in it, where this account may. A channel's row shows its kind's
 icon, its unread mark at the sidebar's edge, its mentions, and muted or
@@ -118,10 +151,7 @@ row under the pointer or while selected offers Create invite, to that
 channel, for those who may invite; a busy voice channel lists who is in it (the call this
 account is in, in the call's order: this account first; this account in
 the call from another client dimmed until pointed at, without its marks,
-its tooltip "Connected on another client") and how long the
-call has gone on, which a timer set for the next whole minute brings up
-to date only while one shows (the same timer as open polls', the
-Activity panel's cards' and Active Now's); its status shows muted under
+its tooltip "Connected on another client"); its status shows muted under
 its name, and under the one this account is in, where it may set it,
 "Set a channel status" with a pencil while it has none, which, as the
 status there, opens the status dialog on a click
@@ -194,9 +224,23 @@ it, and the list scrolls near its ends; let go anywhere else, beside the
 list included, or Escape, and nothing moves. The drag stops once no
 channel listed takes them, as when another list shows. One of several
 picked with Ctrl and a click takes them all along, as their menu's Move to.
+Nothing floats over the list for channels with something new out of view:
+Alt+Shift+Up and Down open the next unread one, with Ctrl the next mention.
 The list stays where it's scrolled as any drag starts and ends: what's
-dragged is a layer over it, in a stack that's always there. The servers on
-the rail don't drag.
+dragged is a layer over it, in a stack that's always there. On the rail a
+server or a folder drags too: onto the middle of another server or a
+folder, a server goes into a folder with it; elsewhere the others slide
+aside and open a gap where it would go (`rail::aim_at`). The tile lifts and
+follows the pointer on a soft shadow, its picture tilting with the
+pointer's speed (initials and folders don't: the renderers turn only
+pictures); held over one it would go into, it shrinks and that one swells
+and wobbles, and again as it's let go there. Its row keeps to the pointer
+by itself; the app hears only when the place it would go changes
+(`rail::Event::Aim`). Near the rail's top or bottom it scrolls
+(`marquee::edge_scroll`), and the wheel still does. Let go, it stays where
+it was let go until the core's order has it there, at most a second and a
+half; let go outside the rail, or with Escape, it springs home. Without
+Phoenix animations, or with Reduce Motion, all of it is at once.
 
 On the DM home (`sidebar/folders.rs`), DMs pinned from their menu (Pin,
 Unpin) come first, then the DM folders, each a heading (a chevron, a folder,
@@ -224,17 +268,27 @@ in `layout.json` as `pinned` and `dm_folders`.
 A server's top: with a banner, the picture with a
 shade over its top and the name and chevron in white on it, the banner
 asked for only while the server is open; Invite people beside the name for
-those who may invite; under it, while the server shows its Boost progress
-bar, the Boost Goal pill (its boosts of 33, filled in pink). The banner
-stays behind the header and the list's top, and the list scrolls over it
-as it fades out, as Discord's; once it's gone the header has its line,
+those who may invite. The banner
+stays behind the header and the list's top, and as the list scrolls its
+foot folds up with the rows under it while it fades out, as Discord's
+(`sidebar/lead.rs`). A moving one plays for as long as it shows, its
+still until its first frame. Once it's gone the header has its line,
 level with the line under the conversation's header: both headers are
 `header::HEIGHT` tall over it.
-The list's first rows, which scroll with the channels: room for the
-banner, then, on a server with events or one where this account may
-create them, the "N Events" row, Channels & Roles where the server has
-onboarding questions to answer again, and Browse Channels in a Community
-server. The events row opens the server's Events
+The list's first rows (`lead_rows`), which scroll with the channels: room
+for the banner, if it has one; the Boost Goal bar while the server shows
+it, a 24 px pill filled as far as its boosts are to the next level's need,
+and a line; then, each as tall as a channel's, the "N Events" row on a
+server with events or one where this account may create them, Server
+Guide, Channels & Roles where the server has onboarding or Browse Channels
+in a Community server without it, Members (that page of the server's
+settings) for those who may open it, and Server Boosts; and a line before
+the channels. The bar and Server Boosts open Settings' Server Boost. The
+bar fills from nothing once as its server opens, and goes on from where it
+is when the server is boosted; at once with Reduce motion or without
+Phoenix animations. The preview's servers have none of these rows, and
+Terminal's tree leaves out the bar, the lines, Members and Server Boosts.
+The events row opens the server's Events
 dialog, its events as cards (see [scheduled
 events](../discord/servers.md#scheduled-events)). A verified
 server's name has Discord's green badge before it
@@ -248,18 +302,21 @@ ground goes on down behind it (`App::view`), so beside its right is the
 sidebar's, as over it, and its right edge is where the channel rows'
 end (both 8 px in); the dock's lines are whole pixels, so its top edge is
 as crisp as its foot. One card on the raised ground in a faint
-edge, 8 px round, the suggestion of an audio device just plugged in at its
+edge, 8 px round, the [Quest bar](../discord/quests.md#the-quest-bar) over
+what follows while there's a quest for it (under the account's row where
+the card is at the top), the suggestion of an audio device just plugged in at its
 top while there's one ([calls](calls.md)), the call's dock while this
 account is in a call (a line after each), then the account's 56 px row: the 32 px avatar with
 its decoration and presence (a moving avatar and the decoration playing
 under the pointer, as Discord's), in a green ring while the microphone carries
 voice in a call (without a Discord presence, in the preview or a Matrix
 build, a dot instead: the accent in the preview, green online, grey
-offline), the name and status (the username under the
+offline), the name and status (its animated custom emoji playing whenever
+moving pictures play; the username under the
 pointer; in a call, a green speaker first), with the account's nameplate
 covering the row out to the inside of the card's edge, cut from its
 picture's middle (`members::account_plate_covering`, `PlateRow::account`:
-.4 strong, .6 and playing under the pointer, its palette from .1 to .4):
+.4 strong, .6 under the pointer, always playing, its palette from .1 to .4):
 its foot's corners, and its top's out of a call, are the card's at every
 Corner roundness, less the 1 px edge (`account::inside_edge`), and,
 under the call's line, its top is square. The plate's width is the card's
@@ -295,7 +352,8 @@ on (Plugins, on unless turned off), each row shows how long they've been
 in the channel, as `12:05` or `1:02:03`, each second: counted from when
 BACKCORD first saw them there (`call::dock::Seen`, taken in only as the
 room lists change; someone there already as BACKCORD starts counts from
-then), and forgotten as they leave. A click on the
+then), and forgotten as they leave; the channel's own row shows how long
+its call has gone on, as Discord says it started. A click on the
 row opens their card at the pointer, and a right click their voice menu.
 With Themes' Speaking lights in profile colours on, the speaking ring and
 its glow take the person's profile colours, lit as neon, instead of green
@@ -316,14 +374,19 @@ changes stop (reading it, and the window ending, write what waits first),
 through a file beside it renamed over it (`backcord_core::layout_file`).
 A key that doesn't read loses
 only itself, and a file that isn't a layout is kept aside as
-`layout.json.unread` rather than overwritten.
+`layout.json.unread` rather than overwritten. One that's there and can't
+be read, as while an antivirus holds it, is tried again a few times; the
+changes then wait, and go into what it holds once it reads.
 
 An age-restricted channel of a server not yet agreed to shows Discord's
 gate (`age_gate.rs`) in the place of its messages and the composer, under
 its header: "Age-Restricted Channel", with Nope, which goes back, and
 Continue, which `layout.json`'s `age_restricted_servers` keeps for every
-channel of that server. An account whose age Discord hasn't confirmed
-gets Confirm Age in Continue's place, which opens Discord's age check; see [Channels and
+channel of that server. It goes by the channel, so one opened from the
+Favorites asks too. An account whose age Discord hasn't confirmed
+gets Confirm Age in Continue's place, which opens Discord's age check. A
+spoiler channel asks likewise, "Spoiler Channel", and Continue keeps that
+channel alone (`spoiler_channels`); see [Channels and
 categories](../discord/servers.md#channels-and-categories).
 
 Browse Channels (`browse_channels.rs`),
@@ -355,7 +418,7 @@ underlined. Under a dialog that takes the keys none fires.
   first; Ctrl+Alt+Right goes from a server to the DMs, and from the DMs back
   to the server left last.
 - Escape, with nothing to close, marks the open channel read, as Shift+Page
-  Down does; Shift+Escape marks the open server read. Shift+Page Up jumps to
+  Down does, and goes to its newest messages; Shift+Escape marks the open server read. Shift+Page Up jumps to
   the oldest unread message.
 - Ctrl+I opens or closes the inbox; Ctrl+Shift+E, with it open, marks its top
   item read: the Unreads' first channel, or the Mentions' newest message.
@@ -370,18 +433,37 @@ underlined. Under a dialog that takes the keys none fires.
   Ctrl+Shift+T opens New message for a group; Ctrl+Shift+N, Add a server.
 - Shift+Tab in the composer steps into the messages (see
   [the timeline](timeline.md)).
+- F6 goes to the next of the window's parts and Shift+F6 to the one before:
+  the servers, the channels or DMs, the messages, the composer, the members,
+  passing over those hidden (the servers in Focus View).
+  In a list Up and Down step, Enter does what a click does and Escape goes
+  back to the composer.
 - While their plug-ins are on: Ctrl+Shift+Delete deletes this account's
   newest message in the open channel (Quick Delete), and Alt+T turns the
   times written in the draft into timestamps (Send Timestamps); see
-  [writing](writing.md#extra-features-for-writing). Keyboard Combos lists
-  them only then.
+  [writing](writing.md#plugins-for-writing). Keyboard Combos lists
+  them only then. Quick Reply's Ctrl+Up and Down (with Shift, to edit) and
+  Quick Theme Switcher's Ctrl+Alt+T (with Shift, back) work while theirs
+  are on too, unlisted there.
+- Ctrl+Enter answers a ringing call, with the microphone alone, from the
+  composer too (`shortcuts::field_passes`); with Compose Mode on and
+  something written, it sends that instead.
+- Ctrl+Shift+M mutes or unmutes and Ctrl+Shift+D deafens or undeafens, in
+  a call or for the next one; Ctrl+Shift+B opens or closes the soundboard
+  in a call; Ctrl+' starts a call in the open DM; Ctrl+Shift+H opens Help.
+  They're heard wherever the keys are, once a press (`shortcuts::anywhere`),
+  but not while a keybind is being recorded, and the first three not when
+  a keybind of Settings does the same on the same letter, which would undo
+  it.
 - Ctrl+/ (Ctrl+Shift+/ where / takes Shift, as on an Italian keyboard)
   opens Keyboard Combos, Discord's list of the shortcuts (its title and
-  line under it, then each shortcut BACKCORD has with its keys on caps, in
-  two columns); Ctrl+/ again, Escape, its X or a click outside closes it.
+  line under it, then each shortcut BACKCORD has with its keys on caps,
+  under its section's heading, in two columns); Ctrl+/ again, Escape, its X or a click outside closes it.
 
 Ctrl+K, Ctrl+F, Ctrl+T, Ctrl+W, Ctrl+Tab, Alt+Left and Right, Ctrl+R, the
-zoom keys and Ctrl+Shift+Alt+V are heard wherever the keys are, as before.
+zoom keys and Ctrl+Shift+Alt+V are heard wherever the keys are, as before;
+but Ctrl+K and the tabs' keys do nothing under a dialog, nor Ctrl+R while a
+keybind is recorded.
 
 ## Typing in the list
 
@@ -408,7 +490,8 @@ pointer the dots say who types (`typing::row_typing`).
   with `unread_count_muted`.
 - Message Peek (`message_peek`, off by default) shows a DM's latest
   message under its name, "You: …" for this account's, and its time
-  (today's clock, else the day) at the row's end; the voice channel the
+  (today's clock, else the day) at the row's end, with its custom emoji as
+  pictures, or "Sent a file" for files alone; the voice channel the
   person is in shrinks to its speaker. It comes from `ChatRoom::preview`,
   which the Discord side keeps for every DM while it's on
   (`backcord_discord::peek`): each message the gateway brings, and for the

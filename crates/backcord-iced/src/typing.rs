@@ -16,7 +16,7 @@ use iced::{
         Layout, Widget, layout, mouse, renderer,
         widget::{Tree, tree},
     },
-    widget::{container, row, text},
+    widget::{container, row},
     window,
 };
 
@@ -68,14 +68,16 @@ impl Widget<Message, Theme, Renderer> for Dots {
         &mut self,
         _tree: &mut Tree,
         event: &iced::Event,
-        _layout: Layout<'_>,
+        layout: Layout<'_>,
         _cursor: mouse::Cursor,
         _renderer: &Renderer,
         _clipboard: &mut dyn iced::advanced::Clipboard,
         shell: &mut iced::advanced::Shell<'_, Message>,
-        _viewport: &Rectangle,
+        viewport: &Rectangle,
     ) {
+        // Rows built in the margin around the viewport don't move.
         if self.plays
+            && layout.bounds().intersects(viewport)
             && let iced::Event::Window(window::Event::RedrawRequested(now)) = event
         {
             shell.request_redraw_at(*now + backcord_iced_kit::widgets::paced(FRAME));
@@ -132,31 +134,75 @@ impl<'a> From<Dots> for Element<'a, Message> {
 }
 
 /// A custom typing indicator's three emojis, in place of the dots, moving
-/// as their owner chose (Discord's Pulse, Ring or Wave) while `plays`.
-pub(crate) struct Emojis {
-    pictures: Vec<Option<iced::advanced::image::Handle>>,
+/// as their owner chose (Discord's Pulse, Ring or Wave) while `plays`, an
+/// animated one playing too.
+pub(crate) struct Emojis<'a> {
+    pictures: Vec<EmojiFace<'a>>,
     animation: backcord_core::chat::TypingAnimation,
     plays: bool,
+}
+
+/// One of them: its picture, once it has come, or its frames.
+pub(crate) enum EmojiFace<'a> {
+    Still(Option<iced::advanced::image::Handle>),
+    Moving(crate::animated::Animated<'a>),
+}
+
+impl<'a> EmojiFace<'a> {
+    /// `emoji` drawn `size` across.
+    pub(crate) fn new(
+        ctx: crate::ctx::Ctx<'a>,
+        emoji: &backcord_core::chat::TypingEmoji,
+        size: u32,
+    ) -> Self {
+        use backcord_core::chat::TypingEmoji;
+        match emoji {
+            TypingEmoji::Unicode(text) => EmojiFace::Still(
+                emojis::get(text).and_then(|emoji| ctx.emoji_picture(emoji.as_str(), size)),
+            ),
+            TypingEmoji::Custom { id, animated } => {
+                let url = backcord_core::discord::custom_emoji_picture(id, *animated);
+                let url = url.as_deref().unwrap_or_default();
+                match ctx.playing_emoji(url, size, &ctx.pictures.players) {
+                    Some(moving) => EmojiFace::Moving(moving),
+                    None => EmojiFace::Still(ctx.picture(url, size, size, false)),
+                }
+            }
+        }
+    }
+
+    /// It alone, `side` across, as it was made: empty until its picture
+    /// comes.
+    pub(crate) fn view(self, side: f32) -> Element<'a, Message> {
+        match self {
+            EmojiFace::Moving(moving) => moving.into(),
+            EmojiFace::Still(Some(picture)) => crate::widgets::Pic::square(picture, side).into(),
+            EmojiFace::Still(None) => iced::widget::Space::new().width(side).height(side).into(),
+        }
+    }
 }
 
 /// An emoji's side in the typing line, and the room between two.
 const EMOJI: f32 = 16.0;
 const EMOJI_GAP: f32 = 2.0;
 
-impl Emojis {
-    /// The three emojis moving as `animation` says, as the typing line
-    /// shows them: the profile editor's preview of the line draws them so.
-    pub(crate) fn animated<'a>(
-        pictures: Vec<iced::advanced::image::Handle>,
+impl<'a> Emojis<'a> {
+    /// The three emojis moving as `animation` says: the typing line and
+    /// the profile editor's previews of it draw them so.
+    pub(crate) fn new(
+        ctx: crate::ctx::Ctx<'a>,
+        emojis: &[backcord_core::chat::TypingEmoji],
         animation: backcord_core::chat::TypingAnimation,
-        plays: bool,
-    ) -> Element<'a, Message> {
+    ) -> Self {
+        let size = (EMOJI * 2.0) as u32;
         Emojis {
-            pictures: pictures.into_iter().map(Some).collect(),
+            pictures: emojis
+                .iter()
+                .map(|emoji| EmojiFace::new(ctx, emoji, size))
+                .collect(),
             animation,
-            plays,
+            plays: ctx.plays,
         }
-        .into()
     }
 
     fn width(&self) -> f32 {
@@ -165,7 +211,7 @@ impl Emojis {
     }
 }
 
-impl Widget<Message, Theme, Renderer> for Emojis {
+impl Widget<Message, Theme, Renderer> for Emojis<'_> {
     fn size(&self) -> Size<Length> {
         Size::new(Length::Fixed(self.width()), Length::Fixed(LINE))
     }
@@ -186,19 +232,29 @@ impl Widget<Message, Theme, Renderer> for Emojis {
         &mut self,
         _tree: &mut Tree,
         event: &iced::Event,
-        _layout: Layout<'_>,
+        layout: Layout<'_>,
         _cursor: mouse::Cursor,
         _renderer: &Renderer,
         _clipboard: &mut dyn iced::advanced::Clipboard,
         shell: &mut iced::advanced::Shell<'_, Message>,
-        _viewport: &Rectangle,
+        viewport: &Rectangle,
     ) {
-        let moves = self.animation != backcord_core::chat::TypingAnimation::None;
-        if self.plays
-            && moves
-            && let iced::Event::Window(window::Event::RedrawRequested(now)) = event
-        {
+        let iced::Event::Window(window::Event::RedrawRequested(now)) = event else {
+            return;
+        };
+        if !self.plays || !layout.bounds().intersects(viewport) {
+            return;
+        }
+        if self.animation != backcord_core::chat::TypingAnimation::None {
             shell.request_redraw_at(*now + backcord_iced_kit::widgets::paced(FRAME));
+        }
+        for picture in &self.pictures {
+            if let EmojiFace::Moving(moving) = picture
+                && let Some(due) =
+                    crate::piece::Moving::redraw(moving, layout.position(), viewport, *now)
+            {
+                shell.request_redraw_at(due);
+            }
         }
     }
 
@@ -222,7 +278,11 @@ impl Widget<Message, Theme, Renderer> for Emojis {
         };
         let bounds = layout.bounds();
         for (at, picture) in self.pictures.iter().enumerate() {
-            let Some(handle) = picture else {
+            let handle = match picture {
+                EmojiFace::Still(picture) => picture.clone(),
+                EmojiFace::Moving(moving) => moving.frame(),
+            };
+            let Some(handle) = handle else {
                 continue;
             };
             // Each a little after the one before, as Discord's stagger.
@@ -244,7 +304,7 @@ impl Widget<Message, Theme, Renderer> for Emojis {
             );
             renderer.draw_image(
                 raster::Image {
-                    handle: handle.clone(),
+                    handle,
                     filter_method: raster::FilterMethod::Linear,
                     rotation: iced::Radians(turn),
                     border_radius: iced::border::Radius::default(),
@@ -258,38 +318,19 @@ impl Widget<Message, Theme, Renderer> for Emojis {
     }
 }
 
-impl<'a> From<Emojis> for Element<'a, Message> {
-    fn from(emojis: Emojis) -> Self {
+impl<'a> From<Emojis<'a>> for Element<'a, Message> {
+    fn from(emojis: Emojis<'a>) -> Self {
         Element::new(emojis)
     }
 }
 
 /// The emojis of the custom typing indicator of the one typing alone in
 /// the open conversation, as pictures, when it has its three.
-fn style_emojis<'a>(ctx: &crate::ctx::Ctx<'a>) -> Option<Emojis> {
-    use backcord_core::chat::TypingEmoji;
+fn style_emojis<'a>(ctx: &crate::ctx::Ctx<'a>) -> Option<Emojis<'a>> {
     let room = ctx.state.selected.as_ref()?;
     let style = ctx.state.typing_styles.get(room)?;
     let shown = style.shown_emojis();
-    if shown.is_empty() {
-        return None;
-    }
-    let size = (EMOJI * 2.0) as u32;
-    let pictures = shown
-        .iter()
-        .map(|emoji| match emoji {
-            TypingEmoji::Unicode(text) => {
-                emojis::get(text).and_then(|emoji| ctx.emoji_picture(emoji.as_str(), size))
-            }
-            TypingEmoji::Custom { id, .. } => backcord_core::discord::emoji_picture(id)
-                .and_then(|url| ctx.picture(&url, size, size, false)),
-        })
-        .collect();
-    Some(Emojis {
-        pictures,
-        animation: style.shown_animation(),
-        plays: ctx.plays,
-    })
+    (!shown.is_empty()).then(|| Emojis::new(*ctx, shown, style.shown_animation()))
 }
 
 /// Round the words, while `plays`: a veil of the line's `ground` over them,
@@ -433,12 +474,12 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     let theme = ctx.look.theme;
     let chat = theme.chat;
     let words = container(
-        text(line)
+        crate::elide::elide(line)
             .size(14)
             .font(MEDIUM)
-            .color(theme.text)
-            .wrapping(text::Wrapping::None),
+            .color(theme.text),
     )
+    .width(Length::Shrink)
     .padding([0, 4])
     .height(LINE)
     .clip(true)
@@ -470,15 +511,15 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     let dots = container(lead).style(move |_| crate::style::fill(chat));
     // The dots centred under the avatars' 72 px gutter, the words where
     // the messages' text starts.
-    Some(
-        // Over the list: a card's video playing leaves it out.
-        container(crate::web_video::cover(
-            row![dots, words].spacing((68.0 - 20.0 - width).max(6.0)),
-        ))
-        .padding(Padding::ZERO.left(20))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .align_y(Alignment::End)
-        .into(),
-    )
+    // Over the list: a card's video playing leaves it out.
+    let line = container(crate::web_video::cover(
+        row![dots, words].spacing((68.0 - 20.0 - width).max(6.0)),
+    ))
+    .padding(Padding::ZERO.left(20))
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .align_y(Alignment::End);
+    let line = crate::widgets::come::appear(line, crate::widgets::come::How::Rise(6.0));
+    let sinks = crate::widgets::ghost::Leave::Sink(6.0);
+    Some(crate::widgets::ghost::leaves(line, "typing", 0, 0, sinks))
 }

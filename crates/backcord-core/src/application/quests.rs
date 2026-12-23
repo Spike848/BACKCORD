@@ -97,6 +97,8 @@ pub struct QuestsPage {
     pub filters: Vec<QuestFilter>,
     /// The quest whose details show.
     pub details: Option<String>,
+    /// The quest a link opened the page for, listed first.
+    pub linked: Option<String>,
     pub busy: HashMap<String, QuestBusy>,
     pub errors: HashMap<String, String>,
     /// "Quest Accepted", for this quest, until it's closed.
@@ -124,6 +126,9 @@ pub struct QuestsPage {
     /// The quests Discord says were claimed though its list may not:
     /// Claimed Quests' and those whose claim it refused as already made.
     pub known_claimed: HashMap<String, u64>,
+    /// The quests closed on the bar over the account's card, which the
+    /// window keeps.
+    pub bar_closed: Vec<String>,
 }
 
 impl QuestsPage {
@@ -169,6 +174,46 @@ impl QuestsPage {
         shown
     }
 
+    /// The quest the bar over the account's card shows: one with a reward to
+    /// claim, else one under way, else the first Discord suggests; never one
+    /// hidden or closed there, nor one Questify hides or ignores.
+    pub fn bar(&self, now: u64) -> Option<&crate::quests::Quest> {
+        if self.questify.as_ref().is_some_and(|questify| questify.off) {
+            return None;
+        }
+        let questify = self.questify();
+        self.list
+            .value
+            .as_ref()?
+            .quests
+            .iter()
+            .filter(|quest| !quest.claimed() && !self.bar_closed.contains(&quest.id))
+            .filter(|quest| {
+                if quest.completed() {
+                    quest.claimable(now)
+                } else {
+                    !quest.expired(now) && quest.starts_ms.is_none_or(|starts| starts <= now)
+                }
+            })
+            .filter(|quest| {
+                quest.accepted()
+                    || !quest
+                        .status
+                        .as_ref()
+                        .is_some_and(crate::quests::QuestStatus::hidden)
+            })
+            .filter(|quest| {
+                questify.is_none_or(|questify| {
+                    !questify.hides(quest, now) && !questify.ignored.contains(&quest.id)
+                })
+            })
+            .min_by_key(|quest| match (quest.claimable(now), quest.accepted()) {
+                (true, _) => 0,
+                (false, true) => 1,
+                (false, false) => 2,
+            })
+    }
+
     pub fn quest(&self, id: &str) -> Option<&crate::quests::Quest> {
         self.list
             .value
@@ -208,7 +253,7 @@ impl QuestsPage {
     }
 
     /// The quests' pictures while the page shows: each card's art, game
-    /// and reward.
+    /// and reward; else the game's of the one on the bar.
     pub fn pictures(&self) -> impl Iterator<Item = &str> {
         let open = self.open;
         let listed = self
@@ -239,7 +284,11 @@ impl QuestsPage {
                         .and_then(|reward| reward.picture.as_deref()),
                 ]
             });
-        listed.chain(claimed).flatten()
+        let bar = (!open)
+            .then(|| self.bar(crate::clock::now_ms()))
+            .flatten()
+            .and_then(|quest| quest.tile.as_deref());
+        listed.chain(claimed).flatten().chain(bar)
     }
 }
 
@@ -248,6 +297,9 @@ impl QuestsPage {
 pub enum QuestInput {
     /// The rail's Quests: the page opens, and the quests are read again.
     Open,
+    /// The page, opened by a link to this quest: it's first, with its
+    /// details.
+    Show(String),
     /// Questify's settings, or none while it's off.
     Questify(Option<Box<super::Questify>>),
     /// Questify's fetch interval: the quests read again, the page open or
@@ -269,6 +321,8 @@ pub enum QuestInput {
     /// Reads a claimed reward's code.
     Code(String),
     Hide(String),
+    /// The quests closed on the bar over the account's card.
+    BarClosed(Vec<String>),
     /// Plays a video quest's video, drawn this large.
     Watch {
         quest: String,
@@ -303,6 +357,7 @@ impl Application {
             QuestInput::Open => {
                 page.open = true;
                 page.details = None;
+                page.linked = None;
                 // The page has no sorts or filters of its own: always
                 // Questify's order, every quest.
                 if page.questify().is_some() {
@@ -325,6 +380,22 @@ impl Application {
                 effects.extend(ask(QuestAsk::Orbs));
                 return effects;
             }
+            QuestInput::Show(quest) => {
+                let effects = self.quest_input(QuestInput::Open);
+                let page = &mut self.state.quests;
+                page.tab = if page
+                    .quest(&quest)
+                    .is_some_and(crate::quests::Quest::claimed)
+                {
+                    QuestTab::Claimed
+                } else {
+                    QuestTab::All
+                };
+                page.filters.clear();
+                page.details = Some(quest.clone());
+                page.linked = Some(quest);
+                return effects;
+            }
             QuestInput::Questify(questify) => {
                 return self.questify_set(questify.map(|questify| *questify));
             }
@@ -338,6 +409,7 @@ impl Application {
                 let page = &mut self.state.quests;
                 page.open = false;
                 page.details = None;
+                page.linked = None;
                 page.accepted = None;
                 page.rewarded = None;
                 return stopped;
@@ -403,6 +475,7 @@ impl Application {
                 page.busy.insert(quest.clone(), QuestBusy::Hiding);
                 return ask(QuestAsk::Hide(quest));
             }
+            QuestInput::BarClosed(closed) => page.bar_closed = closed,
             QuestInput::Watch {
                 quest,
                 width,
@@ -597,6 +670,7 @@ impl Application {
                 page.claimed.finish(result);
                 page.mark_claimed();
             }
+            QuestAnswer::Linked { quest, result } => self.quest_card_resolved(&quest, result),
             QuestAnswer::Status { quest, status } => {
                 let mut was_completed = true;
                 if let Some(found) = page.quest_mut(&quest) {
@@ -712,6 +786,7 @@ impl Application {
                 }
             }
             QuestAnswer::VideoFailed { quest, error } => {
+                page.auto.video_failed(&quest);
                 page.errors.insert(quest, error);
             }
             QuestAnswer::Beat {

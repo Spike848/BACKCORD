@@ -1016,6 +1016,21 @@ impl<M> Widget<M, Theme, Renderer> for Video {
         let state = tree.state.downcast_mut::<Zoom>();
         let (level, pan) = self.shared.zoom_of(&self.key);
         let level = level.max(1.0);
+        // Kept to what a tile filled by its picture lets it move, as drawing
+        // clamps it: past that, dragging back would do nothing for a while.
+        // Cropped, the picture reaches past its tile, by what drawing knows.
+        let whole = self.crop.is_none();
+        let bounded = |level: f32, pan: (f32, f32)| {
+            if !whole {
+                return pan;
+            }
+            let reach_x = (tile.width * (level - 1.0) / 2.0).max(0.0);
+            let reach_y = (tile.height * (level - 1.0) / 2.0).max(0.0);
+            (
+                pan.0.clamp(-reach_x, reach_x),
+                pan.1.clamp(-reach_y, reach_y),
+            )
+        };
         if let iced::Event::Window(iced::window::Event::RedrawRequested(now)) = event
             && self.fade.is_some()
             && let Some(first) = self.shared.first(&self.key)
@@ -1054,7 +1069,7 @@ impl<M> Widget<M, Theme, Renderer> for Video {
                 let pan = if next <= 1.0 {
                     (0.0, 0.0)
                 } else {
-                    (cx - (cx - pan.0) * ratio, cy - (cy - pan.1) * ratio)
+                    bounded(next, (cx - (cx - pan.0) * ratio, cy - (cy - pan.1) * ratio))
                 };
                 self.shared.zoom_to(&self.key, next, pan);
                 if next <= 1.0 {
@@ -1073,7 +1088,10 @@ impl<M> Widget<M, Theme, Renderer> for Video {
             }
             iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 if let Some(last) = state.dragging {
-                    let pan = (pan.0 + position.x - last.x, pan.1 + position.y - last.y);
+                    let pan = bounded(
+                        level,
+                        (pan.0 + position.x - last.x, pan.1 + position.y - last.y),
+                    );
                     self.shared.zoom_to(&self.key, level, pan);
                     state.dragging = Some(*position);
                     shell.capture_event();
@@ -1159,7 +1177,11 @@ impl<M> Widget<M, Theme, Renderer> for Video {
                 let opacity = backcord_iced_kit::widgets::motion::shown(
                     first,
                     now,
-                    backcord_iced_kit::widgets::tile_motion::VIDEO_FADE,
+                    if backcord_iced_kit::widgets::motion::reduce_motion() {
+                        std::time::Duration::ZERO
+                    } else {
+                        backcord_iced_kit::widgets::tile_motion::VIDEO_FADE
+                    },
                 );
                 if opacity < 1.0 {
                     renderer.fill_quad(

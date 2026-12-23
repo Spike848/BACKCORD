@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Measure what BACKCORD costs in a call with its window open, hidden and destroyed.
 
-BACKCORD has no tray yet. This measures the ways one could work: hiding the window,
-which keeps the whole interface in memory, or destroying the window and keeping
-only the models, the session and the call. BACKCORD's test-only window control
+Closed to the tray, BACKCORD destroys the window and keeps only the models, the
+session and the call. This compares that with hiding the window, which keeps the
+whole interface in memory. BACKCORD's test-only window control
 (BACKCORD_UI_TEST_CONTROL) hides, destroys and recreates the window while the call
 goes on, and runs malloc_trim to show how much freed memory glibc keeps. Each
 sample also records glibc's malloc_stats totals and saves BACKCORD's smaps.
@@ -39,7 +39,7 @@ import voice_harness
 INPUT = runpy.run_path(str(ROOT / 'scripts/framework-input'))
 INPUT['require_private_display']()
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-parser.add_argument('--exe', type=Path, default=ROOT / 'target/measure/backcord')
+parser.add_argument('--exe', type=Path, default=ROOT / 'target/measure/BACKCORD')
 parser.add_argument('--renderer', choices=['gpu', 'software'], default='gpu')
 parser.add_argument('--participant-executable', type=Path, required=True,
                     help='backcord-core test binary, preferably built with --release')

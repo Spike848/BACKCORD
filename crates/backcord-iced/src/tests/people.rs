@@ -229,6 +229,73 @@ fn the_friends_list_keeps_friend_groups_that_fold() {
     assert!(shows(&app, "Online \u{2014} 3"));
 }
 
+/// The requests keep the friends' tabs, which lead back to the list, and a
+/// search there finds a name whatever its accents.
+#[test]
+fn the_requests_tabs_lead_back_to_the_friends_and_accents_dont_matter() {
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        state.friends = vec![
+            friend("1", "Zoë", Presence::Online),
+            friend("2", "★ Bob", Presence::Offline),
+        ];
+    });
+    dm_screen(&mut app, DmScreen::Requests);
+    interact(&mut app, |ui| {
+        ui.click("All").expect("the All tab");
+    });
+    assert_eq!(friends::dm_screen(&app), Some(DmScreen::Friends));
+    assert!(shows(&app, "All Friends \u{2014} 2"));
+    let _ = app.update(Message::Friends(friends::Event::Filter("zoe".into())));
+    assert!(shows(&app, "Zoë") && !shows(&app, "★ Bob"));
+    let _ = app.update(Message::Friends(friends::Event::Filter("★".into())));
+    assert!(shows(&app, "★ Bob") && !shows(&app, "Zoë"));
+}
+
+/// New message: a friend's box ticks them for a group DM, and they stay in
+/// the list while another is searched; nobody else has one.
+#[test]
+fn new_message_ticks_friends_for_a_group() {
+    use backcord_core::{application::NewDm, chat::Contact};
+    let (mut app, _folder) = preview();
+    let contact = |id: &str, name: &str| Contact {
+        id: id.into(),
+        name: name.into(),
+        avatar: None,
+        detail: String::new(),
+        discord: true,
+    };
+    let (ann, bea) = (contact("1", "Ann"), contact("2", "Bea"));
+    change(&mut app, |state| {
+        state.friends = vec![
+            friend("1", "Ann", Presence::Online),
+            friend("2", "Bea", Presence::Online),
+        ];
+        state.new_dm = Some(NewDm {
+            discord: vec![ann.clone(), bea.clone(), contact("9", "Stranger")],
+            ..NewDm::default()
+        });
+    });
+    assert!(shows(&app, "Tick friends to make a group DM."));
+    let tick = |who: Contact| Message::Switcher(crate::switcher::Event::Tick(who, false));
+    let _ = app.update(tick(contact("9", "Stranger")));
+    let _ = app.update(tick(ann));
+    assert!(shows(&app, "You can add 8 more friends."));
+    assert!(!shows(&app, "Create Group DM"), "one alone is messaged");
+    let _ = app.update(tick(bea));
+    assert!(shows(&app, "Create Group DM"));
+    assert!(shows(&app, "You can add 7 more friends."));
+    change(&mut app, |state| {
+        let new_dm = state.new_dm.as_mut().expect("open");
+        new_dm.query = "st".into();
+        new_dm.discord.retain(|person| person.id == "9");
+    });
+    assert!(
+        shows(&app, "Ann") && shows(&app, "Bea"),
+        "those ticked stay"
+    );
+}
+
 #[test]
 fn requests_list_someone_once_with_their_message() {
     let (mut app, _folder) = preview();
@@ -262,6 +329,7 @@ fn requests_list_someone_once_with_their_message() {
                 text: "Hi from Lena".into(),
                 at: 1_700_000_000_000,
                 own: false,
+                ..Default::default()
             })),
             ..template
         }));
@@ -433,6 +501,11 @@ fn the_dms_name_in_the_header_opens_their_card() {
         ui.simulate(click());
     });
     assert!(app.profiles.card.is_some(), "Riley's card");
+    // Its picture and its buttons are Tab's.
+    let _ = app.sync();
+    for control in ["View Full Profile", "More actions"] {
+        assert!(super::tabs_to(&app, control), "{control}");
+    }
 }
 
 #[test]
@@ -571,8 +644,25 @@ fn the_full_profiles_tabs_and_dates_are_discords() {
     // tabs, but a Board; nor is anyone their own friend.
     let own = look(&view("42"));
     assert!(own.own);
-    assert_eq!(own.tabs, [Tab::Board, Tab::Activity]);
+    assert_eq!(own.tabs, [Tab::Board, Tab::Activity, Tab::Wishlist]);
     assert_eq!(own.friends_since, "");
+
+    // Someone else's wishlist shows when it's public and they're a friend or
+    // share a server.
+    let wishes = |id: &str, private: bool, servers: bool| {
+        let mut view = view(id);
+        view.profile.wishlist_place = Some(backcord_core::chat::WishlistPlace {
+            id: "90".into(),
+            private,
+        });
+        if !servers {
+            view.profile.servers.clear();
+        }
+        look(&view).tabs.contains(&Tab::Wishlist)
+    };
+    assert!(wishes("8", false, true));
+    assert!(!wishes("8", false, false), "a stranger's");
+    assert!(!wishes("8", true, true), "a private one");
 }
 
 #[test]
@@ -620,7 +710,7 @@ fn a_discord_dm_offers_add_friend_or_accept_in_its_opening() {
 }
 
 #[test]
-fn a_cards_effect_plays_only_under_the_pointer_and_its_frame_shows() {
+fn a_cards_effect_plays_as_it_opens_and_its_frame_shows() {
     use backcord_core::chat::{EffectLayer, ProfileEffect, ProfileFrameLayer};
     let (mut app, _folder) = preview();
     let user = app
@@ -667,16 +757,17 @@ fn a_cards_effect_plays_only_under_the_pointer_and_its_frame_shows() {
             .iter()
             .any(|got| got == url)
     };
+    app.layout.prefs.animate = crate::layout::Animate::Always;
     assert!(wanted(&app, "effect-still"), "its still at rest");
-    assert!(!wanted(&app, "effect-layer"), "no layers at rest");
+    assert!(wanted(&app, "effect-layer"), "it plays without the pointer");
     assert!(wanted(&app, "frame-staple"));
-    let _ = app.update(Message::Profile(profile::Event::Pointed(true)));
-    assert!(wanted(&app, "effect-layer"), "it plays under the pointer");
-    let _ = app.update(Message::Profile(profile::Event::Pointed(false)));
-    assert!(
-        !wanted(&app, "effect-layer"),
-        "and lets its layers go after"
-    );
+    app.layout.prefs.reduce_motion = Some(true);
+    assert!(!wanted(&app, "effect-layer"), "Reduce motion: its still");
+    app.layout.prefs.reduce_motion = None;
+    app.layout.prefs.animate = crate::layout::Animate::Focused;
+    app.shell.focused = false;
+    assert!(!wanted(&app, "effect-layer"), "nor out of focus");
+    assert!(wanted(&app, "effect-still"));
     // With effects and frames switched off, neither is asked for.
     change(&mut app, |state| {
         state.cosmetics.effects = false;
@@ -684,6 +775,161 @@ fn a_cards_effect_plays_only_under_the_pointer_and_its_frame_shows() {
     });
     assert!(!wanted(&app, "effect-still"));
     assert!(!wanted(&app, "frame-staple"));
+}
+
+/// A friend's custom status emoji is asked for by the friends list itself,
+/// and an open card's decoration plays without the pointer on it.
+#[test]
+fn a_friends_status_emoji_and_an_open_cards_decoration_are_asked_for_moving() {
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        let mut ann = friend("1", "Ann", Presence::Online);
+        ann.activity = Some("<a:blob:77> Out".into());
+        state.friends = vec![ann];
+    });
+    dm_screen(&mut app, DmScreen::Friends);
+    let emoji = discord::custom_emoji_picture("77", true).expect("an address");
+    assert!(friends::friends_pictures(&app).contains(&emoji));
+
+    let (mut app, _folder) = preview();
+    let user = app
+        .client
+        .state()
+        .members
+        .iter()
+        .flatten()
+        .flat_map(|members| members.iter())
+        .find(|member| member.name == "Riley")
+        .map(|member| member.id.clone())
+        .expect("Riley in the preview");
+    let _ = app.open_card(user, Point::new(400.0, 200.0));
+    let still = "https://cdn.discordapp.com/media/v1/collectibles-shop/9/static";
+    change(&mut app, |state| {
+        let view = state.profile.as_mut().map(Arc::make_mut).expect("open");
+        view.profile.decoration = Some(still.into());
+    });
+    let playing = crate::looks::animated_url(still);
+    let asked = |app: &App| crate::profile::profile_pictures(app.ctx()).contains(&playing);
+    assert!(asked(&app), "it plays while the card is open");
+    change(&mut app, |state| state.cosmetics.moving = false);
+    assert!(!asked(&app), "unless decorations hold still");
+}
+
+/// The account's card plays its status's animated emoji with the pointer
+/// elsewhere, and holds it still when nothing plays.
+#[test]
+fn the_account_cards_status_emoji_plays_at_rest() {
+    let (mut app, _folder) = super::server::discord_server(0, |_, _| {});
+    let party = super::animated_emoji();
+    let url = discord::custom_emoji_picture("77", true).expect("an address");
+    change(&mut app, |state| {
+        state.online = true;
+        state.custom_status = Some(backcord_core::chat::CustomStatus {
+            text: "Out".into(),
+            emoji: Some("blob".into()),
+            emoji_id: Some("77".into()),
+            emoji_animated: true,
+            ..Default::default()
+        });
+        state.pictures.insert(url.clone(), party.clone());
+    });
+    assert_eq!(app.account.status.emoji.as_ref(), Some(&url));
+    assert!(!app.account_pointed);
+    let plays = |app: &App| {
+        super::redraw(app);
+        let at = Arc::as_ptr(&party) as usize;
+        let keys = app.win.pictures.players.keys();
+        keys.iter().any(|key| key.0 == at)
+    };
+    app.layout.prefs.animate = crate::layout::Animate::Always;
+    assert!(plays(&app));
+    app.layout.prefs.animate = crate::layout::Animate::Never;
+    assert!(!plays(&app));
+}
+
+/// A moving avatar's and a decoration's moving pictures are asked for
+/// wherever they show, unless they're to hold still; a server icon's once
+/// it's pointed at.
+#[test]
+fn what_moves_asks_for_its_moving_pictures_wherever_it_shows() {
+    let (mut app, _folder) = preview();
+    let still = "https://cdn.discordapp.com/avatars/1/a_b.webp?size=128";
+    let decoration = "https://cdn.discordapp.com/media/v1/collectibles-shop/9/static";
+    change(&mut app, |state| {
+        for members in state.members.iter_mut().flatten() {
+            for member in Arc::make_mut(members).iter_mut() {
+                if member.name == "Riley" {
+                    member.avatar = Some(still.into());
+                    member.decoration = Some(decoration.into());
+                }
+            }
+        }
+    });
+    app.show_roster(false);
+    let shown = |app: &App, url: &str| app.pictures_shown(false).iter().any(|got| got == url);
+    let moving = backcord_core::chat::moving_banner(still).expect("it moves");
+    let playing = crate::looks::animated_url(decoration);
+    assert!(shown(&app, still));
+    assert!(app.pointed.member.is_none());
+    assert!(shown(&app, &moving) && shown(&app, &playing), "at rest");
+    app.shell.focused = false;
+    assert!(shown(&app, &moving) && shown(&app, &playing), "behind");
+    app.layout.prefs.animate = crate::layout::Animate::Never;
+    assert!(!shown(&app, &moving) && !shown(&app, &playing), "never");
+    app.layout.prefs.animate = crate::layout::Animate::default();
+    app.layout.prefs.reduce_motion = Some(true);
+    assert!(!shown(&app, &moving) && !shown(&app, &playing), "reduced");
+    app.layout.prefs.reduce_motion = None;
+    change(&mut app, |state| state.cosmetics.moving = false);
+    assert!(shown(&app, &moving) && !shown(&app, &playing));
+
+    let icon = "https://cdn.discordapp.com/icons/1/a_c.webp?size=128";
+    let moving = backcord_core::chat::moving_banner(icon).expect("it moves");
+    let item = app.rail.items.last_mut().expect("a rail item");
+    item.icon = Some(icon.into());
+    let id = item.id.clone();
+    assert!(!shown(&app, &moving));
+    app.pointed.rail = Some(id);
+    assert!(shown(&app, &moving));
+}
+
+/// This account's own popover plays its avatar and decoration too, with the
+/// window behind another and nothing pointed at: both moving pictures are
+/// asked for, and both play once they came.
+#[test]
+fn ones_own_profile_plays_its_avatar_and_decoration() {
+    let (mut app, _folder) = preview();
+    let still = "https://cdn.discordapp.com/avatars/42/a_b.webp?size=128";
+    let decoration = "https://cdn.discordapp.com/media/v1/collectibles-shop/9/static";
+    change(&mut app, |state| {
+        state.discord_user = Some("42".into());
+        state.account_profile = Some(Arc::new(backcord_core::chat::Profile {
+            id: "42".into(),
+            name: "Me".into(),
+            avatar: Some(still.into()),
+            decoration: Some(decoration.into()),
+            ..Default::default()
+        }));
+    });
+    app.shell.focused = false;
+    let _ = app.update(crate::app::Message::Status(crate::status::Event::Toggle));
+    let moving = backcord_core::chat::moving_banner(still).expect("it moves");
+    let playing = crate::looks::animated_url(decoration);
+    let asked = app.pictures_shown(false);
+    assert!(asked.contains(&moving) && asked.contains(&playing));
+    let (face, frame) = (super::animated_emoji(), super::animated_emoji());
+    let came = [(moving, face.clone()), (playing, frame.clone())];
+    change(&mut app, move |state| {
+        for (url, picture) in came {
+            state.pictures.insert(url, picture);
+        }
+    });
+    super::redraw(&app);
+    let keys = app.win.pictures.players.keys();
+    for picture in [face, frame] {
+        let address = Arc::as_ptr(&picture) as usize;
+        assert!(keys.iter().any(|key| key.0 == address));
+    }
 }
 
 /// A frame's pictures, magenta so the window's byte order doesn't matter:
@@ -754,6 +1000,154 @@ fn magenta_drawn(app: &App) -> Option<iced::Rectangle> {
             iced::Size::new((right - left) / scale, (bottom - top) / scale),
         )
     })
+}
+
+/// A decoration shows round the avatar on the floating card, beside the
+/// DM and on the full profile, and each plays it while it's open.
+#[test]
+fn a_decoration_shows_and_plays_on_every_large_avatar() {
+    use backcord_core::chat::{Picture, Pixels};
+    const RING: &str = "https://cdn.discordapp.com/media/v1/collectibles-shop/9/static";
+    let ring = |side: u32| {
+        Arc::new(Picture {
+            width: side,
+            height: side,
+            rgba: Pixels::new(
+                side,
+                side,
+                (0..side * side).flat_map(|_| [255, 0, 255, 255]).collect(),
+            ),
+            animation: None,
+        })
+    };
+    let plays = |app: &App| {
+        crate::profile::profile_pictures(app.ctx()).contains(&crate::looks::animated_url(RING))
+    };
+    let (mut app, _folder) = preview();
+    app.client
+        .dispatch(Action::Navigate(Navigation::DirectMessages));
+    let _ = app.update(Message::Side(crate::sidebar::Event::Select("riley".into())));
+    change(&mut app, |state| {
+        state.pictures.insert(RING.into(), ring(96));
+        Arc::make_mut(state.panel_profile.as_mut().expect("the panel"))
+            .profile
+            .decoration = Some(RING.into());
+    });
+    let drawn = magenta_drawn(&app).expect("beside the DM");
+    assert!(drawn.width > 90.0 && drawn.height > 90.0, "{drawn:?}");
+    assert!(plays(&app), "it plays without the pointer");
+
+    let _ = app.update(Message::Profile(profile::Event::TogglePanel));
+    assert_eq!(magenta_drawn(&app), None);
+    let user = app
+        .client
+        .state()
+        .members
+        .iter()
+        .flatten()
+        .flat_map(|members| members.iter())
+        .find(|member| member.name == "Riley")
+        .map(|member| member.id.clone())
+        .expect("Riley in the preview");
+    let _ = app.open_card(user, Point::new(400.0, 200.0));
+    change(&mut app, |state| {
+        state.pictures.insert(RING.into(), ring(96));
+        let view = Arc::make_mut(state.profile.as_mut().expect("the card"));
+        view.profile.decoration = Some(RING.into());
+    });
+    let drawn = magenta_drawn(&app).expect("on the card");
+    assert!(drawn.width > 90.0 && drawn.height > 90.0, "{drawn:?}");
+    assert!(plays(&app));
+
+    let _ = app.update(Message::Profile(profile::Event::Enlarge(None, false)));
+    change(&mut app, |state| {
+        state.pictures.insert(RING.into(), ring(115));
+        let view = Arc::make_mut(state.profile.as_mut().expect("the full profile"));
+        view.profile.decoration = Some(RING.into());
+    });
+    let drawn = magenta_drawn(&app).expect("on the full profile");
+    assert!(drawn.width > 100.0 && drawn.height > 100.0, "{drawn:?}");
+    assert!(plays(&app));
+}
+
+/// Scrolled to its end, the full profile's card has the note whole inside
+/// it, with room under it, however short the window and long the note.
+#[test]
+fn the_note_ends_inside_the_full_profiles_card() {
+    use iced::widget::Id;
+    use iced_test::selector::Candidate;
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| state.discord_user = Some("42".into()));
+    let user = app
+        .client
+        .state()
+        .members
+        .iter()
+        .flatten()
+        .flat_map(|members| members.iter())
+        .find(|member| member.name == "Riley")
+        .map(|member| member.id.clone())
+        .expect("Riley in the preview");
+    let _ = app.open_card(user, Point::new(400.0, 200.0));
+    let _ = app.update(Message::Profile(profile::Event::Enlarge(None, false)));
+    change(&mut app, |state| {
+        let view = Arc::make_mut(state.profile.as_mut().expect("the profile"));
+        view.loading = false;
+        view.profile.id = "77".into();
+        view.profile.bio = "A long line about them.\n".repeat(30);
+    });
+    for note in ["", "Met at RustConf, and again a year later, by the coffee"] {
+        let _ = app.update(Message::Profile(profile::Event::Note(note.into())));
+        for height in [420.0, 560.0, 760.0, 1200.0] {
+            app.shell.frame = iced::Size::new(1120.0, height);
+            app.window = app.shell.frame;
+            let mut ui =
+                Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+            let (mut card, mut body, mut noted) = (None, None, None);
+            let mut lists: Vec<iced::Rectangle> = Vec::new();
+            let _ = ui.find(|candidate: Candidate<'_>| {
+                if let Candidate::Scrollable { bounds, .. } = &candidate {
+                    lists.push(*bounds);
+                }
+                if let Candidate::Container {
+                    id: Some(id),
+                    bounds,
+                    ..
+                } = candidate
+                {
+                    for (name, found) in [
+                        (crate::profile::SIDE_CARD, &mut card),
+                        (crate::profile::SIDE_BODY, &mut body),
+                        (crate::profile::NOTE_BOX, &mut noted),
+                    ] {
+                        if *id == Id::new(name) {
+                            *found = Some(bounds);
+                        }
+                    }
+                }
+                None::<()>
+            });
+            let card = card.expect("the card");
+            let (body, noted) = (body.expect("its body"), noted.expect("the note"));
+            let foot = |bounds: &iced::Rectangle| bounds.y + bounds.height;
+            // At the scroll's end the body's foot is the view's, which stops
+            // short of the card's edge.
+            let view = lists
+                .iter()
+                .find(|list| list.x == card.x && list.y == card.y)
+                .expect("what scrolls in the card");
+            let (inside, edge) = (foot(&body) - foot(&noted), foot(&card) - foot(view));
+            assert!(inside >= 0.0, "{height}: the scroll reaches past it");
+            assert!(edge >= 12.0, "{height}: nothing runs into the corners");
+            assert!(inside + edge >= 12.0, "{height}: {inside} and {edge}");
+            assert!(
+                card.y >= 0.0 && card.y + card.height <= height,
+                "{height}: the card is in the window: {card:?}"
+            );
+            assert!(noted.x >= card.x + 12.0, "clear of the corners");
+            assert!(noted.x + noted.width <= card.x + card.width - 12.0);
+        }
+    }
 }
 
 /// The frame a person wears shows wherever Discord's client wears it: on
@@ -1400,6 +1794,7 @@ fn a_message_requests_time_today_follows_the_12_hour_clock() {
                 text: "Hi from Lena".into(),
                 at: now,
                 own: false,
+                ..Default::default()
             })),
             ..template
         }));
@@ -1495,6 +1890,116 @@ fn a_styled_name_on_the_card_opens_the_full_profile() {
     });
     let view = app.client.state().profile.as_ref().expect("a profile");
     assert!(view.large, "the full profile");
+}
+
+/// The dot on a picture knows more than what the profile was opened from: a
+/// message's author and someone in a call are named there without it.
+#[test]
+fn a_profile_says_whether_they_are_around_wherever_it_was_opened_from() {
+    use crate::profile::look::{Live, around};
+    use backcord_core::{application::AppState, chat::Profile};
+    let person = |id: &str| Profile {
+        id: id.into(),
+        ..Default::default()
+    };
+    let mut state = AppState::default();
+    state.discord_user = Some("42".into());
+    state.discord_online = true;
+    state.discord_presence = Some("dnd".into());
+    state.friends = vec![friend("7", "Yas", Presence::Idle)];
+    let dot = |state: &AppState, id: &str| around(state, &person(id), None);
+    assert_eq!(dot(&state, "7"), Some(Presence::Idle));
+    assert_eq!(dot(&state, "42"), Some(Presence::DoNotDisturb));
+    assert_eq!(dot(&state, "8"), Some(Presence::Offline), "never no dot");
+    assert_eq!(dot(&state, "@sam:example.org"), None, "Matrix says nothing");
+    // The DM's own word comes first, and a friend's changes show.
+    let live = Live {
+        presence: Some(Presence::Mobile),
+        activity: None,
+        activities: Default::default(),
+    };
+    assert_eq!(
+        around(&state, &person("7"), Some(&live)),
+        Some(Presence::Mobile)
+    );
+    state.friends[0].presence = Some(Presence::Online);
+    assert_eq!(dot(&state, "7"), Some(Presence::Online));
+}
+
+/// What comes after a card opened (its bio, a frame, an effect) leaves the
+/// message box under it as it was: still taking the keys.
+#[test]
+fn a_card_being_written_in_keeps_its_message_box_as_its_rest_comes() {
+    use iced::{
+        advanced::{
+            text::Renderer,
+            widget::{Tree, tree::Tag},
+        },
+        widget::text_input::State,
+    };
+    type Field = State<<iced::Renderer as Renderer>::Paragraph>;
+    fn fields(tree: &mut Tree, each: &mut dyn FnMut(&mut Field)) {
+        if tree.tag == Tag::of::<Field>() {
+            each(tree.state.downcast_mut());
+        }
+        for child in &mut tree.children {
+            fields(child, each);
+        }
+    }
+    let count = |tree: &mut Tree| {
+        let mut count = 0;
+        fields(tree, &mut |_| count += 1);
+        count
+    };
+    let (mut app, _folder) = preview();
+    let before = count(&mut Tree::new(app.view()));
+    let user = riley(&app);
+    let _ = app.open_card(user, Point::new(400.0, 200.0));
+    change(&mut app, |state| {
+        let view = Arc::make_mut(state.profile.as_mut().expect("the card"));
+        view.profile.bio.clear();
+    });
+    let mut tree = Tree::new(app.view());
+    let all = count(&mut tree);
+    assert!(all > before, "the card's message box");
+    fields(&mut tree, &mut |field| field.focus());
+    change(&mut app, |state| {
+        let frame = wear_magenta_frame(state);
+        let view = Arc::make_mut(state.profile.as_mut().expect("the card"));
+        view.profile.bio = "Here now".into();
+        view.profile.frame = frame;
+    });
+    tree.diff(app.view());
+    let mut focused = 0;
+    fields(&mut tree, &mut |field| {
+        focused += usize::from(field.is_focused());
+    });
+    assert_eq!(focused, all);
+}
+
+/// A long bio beside a DM is cut as on the card, and whole in the full
+/// profile it opens.
+#[test]
+fn a_long_bio_beside_a_dm_is_cut_to_three_lines() {
+    let (mut app, _folder) = preview();
+    app.client
+        .dispatch(Action::Navigate(Navigation::DirectMessages));
+    let _ = app.update(Message::Side(crate::sidebar::Event::Select("riley".into())));
+    let bio = "One line.\n".repeat(12);
+    let panels = bio.clone();
+    change(&mut app, move |state| {
+        Arc::make_mut(state.panel_profile.as_mut().expect("the panel"))
+            .profile
+            .bio = panels;
+    });
+    assert!(shows(&app, "View full bio"));
+    let _ = app.update(Message::Profile(profile::Event::Enlarge(None, true)));
+    change(&mut app, move |state| {
+        Arc::make_mut(state.profile.as_mut().expect("the full profile"))
+            .profile
+            .bio = bio;
+    });
+    assert!(!shows(&app, "View full bio"));
 }
 
 /// Riley's id: someone in the preview's member list.
@@ -2164,6 +2669,139 @@ fn a_dm_with_someone_blocked_offers_unblock_in_the_composers_place() {
     assert!(shows(&app, "Unblock"));
     let room = app.client.state().selected_room().cloned().expect("the DM");
     assert!(!app.client.state().writable(&room));
+}
+
+#[test]
+fn a_blocked_persons_profile_waits_to_be_asked_for() {
+    use backcord_core::chat::Blocked;
+    let (mut app, _folder) = preview();
+    let user = app
+        .client
+        .state()
+        .members
+        .iter()
+        .flatten()
+        .flat_map(|members| members.iter())
+        .find(|member| member.name == "Riley")
+        .map(|member| member.id.clone())
+        .expect("Riley in the preview");
+    let blocked = user.clone();
+    change(&mut app, |state| {
+        state.discord_blocked.push(Blocked {
+            id: blocked,
+            name: "Riley".into(),
+            username: None,
+            avatar: None,
+        });
+    });
+    let _ = app.open_card(user, Point::new(400.0, 200.0));
+    let _ = app.sync();
+    let words = "You blocked this person.";
+    assert!(shows(&app, words) && shows(&app, "Show Profile"));
+    let _ = app.update(Message::Profile(profile::Event::Reveal));
+    assert!(!shows(&app, words), "asked for, it shows");
+    // Closed, it waits to be asked for again.
+    let _ = app.update(Message::Profile(profile::Event::Close));
+    assert!(app.profiles.shown.is_none());
+}
+
+/// The panel beside the DM of someone blocked waits to be asked for too.
+#[test]
+fn a_blocked_persons_panel_waits_to_be_asked_for() {
+    use backcord_core::chat::Blocked;
+    let (mut app, _folder) = preview();
+    app.client
+        .dispatch(Action::Navigate(Navigation::DirectMessages));
+    let _ = app.update(Message::Side(crate::sidebar::Event::Select("riley".into())));
+    assert!(crate::profile::panel_shown(&app));
+    let words = "You blocked this person.";
+    assert!(!shows(&app, words));
+    change(&mut app, |state| {
+        let id = state
+            .panel_profile
+            .as_ref()
+            .expect("the panel")
+            .profile
+            .id
+            .clone();
+        state.discord_blocked.push(Blocked {
+            id,
+            name: "Riley".into(),
+            username: None,
+            avatar: None,
+        });
+    });
+    assert!(shows(&app, words));
+    let _ = app.update(Message::Profile(profile::Event::RevealPanel));
+    assert!(!shows(&app, words), "asked for, it shows");
+}
+
+/// A profile's card shows at once with what's known, and offers to try again
+/// when Discord didn't share the rest.
+#[test]
+fn a_card_shows_before_discords_answer_and_tries_again() {
+    let (mut app, _folder) = preview();
+    let user = app
+        .client
+        .state()
+        .members
+        .iter()
+        .flatten()
+        .flat_map(|members| members.iter())
+        .find(|member| member.name == "Riley")
+        .map(|member| member.id.clone())
+        .expect("Riley in the preview");
+    let _ = app.open_card(user, Point::new(400.0, 200.0));
+    change(&mut app, |state| {
+        let view = Arc::make_mut(state.profile.as_mut().expect("the card"));
+        view.loading = true;
+        view.kept = false;
+    });
+    assert!(crate::profile::card_view(app.ctx()).is_some());
+    assert!(!shows(&app, "Try Again"));
+    change(&mut app, |state| {
+        let view = Arc::make_mut(state.profile.as_mut().expect("the card"));
+        view.loading = false;
+        view.note = Some("Discord didn't share the rest of this profile.".into());
+    });
+    assert!(shows(&app, "Try Again"));
+    let _ = app.update(Message::Profile(profile::Event::Retry(false)));
+    let view = app.client.state().profile.as_ref().expect("the card");
+    assert!(view.loading && view.note.is_none());
+    assert!(!shows(&app, "Try Again"));
+}
+
+/// Whom Discord suggests shows under Add Friend, but for those who became
+/// friends since.
+#[test]
+fn add_friend_shows_whom_discord_suggests() {
+    use backcord_core::{application::AddFriend, chat::FriendSuggestion};
+    let (mut app, _folder) = preview();
+    app.client
+        .dispatch(Action::Navigate(Navigation::DirectMessages));
+    app.client.dispatch(Action::OpenDmScreen(DmScreen::Friends));
+    let person = |id: &str, name: &str, mutual_friends| FriendSuggestion {
+        id: id.into(),
+        name: name.into(),
+        username: name.to_lowercase(),
+        avatar: String::new(),
+        mutual_friends,
+        known_as: None,
+    };
+    change(&mut app, |state| {
+        let mut page = AddFriend::default();
+        page.suggestions.people =
+            Some(Ok(vec![person("901", "Ivy", 3), person("902", "Jonas", 0)]));
+        state.add_friend = Some(page);
+        state.discord_friends = vec!["902".to_owned()].into();
+    });
+    assert!(shows(&app, "Ivy") && shows(&app, "ivy · 3 mutual friends"));
+    assert!(shows(&app, "Dismiss"));
+    assert!(!shows(&app, "Jonas"), "a friend by now");
+    change(&mut app, |state| {
+        state.add_friend.as_mut().expect("open").suggestions.people = Some(Ok(Vec::new()));
+    });
+    assert!(shows(&app, "Discord has no one to suggest right now."));
 }
 
 /// Member Since's two dates, too long together for the panel beside a DM,

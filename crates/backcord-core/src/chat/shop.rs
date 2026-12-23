@@ -98,7 +98,7 @@ impl ShopProduct {
     }
 
     /// The moving version of [`Self::preview_picture`], which plays while
-    /// its card is pointed at and in its details, as in Discord's Shop: a
+    /// its card is in view and in its details: a
     /// decoration's or nameplate's `/animated` for its `/static` (or a
     /// decoration preset's `passthrough=true`), an APNG, and a bundle's
     /// own moving art (its WebM). None for a frame, whose layers are
@@ -217,8 +217,8 @@ impl ShopCatalog {
     }
 
     /// Every product's preview picture, each once, in Discord's order: what
-    /// the Shop asks for as it opens, so a filter or a search shows its
-    /// cards' pictures at once, and keeps while it's open.
+    /// goes to the disk cache ahead, so a filter or a search shows its
+    /// cards' pictures at once.
     pub fn pictures(&self) -> impl Iterator<Item = &str> {
         let mut seen = HashSet::new();
         self.categories

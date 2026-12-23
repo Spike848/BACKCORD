@@ -12,8 +12,8 @@
 
 use backcord_core::{
     application::{
-        Action, AppState, ChannelAsk, FollowAction, INVITE_AGES, INVITE_USES, InviteDialog,
-        InvitePerson, PublishAction,
+        AccessInput, Action, AppState, ChannelAsk, ChannelDialog, FollowAction, INVITE_AGES,
+        INVITE_USES, InviteDialog, InvitePerson, PublishAction,
     },
     chat::{ChannelKind, ChannelSettings, MemberAnswer},
 };
@@ -32,7 +32,11 @@ use crate::{
     controls::{self, Kind, action},
     ctx::{Ctx, Cx, Focus, Request},
     dialog::buttons,
+    elide::elide,
+    field::{self, Draft},
     form,
+    pictures::Icon,
+    server_settings::roles::role_colour,
     style::rounded,
 };
 
@@ -46,6 +50,8 @@ mod membership;
 mod new_server;
 mod notifications;
 mod quests;
+
+pub use events::{about_pictures, abouts_sync};
 
 /// The dialogs' widths: the invite's and the channel's, and Join a
 /// Server's.
@@ -64,6 +70,12 @@ const CHOICES_WIDTH: f32 = WIDE - 40.0;
 const INVITE_SEARCH: &str = "invite-search";
 const JOIN_FIELD: &str = "join-invite";
 const CHANNEL_FIELD: &str = "channel-name";
+const ACCESS_FIELD: &str = "channel-access";
+/// How tall a private channel's list of roles and members is, a role's dot
+/// and a member's picture in it.
+const ACCESS_HEIGHT: f32 = 280.0;
+const ACCESS_DOT: f32 = 10.0;
+const ACCESS_AVATAR: f32 = 26.0;
 
 /// The choices for a new invite link, as Discord's dialog words them, in
 /// the order of `INVITE_AGES` and `INVITE_USES`.
@@ -80,6 +92,8 @@ pub struct Dialogs {
     invite: Option<InviteChoice>,
     /// Join a Server's field, while it's open.
     join: Option<String>,
+    /// The link last looked up from it, whose server shows.
+    join_found: Option<String>,
     /// The channel dialog's name and kind, while it's open.
     channel: Option<ChannelDraft>,
     /// Whether the leave dialog showed at the last sync.
@@ -91,11 +105,16 @@ pub struct Dialogs {
     /// Whether the event form's Event Frequency is open, and Notification
     /// Settings' list of channels to add.
     frequency: bool,
+    /// The event form's description, which its field edits in place.
+    event_about: Draft,
     notify_pick: bool,
     /// An onboarding question's dropdown list is open.
     member_drop: bool,
     /// The call sound form's list of servers is open.
     sound_server_open: bool,
+    /// The Events dialog's descriptions laid out, each by its event's id
+    /// (none for the form's), with what it was made from.
+    abouts: Vec<(String, String, crate::markdown::Body)>,
 }
 
 struct InviteChoice {
@@ -113,7 +132,9 @@ struct InviteChoice {
 
 struct ChannelDraft {
     name: String,
-    voice: bool,
+    kind: ChannelKind,
+    /// Whether it picked who sees the channel at the last sync.
+    picking: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -139,7 +160,8 @@ pub enum Event {
     OpenCaptcha,
     CloseJoin,
     ChannelName(String),
-    ChannelVoice(bool),
+    ChannelType(ChannelKind),
+    ChannelAccess(AccessInput),
     /// A group's Change icon: the system's dialog, then the file chosen.
     GroupIcon,
     GroupIconPicked(Option<String>),
@@ -202,6 +224,8 @@ pub enum Event {
     /// file and the one chosen, and copying an event's link.
     Events(backcord_core::application::EventsAction),
     PickCover,
+    /// The event form's description's field.
+    About(field::Event),
     /// Open or close the event form's Event Frequency.
     Frequency,
     CoverPicked(Option<String>),
@@ -335,6 +359,16 @@ pub fn pictures(state: &AppState) -> Vec<String> {
             _ => None,
         })
         .and_then(|room| room.avatar.clone());
+    // The members a private channel being made may take.
+    let access = state.channel_dialog.iter().flat_map(|dialog| {
+        dialog
+            .access
+            .members
+            .iter()
+            .chain(&dialog.access.found)
+            .map(|member| member.avatar.clone())
+            .filter(|url| !url.is_empty())
+    });
     // The icons of the servers Explore servers shows.
     let explored = state.explore.iter().flat_map(|explore| {
         explore
@@ -357,6 +391,24 @@ pub fn pictures(state: &AppState) -> Vec<String> {
             .take(clean_up::SHOWN)
             .filter_map(|group| group.avatar.clone())
     });
+    // The pictures of a Server Guide's tasks and resource pages.
+    let guide = state
+        .server_guide
+        .iter()
+        .filter_map(|dialog| dialog.guide.as_ref())
+        .flat_map(|guide| {
+            let tasks = guide.actions.iter().map(|task| &task.picture);
+            tasks.chain(guide.resources.iter().map(|page| &page.picture))
+        })
+        .flatten()
+        .cloned();
+    // The faces of those who sign its welcome.
+    let signed = state
+        .server_guide
+        .iter()
+        .filter_map(|dialog| dialog.guide.as_ref())
+        .flat_map(|guide| guide.authors.iter().map(|author| author.avatar.clone()))
+        .filter(|url| !url.is_empty());
     // A question's custom emoji.
     let emoji = state
         .membership
@@ -373,14 +425,19 @@ pub fn pictures(state: &AppState) -> Vec<String> {
         .join
         .as_ref()
         .and_then(|join| join.preview.as_ref())
-        .and_then(|preview| preview.icon.clone())
         .into_iter()
+        .flat_map(|preview| [&preview.icon, &preview.background])
+        .flatten()
+        .cloned()
         .chain(events::pictures(state))
         .chain(people)
         .chain(group)
+        .chain(access)
         .chain(inactive)
         .chain(copied)
         .chain(emoji)
+        .chain(guide)
+        .chain(signed)
         .chain(explored)
         .chain(state.quests.pictures().map(str::to_owned))
         .collect()
@@ -417,9 +474,15 @@ impl Dialogs {
             focus = Some(explore::SEARCH);
         }
         local.explore_shown = state.explore.is_some();
+        // The description's field follows its form, and is let go of with it.
+        let about = events::form_about(state);
+        if local.event_about.text() != about {
+            local.event_about.reset(about);
+        }
         match &state.join {
             Some(join) if local.join.is_none() && join.explore.is_none() => {
                 local.join = Some(String::new());
+                local.join_found = None;
                 focus = Some(if join.from_link { NOBODY } else { JOIN_FIELD });
             }
             Some(_) => {}
@@ -433,12 +496,25 @@ impl Dialogs {
                         .as_ref()
                         .map(|settings| settings.name.clone())
                         .unwrap_or_default(),
-                    voice: asked.kind == ChannelKind::Voice,
+                    kind: asked.kind,
+                    picking: false,
                 });
                 let named = !matches!(asked.ask, ChannelAsk::Delete(_));
                 focus = Some(if named { CHANNEL_FIELD } else { NOBODY });
             }
-            Some(_) => {}
+            Some(asked) => {
+                // Each step's field takes the keys as it shows.
+                if let Some(draft) = &mut local.channel
+                    && draft.picking != asked.access.picking
+                {
+                    draft.picking = asked.access.picking;
+                    focus = Some(if draft.picking {
+                        ACCESS_FIELD
+                    } else {
+                        CHANNEL_FIELD
+                    });
+                }
+            }
             None => local.channel = None,
         }
         let asking = state.leave.is_some()
@@ -524,16 +600,22 @@ impl Dialogs {
                     .join
                     .as_ref()
                     .is_some_and(|join| join.resolving || join.joining);
-                match &local.join {
-                    Some(link) if !busy => Action::FindInvite(link.clone()),
+                let link = match &local.join {
+                    Some(link) if !busy => link.clone(),
                     _ => return Task::none(),
+                };
+                cx.dispatch(Action::FindInvite(link.clone()));
+                // One that isn't a link leaves the server found before.
+                if cx.state().join.as_ref().is_some_and(|join| join.resolving) {
+                    local.join_found = Some(link);
                 }
+                return Task::none();
             }
             Event::Confirm => {
                 let Some(join) = cx.state().join.as_ref() else {
                     return Task::none();
                 };
-                if join.preview.is_some() {
+                if join.preview.is_some() && !local.other_link() {
                     Action::JoinServer
                 } else {
                     return self.update(Event::Find, cx);
@@ -615,12 +697,13 @@ impl Dialogs {
                 }
                 return Task::none();
             }
-            Event::ChannelVoice(voice) => {
+            Event::ChannelType(kind) => {
                 if let Some(draft) = &mut local.channel {
-                    draft.voice = voice;
+                    draft.kind = kind;
                 }
                 return Task::none();
             }
+            Event::ChannelAccess(input) => Action::ChannelAccess(input),
             Event::GroupIcon => {
                 return pick_picture(backcord_iced_kit::i18n::tr("Group icon"), |picked| {
                     message(Event::GroupIconPicked(picked))
@@ -634,11 +717,7 @@ impl Dialogs {
                     return Task::none();
                 };
                 Action::SaveChannel {
-                    kind: if draft.voice {
-                        ChannelKind::Voice
-                    } else {
-                        ChannelKind::Text
-                    },
+                    kind: draft.kind,
                     settings: ChannelSettings {
                         name: draft.name.clone(),
                         ..Default::default()
@@ -724,8 +803,33 @@ impl Dialogs {
                 local.frequency = !local.frequency;
                 return Task::none();
             }
+            Event::About(event) => match event {
+                // The field's own text, which a second key of the same
+                // frame may have taken further than the event's.
+                field::Event::Edited(..) => {
+                    Action::Events(backcord_core::application::EventsAction::Field(
+                        backcord_core::application::EventField::Description(
+                            local.event_about.text(),
+                        ),
+                    ))
+                }
+                _ => return Task::none(),
+            },
             Event::Events(action) => {
                 local.frequency = false;
+                // Its channel isn't one of the kind just chosen, which the
+                // picker no longer lists.
+                if let backcord_core::application::EventsAction::Field(
+                    backcord_core::application::EventField::Kind(kind),
+                ) = &action
+                    && let Some(room) = events::channel_of_kind(cx.state(), *kind)
+                {
+                    cx.dispatch(Action::Events(
+                        backcord_core::application::EventsAction::Field(
+                            backcord_core::application::EventField::Room(room),
+                        ),
+                    ));
+                }
                 Action::Events(action)
             }
             Event::PickCover => {
@@ -758,6 +862,14 @@ impl Dialogs {
             cx.request(Request::Focus(Focus::Default));
         }
         Task::none()
+    }
+
+    /// Whether another link was typed since the one whose server shows was
+    /// looked up: the button finds that one rather than joining the first.
+    fn other_link(&self) -> bool {
+        self.join_found
+            .as_ref()
+            .is_some_and(|found| self.join.as_ref().is_some_and(|typed| typed != found))
     }
 
     /// Closes the list open in `which`; whether there was one.
@@ -826,7 +938,14 @@ impl Dialogs {
                     backcord_core::application::CopyInput::Add,
                 )),
             ),
-            Which::Channel => (Event::CloseChannel, Some(Event::SaveChannel)),
+            // Enter in the search for who sees it doesn't make it yet.
+            Which::Channel => (
+                Event::CloseChannel,
+                self.channel
+                    .as_ref()
+                    .is_none_or(|draft| !draft.picking)
+                    .then_some(Event::SaveChannel),
+            ),
             Which::Guide => (Event::CloseGuide, None),
             Which::Membership => (Event::CloseMembership, None),
             Which::Join => (Event::CloseJoin, None),
@@ -1005,7 +1124,7 @@ impl<'a> View<'a> {
         if let Some(error) = &invite.error {
             body.push(form::note_in(
                 backcord_iced_kit::i18n::t(error),
-                theme.danger,
+                theme.danger_text,
             ));
         }
         let edit = button(text(tr("Edit invite link.")).size(14).color(theme.link))
@@ -1039,18 +1158,16 @@ impl<'a> View<'a> {
         let sent = invite.sent.contains(&person.id);
         let sending = invite.sending.contains(&person.id);
         let mut words = column![
-            text(person.name.as_str())
+            crate::elide::elide(person.name.as_str())
                 .size(16)
                 .font(backcord_iced_kit::fonts::BOLD)
-                .color(theme.text)
-                .wrapping(text::Wrapping::None),
+                .color(theme.text),
         ];
         if let Some(username) = &person.username {
             words = words.push(
-                text(username.as_str())
+                crate::elide::elide(username.as_str())
                     .size(12)
-                    .color(theme.muted)
-                    .wrapping(text::Wrapping::None),
+                    .color(theme.muted),
             );
         }
         let button_ = action(
@@ -1166,7 +1283,7 @@ impl<'a> View<'a> {
         if let Some(error) = &invite.error {
             body.push(form::note_in(
                 backcord_iced_kit::i18n::t(error),
-                theme.danger,
+                theme.danger_text,
             ));
         }
         body.push(buttons([
@@ -1225,22 +1342,66 @@ impl<'a> View<'a> {
         }
         if let Some(preview) = preview {
             let detail = match (preview.members, preview.online) {
+                (Some(1), Some(online)) if online > 0 => t(format!("{online} online, 1 member")),
                 (Some(members), Some(online)) if members >= 5 || online > 0 => {
-                    backcord_iced_kit::i18n::t(format!("{online} online, {members} members"))
+                    use crate::shop::grouped;
+                    t(format!(
+                        "{} online, {} members",
+                        grouped(online),
+                        grouped(members)
+                    ))
                 }
                 _ if preview.voice => preview.channel.clone(),
                 _ => format!("#{}", preview.channel),
             };
+            // When the server was made, by its id.
+            let made = backcord_core::discord::parse_server(&preview.server)
+                .and_then(|id| id.parse::<u64>().ok())
+                .map(|id| (id >> 22) + crate::server_settings::people::DISCORD_EPOCH)
+                .map(|ms| t(format!("Est. {}", backcord_core::clock::month(ms / 1000))))
+                .unwrap_or_default();
+            // Its invite background, whose place is kept until it comes.
+            if let Some(url) = &preview.background {
+                let width = (NARROW.min(self.cx.look.window.width - 48.0) - 40.0).max(1.0);
+                let size = iced::Size::new(width.floor(), 120.0);
+                let ground = theme.sunken;
+                body.push(
+                    match self
+                        .cx
+                        .picture(url, size.width as u32, size.height as u32, true)
+                    {
+                        Some(picture) => crate::widgets::Pic::new(picture, size).radius(8.0).into(),
+                        None => controls::bar(ground, size.width, size.height)
+                            .style(move |_| rounded(ground, 8))
+                            .into(),
+                    },
+                );
+            }
+            let radius = crate::rail::icon_radius(48.0 * 0.3);
             body.push(
                 self.cx.look.found_card(
                     Some(
                         self.cx
-                            .avatar(preview.icon.as_deref(), &preview.name, 48.0, 24.0, 1.0),
+                            .avatar(preview.icon.as_deref(), &preview.name, 48.0, radius, 1.0),
                     ),
                     preview.name.clone(),
-                    [detail],
+                    [detail, made],
                 ),
             );
+            if preview.verified {
+                body.push(
+                    row![
+                        self.cx.look.drawn(Icon::Verified, 16),
+                        text(tr("Verified")).size(14).color(theme.secondary),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center)
+                    .into(),
+                );
+            }
+            if let Some(description) = &preview.description {
+                body.push(form::note_in(description.as_str(), theme.secondary));
+            }
         }
         // Phoenix's "Joining as", with more than one account kept: the
         // account the invite joins, and the others to switch to.
@@ -1289,10 +1450,12 @@ impl<'a> View<'a> {
         if let Some(error) = &join.error {
             body.push(form::note_in(
                 backcord_iced_kit::i18n::t(error),
-                theme.danger,
+                theme.danger_text,
             ));
         }
-        let confirm = if join.member {
+        let confirm = if self.s.other_link() {
+            backcord_iced_kit::i18n::tr("Find Invite")
+        } else if join.member {
             backcord_iced_kit::i18n::tr("Open Server")
         } else if preview.is_some() {
             backcord_iced_kit::i18n::tr("Join Server")
@@ -1345,6 +1508,9 @@ impl<'a> View<'a> {
     fn channel_dialog_view(self) -> Option<Element<'a, Message>> {
         let asked = self.cx.state.channel_dialog.as_ref()?;
         let draft = self.s.channel.as_ref()?;
+        if asked.access.picking {
+            return Some(self.channel_access_view(asked, draft));
+        }
         let theme = self.cx.look.theme;
         let category = asked.kind == ChannelKind::Category;
         let thing = if category { "category" } else { "channel" };
@@ -1407,18 +1573,11 @@ impl<'a> View<'a> {
                 .dialog_head(title, message(Event::CloseChannel)),
             form::note(theme, detail),
         ];
-        if matches!(asked.ask, ChannelAsk::Create { .. }) && !category {
+        let creating = matches!(asked.ask, ChannelAsk::Create { .. });
+        if creating && !category {
             body.extend([
                 form::heading(theme, backcord_iced_kit::i18n::tr("CHANNEL TYPE")),
-                controls::choices(
-                    theme,
-                    &[
-                        backcord_iced_kit::i18n::tr("Text"),
-                        backcord_iced_kit::i18n::tr("Voice"),
-                    ],
-                    usize::from(draft.voice),
-                    |index| message(Event::ChannelVoice(index == 1)),
-                ),
+                self.channel_types(&asked.server, draft.kind),
             ]);
         }
         if let ChannelAsk::Group(room) = &asked.ask {
@@ -1452,10 +1611,65 @@ impl<'a> View<'a> {
                     .into(),
             ]);
         }
+        if creating {
+            let (label, about) = if category {
+                (
+                    tr("Private Category"),
+                    tr(
+                        "By making a category private, only select members and roles will be able to view this category. Linked channels in this category will automatically match to this setting.",
+                    ),
+                )
+            } else if matches!(draft.kind, ChannelKind::Voice | ChannelKind::Stage) {
+                (
+                    tr("Private Channel"),
+                    tr(
+                        "By making a channel private, only select members and roles will have access to view or connect to this channel.",
+                    ),
+                )
+            } else {
+                (
+                    tr("Private Channel"),
+                    tr(
+                        "By making a channel private, only select members and roles will be able to view this channel.",
+                    ),
+                )
+            };
+            let private = asked.access.private;
+            // One left as its category is sees who the category does.
+            if let ChannelAsk::Create {
+                parent: Some(parent),
+            } = &asked.ask
+                && !private
+                && self.cx.app.private_category(parent).is_some()
+            {
+                body.push(form::note(
+                    theme,
+                    backcord_iced_kit::i18n::tf(
+                        "{} is private, so only those who see it will see this channel.",
+                        std::slice::from_ref(&asked.name),
+                    ),
+                ));
+            }
+            body.push(
+                form::switch(
+                    label,
+                    private,
+                    ready.then(|| message(Event::ChannelAccess(AccessInput::Private(!private)))),
+                )
+                .description(about)
+                .view(self.cx.look),
+            );
+        }
+        // A private one goes on to who sees it.
+        let confirm = if creating && asked.access.private {
+            tr("Next").to_owned()
+        } else {
+            confirm
+        };
         if let Some(error) = &asked.error {
             body.push(form::note_in(
                 backcord_iced_kit::i18n::t(error),
-                theme.danger,
+                theme.danger_text,
             ));
         }
         body.push(buttons([
@@ -1483,6 +1697,219 @@ impl<'a> View<'a> {
                 .look
                 .framed(body, WIDE, message(Event::CloseChannel)),
         )
+    }
+
+    /// The kinds of channel a server may make, as Discord's dialog lists
+    /// them: each with its icon and what it's for; announcement channels
+    /// and stages only in a Community server.
+    fn channel_types(self, server: &str, chosen: ChannelKind) -> Element<'a, Message> {
+        let look = self.cx.look;
+        let theme = look.theme;
+        let mut kinds = vec![
+            (
+                ChannelKind::Text,
+                Icon::Hash,
+                tr("Text"),
+                tr("Send messages, images, GIFs, emoji, opinions, and puns"),
+            ),
+            (
+                ChannelKind::Voice,
+                Icon::Voice,
+                tr("Voice"),
+                tr("Hang out together with voice, video, and screen share"),
+            ),
+            (
+                ChannelKind::Forum,
+                Icon::Forum,
+                tr("Forum"),
+                tr("Create a space for organized discussions"),
+            ),
+        ];
+        if self.cx.app.community_server(server) {
+            kinds.extend([
+                (
+                    ChannelKind::Announcement,
+                    Icon::Announcement,
+                    tr("Announcement"),
+                    tr("Important updates for people in and out of the server"),
+                ),
+                // Discord's own name for them, Italian's too.
+                (
+                    ChannelKind::Stage,
+                    Icon::Stage,
+                    "Stage",
+                    tr("Host events, panels, and Q&As for an audience"),
+                ),
+            ]);
+        }
+        let mut list = column![].spacing(4);
+        for (kind, icon, title, about) in kinds {
+            let on = kind == chosen;
+            let ground = on.then(|| theme.wash(0.08));
+            list = list.push(
+                button(
+                    row![
+                        look.glyph(icon, 24, if on { theme.text } else { theme.muted }),
+                        column![
+                            text(title)
+                                .size(16)
+                                .font(crate::fonts::SEMIBOLD)
+                                .color(theme.text),
+                            text(about).size(13).color(theme.secondary),
+                        ]
+                        .spacing(2)
+                        .width(Length::Fill),
+                        form::radio(on, theme.accent, theme.secondary),
+                    ]
+                    .spacing(12)
+                    .align_y(Alignment::Center),
+                )
+                .padding([8, 12])
+                .width(Length::Fill)
+                .on_press(message(Event::ChannelType(kind)))
+                .style(controls::lit_style(ground, theme.hover, 6.0)),
+            );
+        }
+        list.into()
+    }
+
+    /// The step after a private channel's or category's name: the roles and
+    /// members who see it, each ticked or not, those picked first, then
+    /// what the search finds; Skip makes it with none.
+    fn channel_access_view(
+        self,
+        asked: &'a ChannelDialog,
+        draft: &'a ChannelDraft,
+    ) -> Element<'a, Message> {
+        let look = self.cx.look;
+        let theme = look.theme;
+        let access = &asked.access;
+        let ready = !asked.saving;
+        let close = message(Event::CloseChannel);
+        let input = |input: AccessInput| message(Event::ChannelAccess(input));
+        let entry = |face: Element<'a, Message>, name: Element<'a, Message>, on, press| {
+            button(
+                row![face, name, look.checkbox(on, false)]
+                    .spacing(10)
+                    .align_y(Alignment::Center),
+            )
+            .padding([6, 8])
+            .width(Length::Fill)
+            .on_press_maybe(ready.then_some(press))
+            .style(controls::lit_style(None, theme.hover, 4.0))
+        };
+        let query = access.query.trim().to_lowercase();
+        let roles: Vec<_> = self
+            .cx
+            .app
+            .server_roles(&asked.server)
+            .into_iter()
+            .filter(|role| query.is_empty() || role.name.to_lowercase().contains(&query))
+            .collect();
+        // This account sees it anyway.
+        let me = self.cx.state.discord_user.as_deref();
+        let picked = |id: &str| access.members.iter().any(|known| known.id == id);
+        let members: Vec<_> = access
+            .members
+            .iter()
+            .chain(access.found.iter().filter(|member| !picked(&member.id)))
+            .filter(|member| me != Some(member.id.as_str()))
+            .collect();
+        let mut list = column![].width(Length::Fill);
+        if roles.is_empty() && members.is_empty() {
+            list = list.push(form::note(theme, tr("No results found")));
+        }
+        if !roles.is_empty() {
+            list = list.push(form::heading(theme, tr("ROLES")));
+        }
+        for role in roles {
+            let on = access.roles.contains(&role.id);
+            let colour = role_colour(role.color.unwrap_or(0));
+            let dot = container(iced::widget::Space::new())
+                .width(ACCESS_DOT)
+                .height(ACCESS_DOT)
+                .style(move |_| rounded(colour, ACCESS_DOT / 2.0));
+            list = list.push(entry(
+                dot.into(),
+                elide(role.name).size(16).color(theme.text).into(),
+                on,
+                input(AccessInput::Role(role.id)),
+            ));
+        }
+        if !members.is_empty() {
+            list = list.push(form::heading(theme, tr("MEMBERS")));
+        }
+        for member in members {
+            let picture = self.cx.avatar(
+                Some(member.avatar.as_str()).filter(|url| !url.is_empty()),
+                &member.name,
+                ACCESS_AVATAR,
+                ACCESS_AVATAR / 2.0,
+                1.0,
+            );
+            let name = column![elide(member.name.as_str()).size(16).color(theme.text)]
+                .push(
+                    member
+                        .username
+                        .as_deref()
+                        .map(|username| elide(username).size(13).color(theme.muted)),
+                )
+                .width(Length::Fill);
+            list = list.push(entry(
+                picture,
+                name.into(),
+                picked(&member.id),
+                input(AccessInput::Member(member.clone())),
+            ));
+        }
+        let none = access.roles.is_empty() && access.members.is_empty();
+        let confirm = if none {
+            tr("Skip")
+        } else if asked.kind == ChannelKind::Category {
+            tr("Create category")
+        } else {
+            tr("Create channel")
+        };
+        let mut body = vec![
+            look.dialog_head(tr("Add members or roles"), close.clone()),
+            form::note(theme, draft.name.trim()),
+            form::field(
+                theme,
+                ACCESS_FIELD,
+                tr("e.g. Moderators, @wumpus"),
+                &access.query,
+            )
+            .padding([8.0, 10.0])
+            .on_input(move |query| input(AccessInput::Find(query)))
+            .into(),
+            container(
+                scroll_view(list)
+                    .width(Length::Fill)
+                    .style(crate::style::scrollbar(theme)),
+            )
+            .height(ACCESS_HEIGHT)
+            .into(),
+        ];
+        if let Some(error) = &asked.error {
+            body.push(form::note_in(t(error), theme.danger_text));
+        }
+        body.push(buttons([
+            action(
+                theme,
+                tr("Back"),
+                Kind::Ghost,
+                ready.then(|| input(AccessInput::Back)),
+            )
+            .into(),
+            action(
+                theme,
+                confirm,
+                Kind::Primary,
+                ready.then(|| message(Event::SaveChannel)),
+            )
+            .into(),
+        ]));
+        look.framed(body, WIDE, close)
     }
 
     /// A group's icon as it is, or the file chosen for it, and the button
@@ -1540,6 +1967,19 @@ impl<'a> View<'a> {
                 )),
             ),
         ];
+        match leave.blocked {
+            0 => {}
+            1 => body.push(form::note_in(
+                backcord_iced_kit::i18n::tr("Someone you blocked is in this group."),
+                theme.loud,
+            )),
+            blocked => body.push(form::note_in(
+                backcord_iced_kit::i18n::t(format!(
+                    "{blocked} people you blocked are in this group."
+                )),
+                theme.loud,
+            )),
+        }
         if leave.group {
             body.push(
                 button(
@@ -1569,7 +2009,7 @@ impl<'a> View<'a> {
         if let Some(error) = &leave.error {
             body.push(form::note_in(
                 backcord_iced_kit::i18n::t(error),
-                theme.danger,
+                theme.danger_text,
             ));
         }
         body.push(buttons([
@@ -1631,7 +2071,7 @@ impl<'a> View<'a> {
         if let Some(error) = &asked.error {
             body.push(form::note_in(
                 backcord_iced_kit::i18n::t(error),
-                theme.danger,
+                theme.danger_text,
             ));
         }
         body.push(buttons([
@@ -1838,7 +2278,12 @@ impl<'a> View<'a> {
             message(Event::FollowList(false)),
             move |at| message(Event::Follow(FollowAction::Server(ids[at].clone()))),
         )
-        .enabled(!dialog.sending)
+        .enabled(!dialog.sending);
+        let server = if chosen.is_none() {
+            server.face(tr("Make a selection").to_owned())
+        } else {
+            server
+        }
         .view(self.cx.look);
         body.push(form::group([form::heading(theme, tr("SEND TO")), server]));
         if let Some(server) = &dialog.server {
@@ -1858,7 +2303,12 @@ impl<'a> View<'a> {
                 message(Event::FollowList(true)),
                 move |at| message(Event::Follow(FollowAction::Channel(ids[at].clone()))),
             )
-            .enabled(!dialog.sending)
+            .enabled(!dialog.sending);
+            let channel = if chosen.is_none() {
+                channel.face(tr("Select a channel").to_owned())
+            } else {
+                channel
+            }
             .view(self.cx.look);
             body.push(form::group([
                 form::heading(theme, tr("SELECT CHANNEL")),
@@ -2009,7 +2459,10 @@ fn save_ics(cx: &Cx<'_>, event: &str) -> Task<Message> {
     Task::future(async move {
         let picked = rfd::AsyncFileDialog::new()
             .set_title(tr("Download ICS file"))
-            .set_file_name(format!("{name}.ics"))
+            .set_file_name(backcord_core::saved_files::safe_name(
+                &format!("{name}.ics"),
+                "event.ics",
+            ))
             .add_filter("ICS", &["ics"])
             .save_file()
             .await?;
@@ -2059,6 +2512,19 @@ mod tests {
         });
         assert_eq!(open(&state), Some(Which::Guide));
         assert!(is_open(&state), "Escape closes it, not the channel");
+    }
+
+    #[test]
+    fn another_link_typed_is_looked_up_rather_than_the_first_joined() {
+        let mut dialogs = Dialogs {
+            join: Some("abc".into()),
+            ..Dialogs::default()
+        };
+        assert!(!dialogs.other_link(), "none looked up yet");
+        dialogs.join_found = Some("abc".into());
+        assert!(!dialogs.other_link());
+        dialogs.join = Some("def".into());
+        assert!(dialogs.other_link());
     }
 
     #[test]

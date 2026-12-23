@@ -157,6 +157,17 @@ them, or without an `online_count` the sizes of its `groups` other than
 `ChatRoom::members` and `ChatRoom::online`; a change in either publishes the
 rooms again.
 
+The list asks for its first 300 rows. Scrolled further, the window says
+which row is first in view (`Action::ScrollMembers`) and, as Discord's
+client does, op 37 goes again with the first hundred rows and the two
+hundreds about those in view (`member_list::window`, `ranges`), only when
+they change and never past the end its groups' sizes tell. The rows reached
+stay, up to 2000 (`MOST_ROWS`), and those past the first 300 go once it's
+back at the top, or another list shows. A row not asked for lately may be
+out of date: whoever a sync lists elsewhere leaves their old row
+(`MemberList::forget_elsewhere`), so nobody shows twice. A group's size and
+the counts over the list mark their thousands ("Online — 1,204").
+
 Who joins and leaves shows at once, as in Discord's client. Each server is
 subscribed to (op 37) with `member_updates` beside `typing`, `activities`
 and `threads`, so Discord sends GUILD_MEMBER_ADD, GUILD_MEMBER_UPDATE and
@@ -231,7 +242,8 @@ server member's menu after Change nickname, and in a DM's, a group DM
 member's and a friend's before friendship, Ignore and Block. It lists, in
 the rail's order, the Discord servers where this account may create invites
 (`CREATE_INSTANT_INVITE` on the server) and has a channel to invite to,
-leaving out only the server they're shown as a member of. Discord's client
+leaving out only the server they're shown as a member of. A server where it may not is listed too when it has a Custom Invite Link
+(`vanity_url_code`, `ready::Server::vanity`). Discord's client
 lists the rest whether they're in them or not, as it doesn't ask which
 servers it shares with them, and BACKCORD does the same. Nobody is offered it
 for themselves, a bot, or someone blocked or ignored. BACKCORD knows bots from
@@ -252,10 +264,9 @@ failing those, such a voice channel. Then three requests:
 
 Discord's client shows nothing more: the DM's CHANNEL_CREATE and the
 message's MESSAGE_CREATE list the DM and show the link in it. Where
-Discord's says nothing on a failure, BACKCORD says why in a notice. Discord's
-client also offers a server without the permission when it has a vanity
-URL, and sends that instead; BACKCORD doesn't keep servers' vanity codes, so it
-leaves those out.
+Discord's says nothing on a failure, BACKCORD says why in a notice. As in
+Discord's client, a server listed for its Custom Invite Link alone sends
+that link (`SendInviteLink`), with no invite made.
 
 ## Making a server
 
@@ -266,7 +277,8 @@ Discord's Add a Server does (`application/new_server.rs`,
 - Create My Own, then "For me and my friends" or "For a club or
   community" (which only steers Discord's own setup tips, so both go the
   same way here), then Customize Your Server: an icon and a name, which
-  starts as "{name}'s server". Create sends `POST /guilds` as Discord's
+  starts as "{name}'s server". The icon shows as the rail will draw it (the
+  picture cut square, or the name's letters), Remove takes it off. Create sends `POST /guilds` as Discord's
   client sends it for a user account: `name`, `icon` (a data URI of the
   picture cropped square, at most 1024 px, or null), `channels` empty and
   `system_channel_id` null, so the default template's channels come, and
@@ -298,7 +310,9 @@ without the field, even when the link's text says something else, instead
 of the browser. Either looks the invite up first and shows its server,
 icon, and how many members it has and how many are online, or the channel
 when it has fewer than five members and none online, as Discord's invite
-card does; nothing joins until the Join Server click. Discord's docs warn
+card does, with when it was made (by its id), its invite background or else
+its banner (`splash`, `banner`), what it says of itself and, for a verified
+server, Discord's badge; nothing joins until the Join Server click. Discord's docs warn
 that accounts joining many servers in a short time get flagged, so BACKCORD
 never joins by itself.
 
@@ -342,7 +356,9 @@ come from the same pass). `AppState::invite_cards` keeps what came of it by code
 loading (a grey placeholder card), the server (its icon, which joins the
 pictures on screen, name, "N Online" and "N Members" and a Join button),
 or invalid, for an invite Discord doesn't know or refused (a grey "Invalid
-Invite" card). One Discord couldn't answer for now (no connection, a 5xx, a
+Invite" card), which is also what one found earlier turns to once its `expires_at`
+passes, unless the account is in the server. A verified server's name has
+Discord's badge before it. One Discord couldn't answer for now (no connection, a 5xx, a
 429; its error starts with `chat::PASSING`) isn't kept as invalid: it's
 asked again as it shows again. Past 300 cards of either kind, those not
 loading go, and those on screen are asked again, so a long session doesn't
@@ -395,9 +411,18 @@ question, Discord's words say what the choices picked give: "You will be
 added to #a and #b." and "You will (also) receive the X role.", two named
 and the rest counted. Channels & Roles in a Community server's
 header menu, or its row over the channels, opens it again to change the
-answers; a right click on the server in the list leaves it out. BACKCORD doesn't yet follow the
-channels the answers and default channels name in the channel list, nor
+answers; a right click on the server in the list leaves it out. BACKCORD doesn't yet
 ask for the connections some servers want.
+
+A server just joined then lists only its default channels
+(`default_channel_ids`) and those the choices picked add, as Discord's
+client leaves it, the rest in Browse Channels: the answers sent, `PATCH
+/users/@me/guilds/{guild}/settings` turns Show All Channels off and
+follows them (`follow_given`); one with default channels and no questions
+does so at once. In Channels & Roles, choices newly picked follow their
+channels the same way in a server that lists only the channels followed;
+one that shows every channel stays so, and a choice taken back leaves its
+channels followed.
 
 ### Server Guide
 
@@ -408,8 +433,15 @@ at the top of its channel list. It opens a dialog
 /guilds/{guild}/new-member-actions`'s `channel_actions`: "Welcome to
 {server}!", the owner's welcome with `[@username]` filled in, New Member
 To Do's ticked once done, and Resource Pages; each opens its channel in
-place of the guide. BACKCORD doesn't mark a task done itself, nor show
-the guide's authors' avatars or a resource's picture.
+place of the guide. A task or page shows its picture (its `icon`, from
+the CDN's `new-member-actions` or `resource-channels`, else its emoji). A
+task that asks to visit a channel (`action_type` 0) is marked done as it
+opens from the guide, and one that asks to talk there (1) once a message
+sent there follows, with `POST
+/guilds/{guild}/new-member-action/{channel}` (`AppState::guide_task`); one
+Discord refuses shows as to do again. Those who sign the welcome (`author_ids`)
+show under it, face and name: at once if BACKCORD knows them, else as soon
+as Discord names them.
 
 ## Exploring Italian servers
 
@@ -438,7 +470,8 @@ login), whose `instant_invite` is a public invite when the server turned
 its widget on. With one, Join a Server's steps run unseen: the invite is
 looked up and joined at once, a captcha goes to the browser as there, and
 the server opens and Explore servers closes; the server's rules and
-questions follow. Without one, the button becomes Verify on DISBOARD,
+questions follow. Closing Explore servers while a join waits for its
+captcha lets go of it. Without one, the button becomes Verify on DISBOARD,
 which opens DISBOARD's join page, whose invite Add a server takes. A server
 this account is in shows Open.
 
@@ -453,6 +486,16 @@ whole series, and interest in it is for the series (`link.rs`,
 `application/scheduled_event.rs`). Links to a server the account isn't in,
 the guildless `/events/{event}`, and any while Discord is offline open in
 the browser.
+
+Under a message, a card shows for each event its text links to, at most
+three and none for a link in code (`discord::event_links`), found in the
+same pass as the [invite cards](#invite-cards)
+(`AppState::event_cards`, `message/event.rs`): when it is, "Happening
+now" or that it ended, its name, its server and place, how many are
+interested, and Interested, which marks it without opening the event
+(`Action::ToggleEventCard`). A click elsewhere on the card opens the
+dialog. An event gone, or in a server the account isn't in, says so; a
+failure that may pass is asked again as it shows again.
 
 - `GET /guilds/{id}/scheduled-events/{event}?with_user_count=true` for the
   event and its count, and `GET /users/@me/scheduled-events?guild_ids={id}`
@@ -473,18 +516,27 @@ and messages have link cards.
 Where the account may manage channels (`MANAGE_CHANNELS`, on the server for one
 made there, on the category for one made in it, on the channel for the rest),
 Create channel and Create category make one with `POST /guilds/{id}/channels`
-and a body of its `name`, `type` (0 text, 2 voice, 4 category), `parent_id` for
-a category, and for text its `topic`, `rate_limit_per_user` and `nsfw`. Edit
+and a body of its `name`, `type` (0 text, 2 voice, 4 category, 15 forum, and in a
+Community server 5 announcement and 13 stage), `parent_id` for a category,
+`permission_overwrites`, and for text its `topic`, `rate_limit_per_user` and `nsfw`. Edit
 channel opens the channel's or category's [settings](server-settings.md#channel-settings).
+A private one's overwrites deny @everyone View Channel, and Connect for voice
+and stage, and allow the same to each role and member picked and to this
+account, unless it has every permission; otherwise there are none. In a
+private category (one that denies @everyone View Channel) the dialog says who
+will see the channel, and a private one starts with the category's roles
+picked.
 Duplicate channel reads the channel and makes another with its type, category,
-permission overwrites, topic, age restriction, slowmode and voice settings
-under the name given, as Discord's client does. Delete channel uses `DELETE
+permission overwrites, topic, age restriction, slowmode, voice settings and a
+forum's tags (without their ids), default reaction, sort order and layout
+under the name given, as Discord's client does. Each one's dialog stays open
+until Discord answers its save. Delete channel uses `DELETE
 /channels/{id}`; deleting a category leaves its channels outside any, each with
 a CHANNEL_UPDATE before the CHANNEL_DELETE. BACKCORD changes its list only from
 CHANNEL_CREATE, UPDATE and DELETE, which the service already applies to the one
 server they name, so the sidebar rebuilds that server's rows and keeps the
-others. Names are 1 to 100 characters and topics up to 1024, checked before
-asking.
+others. Names are 1 to 100 characters and topics up to 1024 (a forum's or
+media channel's 4096), checked before asking.
 
 Each channel's icon in the sidebar and its header says what it is, as in
 Discord's client (`Icons::channel`): a hash for text, a megaphone for an
@@ -520,6 +572,18 @@ account](README.md)); the window coming back to the front reads the age
 group again, and Discord's `USER_UPDATE` with `nsfw_allowed` true lifts
 the gate. Until READY tells of the account, nothing is gated this way.
 
+A channel marked as a spoiler (`flags` bit 21, `Channel::spoiler`) has a
+gate of its own there, after that one: "Spoiler Channel", "This channel is
+marked as a spoiler. Do you wish to see it?", with the same Nope and
+Continue. Continue opens that channel alone from then on, kept by its room
+id in `layout.json`'s `spoiler_channels`. Channel Preview shows nothing of
+a channel either gate still asks for (`age_gate::asks`).
+
+A thread or a forum's post asks as its channel does, and Continue there
+answers for the channel; while a channel's gate shows, a thread of it
+beside the chat doesn't. Forward To's age rules read a thread's channel
+too (`Application::channel_nsfw`).
+
 ## The server header, events and private channels
 
 In Discord mode the sidebar header shows the server's banner (`guild.banner`,
@@ -534,14 +598,17 @@ Discord also shows the scallop at level 0 once a server has a boost ("No
 Level"); BACKCORD doesn't.
 
 When the owner shows the boost progress bar (`premium_progress_bar_enabled`),
-a 26px pill under the header reads "Boost Goal" and "N/33 Boosts", with a pink
-fill for the share of the goal reached. `N` is `premium_subscription_count`
-from GUILD_CREATE and GUILD_UPDATE. The 33 is what Discord's own client
-showed for a server without boosts; it has no per-level goals here.
+a 24px pill at the list's top reads "Boost Goal" and "7/14 Boosts", with a
+fill for the share of the goal reached. The first number is
+`premium_subscription_count` from GUILD_CREATE and GUILD_UPDATE, the second
+the least of the levels' needs over it (`LEVEL_BOOSTS`: 2, 7 and 14). With
+the last reached it reads "31 Boosts", full. Discord's client can show a
+goal over 14 that the owner chose; no documented field carries it, so
+BACKCORD doesn't.
 
 Under the header, in a server with events, or one where this account may
 create them (Create Events, or Administrator; Manage Events alone isn't
-enough in Discord's client, and a plain member sees no row), a 58px row reads
+enough in Discord's client, and a plain member sees no row), a row reads
 "Events" or "N Events" with a calendar icon, where N
 counts the scheduled events that haven't ended (status 1 scheduled or 2
 active). They come from `guild_scheduled_events` in GUILD_CREATE and are kept
@@ -676,7 +743,10 @@ this Event and Cancel all Events in this Series.
   the week of the month, and `day`) for monthly, and `by_month` and
   `by_month_day` for yearly, from the start's day on this computer's
   calendar. An event's own rule reads back as the choice it is, one
-  Discord's client doesn't offer as Does not repeat.
+  Discord's client doesn't offer as Does not repeat. An edit that changes
+  neither the frequency nor the start leaves `recurrence_rule` out, which
+  keeps the event's own; so does one that leaves Does not repeat with
+  another start.
 - Start Event, End Event and Cancel Event (all events) send `PATCH` with
   `status` 2, 3 or 4, Discord's manual steps; Delete asks first, then `DELETE`. An
   ended or canceled event leaves the list with its UPDATE.
@@ -843,12 +913,12 @@ channel only if its override, or its category's, holds `OPT_IN_ENABLED`,
 thread of it, is open or mentions the account, and a pinned channel shows
 in the pinned section all the same. A channel left out marks the server on
 the rail only with its mentions, not its unread messages. Voice channels
-all show. Discord's
-client differs in where it puts some of these: a channel left out that's
-open or mentions the account shows in a "Suggested" section at the top,
-which also suggests new channels, and the voice channels not followed show
-in a section of their own after the categories. BACKCORD keeps each in its
-category.
+all show. As in Discord's
+client, a channel left out that's open or mentions the account shows under
+"SUGGESTED" at the top, after the pinned ones, rather than in its category.
+Discord's client also suggests new channels there, and lists the voice
+channels not followed in a section of their own after the categories;
+BACKCORD keeps those in their categories.
 
 A channel's menu then offers Remove from channel list or Add to channel
 list, after pinning, by its own flag, or Unfollow channel category when its
@@ -863,7 +933,7 @@ as they were. Turned off with no channel or category followed, the same
 body follows every text and voice channel the account sees, in
 `channel_overrides`, so the list doesn't empty; Discord's client does that
 too unless the account finished the server's onboarding, and adds the
-onboarding's default channels, which BACKCORD doesn't fetch.
+onboarding's default channels, which BACKCORD doesn't fetch there.
 
 `ChatRoom::unlisted` marks a channel left out, and each thread of it, worked
 out with the pinned channels when the server's snapshot changes, rather than a
@@ -908,8 +978,9 @@ channel's header, which BACKCORD doesn't.
 
 ### Browse Channels
 
-A Community server's channel list starts with Browse channels, as
-Discord's client has it, which opens Browse Channels in place of the
+A Community server without onboarding (`GUILD_ONBOARDING`) has Browse
+channels at its channel list's top; one with it has Channels & Roles there,
+whose dialog has a Browse channels button. It opens Browse Channels in place of the
 conversation: every text and voice channel the account sees, but threads,
 under its category's heading in the channel list's order, with a search of
 their names. Each channel shows its icon, name and topic, a button that
@@ -1046,7 +1117,7 @@ place of the composer.
 The Threads button comes first in a text or announcement channel's header,
 and in a thread's for its channel, as in Discord's client, which no
 permission hides. It opens the channel's threads under it, as Discord's
-popout does (`application/threads.rs`, `ThreadsPopover`): "N joined
+popout does (`application/threads.rs`, the client's `header_popovers.rs`): "N joined
 threads", the active ones the account is in, then "N other active
 threads", then "Older threads", the archived ones, each section with the
 newest message first. An active thread's row shows its newest message, its
@@ -1065,7 +1136,9 @@ What fills it, as Discord's web client does it: the active threads come
 from the gateway, never a request. Subscribing to a server with `threads`
 (op 37), which BACKCORD does for the server on screen, brings THREAD_LIST_SYNC
 with its active threads the account may see and each one's newest message
-(`most_recent_messages`). The service keeps each thread's newest message
+(`most_recent_messages`). One that lists `channel_ids` gives all the active
+threads of those channels, so the others BACKCORD had there go; one without covers the whole
+server. The service keeps each thread's newest message
 (its text cut to 200 bytes), its member count and preview ids in the
 server's snapshot, and follows them with MESSAGE_CREATE and
 THREAD_MEMBERS_UPDATE; the list reads them from the snapshot as it shows,
@@ -1128,7 +1201,7 @@ ordinary message in it.
 
 A forum (type 15) lists among the text channels, by its position, with its
 own icon, and shows its posts in place of messages, as Discord's client
-does (`application/forum.rs`, `ForumPanel`). A media channel (type 16) has
+does (`application/forum.rs`, the client's `forum.rs`). A media channel (type 16) has
 a forum's fields and is one here, with its own icon and a forum's list of
 cards, where Discord's client shows a gallery. Its posts are public threads
 whose parent is the forum, so everything above holds for them: the forum's row
@@ -1157,7 +1230,9 @@ was deleted"; the reaction most given, with super reactions, or the
 forum's default reaction without a count; the replies; how long ago it was
 last active, or made; and its first picture, a 72px thumbnail from a file
 or an embed. Clicking a card opens the post beside the forum, as Discord's
-does, and Shift-click in its place.
+does, and Shift-click in its place. The list, scrolled down, stays on the
+cards looked at as posts come above them (a gallery doesn't), and another
+forum's starts at its first.
 
 First messages, as Discord's client gets them: an archived page or a
 search brings its posts' `first_messages`; the active posts' come from
@@ -1179,14 +1254,18 @@ picture over its tags, title and replies. They start as the forum's
 which a media channel always starts with), and a choice holds while the
 forum shows; Discord's client keeps it per forum in its settings, which
 BACKCORD doesn't write. Beside it are the forum's tags: a click shows only
-the posts with any tag chosen, as Discord's `match_some` does, and Clear
-shows them all. Sorting and filtering work on the posts loaded, the
+the posts with any tag chosen, and Clear
+shows them all. Where the forum has tags, Sort & View also says whether
+posts show with any tag chosen or need all of them, starting as the
+forum's `default_tag_setting` says (`match_some`, or `match_all`). A
+forum the tags leave empty offers Clear Tags, and one without posts says
+how to make the first. Sorting and filtering work on the posts loaded, the
 active ones and the archived pages, which keep loading by latest message
 as the list scrolls.
 
 With Manage Channels on the forum, Edit Tags shows its tags in place of
-the posts, each with its emoji (a Unicode one pasted or picked; a custom
-one stays until replaced), its name of at most 50 characters, whether it's
+the posts, or in the forum's channel settings, each with its emoji (picked, custom ones too, from the emoji
+picker its button opens, or a Unicode one pasted), its name of at most 50 characters, whether it's
 moderated (given only by those with Manage Threads) and Delete; Add Tag
 adds one, up to 20. Save sends them whole, as Discord's client does,
 `PATCH /channels/{id}` with `available_tags`: an existing tag by its
@@ -1201,7 +1280,7 @@ a button that copies the post's link.
 
 New Post, beside the search, opens the form for a post in place of the
 list, as Discord's client opens it at the top of a forum
-(`application/new_post.rs`, `NewPostForm`). Discord's client offers it
+(`application/new_post.rs`, `new_post_view` in the client's `forum.rs`). Discord's client offers it
 with Send Messages on the forum, which is all posting takes. The form has
 a title of at most 100 characters; up to five of the forum's tags, its
 moderated ones only with Manage Threads; the forum's topic as its "Post
@@ -1215,8 +1294,8 @@ forum's `default_auto_archive_duration` (three days without one),
 `applied_tags`, and the first message nested as `message`, with its
 `content` and `attachments`. Discord sends THREAD_CREATE, then the first
 message, whose id is the post's; the post opens beside the forum. What was
-written stays while other rooms show; closing the form after writing asks
-first.
+written stays while other rooms show, each forum's form apart; closing the
+form after writing asks first.
 
 ## Leaving a server
 

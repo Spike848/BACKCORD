@@ -54,7 +54,7 @@ impl Texts {
         }
         let read: HashMap<String, String> = self
             .file()
-            .and_then(|file| std::fs::read(file).ok())
+            .and_then(|file| crate::cache::read_own(&file))
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
         let mut texts = self.texts.write().unwrap_or_else(PoisonError::into_inner);
@@ -115,7 +115,7 @@ impl Texts {
         changed();
         if let Some(file) = self.file()
             && let Ok(json) = serde_json::to_vec_pretty(&kept)
-            && let Err(error) = crate::cache::write_bytes(&file, &json)
+            && let Err(error) = crate::cache::write_own(&file, &json)
         {
             tracing::warn!(%error, file = self.name, "could not keep the local looks");
         }
@@ -358,7 +358,7 @@ fn days_loaded() {
         return;
     }
     let read: HashMap<String, Days> = streaks_file()
-        .and_then(|file| std::fs::read(file).ok())
+        .and_then(|file| crate::cache::read_own(&file))
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
     let mut days = DAYS.write().unwrap_or_else(PoisonError::into_inner);
@@ -412,7 +412,7 @@ pub fn saw_dm(person: &str, ms: u64, own: bool) {
     changed();
     if let Some(file) = streaks_file()
         && let Ok(json) = serde_json::to_vec(&kept)
-        && let Err(error) = crate::cache::write_bytes(&file, &json)
+        && let Err(error) = crate::cache::write_own(&file, &json)
     {
         tracing::warn!(%error, "could not keep the streaks");
     }
@@ -502,7 +502,7 @@ pub fn memory_file() -> Option<std::path::PathBuf> {
 /// What I Remember You kept.
 pub fn memory() -> Memory {
     memory_file()
-        .and_then(|file| std::fs::read(file).ok())
+        .and_then(|file| crate::cache::read_own(&file))
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
 }
@@ -580,7 +580,7 @@ pub fn note(people: &[(String, String, Option<String>, bool)], servers: &[(Strin
     let mut kept = memory();
     if remember(&mut kept, people, servers, crate::service::now_ms())
         && let Ok(json) = serde_json::to_vec_pretty(&kept)
-        && let Err(error) = crate::cache::write_bytes(&file, &json)
+        && let Err(error) = crate::cache::write_own(&file, &json)
     {
         tracing::warn!(%error, "could not keep I Remember You's list");
     }

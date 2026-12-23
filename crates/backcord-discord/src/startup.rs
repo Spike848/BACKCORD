@@ -5,6 +5,10 @@
 //! hello 350 | READY 900 ms (40 KB wire, 300 KB json, 30 of 31 servers
 //! partial) | first snapshot published 950`
 //!
+//! and one once the window has drawn and the open chat shows messages:
+//!
+//! `startup: window 120 ms | first frame 180 | chat shown 240`
+//!
 //! Times are from the process's start ([`begin`]). Each later IDENTIFY
 //! logs a `reconnect:` line, its times from when it began connecting.
 
@@ -20,6 +24,10 @@ static START: OnceLock<Instant> = OnceLock::new();
 /// Unset until it happens.
 static WINDOW: AtomicU64 = AtomicU64::new(u64::MAX);
 static CACHED: AtomicU64 = AtomicU64::new(u64::MAX);
+static FRAME: AtomicU64 = AtomicU64::new(u64::MAX);
+static CHAT: AtomicU64 = AtomicU64::new(u64::MAX);
+/// Whether the line of what was seen went.
+static SEEN: AtomicBool = AtomicBool::new(false);
 /// Whether the `startup:` line went; later connections log `reconnect:`.
 static LOGGED: AtomicBool = AtomicBool::new(false);
 static CONNECTING: Mutex<Option<Connecting>> = Mutex::new(None);
@@ -61,6 +69,46 @@ pub fn window_opened() {
 /// The account as last saved went to the window.
 pub fn cached_shown() {
     let _ = CACHED.compare_exchange(u64::MAX, now(), Ordering::Relaxed, Ordering::Relaxed);
+}
+
+/// The window draws: its first frame.
+pub fn first_frame() {
+    seen(&FRAME);
+}
+
+/// Whether the window drew once, so nothing need listen for it.
+pub fn drew() -> bool {
+    FRAME.load(Ordering::Relaxed) != u64::MAX
+}
+
+/// The open chat has messages to show, from the disk or from Discord.
+pub fn chat_shown() {
+    seen(&CHAT);
+}
+
+/// Notes the first time of `mark`, and logs both once both came.
+fn seen(mark: &AtomicU64) {
+    if mark
+        .compare_exchange(u64::MAX, now(), Ordering::SeqCst, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
+    let at = |mark: &AtomicU64| {
+        let at = mark.load(Ordering::SeqCst);
+        (at != u64::MAX).then_some(at)
+    };
+    if let (Some(frame), Some(chat)) = (at(&FRAME), at(&CHAT))
+        && !SEEN.swap(true, Ordering::Relaxed)
+    {
+        let line = seen_line(at(&WINDOW), frame, chat);
+        tracing::info!("{line}");
+    }
+}
+
+fn seen_line(window: Option<u64>, frame: u64, chat: u64) -> String {
+    let window = window.map_or_else(|| "-".to_owned(), |at| at.to_string());
+    format!("startup: window {window} ms | first frame {frame} | chat shown {chat}")
 }
 
 /// Connecting to the gateway began.
@@ -160,6 +208,20 @@ fn line(connecting: Connecting, published: u64, first: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn says_when_the_window_drew_and_the_chat_showed() {
+        assert_eq!(
+            seen_line(Some(120), 180, 240),
+            "startup: window 120 ms | first frame 180 | chat shown 240"
+        );
+        assert_eq!(
+            seen_line(None, 180, 240),
+            "startup: window - ms | first frame 180 | chat shown 240"
+        );
+        first_frame();
+        assert!(drew(), "nothing listens for frames from here on");
+    }
 
     #[test]
     fn says_each_step_once_it_happened() {

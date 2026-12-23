@@ -44,7 +44,8 @@ pub enum Event {
     Open,
     Close,
     Search(String),
-    Shelf(Result<Vec<Listed>, String>),
+    /// The Activities offered in the room it was opened in.
+    Shelf(String, Result<Vec<Listed>, String>),
     Command(SlashCommand),
     /// Start this application's Activity in the call.
     Activity(String),
@@ -90,8 +91,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 .filter(|server| *server != backcord_core::discord::DM_GUILD)
                 .map(str::to_owned);
             let shelf = if desktop && !app.client.state().preview {
-                Task::perform(activity_host::shelf(guild), |shelf| {
-                    launcher(Event::Shelf(shelf))
+                Task::perform(activity_host::shelf(guild), move |shelf| {
+                    launcher(Event::Shelf(room, shelf))
                 })
             } else {
                 Task::none()
@@ -108,8 +109,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             app.sync()
         }
-        Event::Shelf(shelf) => {
-            if let Some(open) = app.composer.launcher.as_mut() {
+        Event::Shelf(room, shelf) => {
+            // Opened again in another server, it waits for that one's.
+            if let Some(open) = app
+                .composer
+                .launcher
+                .as_mut()
+                .filter(|open| open.room == room)
+            {
                 open.shelf = Some(shelf);
             }
             app.sync()

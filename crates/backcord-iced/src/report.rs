@@ -108,11 +108,11 @@ pub fn view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
             .dialog_head(title(&dialog.target), message(Event::Close)),
     ];
     match &dialog.stage {
-        ReportStage::Loading => body.push(form::note(theme, tr("Loading…"))),
+        ReportStage::Loading => body.push(form::coming(theme, tr("Loading…"))),
         ReportStage::Failed(why) => {
             body.push(form::note_in(
                 tr("Couldn't open the report form."),
-                theme.danger,
+                theme.danger_text,
             ));
             body.push(form::note(theme, why.as_str()));
             body.push(buttons([action(
@@ -172,20 +172,20 @@ fn node<'a>(
     match &walk.problem {
         Some(ReportProblem::Choose) => parts.push(form::note_in(
             tr("Choose an option to continue."),
-            theme.danger,
+            theme.danger_text,
         )),
         Some(ReportProblem::AtLeastOne) => parts.push(form::note_in(
             tr("Choose at least one option."),
-            theme.danger,
+            theme.danger_text,
         )),
         Some(ReportProblem::Unsendable) => parts.push(form::note_in(
             tr("This report can't be sent from here."),
-            theme.danger,
+            theme.danger_text,
         )),
         Some(ReportProblem::Refused(why)) => {
             parts.push(form::note_in(
                 tr("There was an error trying to submit this report. Please try again!"),
-                theme.danger,
+                theme.danger_text,
             ));
             parts.push(form::note(theme, why.as_str()));
         }
@@ -462,7 +462,7 @@ fn preview<'a>(
             let body: String = cx
                 .state
                 .message(item)
-                .map(|message| message.body.chars().take(QUOTE).collect())
+                .map(|message| message.as_text().chars().take(QUOTE).collect())
                 .unwrap_or_default();
             column![
                 text(dialog.name.as_str())

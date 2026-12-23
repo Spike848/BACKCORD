@@ -265,7 +265,7 @@ pub fn account_days(user: &str) -> Option<u64> {
 /// age under the pointer.
 pub fn new_mark<'a>(look: crate::look::Look<'a>, days: u64, size: f32) -> Element<'a, Message> {
     let theme = look.theme;
-    let fill = theme.live;
+    let fill = crate::style::good(theme);
     let chip = container(
         text(backcord_iced_kit::i18n::tr("NEW"))
             .size(size * 0.7)
@@ -326,7 +326,8 @@ pub fn staff_mark<'a>(
         Staff::Moderator => ("MOD", "Moderator"),
     };
     let mark: Element<'a, Message> = if staff == Staff::Owner {
-        Pic::square(look.icon(Icon::Crown, size as u32, CROWN), size)
+        let gold = crate::theme::rgb(crate::style::seen(theme, CROWN));
+        Pic::square(look.icon(Icon::Crown, size as u32, gold), size)
             .opacity(opacity)
             .into()
     } else {
@@ -334,7 +335,7 @@ pub fn staff_mark<'a>(
             if staff == Staff::Admin {
                 theme.danger
             } else {
-                theme.live
+                crate::style::good(theme)
             },
             opacity,
         );

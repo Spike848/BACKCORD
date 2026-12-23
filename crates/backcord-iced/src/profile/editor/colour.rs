@@ -90,7 +90,7 @@ pub(super) fn banner_colour<'a>(
         head = head.push(
             text(backcord_iced_kit::i18n::tr("Not a colour"))
                 .size(14)
-                .color(theme.danger),
+                .color(theme.danger_text),
         );
     }
     head = head.push(Space::new().width(Length::Fill));

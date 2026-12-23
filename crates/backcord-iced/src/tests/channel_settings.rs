@@ -69,16 +69,23 @@ fn channel_settings_cover_the_window_with_overview_and_permissions() {
     });
     let _ = app.sync();
     assert!(!shows(&app, "Loading..."));
+    app.shell.frame = iced::Size::new(app.shell.frame.width, 1400.0);
     for words in [
-        "CHANNEL TOPIC",
-        "Say hi",
-        "5m",
-        "Hide After Inactivity",
+        "HIDE AFTER INACTIVITY",
         "24 Hours",
+        "CHANNEL TOPIC",
+        "SLOWMODE",
+        "5 minutes",
+        "CONTENT VISIBILITY",
+        "Spoiler Channel",
         "Age-Restricted Channel",
     ] {
         assert!(shows(&app, words), "{words}");
     }
+    let topic = |app: &App| {
+        let core = app.client.state().channel_settings.as_ref().unwrap();
+        core.overview.as_ref().unwrap().1.topic.clone()
+    };
     assert!(!shows(&app, "Save Changes"));
 
     // Typing shows the bar, and another page waits for it.
@@ -87,7 +94,7 @@ fn channel_settings_cover_the_window_with_overview_and_permissions() {
             .expect("the topic's field");
         ui.typewrite("!");
     });
-    assert!(shows(&app, "Save Changes"));
+    assert!(shows(&app, "Save Changes") && topic(&app).contains('!'));
     interact(&mut app, |ui| {
         ui.click("Permissions").expect("Permissions");
     });
@@ -96,7 +103,7 @@ fn channel_settings_cover_the_window_with_overview_and_permissions() {
     interact(&mut app, |ui| {
         ui.click("Reset").expect("Reset");
     });
-    assert!(shows(&app, "Say hi") && !shows(&app, "Save Changes"));
+    assert!(topic(&app) == "Say hi" && !shows(&app, "Save Changes"));
 
     // Permissions: @everyone's, three ways each, locked where she can't.
     interact(&mut app, |ui| {
@@ -140,6 +147,62 @@ fn channel_settings_cover_the_window_with_overview_and_permissions() {
 }
 
 #[test]
+fn a_forums_overview_has_what_its_posts_start_with() {
+    use backcord_core::chat::{ForumDefaults, PickedEmoji, ShownEmoji};
+    let (mut app, _folder) = discord_server(
+        permission::MANAGE_CHANNELS | permission::MANAGE_ROLES,
+        |_, _| {},
+    );
+    open(&mut app);
+    let loaded = |media: bool| Event::ChannelLoaded {
+        room: GENERAL.into(),
+        result: Ok(ChannelSettings {
+            name: "ideas".into(),
+            forum: Some(ForumDefaults {
+                media,
+                gallery: media,
+                reaction: Some(PickedEmoji {
+                    id: None,
+                    name: "👍".into(),
+                    shown: ShownEmoji {
+                        text: "👍".into(),
+                        picture: None,
+                    },
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+    };
+    app.client.apply(loaded(false));
+    let _ = app.sync();
+    app.shell.frame = iced::Size::new(app.shell.frame.width, 2200.0);
+    for words in [
+        "POST GUIDELINES",
+        "SLOWMODE IN NEW POSTS",
+        "DEFAULT REACTION",
+        "Choose Emoji",
+        "Require tags on posts",
+        "DEFAULT SORT ORDER",
+        "DEFAULT LAYOUT",
+        "HIDE AFTER INACTIVITY",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    assert!(!shows(&app, "CHANNEL TOPIC") && !shows(&app, "Save Changes"));
+    interact(&mut app, |ui| {
+        ui.click("Creation Date").expect("Creation Date");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Remove").expect("Remove");
+    });
+    assert!(shows(&app, "Save Changes") && !shows(&app, "Remove"));
+    let core = app.client.state().channel_settings.as_ref().unwrap();
+    let forum = core.overview.as_ref().unwrap().1.forum.as_ref().unwrap();
+    assert!(forum.by_creation && forum.reaction.is_none());
+}
+
+#[test]
 fn a_voice_channels_overview_sets_its_limit_bitrate_quality_and_region() {
     use backcord_core::{application::Action, chat::VoiceRegion};
     let (mut app, _folder) = discord_server(
@@ -166,7 +229,10 @@ fn a_voice_channels_overview_sets_its_limit_bitrate_quality_and_region() {
         }],
     });
     let _ = app.sync();
+    app.shell.frame = iced::Size::new(app.shell.frame.width, 1800.0);
     for words in [
+        "SLOWMODE",
+        "CONTENT VISIBILITY",
         "USER LIMIT",
         "No Limit",
         "BITRATE",
@@ -269,7 +335,7 @@ fn a_channels_invites_and_webhooks_have_tabs_of_their_own() {
         result: Ok(vec![]),
     });
     let _ = app.sync();
-    assert!(shows(&app, "New Webhook") && shows(&app, "You have no webhooks!"));
+    assert!(shows(&app, "Create Webhook") && shows(&app, "You have no webhooks!"));
 }
 
 #[test]

@@ -142,12 +142,24 @@ fn the_speech_command_asks_for_its_text_and_says_what_went_wrong() {
     // The preview stages no files: a file made there changes nothing.
     let file = folder.path().join("speech-1.wav");
     std::fs::write(&file, b"RIFF").expect("written");
-    let _ = app.update(Message::Mq3(Mq3Event::Spoken(Ok(file))));
+    let room = app.client.state().selected.clone().expect("a room open");
+    let _ = app.update(Message::Mq3(Mq3Event::Spoken(
+        room.clone(),
+        "/wav hello".into(),
+        Ok(file),
+    )));
     assert!(app.client.state().staged().is_empty());
-    let _ = app.update(Message::Mq3(Mq3Event::Spoken(Err(
-        "No voice here: install espeak-ng.".into(),
-    ))));
+    let _ = app.update(Message::Mq3(Mq3Event::Spoken(
+        room,
+        "/wav hello".into(),
+        Err("No voice here: install espeak-ng.".into()),
+    )));
     assert!(shows(&app, "No voice here: install espeak-ng."));
+    assert_eq!(
+        app.client.state().draft(),
+        "/wav hello",
+        "its text comes back"
+    );
 }
 
 /// GIF Frame Viewer: its dialog counts the frames, steps round them and
@@ -194,6 +206,8 @@ fn the_frame_viewer_steps_through_a_gif() {
         mq3::read_gif(Arc::from(&b"no"[..])),
     )));
     assert!(shows(&app, "This GIF couldn't be read."));
+    // Nor is one read that claims a size no GIF has.
+    assert!(mq3::read_gif(Arc::from(&b"GIF89a\xff\xff\xff\xff\0\0\0;"[..])).is_err());
 }
 
 /// Mermaid Diagrams: a message's mermaid block is asked for once, and its
@@ -444,7 +458,7 @@ fn a_group_that_goes_is_saved_with_its_loaded_messages() {
     ))));
     assert!(shows(&app, "SAVED GROUPS") && shows(&app, "Hikers"));
     let _ = app.update(Message::Mq3(Mq3Event::Group(
-        crate::mq3_groups::Event::Open(0),
+        crate::mq3_groups::Event::Open(saved[0].key()),
     )));
     assert!(mq3::open(&app.mq3));
     assert!(
@@ -453,7 +467,7 @@ fn a_group_that_goes_is_saved_with_its_loaded_messages() {
     );
     assert!(shows(&app, "Copy All"));
     let _ = app.update(Message::Mq3(Mq3Event::Group(
-        crate::mq3_groups::Event::Forget(0),
+        crate::mq3_groups::Event::Forget(saved[0].key()),
     )));
     assert!(!mq3::open(&app.mq3));
     assert!(crate::mq3_groups::saved(folder.path()).is_empty());
@@ -487,4 +501,15 @@ fn saved_groups_are_listed_with_the_plugin_off() {
     ))));
     assert!(shows(&app, "Hikers"));
     assert!(!shows(&app, "No group saved yet."));
+}
+
+/// Saved Groups' file that doesn't read is set aside, not written over.
+#[test]
+fn a_broken_file_of_saved_groups_is_set_aside() {
+    let folder = tempfile::tempdir_in(super::local()).expect("test folder");
+    let file = folder.path().join(crate::mq3_groups::FILE);
+    std::fs::write(&file, b"[{\"account\":").expect("the file");
+    assert!(crate::mq3_groups::saved(folder.path()).is_empty());
+    assert!(!file.exists());
+    assert!(file.with_extension("json.broken").exists());
 }

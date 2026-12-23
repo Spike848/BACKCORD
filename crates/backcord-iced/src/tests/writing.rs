@@ -330,6 +330,8 @@ fn ctrl_v_with_nothing_focused_pastes_in_the_composer() {
         .units()
     };
     app.call.popup = Some(crate::call::Popup::Link);
+    // The first message after a popup opens takes the keys off what's under.
+    let _ = paste(&mut app);
     assert_eq!(paste(&mut app), 0, "not under a popup, as typing isn't");
     app.call.popup = None;
     assert!(paste(&mut app) > 0);
@@ -378,8 +380,9 @@ fn show_more_under_a_long_message_unfolds_it() {
             backcord_core::chat::ChatMessage {
                 item: "long".into(),
                 author: "Sam".into(),
-                body: lines.join("\n"),
+                body: format!("{}\n\nlast words", lines.join("\n")),
                 formatted: true,
+                edited: true,
                 timestamp: 1,
                 ..Default::default()
             },
@@ -387,6 +390,7 @@ fn show_more_under_a_long_message_unfolds_it() {
     });
     assert!(shows(&app, "line 2"));
     assert!(!shows(&app, "the end"), "cut off");
+    assert!(shows(&app, "(edited)"), "its mark beside Show more");
     // The body's cut-off lines lie under Show more: the press is its.
     interact(&mut app, |ui| {
         ui.click("Show more").expect("Show more");
@@ -605,7 +609,7 @@ fn a_built_in_command_is_picked_and_sent() {
             _ => None,
         })
         .collect();
-    assert_eq!(sent, [r"ok ¯\\_(ツ)_/¯"]);
+    assert_eq!(sent, [r"ok ¯\_(ツ)_/¯"]);
 }
 
 #[test]
@@ -777,6 +781,88 @@ fn a_waiting_file_without_a_preview_shows_its_spoiler_cover() {
         crate::uploads::Event::Spoiler(0),
     )));
     assert!(shows(&app, "SPOILER"), "its icon is covered");
+}
+
+/// A tile among others has every button in reach: Remove on top, and Move
+/// Later at the picture's lower right, where they'd been squeezed out.
+#[test]
+fn a_waiting_file_among_others_keeps_all_its_buttons() {
+    use backcord_core::application::Action;
+    use iced_test::simulator::click;
+    let (mut app, folder) = with_commands(0);
+    let files: Vec<_> = ["one.txt", "two.txt", "three.txt"]
+        .into_iter()
+        .map(|name| {
+            let path = folder.path().join(name);
+            std::fs::write(&path, name).expect("a file");
+            path
+        })
+        .collect();
+    app.client.dispatch(Action::Stage(files));
+    let _ = app.sync();
+    let names = |app: &crate::app::App| -> Vec<String> {
+        app.client
+            .state()
+            .staged()
+            .iter()
+            .map(|file| file.name.clone())
+            .collect()
+    };
+    // From the middle tile's name, 6 px in and under its 86 px picture.
+    let press = |app: &mut crate::app::App, name: &str, x: f32, y: f32| {
+        interact(app, |ui| {
+            let at = ui.find(name).expect("the tile's name").bounds();
+            ui.point_at(iced::Point::new(at.x - 6.0 + x, at.y - 94.0 + y));
+            ui.simulate(click());
+        });
+    };
+    press(&mut app, "two.txt", 120.0 - 22.0, 74.0);
+    assert_eq!(names(&app), ["one.txt", "three.txt", "two.txt"], "later");
+    press(&mut app, "three.txt", 22.0, 74.0);
+    assert_eq!(names(&app), ["three.txt", "one.txt", "two.txt"], "earlier");
+    press(&mut app, "one.txt", 120.0 - 18.0, 18.0);
+    assert_eq!(names(&app), ["three.txt", "two.txt"], "removed");
+}
+
+/// The counter keeps its place under an empty composer: the box doesn't
+/// move up as the first letter is typed.
+#[test]
+fn the_first_letter_typed_leaves_the_composer_where_it_is() {
+    let (mut app, _folder) = in_general(0);
+    let empty = crate::composer::composer_top(&app);
+    assert!(!shows(&app, "0/2000"));
+    crate::composer::replace_text(&mut app, crate::composer::Writing::Draft, "a".into(), 1);
+    assert_eq!(crate::composer::composer_top(&app), empty);
+    assert!(shows(&app, "1/2000"));
+}
+
+/// An address pasted over selected words links them; pasted as plain text,
+/// it takes their place.
+#[test]
+fn an_address_pasted_over_words_links_them() {
+    use crate::composer::{Event, Writing, linked_words};
+    let address = "https://example.org/a_(b)";
+    let (mut app, _folder) = in_general(0);
+    for (plain, expected) in [
+        (false, "[the plan](https://example.org/a_(b))"),
+        (true, address),
+    ] {
+        crate::composer::replace_text(&mut app, Writing::Draft, "the plan".into(), 8);
+        app.composer
+            .draft
+            .act(crate::field::MenuEdit::SelectAll, None);
+        let _ = app.update(Message::Write(Event::Pasted(
+            Writing::Draft,
+            Some(address.into()),
+            plain,
+        )));
+        assert_eq!(app.composer.draft.text(), expected);
+    }
+    assert_eq!(linked_words("", "a\nb", address), None, "several lines");
+    assert_eq!(linked_words("", "https://example.com", address), None);
+    assert_eq!(linked_words("`a ", "b", address), None, "in code");
+    assert_eq!(linked_words("", "a", "https://example.org and more"), None);
+    assert_eq!(linked_words("", "a", "plain words"), None);
 }
 
 /// Files waiting in the composer go on Enter with no text written, as in
@@ -994,6 +1080,7 @@ fn a_message_past_the_limit_is_counted_and_goes_as_a_file() {
 fn slowmode_shows_and_counts_down_after_a_message() {
     use backcord_core::backcord_discord::ready::permission;
     let (mut app, _folder) = in_general_slowed(0, 10);
+    app.client.gone = true;
     // Without Send Queue, on from the start, which queues a message instead.
     app.layout.prefs.send_queue = Some(false);
     backcord_core::extras::set_send_queue(false);
@@ -1043,6 +1130,12 @@ fn app_lock_opens_only_with_its_password() {
     let _ = app.update(Message::AppLock(Event::LockNow));
     assert!(app.lock.locked);
     assert!(shows(&app, "BACKCORD is locked"));
+    // A key the password's field didn't take writes nothing under the lock.
+    let _ = app.update(Message::Key(
+        keyboard::Key::Character("x".into()),
+        keyboard::Modifiers::default(),
+    ));
+    assert_eq!(app.client.state().draft(), "");
     let _ = app.update(Message::AppLock(Event::Typed("wrong one".into())));
     let _ = app.update(Message::AppLock(Event::Unlock));
     assert!(app.lock.locked);
@@ -1050,6 +1143,72 @@ fn app_lock_opens_only_with_its_password() {
     let _ = app.update(Message::AppLock(Event::Typed("open sesame".into())));
     let _ = app.update(Message::AppLock(Event::Unlock));
     assert!(!app.lock.locked);
+}
+
+/// Locked, what was open over the window isn't drawn, the other windows
+/// show nothing, and what a person asks for waits, until it's opened.
+#[test]
+fn app_lock_hides_every_layer_and_refuses_what_is_asked() {
+    use crate::app_lock::Event;
+    use crate::window_bar::Event as Bar;
+    let (mut app, _folder) = in_general(0);
+    let _ = app.update(Message::Bar(Bar::Inbox));
+    assert!(app.inbox.is_some());
+    app.layout.prefs.app_lock = Some(true);
+    app.layout.prefs.app_lock_password_hash = backcord_core::security::lock_hash("open sesame");
+    app.shell.notified.push(("riley".into(), true));
+    let _ = app.update(Message::AppLock(Event::LockNow));
+    assert!(shows(&app, "BACKCORD is locked"));
+    assert!(!shows(&app, "Inbox"));
+    assert!(app.shell.notified.is_empty(), "what named someone went");
+    assert!(!app.reads(), "nobody reads under the lock");
+    assert_eq!(app.title(iced::window::Id::unique()), "BACKCORD");
+    let focus = app.layout.focus_view;
+    let _ = app.update(Message::Bar(Bar::Focus));
+    assert_eq!(app.layout.focus_view, focus);
+    let _ = app.update(Message::Bar(Bar::Inbox));
+    assert!(app.inbox.is_some(), "neither opened nor closed");
+    let _ = app.update(Message::AppLock(Event::Typed("open sesame".into())));
+    let _ = app.update(Message::AppLock(Event::Unlock));
+    assert!(!app.lock.locked);
+    let _ = app.update(Message::Bar(Bar::Focus));
+    assert_ne!(app.layout.focus_view, focus);
+}
+
+/// Changing App Lock's password and turning it off ask for the current one.
+#[test]
+fn app_lock_changes_only_with_the_current_password() {
+    use crate::app_lock::Event;
+    use crate::settings::{Event as Settings, Section};
+    let (mut app, _folder) = in_general(0);
+    app.layout.prefs.app_lock = Some(true);
+    let first = backcord_core::security::lock_hash("open sesame");
+    app.layout.prefs.app_lock_password_hash.clone_from(&first);
+    let _ = app.update(Message::Settings(Settings::Open(Section::Security)));
+    let _ = app.update(Message::AppLock(Event::NewPassword("another one".into())));
+    let _ = app.update(Message::AppLock(Event::SetPassword));
+    assert_eq!(app.layout.prefs.app_lock_password_hash, first);
+    let _ = app.update(Message::AppLock(Event::TurnOff));
+    assert_eq!(app.layout.prefs.app_lock, Some(true));
+    let refused = |app: &crate::app::App| {
+        app.win
+            .settings
+            .get()
+            .is_some_and(|settings| settings.lock_refused)
+    };
+    assert!(refused(&app));
+    assert_eq!(app.lock.failures, 0, "nothing written is no try");
+    let _ = app.update(Message::AppLock(Event::CurrentPassword(
+        "open sesame".into(),
+    )));
+    assert!(!refused(&app));
+    let _ = app.update(Message::AppLock(Event::SetPassword));
+    assert_ne!(app.layout.prefs.app_lock_password_hash, first);
+    let _ = app.update(Message::AppLock(Event::CurrentPassword(
+        "another one".into(),
+    )));
+    let _ = app.update(Message::AppLock(Event::TurnOff));
+    assert_eq!(app.layout.prefs.app_lock, Some(false));
 }
 
 /// Encryption Password's dialog takes a password of 8 characters or more,
@@ -1289,6 +1448,7 @@ fn a_named_command_asks_before_clearing_the_composer() {
 #[test]
 fn fun_commands_rewrite_and_sign() {
     let (mut app, _folder) = in_general(0);
+    app.client.gone = true;
     let send = |app: &mut crate::app::App, text: &str| -> Vec<String> {
         crate::composer::replace_text(
             app,
@@ -1393,12 +1553,15 @@ fn a_message_whose_files_go_says_how_far() {
         dimensions: None,
         preview: None,
         preview_failed: false,
+        placeholder: None,
+        shown_size: None,
         placement: Default::default(),
         spoiler: false,
         video: false,
         gif: None,
         url: None,
         description: None,
+        ..Default::default()
     };
     message.attachments = vec![file.clone(), file.clone()];
     assert_eq!(crate::message::upload_words(&message), "Uploading 2 Files");
@@ -1418,6 +1581,10 @@ fn a_bot_command_puts_the_caret_after_itself_whatever_its_letters() {
     assert_eq!(app.client.state().draft(), command);
     let caret = crate::composer::writing(app.ctx(), crate::composer::Writing::Draft).caret();
     assert_eq!(caret, command.len(), "at the end");
+    // What was written stays, after the command.
+    crate::composer::replace_text(&mut app, crate::composer::Writing::Draft, "spam".into(), 4);
+    let _ = crate::mod_tools::write_command(&mut app, "!warn <@1> ");
+    assert_eq!(app.client.state().draft(), "!warn <@1> spam");
 }
 
 #[test]

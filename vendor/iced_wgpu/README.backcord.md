@@ -25,6 +25,32 @@ Changes, marked `BACKCORD port` in the source:
   log (`set_error_report`; the first ten, then one in a thousand) rather than
   wgpu's default, a panic: the frame an error spoiled is dropped and the next
   one drawn.
+- `src/errors.rs`, `src/window/compositor.rs` `present` and
+  `configure_surface`: once the windows' device is lost (`device_lost`)
+  nothing is asked of it, and the app hears (`on_device_lost`), to close
+  its windows and open them on a new device. Stock, wgpu panicked presenting
+  the frame, or iced asked for another one for ever.
+- `src/errors.rs` `guarded`, `src/window/compositor.rs` `present` and
+  `screenshot`: a panic of wgpu's as the device is lost or out of memory in
+  the middle of a frame is caught, and out of memory counts as lost.
+  `panic_is_the_devices` tells the app's panic hook which those are;
+  `pretend_device_lost` is the test display's.
+- `src/ahead.rs` `wait_for_card`: after a loss, waits until an adapter that
+  isn't WARP is there, and keeps it for the next window.
+- `src/window/compositor.rs` `screenshot`, `src/lib.rs` `Renderer::release`:
+  a screenshot of a window without pixels, a minimized one, gives back its
+  renderer's pictures and staging belt, and comes back empty.
+- `src/image/frames.rs` (new), `src/image/cache.rs`, `src/image/raster.rs`
+  `trim`, `src/image/atlas.rs` `exactly` and `clear`: a picture of 640 by
+  360 or more, or larger than an atlas layer, has a texture of its exact
+  size, written over by the next of that size once it's drawn no more.
+  Stock, each video frame took room in the shared atlas, which grew and
+  copied itself for it, and a 4K one was cut into pieces.
+- `src/image/atlas.rs` `DEFAULT_SIZE`: the shared atlas's layers are 1024 by
+  1024, 4 MiB, rather than 2048, 16 MiB, which every window took at once.
+- `src/ahead.rs`, `src/window/compositor.rs`: on Windows, WARP, which
+  draws on the processor, isn't taken unless `WGPU_BACKEND` is set: without
+  another adapter the compositor fails, and the app draws with tiny-skia.
 - `src/image/cache.rs`: pictures up to 4K (`MAX_SYNC_SIZE`) are uploaded in
   the frame that draws them. A 1080p video frame comes as a new handle each
   frame; uploaded on the worker, it was never ready before the next one
@@ -36,6 +62,27 @@ Changes, marked `BACKCORD port` in the source:
   them reads only `ICED_BACKEND`; off by default, a CPU start and the
   tests never start a GPU.
 
+- `src/ahead.rs` (new), `src/window/compositor.rs` `request_from`: on
+  Windows the instance is Direct3D 12's alone, and it and its adapters are
+  found once: on a thread of their own (`start_ahead`,
+  `backcord-gpu-start`) when the app asks before its window is made, or as
+  the window needs them. With no such adapter, an instance of every backend
+  is made, as stock does.
+- `src/engine.rs` `Engine::new`: the quads', triangles' and pictures'
+  pipelines are made at once, on three threads, as compiling their shaders
+  is most of the work and the window waits for all of them.
+- `src/memory.rs` (new), `src/window/compositor.rs` `present`: what the
+  renderer's buffers and textures take on the GPU, by name (`gpu_memory`),
+  read in the next frame when the app asks.
+- `src/image/cache.rs`: the image worker's thread has a name,
+  `backcord-gpu-images`.
+- `src/fade.rs` (new), the `draw_*` methods in `src/layer.rs`: `set_fade`,
+  a part of its alpha that every quad, text and picture drawn keeps, for a
+  group fading in.
+- `src/ghost.rs` (new), the drawing methods in `src/lib.rs`: `record` notes
+  the layers, quads, words and pictures drawn, and `replay` draws them again
+  once what drew them is gone. Text fields, meshes and primitives aren't
+  noted.
 - `src/corners.rs` (new), `fill_quad` in `src/lib.rs`: Appearance's corner
   roundness, `set_corner_scale`, scales every quad's corners, and
   `set_round_scale` circles and pills (corners at least half the short

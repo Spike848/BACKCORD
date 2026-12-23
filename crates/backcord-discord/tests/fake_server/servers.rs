@@ -384,7 +384,7 @@ async fn manages_channels_and_categories() {
         ..Default::default()
     };
     let shelf = discord
-        .create_channel(&guild, 4, None, None, &named("Shelf"))
+        .create_channel(&guild, 4, None, None, &named("Shelf"), &[])
         .await
         .unwrap();
     let plans = discord
@@ -398,6 +398,7 @@ async fn manages_channels_and_categories() {
                 slowmode: 30,
                 ..named("Plans For Later")
             },
+            &[],
         )
         .await
         .unwrap();
@@ -448,7 +449,7 @@ async fn manages_channels_and_categories() {
     })
     .await;
     let copy = discord
-        .create_channel(&guild, 0, None, Some(&plans), &named("plans-copy"))
+        .create_channel(&guild, 0, None, Some(&plans), &named("plans-copy"), &[])
         .await
         .unwrap();
     let copied = discord.channel_settings(&copy).await.unwrap();
@@ -512,7 +513,7 @@ async fn manages_channels_and_categories() {
     .await;
     assert!(
         discord
-            .create_channel(&guild, 0, None, None, &named(""))
+            .create_channel(&guild, 0, None, None, &named(""), &[])
             .await
             .is_err()
     );
@@ -523,7 +524,7 @@ async fn manages_channels_and_categories() {
     let ids: Vec<_> = regions.iter().map(|region| region.id.as_str()).collect();
     assert_eq!(ids, ["rotterdam", "milan"]);
     let lounge = discord
-        .create_channel(&guild, 2, None, None, &named("Back Room"))
+        .create_channel(&guild, 2, None, None, &named("Back Room"), &[])
         .await
         .unwrap();
     let was = discord.channel_settings(&lounge).await.unwrap();
@@ -555,7 +556,7 @@ async fn manages_channels_and_categories() {
 
     // Announcement Channel, only in a Community server.
     let text = discord
-        .create_channel(&guild, 0, None, None, &named("news"))
+        .create_channel(&guild, 0, None, None, &named("news"), &[])
         .await
         .unwrap();
     let was = discord.channel_settings(&text).await.unwrap();
@@ -572,6 +573,62 @@ async fn manages_channels_and_categories() {
     );
     discord.edit_channel(&text, &was, &news).await.unwrap();
     assert_eq!(discord.channel_settings(&text).await.unwrap().kind, 5);
+    // The other kinds, a private one with its overwrites; a forum's copy
+    // has its tags.
+    let hidden = backcord_discord::ready::Overwrite {
+        id: guild.clone(),
+        member: false,
+        allow: 0,
+        deny: backcord_discord::ready::permission::VIEW_CHANNEL,
+    };
+    let known = snapshot_where(&discord, |snapshot| snapshot.user_id.is_some()).await;
+    let ideas = known.servers[0]
+        .text_channels
+        .iter()
+        .find(|channel| channel.name == "ideas")
+        .map(|channel| channel.id.clone())
+        .unwrap();
+    let private = [
+        hidden,
+        backcord_discord::ready::Overwrite {
+            id: known.user_id.clone().unwrap(),
+            member: true,
+            allow: backcord_discord::ready::permission::VIEW_CHANNEL,
+            deny: 0,
+        },
+    ];
+    for kind in [5, 13] {
+        let made = discord
+            .create_channel(&guild, kind, None, None, &named("more"), &[])
+            .await
+            .unwrap();
+        assert_eq!(discord.channel_settings(&made).await.unwrap().kind, kind);
+        discord.delete_channel(&made).await.unwrap();
+    }
+    let forum = discord
+        .create_channel(&guild, 15, None, None, &named("ideas"), &private)
+        .await
+        .unwrap();
+    let copy = discord
+        .create_channel(&guild, 0, None, Some(&ideas), &named("ideas-copy"), &[])
+        .await
+        .unwrap();
+    let snapshot = snapshot_where(&discord, |snapshot| {
+        let listed = &snapshot.servers[0].server;
+        listed.channel(&forum).is_some() && listed.channel(&copy).is_some()
+    })
+    .await;
+    let made = |id: &str| snapshot.servers[0].server.channel(id).unwrap().clone();
+    let tags = |id: &str| {
+        let forum = made(id).forum.expect("a forum");
+        let names: Vec<_> = forum.tags.iter().map(|tag| tag.name.clone()).collect();
+        (names, forum.reaction, forum.by_creation, forum.gallery)
+    };
+    assert!(!tags(&ideas).0.is_empty());
+    assert_eq!(tags(&copy), tags(&ideas));
+    assert_eq!(made(&forum).overwrites.as_slice(), private);
+    discord.delete_channel(&copy).await.unwrap();
+    discord.delete_channel(&forum).await.unwrap();
     snapshot_where(&discord, |snapshot| {
         snapshot.servers[0]
             .text_channels
@@ -856,6 +913,32 @@ async fn changes_server_settings_as_discords_client_does() {
         (saved.name.as_str(), saved.description.as_str(), saved.icon),
         ("Crew", "Where we talk", None)
     );
+    let saved = discord
+        .save_guild_profile(
+            guild,
+            &json!({
+                "brand_color_primary": "#e81d1e",
+                "traits": [{"label": "Chill", "position": 0, "emoji_name": "penguin"}],
+                "visibility": 2,
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            saved.banner.as_deref(),
+            saved.visibility,
+            saved.discoverable
+        ),
+        (Some("#e81d1e"), Some(2), false)
+    );
+    assert_eq!(
+        (
+            saved.traits[0].label.as_str(),
+            saved.traits[0].emoji.as_deref()
+        ),
+        ("Chill", Some("penguin"))
+    );
     snapshot_where(discord, |snapshot| {
         snapshot
             .servers
@@ -923,8 +1006,10 @@ async fn changes_server_settings_as_discords_client_does() {
     });
     let (id, _) = live_where(&mut live, required).await;
     discord.cancel_mfa(id);
+    let cancelled = save.await.unwrap().unwrap_err();
+    assert!(cancelled.is::<backcord_discord::mfa::Cancelled>());
     assert_eq!(
-        save.await.unwrap().unwrap_err().to_string(),
+        cancelled.to_string(),
         "Two-factor authentication was cancelled."
     );
     let tried: serde_json::Value =
@@ -991,6 +1076,21 @@ async fn changes_server_settings_as_discords_client_does() {
     })
     .await;
 
+    // What tops its channel list: a moving banner, and 31 boosts on the
+    // progress bar.
+    snapshot_where(discord, |snapshot| {
+        snapshot.servers.iter().any(|known| {
+            known.id == guild
+                && known.boost_bar
+                && known.boosts == 31
+                && known
+                    .banner
+                    .as_deref()
+                    .is_some_and(|banner| banner.contains("/a_serverbanner"))
+        })
+    })
+    .await;
+
     // Boost Perks: a banner waits for level 2.
     let dot = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
     assert!(
@@ -1011,10 +1111,13 @@ async fn changes_server_settings_as_discords_client_does() {
     assert!(banner.contains(&format!("/banners/{guild}/")));
     assert!(saved.progress_bar);
     snapshot_where(discord, |snapshot| {
-        snapshot
-            .servers
-            .iter()
-            .any(|known| known.id == guild && known.banner.is_some())
+        snapshot.servers.iter().any(|known| {
+            known.id == guild
+                && known
+                    .banner
+                    .as_deref()
+                    .is_some_and(|banner| !banner.contains("/a_serverbanner"))
+        })
     })
     .await;
 
@@ -1459,7 +1562,10 @@ async fn moderates_as_discords_client_does() {
             .map(|entry| entry["action_type"].as_u64().unwrap())
             .collect()
     };
-    let log = discord.audit_log(guild, None, None, None).await.unwrap();
+    let log = discord
+        .audit_log(guild, None, None, None, None)
+        .await
+        .unwrap();
     let newest = &log["audit_log_entries"][0];
     assert_eq!(
         (newest["action_type"].as_u64(), newest["target_id"].as_str()),
@@ -1474,7 +1580,7 @@ async fn moderates_as_discords_client_does() {
     // By Bob, and by action.
     let bob = "1400000000000000002";
     let by_bob = discord
-        .audit_log(guild, None, Some(bob), None)
+        .audit_log(guild, None, Some(bob), None, None)
         .await
         .unwrap();
     assert_eq!(actions(&by_bob), [24, 24, 22, 22, 13, 1]);
@@ -1486,20 +1592,33 @@ async fn moderates_as_discords_client_does() {
             .any(|user| user["id"] == bob && user["username"] == "bob")
     );
     let bans = discord
-        .audit_log(guild, None, None, Some(22))
+        .audit_log(guild, None, None, Some(22), None)
         .await
         .unwrap();
     assert!(actions(&bans).iter().all(|action| *action == 22));
+    // What was done to someone alone, as Mod View asks.
+    let to_mallory = discord
+        .audit_log(guild, None, None, None, Some(mallory))
+        .await
+        .unwrap();
+    assert!(actions(&to_mallory).contains(&23));
+    assert!(
+        to_mallory["audit_log_entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["target_id"] == mallory)
+    );
     // Fifty at a time, from before the last.
     post_control(server, "/_control/audit-entries", r#"{"count": 60}"#);
     let first = discord
-        .audit_log(guild, None, Some(bob), None)
+        .audit_log(guild, None, Some(bob), None, None)
         .await
         .unwrap();
     assert_eq!(actions(&first).len(), 50);
     let last = first["audit_log_entries"][49]["id"].as_str().unwrap();
     let next = discord
-        .audit_log(guild, Some(last), Some(bob), None)
+        .audit_log(guild, Some(last), Some(bob), None, None)
         .await
         .unwrap();
     assert_eq!(actions(&next).len(), 16);
@@ -1577,9 +1696,15 @@ async fn lists_members_and_invites_as_discords_client_does() {
     post_control(server, "/_control/members-reset", "");
     // Member Applications: Frank's waits with his answers, then is approved
     // and can't be decided again.
+    let mut requests = discord.live();
     let (pending, total) = discord.join_requests(guild, "SUBMITTED").await.unwrap();
     assert_eq!((pending.len(), total), (1, 1));
     assert_eq!(pending[0].user, "Free Nitro");
+    assert!(!pending[0].username.is_empty() && !pending[0].avatar.is_empty());
+    assert_eq!(
+        (pending[0].reviewed_ms, &pending[0].reviewed_by),
+        (0, &None)
+    );
     assert_eq!(
         pending[0].answers,
         [
@@ -1594,6 +1719,17 @@ async fn lists_members_and_invites_as_discords_client_does() {
         .act_on_join_request(guild, &pending[0].id, true)
         .await
         .unwrap();
+    // The review comes back over the gateway, for an open page to follow.
+    live_where(&mut requests, |live| match live {
+        Live::ServerJoinRequest {
+            id,
+            status: Some(status),
+            created: false,
+            ..
+        } if id == pending[0].id && status == "APPROVED" => Some(()),
+        _ => None,
+    })
+    .await;
     assert!(
         discord
             .act_on_join_request(guild, &pending[0].id, false)
@@ -1604,22 +1740,26 @@ async fn lists_members_and_invites_as_discords_client_does() {
         discord.join_requests(guild, "SUBMITTED").await.unwrap().1,
         0
     );
-    assert_eq!(discord.join_requests(guild, "APPROVED").await.unwrap().1, 1);
+    let (approved, total) = discord.join_requests(guild, "APPROVED").await.unwrap();
+    assert_eq!(total, 1);
+    assert!(approved[0].reviewed_ms > 0);
+    assert_eq!(approved[0].reviewed_by.as_deref(), Some("Alice"));
     // Soundboard: Bob's and Carol's, then Alice's, changed and deleted;
     // Bob's isn't hers to change.
     let sounds = discord.guild_sounds(guild).await.unwrap();
     assert_eq!(sounds.len(), 2);
-    assert_eq!(sounds[0].user.as_deref(), Some("Bob"));
+    let bob = sounds[0].user.as_ref().unwrap();
+    assert_eq!(bob.global_name.as_deref(), Some("Bob"));
     let ogg = "data:audio/ogg;base64,T2dnUw==";
     assert!(
         discord
-            .save_guild_sound(guild, None, "x", 1.0, None, Some(ogg))
+            .save_guild_sound(guild, None, "x", 1.0, (None, None), Some(ogg))
             .await
             .is_err(),
         "a name of 2 to 32"
     );
     discord
-        .save_guild_sound(guild, None, "Bell", 0.5, Some("🔔"), Some(ogg))
+        .save_guild_sound(guild, None, "Bell", 0.5, (None, Some("🔔")), Some(ogg))
         .await
         .unwrap();
     let sounds = discord.guild_sounds(guild).await.unwrap();
@@ -1633,18 +1773,27 @@ async fn lists_members_and_invites_as_discords_client_does() {
         (0.5, Some("🔔"), Some("1400000000000000001"))
     );
     discord
-        .save_guild_sound(guild, Some(&bell.id), "Gong", 1.0, None, None)
+        .save_guild_sound(
+            guild,
+            Some(&bell.id),
+            "Gong",
+            1.0,
+            (sounds[0].emoji_id.as_deref(), None),
+            None,
+        )
         .await
         .unwrap();
     assert!(
         discord
-            .save_guild_sound(guild, Some(&sounds[0].id), "Mine", 1.0, None, None)
+            .save_guild_sound(guild, Some(&sounds[0].id), "Mine", 1.0, (None, None), None)
             .await
             .is_err()
     );
     let sounds = discord.guild_sounds(guild).await.unwrap();
     assert!(sounds.iter().any(|sound| sound.name == "Gong"));
     let gong = sounds.iter().find(|sound| sound.name == "Gong").unwrap();
+    assert!(gong.emoji_id.is_some(), "a custom emoji is kept");
+    assert_eq!(gong.emoji_id, sounds[0].emoji_id);
     discord.delete_guild_sound(guild, &gong.id).await.unwrap();
     assert_eq!(discord.guild_sounds(guild).await.unwrap().len(), 2);
     // Webhooks: one made and renamed, refused a forum and a long name, deleted.
@@ -1671,18 +1820,18 @@ async fn lists_members_and_invites_as_discords_client_does() {
     );
     assert_eq!(hooks[0].creator.as_deref(), Some("Alice"));
     discord
-        .edit_webhook(&hooks[0].id, "Deploys", &fixture.general)
+        .edit_webhook(&hooks[0].id, Some("Deploys"), None, None)
         .await
         .unwrap();
     assert!(
         discord
-            .edit_webhook(&hooks[0].id, "Deploys", IDEAS)
+            .edit_webhook(&hooks[0].id, None, Some(IDEAS), None)
             .await
             .is_err()
     );
     assert!(
         discord
-            .edit_webhook(&hooks[0].id, &"x".repeat(81), &fixture.general)
+            .edit_webhook(&hooks[0].id, Some(&"x".repeat(81)), None, None)
             .await
             .is_err()
     );
@@ -1874,7 +2023,10 @@ async fn lists_members_and_invites_as_discords_client_does() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs();
-    let (invites, dms) = discord.pause_server(guild, true, false, 2).await.unwrap();
+    let (invites, dms) = discord
+        .pause_server(guild, true, false, 2, (None, None))
+        .await
+        .unwrap();
     assert!(invites.is_some_and(|until| until.abs_diff(now + 7200) < 60));
     assert_eq!(dms, None);
     live_where(&mut live, |live| match live {
@@ -1885,8 +2037,18 @@ async fn lists_members_and_invites_as_discords_client_does() {
         _ => None,
     })
     .await;
+    // DMs paused later leave invites their end.
+    let (kept, dms) = discord
+        .pause_server(guild, true, true, 6, (invites, None))
+        .await
+        .unwrap();
+    assert_eq!(kept, invites);
+    assert!(dms.is_some_and(|until| until.abs_diff(now + 6 * 3600) < 60));
     assert_eq!(
-        discord.pause_server(guild, false, false, 2).await.unwrap(),
+        discord
+            .pause_server(guild, false, false, 2, (None, None))
+            .await
+            .unwrap(),
         (None, None)
     );
     post_control(server, "/_control/guild-reset", "");
@@ -2157,6 +2319,11 @@ async fn sets_up_community_as_discords_client_does() {
     let (guide, progress) = discord.server_guide(guild).await.unwrap();
     assert_eq!(guide["new_member_actions"][0]["title"], "Say hello");
     assert!(progress["channel_actions"].is_object());
+    // A task done is so the next time; one it hasn't is refused.
+    discord.complete_guide_task(guild, general).await.unwrap();
+    assert!(discord.complete_guide_task(guild, "1").await.is_err());
+    let (_, progress) = discord.server_guide(guild).await.unwrap();
+    assert_eq!(progress["channel_actions"][general]["completed"], true);
     discord.withdraw_join_request(guild).await.unwrap();
 
     // Disable Community.

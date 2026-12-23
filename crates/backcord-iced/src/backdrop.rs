@@ -4,7 +4,9 @@
 //! while text, menus and controls stay solid. It takes no clicks. Its blur is made once, off the UI
 //! thread, as the picture loads or the blur's slider is let go of; where
 //! it's cut to fill the window is a point dragged in its preview in
-//! Appearance. See "Custom background" in docs/themes.md.
+//! Appearance. BACKDOOR brings one of its own, built in, until the person
+//! chooses another or removes it. See "Custom background" in
+//! docs/themes.md.
 
 use std::{
     path::{Path, PathBuf},
@@ -39,6 +41,10 @@ const SHARP: (u32, u32) = (2560, 1440);
 const BLURRED: (u32, u32) = (1280, 720);
 /// The file's name in the data folder, before its extension.
 pub(crate) const FILE: &str = "backdrop";
+/// BACKDOOR's own background, and what stands for its file: no path of a
+/// picture has a colon there.
+const BUILT_IN: &str = "built-in:backdoor";
+const BUILT_IN_PICTURE: &[u8] = include_bytes!("../../../packaging/themes/backdoor-background.png");
 
 /// The picture as made, and the drag in its preview.
 #[derive(Default)]
@@ -47,6 +53,8 @@ pub struct Backdrop {
     /// The file that couldn't be read as a picture, so its preview says so
     /// instead of loading for ever.
     unreadable: Option<String>,
+    /// The theme's own picture is being made.
+    asked: bool,
     /// The pointer over the preview, and where a drag started with the
     /// focus then.
     pointer: Option<Point>,
@@ -70,6 +78,12 @@ pub struct Backdrop {
     pub capturing: bool,
     /// Something was open over the window at the last message.
     pub covered: bool,
+    /// The color theme under the window, while one is on: the background
+    /// gives way to it, and is let go of meanwhile.
+    pub blend: Option<crate::colour_theme::Painted>,
+    /// A color theme took the background's place: it's made again once
+    /// that goes.
+    veiled: bool,
 }
 
 /// The picture as made: its file and blur, and its size.
@@ -87,6 +101,9 @@ pub enum Event {
     /// Choose image, and the file chosen copied in, or why it wasn't.
     Pick,
     Picked(Option<Result<String, String>>),
+    /// The theme's own background written as a file of the person's, for
+    /// their theme of this id, and its point ([`keep_built_in`]).
+    Kept(String, Result<String, String>, (Option<u8>, Option<u8>)),
     Remove,
     /// The era themes' wallpapers' folder opened, made if it isn't there.
     EraWallpapers,
@@ -120,16 +137,19 @@ pub enum Event {
     ResetIcon,
     /// An imported look's background point, after its picture.
     Focus(Option<u8>, Option<u8>),
+    /// An imported look's color theme, after its picture.
+    ColourTheme(backcord_core::theme::blend::Blend),
     /// Performance's "Blur effects": every blur off, or each on again.
     BlurEffects(bool),
-    /// Back on a built-in theme: no background, the menus' glass and the
-    /// DM home's picture as they first were.
+    /// Back on a built-in theme: no background but the theme's own, the
+    /// menus' glass and the DM home's picture as they first were.
     ResetLook,
     /// Themes' Reset of its transparency and blur: the menus' and profile
     /// cards' sliders as they first were.
     ResetMenus,
     /// Themes' Reset of the background: its sliders and the part of the
-    /// picture shown as they first were; the picture stays.
+    /// picture shown as they first were; the person's picture stays, and
+    /// the theme's own comes back if it was removed.
     ResetBackground,
 }
 
@@ -151,23 +171,130 @@ struct Chosen<'a> {
     opacity: u8,
 }
 
+/// Whether the theme's own background is the one to show: the theme has
+/// one, the person removed none and chose none, and nothing they turned on
+/// (a color theme, Animated Background, Nitro Client Themes, Window
+/// Material) goes there.
+pub fn built_in(prefs: &crate::layout::Prefs) -> bool {
+    prefs.defaults.backdrop
+        && prefs.backdrop_off != Some(true)
+        && prefs.backdrop.as_deref().is_none_or(str::is_empty)
+        && !crate::colour_theme::on(prefs)
+        && !crate::mr3_fx::on(prefs)
+        && crate::mq10::nitro(prefs).is_none()
+        && crate::mq10::material(prefs).is_none()
+}
+
+/// How far the theme's own background shows through the grounds; a
+/// picture of the person's own keeps [`OPACITY`].
+fn built_in_opacity(prefs: &crate::layout::Prefs) -> Option<u8> {
+    prefs.defaults.backdrop_opacity.filter(|_| built_in(prefs))
+}
+
+/// The background's file: the person's own, else the theme's.
+fn shown_file(prefs: &crate::layout::Prefs) -> Option<&str> {
+    if built_in(prefs) {
+        return Some(BUILT_IN);
+    }
+    prefs.backdrop.as_deref().filter(|file| !file.is_empty())
+}
+
 fn chosen(prefs: &crate::layout::Prefs) -> Option<Chosen<'_>> {
-    let file = prefs.backdrop.as_deref().filter(|file| !file.is_empty())?;
+    if crate::colour_theme::on(prefs) {
+        return None;
+    }
+    let file = shown_file(prefs)?;
     let unit = |value: Option<u8>| f32::from(value.unwrap_or(FOCUS).min(100)) / 100.0;
     Some(Chosen {
         file,
         focus: (unit(prefs.backdrop_x), unit(prefs.backdrop_y)),
         blur: prefs.backdrop_blur.unwrap_or(BLUR).min(100),
-        opacity: prefs.backdrop_opacity.unwrap_or(OPACITY).min(100),
+        opacity: prefs
+            .backdrop_opacity
+            .or(built_in_opacity(prefs))
+            .unwrap_or(OPACITY)
+            .min(100),
     })
 }
 
 /// The picture chosen, made as BACKCORD starts.
-pub fn load(app: &App) -> Task<Message> {
-    match chosen(&app.layout.prefs) {
-        Some(chosen) => Task::batch([make(chosen.file.to_owned(), chosen.blur), make_panel(app)]),
-        None => Task::none(),
+pub fn load(app: &mut App) -> Task<Message> {
+    let Some((file, blur)) =
+        chosen(&app.layout.prefs).map(|chosen| (chosen.file.to_owned(), chosen.blur))
+    else {
+        return Task::none();
+    };
+    app.backdrop.asked = file == BUILT_IN;
+    Task::batch([make(file, blur), make_panel(app)])
+}
+
+/// Lets go of the theme's own picture once it isn't the one to show, and
+/// of any while a color theme is on; whether it did.
+fn release(app: &mut App) -> bool {
+    let blended = crate::colour_theme::on(&app.layout.prefs);
+    app.backdrop.veiled |= blended;
+    let gone = app
+        .backdrop
+        .shown
+        .as_ref()
+        .is_some_and(|shown| blended || shown.file == BUILT_IN)
+        && !built_in(&app.layout.prefs);
+    if gone {
+        app.backdrop.shown = None;
+        app.backdrop.panel_glass = None;
     }
+    gone
+}
+
+/// As the window shows a theme: the settings never set follow the one
+/// chosen, and the background of the one before goes.
+pub fn follow_theme(app: &mut App) {
+    app.layout.prefs.take_theme(app.themes.chosen_id());
+    release(app);
+}
+
+/// The theme's own background made once it's the one to show, and let go
+/// of once it isn't.
+fn follow_built_in(app: &mut App) -> Task<Message> {
+    if release(app) {
+        refresh(app);
+    }
+    if app.backdrop.veiled && !crate::colour_theme::on(&app.layout.prefs) {
+        app.backdrop.veiled = false;
+        return load(app);
+    }
+    let backdrop = &app.backdrop;
+    if built_in(&app.layout.prefs)
+        && !backdrop.asked
+        && backdrop
+            .shown
+            .as_ref()
+            .is_none_or(|shown| shown.file != BUILT_IN)
+        && backdrop.unreadable.as_deref() != Some(BUILT_IN)
+    {
+        return load(app);
+    }
+    Task::none()
+}
+
+/// The theme's own background as a file of the person's, in their data
+/// folder, shown at `focus`: for a theme of theirs copied from it.
+/// The theme of theirs, `theme`, still has to be the one chosen by then.
+pub fn keep_built_in(root: &Path, theme: &str, focus: (Option<u8>, Option<u8>)) -> Task<Message> {
+    let root = root.to_owned();
+    let theme = theme.to_owned();
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                let target = clear_as(&root, FILE, "png");
+                std::fs::write(&target, BUILT_IN_PICTURE).map_err(|error| error.to_string())?;
+                Ok::<_, String>(target.to_string_lossy().into_owned())
+            })
+            .await
+            .unwrap_or_else(|error| Err(error.to_string()))
+        },
+        move |kept| message(Event::Kept(theme, kept, focus)),
+    )
 }
 
 /// Performance's "Blur effects" turned on: each blur, and the menus'
@@ -306,6 +433,7 @@ fn profile_reblur(app: &App) -> Task<Message> {
 /// Settings, a popup), the window under it is taken, without it, and
 /// blurred, for the glass menus show under their see-through grounds.
 pub fn follow_layers(app: &mut App) -> Task<Message> {
+    let picture = follow_built_in(app);
     // The format panel opens over the window too, though it's no layer.
     let covered = app.layers().any(crate::app::layers::Layer::floats) || app.format.is_some();
     let opened = covered && !app.backdrop.covered;
@@ -319,9 +447,9 @@ pub fn follow_layers(app: &mut App) -> Task<Message> {
     // at once, with nothing taken again.
     let prefs = &app.layout.prefs;
     if opened && (frosted(prefs) || profile_frosted(prefs) || app.win.settings.is_open()) {
-        return capture(app);
+        return Task::batch([picture, capture(app)]);
     }
-    Task::none()
+    picture
 }
 
 /// A window taken: its size, then its small sharp copy and the copy
@@ -462,24 +590,52 @@ fn make(file: String, blur: u8) -> Task<Message> {
                 .flatten();
             (file, blur, made)
         },
-        |(file, blur, made)| {
-            let made = made.map(|(width, height, pixels)| Shown {
-                file: file.clone(),
-                blur,
-                width,
-                height,
-                handle: Handle::from_rgba(width, height, pixels),
-            });
-            message(Event::Made(file, blur, made))
-        },
+        |(file, blur, made)| message(made_event(file, blur, made)),
     )
+}
+
+/// A picture made for `file` and `blur`, as the window takes it.
+fn made_event(file: String, blur: u8, made: Option<(u32, u32, Vec<u8>)>) -> Event {
+    let made = made.map(|(width, height, pixels)| Shown {
+        file: file.clone(),
+        blur,
+        width,
+        height,
+        handle: Handle::from_rgba(width, height, pixels),
+    });
+    Event::Made(file, blur, made)
+}
+
+/// The background made at once, on this thread: for tests, whose tasks
+/// don't run.
+#[cfg(test)]
+pub fn make_now(app: &mut App) {
+    if let Some((file, blur)) =
+        chosen(&app.layout.prefs).map(|chosen| (chosen.file.to_owned(), chosen.blur))
+    {
+        let made = picture(Path::new(&file), blur);
+        let _ = update(app, made_event(file, blur, made));
+    }
+}
+
+/// Whether the theme's own background is the one shown, and how much of
+/// it shows through: for tests.
+#[cfg(test)]
+pub fn built_in_shown(app: &App) -> Option<u8> {
+    let shown = app.backdrop.shown.as_ref()?;
+    let chosen = chosen(&app.layout.prefs)?;
+    (shown.file == BUILT_IN && chosen.file == BUILT_IN).then_some(chosen.opacity)
 }
 
 /// `path`'s picture (an animation's first frame) in the renderer's
 /// pixels, blurred: its size and pixels.
 fn picture(path: &Path, blur: u8) -> Option<(u32, u32, Vec<u8>)> {
     let (width, height) = if blur > 0 { BLURRED } else { SHARP };
-    let picture = backcord_core::chat::decode_picture_at(path, width, height)?;
+    let picture = if path == Path::new(BUILT_IN) {
+        backcord_core::chat::decode_picture(BUILT_IN_PICTURE, width, height)
+    } else {
+        backcord_core::chat::decode_picture_at(path, width, height)
+    }?;
     let mut pixels = picture.rgba.to_vec();
     let radius = blur_radius(picture.width, picture.height, blur);
     if radius > 0 {
@@ -664,10 +820,10 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
 /// grounds of the rail, the lists, the panels, the chat and the stage let
 /// it through as its opacity says. Text, menus, fields and buttons stay
 /// solid, so all over it reads as before.
-/// Whether a background picture chosen here is shown, which other
-/// grounds (an era theme's wallpaper) give way to.
+/// Whether a background picture chosen here, or a color theme, is shown,
+/// which other grounds (an era theme's wallpaper) give way to.
 pub fn showing(app: &App) -> bool {
-    app.backdrop.shown.is_some()
+    app.backdrop.shown.is_some() || crate::colour_theme::on(&app.layout.prefs)
 }
 
 pub fn see_through(
@@ -711,7 +867,13 @@ pub fn see_through(
 
 /// The window's theme again, after the background or its opacity changed.
 fn refresh(app: &mut App) {
-    let solid = app.theme_solid.clone();
+    // The theme under a color theme, which is dressed in it again.
+    let solid = app
+        .backdrop
+        .blend
+        .as_ref()
+        .map_or(&app.theme_solid, |blend| blend.base())
+        .clone();
     app.show_theme(solid);
 }
 
@@ -863,7 +1025,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
         }
         Event::PanelMade(file, blur, made) => {
-            if prefs.backdrop.as_deref() != Some(file.as_str()) || panel_blur(prefs) != blur {
+            if shown_file(prefs) != Some(file.as_str()) || panel_blur(prefs) != blur {
                 return Task::none();
             }
             let Some((width, height, pixels)) = made else {
@@ -938,6 +1100,20 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             crate::browser::open_folder(&folder);
         }
+        Event::Kept(theme, kept, (x, y)) => {
+            // Another theme chosen meanwhile doesn't take it.
+            if app.themes.chosen_id() != theme {
+                if let Ok(file) = kept
+                    && app.layout.prefs.backdrop.as_ref() != Some(&file)
+                    && let Err(error) = std::fs::remove_file(file)
+                {
+                    tracing::debug!(%error, "could not remove the background");
+                }
+                return Task::none();
+            }
+            let taken = update(app, Event::Picked(Some(kept)));
+            return Task::batch([taken, update(app, Event::Focus(x, y))]);
+        }
         Event::Picked(None) => {}
         Event::Picked(Some(Err(error))) => {
             tracing::warn!(%error, "could not take the background");
@@ -945,10 +1121,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.client.app.state.notice = Some(words.to_owned());
         }
         Event::Picked(Some(Ok(file))) => {
+            // A picture takes a color theme's place.
+            let blended = crate::colour_theme::clear(prefs, &root);
             prefs.backdrop = Some(file.clone());
+            prefs.backdrop_off = None;
             prefs.backdrop_x = None;
             prefs.backdrop_y = None;
             crate::layout::store(&root, "backdrop", &file);
+            crate::layout::store(&root, "backdrop_off", None::<bool>);
             crate::layout::store(&root, "backdrop_x", None::<u8>);
             crate::layout::store(&root, "backdrop_y", None::<u8>);
             // The old picture goes: the new one has the same name.
@@ -956,7 +1136,16 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.backdrop.unreadable = None;
             app.backdrop.panel_glass = None;
             let blur = prefs.backdrop_blur.unwrap_or(BLUR);
+            if blended {
+                app.backdrop.veiled = false;
+                refresh(app);
+            }
             return Task::batch([make(file, blur), make_panel(app)]);
+        }
+        Event::ColourTheme(blend) => {
+            crate::layout::store(&root, "colour_theme", &blend);
+            prefs.colour_theme = Some(blend);
+            refresh(app);
         }
         Event::Remove => {
             if let Some(file) = prefs.backdrop.take()
@@ -964,7 +1153,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             {
                 tracing::debug!(%error, "could not remove the background");
             }
+            // For good: the theme's own doesn't come in its place.
+            prefs.backdrop_off = Some(true);
             crate::layout::store(&root, "backdrop", None::<String>);
+            crate::layout::store(&root, "backdrop_off", true);
             app.backdrop.shown = None;
             app.backdrop.panel_glass = None;
             refresh(app);
@@ -979,7 +1171,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     tracing::debug!(%error, "could not remove a picture of the look");
                 }
             }
+            prefs.backdrop_off = None;
             crate::layout::store(&root, "backdrop", None::<String>);
+            crate::layout::store(&root, "backdrop_off", None::<bool>);
             crate::layout::store(&root, "home_icon", None::<String>);
             for (slot, key) in [
                 (&mut prefs.backdrop_x, "backdrop_x"),
@@ -994,7 +1188,12 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 *slot = None;
                 crate::layout::store(&root, key, None::<u8>);
             }
-            app.backdrop.shown = None;
+            // The theme's own, made already as it was chosen, stays.
+            if app.backdrop.shown.as_ref().is_some_and(|shown| {
+                shown.blur != BLUR || shown_file(prefs) != Some(shown.file.as_str())
+            }) {
+                app.backdrop.shown = None;
+            }
             app.backdrop.panel_glass = None;
             crate::rail::forget_home_icon();
             refresh(app);
@@ -1021,12 +1220,18 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 *slot = None;
                 crate::layout::store(&root, key, None::<u8>);
             }
+            // The theme's own comes back when it was removed.
+            if prefs.defaults.backdrop && prefs.backdrop_off.take().is_some() {
+                crate::layout::store(&root, "backdrop_off", None::<bool>);
+            }
             app.backdrop.panel_glass = None;
-            let remake = prefs.backdrop.clone().filter(|_| {
+            let remake = shown_file(prefs).map(str::to_owned).filter(|_| {
                 app.backdrop
                     .shown
                     .as_ref()
-                    .is_some_and(|shown| shown.blur != BLUR)
+                    // None while another blur of it is still being made,
+                    // which won't be the one to show.
+                    .is_none_or(|shown| shown.blur != BLUR)
             });
             refresh(app);
             let retaken = retake(app);
@@ -1036,7 +1241,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return retaken;
         }
         Event::Made(file, blur, made) => {
-            if prefs.backdrop.as_deref() == Some(file.as_str())
+            if file == BUILT_IN {
+                app.backdrop.asked = false;
+            }
+            if shown_file(prefs) == Some(file.as_str())
                 && prefs.backdrop_blur.unwrap_or(BLUR) == blur
             {
                 if made.is_none() {
@@ -1053,7 +1261,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             prefs.backdrop_blur = Some(blur);
             if done {
                 crate::layout::store(&root, "backdrop_blur", blur);
-                if let Some(file) = prefs.backdrop.clone()
+                if let Some(file) = shown_file(prefs).map(str::to_owned)
                     && app
                         .backdrop
                         .shown
@@ -1181,9 +1389,11 @@ pub(crate) fn clear_as(root: &Path, name: &str, extension: &str) -> PathBuf {
     root.join(format!("{name}.{extension}"))
 }
 
-/// The look beside a theme's colours, as Export writes it: neon, both
+/// The look beside a theme's colours, as Export writes it: neon, on the
+/// rings and on icons, both
 /// roundnesses, the background's sliders and point, the menus', and the
-/// background and DM icon pictures themselves, in base64.
+/// background and DM icon pictures themselves, in base64; what was never
+/// set as the theme has it.
 pub fn look_export(prefs: &crate::layout::Prefs) -> serde_json::Value {
     let picture = |file: &Option<String>| {
         let path = Path::new(file.as_deref()?);
@@ -1192,18 +1402,25 @@ pub fn look_export(prefs: &crate::layout::Prefs) -> serde_json::Value {
         Some(serde_json::json!({ "type": extension, "data": base64(&bytes) }))
     };
     serde_json::json!({
-        "neon_glow": prefs.neon_glow,
+        "neon_glow": prefs.neon_glow.or(prefs.defaults.neon_glow),
+        "neon_icons": prefs.neon_icons_on(),
+        "neon_icons_glow": prefs.neon_icons_level(),
         "corners": prefs.corners,
         "round": prefs.round,
+        "colour_theme": prefs.colour_theme,
         "backdrop_blur": prefs.backdrop_blur,
-        "backdrop_opacity": prefs.backdrop_opacity,
+        "backdrop_opacity": prefs.backdrop_opacity.or(built_in_opacity(prefs)),
         "backdrop_x": prefs.backdrop_x,
         "backdrop_y": prefs.backdrop_y,
         "panel_blur": prefs.panel_blur,
         "menu_opacity": prefs.menu_opacity,
         "menu_blur": prefs.menu_blur,
         "profile_blur": prefs.profile_blur,
-        "backdrop": picture(&prefs.backdrop),
+        "backdrop": if built_in(prefs) {
+            Some(serde_json::json!({ "type": "png", "data": base64(BUILT_IN_PICTURE) }))
+        } else {
+            picture(&prefs.backdrop)
+        },
         "home_icon": picture(&prefs.home_icon),
     })
 }
@@ -1259,7 +1476,15 @@ pub fn look_import(root: &Path, look: &serde_json::Value) -> Task<Message> {
             tasks.push(Task::done(message(event(value.min(100), true))));
         }
     }
-    Task::batch(tasks)
+    let pictures = Task::batch(tasks);
+    // Once those are done: a picture taken puts a color theme off.
+    let blend = look
+        .get("colour_theme")
+        .and_then(|blend| serde_json::from_value(blend.clone()).ok());
+    match blend {
+        Some(blend) => pictures.chain(Task::done(message(Event::ColourTheme(blend)))),
+        None => pictures,
+    }
 }
 
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -1406,6 +1631,7 @@ pub fn background_unset(prefs: &crate::layout::Prefs) -> bool {
         && prefs.backdrop_blur.is_none()
         && prefs.backdrop_opacity.is_none()
         && prefs.panel_blur.is_none()
+        && !(prefs.defaults.backdrop && prefs.backdrop_off == Some(true))
 }
 
 /// The custom background as Themes' preview draws it under its grounds:
@@ -1546,6 +1772,16 @@ pub fn background_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Mess
         );
     }
     let mut group: Vec<Element<'a, Message>> = vec![buttons.into()];
+    if crate::colour_theme::on(prefs) {
+        group.push(
+            text(backcord_iced_kit::i18n::tr(
+                "The color theme is in the background's place. Choosing a picture removes it.",
+            ))
+            .size(13)
+            .color(theme.muted)
+            .into(),
+        );
+    }
     if era {
         group.push(
             text(backcord_iced_kit::i18n::t(format!(
@@ -1697,6 +1933,31 @@ mod tests {
         assert!(blurred(0, 500, &[], 100).is_empty());
         let cut = crop(0, 0, Size::new(100.0, 50.0), (0.5, 0.5));
         assert_eq!((cut.width, cut.height), (1, 1));
+    }
+
+    /// BACKDOOR's own background reads as the picture it is, and goes in
+    /// an exported look as one of the person's own does.
+    #[test]
+    fn the_built_in_background_decodes_and_exports() {
+        let (width, height, pixels) = picture(Path::new(BUILT_IN), 0).expect("a picture");
+        assert_eq!((width, height), (1254, 1254));
+        assert_eq!(pixels.len(), 1254 * 1254 * 4);
+        let mut prefs = crate::layout::Prefs::default();
+        assert_eq!(shown_file(&prefs), None, "no other theme has one");
+        prefs.take_theme("backdoor");
+        assert_eq!(shown_file(&prefs), Some(BUILT_IN));
+        let look = look_export(&prefs);
+        assert_eq!(look["backdrop_opacity"], 10);
+        assert_eq!(look["neon_icons"], prefs.defaults.neon_icons);
+        assert_eq!(look["neon_icons_glow"], prefs.neon_icons_level());
+        assert_eq!(look["backdrop"]["type"], "png");
+        assert_eq!(
+            unbase64(look["backdrop"]["data"].as_str().expect("its data")).as_deref(),
+            Some(BUILT_IN_PICTURE)
+        );
+        // A picture of one's own goes in its place.
+        prefs.backdrop = Some("mine.png".to_owned());
+        assert_eq!(shown_file(&prefs), Some("mine.png"));
     }
 
     #[test]

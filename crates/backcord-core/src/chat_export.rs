@@ -1,8 +1,8 @@
 //! Export Chat: a Discord channel's, DM's or group's history saved to a
 //! file, as readable text, a simple web page or Discord's own JSON. The
 //! window asks for the format, how much and where; the backend
-//! (`discord_text/export.rs`) fetches the messages a page at a time and
-//! writes what [`render`] makes of them. See "Export Chat" in
+//! (`discord_text/export.rs`) fetches the messages a page at a time into a
+//! [`Spool`], which writes the file. See "Export Chat" in
 //! docs/discord/messages.md.
 
 use std::path::PathBuf;
@@ -76,25 +76,8 @@ pub enum ExportEnd {
 /// The file's suggested name: the place's name, then the day, as
 /// `general-2026-11-25.txt`, without what file systems refuse in one.
 pub fn file_name(title: &str, format: ExportFormat, today: NaiveDate) -> String {
-    let name = safe_name(title.trim().trim_start_matches('#'), "chat");
+    let name = crate::saved_files::safe_name(title.trim().trim_start_matches('#'), "chat");
     format!("{name}-{}.{}", today.format("%Y-%m-%d"), format.extension())
-}
-
-/// `name` with what file systems refuse in one as `_`, without spaces
-/// around it or dots after it; `fallback` when nothing's left.
-fn safe_name(name: &str, fallback: &str) -> String {
-    let name: String = name
-        .chars()
-        .map(|c| {
-            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let name = name.trim().trim_end_matches('.');
-    if name.is_empty() { fallback } else { name }.to_owned()
 }
 
 /// A day typed as `dd/mm/yyyy`, `dd-mm-yyyy`, `dd.mm.yyyy` or
@@ -129,7 +112,7 @@ pub fn files_folder(path: &std::path::Path) -> PathBuf {
 /// name stay apart and come in the chat's order, then its own name made
 /// safe for any system.
 pub fn saved_name(message: &str, name: &str) -> String {
-    let name = safe_name(name, "file");
+    let name = crate::saved_files::safe_name(name, "file");
     // Long names are cut, by characters, for Windows' path limit.
     let name: String = name
         .chars()
@@ -142,17 +125,25 @@ pub fn saved_name(message: &str, name: &str) -> String {
     format!("{message}-{name}")
 }
 
-/// Every file and picture of Discord's message objects, oldest first, as
+/// The files and pictures of Discord's message objects, oldest first, as
 /// the names to save them under and their addresses: attached files,
-/// stickers, embeds' large pictures and the components' media.
+/// stickers, embeds' large pictures and the components' media. Files of one
+/// message with the same name, as pasted pictures all are `image.png`, get
+/// names apart, the same ones each time the chat is exported.
 #[cfg(feature = "discord")]
-pub fn media(messages: &[serde_json::Value]) -> Vec<(String, String)> {
-    use backcord_discord::message::{self, Shown};
-    let mut found = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for value in messages {
+#[derive(Default)]
+struct Media {
+    found: Vec<(String, String)>,
+    seen: std::collections::HashSet<String>,
+    names: std::collections::HashSet<String>,
+}
+
+#[cfg(feature = "discord")]
+impl Media {
+    fn add(&mut self, value: &serde_json::Value) {
+        use backcord_discord::message::{self, Shown};
         let Some(parsed) = message::parse(value) else {
-            continue;
+            return;
         };
         for file in &parsed.attachments {
             if !matches!(
@@ -162,13 +153,19 @@ pub fn media(messages: &[serde_json::Value]) -> Vec<(String, String)> {
                 continue;
             }
             let url = file.url.to_string();
-            if url.is_empty() || !seen.insert(url.clone()) {
+            if url.is_empty() || !self.seen.insert(url.clone()) {
                 continue;
             }
-            found.push((saved_name(&parsed.id, &file.name), url));
+            let mut name = saved_name(&parsed.id, &file.name);
+            let mut count = 1;
+            // In lower case: Windows takes `A.png` and `a.png` for one file.
+            while !self.names.insert(name.to_lowercase()) {
+                count += 1;
+                name = saved_name(&format!("{}-{count}", parsed.id), &file.name);
+            }
+            self.found.push((name, url));
         }
     }
-    found
 }
 
 /// The folder files are saved to: the system's Downloads, else the home
@@ -181,44 +178,160 @@ pub fn downloads() -> Option<PathBuf> {
     )
 }
 
-/// The file's contents for Discord's message objects, oldest first, with
-/// times in the local time zone.
+/// An export's messages as they come, newest first, kept in a temporary
+/// file, which the system deletes with this: a long history would take
+/// gigabytes of memory. The export is written from it, oldest first.
 #[cfg(feature = "discord")]
-pub fn render(
-    messages: &[serde_json::Value],
-    title: &str,
-    format: ExportFormat,
-    attachments: bool,
-) -> String {
-    render_in(messages, title, format, attachments, &Local)
+pub struct Spool {
+    file: std::fs::File,
+    /// Where each page starts in the file, and its length.
+    pages: Vec<(u64, usize)>,
+    end: u64,
+    count: usize,
+    /// The names of the people the messages mention or are by, by user id,
+    /// as the newest message says them; and, once [`Self::know`] has them,
+    /// its server's channels' and roles', by `#id` and `&id`.
+    names: std::collections::HashMap<String, String>,
 }
 
-/// [`render`], with times in `zone`.
 #[cfg(feature = "discord")]
-pub fn render_in<Tz: TimeZone>(
-    messages: &[serde_json::Value],
-    title: &str,
-    format: ExportFormat,
-    attachments: bool,
-    zone: &Tz,
-) -> String
-where
-    Tz::Offset: std::fmt::Display,
-{
-    match format {
-        ExportFormat::Json => json(messages, attachments),
-        ExportFormat::Text | ExportFormat::Html => {
-            let names = names(messages);
-            let lines: Vec<Line> = messages
-                .iter()
-                .filter_map(|value| line(value, &names, attachments, zone))
-                .collect();
-            if format == ExportFormat::Text {
-                text(&lines)
-            } else {
-                html(title, &lines)
+impl Spool {
+    /// One in `folder`, where the export goes: its disk has to have room.
+    pub fn new(folder: &std::path::Path) -> std::io::Result<Self> {
+        Ok(Self {
+            file: tempfile::tempfile_in(folder)?,
+            pages: Vec::new(),
+            end: 0,
+            count: 0,
+            names: std::collections::HashMap::new(),
+        })
+    }
+
+    /// Takes in the names of `server`'s channels and roles, which the
+    /// messages mention by id alone.
+    pub fn know(&mut self, server: &backcord_discord::ready::Server) {
+        for channel in server.text_channels.iter().chain(&server.voice_channels) {
+            self.names
+                .insert(format!("#{}", channel.id), channel.name.clone());
+        }
+        for (id, name) in server.role_names.iter() {
+            self.names.insert(format!("&{id}"), name.clone());
+        }
+    }
+
+    /// How many messages came.
+    pub fn count(&self) -> usize {
+        self.count
+    }
+
+    /// Takes in the page before those that came, newest first.
+    pub fn add(&mut self, mut page: Vec<serde_json::Value>) -> std::io::Result<()> {
+        for value in &page {
+            let mentioned = value["mentions"].as_array().into_iter().flatten();
+            for person in std::iter::once(&value["author"]).chain(mentioned) {
+                if let (Some(id), Some(name)) = (
+                    person["id"].as_str(),
+                    backcord_discord::ready::display_name(person),
+                ) && !self.names.contains_key(id)
+                {
+                    self.names.insert(id.to_owned(), name.to_owned());
+                }
             }
         }
+        page.reverse();
+        let bytes = serde_json::to_vec(&page)?;
+        std::io::Write::write_all(&mut self.file, &bytes)?;
+        self.pages.push((self.end, bytes.len()));
+        self.end += bytes.len() as u64;
+        self.count += page.len();
+        Ok(())
+    }
+
+    /// Writes the file `export` asks for, oldest first, with times in the
+    /// local time zone, once every page is in; the files and pictures to
+    /// save beside it, when it asks for them.
+    pub fn write(
+        &mut self,
+        export: &ChatExport,
+        out: &mut impl std::io::Write,
+    ) -> std::io::Result<Vec<(String, String)>> {
+        self.write_in(export, out, &Local)
+    }
+
+    /// [`Self::write`], with times in `zone`.
+    fn write_in<Tz: TimeZone>(
+        &mut self,
+        export: &ChatExport,
+        out: &mut impl std::io::Write,
+        zone: &Tz,
+    ) -> std::io::Result<Vec<(String, String)>>
+    where
+        Tz::Offset: std::fmt::Display,
+    {
+        let mut media = Media::default();
+        match export.format {
+            ExportFormat::Json => {
+                use serde::ser::{SerializeSeq, Serializer};
+                let mut json = serde_json::Serializer::pretty(&mut *out);
+                let mut list = json.serialize_seq(None)?;
+                self.each(|mut value, _| {
+                    if export.save_files {
+                        media.add(&value);
+                    }
+                    if !export.attachments
+                        && let Some(object) = value.as_object_mut()
+                    {
+                        object.remove("attachments");
+                    }
+                    Ok(list.serialize_element(&value)?)
+                })?;
+                list.end()?;
+                out.write_all(b"\n")?;
+            }
+            ExportFormat::Text | ExportFormat::Html => {
+                let page = export.format == ExportFormat::Html;
+                if page {
+                    html_start(&export.title, out)?;
+                }
+                self.each(|value, names| {
+                    if export.save_files {
+                        media.add(&value);
+                    }
+                    match line(&value, names, export.attachments, zone) {
+                        Some(line) if page => html(&line, out),
+                        Some(line) => text(&line, out),
+                        None => Ok(()),
+                    }
+                })?;
+                if page {
+                    out.write_all(b"</body>\n</html>\n")?;
+                }
+            }
+        }
+        Ok(media.found)
+    }
+
+    /// Gives `act` each message, oldest first, with the people's names, a
+    /// page in memory at a time.
+    fn each(
+        &mut self,
+        mut act: impl FnMut(
+            serde_json::Value,
+            &std::collections::HashMap<String, String>,
+        ) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut bytes = Vec::new();
+        for &(start, length) in self.pages.iter().rev() {
+            bytes.resize(length, 0);
+            self.file.seek(SeekFrom::Start(start))?;
+            self.file.read_exact(&mut bytes)?;
+            let page: Vec<serde_json::Value> = serde_json::from_slice(&bytes)?;
+            for value in page {
+                act(value, &self.names)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -288,30 +401,39 @@ where
     })
 }
 
-/// The names of the people the messages mention or are by, by user id.
+/// What a tag other than a person's or an emoji's, `inside` its angle
+/// brackets, reads as: a role's, a channel's, a game's, an app command's or
+/// one of the server's own pages.
 #[cfg(feature = "discord")]
-fn names(messages: &[serde_json::Value]) -> std::collections::HashMap<String, String> {
-    let mut names = std::collections::HashMap::new();
-    for value in messages {
-        let people = value["mentions"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .chain(std::iter::once(&value["author"]));
-        for person in people {
-            if let (Some(id), Some(name)) = (
-                person["id"].as_str(),
-                backcord_discord::ready::display_name(person),
-            ) {
-                names.insert(id.to_owned(), name.to_owned());
-            }
-        }
+fn place(inside: &str, names: &std::collections::HashMap<String, String>) -> Option<String> {
+    let digits = |id: &str| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
+    let named =
+        |key: &str, unknown: &str| names.get(key).map_or(unknown, String::as_str).to_owned();
+    if let Some(id) = inside.strip_prefix("@&") {
+        return digits(id).then(|| format!("@{}", named(&inside[1..], "unknown-role")));
     }
-    names
+    if let Some(id) = inside.strip_prefix('#') {
+        return digits(id).then(|| format!("#{}", named(inside, "unknown")));
+    }
+    if let Some(id) = inside.strip_prefix("@$") {
+        return digits(id).then(|| "@game".to_owned());
+    }
+    if let Some(command) = inside.strip_prefix('/') {
+        let (name, id) = command.rsplit_once(':')?;
+        return (digits(id) && !name.trim().is_empty()).then(|| format!("/{}", name.trim()));
+    }
+    let page = match inside.strip_prefix("id:")?.split(':').next()? {
+        "customize" => "Channels & Roles",
+        "browse" => "Browse Channels",
+        "guide" => "Server Guide",
+        "linked-roles" => "Linked Roles",
+        _ => return None,
+    };
+    Some(page.to_owned())
 }
 
-/// Discord Markdown made readable: mentions as `@name`, custom emoji as
-/// `:name:`, timestamps as times.
+/// Discord Markdown made readable: mentions as `@name` or `#name`, custom
+/// emoji as `:name:`, timestamps as times.
 #[cfg(feature = "discord")]
 fn readable(content: &str, names: &std::collections::HashMap<String, String>) -> String {
     let content = crate::clock::render_timestamps(content);
@@ -330,6 +452,8 @@ fn readable(content: &str, names: &std::collections::HashMap<String, String>) ->
             .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
         {
             Some(format!("@{}", names.get(id).map_or(id, String::as_str)))
+        } else if let Some(place) = place(inside, names) {
+            Some(place)
         } else {
             let emoji = inside.strip_prefix("a:").unwrap_or(inside);
             emoji
@@ -355,22 +479,19 @@ fn readable(content: &str, names: &std::collections::HashMap<String, String>) ->
     out
 }
 
+/// Writes a message as the text shows it.
 #[cfg(feature = "discord")]
-fn text(lines: &[Line]) -> String {
-    use std::fmt::Write;
-    let mut out = String::new();
-    for line in lines {
-        let between = match (line.notice, line.author.is_empty()) {
-            (true, true) => "",
-            (true, false) => " ",
-            (false, _) => ": ",
-        };
-        let _ = writeln!(out, "[{}] {}{between}{}", line.when, line.author, line.text);
-        for (name, url) in &line.files {
-            let _ = writeln!(out, "    {name}: {url}");
-        }
+fn text(line: &Line, out: &mut impl std::io::Write) -> std::io::Result<()> {
+    let between = match (line.notice, line.author.is_empty()) {
+        (true, true) => "",
+        (true, false) => " ",
+        (false, _) => ": ",
+    };
+    writeln!(out, "[{}] {}{between}{}", line.when, line.author, line.text)?;
+    for (name, url) in &line.files {
+        writeln!(out, "    {name}: {url}")?;
     }
-    out
+    Ok(())
 }
 
 /// Text made safe to put in a web page.
@@ -390,9 +511,9 @@ fn escape(text: &str) -> String {
     out
 }
 
+/// Writes the page up to its messages.
 #[cfg(feature = "discord")]
-fn html(title: &str, lines: &[Line]) -> String {
-    use std::fmt::Write;
+fn html_start(title: &str, out: &mut impl std::io::Write) -> std::io::Result<()> {
     const STYLE: &str = "body{font-family:sans-serif;background:#313338;color:#dbdee1;margin:0;padding:24px}\
 h1{font-size:20px;color:#f2f3f5}\
 .m{padding:4px 0;line-height:1.4}\
@@ -403,45 +524,32 @@ h1{font-size:20px;color:#f2f3f5}\
 .f{margin-left:24px;font-size:14px}\
 a{color:#00a8fc}";
     let title = escape(title);
-    let mut out = format!(
+    write!(
+        out,
         "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<title>{title}</title>\n<style>{STYLE}</style>\n</head>\n<body>\n<h1>{title}</h1>\n"
-    );
-    for line in lines {
-        let class = if line.notice { "x n" } else { "x" };
-        let _ = write!(
-            out,
-            "<div class=\"m\"><span class=\"t\">{}</span><span class=\"a\">{}</span><span class=\"{class}\">{}</span>",
-            escape(&line.when),
-            escape(&line.author),
-            escape(&line.text)
-        );
-        for (name, url) in &line.files {
-            let _ = write!(
-                out,
-                "<div class=\"f\"><a href=\"{}\">{}</a></div>",
-                escape(url),
-                escape(name)
-            );
-        }
-        out.push_str("</div>\n");
-    }
-    out.push_str("</body>\n</html>\n");
-    out
+    )
 }
 
+/// Writes a message as the page shows it.
 #[cfg(feature = "discord")]
-fn json(messages: &[serde_json::Value], attachments: bool) -> String {
-    let messages: Vec<serde_json::Value> = messages
-        .iter()
-        .map(|value| {
-            let mut value = value.clone();
-            if !attachments && let Some(object) = value.as_object_mut() {
-                object.remove("attachments");
-            }
-            value
-        })
-        .collect();
-    serde_json::to_string_pretty(&messages).unwrap_or_default() + "\n"
+fn html(line: &Line, out: &mut impl std::io::Write) -> std::io::Result<()> {
+    let class = if line.notice { "x n" } else { "x" };
+    write!(
+        out,
+        "<div class=\"m\"><span class=\"t\">{}</span><span class=\"a\">{}</span><span class=\"{class}\">{}</span>",
+        escape(&line.when),
+        escape(&line.author),
+        escape(&line.text)
+    )?;
+    for (name, url) in &line.files {
+        write!(
+            out,
+            "<div class=\"f\"><a href=\"{}\">{}</a></div>",
+            escape(url),
+            escape(name)
+        )?;
+    }
+    out.write_all(b"</div>\n")
 }
 
 #[cfg(test)]

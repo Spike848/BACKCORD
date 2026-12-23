@@ -104,6 +104,15 @@ pub fn set(setting: Setting, cx: &mut Cx<'_>) {
         Setting::On(plugin, on) => {
             prefs.mr4_on.insert(plugin.key().to_owned(), on);
             cx.keep("mr4_on", &cx.layout.prefs.mr4_on);
+            // IRC Bridge listens only with a password: its first is made here.
+            if plugin == Mr4::IrcBridge
+                && on
+                && text_of(&cx.layout.prefs, keys::IRC_PASSWORD)
+                    .trim()
+                    .is_empty()
+            {
+                set(Setting::Text(keys::IRC_PASSWORD, keys::new_password()), cx);
+            }
         }
         Setting::Text(key, written) => {
             prefs.mr4_text.insert(key.to_owned(), written);
@@ -176,7 +185,9 @@ impl<'a> Page<'a> {
             }
             Mr4::Headless => {
                 options.push(form::heading(theme, tr("START")));
-                options.push(code("backcord --headless [--panel PORT] [--data-dir PATH]"));
+                options.push(code(
+                    "backcord --headless [--panel PORT] [--insecure-panel] [--data-dir PATH]",
+                ));
                 options.push(form::heading(theme, tr("WEB PANEL")));
                 options.push(
                     field(theme, prefs, keys::PANEL_PORT, tr("Port (empty: no panel)")).into(),
@@ -194,6 +205,10 @@ impl<'a> Page<'a> {
                     theme,
                     tr("Headless, BACKCORD connects with the saved session, runs your custom plug-ins and the automations that need no window, and IRC Bridge and Folder Mirror when they're on; Ctrl+C or the panel's Stop ends it. It needs no display. The panel shows the session, the plug-ins and their console, and sends messages; it asks for the key BACKCORD prints at start and keeps in mr4-panel.key in its data folder. Run it on a folder no window is open on, or both will connect."),
                 ));
+                options.push(form::note(
+                    theme,
+                    tr("The panel has no encryption, so on another address it starts only with --insecure-panel. To see it from another computer, leave the address empty and use SSH: ssh -L 8080:127.0.0.1:8080 and the machine's name."),
+                ));
             }
             Mr4::IrcBridge => {
                 options.push(form::heading(theme, tr("SERVER")));
@@ -203,11 +218,33 @@ impl<'a> Page<'a> {
                         theme,
                         prefs,
                         keys::IRC_PASSWORD,
-                        tr("Password (empty: none)"),
+                        tr("Password (8 characters at least)"),
                     )
                     .secure(true)
                     .into(),
                 );
+                let password = text_of(prefs, keys::IRC_PASSWORD).trim();
+                options.push(form::buttons([
+                    action(
+                        theme,
+                        tr("New Password"),
+                        Kind::Plain,
+                        Some(pref(Pref::Mr4(Setting::Text(
+                            keys::IRC_PASSWORD,
+                            keys::new_password(),
+                        )))),
+                    )
+                    .into(),
+                    action(
+                        theme,
+                        tr("Copy Password"),
+                        Kind::Plain,
+                        (!password.is_empty()).then(|| {
+                            Message::Mq4(crate::mq4::Event::CopySecret(password.to_owned()))
+                        }),
+                    )
+                    .into(),
+                ]));
                 options.push(
                     field(
                         theme,
@@ -237,7 +274,7 @@ impl<'a> Page<'a> {
                 }
                 options.push(form::note(
                     theme,
-                    tr("In your IRC client, connect to 127.0.0.1 on the port, with the password if you set one. /list shows the channels as #server.channel; /join opens one, or #ID any channel or thread by its id; threads of a joined channel and group DMs join when they speak; /msg username writes a DM; /topic #channel replays its latest messages. Rules, separated by ;; : drop: REGEX hides Discord messages that match, from: REGEX those of authors who match, REGEX => TEXT rewrites what Discord sends, out: REGEX => TEXT what you send. It listens on this PC only."),
+                    tr("In your IRC client, connect to 127.0.0.1 on the port, with the password. /list shows the channels as #server.channel; /join opens one, or #ID any channel or thread by its id; threads of a joined channel and group DMs join when they speak; /msg username writes a DM; /topic #channel replays its latest messages. Rules, separated by ;; : drop: REGEX hides Discord messages that match, from: REGEX those of authors who match, REGEX => TEXT rewrites what Discord sends, out: REGEX => TEXT what you send. It listens on this PC only."),
                 ));
             }
             Mr4::FolderMirror => {

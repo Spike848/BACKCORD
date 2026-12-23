@@ -43,6 +43,7 @@ fn on_stage(topic: Option<&str>, owner: bool, audience: bool, requested: bool) -
         streaming: false,
         video: None,
         avatar: None,
+        decoration: None,
         audience,
         requested_to_speak: requested.then_some(1),
     }];

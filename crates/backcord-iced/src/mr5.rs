@@ -251,7 +251,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let token = portal().token.clone();
             match token {
                 Some((_, token)) if on(&app.layout.prefs, Mr5::DevPortal) => {
-                    iced::clipboard::write(token)
+                    crate::copy_secret(token)
                 }
                 _ => Task::none(),
             }
@@ -442,10 +442,17 @@ fn refresh(app: &mut App) {
     }
 }
 
-/// A change asked of Discord; its answer comes in [`settle`].
+/// A change asked of Discord; its answer comes in [`settle`]. One at a time:
+/// another asked for while one waits would be told that one's answer, and a
+/// new token would be lost. One whose answer can't come any more (the
+/// account changed) holds nothing back.
 fn act(app: &mut App, act: Act, method: &str, path: String, body: Option<Value>) {
+    let asked = app.client.state().mr5_dev.contains_key(ACT);
     {
         let mut portal = portal();
+        if portal.waiting.is_some() && asked {
+            return;
+        }
         portal.waiting = Some(act);
         portal.confirm = None;
     }

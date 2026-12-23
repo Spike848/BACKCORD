@@ -4,8 +4,9 @@
 //! channel or thread by its id), group DMs `#dm.name`, and DMs private
 //! messages with the person's username as their nick. `/topic #channel`
 //! replays its latest messages; rules drop or rewrite messages on their way.
-//! It listens on 127.0.0.1 alone, with an optional password, and uses the
-//! session's token only with Discord. New messages come from the session
+//! It listens on 127.0.0.1 alone, and only with a password: every program
+//! and account of the PC reaches that address. It uses the session's token
+//! only with Discord. New messages come from the session
 //! already connected (`backcord_discord::mr4_feed`), so it opens no second
 //! gateway.
 
@@ -13,7 +14,7 @@ use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
     sync::{
         Arc, Mutex, RwLock,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -25,7 +26,7 @@ use backcord_discord::{
 use regex::Regex;
 use serde_json::Value;
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
 };
 
@@ -37,6 +38,9 @@ pub const DEFAULT_HISTORY: usize = 20;
 const SERVER: &str = "backcord";
 /// The most bytes of text in one IRC line, leaving room for its prefix.
 const LINE_TEXT: usize = 400;
+/// The most read of a client's line, so one that never ends one can't fill
+/// the memory; a line past 4096 bytes closes the connection.
+const LINE_READ: u64 = 16 * 1024;
 
 // ---------------------------------------------------------------------------
 // Rules
@@ -401,7 +405,7 @@ impl Session {
         Self {
             nick: "*".into(),
             password: password.to_owned(),
-            pass_ok: password.is_empty(),
+            pass_ok: false,
             user: false,
             registered: false,
             joined: BTreeSet::new(),
@@ -425,7 +429,7 @@ impl Session {
             }
             "CAP" => Vec::new(),
             "PASS" => {
-                self.pass_ok = self.password.is_empty() || first == self.password;
+                self.pass_ok = !self.password.is_empty() && first == self.password;
                 Vec::new()
             }
             "NICK" if !first.is_empty() => {
@@ -443,6 +447,8 @@ impl Session {
             }
             "PING" => vec![Act::Line(format!(":{SERVER} PONG {SERVER} :{first}"))],
             "QUIT" => vec![Act::Quit],
+            // A web page's request, whose body could hold commands.
+            "GET" | "POST" | "PUT" | "HEAD" | "OPTIONS" if !self.registered => vec![Act::Quit],
             _ if !self.registered => vec![reply("451", &self.nick, ":Register first")],
             "JOIN" => first
                 .split(',')
@@ -529,10 +535,14 @@ pub fn readable(message: &Value) -> String {
     text
 }
 
-/// `text` as IRC lines: a line each of its lines, each cut to fit.
+/// `text` as IRC lines: a line each of its lines, each cut to fit. A lone
+/// carriage return ends one too, as IRC clients read it: what followed it
+/// would pass for the server's own words. Nor do CTCP's marks go through,
+/// which clients answer by themselves.
 pub fn irc_lines(text: &str) -> Vec<String> {
     let mut lines = Vec::new();
-    for line in text.lines() {
+    for line in text.split(['\r', '\n']) {
+        let line = line.replace(['\0', '\u{1}'], "");
         let mut rest = line.trim_end();
         while !rest.is_empty() {
             let mut end = rest.len().min(LINE_TEXT);
@@ -581,6 +591,11 @@ fn set_status(words: String) {
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = words;
 }
 
+/// The fewest characters of a password it listens with.
+pub const PASSWORD_LEAST: usize = 8;
+/// Why it doesn't listen without one.
+pub const NEEDS_PASSWORD: &str = "Not started: it needs a password of 8 characters at least.";
+
 /// What the bridge listens with.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Config {
@@ -608,12 +623,21 @@ impl Config {
                 .clamp(1, 100),
         }
     }
+
+    /// Whether its password is long enough to listen with, and not one that
+    /// didn't open, which a copy of the settings' file says.
+    pub fn has_password(&self) -> bool {
+        self.password.chars().count() >= PASSWORD_LEAST
+            && !backcord_discord::kept_secrets::is_sealed(&self.password)
+    }
 }
 
 struct Shared {
     api: Api,
     config: Config,
     directory: tokio::sync::Mutex<Directory>,
+    /// The servers and DMs were listed.
+    listed: AtomicBool,
     /// This account's id.
     me: String,
     /// Messages the bridge sent, so their echo isn't shown again.
@@ -622,6 +646,10 @@ struct Shared {
 
 /// Runs the bridge until dropped: listens, and serves each client.
 pub async fn serve(config: Config) {
+    if !config.has_password() {
+        set_status(NEEDS_PASSWORD.to_owned());
+        return;
+    }
     let api = match backcord_discord::token::load().and_then(Api::new) {
         Ok(api) => api,
         Err(error) => {
@@ -647,6 +675,7 @@ pub async fn serve(config: Config) {
         api,
         config: config.clone(),
         directory: tokio::sync::Mutex::new(Directory::default()),
+        listed: AtomicBool::new(false),
         me,
         sent: Mutex::new(VecDeque::new()),
     });
@@ -656,8 +685,18 @@ pub async fn serve(config: Config) {
     set_status(format!("Listening on 127.0.0.1:{}", config.port));
     tracing::info!(port = config.port, "IRC Bridge listening");
     let mut tasks = tokio::task::JoinSet::new();
-    while let Ok((stream, _)) = listener.accept().await {
-        tasks.spawn(client(stream, shared.clone()));
+    loop {
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                tasks.spawn(client(stream, shared.clone()));
+            }
+            // A connection reset before it was taken, or no descriptor
+            // left: the bridge goes on.
+            Err(error) => {
+                tracing::debug!(%error, "IRC Bridge couldn't take a connection");
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+        }
         // Finished ones let go.
         while tasks.try_join_next().is_some() {}
     }
@@ -676,7 +715,18 @@ impl Shared {
         for dm in &dms {
             directory.add_dm(dm);
         }
+        self.listed.store(true, Ordering::Relaxed);
         Ok(())
+    }
+
+    /// Lists the servers and DMs again when that failed as the bridge
+    /// started: no channel has a name without its server's.
+    async fn lists(&self) {
+        if !self.listed.load(Ordering::Relaxed)
+            && let Err(error) = self.load_lists().await
+        {
+            tracing::info!(error = %format!("{error:#}"), "IRC Bridge: servers and DMs");
+        }
     }
 
     /// Loads a server's channels, once.
@@ -713,6 +763,7 @@ impl Shared {
         {
             return self.learn(id).await;
         }
+        self.lists().await;
         let guild = self.directory.lock().await.guild_of_name(irc)?;
         self.load_guild(&guild).await;
         self.directory.lock().await.find(irc).cloned()
@@ -729,7 +780,17 @@ impl Shared {
                 return None;
             }
         }
-        let channel = self.api.mr4_channel(id).await.ok();
+        self.lists().await;
+        let channel = match self.api.mr4_channel(id).await {
+            Ok(channel) => Some(channel),
+            // Only what Discord refuses is no place here: after a network
+            // failure, or one of Discord's own, it's asked for again.
+            Err(error) if backcord_discord::api::code(&error).is_none_or(|code| code == 0) => {
+                tracing::info!(error = %format!("{error:#}"), "IRC Bridge: a channel");
+                return None;
+            }
+            Err(_) => None,
+        };
         // Its server's channels first, so a thread finds its parent.
         if let Some(guild) = channel
             .as_ref()
@@ -823,7 +884,7 @@ impl Drop for Counted {
 async fn client(stream: TcpStream, shared: Arc<Shared>) {
     let _counted = Counted::new();
     let (reader, writer) = stream.into_split();
-    let mut lines = BufReader::new(reader).lines();
+    let mut lines = BufReader::new(reader.take(LINE_READ)).lines();
     let mut feed = mr4_feed::subscribe();
     let mut client = Client {
         session: Session::new(&shared.config.password),
@@ -837,6 +898,7 @@ async fn client(stream: TcpStream, shared: Arc<Shared>) {
                 if line.len() > 4096 {
                     break;
                 }
+                lines.get_mut().get_mut().set_limit(LINE_READ);
                 let acts = client.session.handle(&line);
                 if !client.act(acts).await {
                     break;
@@ -1012,6 +1074,7 @@ impl Client {
     }
 
     async fn list(&self) -> Vec<String> {
+        self.shared.lists().await;
         let guilds: Vec<String> = self
             .shared
             .directory
@@ -1181,10 +1244,7 @@ mod tests {
 
     fn registered(password: &str) -> (Session, Vec<Act>) {
         let mut session = Session::new(password);
-        let mut acts = Vec::new();
-        if !password.is_empty() {
-            acts.extend(session.handle(&format!("PASS {password}")));
-        }
+        let mut acts = session.handle(&format!("PASS {password}"));
         acts.extend(session.handle("NICK ann"));
         acts.extend(session.handle("USER ann 0 * :Ann"));
         (session, acts)
@@ -1192,12 +1252,12 @@ mod tests {
 
     #[test]
     fn a_client_registers_then_joins_talks_and_asks_for_history() {
-        let mut session = Session::new("");
+        let mut session = Session::new("secret");
         assert_eq!(
             session.handle("JOIN #a"),
             vec![Act::Line(":backcord 451 * :Register first".into())]
         );
-        let (mut session, acts) = registered("");
+        let (mut session, acts) = registered("secret");
         assert!(session.registered);
         assert!(matches!(&acts[0], Act::Line(line) if line.contains(" 001 ann ")));
         assert_eq!(
@@ -1232,6 +1292,23 @@ mod tests {
         assert_eq!(acts.last(), Some(&Act::Quit));
         let (session, _) = registered("secret");
         assert!(session.registered);
+        // With none set, nobody comes in, whatever they send.
+        let (session, _) = registered("");
+        assert!(!session.registered);
+        let mut session = Session::new("");
+        session.handle("NICK ann");
+        session.handle("USER ann 0 * :Ann");
+        assert!(!session.registered);
+    }
+
+    #[test]
+    fn it_listens_only_with_a_password() {
+        assert!(!Config::of("", "", "").has_password());
+        assert!(!Config::of("", "  short  ", "").has_password());
+        assert!(Config::of("", "longenough", "").has_password());
+        // One from another computer, which didn't open.
+        assert!(!Config::of("", "bck-sealed-1:AAAAAAAA", "").has_password());
+        assert!(NEEDS_PASSWORD.contains(&PASSWORD_LEAST.to_string()));
     }
 
     #[test]
@@ -1317,6 +1394,11 @@ mod tests {
             ]
         );
         assert_eq!(irc_lines(&"é".repeat(300)).len(), 2);
+        // Nobody on Discord writes the server's lines or a CTCP request.
+        assert_eq!(
+            irc_lines("hi\r:backcord NOTICE ann :x\r\n\u{1}VERSION\u{1}"),
+            ["hi", ":backcord NOTICE ann :x", "VERSION"]
+        );
         assert_eq!(from_irc("\u{1}ACTION waves\u{1}"), "*waves*");
         assert_eq!(Config::of("", "", "500").history, 100);
         assert_eq!(Config::of("7000", "", "").port, 7000);

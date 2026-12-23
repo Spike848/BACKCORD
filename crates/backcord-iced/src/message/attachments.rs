@@ -90,11 +90,17 @@ fn cells<'a>(
     let pointed = own && ctx.pointed.message.as_deref() == Some(message.item.as_str());
     for &(at, cell) in &gallery.cells {
         let attachment = &message.attachments[at];
-        let covered = covered(ctx, message, at);
-        let shot = ctx.shot(
-            Shot::new(attachment.preview.as_ref(), cell.size())
-                .radius(CELL_RADIUS)
-                .covered(covered),
+        let cover = cover(ctx, message, at);
+        let covered = cover.is_some();
+        // Viewed large, it goes back here as it closes.
+        let shot: Element<'a, Message> = crate::widgets::ghost::place(
+            ctx.shot(
+                Shot::new(attachment.preview.as_ref(), cell.size())
+                    .placeholder(attachment.placeholder.as_ref())
+                    .radius(CELL_RADIUS)
+                    .cover(cover)
+                    .comes(&(&message.id, at)),
+            ),
         );
         let mut shot: Element<'a, Message> = if covered {
             pressed(ctx, index, message, at, shot)
@@ -402,27 +408,90 @@ pub(crate) fn sticker_id(url: &str) -> Option<&str> {
     (!id.is_empty() && id.chars().all(|c| c.is_ascii_digit())).then_some(id)
 }
 
-/// Whether a message's attachment `at` is a spoiler not yet uncovered.
+/// What the account's content filters do with a message's `attachment`:
+/// nothing with one's own. It's in `room`, or the open conversation.
+fn filtered(
+    ctx: crate::ctx::Ctx<'_>,
+    room: Option<&str>,
+    message: &ChatMessage,
+    attachment: &Attachment,
+) -> Option<media::Cover> {
+    use backcord_core::chat::privacy::Redaction;
+    if message.own {
+        return None;
+    }
+    let author = backcord_core::discord::sender_user(&message.sender).unwrap_or_default();
+    let redaction = match room {
+        Some(room) => ctx.state.redaction_in(room, author, attachment.sensitive),
+        None => ctx.state.redaction(author, attachment.sensitive),
+    };
+    match redaction {
+        Redaction::Show => None,
+        Redaction::Blur => Some(media::Cover::Sensitive),
+        Redaction::Block => Some(media::Cover::Blocked),
+    }
+}
+
+/// Blur NSFW: whether it covers every picture of `room`, or of the open
+/// conversation: an age-restricted channel's.
+fn blurred_room(ctx: crate::ctx::Ctx<'_>, room: Option<&str>) -> bool {
+    ctx.layout.prefs.blur_nsfw.unwrap_or(false)
+        && room
+            .or(ctx.state.selected.as_deref())
+            .is_some_and(|room| ctx.app.channel_nsfw(room))
+}
+
+/// What a message's picture shows under where a click can't take it off,
+/// as in a list or a link's card: whatever would cover it in its own
+/// `room`'s timeline (the open conversation's without one).
+pub fn cover_in_list(
+    ctx: crate::ctx::Ctx<'_>,
+    room: Option<&str>,
+    message: &ChatMessage,
+    attachment: &Attachment,
+) -> Option<media::Cover> {
+    let spoilers = crate::message::spoilers_shown(
+        &ctx.layout.prefs,
+        ctx.app,
+        room.or(ctx.state.selected.as_deref()),
+    );
+    filtered(ctx, room, message, attachment).or_else(|| {
+        ((attachment.spoiler && !spoilers) || blurred_room(ctx, room) || triggered(ctx, attachment))
+            .then_some(media::Cover::Spoiler)
+    })
+}
+
+/// Whether a message's attachment `at` is hidden: a spoiler or sensitive,
+/// and not yet uncovered.
 pub fn covered(ctx: crate::ctx::Ctx<'_>, message: &ChatMessage, at: usize) -> bool {
+    cover(ctx, message, at).is_some()
+}
+
+/// What hides a message's attachment `at`: one click takes a spoiler's
+/// cover and a filter's off together, but never a block.
+pub fn cover(ctx: crate::ctx::Ctx<'_>, message: &ChatMessage, at: usize) -> Option<media::Cover> {
+    let filtered = filtered(ctx, None, message, &message.attachments[at]);
+    if filtered == Some(media::Cover::Blocked) {
+        return filtered;
+    }
     // Blur NSFW: in an age-restricted channel every picture is covered too.
-    let nsfw = ctx.layout.prefs.blur_nsfw.unwrap_or(false)
-        && ctx
-            .state
-            .selected
-            .as_deref()
-            .is_some_and(|room| ctx.app.channel_nsfw(room));
-    ((message.attachments[at].spoiler && !ctx.spoilers_shown())
-        || nsfw
-        || triggered(ctx, &message.attachments[at]))
-        && !ctx
-            .lanes
-            .timeline
-            .revealed
-            .contains(&reveal_key(&message.item, at))
+    let nsfw = blurred_room(ctx, None);
+    let spoiler = message.attachments[at].spoiler
+        && !ctx.spoilers_shown()
+        && !crate::components::shown_with_card(ctx, message, message.attachments[at].placement);
+    let covered = spoiler || nsfw || triggered(ctx, &message.attachments[at]);
+    filtered
+        .or_else(|| covered.then_some(media::Cover::Spoiler))
+        .filter(|_| {
+            !ctx.lanes
+                .timeline
+                .revealed
+                .contains(&reveal_key(&message.item, at))
+        })
 }
 
 /// A message's picture `at`, drawn as `shot`: while covered a click
-/// uncovers it; else a click shows it large, and a right click opens the
+/// uncovers it, unless the filters block it; else a click shows it large, and a right click opens the
 /// message's menu with the picture's rows.
 pub fn pressed<'a>(
     ctx: crate::ctx::Ctx<'a>,
@@ -431,7 +500,21 @@ pub fn pressed<'a>(
     at: usize,
     shot: Element<'a, Message>,
 ) -> Element<'a, Message> {
-    if covered(ctx, message, at) {
+    let cover = cover(ctx, message, at);
+    if cover == Some(media::Cover::Blocked) {
+        iced::widget::tooltip(
+            shot,
+            crate::controls::tip(
+                ctx.look.theme,
+                backcord_iced_kit::i18n::tr(
+                    "Blocked by your sensitive content filters, in Settings, Content & Social",
+                ),
+            ),
+            iced::widget::tooltip::Position::Top,
+        )
+        .gap(6)
+        .into()
+    } else if cover.is_some() {
         mouse_area(shot)
             .on_press(Message::Timeline(crate::timeline::Event::Reveal(
                 ctx.row_item(index),
@@ -511,7 +594,27 @@ pub(super) fn stickers<'a>(
         let side = crate::mp1::sticker_size(&ctx.layout.prefs);
         let size = Size::new(side, side);
         let shown = match attachment.preview.as_ref() {
-            Some(picture) => ctx.shot(Shot::new(Some(picture), size).fit(Fit::Contain).bare()),
+            Some(picture) => ctx.shot(
+                Shot::new(Some(picture), size)
+                    .fit(Fit::Contain)
+                    .bare()
+                    .comes(&(&message.id, index)),
+            ),
+            // One whose picture can't come says which it was.
+            None if attachment.preview_failed => stack![
+                ctx.shot(Shot::new(None, size).radius(12.0)),
+                container(
+                    text(backcord_core::security::shown_name(&attachment.name))
+                        .size(14)
+                        .color(ctx.look.theme.muted)
+                        .align_x(Alignment::Center)
+                        .wrapping(text::Wrapping::WordOrGlyph),
+                )
+                .padding(8)
+                .center(Length::Fill)
+                .clip(true),
+            ]
+            .into(),
             None => ctx.shot(Shot::new(None, size).radius(12.0)),
         };
         // A click opens its card under it.
@@ -546,23 +649,18 @@ pub fn file_card<'a>(
         (_, _, Some(size)) => size,
         _ => String::new(),
     };
-    // Suspicious Files, in Security: the name as it really reads, with no
-    // hidden characters turning it around, and why it may be harmful.
+    // Suspicious Files, in Security: why it may be harmful. The name always
+    // shows as it really reads, no hidden character turning it around.
     let warning = backcord_core::security::file_warnings()
         .then(|| backcord_core::security::file_warning(&attachment.name))
         .flatten();
-    let name: Element<'a, Message> = match warning {
-        Some(_) => text(backcord_core::security::shown_name(&attachment.name).into_owned())
-            .font(MEDIUM)
-            .color(theme.danger)
-            .wrapping(text::Wrapping::None)
-            .into(),
-        None => text(attachment.name.as_str())
-            .font(MEDIUM)
-            .color(theme.text)
-            .wrapping(text::Wrapping::None)
-            .into(),
-    };
+    let name = text(backcord_core::security::shown_name(&attachment.name))
+        .font(MEDIUM)
+        .color(match warning {
+            Some(_) => theme.danger_text,
+            None => theme.text,
+        })
+        .wrapping(text::Wrapping::None);
     let mut words = column![name];
     if let Some(warning) = warning {
         use backcord_core::security::FileWarning;
@@ -581,7 +679,7 @@ pub fn file_card<'a>(
         words = words.push(
             text(backcord_iced_kit::i18n::tr(why))
                 .size(12)
-                .color(theme.danger)
+                .color(theme.danger_text)
                 .wrapping(text::Wrapping::WordOrGlyph),
         );
     }
@@ -642,9 +740,12 @@ pub fn file_card<'a>(
             .size(32.0, 20),
     );
     let card: Element<'a, Message> = match previewing {
-        Some(preview) => column![card, file_preview(ctx, &attachment.name, preview)]
-            .spacing(10)
-            .into(),
+        Some(preview) => column![
+            card,
+            file_preview(ctx, item, index, &attachment.name, preview)
+        ]
+        .spacing(10)
+        .into(),
         None => card.into(),
     };
     let ground = crate::mq10::glass_card(theme, theme.sidebar);
@@ -667,12 +768,29 @@ pub fn file_card<'a>(
 
 /// The most lines of a text file its card shows; more scroll.
 const PREVIEW_LINES: usize = 100;
+/// How many of them its box shows at once.
+const PREVIEW_ROWS: usize = 15;
+
+/// A previewed page's image, the same one each view: one made anew each time
+/// had the renderer take in the whole page again on every redraw.
+fn page_handle(
+    ctx: crate::ctx::Ctx<'_>,
+    page: &std::sync::Arc<chat::Picture>,
+) -> iced::advanced::image::Handle {
+    ctx.pictures
+        .previews
+        .borrow_mut()
+        .get(page, crate::pictures::shared)
+}
 
 /// A text file's first lines under its card, coloured as a code block in
 /// its language is, as Discord's client previews them; or while they
-/// load, or why there are none.
+/// load, or why there are none. View whole file opens the rest
+/// (`file_view.rs`).
 fn file_preview<'a>(
     ctx: crate::ctx::Ctx<'a>,
+    item: &str,
+    index: usize,
     name: &str,
     preview: &'a backcord_core::application::FilePreview,
 ) -> Element<'a, Message> {
@@ -697,7 +815,7 @@ fn file_preview<'a>(
             let mut shown = column![].spacing(8);
             for page in pages {
                 shown = shown.push(
-                    iced::widget::image(crate::pictures::shared(page))
+                    iced::widget::image(page_handle(ctx, page))
                         .width(Length::Shrink)
                         .content_fit(iced::ContentFit::ScaleDown),
                 );
@@ -708,7 +826,7 @@ fn file_preview<'a>(
             let mut shown = column![].spacing(8);
             for page in pages {
                 shown = shown.push(
-                    iced::widget::image(crate::pictures::shared(page))
+                    iced::widget::image(page_handle(ctx, page))
                         .width(Length::Fill)
                         .content_fit(iced::ContentFit::ScaleDown),
                 );
@@ -731,11 +849,13 @@ fn file_preview<'a>(
             .into();
         }
     };
-    // Up to its hundredth line; the highlighter reads only those.
-    let end = text_shown
+    // Up to its hundredth line, and no more than the highlighter takes,
+    // which reads only those each time the card is drawn.
+    let most = text_shown.floor_char_boundary(crate::highlight::MOST);
+    let end = text_shown[..most]
         .match_indices('\n')
         .nth(PREVIEW_LINES - 1)
-        .map_or(text_shown.len(), |(at, _)| at);
+        .map_or(most, |(at, _)| at);
     let shown = &text_shown[..end];
     let language = name.rsplit_once('.').map_or("", |(_, extension)| extension);
     let spans: Vec<_> = crate::highlight::stretches(language, shown)
@@ -757,9 +877,9 @@ fn file_preview<'a>(
                 vertical: Default::default(),
                 horizontal: Default::default(),
             })
-            .height((lines.min(15) as f32 * 18.0 + 16.0 + 10.0).min(296.0))
+            .height((lines.min(PREVIEW_ROWS) as f32 * 18.0 + 16.0 + 10.0).min(296.0))
     ];
-    if cut || end < text_shown.len() {
+    if cut {
         body = body.push(
             text(backcord_iced_kit::i18n::tr(
                 "The file goes on: save it to read the rest.",
@@ -768,20 +888,39 @@ fn file_preview<'a>(
             .color(theme.muted),
         );
     }
+    // More than its box shows opens whole, in a dialog.
+    let whole = (lines > PREVIEW_ROWS || end < text_shown.len()).then(|| {
+        crate::controls::action(
+            theme,
+            backcord_iced_kit::i18n::tr("View whole file"),
+            crate::controls::Kind::Ghost,
+            Some(Message::FileView(crate::file_view::Event::Open(
+                item.to_owned(),
+                index,
+            ))),
+        )
+        .small()
+    });
     // Copy File Contents: what the preview holds, to the clipboard.
-    if ctx.layout.prefs.copy_file_contents.unwrap_or(true) {
+    let copy = ctx
+        .layout
+        .prefs
+        .copy_file_contents
+        .unwrap_or(true)
+        .then(|| {
+            ctx.look
+                .icon_button(
+                    Icon::Copy,
+                    backcord_iced_kit::i18n::tr("Copy"),
+                    Message::FileView(crate::file_view::Event::Copy(item.to_owned(), index)),
+                )
+                .size(28.0, 18)
+        });
+    if whole.is_some() || copy.is_some() {
         body = body.push(
-            container(
-                ctx.look
-                    .icon_button(
-                        Icon::Copy,
-                        backcord_iced_kit::i18n::tr("Copy"),
-                        Message::Timeline(crate::timeline::Event::CopyCode(text_shown.to_owned())),
-                    )
-                    .size(28.0, 18),
-            )
-            .width(Length::Fill)
-            .align_x(Alignment::End),
+            row![container(row![].push(whole)).width(Length::Fill)]
+                .push(copy)
+                .align_y(Alignment::Center),
         );
     }
     let sunken = theme.sunken;

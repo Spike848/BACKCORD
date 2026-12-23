@@ -216,6 +216,10 @@ pub struct Server {
     /// [`crate::marked::MarkedServer::follows_only`].
     #[serde(default)]
     pub community: bool,
+    /// New members agree to its rules before talking
+    /// (`MEMBER_VERIFICATION_GATE_ENABLED`).
+    #[serde(default)]
+    pub rules_gate: bool,
     /// Discord gave it VIP voice servers (`VIP_REGIONS`), which let its
     /// voice channels take the highest bitrate whatever its boosts.
     #[serde(default)]
@@ -224,6 +228,10 @@ pub struct Server {
     /// channel list.
     #[serde(default)]
     pub server_guide: bool,
+    /// Its onboarding is on (`GUILD_ONBOARDING`): its channel list opens
+    /// Channels & Roles rather than Browse Channels.
+    #[serde(default)]
+    pub onboarding: bool,
     /// Its boosts unlock a Server Tag (`GUILD_TAGS`), which its settings'
     /// Server Tag page makes and changes.
     #[serde(default)]
@@ -235,6 +243,9 @@ pub struct Server {
     /// The channel its rules are in, from `rules_channel_id`.
     #[serde(default)]
     pub rules_channel: Option<String>,
+    /// Its Custom Invite Link's code (`vanity_url_code`), when it has one.
+    #[serde(default)]
+    pub vanity: Option<String>,
     /// Its inactive voice channel, from `afk_channel_id`, which Discord's
     /// server list leaves out of who is in voice.
     #[serde(default)]
@@ -542,6 +553,9 @@ pub struct Channel {
     /// Age-restricted, as its `nsfw` says.
     #[serde(default)]
     pub nsfw: bool,
+    /// Marked as a spoiler, hidden until it's opened.
+    #[serde(default)]
+    pub spoiler: bool,
     /// Obfuscated: one this account can't see, which Discord sends with
     /// [`OBFUSCATED_NAME`] and little else. Its name, when it isn't that,
     /// is what BACKCORD saw before.
@@ -553,6 +567,8 @@ pub struct Channel {
 pub const OBFUSCATED_NAME: &str = "___hidden___";
 /// The channel flag an obfuscated channel carries.
 const CHANNEL_OBFUSCATED: u64 = 1 << 17;
+/// The channel flag of a spoiler channel.
+const CHANNEL_SPOILER: u64 = 1 << 21;
 
 /// A name worth keeping: one Discord gave in the clear.
 fn real_name(name: &str) -> bool {
@@ -1088,10 +1104,10 @@ impl Server {
                 Access::Join
             };
         }
-        let act = if self.text_channels.iter().any(|text| text.id == channel.id) {
-            SEND_MESSAGES
-        } else {
+        let act = if self.is_voice(channel) {
             CONNECT
+        } else {
+            SEND_MESSAGES
         };
         if permissions & VIEW_CHANNEL == 0 {
             Access::Hidden
@@ -1099,6 +1115,19 @@ impl Server {
             Access::Locked
         } else {
             Access::Join
+        }
+    }
+
+    /// Whether `channel` is a voice or stage channel, by its type: every
+    /// channel is asked for its marks, and looking each up in the lists cost
+    /// a server of 500 channels a quarter of a million comparisons. One kept
+    /// from before types were is looked up.
+    fn is_voice(&self, channel: &Channel) -> bool {
+        match channel.channel_type.map(u64::from) {
+            Some(GUILD_VOICE | GUILD_STAGE_VOICE) => true,
+            Some(_) => false,
+            None if channel.thread.is_some() => false,
+            None => self.text_channels.iter().all(|text| text.id != channel.id),
         }
     }
 
@@ -1114,12 +1143,8 @@ impl Server {
         if everyone.is_some_and(|overwrite| overwrite.deny & VIEW_CHANNEL != 0) {
             return true;
         }
-        let voice = self
-            .voice_channels
-            .iter()
-            .any(|voice| voice.id == channel.id);
         // Without the server's roles, @everyone is taken to connect.
-        voice
+        self.is_voice(channel)
             && self.roles.get(&self.id).is_some_and(|base| {
                 let connects =
                     everyone.map_or(*base, |overwrite| *base & !overwrite.deny | overwrite.allow);
@@ -1219,20 +1244,24 @@ impl Server {
     /// and topics `earlier` knew them by, from before this account lost
     /// sight of them or Discord began obfuscating them.
     pub fn keep_names(&mut self, earlier: &Server) {
-        let known = |id: &str| {
-            earlier
-                .text_channels
-                .iter()
-                .chain(&earlier.voice_channels)
-                .find(|known| known.id == id && real_name(&known.name))
-        };
+        // By id, made once a channel needs it: a large server hides hundreds.
+        let mut known: Option<HashMap<&str, &Channel>> = None;
         for channel in self
             .text_channels
             .iter_mut()
             .chain(self.voice_channels.iter_mut())
             .filter(|channel| channel.obfuscated && !real_name(&channel.name))
         {
-            if let Some(known) = known(&channel.id) {
+            let known = known.get_or_insert_with(|| {
+                earlier
+                    .text_channels
+                    .iter()
+                    .chain(&earlier.voice_channels)
+                    .filter(|known| real_name(&known.name))
+                    .map(|known| (known.id.as_str(), known))
+                    .collect()
+            });
+            if let Some(known) = known.get(channel.id.as_str()) {
                 channel.name.clone_from(&known.name);
                 if channel.topic.is_none() {
                     channel.topic.clone_from(&known.topic);
@@ -2079,8 +2108,10 @@ pub fn server(guild: &Value) -> Option<Server> {
         forwarding_disabled: has("FORWARDING_DISABLED"),
         verified: has("VERIFIED") || has("PARTNERED"),
         community: has("COMMUNITY"),
+        rules_gate: has("MEMBER_VERIFICATION_GATE_ENABLED"),
         vip: has("VIP_REGIONS"),
         server_guide: has("GUILD_SERVER_GUIDE"),
+        onboarding: has("GUILD_ONBOARDING"),
         guild_tags: has("GUILD_TAGS"),
         official_color: guild["official_message_color"]
             .as_u64()
@@ -2089,6 +2120,11 @@ pub fn server(guild: &Value) -> Option<Server> {
         rules_channel: guild["rules_channel_id"]
             .as_str()
             .or_else(|| guild["properties"]["rules_channel_id"].as_str())
+            .map(str::to_owned),
+        vanity: guild["vanity_url_code"]
+            .as_str()
+            .or_else(|| guild["properties"]["vanity_url_code"].as_str())
+            .filter(|code| !code.is_empty())
             .map(str::to_owned),
         afk_channel: guild["afk_channel_id"]
             .as_str()
@@ -2298,11 +2334,14 @@ impl Server {
         self.forwarding_disabled = update.forwarding_disabled;
         self.verified = update.verified;
         self.community = update.community;
+        self.rules_gate = update.rules_gate;
         self.vip = update.vip;
         self.server_guide = update.server_guide;
+        self.onboarding = update.onboarding;
         self.guild_tags = update.guild_tags;
         self.official_color = update.official_color;
         self.rules_channel = update.rules_channel;
+        self.vanity = update.vanity;
         self.afk_channel = update.afk_channel;
         // A GUILD_UPDATE may leave these out; that isn't zero boosts.
         let given = |name: &str| !data[name].is_null() || !data["properties"][name].is_null();
@@ -2501,6 +2540,7 @@ fn parse_channel(channel: &Value) -> Option<Channel> {
         stage: channel["type"].as_u64() == Some(GUILD_STAGE_VOICE),
         media: channel["type"].as_u64() == Some(GUILD_MEDIA),
         nsfw: channel["nsfw"].as_bool().unwrap_or(false),
+        spoiler: channel["flags"].as_u64().unwrap_or_default() & CHANNEL_SPOILER != 0,
         archive_after: channel["default_auto_archive_duration"]
             .as_u64()
             .and_then(|minutes| u16::try_from(minutes).ok())
@@ -2521,12 +2561,26 @@ fn parse_channel(channel: &Value) -> Option<Channel> {
 }
 
 /// The name Discord shows for a user object: their display name, else their
-/// username.
+/// username, also when nothing of the display name shows ([`blank_name`]).
 pub fn display_name(user: &Value) -> Option<&str> {
     user["global_name"]
         .as_str()
-        .filter(|name| !name.is_empty())
+        .filter(|name| !blank_name(name))
         .or_else(|| user["username"].as_str())
+}
+
+/// Whether nothing of a name shows: none at all, spaces, and the characters
+/// that draw nothing, such as the Hangul filler people write an invisible
+/// name with.
+pub fn blank_name(name: &str) -> bool {
+    name.chars().all(|letter| {
+        letter.is_whitespace()
+            || matches!(letter,
+                '\u{ad}' | '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+                | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{206f}'
+                | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}'
+                | '\u{ffa0}' | '\u{e0000}'..='\u{e0fff}')
+    })
 }
 
 /// Discord's CDN, or the test server.
@@ -2546,9 +2600,18 @@ pub const STICKER_GIF: u64 = 4;
 
 /// A sticker's picture at the size Discord shows it in a message. Animated
 /// GIF stickers come from the media proxy; Lottie stickers are JSON from the
-/// CDN.
+/// CDN. Where previews are asked for sharper than they show
+/// ([`crate::message::picture_scale`]) it's twice that size, a sticker's
+/// own, and stays so until BACKCORD ends: the pictures are kept by address,
+/// so one that followed each zoom would download again.
 pub fn sticker(id: &str, format: u64) -> String {
-    sticker_at(id, format, crate::stickers::MESSAGE_SIZE)
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    static SHARP: AtomicBool = AtomicBool::new(false);
+    if crate::message::picture_scale() > 1.0 {
+        SHARP.store(true, Relaxed);
+    }
+    let size = crate::stickers::MESSAGE_SIZE * if SHARP.load(Relaxed) { 2 } else { 1 };
+    sticker_at(id, format, size)
 }
 
 /// Whether `url` is a sticker's, of any size, as [`sticker`] and
@@ -2561,7 +2624,7 @@ pub fn is_sticker(url: &str) -> bool {
     })
 }
 
-/// A sticker's picture at `size` pixels: the message shows it at 160, and
+/// A sticker's picture at `size` pixels: a message shows it at 160, and
 /// the picker's tiles at [`crate::stickers::TILE_SIZE`].
 pub fn sticker_at(id: &str, format: u64, size: u32) -> String {
     match format {
@@ -2634,7 +2697,14 @@ pub fn is_asset_svg(url: &str) -> bool {
     url.ends_with(".svg")
         && url
             .strip_prefix(cdn())
-            .is_some_and(|path| path.starts_with("/assets/content/"))
+            .and_then(|path| path.strip_prefix("/assets/content/"))
+            // One name in that folder: nothing that leads out of it, as
+            // `..` would, written plainly or escaped.
+            .is_some_and(|name| {
+                name.bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+                    && !name.contains("..")
+            })
 }
 
 pub fn server_icon(guild: &str, hash: &str) -> String {
@@ -2730,6 +2800,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_file_in_discords_assets_is_its_svg() {
+        let asset = |path: &str| is_asset_svg(&format!("{}{path}", cdn()));
+        assert!(asset("/assets/content/a1b2_c-3.svg"));
+        assert!(!asset("/assets/content/a1b2.png"));
+        assert!(!asset("/attachments/1/2/a.svg"));
+        assert!(!asset("/assets/content/../../attachments/1/2/a.svg"));
+        assert!(!asset("/assets/content/%2e%2e/a.svg"));
+        assert!(!asset("/assets/content/..\\a.svg"));
+        assert!(!is_asset_svg("https://example.com/assets/content/a.svg"));
+    }
+
+    #[test]
     fn preserves_exact_channel_types_for_component_filters() {
         for kind in [0, 2, 5, 10, 11, 12, 13, 15, 16] {
             let channel = parse_channel(&serde_json::json!({"id": "1", "type": kind})).unwrap();
@@ -2807,6 +2889,19 @@ mod tests {
             .map(|c| c.name.as_str())
             .collect();
         assert_eq!(names, ["Lounge", "Second"]);
+    }
+
+    #[test]
+    fn onboarding_goes_on_and_off_with_its_feature() {
+        let guild = |features: &[&str]| {
+            json!({"id": "10", "name": "Test",
+                   "properties": {"name": "Test", "features": features}})
+        };
+        let mut known = server(&guild(&["COMMUNITY", "GUILD_ONBOARDING"])).unwrap();
+        assert!(known.onboarding);
+        let off = guild(&["COMMUNITY"]);
+        known.take_properties(server(&off).unwrap(), &off);
+        assert!(known.community && !known.onboarding);
     }
 
     #[test]
@@ -2897,12 +2992,13 @@ mod tests {
     fn channels_say_what_their_icons_mark() {
         let guild = json!({
             "id": "10",
-            "properties": {"name": "Test", "rules_channel_id": "11", "afk_channel_id": "15"},
+            "properties": {"name": "Test", "rules_channel_id": "11", "afk_channel_id": "15",
+                           "vanity_url_code": "crew"},
             "roles": [{"id": "10", "name": "@everyone", "permissions": (VIEW_CHANNEL | CONNECT).to_string(), "position": 0}],
             "channels": [
                 {"id": "11", "name": "rules", "type": 0, "position": 0},
                 {"id": "12", "name": "news", "type": 5, "position": 1, "nsfw": true},
-                {"id": "13", "name": "art", "type": 16, "position": 2},
+                {"id": "13", "name": "art", "type": 16, "position": 2, "flags": 1 << 21},
                 {"id": "14", "name": "staff", "type": 0, "position": 3,
                  "permission_overwrites": [{"id": "10", "type": 0, "allow": "0", "deny": VIEW_CHANNEL.to_string()}]},
                 {"id": "15", "name": "Lounge", "type": 2, "position": 0,
@@ -2912,10 +3008,12 @@ mod tests {
         });
         let server = server(&guild).unwrap();
         assert_eq!(server.rules_channel.as_deref(), Some("11"));
+        assert_eq!(server.vanity.as_deref(), Some("crew"));
         assert_eq!(server.afk_channel.as_deref(), Some("15"));
         let channel = |id: &str| server.channel(id).unwrap();
         assert!(channel("12").announcement && channel("12").nsfw);
         assert!(channel("13").media && !channel("13").nsfw);
+        assert!(channel("13").spoiler && !channel("12").spoiler);
         assert!(channel("16").stage);
         let private: Vec<_> = ["11", "12", "13", "14", "15", "16"]
             .into_iter()
@@ -3585,6 +3683,20 @@ mod tests {
             display_name(&json!({"username": "ann", "global_name": null})),
             Some("ann")
         );
+    }
+
+    #[test]
+    fn a_display_name_that_draws_nothing_gives_way_to_the_username() {
+        for blank in ["", " ", "\u{3164}", "\u{200b}\u{2800} "] {
+            assert!(blank_name(blank), "{blank:?}");
+            assert_eq!(
+                display_name(&json!({"username": "ann", "global_name": blank})),
+                Some("ann"),
+                "{blank:?}"
+            );
+        }
+        assert!(!blank_name("\u{3164}Ann"));
+        assert!(!blank_name("アン"));
     }
 
     #[test]

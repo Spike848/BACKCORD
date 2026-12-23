@@ -59,7 +59,7 @@ do commands, run in order; the first error stops the rest:
   type TEXT (US layout letters, digits and common punctuation)
   sleep SECONDS | pid
   shot NAME [X Y W H]   saves .local/ui-session/shots/NAME.png, cropped if asked
-  pick avatar|banner|icon|server-banner|splash|role-icon|emoji|sticker|backdrop|home-icon PATH
+  pick avatar|banner|icon|server-banner|splash|role-icon|webhook|emoji|sticker|backdrop|home-icon PATH
       chooses the picture in the profile editor, or a server's icon, banner,
       invite background, open role's icon, new emoji or new sticker in its
       settings, as the file chooser would; PATH as for stage
@@ -236,7 +236,8 @@ def start(args):
                                     'build': not (args.bin or args.no_build)}))
     driver = ['python3', 'testing/ui_session.py', '--state', str(STATE), '--bin', str(STATE / 'backcord'),
               '--size', args.size, '--renderer', args.renderer,
-              *(['--discord', '--fake-args', args.fake_args] if args.discord else []),
+              # Joined, as one argument alone, such as --voice, would read as this script's own.
+              *(['--discord', f'--fake-args={args.fake_args}'] if args.discord else []),
               *(['--tray', str(STATE / 'tray-host')] if args.tray else []),
               '--record', str(STATE / 'record-host'),
               *(['--cursor', str(args.cursor)] if args.cursor else []), '--', *backcord_args]

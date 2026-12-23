@@ -1,6 +1,7 @@
-//! Members and Invites, with Discord's words: Members lists the server's
-//! members a page at a time, found by name or id once the typing stops,
-//! each row opening its member's profile and its More Options their menu;
+//! Members and Invites, with Discord's words: Members is a table of the
+//! server's members a page at a time, found by name or id once the typing
+//! stops and narrowed from its columns' headings, each row opening its
+//! member's profile and its More Options their menu;
 //! Invites lists the server's invites counting down, each revoked from its
 //! row, with Security Actions' pause.
 
@@ -9,15 +10,15 @@ use std::time::Duration;
 
 use backcord_core::{
     application::{
-        Action, InviteInput, InvitesPage, MEMBER_PAGE_SIZES, MEMBER_SORTS, MemberInput,
-        MembersPage, PAUSE_HOURS, ServerSettings,
+        Action, InviteInput, InvitesPage, MEMBER_PAGE_SIZES, MemberInput, MembersPage, PAUSE_HOURS,
+        ServerSettings,
     },
     chat::{JoinMethod, ListedMember, Permission, ServerRole},
     clock,
 };
 use iced::{
-    Alignment, Color, Element, Length, Padding, Task,
-    widget::{Space, button, column, container, row, text, tooltip},
+    Alignment, Color, Element, Font, Length, Padding, Task,
+    widget::{Space, button, column, container, row, stack, text, tooltip},
 };
 
 use super::View;
@@ -28,10 +29,11 @@ use crate::{
     ctx::{Ctx, Cx, Request},
     dialog,
     elide::elide,
-    fonts::{BOLD, SEMIBOLD},
+    fonts::{MEDIUM, SEMIBOLD},
     form,
     pictures::Icon,
-    style::{faded, rounded, scrollbar},
+    popover::{Popover, Side, Width},
+    style::{edge, faded, rounded, scrollbar},
     sync::Scroll,
     theme::Theme,
     widgets::{Hover, RightPress, Rows},
@@ -39,45 +41,51 @@ use crate::{
 
 /// A member's and an invite's row, and the avatars in them.
 const ROW: f32 = 56.0;
+const INVITE_ROW: f32 = 62.0;
 const MEMBER_AVATAR: f32 = 32.0;
 const INVITE_AVATAR: f32 = 24.0;
 /// Discord's client searches once the typing stops this long.
 const SETTLE: Duration = Duration::from_millis(300);
-/// The sort's dropdown (the search field fills the rest), and the
-/// footer's page size.
-const SORT: f32 = 200.0;
-const HEAD_HEIGHT: f32 = 40.0;
+/// Members' search field, and the footer's page size.
+const SEARCH: f32 = 200.0;
+const SEARCH_HEIGHT: f32 = 32.0;
 const PAGE_SIZE: f32 = 80.0;
-/// The More Options and Remove buttons, and their glyphs.
-const BUTTON: f32 = 32.0;
-const BUTTON_GLYPH: u32 = 18;
+/// The round buttons at a row's end, and their glyphs.
+pub(super) const BUTTON: f32 = 28.0;
+pub(super) const BUTTON_GLYPH: u32 = 18;
+/// What's between two of a row's buttons.
+const BUTTON_GAP: f32 = 8.0;
 /// A signal's icon.
-const SIGNAL: u32 = 18;
-/// A role chip's height and its dot.
+const SIGNAL: u32 = 20;
+/// A role chip's height and its dot, and the list of a member's roles.
 const CHIP: f32 = 24.0;
 const CHIP_DOT: f32 = 10.0;
+const ROLE_LIST: f32 = 220.0;
 /// How much an invite's row shows while invites are paused.
-const PAUSED: f32 = 0.5;
+const PAUSED: f32 = 0.8;
 /// The Security Actions dialog's width.
 const SECURITY: f32 = 480.0;
-/// Members' columns' shares, as Discord's grow: name, member since, joined
-/// Discord, join method, roles, signals.
-const MEMBER_COLUMNS: [(&str, u16); 6] = [
-    ("NAME", 6),
-    ("MEMBER SINCE", 4),
-    ("JOINED DISCORD", 4),
-    ("JOIN METHOD", 4),
-    ("ROLES", 4),
-    ("SIGNALS", 2),
-];
-const JOIN_COLUMN: usize = 3;
-/// Invites' columns' shares, as Discord's grow 4, 3, 1, 2 and 2.
+/// The corners of the card a table is in.
+const CARD: f32 = 12.0;
+/// The most pages the footer names at once.
+const PAGER: usize = 7;
+/// A page at least this wide has room for every one of a table's parts;
+/// one under it leaves a member's View Profile to the row's own click.
+const ROOMY: f32 = 800.0;
+/// Members' columns' shares: name, member since, joined Discord, join
+/// method, roles, signals; and theirs on a page with less room, where the
+/// headings take what they need first.
+pub(super) const MEMBER_COLUMNS: [u16; 6] = [20, 17, 17, 14, 19, 11];
+const MEMBER_COLUMNS_TIGHT: [u16; 6] = [18, 18, 20, 17, 17, 12];
+pub(super) const JOIN_COLUMN: usize = 3;
+/// Invites' columns' shares, near Discord's 4, 3, 1, 2 and 2, with
+/// room for "Bypass Join Applications" and a countdown.
 const INVITE_COLUMNS: [(&str, u16); 5] = [
-    ("INVITER", 4),
-    ("INVITE CODE", 3),
-    ("USES", 1),
-    ("EXPIRES", 2),
-    ("ROLES", 2),
+    ("Inviter", 8),
+    ("Invite Code", 8),
+    ("Uses", 2),
+    ("Expires", 5),
+    ("Roles", 5),
 ];
 /// The page sizes' and pauses' names.
 const PAGE_SIZES: [&str; 4] = ["12", "25", "50", "100"];
@@ -122,7 +130,7 @@ impl Local {
     }
 }
 
-fn local(event: Event) -> Message {
+pub(super) fn local(event: Event) -> Message {
     message(Settings::MemberLocal(event))
 }
 
@@ -166,13 +174,14 @@ pub fn invite_pictures(page: &InvitesPage) -> Vec<String> {
         .collect()
 }
 
-/// A column's heading, its share of the row.
-fn heading<'a>(theme: &Theme, words: &'a str, size: u32, share: u16) -> Element<'a, Message> {
-    text(words)
-        .size(size)
-        .font(BOLD)
-        .color(theme.secondary)
-        .wrapping(text::Wrapping::None)
+/// A column's heading, its share of the row, cut where it doesn't fit.
+pub(super) fn heading<'a>(
+    words: &'a str,
+    size: f32,
+    ink: Color,
+    share: u16,
+) -> Element<'a, Message> {
+    container(elide(words).size(size).font(MEDIUM).color(ink))
         .width(Length::FillPortion(share))
         .into()
 }
@@ -180,54 +189,98 @@ fn heading<'a>(theme: &Theme, words: &'a str, size: u32, share: u16) -> Element<
 /// A cell of a row: one line, its share of the row.
 fn cell<'a>(
     words: impl Into<std::borrow::Cow<'a, str>>,
-    size: u32,
+    font: Font,
     ink: Color,
     share: u16,
 ) -> Element<'a, Message> {
-    container(elide(words).size(size).color(ink))
+    container(elide(words).size(14).font(font).color(ink))
         .width(Length::FillPortion(share))
         .into()
 }
 
-/// A row's cells laid out as its headings': 8 px in each side and apart,
-/// with the button at the end.
+/// A row's cells laid out as its headings': 8 px in each side and `gap`
+/// apart, with the buttons at the end.
 fn columns<'a>(
     cells: Vec<Element<'a, Message>>,
+    gap: f32,
     end: Element<'a, Message>,
 ) -> Element<'a, Message> {
     row(cells)
         .push(end)
-        .spacing(8)
+        .spacing(gap)
         .padding([0, 8])
         .align_y(Alignment::Center)
         .into()
 }
 
-/// The first of `held` among the server's roles, highest first, as a
-/// chip: its dot and name, then "+2" for more; `alpha` of it showing.
-fn role_chip<'a>(
+/// The card a table is in: its ground, its edge and round corners.
+pub(super) fn card<'a>(
     theme: &Theme,
-    held: &[String],
-    roles: &[ServerRole],
-    alpha: f32,
+    table: impl Into<Element<'a, Message>>,
+) -> iced::widget::Container<'a, Message> {
+    let (ground, line) = (theme.sunken, theme.line);
+    container(table)
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            border: edge(line, CARD),
+            ..rounded(ground, CARD)
+        })
+}
+
+/// A list's empty state: its mark over what it says.
+pub(super) fn empty<'a>(
+    mark: impl Into<Element<'a, Message>>,
+    words: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
-    let mut known = roles.iter().filter(|role| held.contains(&role.id));
-    let Some(first) = known.next() else {
-        return Space::new().into();
+    container(
+        column([mark.into(), words.into()])
+            .spacing(16)
+            .align_x(Alignment::Center),
+    )
+    .padding(40)
+    .center_x(Length::Fill)
+    .into()
+}
+
+/// Rows still to come: a round and two bars for each, faint.
+pub(super) fn placeholders<'a>(theme: &Theme) -> Element<'a, Message> {
+    let wash = theme.wash(0.08);
+    let bar = move |width: f32, height: f32| -> Element<'a, Message> {
+        container(Space::new().width(width).height(height))
+            .style(move |_| rounded(wash, height / 2.0))
+            .into()
     };
-    let more = known.count();
+    column((0..5).map(|index| {
+        container(
+            row![
+                bar(MEMBER_AVATAR, MEMBER_AVATAR),
+                column![bar(150.0 - 14.0 * index as f32, 12.0), bar(90.0, 10.0)].spacing(6),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        )
+        .padding([0, 16])
+        .center_y(ROW)
+        .into()
+    }))
+    .into()
+}
+
+/// A role as a chip: its dot and name, `alpha` of it showing. It keeps
+/// `room` of its row for what follows it.
+fn role_chip<'a>(theme: &Theme, role: &ServerRole, alpha: f32, room: f32) -> Element<'a, Message> {
     let wash = faded(theme.wash(0.08), alpha);
-    let dot = faded(role_colour(first.color.unwrap_or_default()), alpha);
-    let chip = container(
+    container(
         row![
-            container(Space::new().width(CHIP_DOT).height(CHIP_DOT))
-                .style(move |_| rounded(dot, CHIP_DOT / 2.0)),
-            text(first.name.clone())
+            role_dot(role, CHIP_DOT, alpha),
+            elide(role.name.clone())
                 .size(12)
+                .font(MEDIUM)
                 .color(faded(theme.text, alpha))
-                .wrapping(text::Wrapping::None),
+                .reserve(room),
         ]
         .spacing(4)
+        .width(Length::Shrink)
         .align_y(Alignment::Center),
     )
     .padding(Padding {
@@ -235,19 +288,92 @@ fn role_chip<'a>(
         right: 8.0,
         ..Padding::ZERO
     })
+    .width(Length::Shrink)
     .center_y(CHIP)
-    .clip(true)
-    .style(move |_| rounded(wash, 4));
-    let mut chip = row![chip].spacing(4).align_y(Alignment::Center);
-    if more > 0 {
-        chip = chip.push(
-            text(format!("+{more}"))
-                .size(12)
-                .font(SEMIBOLD)
-                .color(faded(theme.secondary, alpha)),
-        );
+    .style(move |_| rounded(wash, 4))
+    .into()
+}
+
+/// A role's dot, in its colour.
+pub(super) fn role_dot<'a>(role: &ServerRole, side: f32, alpha: f32) -> Element<'a, Message> {
+    let dot = faded(role_colour(role.color.unwrap_or_default()), alpha);
+    container(Space::new().width(side).height(side))
+        .style(move |_| rounded(dot, side / 2.0))
+        .into()
+}
+
+/// The square chip saying how many more roles there are.
+fn more_chip<'a>(theme: &Theme, more: usize, alpha: f32) -> Element<'a, Message> {
+    let wash = faded(theme.wash(0.08), alpha);
+    container(
+        text(format!("+{more}"))
+            .size(12)
+            .font(MEDIUM)
+            .color(faded(theme.text, alpha)),
+    )
+    .center(CHIP)
+    .style(move |_| rounded(wash, 4))
+    .into()
+}
+
+/// `held`, a role to a line: what "+2" opens, or says under the pointer.
+fn role_list<'a>(theme: &Theme, held: &[&ServerRole]) -> Element<'a, Message> {
+    let list = column(held.iter().map(|role| {
+        row![
+            role_dot(role, 12.0, 1.0),
+            text(role.name.clone())
+                .size(14)
+                .font(MEDIUM)
+                .color(theme.text),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into()
+    }))
+    .spacing(8)
+    .padding(4);
+    container(scroll_view(list))
+        .padding(8)
+        .max_height(320.0)
+        .style(controls::menu_panel(theme))
+        .into()
+}
+
+/// Those of the server's roles in `held`, highest first.
+fn held_roles<'r>(held: &[String], roles: &'r [ServerRole]) -> Vec<&'r ServerRole> {
+    roles
+        .iter()
+        .filter(|role| held.contains(&role.id))
+        .collect()
+}
+
+/// The footer's page numbers around `page` of `pages`, from 0, none where
+/// some are left out: the first, the last, and those by the one shown.
+fn page_numbers(page: usize, pages: usize) -> Vec<Option<usize>> {
+    if pages <= PAGER {
+        return (0..pages).map(Some).collect();
     }
-    chip.into()
+    let last = pages - 1;
+    // Five in a row where the page shown is by an end, else it and the two
+    // beside it.
+    if page < PAGER / 2 + 1 {
+        (0..5).map(Some).chain([None, Some(last)]).collect()
+    } else if page + PAGER / 2 + 1 > last {
+        [Some(0), None]
+            .into_iter()
+            .chain((last - 4..pages).map(Some))
+            .collect()
+    } else {
+        vec![
+            Some(0),
+            None,
+            Some(page - 1),
+            Some(page),
+            Some(page + 1),
+            None,
+            Some(last),
+        ]
+    }
 }
 
 /// How long ago, as Discord's Members words it: `account` for Joined
@@ -364,10 +490,35 @@ impl super::Screen {
     }
 }
 
+/// Where a member's row is and how it's laid out.
+struct Row {
+    /// Its place on the page.
+    index: usize,
+    now: u64,
+    /// The order chosen.
+    sort: u8,
+    selected: bool,
+    join_method: bool,
+    gives_roles: bool,
+    roomy: bool,
+    shares: [u16; 6],
+    gap: f32,
+}
+
+/// The room of a member's buttons.
+fn actions_width(roomy: bool) -> f32 {
+    if roomy {
+        2.0 * BUTTON + BUTTON_GAP
+    } else {
+        BUTTON
+    }
+}
+
 impl<'a> View<'a> {
-    /// Members: the search and the order, the columns' headings, the
-    /// members on the page (only those in view built), and the footer's
-    /// page size, count and pager.
+    /// Members: the search, the order and the ways to choose or prune over
+    /// the table, whose headings filter it; the members on the page (only
+    /// those in view built), and the footer's page size, count and pager.
+    /// The bar acting on those selected is at the foot.
     pub(super) fn members_page(
         self,
         core: &'a ServerSettings,
@@ -377,60 +528,55 @@ impl<'a> View<'a> {
         let theme = self.cx.look.theme;
         let app = &self.cx.app;
         let join_method = app.may(&core.server, Permission::ManageServer);
-        let search = controls::field(
-            theme,
-            "members-search",
-            backcord_iced_kit::i18n::tr("Search by username or id"),
-            &screen.people.typed,
-            false,
-            true,
-        )
-        .size(14)
-        .padding([10.9, 12.0])
-        .on_input(|typed| local(Event::Type(typed)))
-        .on_submit(local(Event::Enter));
-        let sort = form::dropdown(
-            MEMBER_SORTS
-                .iter()
-                .map(|name| backcord_iced_kit::i18n::tr(name).to_owned())
-                .collect(),
-            Some(usize::from(page.sort.max(1) - 1)),
-            screen.open == Some(Drop::MembersSort),
-            message(Settings::Drop(Drop::MembersSort)),
-            |index| member(MemberInput::Sort(index as u8 + 1)),
-        )
-        .width(SORT)
-        .height(HEAD_HEIGHT)
-        .view(self.cx.look);
+        let roomy = self.roomy();
+        let shares = if roomy {
+            MEMBER_COLUMNS
+        } else {
+            MEMBER_COLUMNS_TIGHT
+        };
+        let gap = if roomy { 8.0 } else { 4.0 };
         // Discord's prune takes Kick Members and Manage Server.
         let prunes = app.may(&core.server, Permission::Kick) && join_method;
-        // The list's name on its own line, as Discord's client has it: beside
-        // the search, sort and buttons it ran into them at ordinary widths.
-        let caption = text(if page.searched() {
+        let caption = elide(if page.searched() {
             backcord_iced_kit::i18n::tr("Search Results")
         } else {
             backcord_iced_kit::i18n::tr("Recent Members")
         })
-        .size(16)
-        .font(BOLD)
+        .size(14)
+        .font(MEDIUM)
         .color(theme.text);
-        let mut head = row![
-            search.width(Length::Fill),
-            sort,
-            action(
-                theme,
-                backcord_iced_kit::i18n::tr("Select by List"),
-                Kind::Plain,
-                Some(member(MemberInput::ListOpen)),
-            ),
-        ]
-        .spacing(12)
-        .align_y(Alignment::Center);
+        let mut head = row![container(caption).width(Length::Fill)]
+            .spacing(8)
+            .padding([8, 12])
+            .align_y(Alignment::Center);
+        if page.filters.any() {
+            head = head.push(
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Clear"),
+                    Kind::Ghost,
+                    Some(member(MemberInput::ClearFilters)),
+                )
+                .small(),
+            );
+        }
+        head = head
+            .push(self.member_search(screen))
+            .push(self.member_sort(page))
+            .push(
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Select by List"),
+                    Kind::Plain,
+                    Some(member(MemberInput::ListOpen)),
+                )
+                .small(),
+            );
         if prunes {
-            head = head.push(action(
+            head = head.push(super::selection::critical(
                 theme,
                 backcord_iced_kit::i18n::tr("Prune"),
-                Kind::Danger,
+                true,
                 Some(member(MemberInput::PruneOpen)),
             ));
         }
@@ -439,61 +585,57 @@ impl<'a> View<'a> {
             page.page_selected(),
             member(MemberInput::SelectPage),
         )];
-        cells.extend(
-            MEMBER_COLUMNS
-                .iter()
-                .enumerate()
-                .filter(|(index, _)| *index != JOIN_COLUMN || join_method)
-                .map(|(_, (words, share))| {
-                    heading(theme, backcord_iced_kit::i18n::tr(words), 11, *share)
-                }),
-        );
-        let headings = columns(cells, Space::new().width(BUTTON).into());
-        let mut parts = column![
-            form::title(theme, backcord_iced_kit::i18n::tr("Server Members")),
-            caption,
-            head,
-            self.member_filters(core, page),
-        ]
-        .spacing(form::GAP)
-        .height(Length::Fill);
-        if let Some(notice) = &page.notice {
-            parts = parts.push(super::selection::notice(self, notice));
-        }
-        if !page.selected.is_empty() {
-            parts = parts.push(self.selection_bar(core, page));
-        }
-        parts = parts.push(headings);
-        if page.indexing {
-            parts = parts.push(form::note(
-                theme,
-                backcord_iced_kit::i18n::tr(
-                    "Before searching, we need to index this server. Give us a bit.",
-                ),
-            ));
-        }
-        let shown = page.on_page();
-        if shown.is_empty() && page.fetching() {
-            let loading: Element<'a, Message> = if page.indexing {
-                Space::new().into()
+        cells.extend(self.member_headings(core, page, shares, roomy));
+        let end = heading(
+            if roomy {
+                backcord_iced_kit::i18n::tr("Actions")
             } else {
-                form::note(theme, backcord_iced_kit::i18n::tr("Loading..."))
-            };
-            parts = parts.push(container(loading).height(Length::Fill));
-        } else if shown.is_empty() {
-            parts = parts.push(
-                container(
+                ""
+            },
+            13.0,
+            theme.secondary,
+            1,
+        );
+        let headings = container(columns(
+            cells,
+            gap,
+            container(end).width(actions_width(roomy)).into(),
+        ))
+        .padding([4, 0]);
+        let mut table =
+            column![head, form::rule(theme), headings, form::rule(theme),].height(Length::Fill);
+        let shown = page.on_page();
+        if shown.is_empty() {
+            let body = if page.indexing {
+                empty(
+                    self.members_mark(),
+                    text(backcord_iced_kit::i18n::tr(
+                        "Before searching, we need to index this server. Give us a bit.",
+                    ))
+                    .size(16)
+                    .align_x(Alignment::Center)
+                    .color(theme.muted),
+                )
+            } else if page.fetching() {
+                placeholders(theme)
+            } else if let Some(why) = page.failed() {
+                self.unsent(why, member(MemberInput::Retry))
+            } else {
+                empty(
+                    self.members_mark(),
                     text(backcord_iced_kit::i18n::tr(
                         "No members match these search results.",
                     ))
                     .size(16)
-                    .color(theme.secondary),
+                    .align_x(Alignment::Center)
+                    .color(theme.muted),
                 )
-                .center(Length::Fill),
-            );
+            };
+            table = table.push(container(body).height(Length::Fill).clip(true));
         } else {
             let roles = app.server_roles(&core.server);
             let now = clock::now_ms();
+            let gives_roles = app.may(&core.server, Permission::ManageRoles);
             let (first, last) = in_view(page, &screen.people, self.cx.look.window.height);
             let mut rows = Rows::new(shown.len() as f32 * ROW);
             for (index, listed) in shown.iter().enumerate().take(last).skip(first) {
@@ -504,35 +646,153 @@ impl<'a> View<'a> {
                     self.listed_member_row(
                         listed,
                         &roles,
-                        join_method,
-                        now,
-                        page.is_selected(&listed.person.id),
+                        Row {
+                            index,
+                            now,
+                            sort: page.sort,
+                            selected: page.is_selected(&listed.person.id),
+                            join_method,
+                            gives_roles,
+                            roomy,
+                            shares,
+                            gap,
+                        },
                     ),
                 );
             }
-            parts = parts.push(
+            table = table.push(
                 scroll_view(rows)
                     .on_scroll(|viewport| local(Event::Scrolled(Scroll::of(viewport))))
                     .style(scrollbar(theme))
                     .height(Length::Fill),
             );
         }
-        parts.push(self.members_footer(page, screen)).into()
+        let mut parts = column![form::headline(
+            theme,
+            backcord_iced_kit::i18n::tr("Server Members")
+        )]
+        .spacing(16)
+        .height(Length::Fill);
+        if let Some(notice) = &page.notice {
+            parts = parts.push(super::selection::notice(self, notice));
+            if let Some(why) = &page.notice_why {
+                parts = parts.push(form::error(theme, backcord_iced_kit::i18n::t(why)));
+            }
+        }
+        // What's listed stays while Discord didn't send it again.
+        if let Some(why) = page.failed().filter(|_| !page.on_page().is_empty()) {
+            parts = parts.push(self.unsent_line(why, member(MemberInput::Retry)));
+        }
+        parts = parts
+            .push(card(theme, table).height(Length::Fill))
+            .push(self.members_footer(page, screen));
+        if !page.selected.is_empty() {
+            parts = parts.push(self.selection_bar(core, page));
+        }
+        parts.into()
+    }
+
+    /// Whether the page has room for every part of a table.
+    pub(super) fn roomy(self) -> bool {
+        crate::sheet::page_width(self.cx.look.window.width, true) >= ROOMY
+    }
+
+    /// A date and time in full, of Unix milliseconds: "Nov 30, 2026 15:04".
+    pub(super) fn date_time(self, ms: u64) -> String {
+        let seconds = ms / 1000;
+        format!(
+            "{} {}",
+            backcord_iced_kit::i18n::t(clock::profile_day(seconds)),
+            clock::time_on(seconds, self.cx.layout.prefs.twelve_hour_clock)
+        )
+    }
+
+    /// Members' search: its glass before what's typed, and an X emptying it.
+    fn member_search(self, screen: &'a Screen) -> Element<'a, Message> {
+        let look = self.cx.look;
+        let theme = look.theme;
+        let typed = &screen.people.typed;
+        let field = controls::field(
+            theme,
+            "members-search",
+            backcord_iced_kit::i18n::tr("Search by username or id"),
+            typed,
+            false,
+            true,
+        )
+        .size(14)
+        .padding(Padding {
+            top: 6.0,
+            right: 30.0,
+            bottom: 6.0,
+            left: 32.0,
+        })
+        .on_input(|typed| local(Event::Type(typed)))
+        .on_submit(local(Event::Enter))
+        .width(SEARCH);
+        let glass = container(look.glyph(Icon::Search, 16, theme.muted))
+            .padding([0, 10])
+            .center_y(Length::Fill);
+        let clear = (!typed.is_empty()).then(|| -> Element<'a, Message> {
+            let clear: Element<'a, Message> = look
+                .icon_button(
+                    Icon::X,
+                    backcord_iced_kit::i18n::tr("Clear"),
+                    local(Event::Type(String::new())),
+                )
+                .size(22.0, 14)
+                .into();
+            container(clear)
+                .padding([0, 5])
+                .align_right(Length::Fill)
+                .center_y(Length::Fill)
+                .into()
+        });
+        container(stack![field, glass].push(clear))
+            .center_y(SEARCH_HEIGHT)
+            .into()
+    }
+
+    /// The drawing of Members' empty states: people, and a glass over them.
+    fn members_mark(self) -> Element<'a, Message> {
+        let look = self.cx.look;
+        let theme = look.theme;
+        let (ground, accent, line) = (theme.raised, theme.accent, theme.sunken);
+        let lens = look
+            .glyph(Icon::Search, 18, theme.on_accent)
+            .boxed(38)
+            .style(move |_| container::Style {
+                border: iced::Border {
+                    color: line,
+                    width: 4.0,
+                    radius: 19.0.into(),
+                },
+                ..rounded(accent, 19)
+            });
+        stack![
+            look.glyph(Icon::Users, 48, theme.secondary)
+                .boxed(96)
+                .style(move |_| rounded(ground, 48)),
+            container(lens)
+                .align_right(Length::Fill)
+                .align_bottom(Length::Fill),
+        ]
+        .into()
     }
 
     /// A member: their avatar, name in their highest coloured role's
     /// colour and username, when they joined here and Discord, how, their
-    /// roles, Discord's safety signals, and More Options.
+    /// roles, Discord's safety signals, and View Profile and More Options.
     fn listed_member_row(
         self,
         listed: &'a ListedMember,
         roles: &[ServerRole],
-        join_method: bool,
-        now: u64,
-        selected: bool,
+        place: Row,
     ) -> Element<'a, Message> {
-        let theme = self.cx.look.theme;
+        let look = self.cx.look;
+        let theme = look.theme;
         let person = &listed.person;
+        let shares = place.shares;
         // Discord colours a name by its highest coloured role.
         let name_ink = roles
             .iter()
@@ -541,22 +801,42 @@ impl<'a> View<'a> {
             .map_or(theme.text, crate::style::hex);
         let mut names = column![
             elide(person.name.as_str())
-                .size(16)
-                .font(SEMIBOLD)
+                .size(14)
+                .font(MEDIUM)
                 .color(name_ink)
         ]
         .spacing(1);
         if let Some(username) = &person.username {
-            names = names.push(elide(username.as_str()).size(14).color(theme.secondary));
+            names = names.push(elide(username.as_str()).size(12).color(theme.secondary));
         }
         let created = person
             .id
             .parse::<u64>()
-            .map_or(now, |id| (id >> 22) + DISCORD_EPOCH);
+            .map_or(place.now, |id| (id >> 22) + DISCORD_EPOCH);
+        // When, as how long ago, with the date under the pointer; in the
+        // accent while the list is in its order.
+        let time = |at: u64, account: bool, sorted: bool, share: u16| -> Element<'a, Message> {
+            tooltip(
+                cell(
+                    ago(place.now.saturating_sub(at) / 1000, account),
+                    MEDIUM,
+                    if sorted {
+                        theme.accent
+                    } else {
+                        theme.secondary
+                    },
+                    share,
+                ),
+                controls::tip(theme, self.date_time(at)),
+                tooltip::Position::Top,
+            )
+            .gap(6)
+            .into()
+        };
         let mut cells = vec![
             super::selection::tick(
                 self,
-                selected,
+                place.selected,
                 member(MemberInput::Select(person.id.clone())),
             ),
             container(
@@ -567,49 +847,44 @@ impl<'a> View<'a> {
                 .spacing(10)
                 .align_y(Alignment::Center),
             )
-            .width(Length::FillPortion(MEMBER_COLUMNS[0].1))
+            .width(Length::FillPortion(shares[0]))
             .into(),
-            cell(
-                ago(now.saturating_sub(listed.joined) / 1000, false),
-                13,
-                theme.secondary,
-                MEMBER_COLUMNS[1].1,
-            ),
-            cell(
-                ago(now.saturating_sub(created) / 1000, true),
-                13,
-                theme.secondary,
-                MEMBER_COLUMNS[2].1,
-            ),
+            time(listed.joined, false, matches!(place.sort, 1 | 2), shares[1]),
+            time(created, true, matches!(place.sort, 3 | 4), shares[2]),
         ];
-        if join_method {
+        if place.join_method {
             let (join, unknown) = self::join_method(&listed.joined_by);
             cells.push(cell(
                 join,
-                13,
-                if unknown { theme.muted } else { theme.text },
-                MEMBER_COLUMNS[JOIN_COLUMN].1,
+                MEDIUM,
+                if unknown {
+                    theme.muted
+                } else {
+                    theme.secondary
+                },
+                shares[JOIN_COLUMN],
             ));
         }
         cells.push(
-            container(role_chip(theme, &listed.roles, roles, 1.0))
-                .width(Length::FillPortion(MEMBER_COLUMNS[4].1))
-                .clip(true)
+            container(self.member_roles_cell(listed, roles, &place))
+                .width(Length::FillPortion(shares[4]))
                 .into(),
         );
         let signal = |icon: Icon, ink: Color, tip: String| -> Element<'a, Message> {
             tooltip(
-                self.cx.look.glyph(icon, SIGNAL, ink),
+                look.glyph(icon, SIGNAL, ink),
                 controls::tip(theme, tip),
                 tooltip::Position::Top,
             )
             .gap(6)
             .into()
         };
-        let mut signals = row![].spacing(2).align_y(Alignment::Center);
+        let mut signals = row![]
+            .spacing(if place.roomy { 8 } else { 2 })
+            .align_y(Alignment::Center);
         if listed.unusual_dms {
             signals = signals.push(signal(
-                Icon::MessageCircle,
+                Icon::MessageCircleWarning,
                 theme.muted,
                 backcord_iced_kit::i18n::tr(
                     "Sent excessive DMs to non-friend server members in last 24 hrs",
@@ -617,24 +892,24 @@ impl<'a> View<'a> {
                 .to_owned(),
             ));
         }
-        if listed.timed_out_until > now {
-            let left = (listed.timed_out_until - now).div_ceil(1000);
+        if listed.timed_out_until > place.now {
+            let left = (listed.timed_out_until - place.now).div_ceil(1000);
             signals = signals.push(signal(
-                Icon::Clock,
+                Icon::ClockWarning,
                 theme.danger,
                 backcord_iced_kit::i18n::t(format!("Timed out for {}", time_left(left))),
             ));
         }
         if listed.spammer {
             signals = signals.push(signal(
-                Icon::TriangleAlert,
+                Icon::UserWarning,
                 theme.danger,
                 backcord_iced_kit::i18n::tr("Engaged in suspected spam activity").to_owned(),
             ));
         }
         if listed.quarantined {
             signals = signals.push(signal(
-                Icon::Shield,
+                Icon::MessageCircleX,
                 theme.muted,
                 backcord_iced_kit::i18n::tr(
                     "User can't talk in server until they change their member name",
@@ -644,27 +919,108 @@ impl<'a> View<'a> {
         }
         cells.push(
             container(signals)
-                .width(Length::FillPortion(MEMBER_COLUMNS[5].1))
+                .width(Length::FillPortion(shares[5]))
+                .clip(true)
                 .into(),
         );
-        let more: Element<'a, Message> = self
+        let round = |icon: Icon, label: &'static str, press: Event| -> Element<'a, Message> {
+            look.icon_button(icon, backcord_iced_kit::i18n::tr(label), local(press))
+                .size(BUTTON, BUTTON_GLYPH)
+                .fill(theme.raised)
+                .radius(BUTTON / 2.0)
+                .into()
+        };
+        let mut actions = row![].spacing(BUTTON_GAP).align_y(Alignment::Center);
+        if place.roomy {
+            actions = actions.push(round(
+                Icon::User,
+                "View Profile",
+                Event::Open(person.id.clone()),
+            ));
+        }
+        actions = actions.push(round(
+            Icon::EllipsisVertical,
+            "More Options",
+            Event::Menu(person.id.clone()),
+        ));
+        let id = person.id.as_str();
+        let face = button(
+            container(columns(
+                cells,
+                place.gap,
+                container(actions).width(actions_width(place.roomy)).into(),
+            ))
+            .center_y(Length::Fill),
+        )
+        .padding(0)
+        .width(Length::Fill)
+        .height(ROW)
+        .on_press(local(Event::Open(person.id.clone())))
+        .style(controls::lit_style(
+            place.selected.then(|| theme.wash(0.1)),
+            theme.wash(0.06),
+            8.0,
+        ));
+        RightPress::new(face, move |_| local(Event::Menu(id.to_owned()))).into()
+    }
+
+    /// A member's highest role, "+2" opening the list of them all, and
+    /// under the pointer the + that gives them another.
+    fn member_roles_cell(
+        self,
+        listed: &'a ListedMember,
+        roles: &[ServerRole],
+        place: &Row,
+    ) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let held = held_roles(&listed.roles, roles);
+        let more = held.len().saturating_sub(1);
+        let mut chips = row![]
+            .spacing(4)
+            .width(Length::Shrink)
+            .align_y(Alignment::Center);
+        if let Some(first) = held.first() {
+            let room = if more > 0 { CHIP + 4.0 } else { 0.0 };
+            chips = chips.push(role_chip(theme, first, 1.0, room));
+        }
+        if more > 0 {
+            let drop = Drop::MemberRoles(place.index);
+            let toggle = message(Settings::Drop(drop));
+            let list = (self.s.open == Some(drop)).then(|| role_list(theme, &held));
+            let face = tooltip(
+                button(more_chip(theme, more, 1.0))
+                    .padding(0)
+                    .on_press(toggle.clone())
+                    .style(|_, _| button::Style::default()),
+                controls::tip(theme, backcord_iced_kit::i18n::tr("View All Roles")),
+                tooltip::Position::Top,
+            )
+            .gap(6);
+            chips = chips.push(
+                Popover::new(face, list, Side::Below)
+                    .width(Width::Own(ROLE_LIST))
+                    .gap(4.0)
+                    .outside(toggle),
+            );
+        }
+        let base = container(chips).width(Length::Fill).center_y(CHIP);
+        if !place.gives_roles {
+            return base.into();
+        }
+        let add: Element<'a, Message> = self
             .cx
             .look
             .icon_button(
-                Icon::Ellipsis,
-                backcord_iced_kit::i18n::tr("More Options"),
-                local(Event::Menu(person.id.clone())),
+                Icon::Add,
+                backcord_iced_kit::i18n::tr("Add Roles"),
+                Message::Profile(crate::profile::Event::AddRole(listed.person.id.clone())),
             )
-            .size(BUTTON, BUTTON_GLYPH)
+            .size(CHIP, 14)
+            .fill(theme.raised)
+            .radius(4.0)
             .into();
-        let id = person.id.as_str();
-        let face = button(container(columns(cells, more)).center_y(Length::Fill))
-            .padding(0)
-            .width(Length::Fill)
-            .height(ROW)
-            .on_press(local(Event::Open(person.id.clone())))
-            .style(controls::lit_style(None, theme.wash(0.06), 6.0));
-        RightPress::new(face, move |_| local(Event::Menu(id.to_owned()))).into()
+        let over = container(add).align_right(Length::Fill).center_y(CHIP);
+        Hover::new(base, over).into()
     }
 
     /// Members' footer: the page size while there are more than the
@@ -708,16 +1064,81 @@ impl<'a> View<'a> {
         footer =
             footer.push(container(text(words).size(14).color(theme.secondary)).width(Length::Fill));
         if total > page.page_size as u64 || page.fetching() {
-            footer = footer.push(moderation::pager(
-                theme,
-                page.page,
-                page.pages(),
-                true,
-                !page.fetching(),
-                |to| member(MemberInput::Page(to)),
-            ));
+            footer = footer.push(self.member_pages(page));
         }
         footer.into()
+    }
+
+    /// The footer's pages: Back, their numbers with the one shown lit, and
+    /// Next. Discord hands the members out in order, so a page starting
+    /// past those it sent waits its turn.
+    fn member_pages(self, page: &MembersPage) -> Element<'a, Message> {
+        let look = self.cx.look;
+        let theme = look.theme;
+        let pages = page.pages();
+        let turn = |to: usize| {
+            (!page.fetching() && to * page.page_size <= page.members.len())
+                .then(|| member(MemberInput::Page(to)))
+        };
+        let arrow = |icon: Icon, label: &'static str, press: Option<Message>| {
+            Element::<'a, Message>::from(
+                look.icon_button(icon, backcord_iced_kit::i18n::tr(label), press.clone())
+                    .size(BUTTON, 16)
+                    .ink(if press.is_some() {
+                        theme.text
+                    } else {
+                        theme.faint
+                    }),
+            )
+        };
+        let mut line = row![arrow(
+            Icon::ChevronLeft,
+            "Back",
+            page.page.checked_sub(1).and_then(turn),
+        )]
+        .spacing(4)
+        .align_y(Alignment::Center);
+        for number in page_numbers(page.page, pages) {
+            let Some(number) = number else {
+                line = line.push(text("…").size(14).color(theme.muted));
+                continue;
+            };
+            let shown = number == page.page;
+            let press = (!shown).then(|| turn(number)).flatten();
+            let ink = if shown {
+                theme.on_accent
+            } else if press.is_some() {
+                theme.text
+            } else {
+                theme.faint
+            };
+            line = line.push(
+                button(
+                    container(
+                        text((number + 1).to_string())
+                            .size(14)
+                            .font(MEDIUM)
+                            .color(ink),
+                    )
+                    .center_y(Length::Fill),
+                )
+                .padding([0, 9])
+                .height(BUTTON)
+                .on_press_maybe(press)
+                .style(controls::lit_style(
+                    shown.then_some(theme.accent),
+                    theme.wash(0.08),
+                    BUTTON / 2.0,
+                )),
+            );
+        }
+        let next = page.page + 1;
+        line.push(arrow(
+            Icon::ChevronRight,
+            "Next",
+            (next < pages).then(|| turn(next)).flatten(),
+        ))
+        .into()
     }
 
     /// Invites: Pause or Enable Invites and Create Invite Link, then the
@@ -732,26 +1153,35 @@ impl<'a> View<'a> {
         let app = &self.cx.app;
         let now = clock::now_ms() / 1000;
         let paused = page.paused(now);
-        let mut buttons = row![
-            container(form::heading(
-                theme,
-                if page.invites.is_empty() {
-                    backcord_iced_kit::i18n::tr("NO ACTIVE INVITE LINKS")
-                } else {
-                    backcord_iced_kit::i18n::tr("ACTIVE INVITE LINKS")
-                }
-            ))
-            .width(Length::Fill),
+        let pause: Element<'a, Message> = if paused {
             action(
                 theme,
-                if paused {
-                    backcord_iced_kit::i18n::tr("Enable Invites")
-                } else {
-                    backcord_iced_kit::i18n::tr("Pause Invites")
-                },
-                if paused { Kind::Primary } else { Kind::Danger },
+                backcord_iced_kit::i18n::tr("Enable Invites"),
+                Kind::Primary,
                 Some(invite(InviteInput::Security)),
-            ),
+            )
+            .into()
+        } else {
+            super::selection::critical(
+                theme,
+                backcord_iced_kit::i18n::tr("Pause Invites"),
+                false,
+                Some(invite(InviteInput::Security)),
+            )
+        };
+        let mut buttons = row![
+            container(
+                elide(if page.invites.is_empty() {
+                    backcord_iced_kit::i18n::tr("No active invite links")
+                } else {
+                    backcord_iced_kit::i18n::tr("Active invite links")
+                })
+                .size(14)
+                .font(MEDIUM)
+                .color(theme.muted)
+            )
+            .width(Length::Fill),
+            pause,
         ]
         .spacing(8)
         .align_y(Alignment::Center);
@@ -763,18 +1193,45 @@ impl<'a> View<'a> {
                 Some(invite(InviteInput::Create)),
             ));
         }
-        let parts = column![
-            form::title(theme, backcord_iced_kit::i18n::tr("Invites")),
-            form::note(
-                theme,
-                backcord_iced_kit::i18n::tr(
-                    "Create an invite link anyone can use to join, or invite friends directly."
-                ),
+        // What's paused, counting down to when it ends.
+        let settings = &page.settings;
+        let pauses: Vec<Element<'a, Message>> = [
+            (
+                paused,
+                backcord_iced_kit::i18n::tr("Invites paused"),
+                settings
+                    .invites_paused_until
+                    .filter(|_| !settings.has("INVITES_DISABLED")),
             ),
-            buttons,
+            (
+                page.dms_paused(now),
+                backcord_iced_kit::i18n::tr("DMs paused"),
+                settings.dms_paused_until,
+            ),
         ]
-        .spacing(form::GAP)
+        .into_iter()
+        .filter(|(on, ..)| *on)
+        .map(|(_, label, until)| pause_chip(theme, label, until))
+        .collect();
+        let mut parts = column![
+            column![
+                form::headline(theme, backcord_iced_kit::i18n::tr("Invites")),
+                text(backcord_iced_kit::i18n::tr(
+                    "Create an invite link anyone can use to join, or invite friends directly."
+                ))
+                .size(16)
+                .font(MEDIUM)
+                .color(theme.secondary),
+            ]
+            .spacing(8),
+        ]
+        .spacing(24)
         .height(Length::Fill);
+        if !pauses.is_empty() {
+            parts = parts.push(row(pauses).spacing(8).wrap());
+        }
+        // Discord leaves 40 px over the buttons, and 24 under them.
+        parts = parts.push(container(buttons).padding(Padding::ZERO.top(16)));
         if page.invites.is_empty() {
             return parts.into();
         }
@@ -813,20 +1270,45 @@ impl<'a> View<'a> {
     }
 }
 
+/// A pause that's on, with the time left until `until`, in Unix seconds;
+/// one without an end says only that it's on.
+fn pause_chip<'a>(theme: &Theme, label: &'static str, until: Option<u64>) -> Element<'a, Message> {
+    let mut words = row![text(label).size(14).font(MEDIUM).color(theme.text)].spacing(6);
+    if let Some(until) = until.filter(|until| *until != u64::MAX) {
+        words = words.push(
+            crate::widgets::live_text(Duration::from_secs(1), move || {
+                time_left(until.saturating_sub(clock::now_ms() / 1000))
+            })
+            .size(14)
+            .color(theme.muted),
+        );
+    }
+    let wash = theme.wash(0.08);
+    container(words)
+        .padding([4, 10])
+        .style(move |_| rounded(wash, 8))
+        .into()
+}
+
 /// Invites' column headings.
 pub(crate) fn invite_headings<'a>(theme: &Theme) -> Element<'a, Message> {
     columns(
         INVITE_COLUMNS
             .iter()
-            .map(|(words, share)| heading(theme, backcord_iced_kit::i18n::tr(words), 12, *share))
+            .map(|(words, share)| {
+                heading(backcord_iced_kit::i18n::tr(words), 16.0, theme.text, *share)
+            })
             .collect(),
+        8.0,
         Space::new().width(BUTTON).into(),
     )
 }
 
-/// An invite: who made it and to where, its code, uses, countdown and
-/// roles, `alpha` of it showing; the pointer on it shows its X, which
-/// sends `revoke`. A server's Invites and a channel's list them so.
+/// An invite: who made it and to where, its code, uses and countdown in
+/// the code's font, whether it lets people past applications, and its
+/// roles, `alpha` of it showing, over a line; the pointer on it shows its
+/// card and its X, which sends `revoke`. A server's Invites and a
+/// channel's list them so.
 pub(crate) fn invite_row<'a>(
     cx: Ctx<'a>,
     listed: &'a backcord_core::chat::ServerInvite,
@@ -859,12 +1341,9 @@ pub(crate) fn invite_row<'a>(
         ),
         container(
             column![
-                elide(inviter)
-                    .size(16)
-                    .font(SEMIBOLD)
-                    .color(ink(theme.text)),
+                elide(inviter).size(16).font(MEDIUM).color(ink(theme.text)),
                 elide(listed.channel.as_str())
-                    .size(14)
+                    .size(12)
                     .color(ink(theme.secondary)),
             ]
             .spacing(1)
@@ -872,51 +1351,118 @@ pub(crate) fn invite_row<'a>(
         .width(Length::Fill)
         .clip(true),
     ]
-    .spacing(10)
+    .spacing(12)
     .align_y(Alignment::Center);
+    let mut code = column![
+        elide(listed.code.as_str())
+            .size(14)
+            .font(Font::MONOSPACE)
+            .color(ink(theme.text))
+    ]
+    .spacing(2);
+    if listed.bypass {
+        code = code.push(
+            tooltip(
+                row![
+                    elide(backcord_iced_kit::i18n::tr("Bypass Join Applications"))
+                        .size(12)
+                        .color(ink(theme.muted)),
+                    cx.look
+                        .glyph(Icon::CircleInfoFilled, 12, ink(theme.muted)),
+                ]
+                .spacing(4)
+                .align_y(Alignment::Center),
+                controls::tip(
+                    theme,
+                    backcord_iced_kit::i18n::tr(
+                        "New members joining through this link will join immediately without going through join applications.",
+                    ),
+                ),
+                tooltip::Position::Top,
+            )
+            .gap(6),
+        );
+    }
     let cells = vec![
         container(who)
             .width(Length::FillPortion(INVITE_COLUMNS[0].1))
             .into(),
-        cell(
-            listed.code.as_str(),
-            14,
-            ink(theme.text),
-            INVITE_COLUMNS[1].1,
-        ),
-        cell(uses, 14, ink(theme.text), INVITE_COLUMNS[2].1),
+        container(code)
+            .width(Length::FillPortion(INVITE_COLUMNS[1].1))
+            .into(),
+        cell(uses, Font::MONOSPACE, ink(theme.text), INVITE_COLUMNS[2].1),
         // It counts down by itself, each second: no message, no view.
         container(
             crate::widgets::live_text(std::time::Duration::from_secs(1), move || {
                 countdown(expires, clock::now_ms() / 1000)
             })
             .size(14)
+            .font(Font::MONOSPACE)
             .color(ink(theme.text)),
         )
         .width(Length::FillPortion(INVITE_COLUMNS[3].1))
         .clip(true)
         .into(),
-        container(role_chip(theme, &listed.roles, roles, alpha))
-            .width(Length::FillPortion(INVITE_COLUMNS[4].1))
-            .clip(true)
-            .into(),
+        container(invite_roles(
+            theme,
+            &held_roles(&listed.roles, roles),
+            alpha,
+        ))
+        .width(Length::FillPortion(INVITE_COLUMNS[4].1))
+        .into(),
     ];
-    let base = container(columns(cells, Space::new().width(BUTTON).into()))
-        .center_y(ROW)
-        .width(Length::Fill);
-    let remove = cx.look.face_button(
-        cx.look.glyph(Icon::X, BUTTON_GLYPH, theme.danger),
-        BUTTON,
-        backcord_iced_kit::i18n::tr("Remove"),
-        revoke,
-    );
-    let wash = theme.wash(0.06);
+    let base = column![
+        container(columns(cells, 8.0, Space::new().width(BUTTON).into()))
+            .center_y(INVITE_ROW - 1.0)
+            .width(Length::Fill),
+        form::rule(theme),
+    ];
+    let remove: Element<'a, Message> = cx
+        .look
+        .face_button(
+            cx.look.glyph(Icon::X, 16, theme.danger_text),
+            BUTTON,
+            backcord_iced_kit::i18n::tr("Remove"),
+            revoke,
+        )
+        .fill(theme.raised)
+        .radius(BUTTON / 2.0)
+        .into();
+    let (wash, line) = (theme.wash(0.04), theme.line);
     let over = container(remove)
         .padding([0, 8])
         .align_right(Length::Fill)
-        .center_y(ROW)
-        .style(move |_| rounded(wash, 6));
+        .center_y(INVITE_ROW)
+        .style(move |_| container::Style {
+            border: edge(line, 5.0),
+            ..rounded(wash, 5)
+        });
     Hover::new(base, over).into()
+}
+
+/// The roles an invite gives: the highest, and "+2" for the rest, which
+/// its tooltip lists.
+fn invite_roles<'a>(theme: &Theme, held: &[&ServerRole], alpha: f32) -> Element<'a, Message> {
+    let Some(first) = held.first() else {
+        return Space::new().into();
+    };
+    let more = held.len() - 1;
+    if more == 0 {
+        return role_chip(theme, first, alpha, 0.0);
+    }
+    tooltip(
+        row![
+            role_chip(theme, first, alpha, CHIP + 4.0),
+            more_chip(theme, more, alpha),
+        ]
+        .spacing(4)
+        .width(Length::Shrink)
+        .align_y(Alignment::Center),
+        role_list(theme, held),
+        tooltip::Position::Top,
+    )
+    .gap(6)
+    .into()
 }
 
 impl<'a> View<'a> {
@@ -956,7 +1502,7 @@ impl<'a> View<'a> {
         let mut body = column![
             text(backcord_iced_kit::i18n::tr("Security Actions"))
                 .size(20)
-                .font(BOLD)
+                .font(SEMIBOLD)
                 .color(theme.text),
             hours,
             form::switch(
@@ -980,6 +1526,14 @@ impl<'a> View<'a> {
         ]
         .spacing(14)
         .padding(16);
+        if draft.kept() != (None, None) {
+            body = body.push(form::note(
+                theme,
+                backcord_iced_kit::i18n::tr(
+                    "What's paused now keeps its end. Choose a time to start it again.",
+                ),
+            ));
+        }
         if let Some(error) = &draft.error {
             body = body.push(form::error(theme, backcord_iced_kit::i18n::t(error)));
         }
@@ -1012,5 +1566,29 @@ impl<'a> View<'a> {
             None,
             invite(InviteInput::CloseSecurity),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::page_numbers;
+
+    #[test]
+    fn the_footer_names_seven_pages_at_most() {
+        let names = |page, pages| -> String {
+            page_numbers(page, pages)
+                .into_iter()
+                .map(|number| number.map_or("…".to_owned(), |number| (number + 1).to_string()))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert_eq!(names(0, 1), "1");
+        assert_eq!(names(6, 7), "1 2 3 4 5 6 7");
+        assert_eq!(names(0, 20), "1 2 3 4 5 … 20");
+        assert_eq!(names(3, 20), "1 2 3 4 5 … 20");
+        assert_eq!(names(4, 20), "1 … 4 5 6 … 20");
+        assert_eq!(names(15, 20), "1 … 15 16 17 … 20");
+        assert_eq!(names(16, 20), "1 … 16 17 18 19 20");
+        assert_eq!(names(19, 20), "1 … 16 17 18 19 20");
     }
 }

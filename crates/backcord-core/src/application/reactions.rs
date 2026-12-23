@@ -38,6 +38,9 @@ pub struct ReactionsWindow {
     pub key: String,
     pub people: Vec<Reactor>,
     pub loading: bool,
+    /// The person the page on its way starts after: the last one listed
+    /// may be removed before it comes.
+    asked: Option<String>,
     /// A page came short: there's no one after it, whatever the count says.
     ended: bool,
     pub error: Option<String>,
@@ -70,10 +73,12 @@ impl ReactionsWindow {
 }
 
 impl AppState {
-    /// The tooltip of the reaction the pointer is over, once its names came.
+    /// The tooltip of the reaction the pointer is over, once its names came:
+    /// of its super reactions when the tip's key says so
+    /// ([`chat::super_of`]).
     pub fn reaction_tip(&self) -> Option<(&ReactionTip, &Reaction)> {
         let (item, key) = self.hovered_reaction.as_ref()?;
-        let reaction = self.reaction(item, key)?;
+        let reaction = self.reaction(item, chat::super_of(key).unwrap_or(key))?;
         let tip = self
             .reaction_tips
             .iter()
@@ -83,7 +88,8 @@ impl AppState {
     }
 
     /// The Reactions window's message's reactions, as its column lists
-    /// them: the most first, ties as the message has them.
+    /// them: the most first, super reactions counted too, ties as the
+    /// message has them.
     pub fn window_reactions(&self) -> Vec<&Reaction> {
         let Some(window) = &self.reactions else {
             return vec![];
@@ -92,7 +98,7 @@ impl AppState {
             .message(&window.item)
             .map(|message| message.reactions.iter().collect())
             .unwrap_or_default();
-        reactions.sort_by_key(|reaction| std::cmp::Reverse(reaction.count));
+        reactions.sort_by_key(|reaction| std::cmp::Reverse(reaction.count + reaction.burst));
         reactions
     }
 
@@ -114,11 +120,18 @@ impl AppState {
                     .find(|answer| answer.id.to_string() == window.key)
                     .map(|answer| answer.votes)
             } else {
-                self.reaction(&window.item, &window.key)
-                    .map(|reaction| reaction.count)
+                self.gave(&window.item, &window.key)
             };
             !window.ended && count.is_some_and(|count| count > window.people.len())
         })
+    }
+
+    /// How many reacted to `item` with `key`, or gave its super reaction.
+    fn gave(&self, item: &str, key: &str) -> Option<usize> {
+        match chat::super_of(key) {
+            Some(key) => self.reaction(item, key).map(|reaction| reaction.burst),
+            None => self.reaction(item, key).map(|reaction| reaction.count),
+        }
     }
 
     fn reaction(&self, item: &str, key: &str) -> Option<&Reaction> {
@@ -139,11 +152,7 @@ impl Application {
         let Some(room) = self.state.room_of(&item).cloned() else {
             return vec![];
         };
-        let Some(count) = self
-            .state
-            .reaction(&item, &key)
-            .map(|reaction| reaction.count)
-        else {
+        let Some(count) = self.state.gave(&item, &key) else {
             return vec![];
         };
         let tips = &mut self.state.reaction_tips;
@@ -198,7 +207,10 @@ impl Application {
             self.state
                 .window_reactions()
                 .first()
-                .map(|reaction| reaction.key.clone())
+                .map(|reaction| match reaction.count {
+                    0 => chat::super_key(&reaction.key),
+                    _ => reaction.key.clone(),
+                })
         });
         match key {
             Some(key) => self.show_reactors(key),
@@ -249,6 +261,7 @@ impl Application {
         window.ended = false;
         window.error = None;
         window.loading = !preview;
+        window.asked = None;
         if preview {
             return vec![];
         }
@@ -266,6 +279,7 @@ impl Application {
         }
         window.loading = true;
         let after = window.people.last().map(|person| person.id.clone());
+        window.asked.clone_from(&after);
         vec![Effect::Backend(window.page(after))]
     }
 
@@ -282,6 +296,28 @@ impl Application {
         // A vote is taken back from its poll, not here.
         if window.poll || (!mine && !window.can_remove) {
             return vec![];
+        }
+        // A super reaction goes back by its own way, and only one's own.
+        if let Some(key) = chat::super_of(&window.key) {
+            if !mine {
+                return vec![];
+            }
+            let (item, key) = (window.item.clone(), key.to_owned());
+            // Gone already, another would be given.
+            if !self
+                .state
+                .reaction(&item, &key)
+                .is_some_and(|reaction| reaction.burst_mine)
+            {
+                return vec![];
+            }
+            let effects = self.super_react(item, key);
+            if !effects.is_empty()
+                && let Some(window) = &mut self.state.reactions
+            {
+                window.people.remove(at);
+            }
+            return effects;
         }
         window.people.remove(at);
         let (room, item, key) = (window.room.clone(), window.item.clone(), window.key.clone());
@@ -314,7 +350,7 @@ impl Application {
             && window.item == item
             && window.key == key
             && window.loading
-            && window.people.last().map(|person| &person.id) == after.as_ref()
+            && window.asked == after
         {
             window.loading = false;
             match &result {

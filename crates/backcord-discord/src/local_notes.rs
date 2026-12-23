@@ -46,8 +46,7 @@ impl Store {
         let Some(file) = self.file() else {
             return;
         };
-        let read: HashMap<String, String> = std::fs::read(file)
-            .ok()
+        let read: HashMap<String, String> = crate::cache::read_own(&file)
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
         let mut texts = self.texts.write().unwrap_or_else(PoisonError::into_inner);
@@ -95,7 +94,7 @@ impl Store {
         };
         if let Some(file) = self.file()
             && let Ok(json) = serde_json::to_vec_pretty(&kept)
-            && let Err(error) = crate::cache::write_bytes(&file, &json)
+            && let Err(error) = crate::cache::write_own(&file, &json)
         {
             tracing::warn!(%error, file = self.name, "could not keep the local notes");
         }

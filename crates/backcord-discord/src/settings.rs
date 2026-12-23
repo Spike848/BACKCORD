@@ -88,6 +88,10 @@ pub struct CustomStatus {
     pub emoji_name: Option<String>,
     /// A custom emoji's id.
     pub emoji_id: Option<String>,
+    /// The custom emoji moves. The settings don't say: who holds the
+    /// servers' emoji looks it up.
+    #[serde(default)]
+    pub emoji_animated: bool,
     /// Unix milliseconds when it clears itself; none when it stays.
     pub expires_at_ms: Option<u64>,
 }
@@ -805,7 +809,7 @@ pub fn presence(status: &str, custom: Option<&CustomStatus>, now_ms: u64, away: 
                 activity["emoji"] = json!({
                     "name": custom.emoji_name,
                     "id": custom.emoji_id,
-                    "animated": false,
+                    "animated": custom.emoji_animated,
                 });
             }
             activity
@@ -1133,6 +1137,7 @@ mod tests {
             emoji_name: Some("pog".into()),
             emoji_id: Some("1400000000000000300".into()),
             expires_at_ms: Some(1_791_300_000_000),
+            ..CustomStatus::default()
         };
         let written = custom_only(Some(&status));
         assert_eq!(
@@ -1374,8 +1379,8 @@ mod tests {
         let status = CustomStatus {
             text: "Away".into(),
             emoji_name: Some("🌙".into()),
-            emoji_id: None,
             expires_at_ms: Some(2_000),
+            ..CustomStatus::default()
         };
         let shown = presence("idle", Some(&status), 1_000, Away::default());
         assert_eq!(shown["status"], "idle");

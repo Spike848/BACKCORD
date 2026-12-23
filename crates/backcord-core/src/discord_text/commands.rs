@@ -11,6 +11,12 @@ use backcord_discord::server_settings::GuildSettings as DiscordSettings;
 /// Why a Discord command fails for a room that isn't Discord's.
 pub(super) const NOT_DISCORD: &str = "That isn't a Discord room.";
 
+/// Why a message on its way isn't cancelled.
+const STILL_SENDING: &str = "That message is still sending, so it can't be cancelled.";
+
+/// How long opening, copying or searching an attachment waits for its new link.
+const LINK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Carries out a command [`Command::route`] sends to Discord. Opening any
 /// room closes the open Discord channel. Without Discord, the error says
 /// why, and Discord commands fail with it.
@@ -73,12 +79,36 @@ pub fn command(
         }
         return;
     }
+    if let Command::Discord(DiscordCommand::RenderAgain) = command {
+        if let Ok(discord) = discord {
+            for channel in channels.open.iter_mut().chain(channels.aside.iter_mut()) {
+                if channel.names_changed(discord) {
+                    publish(channel, discord, done, events);
+                }
+            }
+        }
+        return;
+    }
     if let Command::Discord(DiscordCommand::DismissDeleted { room }) = &command {
         if let (Ok(discord), Some(channel)) = (discord, channels.shown_mut(room))
             && channel.dismiss_deleted()
         {
             publish(channel, discord, done, events);
         }
+        return;
+    }
+    if let Command::Discord(DiscordCommand::AttachmentLink(url, to)) = &command {
+        let (url, to, events) = (url.clone(), *to, events.clone());
+        let Ok(discord) = discord.cloned() else {
+            let _ = events.send(Event::AttachmentLink(url, to));
+            return;
+        };
+        tokio::spawn(async move {
+            // A click answers soon, whatever Discord does.
+            let new = tokio::time::timeout(LINK_WAIT, super::link::fresh(&discord, &url)).await;
+            let url = new.ok().flatten().unwrap_or(url);
+            let _ = events.send(Event::AttachmentLink(url, to));
+        });
         return;
     }
     if let Command::MarkRead { room, sync } = &command {
@@ -200,6 +230,9 @@ pub fn command(
     let Some(command) = super::inventory::command(command, discord, events) else {
         return;
     };
+    let Some(command) = super::billing::command(command, discord, events) else {
+        return;
+    };
     let Some(command) = super::shop::command(command, discord, events) else {
         return;
     };
@@ -210,6 +243,9 @@ pub fn command(
         return;
     };
     let Some(command) = super::linked::command(command, discord, events) else {
+        return;
+    };
+    let Some(command) = super::family::command(command, discord, events) else {
         return;
     };
     let Some(command) = super::stage::command(command, discord, events) else {
@@ -239,6 +275,10 @@ pub fn command(
     let Some(command) = super::app_commands::command(command, discord, events) else {
         return;
     };
+    if let Some(refused) = in_the_clear(&command) {
+        let _ = events.send(refused);
+        return;
+    }
     let room = match &command {
         Command::Open(room)
         | Command::Send { room, .. }
@@ -339,7 +379,8 @@ pub fn command(
             channels.open = Some(channel);
             return;
         }
-        match OpenChannel::open(discord, &room, false, done, channels.previews.clone()) {
+        let (previews, sends) = (channels.previews.clone(), channels.waiting.sends());
+        match OpenChannel::open(discord, &room, false, done, previews, sends) {
             // The member list follows as Live::Members.
             Some(mut channel) => {
                 // Shown at once as it was kept on disk, while the latest page loads.
@@ -362,29 +403,48 @@ pub fn command(
     if matches!(command, Command::Send { .. }) {
         channels.typed = None;
     }
-    // A message of text for a channel not on screen, as a reply from a
-    // notification sends: it goes straight to Discord.
-    if matches!(&command, Command::Send { files, .. } if files.is_empty())
-        && !channels.is_open(&room)
-        && let Command::Send {
+    // What's sent in a channel not on screen, as a reply from a notification
+    // is, goes as in one that is, behind what was written there before.
+    let command = match command {
+        command if channels.is_open(&room) => command,
+        Command::Send {
             room,
             body,
             reply,
             options,
-            ..
-        } = command
-    {
-        super::unopened::send(discord, room, body, reply, options, events);
-        return;
-    }
+            files,
+        } => {
+            // A reply goes to a message Discord has.
+            let reply = reply.filter(|item| sent_id(item).is_some());
+            let result = match channels.sending_in(discord, &room) {
+                Some(channel) => channel.send(discord, done, body.clone(), reply, options, files),
+                None => Err(NOT_DISCORD),
+            };
+            let _ = events.send(Event::SendResult { room, body, result });
+            return;
+        }
+        Command::Retry { item, .. } => {
+            if let Some(channel) = channels.get_mut(&room) {
+                channel.retry(discord, done, &item);
+            }
+            return;
+        }
+        Command::Cancel { room, item } => {
+            if let Some(channel) = channels.get_mut(&room)
+                && !channel.cancel(&item)
+            {
+                let _ = events.send(Event::RoomError {
+                    room,
+                    message: STILL_SENDING.into(),
+                });
+            }
+            return;
+        }
+        command => command,
+    };
     let Some(channel) = channels.shown_mut(&room) else {
         let again = "Open this conversation again, then retry.";
         let _ = match command {
-            Command::Send { room, body, .. } => events.send(Event::SendResult {
-                room,
-                body,
-                result: Err(again),
-            }),
             Command::Edit { room, item, .. } => events.send(Event::EditResult {
                 room,
                 item,
@@ -471,7 +531,7 @@ pub fn command(
             } else {
                 let _ = events.send(Event::RoomError {
                     room,
-                    message: "That message is still sending, so it can't be cancelled.".into(),
+                    message: STILL_SENDING.into(),
                 });
             }
         }
@@ -571,7 +631,10 @@ fn aside(
             }
             Some(channel)
         }
-        None => OpenChannel::open(discord, &room, true, done, channels.previews.clone()),
+        None => {
+            let (previews, sends) = (channels.previews.clone(), channels.waiting.sends());
+            OpenChannel::open(discord, &room, true, done, previews, sends)
+        }
     };
     let Some(mut channel) = channel else {
         let _ = events.send(Event::RoomError {
@@ -596,6 +659,35 @@ fn direction(command: &Command) -> Option<Direction> {
     }
 }
 
+/// Has the messages the last start left waiting wait on, each in its
+/// channel, which shows them once it's open. One that waited too long, or
+/// whose files changed, shows as not sent there, and is told of.
+fn wait_on(
+    left: Vec<super::waiting::Waiting>,
+    discord: &Discord,
+    channels: &mut Channels,
+    done: &UnboundedSender<Done>,
+    events: &UnboundedSender<Event>,
+) {
+    let sends = channels.waiting.sends();
+    for message in left {
+        let room = message.room.clone();
+        let Some(channel) = channels.sending_in(discord, &room) else {
+            sends.done(&message.nonce);
+            continue;
+        };
+        if channel.wait_on(discord, done, &message) {
+            let _ = events.send(Event::SendFailed {
+                room: room.clone(),
+                body: super::render::said_in(discord, &room, &message.body),
+            });
+        }
+        if let Some(channel) = channels.shown_mut(&room) {
+            publish(channel, discord, done, events);
+        }
+    }
+}
+
 /// Applies background work that finished.
 pub fn finished(
     finished: Done,
@@ -604,17 +696,40 @@ pub fn finished(
     done: &UnboundedSender<Done>,
     events: &UnboundedSender<Event>,
 ) {
+    let finished = match finished {
+        Done::Waiting(left) => {
+            if let Some(discord) = discord {
+                wait_on(left, discord, channels, done, events);
+            }
+            return;
+        }
+        finished => finished,
+    };
+    // Told whether or not its channel is still open.
+    if let Done::Sent {
+        report: Some(report),
+        result,
+        ..
+    } = &finished
+    {
+        let _ = events.send(Event::SendEnded {
+            report: *report,
+            sent: result.is_ok(),
+        });
+    }
     let room = match &finished {
         Done::History { room, .. }
         | Done::Original { room, .. }
         | Done::Source { room, .. }
         | Done::Sent { room, .. }
         | Done::Queued { room, .. }
+        | Done::Offline { room, .. }
         | Done::Uploading { room, .. }
         | Done::Edited { room, .. }
         | Done::Deleted { room, .. }
         | Done::Pinned { room, .. }
         | Done::Picture { room, .. }
+        | Done::FirstFrame { room, .. }
         | Done::Image { room, .. }
         | Done::Saved { room, .. }
         | Done::Copied { room, .. }
@@ -629,6 +744,8 @@ pub fn finished(
             let _ = events.send(Event::AutoBump(status.clone()));
             return;
         }
+        // Handled above.
+        Done::Waiting(_) => return,
         // The application keeps a list that came; otherwise this says why there's none.
         Done::MembersLate { room } => {
             if channels.is_open(room) {
@@ -646,6 +763,8 @@ pub fn finished(
     let channel = channels.get_mut(&room);
     let mut changed = false;
     let mut history_loaded = None;
+    // The earlier page on its way is dropped when it comes.
+    let mut earlier_dropped = None;
     match (finished, channel) {
         (Done::Edited { item, result, .. }, channel) => {
             let result = match result {
@@ -720,7 +839,12 @@ pub fn finished(
                 }
                 (Ok(page), Some(channel)) => {
                     let detached = channel.detached();
+                    let loading_earlier = channel.loading_earlier;
                     channel.loaded(load, page);
+                    if load == Load::Latest && loading_earlier && !channel.loading_earlier {
+                        earlier_dropped =
+                            Some((room.clone(), Direction::Earlier, channel.history()));
+                    }
                     changed = true;
                     // The latest page reached the window, which shows with
                     // the newest messages now, as when a later page does.
@@ -757,7 +881,7 @@ pub fn finished(
             if let Some((error, said)) = channel.sent(&nonce, result) {
                 // Away from it, a notification tells of it too.
                 let body = match discord {
-                    Some(discord) => discord.render(None, &said),
+                    Some(discord) => super::render::said_in(discord, &room, &said),
                     None => said,
                 };
                 let _ = events.send(Event::SendFailed {
@@ -776,6 +900,9 @@ pub fn finished(
         }
         (Done::Queued { nonce, until, .. }, Some(channel)) => {
             changed = channel.queued(&nonce, until);
+        }
+        (Done::Offline { nonce, waiting, .. }, Some(channel)) => {
+            changed = channel.offline(&nonce, waiting);
         }
         (Done::Deleted { id, result, .. }, Some(channel)) => match result {
             Ok(()) => {
@@ -818,11 +945,17 @@ pub fn finished(
             channel.picture(url, picture);
             changed = true;
         }
+        (Done::FirstFrame { url, frame, .. }, Some(channel)) => {
+            changed = channel.first_frame(url, frame);
+        }
         (Done::Failed { message, .. }, Some(_)) => {
             let _ = events.send(Event::RoomError { room, message });
         }
         // Handled above.
-        (Done::Typing { .. } | Done::MembersLate { .. } | Done::AutoBump(_), Some(_)) => {}
+        (
+            Done::Typing { .. } | Done::MembersLate { .. } | Done::AutoBump(_) | Done::Waiting(_),
+            Some(_),
+        ) => {}
     }
     // A page is said to have come once it's published, so the timeline has
     // it, but a window before it: until then the timeline stays as it was.
@@ -845,6 +978,7 @@ pub fn finished(
         publish(channel, discord, done, events);
     }
     page.map(say);
+    earlier_dropped.map(say);
 }
 
 /// Applies a gateway event to the open channel and those kept. Missed
@@ -858,6 +992,7 @@ pub fn live(
 ) {
     let event = match event.map(|live| {
         super::interactions::live(live, events)
+            .and_then(|live| super::family::live(live, events))
             .and_then(|live| super::bookmarks::live(live, discord, events))
     }) {
         Ok(Some(live)) => Ok(live),
@@ -884,6 +1019,15 @@ pub fn live(
         tokio::spawn(backcord_discord::service::keep_favorite_gifs(
             favorites.clone(),
         ));
+        return;
+    }
+    if let Ok(Live::FriendSuggested(person)) = &event {
+        let person = super::own_people::suggestion((**person).clone());
+        let _ = events.send(Event::FriendSuggested(person));
+        return;
+    }
+    if let Ok(Live::FriendSuggestionGone(user)) = &event {
+        let _ = events.send(Event::FriendSuggestionGone(user.clone()));
         return;
     }
     if let Ok(Live::QuestStatus(status)) = &event {
@@ -924,6 +1068,27 @@ pub fn live(
         let _ = events.send(Event::ServerRoleChanged {
             server: discord::server_id(guild),
             role: Box::new(super::roles::detail((**role).clone(), 0)),
+        });
+        return;
+    }
+    if let Ok(Live::ServerJoinRequest {
+        guild,
+        id,
+        status,
+        request,
+        created,
+    }) = &event
+    {
+        let _ = events.send(Event::ApplicationChanged {
+            server: discord::server_id(guild),
+            id: id.clone(),
+            status: status
+                .as_deref()
+                .and_then(crate::chat::ApplicationStatus::of),
+            request: request
+                .as_ref()
+                .map(|request| Box::new(super::people::join_request((**request).clone()))),
+            created: *created,
         });
         return;
     }
@@ -986,14 +1151,17 @@ pub fn live(
         emoji,
     }) = &event
     {
-        let _ = events.send(Event::Notify(super::reaction_notices::notification(
-            discord,
-            guild.as_deref(),
-            channel,
-            user,
-            name.as_deref(),
-            emoji,
-        )));
+        notify(
+            super::reaction_notices::notification(
+                discord,
+                guild.as_deref(),
+                channel,
+                user,
+                name.as_deref(),
+                emoji,
+            ),
+            events,
+        );
         return;
     }
     if let Ok(Live::Notify {
@@ -1002,12 +1170,10 @@ pub fn live(
         verdict,
     }) = &event
     {
-        let _ = events.send(Event::Notify(notification(
-            discord,
-            guild.as_deref(),
-            message,
-            *verdict,
-        )));
+        notify(
+            notification(discord, guild.as_deref(), message, *verdict),
+            events,
+        );
         return;
     }
     if let Ok(Live::Typing {
@@ -1117,6 +1283,26 @@ pub fn live(
     }
 }
 
+/// How long a notification waits for its author's picture: long enough for a
+/// download on a usual connection, too short to feel late.
+const NOTIFY_PICTURE: std::time::Duration = std::time::Duration::from_millis(600);
+
+/// Hands on a notification, which waits a moment for its author's picture
+/// where the window hasn't got it.
+fn notify(notification: crate::chat::Notification, events: &UnboundedSender<Event>) {
+    if !notification.told.quiet
+        && let Some(avatar) = notification.avatar.clone()
+    {
+        let _ = events.send(Event::NotifyPicture(avatar.clone()));
+        let events = events.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(NOTIFY_PICTURE).await;
+            let _ = events.send(Event::NotifyDue(avatar));
+        });
+    }
+    let _ = events.send(Event::Notify(notification));
+}
+
 /// Forwards a Discord message to another Discord conversation, as Discord's
 /// client does, then sends `note` there. Discord turns down a forward
 /// between networks.
@@ -1167,6 +1353,39 @@ fn send_poll(
             .map_err(|error| format!("Couldn't post the poll: {error}"));
         let _ = events.send(Event::PollPosted { room, result });
     });
+}
+
+/// Encrypted Messages: the answer to a message, an edit or a forward's note
+/// that is in the clear while the encrypted chats' passwords can't be read,
+/// as its room may be one of them; none when it may go.
+fn in_the_clear(command: &Command) -> Option<Event> {
+    let (room, body) = match command {
+        Command::Send { room, body, .. } | Command::Edit { room, body, .. } => (room, body),
+        Command::Forward {
+            target,
+            note: Some(note),
+            ..
+        } => (target, note),
+        _ => return None,
+    };
+    let why = crate::security::unsealed_refusal(room, body)?;
+    let room = room.clone();
+    Some(match command {
+        Command::Edit { item, .. } => Event::EditResult {
+            room,
+            item: item.clone(),
+            result: Err(why.into()),
+        },
+        Command::Forward { .. } => Event::Forwarded {
+            room,
+            result: Err(ForwardFailure::Forward(why.into())),
+        },
+        _ => Event::SendResult {
+            room,
+            body: body.clone(),
+            result: Err(why),
+        },
+    })
 }
 
 fn forward(
@@ -1291,6 +1510,15 @@ fn rpc_ask(ask: &backcord_discord::service::RpcAsk) -> crate::chat::RpcAsk {
         Asked::Authorize { id, query } => RpcAsk::Authorize {
             id: *id,
             query: query.clone(),
+        },
+        Asked::Invites {
+            id,
+            application,
+            name,
+        } => RpcAsk::Invites {
+            id: *id,
+            application: application.clone(),
+            name: name.clone(),
         },
         Asked::SelectVoice {
             guild,

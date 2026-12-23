@@ -98,6 +98,26 @@ fn listed(app: &Application) -> Vec<(Removal, &str, bool)> {
         .collect()
 }
 
+/// A friend this account failed to remove, who then removes it, is told of.
+#[test]
+fn a_refused_removal_leaves_the_next_one_told() {
+    crate::extras::test_relationship_alerts(Kinds::ALL);
+    let mut app = Application::default();
+    app.apply(discord_event(everyone()));
+    app.note_own_removals(&[Effect::Backend(Command::Discord(DiscordCommand::Friend {
+        user: "2".into(),
+        add: false,
+    }))]);
+    app.apply(Event::Removed {
+        place: "2".into(),
+        result: Err("no".into()),
+    });
+    let mut snapshot = everyone();
+    snapshot.friends = vec!["3".into()].into();
+    snapshot.friend_list = vec![friend("3", "Ben")].into();
+    assert_eq!(notified(&app.apply(discord_event(snapshot))).len(), 1);
+}
+
 #[test]
 fn what_others_take_away_is_told_and_listed_and_what_this_account_does_is_not() {
     crate::extras::test_relationship_alerts(Kinds::ALL);

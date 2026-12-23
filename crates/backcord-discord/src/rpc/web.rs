@@ -49,11 +49,18 @@ impl Web {
         for port in ports {
             if let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
                 tracing::info!(port, "Discord RPC listening on 127.0.0.1");
+                crate::rpc_access::set_web_port(port, true);
                 return Some(Self { listener, port });
             }
         }
         tracing::warn!("ports 6463-6472 are taken; no WebSocket RPC");
         None
+    }
+}
+
+impl Drop for Web {
+    fn drop(&mut self) {
+        crate::rpc_access::set_web_port(self.port, false);
     }
 }
 
@@ -186,7 +193,7 @@ pub(super) async fn connection(
         None if from_discord => browser,
         None => return close(socket, INVALID_CLIENTID, "Invalid Client ID").await,
         Some(id) => {
-            let Ok(found) = application(&context, id).await else {
+            let Ok(found) = application(&context, id, asked.origin.is_some()).await else {
                 return close(socket, INVALID_CLIENTID, "Invalid Client ID").await;
             };
             // A page must be one its application names, as Streamkit's
@@ -194,9 +201,16 @@ pub(super) async fn connection(
             match asked.origin.as_deref() {
                 Some(origin) if listed_origin(&found, origin) => {}
                 Some(_) if from_discord => {
-                    return Session::new(context, session_id, browser.0, None, browser.1)
-                        .run(Socket(socket))
-                        .await;
+                    return Session::new(
+                        context,
+                        session_id,
+                        browser.0,
+                        None,
+                        browser.1,
+                        asked.origin,
+                    )
+                    .run(Socket(socket))
+                    .await;
                 }
                 Some(_) => return close(socket, INVALID_ORIGIN, "Invalid Origin").await,
                 None => {}
@@ -207,7 +221,7 @@ pub(super) async fn connection(
             )
         }
     };
-    Session::new(context, session_id, access, client, name)
+    Session::new(context, session_id, access, client, name, asked.origin)
         .run(Socket(socket))
         .await
 }

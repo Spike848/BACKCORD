@@ -805,11 +805,13 @@ impl Application {
             }
         };
         walk.step = Step::Sending;
+        self.report_asks += 1;
         vec![Effect::Backend(Command::Discord(DiscordCommand::Report(
             ReportAsk::Submit {
                 postback: walk.menu.postback.clone(),
                 kind: walk.menu.name.clone(),
                 body,
+                ask: self.report_asks,
             },
         )))]
     }
@@ -858,6 +860,7 @@ impl Application {
     /// Takes in Discord's answer: the menu to walk, or whether the report
     /// went.
     pub(super) fn report_answered(&mut self, answer: ReportAnswer) {
+        let last = self.report_asks;
         let Some(dialog) = &mut self.state.report else {
             return;
         };
@@ -876,8 +879,9 @@ impl Application {
                     }
                 };
             }
-            (ReportAnswer::Sent(result), ReportStage::Walking(walk))
-                if walk.step == Step::Sending =>
+            // An earlier dialog's report isn't this one's.
+            (ReportAnswer::Sent { ask, result }, ReportStage::Walking(walk))
+                if walk.step == Step::Sending && ask == last =>
             {
                 match result {
                     Ok(()) => walk.step = Step::Sent,

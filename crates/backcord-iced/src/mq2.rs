@@ -87,9 +87,9 @@ pub enum Event {
     FolderPage(usize),
     FolderChoose(PathBuf),
     FolderClose,
-    /// GIF Converter: the file chosen, and the GIF made of it.
+    /// GIF Converter: the file chosen, and the GIF made of it for this room.
     GifPicked(Option<PathBuf>),
-    GifMade(Result<PathBuf, String>),
+    GifMade(String, Result<PathBuf, String>),
 }
 
 /// Image Folder's dialog while it's open.
@@ -363,6 +363,8 @@ fn buzzed(app: &mut App, who: &str) -> Task<Message> {
     let prefs = &app.layout.prefs;
     let sound = plugins::text_of(prefs, plugins::BUZZ_SOUND) != "off";
     let shake = plugins::text_of(prefs, plugins::BUZZ_SHAKE) != "off";
+    // Reduce motion: the taskbar still says so, the window stays put.
+    let moves = moves(prefs);
     if sound {
         backcord_core::sounds::play_made(buzz_samples(), 0.8, None);
     }
@@ -375,10 +377,21 @@ fn buzzed(app: &mut App, who: &str) -> Task<Message> {
     match app.shell.window {
         Some(id) if shake => Task::batch([
             window::request_user_attention(id, Some(window::UserAttention::Informational)),
-            window::position(id).map(|at| message(Event::BuzzAt(at))),
+            if moves {
+                window::position(id).map(|at| message(Event::BuzzAt(at)))
+            } else {
+                Task::none()
+            },
         ]),
         _ => Task::none(),
     }
+}
+
+/// Whether a buzz moves the window: unless its setting's off or motion is
+/// reduced.
+fn moves(prefs: &crate::layout::Prefs) -> bool {
+    plugins::text_of(prefs, plugins::BUZZ_SHAKE) != "off"
+        && !backcord_iced_kit::widgets::motion::reduce_motion()
 }
 
 /// Where the window is at move `step` of a shake that began at `origin`:
@@ -790,6 +803,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 return Task::none();
             }
             app.mq2.converting = true;
+            let room = app.client.state().selected.clone().unwrap_or_default();
             let prefs = &app.layout.prefs;
             let side = backcord_core::mq2_gif::side(plugins::text_of(prefs, plugins::GIF_SIDE));
             let fps = backcord_core::mq2_gif::fps(plugins::text_of(prefs, plugins::GIF_FPS));
@@ -803,16 +817,19 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                             .await
                             .unwrap_or_else(|_| Err("BACKCORD couldn't write the GIF.".into()))
                     },
-                    |made| message(Event::GifMade(made)),
+                    move |made| message(Event::GifMade(room, made)),
                 ),
             ])
         }
-        Event::GifMade(made) => {
+        Event::GifMade(room, made) => {
             app.mq2.converting = false;
             match made {
                 Ok(path) => {
                     app.client.app.state.notice = None;
-                    app.client.dispatch(Action::Stage(vec![path]));
+                    app.client.dispatch(Action::StageIn {
+                        room,
+                        paths: vec![path],
+                    });
                 }
                 Err(why) => app.client.dispatch(Action::Notice(t(why))),
             }
@@ -954,6 +971,17 @@ pub fn view<'a>(state: &'a State, ctx: Ctx<'a>) -> Option<Element<'a, Message>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_buzz_leaves_the_window_still_with_reduced_motion() {
+        use backcord_iced_kit::widgets::motion::set_reduce_motion;
+        let prefs = crate::layout::Prefs::default();
+        set_reduce_motion(false);
+        assert!(moves(&prefs));
+        set_reduce_motion(true);
+        assert!(!moves(&prefs));
+        set_reduce_motion(false);
+    }
 
     #[test]
     fn a_place_is_set_moved_to_the_end_and_forgotten() {

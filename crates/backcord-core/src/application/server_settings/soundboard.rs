@@ -5,6 +5,7 @@
 //! Volume. See "Soundboard" in docs/discord/server-settings.md.
 
 use crate::chat::{ServerSound, SoundsAction};
+use crate::discord::emoji_picture;
 
 /// Discord's limits on a sound's name, in characters.
 pub const SOUND_NAME_MIN: usize = 2;
@@ -20,6 +21,8 @@ pub enum SoundInput {
     /// Edit, by id.
     Edit(String),
     Name(String),
+    /// The related emoji: a Unicode one, a custom one's `name:id`, as the
+    /// emoji picker gives it, or empty for none.
     Emoji(String),
     /// From 0 to 100.
     Volume(u8),
@@ -40,7 +43,10 @@ pub struct SoundForm {
     pub id: Option<String>,
     pub file: Option<String>,
     pub name: String,
+    /// The Unicode emoji chosen.
     pub emoji: String,
+    /// The custom emoji chosen, or the one a sound already has, by id.
+    pub emoji_id: Option<String>,
     pub volume: u8,
 }
 
@@ -57,6 +63,30 @@ pub struct SoundsPage {
 }
 
 impl SoundForm {
+    /// A new sound's form.
+    fn new() -> Self {
+        Self {
+            volume: 100,
+            ..Self::default()
+        }
+    }
+
+    /// A sound's form, as the sound stands.
+    fn edit(sound: ServerSound) -> Self {
+        Self {
+            id: Some(sound.id),
+            file: None,
+            name: sound.name,
+            // A custom one's name isn't an emoji to send.
+            emoji: sound
+                .emoji
+                .filter(|_| sound.emoji_id.is_none())
+                .unwrap_or_default(),
+            emoji_id: sound.emoji_id,
+            volume: sound.volume,
+        }
+    }
+
     /// What the form sends, once it has what Discord needs.
     pub fn action(&self) -> Option<SoundsAction> {
         let name = self.name.trim();
@@ -69,6 +99,7 @@ impl SoundForm {
             emoji: Some(self.emoji.trim())
                 .filter(|emoji| !emoji.is_empty())
                 .map(str::to_owned),
+            emoji_id: self.emoji_id.clone(),
             file: self.file.clone().filter(|_| self.id.is_none()),
         })
     }
@@ -80,6 +111,45 @@ impl SoundsPage {
             sounds,
             ..Self::default()
         }
+    }
+
+    /// The pictures it shows: the sounds' custom emoji and the form's, and
+    /// who added each.
+    pub fn pictures(&self) -> Vec<String> {
+        self.sounds
+            .iter()
+            .flat_map(|sound| {
+                [
+                    sound.emoji_id.as_deref().and_then(emoji_picture),
+                    sound.user.as_ref().map(|user| user.avatar.clone()),
+                ]
+            })
+            .flatten()
+            .chain(
+                self.form
+                    .as_ref()
+                    .and_then(|form| form.emoji_id.as_deref())
+                    .and_then(emoji_picture),
+            )
+            .filter(|url| !url.is_empty())
+            .collect()
+    }
+
+    /// Whether the open form holds something not saved.
+    pub(super) fn edited(&self) -> bool {
+        let Some(form) = &self.form else {
+            return false;
+        };
+        let was = match &form.id {
+            Some(id) => self
+                .sounds
+                .iter()
+                .find(|sound| sound.id == *id)
+                .cloned()
+                .map(SoundForm::edit),
+            None => Some(SoundForm::new()),
+        };
+        was.as_ref() != Some(form)
     }
 
     /// Takes in the list after a change: the form closes once it's taken.
@@ -117,10 +187,7 @@ impl SoundsPage {
         };
         match input {
             SoundInput::Upload if may_upload => {
-                self.form = Some(SoundForm {
-                    volume: 100,
-                    ..SoundForm::default()
-                });
+                self.form = Some(SoundForm::new());
                 self.error = None;
             }
             SoundInput::Upload => {}
@@ -143,13 +210,7 @@ impl SoundsPage {
             }
             SoundInput::Edit(id) => {
                 if let Some(sound) = allowed(&id) {
-                    self.form = Some(SoundForm {
-                        id: Some(id),
-                        file: None,
-                        name: sound.name,
-                        emoji: sound.emoji.unwrap_or_default(),
-                        volume: sound.volume,
-                    });
+                    self.form = Some(SoundForm::edit(sound));
                     self.error = None;
                 }
             }
@@ -160,7 +221,16 @@ impl SoundsPage {
             }
             SoundInput::Emoji(emoji) => {
                 if let Some(form) = &mut self.form {
-                    form.emoji = emoji;
+                    let custom = emoji
+                        .rsplit_once(':')
+                        .map(|(_, id)| id.to_owned())
+                        .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()));
+                    form.emoji = if custom.is_some() {
+                        String::new()
+                    } else {
+                        emoji
+                    };
+                    form.emoji_id = custom;
                 }
             }
             SoundInput::Volume(volume) => {
@@ -205,6 +275,7 @@ mod tests {
             name: format!("Sound {id}"),
             volume: 80,
             emoji: Some("🔔".into()),
+            emoji_id: None,
             user_id: Some(user.into()),
             user: None,
         }
@@ -232,6 +303,7 @@ mod tests {
                 name: "Air horn".into(),
                 volume: 100,
                 emoji: None,
+                emoji_id: None,
                 file: Some("/tmp/Air horn.ogg".into())
             })
         );
@@ -260,5 +332,34 @@ mod tests {
             page.input(SoundInput::Confirm, true, mine),
             Some(SoundsAction::Delete("1".into()))
         );
+    }
+
+    /// A sound keeps its custom emoji as it's renamed or made quieter, and
+    /// loses it to one written.
+    #[test]
+    fn a_custom_emoji_is_kept_until_another_is_written() {
+        let mut page = SoundsPage::new(vec![ServerSound {
+            emoji: Some("talk".into()),
+            emoji_id: Some("77".into()),
+            ..sound("1", "me")
+        }]);
+        let saved = |page: &SoundsPage| match page.form.as_ref().unwrap().action() {
+            Some(SoundsAction::Save {
+                emoji, emoji_id, ..
+            }) => (emoji, emoji_id),
+            other => panic!("{other:?}"),
+        };
+        page.input(SoundInput::Edit("1".into()), true, |_| true);
+        assert!(!page.edited(), "as it opened");
+        page.input(SoundInput::Volume(40), true, |_| true);
+        assert!(page.edited());
+        assert_eq!(saved(&page), (None, Some("77".into())));
+        page.input(SoundInput::Emoji("🔔".into()), true, |_| true);
+        assert_eq!(saved(&page), (Some("🔔".into()), None));
+        // Another custom one, as the emoji picker gives it.
+        page.input(SoundInput::Emoji("party:78".into()), true, |_| true);
+        assert_eq!(saved(&page), (None, Some("78".into())));
+        page.input(SoundInput::Emoji(String::new()), true, |_| true);
+        assert_eq!(saved(&page), (None, None));
     }
 }

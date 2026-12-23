@@ -12,13 +12,17 @@ use iced::{
     widget::{Space, button, column, container, mouse_area, pin, row, stack, text},
 };
 
-use super::{Event, Popup, voice_ready};
+use super::{
+    Event, Popup,
+    awake::{Rest, Rise},
+    voice_ready,
+};
 use crate::{
     app::{App, Message},
     controls::{self, ROUND, ROUND_GLYPH, bar},
     fonts::MEDIUM,
     header,
-    pictures::Icon,
+    pictures::{Face, Icon},
     style::{faded, fill, hex, rounded},
     theme::rgb,
     tile::{self, GLASS, Tile},
@@ -171,7 +175,7 @@ pub fn corner(app: &App) -> Pip {
         || !crate::signin::workspace(app)
         || !voice.active()
         || stage_shown(app)
-        || app.call.popout.is_some()
+        || !app.call.popouts.is_empty()
     {
         return Pip::None;
     }
@@ -260,14 +264,8 @@ pub fn place_videos(app: &mut App) {
         (corner_size.width * scale).round() as u32,
         (corner_size.height * scale).round() as u32,
     );
-    // The video popped out, made at its window's size.
-    let popout = crate::call::popout::pixels(app);
-    let popped = |key: &str| {
-        popout
-            .as_ref()
-            .filter(|(popped, _)| popped == key)
-            .map(|(_, at)| *at)
-    };
+    // The videos popped out, each made at its window's size.
+    let popped = |key: &str| crate::call::popout::pixels(app, key);
     for (place, slot) in slots.iter().enumerate() {
         let Slot::Person(index) = *slot else {
             continue;
@@ -316,7 +314,7 @@ pub fn place_videos(app: &mut App) {
         }
     }
     // Cameras without a tile (this account's own, hidden from the grid) are
-    // made only for a window popped out.
+    // made only for a window they're popped out into.
     for (index, person) in on_stage(voice).iter().enumerate() {
         let Some(feed) = &person.video else {
             continue;
@@ -332,7 +330,7 @@ pub fn place_videos(app: &mut App) {
         }
     }
     // Every stream watched on the stage; in the corner, the one it shows.
-    if shown || corner == Pip::Watched || popout.is_some() {
+    if shown || corner == Pip::Watched || !app.call.popouts.is_empty() {
         let in_corner = (corner == Pip::Watched)
             .then(|| corner_watched(app))
             .flatten();
@@ -451,12 +449,24 @@ pub fn frame_with<'a>(
     ringed: bool,
     pan: bool,
 ) -> Option<Element<'a, Message>> {
+    frame_in(app, key, corners, ringed, pan, app.device_scale())
+}
+
+/// [`frame_with`], in a window of `scale` pixels to the unit.
+pub(crate) fn frame_in<'a>(
+    app: &'a App,
+    key: &str,
+    corners: Option<(u32, u32)>,
+    ringed: bool,
+    pan: bool,
+    scale: f32,
+) -> Option<Element<'a, Message>> {
     app.video.has(key).then(|| {
         // Every picture shows whole, bars beside it where its shape isn't
         // the tile's: only the wheel zooms it in.
         let camera = key != OWN_SCREEN && !key.starts_with("stream:") && !key.starts_with("clip:");
         let mut video = Video::new(&app.video, key, Color::BLACK)
-            .scale(app.device_scale())
+            .scale(scale)
             .upscale(app.call.upscaled.get(key).copied())
             .smooth(app.call.smoothed.contains(key))
             .ringed(ringed)
@@ -551,7 +561,7 @@ pub fn theatre_view(app: &App) -> Option<Element<'_, Message>> {
             Some(open),
         );
         stage = stage.push(
-            container(chat)
+            container(Rise::new(chat))
                 .padding(16)
                 .width(Length::Fill)
                 .align_x(Alignment::End),
@@ -563,9 +573,8 @@ pub fn theatre_view(app: &App) -> Option<Element<'_, Message>> {
     if theatre_chat(app) {
         screen = screen.push(voice_chat_view(app));
     }
-    Some(iced::widget::opaque(
-        container(screen).width(Length::Fill).height(Length::Fill),
-    ))
+    let screen = iced::widget::opaque(container(screen).width(Length::Fill).height(Length::Fill));
+    Some(Rest::new(screen, controls_away(app)).into())
 }
 
 /// The button that puts the voice channel's call over the whole screen,
@@ -697,6 +706,10 @@ pub fn voice_description(app: &App) -> String {
     let voice = &state.voice;
     let room = state.selected_room();
     let present = room.map_or(&[][..], |room| room.people.as_slice());
+    // The call's people stay on the stage meanwhile.
+    if voice_here(app) && voice.phase == voice::Phase::Reconnecting {
+        return backcord_iced_kit::i18n::tr("Reconnecting voice...").into();
+    }
     if room.is_some_and(|room| room.locked) {
         return backcord_iced_kit::i18n::tr(
             "Your roles on this Discord server don't let you join this channel.",
@@ -753,8 +766,15 @@ fn join_view(app: &App) -> Element<'_, Message> {
     let badge = container(app.look().glyph(Icon::Volume, 38, theme.secondary))
         .center(80)
         .style(move |_| rounded(raised, 40));
+    // Who is there already, so it's plain whom one joins.
+    let people = crate::call::dm::offered(app);
+    let head: Element<'_, Message> = if people.is_empty() {
+        badge.into()
+    } else {
+        crate::call::dm::faces(app, people, stage_size(app).width - 2.0 * 32.0)
+    };
     let mut panel = column![
-        badge,
+        head,
         text(app.header.name.as_str())
             .size(24)
             .font(crate::fonts::BOLD)
@@ -767,6 +787,27 @@ fn join_view(app: &App) -> Element<'_, Message> {
     .spacing(14)
     .padding(32)
     .align_x(Alignment::Center);
+    if state.voice_full(&id) {
+        panel = panel.push(
+            text(backcord_iced_kit::i18n::tr("This voice channel is full."))
+                .size(14)
+                .color(theme.danger)
+                .align_x(Alignment::Center),
+        );
+    }
+    // Call Timer: how long the call has gone on, while anyone is in it.
+    if crate::call::dock::call_timer(&app.layout.prefs)
+        && let Some(started) = state
+            .selected_room()
+            .filter(|room| !room.people.is_empty())
+            .and_then(|room| room.voice_started)
+    {
+        panel = panel.push(
+            crate::call::dock::call_clock(started)
+                .size(14)
+                .color(theme.secondary),
+        );
+    }
     let encrypted = state.preview
         || state
             .selected_room()
@@ -824,6 +865,18 @@ pub fn stage_view(app: &App) -> Element<'_, Message> {
     let reflowed = glides.count != 0 && (glides.count != slots.len() || glides.focused != focused);
     glides.count = slots.len();
     glides.focused = focused;
+    // On whole pixels, tiles beside each other may differ by one in height:
+    // their avatars are all sized by the least, so one decoration that
+    // several people wear comes at one size, and plays once for them all.
+    let least = tiles
+        .iter()
+        .enumerate()
+        .filter(|(place, bounds)| focused != Some(*place) && bounds.height > 0.0)
+        .map(|(_, bounds)| bounds.height)
+        .fold(f32::INFINITY, f32::min);
+    // In a large call its pictures keep their frames and skip some.
+    let players = &app.ctx().pictures.players;
+    let _thrifty = (slots.len() >= CROWD).then(|| players.thrifty(CROWD_GAP));
     let now = std::time::Instant::now();
     let mut kept = std::collections::HashMap::new();
     // The glows of those speaking, above every tile, so the tiles beside
@@ -833,7 +886,9 @@ pub fn stage_view(app: &App) -> Element<'_, Message> {
         if bounds.width <= 0.0 || (full && focused != Some(place)) {
             continue;
         }
-        let tile = stage_tile(app, place, *slot, *bounds, focused == Some(place), full);
+        let large = focused == Some(place);
+        let tall = if large { bounds.height } else { least };
+        let tile = stage_tile(app, place, *slot, *bounds, tall, large, full);
         let key = slot_key(&app.client.state().voice, *slot);
         let to = bounds.position();
         let (from, since) = match glides.at.get(&key) {
@@ -870,6 +925,33 @@ pub fn stage_view(app: &App) -> Element<'_, Message> {
         .into()
 }
 
+/// The tiles from which the call's moving pictures play thriftily
+/// (`Players::thrifty`), and the least time between one's frames then.
+const CROWD: usize = 10;
+const CROWD_GAP: std::time::Duration = std::time::Duration::from_millis(33);
+
+/// The addresses of the decorations worn on the call's tiles while the
+/// stage shows: of those whose tile shows their avatar, not their camera.
+pub fn decorations(app: &App) -> Vec<&str> {
+    // Full Avatar Tiles' avatars fill their tiles, and wear none.
+    if !stage_shown(app) || app.layout.prefs.full_avatar_tiles.unwrap_or(false) {
+        return Vec::new();
+    }
+    let cosmetics = app.client.state().cosmetics;
+    let staged = staged(app);
+    let people = staged.participants;
+    staged
+        .slots()
+        .into_iter()
+        .filter_map(|slot| match slot {
+            Slot::Person(index) => Some(&people[index]),
+            Slot::OwnScreen | Slot::Stream(_) => None,
+        })
+        .filter(|person| !staged.filmed(person))
+        .filter_map(|person| cosmetics.decoration(person.decoration.as_deref()))
+        .collect()
+}
+
 /// The id of a camera's placeholder until its first picture.
 pub const CAMERA_LOADING: &str = "camera-loading";
 
@@ -896,19 +978,22 @@ fn ring(app: &App, slot: Slot) -> Option<(Color, Color)> {
     })
 }
 
-/// One tile on the stage.
+/// One tile on the stage, its avatar sized for a tile `tall` high.
 fn stage_tile(
     app: &App,
     place: usize,
     slot: Slot,
     bounds: Rectangle,
+    tall: f32,
     large: bool,
     full: bool,
 ) -> Element<'_, Message> {
     let theme = &app.theme;
     let voice = &app.client.state().voice;
     let size = bounds.size();
-    let pointed = app.call.pointed == Some(place);
+    // Full screen, what the pointer brings goes with it as it rests.
+    let away = controls_away(app);
+    let pointed = app.call.pointed == Some(place) && !away;
     let corners = (!full).then(|| (tile::RADIUS as u32, rgb(theme.stage)));
     let watched_of = |id: &str| voice.watching.iter().find(|watching| watching.user == id);
     let watch_viewers = |id: &str| {
@@ -1056,28 +1141,19 @@ fn stage_tile(
                 // Their picture until their camera's first frame, as
                 // without one; a camera whose frames stop keeps its
                 // last.
-                // Over the name's chip at the foot, however small the tile.
-                // A small tile has it in its middle, small enough to
-                // clear the chip; a large one a little above it, half the
-                // tile's height as Phoenix's grid has it, up to 160 px.
-                let small = size.height < 160.0;
-                let below = if small { 10.0 } else { 16.0 };
-                let side = if small {
-                    (size.height * 0.45).min(size.height - 60.0)
-                } else {
-                    (size.height * 0.5)
-                        .min(160.0)
-                        .min(size.height - below - 8.0)
-                }
-                .max(16.0)
-                .round();
+                let (side, below) = layout::face(tall);
                 let opacity = if person.connected { 1.0 } else { 0.5 };
-                let avatar = app.ctx().avatar(
-                    person.avatar.as_deref(),
-                    &person.user,
-                    side,
-                    side / 2.0,
-                    opacity,
+                // Their decoration and a moving avatar play while the call
+                // is in sight.
+                let decoration = app
+                    .client
+                    .state()
+                    .cosmetics
+                    .decoration(person.decoration.as_deref());
+                let avatar = app.ctx().face(
+                    Face::new(person.avatar.as_deref(), &person.user, side)
+                        .opacity(opacity)
+                        .decoration(decoration, true),
                 );
                 // Avatar neon's halo under it, out of the layout.
                 let avatar = match person
@@ -1184,7 +1260,7 @@ fn stage_tile(
         if let Some(badge) = quality_badge(app, user, size.width < QUALITY_ROOM) {
             tile = tile.top_right(badge);
         }
-        if pointed || large {
+        if pointed || (large && !away) {
             let muted = backcord_core::volume::stream_muted(&super::stream_key(app, user));
             corner_buttons.push(tile::glass_button(
                 glass,
@@ -1232,7 +1308,10 @@ fn stage_tile(
             Message::Call(Event::Full(!full)),
         ));
     }
-    if !corner_buttons.is_empty() {
+    // The large tile's full screen are under the call's own controls, which
+    // offer the same.
+    let under = full && !app.call.folded;
+    if !corner_buttons.is_empty() && !under {
         tile = tile.bottom_right(
             iced::widget::Row::with_children(corner_buttons)
                 .spacing(8)
@@ -1322,13 +1401,18 @@ fn reactions_over<'a>(app: &'a App, person: &voice::Participant) -> Option<Eleme
         .height(Length::Fill);
     for (count, reaction) in rising {
         let picture = match &reaction.picture {
-            Some(url) => ctx.picture(url, SIDE as u32, SIDE as u32, false),
+            Some(url) => ctx.sharp_picture(url, SIDE as u32, false),
             None => emojis::get(&reaction.emoji)
                 .and_then(|emoji| ctx.emoji_picture(emoji.as_str(), SIDE as u32)),
         };
-        let face: Element<'a, Message> = match picture {
-            Some(picture) => crate::widgets::Pic::square(picture, SIDE).into(),
-            None => text(reaction.emoji.clone()).size(SIDE * 0.8).into(),
+        let playing = reaction
+            .picture
+            .as_deref()
+            .and_then(|url| ctx.playing_emoji(url, SIDE as u32, &ctx.pictures.players));
+        let face: Element<'a, Message> = match (playing, picture) {
+            (Some(playing), _) => playing.into(),
+            (None, Some(picture)) => crate::widgets::Pic::square(picture, SIDE).into(),
+            (None, None) => text(reaction.emoji.clone()).size(SIDE * 0.8).into(),
         };
         // Each a little aside from the one before, so several are seen.
         let aside: f32 = [0.0, -48.0, 48.0, -24.0, 24.0][count % 5];
@@ -1405,15 +1489,16 @@ fn tile_color(app: &App, person: &voice::Participant) -> Option<Color> {
     }
     let state = app.client.state();
     let room = state.voice.room.as_deref()?;
-    state
+    let color = state
         .rooms
         .iter()
         .find(|listed| listed.id == room)?
         .people
         .iter()
         .find(|listed| listed.id == person.id || listed.id == person.person)?
-        .color
-        .map(crate::sidebar::voice::role_ink)
+        .color;
+    // As Accessibility has role colours: softer, or none.
+    crate::access::role(color).map(crate::sidebar::voice::role_ink)
 }
 
 /// The marks before someone's name on their tile: muted and deafened as
@@ -1517,7 +1602,7 @@ fn playing<'a>(app: &'a App, person: &voice::Participant) -> Option<Element<'a, 
     let icon = game
         .large_image
         .as_deref()
-        .and_then(|url| app.ctx().picture(url, ICON as u32, ICON as u32, true))
+        .and_then(|url| app.ctx().sharp_picture(url, ICON as u32, true))
         .map(|picture| {
             crate::widgets::Pic::new(picture, Size::new(ICON, ICON))
                 .radius(4.0)
@@ -1657,6 +1742,12 @@ pub fn controls_awake(app: &App) -> bool {
     app.call.stirred.is_some() || app.call.popup.is_some()
 }
 
+/// The call is full screen and its controls are away, as the pointer rests:
+/// so is the pointer.
+pub fn controls_away(app: &App) -> bool {
+    full_screen(app) && !controls_awake(app)
+}
+
 /// They show and may go: the window looks every [`REST_BEAT`].
 pub fn controls_resting(app: &App) -> bool {
     full_screen(app) && app.call.stirred.is_some()
@@ -1750,11 +1841,11 @@ pub fn full_screen_controls<'a>(app: &'a App, exit: Element<'a, Message>) -> Ele
                 background: Some(shade),
                 ..Default::default()
             });
-        layer = layer.push(
+        layer = layer.push(Rise::new(
             mouse_area(foot)
                 .on_enter(Message::Call(Event::OnControls(true)))
                 .on_exit(Message::Call(Event::OnControls(false))),
-        );
+        ));
     }
     mouse_area(layer.height(Length::Fill))
         .on_move(|_| Message::Call(Event::Stir))
@@ -1965,15 +2056,15 @@ fn controls_bar<'a>(app: &'a App, side: Option<Element<'a, Message>>) -> Element
             Some(Message::Call(Event::Open(Popup::Room))),
         )));
     }
-    // Watching someone's stream: its menu ("..."), full screen, and
-    // stopping, as Discord's bar has them.
-    if let Some(watched) = voice.watching.first() {
+    // Watching someone's stream: the menu ("...") of the one shown large,
+    // full screen, and stopping, as Discord's bar has them.
+    if let Some(watched) = corner_watched(app) {
         controls = controls.push(controls::round_button(
             face(Icon::Ellipsis),
             backcord_iced_kit::i18n::tr("More Options"),
             theme.raised,
             theme,
-            Some(Message::Call(Event::StreamMenu(watched.user.clone()))),
+            Some(Message::Call(Event::StreamMenu(watched.to_owned()))),
         ));
     }
     // Full screen, the button back is at the bar's right.
@@ -2136,12 +2227,13 @@ impl<'a> crate::ctx::Ctx<'a> {
     }
 }
 
-/// Sharing a screen can start: Discord's call, connected.
+/// Sharing a screen can start: Discord's call, connected or getting back
+/// to it, so the button stays in its place meanwhile.
 pub fn can_share(ctx: crate::ctx::Ctx<'_>) -> bool {
     let state = ctx.state;
     let voice = &state.voice;
     !state.preview
-        && voice.phase == voice::Phase::Connected
+        && voice_ready(voice)
         && voice.room.as_deref().is_some_and(|room| {
             backcord_core::network::Network::of(room) == backcord_core::network::Network::Discord
         })
@@ -2249,13 +2341,8 @@ fn watch_style(
 /// "720P 30FPS", or "SOURCE 60FPS" at their screen's own size.
 fn quality_badge<'a>(app: &'a App, user: &str, narrow: bool) -> Option<Element<'a, Message>> {
     let theme = &app.theme;
-    let live = || {
-        tile::pill(
-            backcord_iced_kit::i18n::tr("LIVE"),
-            theme.danger,
-            theme.on_danger,
-        )
-    };
+    let [red, ..] = crate::theme::faces(theme.danger, theme.danger_hover, theme.on_danger);
+    let live = || tile::pill(backcord_iced_kit::i18n::tr("LIVE"), red, theme.on_danger);
     if narrow {
         return Some(live());
     }

@@ -69,6 +69,7 @@ impl Work {
                 username,
                 taken: Err(why),
             },
+            Work::Change(AccountChange::AcceptAgreements) => Event::AgreementsAccepted(Err(why)),
             Work::Change(_) => Event::AccountChanged(Err(why)),
             Work::Info => Event::AccountInfo(Err(why)),
             Work::Standing => Event::Standing(Err(why)),
@@ -114,11 +115,16 @@ impl Work {
                     .map_err(|error| format!("Couldn't read your account status: {error}")),
             ),
             Work::Change(change) => {
+                let agreements = matches!(change, AccountChange::AcceptAgreements);
                 let result = change_account(discord, change).await.map_err(words);
                 if let Err(error) = &result {
                     tracing::info!(error, "Discord kept the account as it was");
                 }
-                Event::AccountChanged(result)
+                if agreements {
+                    Event::AgreementsAccepted(result.map(|_| ()))
+                } else {
+                    Event::AccountChanged(result)
+                }
             }
         }
     }

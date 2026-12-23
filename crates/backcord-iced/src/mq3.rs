@@ -42,8 +42,9 @@ const SHOWN: (f32, f32) = (560.0, 380.0);
 
 #[derive(Clone, Debug)]
 pub enum Event {
-    /// Text to Speech File's file was made, or why not.
-    Spoken(Result<PathBuf, String>),
+    /// Text to Speech File's file was made, or why not: the room it was asked
+    /// in, and what was written there.
+    Spoken(String, String, Result<PathBuf, String>),
     /// GIF Frame Viewer: the GIF came with its frames counted and its
     /// first one; a step by so many, or to one; that frame came; Save
     /// This Frame, where its dialog said to put it, and how it went.
@@ -73,8 +74,8 @@ pub struct State {
     opened: u64,
     /// Game Mentions' dialog (`mq3_games.rs`).
     pub game: Option<crate::mq3_games::Dialog>,
-    /// Saved Groups' dialog: the copy open, by its place (`mq3_groups.rs`).
-    pub group: Option<usize>,
+    /// Saved Groups' dialog: the copy open (`mq3_groups.rs`).
+    pub group: Option<crate::mq3_groups::Key>,
 }
 
 /// A GIF as it came: its bytes and how many frames it has.
@@ -267,6 +268,8 @@ pub fn speech(app: &mut App, written: &str) -> Option<Task<Message>> {
     let voice = plugins::text_of(&app.layout.prefs, plugins::SPEECH_VOICE)
         .trim()
         .to_owned();
+    let room = app.client.state().selected.clone().unwrap_or_default();
+    let written = written.to_owned();
     crate::composer::replace_text(app, Writing::Draft, String::new(), 0);
     Some(Task::perform(
         async move {
@@ -274,7 +277,7 @@ pub fn speech(app: &mut App, written: &str) -> Option<Task<Message>> {
                 .await
                 .unwrap_or_else(|_| Err("The voice stopped before it finished.".to_owned()))
         },
-        |made| message(Event::Spoken(made)),
+        move |made| message(Event::Spoken(room, written, made)),
     ))
 }
 
@@ -301,10 +304,6 @@ fn speak_into(said: &str, voice: &str, path: &std::path::Path) -> Result<(), Str
     use std::os::windows::process::CommandExt;
     /// CREATE_NO_WINDOW: no console flashes up.
     const NO_WINDOW: u32 = 0x0800_0000;
-    let shell = std::env::var_os("SystemRoot")
-        .map(|root| PathBuf::from(root).join(r"SysWOW64\WindowsPowerShell\v1.0\powershell.exe"))
-        .filter(|path| path.is_file())
-        .unwrap_or_else(|| "powershell".into());
     let script = "$ErrorActionPreference = 'Stop'; \
          Add-Type -AssemblyName System.Speech; \
          $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
@@ -312,7 +311,7 @@ fn speak_into(said: &str, voice: &str, path: &std::path::Path) -> Result<(), Str
          $voice.SetOutputToWaveFile($env:BACKCORD_SAY_FILE); \
          $voice.Speak($env:BACKCORD_SAY); \
          $voice.Dispose()";
-    let made = std::process::Command::new(shell)
+    let made = std::process::Command::new(backcord_core::system_program::powershell_32())
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .env("BACKCORD_SAY", said)
         .env("BACKCORD_SAY_VOICE", voice)
@@ -437,12 +436,32 @@ pub fn open_empty(app: &mut App, name: &str) -> u64 {
 }
 
 const UNREAD: &str = "This GIF couldn't be read.";
+/// The largest side, and the most pixels, of a GIF that's read, as for the
+/// GIFs in messages.
+const GIF_SIDE: u32 = 8192;
+const GIF_PIXELS: u64 = 4096 * 4096;
 
 fn gif_frames(bytes: &[u8]) -> Result<image::Frames<'_>, String> {
-    use image::AnimationDecoder;
-    image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes))
-        .map(AnimationDecoder::into_frames)
-        .map_err(|_| UNREAD.to_owned())
+    use image::{AnimationDecoder, ImageDecoder};
+    let read = || {
+        let mut decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes)).ok()?;
+        // Each frame is drawn at the full size, and a tiny file can claim a
+        // huge one.
+        let (width, height) = decoder.dimensions();
+        if width > GIF_SIDE
+            || height > GIF_SIDE
+            || u64::from(width) * u64::from(height) > GIF_PIXELS
+        {
+            return None;
+        }
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(GIF_SIDE);
+        limits.max_image_height = Some(GIF_SIDE);
+        limits.max_alloc = Some(256 * 1024 * 1024);
+        decoder.set_limits(limits).ok()?;
+        Some(decoder.into_frames())
+    };
+    read().ok_or_else(|| UNREAD.to_owned())
 }
 
 fn frame_of(frame: image::Frame) -> Frame {
@@ -534,10 +553,28 @@ fn ask_frame(app: &mut App, index: usize) -> Task<Message> {
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
-        Event::Spoken(made) => {
+        Event::Spoken(room, written, made) => {
             match made {
-                Ok(path) => app.client.dispatch(Action::Stage(vec![path])),
-                Err(error) => app.client.dispatch(Action::Notice(t(error))),
+                Ok(path) => app.client.dispatch(Action::StageIn {
+                    room,
+                    paths: vec![path],
+                }),
+                Err(error) => {
+                    // What was to be said comes back, unless something else
+                    // was written there since.
+                    let state = app.client.state();
+                    let empty = state.draft_in(&room).trim().is_empty();
+                    if empty && state.selected.as_deref() == Some(room.as_str()) {
+                        let caret = written.len();
+                        crate::composer::replace_text(app, Writing::Draft, written, caret);
+                    } else if empty {
+                        app.client.dispatch(Action::KeepDraft {
+                            room,
+                            body: written,
+                        });
+                    }
+                    app.client.dispatch(Action::Notice(t(error)));
+                }
             }
             Task::batch([app.sync(), crate::composer::refocus(app)])
         }
@@ -590,7 +627,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 return Task::none();
             };
             let index = frames.index;
-            let name = format!("{}-frame-{}.png", frames.name, index + 1);
+            let name = crate::image_viewer::suggested_name(&frames.name);
+            let name = format!("{name}-frame-{}.png", index + 1);
             Task::perform(
                 async move {
                     rfd::AsyncFileDialog::new()
@@ -616,7 +654,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 async move {
                     tokio::task::spawn_blocking(move || {
                         let picture = png(&read_frame(&bytes, index)?)?;
-                        std::fs::write(&path, picture).map_err(|_| {
+                        backcord_core::saved_files::write(&path, picture).map_err(|_| {
                             "Could not write the file. Choose another folder.".to_owned()
                         })
                     })
@@ -668,7 +706,7 @@ pub fn view<'a>(state: &'a State, ctx: Ctx<'a>) -> Option<Element<'a, Message>> 
     if let Some(game) = &state.game {
         return Some(crate::mq3_games::view(game, ctx));
     }
-    if let Some(group) = state.group {
+    if let Some(group) = &state.group {
         return Some(crate::mq3_groups::view(group, ctx));
     }
     let frames = state.frames.as_ref()?;
@@ -764,12 +802,15 @@ mod tests {
             dimensions: None,
             preview: None,
             preview_failed: false,
+            placeholder: None,
+            shown_size: None,
             placement: Default::default(),
             spoiler: false,
             video: false,
             gif: None,
             url: Some(url.into()),
             description: None,
+            ..Default::default()
         };
         assert_eq!(
             gif_of(&attachment("https://cdn.example/cat.GIF?x=1")),

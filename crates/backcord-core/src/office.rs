@@ -2,6 +2,7 @@
 //! file, read out of the ZIP it is, for its card's preview as a text
 //! file's. Nothing runs and nothing is drawn: only the text is kept.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::io::Read as _;
 
@@ -41,9 +42,12 @@ fn kind(name: &str) -> Option<Kind> {
 
 /// The words of the Office file `name` whose bytes are `bytes`, as its
 /// preview keeps them (at most [`crate::chat::FILE_PREVIEW_KEPT`] bytes), and
-/// whether they were cut; none when it doesn't read.
+/// whether they were cut; none when it doesn't read. Reading stops once it
+/// has that many: a small sheet can name one long string in every cell, and
+/// its text whole would take terabytes.
 pub fn office_text(name: &str, bytes: &[u8]) -> Option<(String, bool)> {
     let kind = kind(name)?;
+    let most = crate::chat::FILE_PREVIEW_KEPT;
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
     let mut part = |path: &str| -> Option<String> {
         let entry = archive.by_name(path).ok()?;
@@ -52,7 +56,13 @@ pub fn office_text(name: &str, bytes: &[u8]) -> Option<(String, bool)> {
         Some(text)
     };
     let text = match kind {
-        Kind::Word => words(&part("word/document.xml")?, &["w:t"], &["w:p"], &["w:tab"]),
+        Kind::Word => words(
+            &part("word/document.xml")?,
+            &["w:t"],
+            &["w:p"],
+            &["w:tab"],
+            most,
+        ),
         Kind::OpenDocument => {
             let content = part("content.xml")?;
             // A spreadsheet's cells hold paragraphs: its rows make the lines.
@@ -67,16 +77,20 @@ pub fn office_text(name: &str, bytes: &[u8]) -> Option<(String, bool)> {
                 &["text:p", "text:h"],
                 lines,
                 &["text:tab", "table:table-cell"],
+                most,
             )
         }
         Kind::PowerPoint => {
             let mut text = String::new();
             for number in 1..=MOST_PARTS {
+                if text.len() > most {
+                    break;
+                }
                 let Some(slide) = part(&format!("ppt/slides/slide{number}.xml")) else {
                     break;
                 };
                 writeln!(text, "--- {number} ---").ok();
-                text.push_str(words(&slide, &["a:t"], &["a:p"], &[]).trim_end());
+                text.push_str(words(&slide, &["a:t"], &["a:p"], &[], most).trim_end());
                 text.push_str("\n\n");
             }
             text
@@ -87,11 +101,14 @@ pub fn office_text(name: &str, bytes: &[u8]) -> Option<(String, bool)> {
                 .unwrap_or_default();
             let mut text = String::new();
             for number in 1..=MOST_PARTS {
+                if text.len() > most {
+                    break;
+                }
                 let Some(sheet) = part(&format!("xl/worksheets/sheet{number}.xml")) else {
                     break;
                 };
                 writeln!(text, "--- {number} ---").ok();
-                text.push_str(sheet_text(&sheet, &shared).trim_end());
+                text.push_str(sheet_text(&sheet, &shared, most).trim_end());
                 text.push_str("\n\n");
             }
             text
@@ -101,7 +118,6 @@ pub fn office_text(name: &str, bytes: &[u8]) -> Option<(String, bool)> {
     if text.is_empty() {
         return None;
     }
-    let most = crate::chat::FILE_PREVIEW_KEPT;
     if text.len() <= most {
         return Some((text.to_owned(), false));
     }
@@ -125,12 +141,15 @@ fn tag(inside: &str) -> (&str, bool, bool) {
 }
 
 /// The text of `xml` inside the elements named in `texts`, a line break
-/// after each of `lines` and a tab for each of `tabs`.
-fn words(xml: &str, texts: &[&str], lines: &[&str], tabs: &[&str]) -> String {
+/// after each of `lines` and a tab for each of `tabs`. It stops once it has
+/// more than `most` bytes.
+fn words(xml: &str, texts: &[&str], lines: &[&str], tabs: &[&str], most: usize) -> String {
     let mut out = String::new();
     let mut depth = 0usize;
     let mut rest = xml;
-    while let Some(open) = rest.find('<') {
+    while out.len() <= most
+        && let Some(open) = rest.find('<')
+    {
         if depth > 0 {
             out.push_str(&unescape(&rest[..open]));
         }
@@ -166,18 +185,25 @@ fn shared_strings(xml: &str) -> Vec<String> {
         .skip(1)
         .map(|item| {
             let item = item.split("</si>").next().unwrap_or_default();
-            words(item, &["t"], &[], &[])
+            // Each is as long as its piece of the part at most.
+            words(item, &["t"], &[], &[], usize::MAX)
         })
         .collect()
 }
 
-/// An Excel sheet's cells, a tab between them and a line for each row.
-fn sheet_text(xml: &str, shared: &[String]) -> String {
+/// An Excel sheet's cells, a tab between them and a line for each row. It
+/// stops once it has more than `most` bytes.
+fn sheet_text(xml: &str, shared: &[String], most: usize) -> String {
     let mut out = String::new();
     for row in xml.split("<row").skip(1) {
         let row = row.split("</row>").next().unwrap_or_default();
-        let mut cells = Vec::new();
+        // The tabs before the next cell with something in it: a row's last
+        // empty cells take none.
+        let mut tabs = 0;
         for cell in row.split("<c ").skip(1) {
+            if out.len() > most {
+                return out;
+            }
             let (head, body) = cell.split_once('>').unwrap_or((cell, ""));
             if head.ends_with('/') {
                 continue;
@@ -187,24 +213,22 @@ fn sheet_text(xml: &str, shared: &[String]) -> String {
             let value = if let Some(value) = between(body, "<v>", "</v>") {
                 let value = unescape(value);
                 if shared_string {
-                    value
-                        .trim()
-                        .parse::<usize>()
-                        .ok()
-                        .and_then(|at| shared.get(at).cloned())
-                        .unwrap_or_default()
+                    // Borrowed: every cell may name the same long one.
+                    let at = value.trim().parse::<usize>().ok();
+                    Cow::Borrowed(at.and_then(|at| shared.get(at)).map_or("", String::as_str))
                 } else {
-                    value.into_owned()
+                    value
                 }
             } else {
-                words(body, &["t"], &[], &[])
+                Cow::Owned(words(body, &["t"], &[], &[], most))
             };
-            cells.push(value);
+            if !value.is_empty() {
+                out.extend(std::iter::repeat_n('\t', tabs));
+                out.push_str(&value);
+                tabs = 0;
+            }
+            tabs += 1;
         }
-        while cells.last().is_some_and(String::is_empty) {
-            cells.pop();
-        }
-        out.push_str(&cells.join("\t"));
         out.push('\n');
     }
     out
@@ -217,9 +241,9 @@ fn between<'a>(text: &'a str, start: &str, end: &str) -> Option<&'a str> {
 }
 
 /// XML's escapes read back.
-fn unescape(text: &str) -> std::borrow::Cow<'_, str> {
+fn unescape(text: &str) -> Cow<'_, str> {
     if !text.contains('&') {
-        return std::borrow::Cow::Borrowed(text);
+        return Cow::Borrowed(text);
     }
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -256,7 +280,7 @@ fn unescape(text: &str) -> std::borrow::Cow<'_, str> {
         }
     }
     out.push_str(rest);
-    std::borrow::Cow::Owned(out)
+    Cow::Owned(out)
 }
 
 #[cfg(test)]
@@ -304,6 +328,33 @@ mod tests {
             office_text("book.xlsx", &xlsx).unwrap().0,
             "--- 1 ---\nName\t42\nAnn\tx"
         );
+    }
+
+    /// A few KB of cells that each name one long string would come to
+    /// gigabytes: the text stops at what the preview keeps.
+    #[test]
+    fn a_long_string_named_by_every_cell_stops_at_the_previews_length() {
+        let long = "x".repeat(1024 * 1024);
+        let shared = format!("<sst><si><t>{long}</t></si></sst>");
+        let cell = r#"<c t="s"><v>0</v></c>"#;
+        let sheet = format!("<sheetData><row>{}</row></sheetData>", cell.repeat(20_000));
+        let xlsx = zipped(&[
+            ("xl/sharedStrings.xml", shared.as_str()),
+            ("xl/worksheets/sheet1.xml", sheet.as_str()),
+            ("xl/worksheets/sheet2.xml", sheet.as_str()),
+        ]);
+        let (text, cut) = office_text("book.xlsx", &xlsx).unwrap();
+        assert!(cut);
+        assert_eq!(text.len(), crate::chat::FILE_PREVIEW_KEPT);
+        // One string past the length at most is ever held.
+        let most = crate::chat::FILE_PREVIEW_KEPT;
+        assert!(sheet_text(&sheet, &[long], most).len() <= most + 1024 * 1024 + 1);
+    }
+
+    #[test]
+    fn an_excel_rows_last_empty_cells_take_no_tabs() {
+        let row = r#"<row><c r="A1"/><c r="B1"><v></v></c><c r="C1"><v>3</v></c><c r="D1"><v></v></c></row><row></row>"#;
+        assert_eq!(sheet_text(row, &[], 100), "\t3\n\n");
     }
 
     #[test]

@@ -114,6 +114,9 @@ pub struct EventForm {
     pub confirming: bool,
     /// The event has started, so where it is can't change kind.
     pub started: bool,
+    /// How the event changed repeats and when it starts (Unix seconds),
+    /// before any change here.
+    was: Option<(EventRepeat, i64)>,
 }
 
 /// What's done in the Events dialog.
@@ -219,6 +222,18 @@ impl EventsDialog {
     pub fn guild(&self) -> &str {
         self.server.strip_prefix("discord:").unwrap_or(&self.server)
     }
+
+    /// No answer can come any more: what was asked fails with why, and an
+    /// event being written stays, to be saved again.
+    pub(super) fn stopped(&mut self) {
+        let mut failed = std::mem::take(&mut self.loading);
+        failed |= std::mem::take(&mut self.busy);
+        failed |= self.marking.take().is_some();
+        failed |= matches!(&self.page, EventsPage::Users { people: None, .. });
+        if failed {
+            self.error = Some(STOPPED.to_owned());
+        }
+    }
 }
 
 impl Application {
@@ -255,9 +270,21 @@ impl Application {
             EventsAction::StartFromPrompt { server, event } => {
                 return self.start_from_prompt(&server, event);
             }
+            // Put away for this start: a recurring event's next one asks
+            // again.
             EventsAction::DismissPrompt(event) => {
-                if !self.state.event_prompts_dismissed.contains(&event) {
-                    self.state.event_prompts_dismissed.push(event);
+                let start = self
+                    .state
+                    .servers
+                    .iter()
+                    .flat_map(|server| server.events.iter())
+                    .find(|known| known.id == event)
+                    .map(|known| known.start);
+                let dismissed = start.map(|start| (event, start));
+                if let Some(dismissed) = dismissed
+                    && !self.state.event_prompts_dismissed.contains(&dismissed)
+                {
+                    self.state.event_prompts_dismissed.push(dismissed);
                 }
                 return vec![];
             }
@@ -551,8 +578,27 @@ impl Application {
                 return vec![];
             }
             EventsAction::Field(field) => {
+                // A Stage event takes a stage and a voice one doesn't: a
+                // channel of the other kind goes with the kind it was for.
+                let misfit = if let EventField::Kind(kind) = &field
+                    && *kind != EVENT_EXTERNAL
+                    && let EventsPage::Form(form) = &dialog.page
+                    && !form.started
+                    && let Some(chosen) = &form.room
+                {
+                    self.state.rooms.iter().any(|room| {
+                        room.id == *chosen
+                            && (room.mark.kind == crate::chat::MarkKind::Stage)
+                                != (*kind == EVENT_STAGE)
+                    })
+                } else {
+                    false
+                };
                 self.edit_events(|dialog| {
                     if let EventsPage::Form(form) = &mut dialog.page {
+                        if misfit {
+                            form.room = None;
+                        }
                         form.set(field);
                         dialog.error = None;
                     }
@@ -692,7 +738,11 @@ impl Application {
                 !event.active
                     && event.kind != EVENT_EXTERNAL
                     && now >= event.start - EVENT_UPCOMING
-                    && !self.state.event_prompts_dismissed.contains(&event.id)
+                    && !self
+                        .state
+                        .event_prompts_dismissed
+                        .iter()
+                        .any(|(id, start)| *id == event.id && *start == event.start)
                     && self.may_manage_event(server, event)
             })
             .min_by_key(|event| event.start)
@@ -768,6 +818,10 @@ impl Application {
 
     /// The events this account awaits, by server and id: those it's
     /// interested in that haven't started.
+    #[cfg_attr(
+        not(feature = "discord"),
+        allow(dead_code, reason = "only Discord uses it")
+    )]
     pub(super) fn awaited_events(&self) -> Vec<(String, String)> {
         self.state
             .servers
@@ -786,6 +840,10 @@ impl Application {
     /// is starting in {server}": "\"{topic}\" with {host}. Join in!" for
     /// one in a channel, "\"{topic}\". Join in!" otherwise. Do Not
     /// Disturb keeps them quiet.
+    #[cfg_attr(
+        not(feature = "discord"),
+        allow(dead_code, reason = "only Discord uses it")
+    )]
     pub(super) fn started_events(&self, awaited: &[(String, String)]) -> Vec<Effect> {
         if awaited.is_empty() || self.state.do_not_disturb() {
             return vec![];
@@ -897,8 +955,10 @@ impl Application {
                 }
             }
             EventsAnswer::Changed { guild, result, .. } if guild == dialog.guild() => {
-                dialog.busy = false;
+                // What the dialog open before this one asked leaves its page.
+                let asked = std::mem::take(&mut dialog.busy);
                 match result {
+                    Ok(()) if !asked => {}
                     Ok(()) => {
                         // One occurrence's change goes back to its series.
                         dialog.page = match std::mem::replace(&mut dialog.page, EventsPage::List) {
@@ -1023,6 +1083,7 @@ fn form_of(event: &ServerEvent) -> EventForm {
         repeat: event.repeat,
         series: event.repeat != EventRepeat::Never,
         started: event.active,
+        was: Some((event.repeat, event.start)),
         ..EventForm::default()
     }
 }
@@ -1119,6 +1180,20 @@ impl EventForm {
             end,
             cover: self.cover.clone(),
             repeat: self.repeat,
+            keep_repeat: self.keeps_repeat(start),
+        })
+    }
+
+    /// Whether saving leaves the event's own repeat rule alone: neither how
+    /// it repeats nor its start changed. A rule Event Frequency doesn't
+    /// offer would be made another, and one it can't read (as Does not
+    /// repeat) would end the series, so that one stays with a new start too.
+    fn keeps_repeat(&self, start: i64) -> bool {
+        self.was.is_some_and(|(repeat, began)| {
+            self.repeat == repeat
+                && (repeat == EventRepeat::Never
+                    || start == began
+                    || local_date_time(began) == local_date_time(start))
         })
     }
 }

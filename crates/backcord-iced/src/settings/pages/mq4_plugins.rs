@@ -344,7 +344,8 @@ impl<'a> Page<'a> {
                         theme,
                         tr("Copy Token"),
                         Kind::Plain,
-                        (!token.is_empty()).then(|| Message::Mq4(Event::Copy(token.to_owned()))),
+                        (!token.is_empty())
+                            .then(|| Message::Mq4(Event::CopySecret(token.to_owned()))),
                     )
                     .into(),
                     action(
@@ -355,7 +356,7 @@ impl<'a> Page<'a> {
                     )
                     .into(),
                 ]));
-                if token.len() < 16 {
+                if !super::tool_plugins::listens_with(token) {
                     options.push(form::note(
                         theme,
                         tr("It listens only once it has a token."),

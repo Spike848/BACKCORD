@@ -4,7 +4,7 @@
 //! hasn't said.
 
 use crate::widgets::scroll_view;
-use backcord_core::chat::Presence;
+use backcord_core::chat::{BOARD_TAGS, BoardList, Presence};
 use iced::{
     Alignment, Color, Element, Length, Padding, Size,
     widget::{Column, Space, button, column, container, mouse_area, row, stack, text},
@@ -21,11 +21,18 @@ use crate::{
     pictures::{Icon, Mark, initials},
     style::{faded, rounded, scrollbar},
     theme::rgb,
-    widgets::Pic,
+    widgets::{Pic, press::key_button},
 };
 
 /// The full profile's card, as wide as Discord's.
-pub(super) const SIDE_WIDTH: f32 = 340.0;
+const SIDE_WIDTH: f32 = 340.0;
+
+/// The card's width in a full profile `width` wide: the same whatever the
+/// window's, as wider its banner, frame and type would grow with it, but
+/// half at most, so a tiny window still shows the tabs beside it.
+pub(super) fn side_width(width: f32) -> f32 {
+    SIDE_WIDTH.min((width / 2.0).floor()).max(0.0)
+}
 
 /// A line of the card's words, wrapped.
 fn note<'a>(ink: Color, words: &'a str) -> Element<'a, Message> {
@@ -37,22 +44,21 @@ fn list_row<'a>(
     face: Element<'a, Message>,
     name: &'a str,
     detail: Option<&'a str>,
-    inks: &Inks,
+    (inks, accent): (&Inks, Color),
     message: Message,
 ) -> Element<'a, Message> {
     let mut words = column![
-        text(name)
+        crate::elide::elide(name)
             .size(16)
             .font(MEDIUM)
             .color(inks.ink)
-            .wrapping(text::Wrapping::None)
     ];
     if let Some(detail) = detail {
         words = words.push(text(detail).size(12).color(inks.ink3));
     }
     let hover = inks.hover;
     let height = if detail.is_some() { 46.0 } else { 40.0 };
-    mouse_area(
+    let row = mouse_area(
         button(
             row![face, words.width(Length::Fill)]
                 .spacing(12)
@@ -61,11 +67,11 @@ fn list_row<'a>(
         .padding([0, 8])
         .height(height)
         .width(Length::Fill)
-        .on_press(message)
+        .on_press(message.clone())
         .style(crate::controls::lit_style(None, hover, 6.0)),
     )
-    .interaction(iced::mouse::Interaction::Pointer)
-    .into()
+    .interaction(iced::mouse::Interaction::Pointer);
+    key_button(name, accent, 6.0, Some(message), row)
 }
 
 /// The full profile at its size.
@@ -77,39 +83,34 @@ pub(super) fn full_view<'a>(
 ) -> Element<'a, Message> {
     let look = &shown.look;
     let inks = crate::profile::inks(ctx, look, Mode::Side);
-    // The card keeps the width of Discord's, whatever the window's: wider,
-    // its banner, frame and type would grow with it.
-    let side_width = SIDE_WIDTH;
+    let side_width = side_width(width);
     let side = container(
-        scroll_view(crate::profile::body::profile_body(
-            ctx,
-            shown,
-            Mode::Side,
-            side_width,
-            true,
-        ))
+        scroll_view(
+            container(crate::profile::body::profile_body(
+                ctx,
+                shown,
+                Mode::Side,
+                side_width,
+            ))
+            .id(iced::widget::Id::new(super::SIDE_BODY)),
+        )
         .height(Length::Fill)
         .style(scrollbar(ctx.look.theme)),
     )
+    .id(iced::widget::Id::new(super::SIDE_CARD))
+    .padding(Padding::ZERO.bottom(super::FOOT))
     .width(side_width)
     .height(Length::Fill)
     .clip(true)
     .style(super::frame_style(inks, ctx.look.theme.edge, 12.0, true));
-    let side = mouse_area(crate::profile::cosmetic::dressed(
-        ctx,
-        shown,
-        Mode::Side,
-        side_width,
-        side.into(),
-    ))
-    .on_enter(Message::Profile(Event::Pointed(true)))
-    .on_exit(Message::Profile(Event::Pointed(false)));
+    let side = crate::profile::cosmetic::dressed(ctx, shown, Mode::Side, side_width, side.into());
     let tab = crate::profile::profile_tab(ctx, look);
     let mut faces = Vec::new();
     for entry in &look.tabs {
         let label = match entry {
             Tab::Board => backcord_iced_kit::i18n::tr("Board"),
             Tab::Activity => backcord_iced_kit::i18n::tr("Activity"),
+            Tab::Wishlist => backcord_iced_kit::i18n::tr("Wishlist"),
             Tab::Friends => look.friends_label.as_str(),
             Tab::Servers => look.servers_label.as_str(),
         };
@@ -137,7 +138,13 @@ pub(super) fn full_view<'a>(
         .on_press(Message::Profile(Event::Close))
         .style(lit_style(None, inks.hover, 16.0));
     let close = iced::widget::tooltip(
-        close,
+        key_button(
+            backcord_iced_kit::i18n::tr("Close"),
+            ctx.look.theme.accent,
+            16.0,
+            Some(Message::Profile(Event::Close)),
+            close,
+        ),
         crate::controls::tip(ctx.look.theme, backcord_iced_kit::i18n::tr("Close")),
         iced::widget::tooltip::Position::Bottom,
     )
@@ -191,7 +198,7 @@ pub(super) fn tab_page<'a>(
         Tab::Activity => look.activities.is_empty() && profile.recent.is_empty(),
         Tab::Friends => profile.friends.is_empty(),
         Tab::Servers => profile.servers.is_empty(),
-        Tab::Board => false,
+        Tab::Board | Tab::Wishlist => false,
     };
     let loading = blank
         && if tab == Tab::Activity {
@@ -208,6 +215,8 @@ pub(super) fn tab_page<'a>(
     let content: Element<'a, Message> = match tab {
         Tab::Activity => activity_tab(ctx, shown, inks),
         Tab::Board => board_tab(ctx, shown, inks),
+        // It scrolls its own tiles.
+        Tab::Wishlist => return super::wishlist::page(ctx, shown, inks),
         Tab::Friends => {
             let mut list = column![];
             for (index, friend) in profile.friends.iter().enumerate() {
@@ -224,7 +233,7 @@ pub(super) fn tab_page<'a>(
                     face,
                     &friend.name,
                     None,
-                    inks,
+                    (inks, ctx.look.theme.accent),
                     Message::Profile(Event::Friend(friend.id.clone())),
                 ));
             }
@@ -238,7 +247,7 @@ pub(super) fn tab_page<'a>(
                     face,
                     &server.name,
                     server.nick.as_deref(),
-                    inks,
+                    (inks, ctx.look.theme.accent),
                     Message::Profile(Event::Server(server.id.clone())),
                 ));
             }
@@ -254,23 +263,19 @@ pub(super) fn tab_page<'a>(
 /// Rows the shape of what's coming, as Discord's client shows while it
 /// waits: round faces for people, rounded squares for servers.
 fn skeleton_rows<'a>(ctx: crate::ctx::Ctx<'a>, servers: bool) -> Element<'a, Message> {
-    let shimmer = ctx.look.theme.shimmer;
-    let bone = move |width: f32, height: f32, radius: f32| {
-        container(Space::new())
-            .width(width)
-            .height(height)
-            .style(move |_| rounded(shimmer, radius))
-    };
     let mut rows = column![].spacing(12).padding(Padding {
         top: 12.0,
         ..Padding::ZERO
     });
+    let radius = if servers { 12.0 } else { 20.0 };
     for line in [180.0, 140.0, 210.0, 120.0, 170.0, 150.0] {
         rows = rows.push(
-            row![
-                bone(40.0, 40.0, if servers { 12.0 } else { 20.0 }),
-                column![bone(line, 12.0, 6.0), bone(line * 0.6, 10.0, 5.0)].spacing(8),
-            ]
+            crate::widgets::skeleton::face_row(
+                ctx.look.theme,
+                40.0,
+                radius,
+                &[(line, 12.0), (line * 0.6, 10.0)],
+            )
             .spacing(12)
             .align_y(Alignment::Center),
         );
@@ -391,20 +396,18 @@ fn activity_tab<'a>(
     let tile = inks.tile;
     for entry in &profile.recent {
         let mut lines = column![
-            text(entry.title.as_str())
+            crate::elide::elide(entry.title.as_str())
                 .size(14)
                 .font(SEMIBOLD)
                 .color(inks.ink)
-                .wrapping(text::Wrapping::None)
         ]
         .spacing(2)
         .width(Length::Fill);
         if !entry.subtitle.is_empty() {
             lines = lines.push(
-                text(entry.subtitle.as_str())
+                crate::elide::elide(entry.subtitle.as_str())
                     .size(14)
-                    .color(inks.ink2)
-                    .wrapping(text::Wrapping::None),
+                    .color(inks.ink2),
             );
         }
         if let Some(at) = entry.at {
@@ -470,66 +473,134 @@ fn board_cards<'a>(
     inks: &Inks,
     mut list: Column<'a, Message>,
 ) -> Column<'a, Message> {
-    let profile = shown.look.profile();
-    let tile = inks.tile;
-    for widget in &profile.widgets {
-        let mut card = column![
-            text(backcord_iced_kit::i18n::t(&widget.title))
-                .size(14)
-                .font(SEMIBOLD)
-                .color(inks.ink)
-                .wrapping(text::Wrapping::None)
-        ]
-        .spacing(10);
-        let favourite = widget.title == "Favorite Game";
-        if favourite {
-            for game in &widget.games {
-                let mut words = column![
-                    text(backcord_iced_kit::i18n::t(&game.name))
-                        .size(14)
-                        .font(SEMIBOLD)
-                        .color(inks.ink)
-                ]
-                .spacing(4);
-                if let Some(comment) = &game.comment {
-                    words = words.push(text(comment.as_str()).size(12).color(inks.ink2));
-                }
-                card = card.push(
-                    row![cover(ctx, shown, game, Size::new(96.0, 128.0), inks), words].spacing(12),
-                );
-            }
-        } else if widget.lists_games && !widget.games.is_empty() {
-            let mut covers = row![].spacing(8);
-            let mut rows = column![].spacing(8);
-            for (index, game) in widget.games.iter().enumerate() {
-                if index > 0 && index % COVERS_IN_ROW == 0 {
-                    rows = rows.push(std::mem::replace(&mut covers, row![].spacing(8)));
-                }
-                covers = covers.push(iced::widget::tooltip(
-                    cover(ctx, shown, game, COVER, inks),
-                    crate::controls::tip(ctx.look.theme, backcord_iced_kit::i18n::t(&game.name)),
-                    iced::widget::tooltip::Position::Top,
-                ));
-            }
-            card = card.push(rows.push(covers));
-        }
-        if !widget.lists_games {
-            card = card.push(
-                text(backcord_iced_kit::i18n::tr(
-                    "This one only shows in Discord for now.",
-                ))
-                .size(12)
-                .color(inks.ink3),
-            );
-        }
-        list = list.push(
-            container(card)
-                .padding(14)
-                .width(Length::Fill)
-                .style(move |_| rounded(tile, 12)),
-        );
+    for widget in &shown.look.profile().widgets {
+        list = list.push(widget_card(ctx, shown, inks, widget));
     }
     list
+}
+
+/// A game's name as Discord has it: `t` would read "Call of Duty" as words
+/// to translate. Only the word for one Discord doesn't name is translated.
+pub(super) fn game_name(name: &str) -> String {
+    use backcord_core::backcord_discord::widgets::UNKNOWN_GAME;
+    if name == UNKNOWN_GAME {
+        backcord_iced_kit::i18n::tr(UNKNOWN_GAME).to_owned()
+    } else {
+        name.to_owned()
+    }
+}
+
+/// A widget's title: BACKCORD's words for Discord's lists, but a named
+/// application's own name as it is.
+fn widget_title(widget: &backcord_core::chat::ProfileWidget) -> String {
+    if widget.application.is_some() && widget.title != "Application" {
+        widget.title.clone()
+    } else {
+        backcord_iced_kit::i18n::t(&widget.title)
+    }
+}
+
+/// One of a board's widgets, with its games.
+pub(super) fn widget_card<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    shown: &'a Shown,
+    inks: &Inks,
+    widget: &'a backcord_core::chat::ProfileWidget,
+) -> Element<'a, Message> {
+    let tile = inks.tile;
+    let mut card = column![
+        crate::elide::elide(widget_title(widget))
+            .size(14)
+            .font(SEMIBOLD)
+            .color(inks.ink)
+    ]
+    .spacing(10);
+    // Discord's detailed lists show what's said of each game: the favourite
+    // always, the games in rotation once something is.
+    let list = BoardList::of(widget);
+    let favourite = list == Some(BoardList::Favorite);
+    let said = list.is_some_and(BoardList::detailed)
+        && widget
+            .games
+            .iter()
+            .any(|game| game.comment.is_some() || !game.tags.is_empty());
+    if favourite || said {
+        let size = if favourite {
+            Size::new(96.0, 128.0)
+        } else {
+            COVER
+        };
+        for game in &widget.games {
+            let mut words = column![
+                text(game_name(&game.name))
+                    .size(14)
+                    .font(SEMIBOLD)
+                    .color(inks.ink)
+            ]
+            .spacing(4);
+            if let Some(comment) = &game.comment {
+                words = words.push(text(comment.as_str()).size(12).color(inks.ink2));
+            }
+            if let Some(tags) = tags(&game.tags, inks) {
+                words = words.push(tags);
+            }
+            card = card.push(row![cover(ctx, shown, game, size, inks), words].spacing(12));
+        }
+    } else if widget.lists_games && !widget.games.is_empty() {
+        let mut covers = row![].spacing(8);
+        let mut rows = column![].spacing(8);
+        for (index, game) in widget.games.iter().enumerate() {
+            if index > 0 && index % COVERS_IN_ROW == 0 {
+                rows = rows.push(std::mem::replace(&mut covers, row![].spacing(8)));
+            }
+            covers = covers.push(iced::widget::tooltip(
+                cover(ctx, shown, game, COVER, inks),
+                crate::controls::tip(ctx.look.theme, game_name(&game.name)),
+                iced::widget::tooltip::Position::Top,
+            ));
+        }
+        card = card.push(rows.push(covers));
+    }
+    if !widget.lists_games {
+        card = card.push(
+            text(backcord_iced_kit::i18n::tr(
+                "This one only shows in Discord for now.",
+            ))
+            .size(12)
+            .color(inks.ink3),
+        );
+    }
+    container(card)
+        .padding(14)
+        .width(Length::Fill)
+        .style(move |_| rounded(tile, 12))
+        .into()
+}
+
+/// A game's tags, in Discord's order; none without one BACKCORD knows.
+pub(super) fn tags<'a>(tags: &[String], inks: &Inks) -> Option<Element<'a, Message>> {
+    let mut chips = row![].spacing(4);
+    let mut any = false;
+    for (key, name) in BOARD_TAGS {
+        if tags.iter().any(|tag| tag == key) {
+            any = true;
+            chips = chips.push(tag_chip(name, inks));
+        }
+    }
+    any.then(|| chips.wrap().vertical_spacing(4).into())
+}
+
+/// A tag's words on a rounded ground.
+pub(super) fn tag_chip<'a>(name: &'static str, inks: &Inks) -> Element<'a, Message> {
+    let ground = crate::style::faded(inks.ink, 0.1);
+    container(
+        text(backcord_iced_kit::i18n::tr(name))
+            .size(12)
+            .color(inks.ink),
+    )
+    .padding([2, 8])
+    .style(move |_| rounded(ground, 8))
+    .into()
 }
 
 /// How many covers a board's row holds, and each one's size.
@@ -538,7 +609,7 @@ const COVER: Size = Size::new(72.0, 96.0);
 
 /// A game's cover art `size`, as Discord's board shows it; its icon in its
 /// place while it has none, else its initial.
-fn cover<'a>(
+pub(super) fn cover<'a>(
     ctx: crate::ctx::Ctx<'a>,
     shown: &'a Shown,
     game: &'a backcord_core::chat::ProfileGame,
@@ -575,26 +646,20 @@ fn cover<'a>(
 }
 
 /// What the profile editor's tabs show of the profile as it will be: the
-/// widgets with what adding to them from here is, and
-/// what's going on now. `board` is the board's note while the profile
-/// loads or after it failed to.
+/// widgets, with what changes their games, and what's going on now.
+/// `board` is the board's note while the profile loads or after it failed
+/// to.
 pub(super) fn editor_tab_page<'a>(
     ctx: crate::ctx::Ctx<'a>,
-    shown: &'a Shown,
+    editor: &'a super::editor::Editor,
     tab: Tab,
     inks: &Inks,
     board: Option<&'static str>,
 ) -> Element<'a, Message> {
+    let shown = &editor.shown;
     let look = &shown.look;
     let profile = look.profile();
     let heading = |words: String| text(words).size(14).font(SEMIBOLD).color(inks.ink2);
-    let soon = || {
-        text(backcord_iced_kit::i18n::tr(
-            "Adding more from BACKCORD is coming soon.",
-        ))
-        .size(12)
-        .color(inks.ink3)
-    };
     let page = match tab {
         Tab::Activity => {
             let mut list = column![heading(
@@ -621,9 +686,10 @@ pub(super) fn editor_tab_page<'a>(
                     ctx, activity, inks, None,
                 ));
             }
-            match board {
-                Some(words) => list = list.push(note(inks.ink2, words)),
-                None => {
+            match (board, ctx.state.profile_editor.as_ref()) {
+                (Some(words), _) => list.push(note(inks.ink2, words)),
+                (None, None) => list,
+                (None, Some(core)) => {
                     if profile.widgets.is_empty() {
                         list = list.push(note(
                             inks.ink2,
@@ -634,12 +700,11 @@ pub(super) fn editor_tab_page<'a>(
                             backcord_iced_kit::i18n::tr("Your Widgets").to_owned(),
                         ));
                     }
-                    list = list.push(soon());
+                    super::editor::board::cards(ctx, editor, core, inks, list)
                 }
             }
-            board_cards(ctx, shown, inks, list)
         }
-        Tab::Friends | Tab::Servers => return tab_page(ctx, shown, tab, inks),
+        Tab::Wishlist | Tab::Friends | Tab::Servers => return tab_page(ctx, shown, tab, inks),
     };
     scroll_view(page)
         .height(Length::Fill)

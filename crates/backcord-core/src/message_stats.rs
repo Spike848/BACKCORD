@@ -40,16 +40,21 @@ fn day_key(day: NaiveDate) -> String {
 /// A message this account sent, counted today.
 pub fn sent() {
     let day = day_key(today());
-    let kept = with(|kept| {
+    with(|kept| {
         *kept.entry(day).or_default() += 1;
-        kept.clone()
+        // Beside it, then over it: a crash or a full disk mid-write leaves
+        // the counts so far whole.
+        if let Some(path) = PATH.get()
+            && let Ok(bytes) = serde_json::to_vec(kept)
+        {
+            let beside = path.with_extension("json.tmp");
+            if let Err(error) =
+                std::fs::write(&beside, bytes).and_then(|()| std::fs::rename(&beside, path))
+            {
+                tracing::warn!(%error, "could not keep Message Statistics");
+            }
+        }
     });
-    if let Some(path) = PATH.get()
-        && let Ok(bytes) = serde_json::to_vec(&kept)
-        && let Err(error) = std::fs::write(path, bytes)
-    {
-        tracing::warn!(%error, "could not keep Message Statistics");
-    }
 }
 
 /// Forgets every count, in memory and in the file.

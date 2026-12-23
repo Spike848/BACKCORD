@@ -125,12 +125,20 @@ pub(super) fn customize<'a>(
     );
     // The name as large as fits its tile on one line: a long one smaller,
     // and one still too long cut short with an ellipsis.
-    let name_size = (180.0 / (profile.name.chars().count().max(1) as f32 * 0.62)).clamp(11.0, 24.0);
+    // A name of blanks alone would leave the tile empty: the username
+    // shows the style instead.
+    let name = if backcord_core::backcord_discord::ready::blank_name(&profile.name) {
+        profile.handle.as_str()
+    } else {
+        profile.name.as_str()
+    };
+    let name_size = (180.0 / (name.chars().count().max(1) as f32 * 0.62)).clamp(11.0, 24.0);
     let style = cell(
         ctx,
         crate::profile::body::profile_name_cut(
             ctx,
             shown,
+            name,
             name_size,
             theme.text,
             SIDE - 32.0 - 16.0,
@@ -191,28 +199,16 @@ pub(super) fn customize<'a>(
     );
     let effect = cell(
         ctx,
-        match crate::profile::cosmetic::effect_tile(ctx, shown, Size::new(TILE, 100.0)) {
-            Some(tile) => tile,
-            None if profile.effect.is_some() => text(backcord_iced_kit::i18n::tr("Effect on"))
-                .size(14)
-                .color(theme.text)
-                .into(),
-            None => plus(),
-        },
+        crate::profile::cosmetic::effect_tile(ctx, shown, Size::new(TILE, 100.0))
+            .unwrap_or_else(plus),
         100.0,
         None,
         choose(CollectibleKind::Effect),
     );
     let frame = cell(
         ctx,
-        match crate::profile::cosmetic::frame_tile(ctx, shown, Size::new(TILE, 100.0)) {
-            Some(tile) => tile,
-            None if !profile.frame.is_empty() => text(backcord_iced_kit::i18n::tr("Frame on"))
-                .size(14)
-                .color(theme.text)
-                .into(),
-            None => plus(),
-        },
+        crate::profile::cosmetic::frame_tile(ctx, shown, Size::new(TILE, 100.0))
+            .unwrap_or_else(plus),
         100.0,
         None,
         choose(CollectibleKind::Frame),

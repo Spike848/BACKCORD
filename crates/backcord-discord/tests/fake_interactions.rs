@@ -102,6 +102,13 @@ impl Fixture {
             _ => None,
         })
         .await;
+        // The channel's other message comes right after it: one arriving
+        // later would leave the channel a test marks read unread again.
+        live_where(&mut live, |live| match live {
+            Live::Created(message) if message.channel_id == deploy.channel_id => Some(()),
+            _ => None,
+        })
+        .await;
         Fixture {
             _fake: fake,
             discord,

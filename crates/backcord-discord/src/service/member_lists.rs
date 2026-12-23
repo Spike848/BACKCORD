@@ -168,6 +168,12 @@ impl MemberLists {
         for some in all.chunks(SUBSCRIBED_AT_ONCE) {
             gateway.subscribe_all(some).await?;
         }
+        // The list on screen goes on from where it was scrolled to.
+        if let Some(list) = self.shown.as_ref().filter(|list| list.window() > 0) {
+            gateway
+                .subscribe_window(list.guild(), Some(list.channel()), list.window())
+                .await?;
+        }
         Ok(())
     }
 
@@ -359,6 +365,32 @@ impl MemberLists {
             gateway.subscribe(&guild, None).await?;
         }
         sent.map(|()| true)
+    }
+
+    /// The list of `guild` on screen is scrolled to the row `first`: asks
+    /// Discord for the rows about it, once they're other than those asked
+    /// for, so a big server's list goes on past its first rows.
+    pub(super) async fn scrolled(
+        &mut self,
+        gateway: &mut Gateway,
+        guild: &str,
+        first: usize,
+    ) -> Result<()> {
+        let Some(list) = self
+            .shown
+            .as_mut()
+            .filter(|list| list.guild() == guild && list.synced())
+        else {
+            return Ok(());
+        };
+        if !list.scroll(first) {
+            return Ok(());
+        }
+        self.subscribed
+            .insert(list.guild().to_owned(), list.readers().to_owned());
+        gateway
+            .subscribe_window(list.guild(), Some(list.channel()), list.window())
+            .await
     }
 
     /// Whether the list on screen is one Discord doesn't send, so it goes
@@ -609,9 +641,14 @@ impl MemberLists {
 
     /// Keeps a member list Discord sent, for when a channel with the same
     /// readers is shown again.
-    fn keep(&mut self, list: MemberList) {
+    fn keep(&mut self, mut list: MemberList) {
         if !list.synced() {
             return;
+        }
+        // Shown again it starts from the top: only its first rows stay.
+        if list.scroll(0) {
+            // Discord sends other rows than its first: asked for again.
+            self.subscribed.remove(list.guild());
         }
         self.kept
             .retain(|kept| kept.guild() != list.guild() || kept.readers() != list.readers());

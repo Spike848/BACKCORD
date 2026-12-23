@@ -260,7 +260,14 @@ fn browse_channels_ticks_the_channels_followed_as_discords_client_does() {
             .iter()
             .map(|(channel, flags)| ((*channel).to_owned(), *flags))
             .collect();
-        change_server(app, |server| server.community = true);
+        change_server(app, |server| {
+            server.community = true;
+            for channel in &mut server.text_channels {
+                if channel.name == "news" {
+                    channel.topic = Some("All the **news** <:wave:5>".into());
+                }
+            }
+        });
         change_marks(app, move |_, marks| {
             let mut settings =
                 backcord_discord::notifications::Notifications::clone(&marks.notifications);
@@ -297,6 +304,11 @@ fn browse_channels_ticks_the_channels_followed_as_discords_client_does() {
     assert_eq!(app.state.selected, None, "in place of the conversation");
     let browse = app.state.browse.as_ref().unwrap();
     assert_eq!(browse.server, "discord:10");
+    // A topic's custom emoji come with its words, by name in them.
+    let topic = browse.rows.iter().find(|row| row.name == "news").unwrap();
+    assert_eq!(topic.topic, "All the news :wave:");
+    assert_eq!(topic.topic_emoji.len(), 1);
+    assert_eq!(topic.topic_emoji[0].id, "5");
     let kinds: Vec<_> = browse
         .rows
         .iter()
@@ -474,8 +486,8 @@ fn discord_channels_and_categories_are_made_changed_and_deleted_from_their_menus
     assert!(matches!(
         app.dispatch(Action::SaveChannel { kind: ChannelKind::Text, settings: named(" Plans  For Later ") }).as_slice(),
         [Effect::Backend(Command::Discord(DiscordCommand::CreateChannel {
-            server, kind: ChannelKind::Text, parent: None, copy_of: None, settings
-        }))] if server == "discord:10" && settings.name == "plans-for-later"
+            server, kind: ChannelKind::Text, parent: None, copy_of: None, settings, overwrites
+        }))] if server == "discord:10" && settings.name == "plans-for-later" && overwrites.is_empty()
     ));
     assert!(
         app.dispatch(Action::SaveChannel {
@@ -535,6 +547,13 @@ fn discord_channels_and_categories_are_made_changed_and_deleted_from_their_menus
         "a category stays one, and keeps its capitals"
     );
     app.dispatch(Action::CloseChannelDialog);
+    assert!(
+        app.state.channel_dialog.is_some(),
+        "it stays until Discord answers"
+    );
+    app.apply(Event::ChannelSaved(Err("no".into())));
+    app.dispatch(Action::CloseChannelDialog);
+    assert!(app.state.channel_dialog.is_none());
 
     // A text channel's settings open over the window, loading Overview
     // first.
@@ -555,6 +574,7 @@ fn discord_channels_and_categories_are_made_changed_and_deleted_from_their_menus
         nsfw: false,
         announcement: Some(false),
         archive_after: 0,
+        flags: 2,
         ..Default::default()
     };
     app.apply(Event::ChannelLoaded {
@@ -578,6 +598,15 @@ fn discord_channels_and_categories_are_made_changed_and_deleted_from_their_menus
         "only Discord's Hide After Inactivity"
     );
     input(&mut app, ChannelInput::ArchiveAfter(60));
+    // Content Visibility is one of three, and keeps the other flags.
+    let visibility = |spoiler, nsfw| ChannelInput::Visibility { spoiler, nsfw };
+    input(&mut app, visibility(true, false));
+    let draft = screen(&app).overview.unwrap().1;
+    assert_eq!((draft.flags, draft.nsfw), (SPOILER_CHANNEL | 2, false));
+    input(&mut app, visibility(false, true));
+    let draft = screen(&app).overview.unwrap().1;
+    assert_eq!((draft.flags, draft.nsfw), (2, true));
+    input(&mut app, visibility(false, false));
     input(&mut app, ChannelInput::Name("General Chat".into()));
     assert!(screen(&app).changed());
     assert!(
@@ -624,6 +653,7 @@ fn discord_channels_and_categories_are_made_changed_and_deleted_from_their_menus
             copy_of: Some(copy), kind: ChannelKind::Text, ..
         }))] if *copy == general
     ));
+    app.apply(Event::ChannelSaved(Ok(None)));
 
     app.dispatch(Action::AskChannel(ChannelAsk::Delete(
         "discord:10:4".into(),
@@ -641,6 +671,142 @@ fn discord_channels_and_categories_are_made_changed_and_deleted_from_their_menus
         ..backcord_discord::service::Snapshot::clone(app.discord.as_ref().unwrap())
     }));
     assert!(!app.menu_choices("discord:10:11").contains(&EditChannel));
+}
+
+/// A private channel's dialog goes on to who sees it, and makes it with
+/// everyone kept out but those and this account; announcement channels and
+/// stages only go to Community servers.
+#[test]
+#[cfg(feature = "discord")]
+fn a_private_channel_is_made_for_the_roles_and_members_picked() {
+    use backcord_discord::ready::permission;
+    use chat::{ChannelKind, ChannelOverwrite, ChannelSettings, RoleAction, RoleMember};
+    let mut app = discord_server();
+    let everyone = |app: &mut Application, bits: u64| {
+        change_server(app, |server| {
+            server.put_role(
+                &serde_json::json!({"id": "10", "name": "@everyone", "position": 0,
+                                    "permissions": bits.to_string()}),
+            );
+        });
+    };
+    everyone(
+        &mut app,
+        permission::VIEW_CHANNEL | permission::MANAGE_CHANNELS,
+    );
+    let open = |app: &mut Application, kind| {
+        app.dispatch(Action::NewChannel {
+            place: "discord:10".into(),
+            kind,
+        });
+    };
+    let save = |app: &mut Application, kind, name: &str| {
+        app.dispatch(Action::SaveChannel {
+            kind,
+            settings: ChannelSettings {
+                name: name.into(),
+                ..Default::default()
+            },
+        })
+    };
+    let made = |effects: Vec<Effect>| match effects.as_slice() {
+        [
+            Effect::Backend(Command::Discord(DiscordCommand::CreateChannel {
+                kind,
+                settings,
+                overwrites,
+                ..
+            })),
+        ] => (*kind, settings.name.clone(), overwrites.clone()),
+        other => panic!("{} effects", other.len()),
+    };
+    let access = |app: &mut Application, input| app.dispatch(Action::ChannelAccess(input));
+    let overwrite = |id: &str, member, allow, deny| ChannelOverwrite {
+        id: id.into(),
+        member,
+        allow,
+        deny,
+    };
+    let ann = RoleMember {
+        id: "2".into(),
+        name: "Ann".into(),
+        ..Default::default()
+    };
+
+    open(&mut app, ChannelKind::Text);
+    access(&mut app, AccessInput::Private(true));
+    assert!(save(&mut app, ChannelKind::Voice, " ").is_empty());
+    let dialog = app.state.channel_dialog.clone().unwrap();
+    assert!(
+        dialog.error.is_some() && !dialog.access.picking,
+        "a name first"
+    );
+    assert!(save(&mut app, ChannelKind::Voice, "Back Room").is_empty());
+    let dialog = app.state.channel_dialog.clone().unwrap();
+    assert!(dialog.access.picking && !dialog.saving && dialog.error.is_none());
+    assert!(matches!(
+        access(&mut app, AccessInput::Find("an".into())).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::RoleAction {
+            server, action: RoleAction::FindMembers(query)
+        }))] if server == "discord:10" && query == "an"
+    ));
+    for (query, found) in [("a", 0), ("an", 1)] {
+        app.apply(Event::RoleCandidates {
+            server: "discord:10".into(),
+            query: query.into(),
+            members: vec![ann.clone()],
+        });
+        let dialog = app.state.channel_dialog.as_ref().unwrap();
+        assert_eq!(dialog.access.found.len(), found, "{query}");
+    }
+    access(&mut app, AccessInput::Role("20".into()));
+    access(&mut app, AccessInput::Role("30".into()));
+    access(&mut app, AccessInput::Role("20".into()));
+    access(&mut app, AccessInput::Member(ann));
+    let reach = permission::VIEW_CHANNEL | permission::CONNECT;
+    assert_eq!(
+        made(save(&mut app, ChannelKind::Voice, "Back Room")),
+        (
+            ChannelKind::Voice,
+            "Back Room".to_owned(),
+            vec![
+                overwrite("10", false, 0, reach),
+                overwrite("1", true, reach, 0),
+                overwrite("30", false, reach, 0),
+                overwrite("2", true, reach, 0),
+            ]
+        )
+    );
+    app.apply(Event::ChannelSaved(Ok(None)));
+
+    // A category is only seen, and an administrator needs no overwrite.
+    everyone(&mut app, permission::ADMINISTRATOR);
+    open(&mut app, ChannelKind::Category);
+    access(&mut app, AccessInput::Private(true));
+    assert!(save(&mut app, ChannelKind::Category, "Staff").is_empty());
+    assert_eq!(
+        made(save(&mut app, ChannelKind::Category, "Staff")).2,
+        [overwrite("10", false, 0, permission::VIEW_CHANNEL)]
+    );
+    app.apply(Event::ChannelSaved(Ok(None)));
+
+    open(&mut app, ChannelKind::Text);
+    assert_eq!(
+        made(save(&mut app, ChannelKind::Forum, "Big Ideas")),
+        (ChannelKind::Forum, "big-ideas".to_owned(), vec![])
+    );
+    app.apply(Event::ChannelSaved(Ok(None)));
+    open(&mut app, ChannelKind::Text);
+    assert!(save(&mut app, ChannelKind::Stage, "Talks").is_empty());
+    assert_eq!(
+        app.state.channel_dialog.as_ref().unwrap().error.as_deref(),
+        Some("Only Community servers have channels of this type.")
+    );
+    change_server(&mut app, |server| server.community = true);
+    assert_eq!(
+        made(save(&mut app, ChannelKind::Stage, "Talks")).0,
+        ChannelKind::Stage
+    );
 }
 
 #[test]
@@ -679,6 +845,7 @@ fn a_voice_channel_made_or_deleted_shows_or_goes_with_the_next_snapshot() {
             user_id: "4".into(),
             name: "Dave".into(),
             avatar: String::new(),
+            decoration: None,
             muted: false,
             deafened: false,
             server_muted: false,
@@ -788,6 +955,36 @@ fn a_voice_channels_status_is_offered_only_where_it_may_be_set() {
     ));
 }
 
+/// A big server's member list goes on as it's scrolled: its rows are asked
+/// of Discord, only for a server's channel and while connected.
+#[test]
+#[cfg(feature = "discord")]
+fn a_scrolled_member_list_asks_for_the_rows_in_view() {
+    let mut app = discord_server();
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.dispatch(Action::SelectRoom("discord:10:11".into()));
+    app.state.discord_online = true;
+    let effects = app.dispatch(Action::ScrollMembers(275));
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Backend(Command::Discord(DiscordCommand::ScrollMembers { room, first: 275 }))
+                if room == "discord:10:11"
+        )),
+        "the rows about the one in view"
+    );
+    let asks = |effects: Vec<Effect>| {
+        effects.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::Backend(Command::Discord(DiscordCommand::ScrollMembers { .. }))
+            )
+        })
+    };
+    app.state.discord_online = false;
+    assert!(!asks(app.dispatch(Action::ScrollMembers(275))), "offline");
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn a_voice_channel_shown_tells_discord_its_server_is_on_screen() {
@@ -824,4 +1021,59 @@ fn a_voice_channel_shown_tells_discord_its_server_is_on_screen() {
         effect,
         Effect::Backend(Command::Discord(DiscordCommand::ViewServer { .. }))
     )));
+}
+
+/// A private channel made in a private category starts with the roles that
+/// see the category; one made in a category everyone sees, with none.
+#[test]
+#[cfg(feature = "discord")]
+fn a_private_channel_starts_with_its_private_categorys_roles() {
+    use crate::chat::ChannelKind;
+    use backcord_discord::{
+        ready,
+        service::{Snapshot, Status},
+    };
+    let mut app = Application::default();
+    let server = ready::server(&serde_json::json!({
+        "id": "10", "owner_id": "1", "properties": {"name": "Test"},
+        "roles": [
+            {"id": "10", "name": "@everyone", "position": 0, "permissions": "1024"},
+            {"id": "20", "name": "Mods", "position": 1, "permissions": "0"},
+            {"id": "21", "name": "Bots", "position": 2, "permissions": "0"},
+        ],
+        "channels": [
+            {"id": "4", "type": 4, "name": "Staff", "position": 0, "permission_overwrites": [
+                {"id": "10", "type": 0, "allow": "0", "deny": "1024"},
+                {"id": "20", "type": 0, "allow": "1024", "deny": "0"},
+                {"id": "21", "type": 0, "allow": "0", "deny": "2048"},
+            ]},
+            {"id": "5", "type": 4, "name": "Open", "position": 1},
+            {"id": "11", "type": 0, "name": "plans", "position": 0, "parent_id": "4"},
+            {"id": "12", "type": 0, "name": "general", "position": 0, "parent_id": "5"},
+        ],
+    }))
+    .unwrap();
+    app.apply(discord_event(Snapshot {
+        status: Status::Online,
+        user_id: Some("1".into()),
+        servers: vec![MarkedServer::from(server)],
+        ..Default::default()
+    }));
+    assert_eq!(
+        app.private_category("discord:10:4"),
+        Some(vec!["20".to_owned()])
+    );
+    assert_eq!(app.private_category("discord:10:5"), None);
+    let mut roles = |place: &str| {
+        app.dispatch(Action::NewChannel {
+            place: place.into(),
+            kind: ChannelKind::Text,
+        });
+        app.dispatch(Action::ChannelAccess(AccessInput::Private(true)));
+        let dialog = app.state.channel_dialog.clone().expect("open");
+        app.dispatch(Action::CloseChannelDialog);
+        dialog.access.roles
+    };
+    assert_eq!(roles("discord:10:11"), ["20"]);
+    assert!(roles("discord:10:12").is_empty());
 }

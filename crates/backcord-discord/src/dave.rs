@@ -32,10 +32,17 @@ pub struct Dave {
     /// The MLS group's id: a guess until the voice server's messages name it.
     channel_id: u64,
     session: Option<DaveSession>,
+    /// The key pair it signs with; a new one each time without.
+    key: Option<davey::SigningKeyPair>,
     version: u16,
     pending: HashMap<u16, u16>,
     /// Who the voice server says is connected, which proposals must match.
     users: HashSet<u64>,
+    /// Everyone it ever said is, those who left too.
+    announced: HashSet<u64>,
+    /// Frames left end-to-end encrypted since the protocol was last off:
+    /// none goes out in the clear while a new group forms.
+    sealed: bool,
     /// Why the last encrypted frame couldn't be read, for the stream's log.
     pub unreadable: Option<String>,
     /// Frames that failed to encrypt, and to decrypt by audio and video.
@@ -49,31 +56,57 @@ impl Dave {
             user_id,
             channel_id,
             session: None,
+            key: None,
             version: 0,
             pending: HashMap::new(),
             users: HashSet::from([user_id]),
+            announced: HashSet::from([user_id]),
+            sealed: false,
             unreadable: None,
             encrypt_failures: 0,
             decrypt_failures: [0; 2],
         }
     }
 
+    /// Signs with `key` from its start on.
+    pub fn sign_with(&mut self, key: Option<&crate::dave_keys::Key>) {
+        self.key = key.map(crate::dave_keys::Key::pair);
+    }
+
     /// Someone the voice server says is in the stream: a stream server
     /// announces its streamer through video attributes rather than op 11.
     pub fn recognise(&mut self, user: u64) {
         self.users.insert(user);
+        self.announced.insert(user);
     }
 
     /// Starts with the protocol version from the session description.
     pub fn start(&mut self, version: u16) -> Vec<Out> {
-        self.version = version;
+        self.set_version(version);
         self.reinit()
     }
 
-    /// Encrypts a video frame once the group is ready. Until then frames go
-    /// out as they are, as Discord's clients send audio, and receivers pass them
-    /// through during the transition. None when a ready group couldn't
-    /// encrypt it: the frame is dropped rather than sent in the clear.
+    /// Takes a protocol version; 0, transport encryption alone, lets frames
+    /// go out as they are again.
+    fn set_version(&mut self, version: u16) {
+        self.version = version;
+        if version == 0 {
+            self.sealed = false;
+        }
+    }
+
+    /// Whether frames wait for a group: they were end-to-end encrypted, the
+    /// protocol is still on, and the group is being made again. They're
+    /// dropped, never sent in the clear.
+    fn holding(&self) -> bool {
+        self.sealed && self.version != 0 && !self.encrypting()
+    }
+
+    /// Encrypts a video frame once the group is ready. Until the first group
+    /// frames go out as they are, as Discord's clients send audio, and
+    /// receivers pass them through during the transition. None when a ready
+    /// group couldn't encrypt it, or a call that was encrypted waits for its
+    /// next group: the frame is dropped rather than sent in the clear.
     pub fn encrypt(&mut self, codec: rtp::Codec, frame: &[u8]) -> Option<Vec<u8>> {
         let codec = match codec {
             rtp::Codec::Vp8 => Codec::VP8,
@@ -94,7 +127,7 @@ impl Dave {
                 }
             };
         }
-        Some(frame.to_vec())
+        (!self.holding()).then(|| frame.to_vec())
     }
 
     /// End-to-end encrypts an Opus frame once the group is ready, as
@@ -113,7 +146,7 @@ impl Dave {
                 }
             };
         }
-        Some(frame.to_vec())
+        (!self.holding()).then(|| frame.to_vec())
     }
 
     /// Decrypts a received frame from `sender`. Before the group is ready,
@@ -206,11 +239,30 @@ impl Dave {
             .collect()
     }
 
+    /// Whoever is in the group though the voice server never said they're in
+    /// the call: they can hear it. Someone who left may stay in it until the
+    /// commit that removes them, and isn't one.
+    fn strangers(&self) -> Vec<u64> {
+        let Some(session) = self.session.as_ref().filter(|_| self.encrypting()) else {
+            return vec![];
+        };
+        let mut strangers: Vec<u64> = session
+            .get_user_ids()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|user| !self.announced.contains(user))
+            .collect();
+        strangers.sort_unstable();
+        strangers
+    }
+
     /// The group as the call's details show it.
     pub fn stats(&self) -> crate::call_stats::DaveStats {
         crate::call_stats::DaveStats {
             version: self.version,
             ready: self.encrypting(),
+            holding: self.holding(),
+            strangers: self.strangers(),
             epoch: self
                 .session
                 .as_ref()
@@ -245,6 +297,8 @@ impl Dave {
         match event {
             Event::ClientsConnect(event) => {
                 self.users.extend(event.user_ids.iter().map(|user| user.0));
+                self.announced
+                    .extend(event.user_ids.iter().map(|user| user.0));
                 vec![]
             }
             Event::ClientDisconnect(event) => {
@@ -266,7 +320,11 @@ impl Dave {
                     if event.protocol_version == 0
                         && let Some(session) = self.session.as_mut()
                     {
-                        session.set_passthrough_mode(true, Some(120));
+                        // Frames of those who switch before BACKCORD does
+                        // pass, for two minutes at most: the switch itself
+                        // takes seconds. See `execute` on the two calls.
+                        session.set_passthrough_mode(true, None);
+                        session.set_passthrough_mode(false, Some(120));
                     }
                     vec![self.ready(event.transition_id, event.protocol_version)]
                 }
@@ -295,7 +353,7 @@ impl Dave {
                     version = event.protocol_version,
                     "DAVE starts a new group; sending a new key package"
                 );
-                self.version = event.protocol_version;
+                self.set_version(event.protocol_version);
                 crate::devtools::event(
                     crate::devtools::Kind::Event,
                     "secure_frames_epoch",
@@ -419,6 +477,7 @@ impl Dave {
     /// After a commit or welcome: ready for the transition, or start over.
     fn joined(&mut self, transition_id: u16, result: Option<Result<(), String>>) -> Vec<Out> {
         if let Some(Ok(())) = result {
+            self.sealed |= self.encrypting();
             tracing::info!(
                 transition_id,
                 dave = self.status(),
@@ -461,14 +520,14 @@ impl Dave {
         };
         let key_package = match self.session.as_mut() {
             Some(session) => session
-                .reinit(version, self.user_id, self.channel_id, None)
+                .reinit(version, self.user_id, self.channel_id, self.key.as_ref())
                 .map_err(|error| format!("{error:?}"))
                 .and_then(|()| {
                     session
                         .create_key_package()
                         .map_err(|error| format!("{error:?}"))
                 }),
-            None => DaveSession::new(version, self.user_id, self.channel_id, None)
+            None => DaveSession::new(version, self.user_id, self.channel_id, self.key.as_ref())
                 .map_err(|error| format!("{error:?}"))
                 .and_then(|mut session| {
                     let key_package = session
@@ -494,7 +553,8 @@ impl Dave {
             tracing::warn!(transition_id, "DAVE transition to an unknown id");
             return;
         };
-        let old = std::mem::replace(&mut self.version, version);
+        let old = self.version;
+        self.set_version(version);
         // Upgraded from transport-only encryption: unencrypted frames pass
         // for libdave's transition expiry, 10 s, while senders switch. In
         // davey, as in libdave's decryptor, turning passthrough on ignores
@@ -870,6 +930,122 @@ mod tests {
         assert_eq!(key_id(&fingerprints[1]).len(), 32);
         assert_ne!(key_id(&fingerprints[1]), key_id(&fingerprints[0]));
         assert!(dave.epoch().is_some());
+    }
+
+    /// BACKCORD in an end-to-end encrypted call with user 10, whom the voice
+    /// server names first when `announced`.
+    fn encrypted_call(announced: bool) -> (Dave, davey::DaveSession) {
+        let (friend, me, channel) = (10, 20, 77);
+        let server = Server::new();
+        let sender = serenity_voice_model::payload::DaveMlsExternalSender {
+            external_sender: server.external_sender(),
+        };
+        let mut other = DaveSession::new(1.try_into().unwrap(), friend, channel, None).unwrap();
+        other.set_external_sender(&sender.external_sender).unwrap();
+        let mut dave = Dave::new(me, channel);
+        if announced {
+            dave.recognise(friend);
+        }
+        let package = key_package(&dave.start(1));
+        dave.handle(Event::from(sender));
+        let commit = other
+            .process_proposals(
+                ProposalsOperationType::APPEND,
+                &server.propose_add(&package, channel),
+                None,
+            )
+            .unwrap()
+            .expect("the friend commits BACKCORD's addition");
+        dave.handle(Event::from(serenity_voice_model::payload::DaveMlsWelcome {
+            transition_id: 3,
+            welcome: commit.welcome.expect("a welcome for BACKCORD"),
+        }));
+        dave.handle(Event::from(DaveExecuteTransition { transition_id: 3 }));
+        other.process_commit(&commit.commit).unwrap();
+        assert!(dave.encrypting());
+        (dave, other)
+    }
+
+    /// While the voice server has the group made again, or a commit it sent
+    /// makes no sense, nothing goes out in the clear; with the protocol
+    /// turned off, as for someone whose app has none, it does.
+    #[test]
+    fn an_encrypted_call_never_goes_on_in_the_clear() {
+        let (mut dave, _) = encrypted_call(true);
+        assert!(dave.stats().strangers.is_empty());
+        let out = dave.handle(Event::from(
+            serenity_voice_model::payload::DavePrepareEpoch {
+                protocol_version: 1,
+                epoch: 1,
+            },
+        ));
+        key_package(&out);
+        assert!(!dave.encrypting());
+        assert!(dave.stats().holding);
+        assert_eq!(dave.encrypt_opus(b"my voice"), None);
+        assert_eq!(dave.encrypt(rtp::Codec::Vp8, b"my camera"), None);
+
+        let (mut dave, _) = encrypted_call(true);
+        let out = dave.handle(Event::from(
+            serenity_voice_model::payload::DaveMlsAnnounceCommitTransition {
+                transition_id: 4,
+                commit_message: vec![1, 2, 3],
+            },
+        ));
+        assert!(
+            matches!(
+                out.as_slice(),
+                [
+                    Out::Json(Event::DaveMlsInvalidCommitWelcome(_)),
+                    Out::Binary(Event::DaveMlsKeyPackage(_))
+                ]
+            ),
+            "{out:?}"
+        );
+        assert_eq!(dave.encrypt_opus(b"my voice"), None);
+
+        dave.handle(Event::from(DavePrepareTransition {
+            protocol_version: 0,
+            transition_id: 5,
+        }));
+        assert_eq!(dave.encrypt_opus(b"my voice"), None, "not executed yet");
+        dave.handle(Event::from(DaveExecuteTransition { transition_id: 5 }));
+        assert_eq!(dave.encrypt_opus(b"my voice"), Some(b"my voice".to_vec()));
+        assert!(!dave.stats().holding);
+    }
+
+    /// Someone without DAVE joins: frames in the clear pass from the moment
+    /// the voice server prepares it, and after it, both ways.
+    #[test]
+    fn a_call_turns_its_encryption_off_for_an_older_app() {
+        let (mut dave, mut friend) = encrypted_call(true);
+        assert_eq!(dave.decrypt_opus(10, b"in the clear"), None);
+        dave.handle(Event::from(DavePrepareTransition {
+            protocol_version: 0,
+            transition_id: 5,
+        }));
+        assert_eq!(
+            dave.decrypt_opus(10, b"in the clear"),
+            Some(b"in the clear".to_vec())
+        );
+        let sealed = friend.encrypt_opus(b"still sealed").unwrap().into_owned();
+        assert_eq!(
+            dave.decrypt_opus(10, &sealed),
+            Some(b"still sealed".to_vec())
+        );
+        assert!(dave.encrypt_opus(b"mine").unwrap().ends_with(&[0xfa, 0xfa]));
+        dave.handle(Event::from(DaveExecuteTransition { transition_id: 5 }));
+        assert_eq!(dave.encrypt_opus(b"mine"), Some(b"mine".to_vec()));
+        assert_eq!(
+            dave.decrypt_opus(10, b"in the clear"),
+            Some(b"in the clear".to_vec())
+        );
+    }
+
+    #[test]
+    fn someone_the_voice_server_never_named_is_told() {
+        let (dave, _) = encrypted_call(false);
+        assert_eq!(dave.stats().strangers, [10]);
     }
 
     #[test]

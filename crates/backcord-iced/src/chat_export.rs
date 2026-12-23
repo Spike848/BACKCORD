@@ -41,10 +41,10 @@ pub enum Event {
     Since(String),
     ToggleAttachments,
     ToggleFiles,
-    /// Export: the system's dialog asks where, then the file chosen, or
-    /// none.
+    /// Export: the system's dialog asks where, then the file chosen for this
+    /// room, or none.
     Export,
-    Picked(Option<PathBuf>),
+    Picked(String, Option<PathBuf>),
     Stop,
     Close,
     /// The header's button: opens the dialog for this room.
@@ -72,8 +72,19 @@ pub fn update(event: Event, cx: &mut Cx<'_>) -> Task<Message> {
             }
             return save_file(dialog);
         }
-        Event::Picked(None) => return Task::none(),
-        Event::Picked(Some(path)) => Action::StartExportChat(path),
+        Event::Picked(_, None) => return Task::none(),
+        Event::Picked(room, Some(path)) => {
+            // Another chat's dialog open by now would write it in this file.
+            if cx
+                .state()
+                .chat_export
+                .as_ref()
+                .is_none_or(|dialog| dialog.room != room)
+            {
+                return Task::none();
+            }
+            Action::StartExportChat(path)
+        }
         Event::Stop => Action::StopExportChat,
         Event::Open(room) => Action::AskExportChat(room),
         Event::Close => {
@@ -91,6 +102,7 @@ pub fn update(event: Event, cx: &mut Cx<'_>) -> Task<Message> {
 fn save_file(dialog: &ExportDialog) -> Task<Message> {
     let name = dialog.file_name(chrono::Local::now().date_naive());
     let folder = backcord_core::chat_export::downloads();
+    let room = dialog.room.clone();
     Task::perform(
         async move {
             let mut asked = rfd::AsyncFileDialog::new()
@@ -101,7 +113,7 @@ fn save_file(dialog: &ExportDialog) -> Task<Message> {
             }
             asked.save_file().await.map(|file| file.path().to_owned())
         },
-        |path| message(Event::Picked(path)),
+        move |path| message(Event::Picked(room, path)),
     )
 }
 
@@ -227,14 +239,14 @@ pub fn view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
             tr("Export stopped: nothing was saved.").to_owned(),
             theme.secondary,
         )),
-        Some(ExportEnd::Failed(error)) => Some((t(error), theme.danger)),
+        Some(ExportEnd::Failed(error)) => Some((t(error), theme.danger_text)),
         None => None,
     };
     if let Some((words, ink)) = ended {
         body.push(form::note_in(words, ink));
     }
     if let Some(error) = &dialog.error {
-        body.push(form::note_in(t(error), theme.danger));
+        body.push(form::note_in(t(error), theme.danger_text));
     }
     let busy = going.is_some();
     if busy {

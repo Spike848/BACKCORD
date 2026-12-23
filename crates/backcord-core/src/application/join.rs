@@ -195,6 +195,12 @@ impl Application {
         else {
             return vec![];
         };
+        // Explore servers closed since: no one waits for this join, which
+        // would keep every other from starting.
+        if join.explore.is_some() && self.state.explore.is_none() {
+            self.state.join = None;
+            return vec![];
+        }
         join.captcha = Some(page.clone());
         if let Some(guild) = join.explore.clone() {
             self.explore_captcha(&guild);
@@ -280,7 +286,7 @@ impl Application {
     }
 
     /// Closes the dialog and opens the invite's channel, now or once it
-    /// lists, or else its server.
+    /// lists, or else its server, once that lists without the channel.
     fn open_joined(&mut self, server: &str, room: String) -> Vec<Effect> {
         self.state.join = None;
         if self.state.rooms.iter().any(|listed| listed.id == room) {
@@ -289,6 +295,7 @@ impl Application {
         if self.state.servers.iter().any(|listed| listed.id == server) {
             return self.dispatch(Action::Navigate(Navigation::Server(server.to_owned())));
         }
+        self.pending_join = Some((server.to_owned(), room.clone()));
         self.pending_open = Some(room);
         vec![]
     }

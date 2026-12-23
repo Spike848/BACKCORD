@@ -29,6 +29,10 @@ pub struct Asked {
     /// `--minimized`: start in the tray, as `--background`.
     pub minimized: bool,
     /// `--repair`: the settings file's checked copy put back first.
+    #[cfg_attr(
+        not(feature = "desktop"),
+        allow(dead_code, reason = "only the window's start repairs")
+    )]
     pub repair: bool,
     /// `--peak-mb N`: a memory ceiling for this run, checked on closing.
     pub peak_mb: Option<u64>,
@@ -38,6 +42,24 @@ fn take_flag(arguments: &mut Vec<String>, flag: &str) -> bool {
     let before = arguments.len();
     arguments.retain(|argument| argument != flag);
     arguments.len() != before
+}
+
+/// `--jump WORD`, taken out: what the taskbar's menu asked for, as the link
+/// it's handed as.
+#[cfg(feature = "desktop")]
+fn take_jump(arguments: &mut Vec<String>) -> Result<Option<String>> {
+    let Some(index) = arguments.iter().position(|argument| argument == "--jump") else {
+        return Ok(None);
+    };
+    let Some(word) = arguments
+        .get(index + 1)
+        .filter(|word| backcord_iced::jump_choice(word).is_some())
+        .cloned()
+    else {
+        bail!("--jump requires mute, deafen, online, idle, dnd or invisible");
+    };
+    arguments.drain(index..index + 2);
+    Ok(Some(format!("{}{word}", backcord_iced::JUMP_LINK)))
 }
 
 /// Takes the flags out of `arguments`; `--demo` becomes `--preview`.
@@ -74,7 +96,13 @@ pub fn take(arguments: &mut Vec<String>) -> Result<Asked> {
         actions.push(name.to_ascii_lowercase());
     }
     actions.dedup();
+    // The taskbar's menu, its words BACKCORD's own (`jump_list.rs`).
+    #[cfg(feature = "desktop")]
+    let jump = take_jump(arguments)?;
+    #[cfg(not(feature = "desktop"))]
+    let jump = None;
     asked.action = match actions.as_slice() {
+        [] if jump.is_some() => jump,
         [] => None,
         [action] => Some(format!("{ACTION_LINK}{action}")),
         _ => bail!("specify one action"),
@@ -131,6 +159,17 @@ mod tests {
         assert_eq!(asked.peak_mb, Some(96));
         assert!(asked.repair);
         assert!(arguments.is_empty());
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn the_taskbars_menu_is_a_command_of_its_own() {
+        let mut arguments = strings(&["--data-dir", "folder", "--jump", "dnd"]);
+        let asked = take(&mut arguments).unwrap();
+        assert_eq!(asked.action.as_deref(), Some("backcord:jump/dnd"));
+        assert_eq!(arguments, ["--data-dir", "folder"]);
+        assert!(take(&mut strings(&["--jump", "quit"])).is_err());
+        assert!(take(&mut strings(&["--jump"])).is_err());
     }
 
     #[test]

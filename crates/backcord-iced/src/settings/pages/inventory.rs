@@ -127,14 +127,14 @@ impl<'a> Page<'a> {
                 action(theme, tr("Retry"), Kind::Plain, Some(inventory(retry))),
             ));
         }
-        loading.then(|| form::note(theme, tr("Loading...")))
+        loading.then(|| form::coming(theme, tr("Loading...")))
     }
 
     /// The account's Nitro, as READY says it: its plan, and whether it
     /// comes from a Nitro Squad, as its owner or a member. Read only: the
     /// squad's members and invites have no documented endpoint, and
     /// Discord ends Nitro Squads after December 2026.
-    fn nitro_card(&self) -> Element<'a, Message> {
+    pub(super) fn nitro_card(&self) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let tr = backcord_iced_kit::i18n::tr;
         let app = self.cx.app;
@@ -192,7 +192,7 @@ impl<'a> Page<'a> {
                     tr("This Server Boost is saved from cancellation! Keep on Boosting!").to_owned()
                 }
             };
-            parts.push(text(words).size(14).color(theme.live).into());
+            parts.push(text(words).size(14).color(crate::style::good(theme)).into());
         }
         let boosts = &shown.boosts;
         if let Some(waiting) = self.waiting(
@@ -338,7 +338,9 @@ impl<'a> Page<'a> {
                 )
                 .small()
             ]
-            .spacing(8),
+            .spacing(8)
+            .wrap()
+            .vertical_spacing(8),
         );
         form::card(theme, card.width(Length::Fill))
     }
@@ -517,11 +519,9 @@ impl<'a> Page<'a> {
                     row![
                         self.cx
                             .avatar(server.icon.as_deref(), &server.name, 32.0, 10.0, 1.0),
-                        text(server.name.as_str())
+                        crate::elide::elide(server.name.as_str())
                             .size(15)
                             .color(ink)
-                            .width(Length::Fill)
-                            .wrapping(text::Wrapping::None)
                     ]
                     .spacing(12)
                     .align_y(Alignment::Center),

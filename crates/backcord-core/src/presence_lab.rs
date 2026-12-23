@@ -1034,6 +1034,7 @@ mod tests {
             user_id: String::new(),
             name: String::new(),
             avatar: String::new(),
+            decoration: None,
             muted: false,
             deafened: false,
             server_muted: false,

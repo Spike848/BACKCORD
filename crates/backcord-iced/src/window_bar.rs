@@ -58,8 +58,8 @@ const EDGE: f32 = 5.0;
 const CORNER: f32 = 8.0;
 
 /// Whether BACKCORD draws the title bar, as `system` (Appearance's choice)
-/// or else the desktop's way has it: on Linux where the desktop frames no
-/// windows, and on Windows, where Discord's look draws its own.
+/// or else the desktop's way has it: on Linux where the desktop gives
+/// windows a title bar, and on Windows, where Discord's look draws its own.
 pub fn own(system: Option<bool>) -> bool {
     offered() && !system.unwrap_or_else(system_by_default)
 }
@@ -322,6 +322,22 @@ pub fn read_window_state(app: &App) -> Task<Message> {
     })
 }
 
+/// Whether `event` is the window's own, which App Lock leaves: moving it,
+/// its size, and its minimize, maximize and close.
+pub fn frames(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Press
+            | Event::Moved(_)
+            | Event::Release
+            | Event::Maximize
+            | Event::Minimize
+            | Event::Close
+            | Event::Resize(_)
+            | Event::State(..)
+    )
+}
+
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     let id = app.shell.window;
     match event {
@@ -470,6 +486,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Tabs(_) if !crate::signin::workspace(app) || app.win.settings.is_open() => {
             Task::none()
         }
+        // Their keys, not over a dialog, whose channel would change behind
+        // it.
+        Event::Tabs(
+            crate::tabs::Event::NewFromCurrent
+            | crate::tabs::Event::CloseActive
+            | crate::tabs::Event::TogglePinActive
+            | crate::tabs::Event::Cycle(_),
+        ) if app.dialog_holds_keys() => Task::none(),
         Event::Tabs(event) => crate::tabs::update(app, event),
         Event::Press => {
             app.bar_drag.armed = Some(None);
@@ -755,7 +779,13 @@ pub fn inbox_sync(app: &mut App) {
             .map(|message| {
                 (
                     message.id.clone(),
-                    crate::markdown::parse(&message.text, &[], link, &message.id, |_| false),
+                    crate::markdown::parse(
+                        &message.text,
+                        &message.mentions,
+                        link,
+                        &message.id,
+                        |_| false,
+                    ),
                 )
             })
             .collect();
@@ -769,7 +799,9 @@ pub fn window_bar(app: &App) -> Option<Element<'_, Message>> {
         return None;
     }
     let theme = &app.theme;
-    let workspace = crate::signin::workspace(app);
+    // Locked, the bar names no place and has no tools, only the window's
+    // own buttons.
+    let workspace = crate::signin::workspace(app) && !app.lock.locked;
     let state = app.client.state();
     let settings_open = app.win.settings.is_open();
     let place = if !workspace {
@@ -848,13 +880,26 @@ pub fn window_bar(app: &App) -> Option<Element<'_, Message>> {
         // window isn't built again for it.
         if app.layout.prefs.perf_bar != Some(false) && backcord_core::perf::now().is_some() {
             let theme = &app.theme;
+            // As often as it's read: seldom while the window isn't in front.
+            let every = if app.shell.focused {
+                1
+            } else {
+                backcord_core::perf::SLOW
+            };
+            // Room for its widest, so new digits lay nothing out again.
+            let widest = if backcord_core::perf::now().is_some_and(|usage| usage.gpu.is_some()) {
+                "CPU 100%  ·  RAM 9999 MB  ·  GPU 100%"
+            } else {
+                "CPU 100%  ·  RAM 9999 MB"
+            };
             tools = tools.push(
                 container(
-                    crate::widgets::live_text(std::time::Duration::from_secs(1), || {
+                    crate::widgets::live_text(std::time::Duration::from_secs(every), || {
                         backcord_core::perf::now()
                             .map(perf_words)
                             .unwrap_or_default()
                     })
+                    .room_for(widest)
                     .size(12)
                     .color(theme.muted),
                 )
@@ -1252,11 +1297,17 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
     let accent = theme.accent;
     let tab = |label: &'static str, which: Tab| -> Element<'_, Message> {
         let selected = inbox.tab == which;
-        let words = text(label).size(14).font(BOLD).color(if selected {
-            theme.text
-        } else {
-            theme.secondary
-        });
+        // On one line, as wide as its share: the longer words get more.
+        let share = label.chars().count().clamp(1, 40) as u16;
+        let words = crate::elide::elide(label)
+            .size(14)
+            .font(BOLD)
+            .color(if selected {
+                theme.text
+            } else {
+                theme.secondary
+            })
+            .centred();
         let underline = container(Space::new().width(Length::Fill).height(2)).style(move |_| {
             crate::style::fill(if selected {
                 accent
@@ -1275,7 +1326,7 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
             .width(Length::Fill),
         )
         .padding(0)
-        .width(Length::Fill)
+        .width(Length::FillPortion(share))
         .on_press(Message::Bar(Event::InboxTab(which)))
         .style(lit_style(None, theme.wash(0.06), 4.0))
         .into()
@@ -1385,6 +1436,15 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
         .align_y(Alignment::Center)
         .into()
     };
+    // Cards on their way.
+    let coming = || -> Element<'a, Message> {
+        container(crate::form::coming(
+            theme,
+            backcord_iced_kit::i18n::tr("Loading…"),
+        ))
+        .padding(16)
+        .into()
+    };
     // The cards, scrolled.
     let scrolled = |cards: iced::widget::Column<'a, Message>| -> Element<'a, Message> {
         scroll_view(cards)
@@ -1421,9 +1481,9 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
             }
             scrolled(cards)
         } else if bookmarks.loading {
-            note(backcord_iced_kit::i18n::tr("Loading…").to_owned())
+            coming()
         } else if let Some(error) = &bookmarks.error {
-            note(error.clone())
+            note(backcord_iced_kit::i18n::t(error))
         } else if reminders {
             note(
                 backcord_iced_kit::i18n::tr(
@@ -1441,9 +1501,9 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
         }
     } else if inbox.rows.is_empty() {
         if feed.loading && inbox.tab == Tab::Mentions {
-            note(backcord_iced_kit::i18n::tr("Loading…").to_owned())
+            coming()
         } else if let Some(error) = feed.error.as_ref().filter(|_| inbox.tab == Tab::Mentions) {
-            note(error.clone())
+            note(backcord_iced_kit::i18n::t(error))
         } else if inbox.tab == Tab::Unreads {
             caught_up(
                 "You're all caught up!",
@@ -1463,6 +1523,8 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
         scrolled(cards)
     };
     let (raised, line) = (theme.raised, theme.line);
+    // A narrow window's takes what there is, 8 px from both edges.
+    let width = INBOX_WIDTH.min(app.window.width - 16.0);
     let mut parts = column![head, tabs, controls::bar(theme.line, Length::Fill, 1)];
     if inbox.filters_open && inbox.tab == Tab::Mentions {
         parts = parts
@@ -1470,13 +1532,13 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
             .push(controls::bar(theme.line, Length::Fill, 1));
     }
     let panel = container(parts.push(body))
-        .width(INBOX_WIDTH)
+        .width(width)
         // `window` is the room under the bar already: the panel starts 4 px
         // under it and stops 12 px over the window's foot.
         .height((app.window.height - 4.0 - 12.0).min(INBOX_MOST))
         .style(move |_| crate::style::panel(raised, line, 8.0));
     let at = Point::new(
-        (app.window.width - INBOX_WIDTH - 8.0).max(0.0),
+        (app.window.width - width - 8.0).max(0.0),
         // At the window's top under the desktop's own title bar, where
         // Ctrl+I opens it.
         bar_height(app) + 4.0,
@@ -1815,7 +1877,11 @@ fn bookmark_card<'a>(
                     backcord_core::clock::lasted(now, due)
                 ))
             };
-            let colour = if overdue { theme.danger } else { theme.muted };
+            let colour = if overdue {
+                theme.danger_text
+            } else {
+                theme.muted
+            };
             top.push(text(when).size(12).color(colour))
                 .push(tool(
                     Icon::Clock,
@@ -1942,6 +2008,14 @@ fn inbox_message_to<'a>(
             };
             words = words.push(line);
         }
+    }
+    // One of no text says what it is.
+    if let Some(kind) = message.kind.filter(|_| message.text.trim().is_empty()) {
+        words = words.push(
+            text(backcord_iced_kit::i18n::tr(kind))
+                .size(14)
+                .color(theme.muted),
+        );
     }
     if let Some((url, width, height)) = &message.picture {
         let scale = (INBOX_PICTURE.0 / *width as f32)

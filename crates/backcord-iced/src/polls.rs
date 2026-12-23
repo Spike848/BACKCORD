@@ -276,26 +276,16 @@ fn card<'a>(
             .width(Length::Fill)
             .height(Length::Shrink)
             .align_y(Alignment::Center);
-        // The share of the votes, filling the answer from its left: its
-        // ground up to the share, in one gradient with a hard edge, as
-        // a layer under the text would take the card's whole height.
+        // The share of the votes, filling the answer from its left, as its
+        // ground: a layer under the text would take the card's whole height.
         let face = if results && percent > 0 {
             let fill = if leading {
                 theme.accent_soft
             } else {
                 theme.wash(0.06)
             };
-            let share = percent.min(100) as f32 / 100.0;
             face.style(move |_| container::Style {
-                background: Some(iced::Background::Gradient(
-                    iced::gradient::Linear::new(std::f32::consts::FRAC_PI_2)
-                        .add_stop(0.0, fill)
-                        .add_stop(share, fill)
-                        // A stop at the same place would replace it.
-                        .add_stop((share + 0.001).min(1.0), iced::Color::TRANSPARENT)
-                        .add_stop(1.0, iced::Color::TRANSPARENT)
-                        .into(),
-                )),
+                background: Some(share_ground(percent, fill)),
                 border: crate::style::round(8),
                 ..container::Style::default()
             })
@@ -359,6 +349,25 @@ fn card<'a>(
     )
     .padding(Padding::ZERO.top(4))
     .into()
+}
+
+/// An answer's ground, filled by `fill` from its left up to its share of
+/// the votes: one gradient with a hard edge. With every vote it's all
+/// filled: a gradient takes one stop at a place, so the last would replace
+/// the fill's and fade it out across the answer.
+fn share_ground(percent: usize, fill: iced::Color) -> iced::Background {
+    if percent >= 100 {
+        return fill.into();
+    }
+    let share = percent as f32 / 100.0;
+    iced::Background::Gradient(
+        iced::gradient::Linear::new(std::f32::consts::FRAC_PI_2)
+            .add_stop(0.0, fill)
+            .add_stop(share, fill)
+            .add_stop(share + 0.001, iced::Color::TRANSPARENT)
+            .add_stop(1.0, iced::Color::TRANSPARENT)
+            .into(),
+    )
 }
 
 /// The votes so far, the time left, and the card's buttons.
@@ -553,14 +562,33 @@ fn poll_emoji<'a>(
     let key = key?;
     let picture = match emojis::get(key) {
         Some(emoji) => ctx.emoji_picture(emoji.as_str(), ANSWER_EMOJI),
-        None => message
-            .emoji
-            .iter()
-            .find(|custom| custom.text == key)
-            .and_then(|custom| ctx.picture(&custom.picture, ANSWER_EMOJI, ANSWER_EMOJI, false)),
+        None => {
+            let custom = message.emoji.iter().find(|custom| custom.text == key);
+            if let Some(playing) = custom.and_then(|custom| {
+                ctx.playing_emoji(&custom.picture, ANSWER_EMOJI, &ctx.pictures.players)
+            }) {
+                return Some(playing.into());
+            }
+            custom.and_then(|custom| ctx.sharp_picture(&custom.picture, ANSWER_EMOJI, false))
+        }
     };
     Some(match picture {
         Some(picture) => crate::widgets::Pic::square(picture, ANSWER_EMOJI as f32).into(),
         None => text(key.to_owned()).size(18).into(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::share_ground;
+
+    #[test]
+    fn an_answer_with_every_vote_is_filled_whole() {
+        let fill = iced::Color::WHITE;
+        assert_eq!(share_ground(100, fill), iced::Background::Color(fill));
+        assert!(matches!(
+            share_ground(99, fill),
+            iced::Background::Gradient(_)
+        ));
+    }
 }

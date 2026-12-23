@@ -1,7 +1,10 @@
 //! What the window listens to besides its widgets: keys nothing took,
 //! fonts the shaper wants, the window's size, timers, the test display.
 
-use std::time::Duration;
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
 
 use iced::{
     Subscription,
@@ -60,15 +63,29 @@ impl App {
         let mut subscriptions = vec![
             keys,
             fonts,
-            drops,
             sizes,
             zooms,
-            crate::window_bar::history_keys(),
             Self::shell_subscription(),
-            crate::devtools::subscription(self),
-            crate::tts_panel::subscription(self),
             crate::call::new_device::subscription(),
         ];
+        // The first frame, for the log's `startup:` line: listened for only
+        // until it's drawn, and it sends no message.
+        if self.shell.window.is_some() && !backcord_core::backcord_discord::startup::drew() {
+            subscriptions.push(iced::window::frames().filter_map(|_| {
+                backcord_core::backcord_discord::startup::first_frame();
+                None
+            }));
+        }
+        // App Lock: no shortcut, and no file dropped, reaches what it hides.
+        let locked = self.lock.locked;
+        if !locked {
+            subscriptions.extend([
+                drops,
+                crate::window_bar::history_keys(),
+                crate::devtools::subscription(self),
+                crate::tts_panel::subscription(self),
+            ]);
+        }
         // The title bar pressed: the pointer anywhere may move the window.
         if self.bar_drag.armed.is_some() {
             subscriptions.push(crate::window_bar::drag_subscription());
@@ -106,15 +123,30 @@ impl App {
         backcord_core::mq5_mpris::set_on(media);
         backcord_core::local_media::watch(island || media);
         // The title bar's performance readout reads each second while the
-        // window shows; it redraws itself (`window_bar.rs`).
+        // window is in front, and seldom while it only shows; it redraws itself (`window_bar.rs`).
         let perf =
             self.layout.prefs.perf_bar != Some(false) && shown && backcord_core::perf::SUPPORTED;
+        backcord_core::perf::set_slow(!self.shell.focused);
         backcord_core::perf::watch(perf);
-        if each_second(island, perf, backcord_core::perf::now().is_some()) {
-            subscriptions.push(
-                iced::time::every(Duration::from_secs(1))
-                    .map(|_| Message::Island(crate::island::Event::Tick)),
-            );
+        // Each looks every second and builds the window again only when
+        // there's something new to show.
+        if island {
+            subscriptions.push(iced::time::every(Duration::from_secs(1)).filter_map(|_| {
+                moved(&PLAYED, backcord_core::local_media::version())
+                    .then_some(Message::Island(crate::island::Event::Tick))
+            }));
+        } else {
+            // Shown again, its first look counts as something new.
+            PLAYED.store(UNSEEN, Ordering::Relaxed);
+        }
+        // Until the readout's first reading is there: after that it redraws
+        // itself with no message.
+        if perf && backcord_core::perf::now().is_none() {
+            subscriptions.push(iced::time::every(Duration::from_secs(1)).filter_map(|_| {
+                backcord_core::perf::now()
+                    .is_some()
+                    .then_some(Message::Island(crate::island::Event::Tick))
+            }));
         }
         // Fake Typing: "typing…" in the open channel, again and again.
         if self.layout.prefs.fake_typing.unwrap_or(false) {
@@ -135,6 +167,22 @@ impl App {
             subscriptions
                 .push(iced::time::every(Duration::from_millis(100)).map(|_| Message::Nothing));
         }
+        // A camera opening for its preview: the window again now and then
+        // until it films or says why it can't.
+        let previewing = self
+            .call
+            .camera_preview
+            .as_ref()
+            .is_some_and(crate::call::camera_preview::CameraPreview::opening);
+        let trying = self
+            .win
+            .settings
+            .get()
+            .is_some_and(crate::settings::camera_opening);
+        if previewing || trying {
+            subscriptions
+                .push(iced::time::every(Duration::from_millis(200)).map(|_| Message::Nothing));
+        }
         // The status plug-ins' clock, while one needs it.
         if let Some(tick) = crate::status_plugins::subscription(self) {
             subscriptions.push(tick);
@@ -147,9 +195,18 @@ impl App {
         if let Some(tick) = crate::icon_skins::subscription(self) {
             subscriptions.push(tick);
         }
-        // Custom plug-ins' notifications, while one runs.
+        // Custom plug-ins' notifications, while one runs: a look each
+        // second, which builds the window again only for one waiting, or
+        // while Settings, which lists the plug-ins and their console, shows.
         if backcord_core::plugins::running() {
-            subscriptions.push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Plugins));
+            let every = iced::time::every(Duration::from_secs(1));
+            subscriptions.push(if shown && self.win.settings.is_open() {
+                every.map(|_| Message::Plugins)
+            } else {
+                every.filter_map(|_| {
+                    backcord_core::plugins::alerts_waiting().then_some(Message::Plugins)
+                })
+            });
         }
         if crate::updates::updates_installing(self) {
             subscriptions.push(iced::time::every(Duration::from_millis(200)).map(|_| {
@@ -157,30 +214,29 @@ impl App {
             }));
         }
         // Ctrl+R starts BACKCORD again, as it reloads Discord's client,
-        // while the window is in front, which is what hears the keys.
-        subscriptions.push(iced::event::listen_with(|event, _, _| match event {
-            iced::Event::Keyboard(keyboard::Event::KeyPressed {
-                key,
-                physical_key,
-                modifiers,
-                repeat: false,
-                ..
-            }) if modifiers.control()
-                && !modifiers.alt()
-                && !modifiers.shift()
-                && is_letter(&key, physical_key, "r", key::Code::KeyR) =>
-            {
-                Some(Message::Shell(crate::shell::Event::Restart))
-            }
-            _ => None,
-        }));
+        // while the window is in front, which is what hears the keys; not while a
+        // keybind is recorded, which may be Ctrl+R itself.
+        if self.hears_restart() {
+            subscriptions.push(iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                    key,
+                    physical_key,
+                    modifiers,
+                    repeat: false,
+                    ..
+                }) if is_restart(&key, physical_key, modifiers) => {
+                    Some(Message::Shell(crate::shell::Event::Restart))
+                }
+                _ => None,
+            }));
+        }
         // Ctrl+K opens the quick switcher wherever the keys are, Ctrl+F
         // or Ctrl+Shift+F goes to the conversation's search, as Discord's
         // binds are: Ctrl+F fills in a server channel's `in:` first, and
         // Ctrl+Shift+Alt+V shows the call this account is in. Ctrl+Shift+K
         // opens the command palette. Ctrl+T,
         // Ctrl+W, Ctrl+Shift+P and Ctrl+Tab are the channel tabs'.
-        if crate::signin::workspace(self) {
+        if !locked && crate::signin::workspace(self) {
             subscriptions.push(iced::event::listen_with(|event, _, _| match event {
                 iced::Event::Keyboard(keyboard::Event::KeyPressed {
                     key,
@@ -231,7 +287,24 @@ impl App {
                             channel: !modifiers.shift(),
                         }))
                     } else {
-                        None
+                        // The microphone, the sound and the soundboard, a
+                        // call and Help.
+                        [
+                            ("m", key::Code::KeyM),
+                            ("d", key::Code::KeyD),
+                            ("b", key::Code::KeyB),
+                            ("h", key::Code::KeyH),
+                        ]
+                        .into_iter()
+                        .find(|(letter, code)| is_letter(&key, physical_key, letter, *code))
+                        .map(|(letter, _)| letter)
+                        .or_else(|| match &key {
+                            keyboard::Key::Character(typed) if typed == "'" => Some("'"),
+                            _ => None,
+                        })
+                        .and_then(|typed| typed.chars().next())
+                        .and_then(|letter| crate::shortcuts::anywhere(letter, modifiers.shift()))
+                        .map(Message::Shortcut)
                     }
                 }
                 _ => None,
@@ -249,15 +322,12 @@ impl App {
                 _ => None,
             }));
         }
-        // Themes: Tab and Shift+Tab go from field to field (each slider's
-        // value, a colour's code), which iced's widgets don't do themselves;
-        // the preview of what's changed goes a beat after it last changed.
-        let themes = self
-            .win
-            .settings
-            .get()
-            .filter(|settings| settings.section() == crate::settings::Section::Appearance);
-        if themes.is_some_and(|settings| settings.glimpse.is_some()) {
+        // Themes: the preview of what's changed goes a beat after it last
+        // changed.
+        let glimpsed = self.win.settings.get().is_some_and(|settings| {
+            settings.section() == crate::settings::Section::Appearance && settings.glimpse.is_some()
+        });
+        if glimpsed {
             subscriptions.push(
                 iced::time::every(Duration::from_millis(250))
                     .map(|_| crate::settings::theme_linger()),
@@ -275,20 +345,8 @@ impl App {
                     .map(|_| crate::settings::silence_beat()),
             );
         }
-        if themes.is_some() {
-            subscriptions.push(iced::event::listen_with(|event, _, _| match event {
-                iced::Event::Keyboard(keyboard::Event::KeyPressed {
-                    key: keyboard::Key::Named(key::Named::Tab),
-                    modifiers,
-                    ..
-                }) if !modifiers.control() && !modifiers.alt() => {
-                    Some(crate::settings::theme_focus(!modifiers.shift()))
-                }
-                _ => None,
-            }));
-        }
         // Settings: the push-to-talk key while it's recorded.
-        if self.recording_keybind() {
+        if !locked && self.recording_keybind() {
             subscriptions.push(crate::settings::keybinds::record_keys());
         }
         // The connection's details, copied out each second while they or
@@ -384,12 +442,17 @@ impl App {
     }
 }
 
-/// Whether the window looks again each second for the Dynamic Island,
-/// shown, or for the performance readout, `perf`, until its first reading
-/// is there: after that the readout redraws itself with no message, so
-/// the window isn't built again each second for it.
-fn each_second(island: bool, perf: bool, read: bool) -> bool {
-    island || (perf && !read)
+/// No version of what plays: the next look counts as new.
+const UNSEEN: u64 = u64::MAX;
+
+/// The version of what plays on this PC (`local_media::version`) the
+/// Dynamic Island was last built again for.
+static PLAYED: AtomicU64 = AtomicU64::new(UNSEEN);
+
+/// Whether `version` isn't the one `seen`, which it is from now on: the
+/// window isn't built again each second while nothing changes.
+fn moved(seen: &AtomicU64, version: u64) -> bool {
+    seen.swap(version, Ordering::Relaxed) != version
 }
 
 /// The key of a shortcut's letter, `letter` in lower case: that letter in
@@ -406,28 +469,49 @@ fn is_letter(key: &keyboard::Key, physical: key::Physical, letter: &str, code: k
     }
 }
 
+/// Whether a key pressed is Ctrl+R alone, which starts BACKCORD again.
+fn is_restart(
+    key: &keyboard::Key,
+    physical: key::Physical,
+    modifiers: keyboard::Modifiers,
+) -> bool {
+    modifiers.control()
+        && !modifiers.alt()
+        && !modifiers.shift()
+        && is_letter(key, physical, "r", key::Code::KeyR)
+}
+
+impl App {
+    /// Whether Ctrl+R is heard: not while a keybind is recorded, which may
+    /// be Ctrl+R itself.
+    pub(crate) fn hears_restart(&self) -> bool {
+        !self.recording_keybind()
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use iced::keyboard::{Key, key};
+    use iced::keyboard::{Key, Modifiers, key};
 
-    use super::{each_second, is_letter};
+    use super::{AtomicU64, UNSEEN, is_letter, is_restart, moved};
 
     #[test]
-    fn the_second_tick_runs_for_the_island_and_until_the_readouts_first_reading() {
-        assert!(!each_second(false, false, false), "nothing on: no tick");
-        assert!(each_second(true, false, false), "the island");
-        assert!(
-            each_second(true, true, true),
-            "the island, with the readout"
-        );
-        assert!(
-            each_second(false, true, false),
-            "the readout's first reading"
-        );
-        assert!(
-            !each_second(false, true, true),
-            "the readout reading: it redraws itself"
-        );
+    fn ctrl_r_alone_starts_backcord_again() {
+        let r = key::Physical::Code(key::Code::KeyR);
+        let pressed = |modifiers| is_restart(&Key::Character("r".into()), r, modifiers);
+        assert!(pressed(Modifiers::CTRL));
+        assert!(!pressed(Modifiers::empty()));
+        assert!(!pressed(Modifiers::CTRL | Modifiers::SHIFT));
+        assert!(!pressed(Modifiers::CTRL | Modifiers::ALT));
+    }
+
+    #[test]
+    fn the_island_is_built_again_only_as_what_plays_changes() {
+        let seen = AtomicU64::new(UNSEEN);
+        assert!(moved(&seen, 0), "its first look");
+        assert!(!moved(&seen, 0), "nothing changed");
+        assert!(moved(&seen, 1), "another song");
+        assert!(!moved(&seen, 1));
     }
 
     #[test]

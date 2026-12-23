@@ -3,7 +3,8 @@
 //! its status, the last address, whether it's encrypted and its
 //! certificate holds, and whether the Discord AntiScam list names it. The
 //! requests go through Security's proxy and encrypted DNS
-//! (`net::configure`), so the site sees the proxy's address if there is one.
+//! (`net::configure`), so the site sees the proxy's address if there is
+//! one, and never to this computer or the local network (`safe_fetch.rs`).
 
 use std::{sync::OnceLock, time::Duration};
 
@@ -37,8 +38,7 @@ fn client() -> Option<&'static Client> {
     static CLIENT: OnceLock<Option<Client>> = OnceLock::new();
     CLIENT
         .get_or_init(|| {
-            let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-            crate::net::configure(Client::builder())
+            crate::safe_fetch::builder(0)
                 .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0")
                 .timeout(Duration::from_secs(15))
                 .redirect(reqwest::redirect::Policy::none())
@@ -150,6 +150,14 @@ pub async fn trace(link: &str) -> Report {
             if !report.warnings.contains(&warning) {
                 report.warnings.push(warning);
             }
+        }
+        if !crate::safe_fetch::public_url(&url) {
+            report.hops.push(Hop {
+                url: url.to_string(),
+                status: None,
+            });
+            report.failed = Some(crate::safe_fetch::LOCAL);
+            break;
         }
         let mut answer = client.head(url.clone()).send().await;
         if answer

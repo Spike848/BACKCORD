@@ -55,9 +55,33 @@ driver); `application/quests.rs` (the page's state); the window's
   platform and when a collectible lasts, the platform to claim for, "Quest
   completion can take up to 36 hours to confirm", and the game's page
   (`cta_config`).
+- **Why am I seeing this Quest?** In the details, in BACKCORD's own words:
+  Discord chooses the quests it offers each account and gives apps no
+  reason, and what it may use to personalize is in Data & Privacy.
+- **Links.** `discord.com/quests/{id}` opens the page with that quest first
+  and its details open, or a line that Discord doesn't offer it to this
+  account. Under a message, a card shows for each quest its text links to,
+  at most three and none for a link in code (`discord::quest_links`,
+  `message/quest.rs`): when it ends, its name, game and reward. One in the
+  account's list comes from there; any other is read once with
+  `GET /quests/{id}` (`AppState::quest_cards`), and says so when Discord
+  doesn't know it. Questify's "Disable all Quest features" turns the cards
+  off and leaves the links to the browser.
 - **Live changes.** QUESTS_USER_STATUS_UPDATE's `user_status` replaces the
   quest's, so progress made elsewhere (Discord's desktop app, a console)
   shows at once.
+
+## The Quest bar
+
+One quest over the account's row in its card (`quest_bar.rs`,
+`QuestsPage::bar`): the first with a reward to claim, else the first under
+way, with its progress, else the first Discord suggests that has started,
+hasn't ended and wasn't hidden. A click opens the page on it, with its
+details; its cross closes it on the bar alone, on this device
+(`quest_bar_closed` in `layout.json`), and asks Discord nothing: Hide This
+is the page's. It doesn't show while the page is open, in a window under
+480 px tall, for a quest Questify hides or ignores, or with Questify's
+"Disable all Quest features". It draws only as the quest changes.
 
 ## Doing a quest
 
@@ -87,18 +111,18 @@ driver); `application/quests.rs` (the page's state); the window's
   a stream's, and sends a last beat once that stops. The 401 of a refused
   heartbeat doesn't stop BACKCORD's requests, as a refused login's does.
 - **Everything else** (PLAY_ACTIVITY, PLAY_ON_XBOX, PLAY_ON_PLAYSTATION,
-  WATCH_VIDEO_ON_MOBILE, achievements) says to do it in Discord: BACKCORD
-  has no Activity runner, and console quests' `/console/start` is left out.
+  WATCH_VIDEO_ON_MOBILE, achievements) says to do it in Discord;
+  console quests' `/console/start` is left out.
 
 ## Questify
 
 Equicord's Questify (by Etorix, GPL-3.0-or-later), ported as an entry of
-Extra Features, on by default; its texts are Questify's, adapted. Code:
+Plugins, off by default; its texts are Questify's, adapted. Code:
 `application/questify.rs` (groups, counts, sorting, notifications and
 auto-enroll), the window's `questify.rs` and `settings/pages/questify.rs`.
 
 - **Quest button.** The rail's Quests tile, shown Always, while there are
-  Unclaimed quests, or Never; Pill (the unread marker), Badge (the count, in
+  Unclaimed quests, or Never; Pill (a thin ring in the accent), Badge (the count, in
   its own colour), Both or None. A quest counts while it's unclaimed, not
   ignored, not expired unless completed, and of a task and reward kind
   Quest Relevancy keeps. Left, middle and right click each open the page,
@@ -136,7 +160,8 @@ auto-enroll), the window's `questify.rs` and `settings/pages/questify.rs`.
   *Automatically complete Quests* on, Questify reports progress that wasn't
   made. Every five seconds, each accepted, unfinished video quest gets
   `video-progress` 7 seconds further on, never more than 10 seconds past the
-  time since it was accepted. A desktop quest gets a heartbeat each minute
+  time since it was accepted; when Discord doesn't take a report, the next
+  goes a minute later from what Discord has. A desktop quest gets a heartbeat each minute
   with its game's `application_id`, and an Activity quest gets one with
   `stream_key` `call:{channel}:1`. Like every request to Discord, they go with the desktop app's
   User-Agent (`client::user_agent`), the only one Discord takes them from. Streamed quests are left alone. This breaks
@@ -144,7 +169,7 @@ auto-enroll), the window's `questify.rs` and `settings/pages/questify.rs`.
 
 ## Not done
 
-- The Quest bar over the DM list, the Orb balance and the Orbs shop.
+- The Orbs shop apart from the Shop's Orbs filter.
 - Console quests' start and stop.
 - The profile's quest badge comes with Discord's badges already ("Completed
   a Quest"), so nothing is added for it (Questify can hide it).
@@ -155,7 +180,7 @@ auto-enroll), the window's `questify.rs` and `settings/pages/questify.rs`.
 
 `backcord-core`'s `quests` tests read the docs' example quest and check
 `VideoWatch`; `discord_text::quests` checks which quests a heartbeat would go
-for; `application::tests::quests` the page's asks and Questify's sorting,
+for; `application::tests::quests` the page's asks, a linked quest's card and Questify's sorting,
 notifications and auto-enroll; the window's
 `the_quests_page_lists_quests_and_accepts_one` and
 `questify_counts_unclaimed_quests_and_ignores_one`. The fake Discord

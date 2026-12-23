@@ -27,6 +27,7 @@ impl Application {
             MemberInput::Sort(sort) => page.sort_by(sort),
             MemberInput::Page(to) => page.go(to),
             MemberInput::PageSize(size) => page.resize(size),
+            MemberInput::Retry => page.retry(),
             MemberInput::Joined(_)
             | MemberInput::AccountAge(_)
             | MemberInput::FilterRole(_)
@@ -72,7 +73,8 @@ impl Application {
         let sending = page.bulk.as_ref().is_some_and(|dialog| dialog.sending)
             || page.list.as_ref().is_some_and(|dialog| dialog.finding)
             || page.prune.as_ref().is_some_and(|dialog| dialog.pruning);
-        if sending && input != MemberInput::BulkCancel {
+        // Select by List's Cancel stops waiting for what it finds.
+        if sending && !matches!(input, MemberInput::BulkCancel | MemberInput::ListCancel) {
             return vec![];
         }
         match input {
@@ -239,11 +241,12 @@ impl Application {
         match result {
             Ok(count) if done => {
                 page.prune = None;
-                page.notice = Some(match count {
+                let words = match count {
                     Some(1) => "Pruned 1 member".to_owned(),
                     Some(count) => format!("Pruned {count} members"),
                     None => "Pruned".to_owned(),
-                });
+                };
+                page.say(words, None);
                 return vec![members(server, page.again())];
             }
             Ok(count) => dialog.count = count,
@@ -326,23 +329,35 @@ impl Application {
     }
 
     /// Discord did the selection's action for some, or all, of them: the
-    /// dialog closes, the page says how it went, and the search runs again.
+    /// dialog closes, the page says how it went, and why not for the rest,
+    /// who stay selected to try again, and the search runs again. Done for
+    /// none of them, the dialog stays, saying why.
     pub(in crate::application) fn members_bulk_done(
         &mut self,
         server: String,
         action: BulkAction,
         succeeded: usize,
-        failed: usize,
+        failed: &[String],
+        why: Option<String>,
     ) -> Vec<Effect> {
         let Some((server, page)) = self.members_page(Some(&server)) else {
             return vec![];
         };
-        page.bulk = None;
-        page.notice = Some(bulk_notice(&action, succeeded, failed));
+        let words = bulk_notice(&action, succeeded, failed.len());
         if succeeded == 0 {
+            match page.bulk.as_mut().filter(|dialog| dialog.sending) {
+                Some(dialog) => {
+                    dialog.sending = false;
+                    dialog.error = Some(why.unwrap_or(words));
+                }
+                None => page.say(words, why),
+            }
             return vec![];
         }
-        page.selected.clear();
+        page.bulk = None;
+        page.say(words, why);
+        page.selected
+            .retain(|member| failed.contains(&member.person.id));
         vec![members(server, page.again())]
     }
 
@@ -350,12 +365,13 @@ impl Application {
     pub(in crate::application) fn members_listed(
         &mut self,
         server: String,
+        entries: &[String],
         result: Result<MemberLookup, String>,
     ) {
         let Some(dialog) = self
             .members_page(Some(&server))
             .and_then(|(_, page)| page.list.as_mut())
-            .filter(|dialog| dialog.finding)
+            .filter(|dialog| dialog.finding && list_entries(&dialog.text) == entries)
         else {
             return;
         };
@@ -411,11 +427,7 @@ impl Application {
                     .into_iter()
                     .collect();
             }
-            // Discord's client says nothing, and shows what it had.
-            Err(_) => {
-                page.asking = None;
-                page.indexing = false;
-            }
+            Err(error) => page.refused(error),
         }
         vec![]
     }
@@ -452,6 +464,7 @@ impl Application {
                         && !draft.saving
                 }) {
                     draft.hours = hours;
+                    draft.timed = true;
                 }
                 None
             }
@@ -473,6 +486,12 @@ impl Application {
                 None
             }
         };
+        // Another revoke puts away why the last was refused.
+        if matches!(action, Some(InvitesAction::Revoke(_)))
+            && let Some(settings) = self.state.server_settings.as_mut()
+        {
+            settings.error = None;
+        }
         action
             .map(|action| invites(server, action))
             .into_iter()
@@ -536,15 +555,14 @@ impl Application {
         let Some((_, page)) = self.invites_page(Some(&server)) else {
             return;
         };
-        let error = match result {
-            Ok(()) => {
-                page.invites.retain(|invite| invite.code != code);
-                None
+        match result {
+            // One that went through leaves another's refusal shown.
+            Ok(()) => page.invites.retain(|invite| invite.code != code),
+            Err(error) => {
+                if let Some(settings) = self.state.server_settings.as_mut() {
+                    settings.error = Some(error);
+                }
             }
-            Err(error) => Some(error),
-        };
-        if let Some(settings) = self.state.server_settings.as_mut() {
-            settings.error = error;
         }
     }
 
@@ -573,8 +591,8 @@ fn members(server: String, query: MembersQuery) -> Effect {
 }
 
 impl Application {
-    /// The text channels of a server a webhook may post in, by Discord id,
-    /// with their names, in the channel list's order.
+    /// The text and voice channels of a server a webhook may post in, by
+    /// Discord id, with their names, in the channel list's order.
     pub fn webhook_channels(&self, server: &str) -> Vec<(String, String)> {
         let Some(listed) = self.state.servers.iter().find(|known| known.id == server) else {
             return vec![];
@@ -582,7 +600,7 @@ impl Application {
         listed
             .channels
             .iter()
-            .filter(|room| self.channel_kind(room) == crate::chat::ChannelKind::Text)
+            .filter(|room| self.channel_kind(room) != crate::chat::ChannelKind::Category)
             .filter_map(|room| {
                 let (_, id) = discord::parse_room(room)?;
                 Some((id.to_owned(), self.channel_title(room)))
@@ -600,11 +618,35 @@ impl Application {
         else {
             return vec![];
         };
-        let first = self
-            .webhook_channels(&server)
-            .into_iter()
-            .next()
-            .map(|(id, _)| id);
+        if let Some(settings) = &mut self.state.server_settings
+            && !matches!(&settings.page, Some(Page::Webhooks(page)) if page.busy)
+        {
+            // These drop the open webhook's draft, and the picture being
+            // read for it.
+            if matches!(
+                input,
+                WebhookInput::Open(_) | WebhookInput::Tab(_) | WebhookInput::Create
+            ) {
+                if settings.held() {
+                    return vec![];
+                }
+                settings.reading = None;
+            }
+            settings.edited();
+        }
+        // A new webhook posts in the first text channel, or in a voice
+        // channel where there's no other.
+        let first = {
+            let ids = || {
+                let listed = self.state.servers.iter().find(|known| known.id == server);
+                listed.into_iter().flat_map(|listed| &listed.channels)
+            };
+            let of = |kind| ids().find(|room| self.channel_kind(room) == kind);
+            of(crate::chat::ChannelKind::Text)
+                .or_else(|| of(crate::chat::ChannelKind::Voice))
+                .and_then(|room| discord::parse_room(room))
+                .map(|(_, id)| id.to_owned())
+        };
         let context = self.command_context(&server);
         let Some(page) = self.webhooks_page(&server) else {
             return vec![];
@@ -619,6 +661,13 @@ impl Application {
             let Some(commands) = page.commands.as_mut() else {
                 return vec![];
             };
+            if input == CommandInput::Reload {
+                // Once: the error is what says none is on its way.
+                if commands.data.is_some() || commands.error.take().is_none() {
+                    return vec![];
+                }
+                return vec![effect(WebhooksAction::LoadCommands(commands.app.clone()))];
+            }
             let name = page
                 .apps
                 .iter()
@@ -649,7 +698,7 @@ impl Application {
                 });
             return action.map(effect).into_iter().chain(finding).collect();
         }
-        let opening = matches!(input, WebhookInput::OpenApp(_));
+        let opening = !page.busy && matches!(input, WebhookInput::OpenApp(_));
         let action = page.input(input, first).map(effect);
         // An app that opens shows its commands, to an account that may
         // set who uses them.
@@ -799,6 +848,20 @@ impl Application {
         }
     }
 
+    /// Member Applications follows one changed anywhere, while it's open.
+    pub(in crate::application) fn application_changed(
+        &mut self,
+        server: &str,
+        id: &str,
+        status: Option<ApplicationStatus>,
+        request: Option<JoinRequest>,
+        created: bool,
+    ) {
+        if let Some(page) = self.applications_page(server) {
+            page.changed(id, status, request, created);
+        }
+    }
+
     fn applications_page(&mut self, server: &str) -> Option<&mut ApplicationsPage> {
         let settings = self
             .state
@@ -821,6 +884,9 @@ impl Application {
         else {
             return vec![];
         };
+        if let Some(settings) = &mut self.state.server_settings {
+            settings.edited();
+        }
         let rules = self.expression_rules(&server);
         let (manage, create) = (rules.manage, rules.create);
         let me = self.state.discord_user.clone();

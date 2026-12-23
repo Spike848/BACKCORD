@@ -30,6 +30,7 @@ impl Application {
     /// member list, a message, a voice channel); at most `most`, this
     /// account and `skip` left out. An empty `query` offers friends and
     /// DMs alone.
+    #[cfg(feature = "discord")]
     pub fn known_people(
         &self,
         query: &str,
@@ -90,7 +91,6 @@ impl Application {
                 );
             }
         }
-        #[cfg(feature = "discord")]
         if !query.is_empty()
             && found.len() < most
             && let Some(snapshot) = self.discord.as_ref()

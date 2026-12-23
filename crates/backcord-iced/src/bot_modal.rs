@@ -141,7 +141,15 @@ impl Shown {
                     .as_ref()
                     .is_none_or(|(value, _)| *value != field.value)
                 {
-                    let body = crate::markdown::parse(&field.value, &[], link, "modal", |_| true);
+                    let mut body = crate::markdown::parse_among(
+                        &field.value,
+                        &field.mentions,
+                        &field.emoji,
+                        link,
+                        "modal",
+                        |_| true,
+                    );
+                    crate::markdown::with_emoji(&mut body, &field.emoji);
                     *shown = Some((field.value.clone(), body));
                 }
             } else {

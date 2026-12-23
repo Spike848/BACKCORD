@@ -12,7 +12,7 @@ use backcord_core::{
 };
 use iced::Point;
 
-use super::{interact, server::discord_server, shows};
+use super::{interact, present, server::discord_server, shows};
 use crate::app::{App, Message};
 
 const SERVER: &str = "discord:10";
@@ -83,6 +83,8 @@ fn eve() -> ListedMember {
         unusual_dms: true,
         spammer: false,
         quarantined: false,
+        pending: false,
+        bypassed: false,
         joined_by: JoinMethod::Invite("abc123".into()),
         bot: false,
     }
@@ -140,6 +142,15 @@ fn a_moderators_member_menu_opens_mod_view_with_what_discord_found() {
     // Add Role offers the roles she may give.
     let _ = app.update(Message::ModView(crate::mod_view::Event::AddRole));
     assert_eq!(labels(&app), ["Helpers"]);
+    // The menu has the arrows, not Mod View under it.
+    if let Some(menu) = &mut app.win.menu {
+        menu.lit = None;
+    }
+    let _ = app.update(Message::Key(
+        iced::keyboard::Key::Named(iced::keyboard::key::Named::ArrowDown),
+        Default::default(),
+    ));
+    assert_eq!(app.win.menu.as_ref().expect("still open").lit, Some(0));
     app.client.sent.clear();
     choose(&mut app, "Helpers");
     assert!(app.client.sent.iter().any(|command| matches!(
@@ -170,6 +181,81 @@ fn a_moderators_member_menu_opens_mod_view_with_what_discord_found() {
         ui.click("hello there").expect("their message");
     });
     assert!(app.client.state().mod_view.is_none());
+}
+
+/// With View Audit Log, what moderators did to them shows under it all, and
+/// in a server with rules, whether they agreed to them.
+#[test]
+fn mod_view_lists_what_moderators_did_to_them() {
+    use backcord_core::chat::{AuditEntry, AuditLog, AuditQuery, AuditUser};
+    let (mut app, _folder) = discord_server(0, |server, marks| {
+        server.rules_gate = true;
+        server.put_role(
+            &serde_json::json!({"id": "20", "name": "Mods", "position": 2,
+            "permissions": (permission::KICK_MEMBERS | permission::VIEW_AUDIT_LOG).to_string()}),
+        );
+        marks.roles = vec!["20".into()];
+    });
+    app.client.app.state.selected = Some(GENERAL.into());
+    app.client.sent.clear();
+    app.client.dispatch(Action::OpenModView {
+        place: GENERAL.into(),
+        user: EVE.into(),
+    });
+    let query = AuditQuery {
+        target: Some(EVE.into()),
+        ..AuditQuery::default()
+    };
+    assert!(app.client.sent.iter().any(|command| matches!(
+        command,
+        Command::Discord(DiscordCommand::AuditLog { server, query: asked })
+            if server == SERVER && *asked == query
+    )));
+    app.client.apply(CoreEvent::ModViewLoaded {
+        server: SERVER.into(),
+        user: EVE.into(),
+        member: Ok(Some(ListedMember {
+            pending: true,
+            ..eve()
+        })),
+        messages: Err("Discord didn't send their messages".into()),
+    });
+    let user = |name: &str| AuditUser {
+        name: name.into(),
+        avatar: String::new(),
+    };
+    app.client.apply(CoreEvent::AuditLogLoaded {
+        server: SERVER.into(),
+        query,
+        result: Ok(AuditLog {
+            entries: vec![AuditEntry {
+                id: "1400000000000000000".into(),
+                action: 20,
+                target: Some(EVE.into()),
+                user: Some("1".into()),
+                reason: Some("Enough".into()),
+                changes: vec![],
+                options: serde_json::Value::Null,
+            }],
+            users: [
+                ("1".to_owned(), user("alice")),
+                (EVE.to_owned(), user("eve")),
+            ]
+            .into(),
+            names: Default::default(),
+        }),
+    });
+    let _ = app.sync();
+    for words in ["Agreed to Rules", "Not yet", "MODERATOR ACTION LOG"] {
+        assert!(present(&app, words), "{words}");
+    }
+    let shown = app.client.state().mod_view.as_ref().expect("Mod View");
+    let rows = shown
+        .actions
+        .as_ref()
+        .and_then(backcord_core::application::Fetched::found)
+        .expect("the log");
+    assert_eq!((rows.len(), rows[0].action), (1, 20));
 }
 
 #[test]

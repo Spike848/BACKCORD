@@ -18,7 +18,7 @@ use backcord_core::{
         Action, ForumInfo, ForumPost, ForumSort, ForumTagsInput, ForumViewChange, MenuChoice,
         POST_TAGS,
     },
-    chat::{ForumTag, ForumTagEdit, Permission, ShownEmoji, Topic},
+    chat::{CustomEmoji, ForumTag, ForumTagEdit, Permission, ShownEmoji, Topic},
     network::Network,
 };
 use iced::{
@@ -34,6 +34,7 @@ use crate::{
     field::Draft,
     fonts::{BOLD, SEMIBOLD},
     markdown::{Body, FIRST_PART, Look},
+    media::Cover,
     pictures::Icon,
     popover::{Popover, Side, Width},
     style::{hex, rounded, scrollbar},
@@ -51,9 +52,14 @@ const SEARCH_HEIGHT: f32 = 36.0;
 /// A card with tags, and without; its picture; the tags it shows.
 const CARD_TAGS: f32 = 120.0;
 const CARD: f32 = 96.0;
+/// The gap under a card, and a heading's height under the room above it.
+const CARD_GAP: f32 = 8.0;
+const HEADING: f32 = 24.0;
 const PICTURE: f32 = 72.0;
 const SHOWN_TAGS: usize = 3;
 const NEAR_END: f32 = 200.0;
+/// The posts' list, which another order or filter shows from its top.
+const POSTS: &str = "forum-posts";
 const TAGS_MENU: f32 = 320.0;
 /// Sort & View's menu, and a gallery's tile and its picture.
 const SORT_MENU: f32 = 240.0;
@@ -79,6 +85,8 @@ pub struct Post {
     pub guidelines_hidden: bool,
     guidelines: Option<(Arc<Topic>, Body)>,
     cards: Vec<Card>,
+    /// How far down the posts are scrolled, as their list last reported.
+    scrolled: f32,
     shown: Option<u64>,
     /// What shows in place of the cards: searching, loading or an error;
     /// and whether there are none, and of a search.
@@ -91,6 +99,8 @@ pub struct Post {
     filtered: bool,
     /// The posts sort by when they were made.
     by_creation: bool,
+    /// They need all of the tags chosen, rather than any.
+    match_all: bool,
     /// The forum showing, by room id: another starts without its search.
     room: String,
     /// The custom emoji pictures of the forum's tags, which the header and
@@ -128,10 +138,13 @@ struct Card {
     /// Who wrote its first message, in their role colour, and its text.
     person: Option<(String, Option<u32>)>,
     text: String,
+    /// The custom emoji in its text.
+    emoji: Vec<CustomEmoji>,
     reaction: Option<(ShownEmoji, String)>,
     replies: u64,
     time: String,
-    picture: Option<(String, bool)>,
+    /// Its first picture, and what hides it.
+    picture: Option<(String, Option<Cover>)>,
 }
 
 #[derive(Clone, Debug)]
@@ -169,9 +182,25 @@ pub enum Event {
     /// place.
     Tags(ForumTagsInput),
     TagEmoji(usize, String),
+    /// The emoji picker for a tag, by its place, beside its button.
+    PickTagEmoji(usize),
+    /// Whether posts need all of the tags chosen, or any.
+    MatchAll(bool),
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
+    // Other posts, or in another order: they show from the first.
+    let to_top = match &event {
+        Event::Sort(_)
+        | Event::Gallery(_)
+        | Event::NewOnly(_)
+        | Event::FilterTag(_)
+        | Event::ClearTags
+        | Event::MatchAll(_)
+        | Event::Search => true,
+        Event::Query(query) => query.is_empty() && !app.forum_post.query.is_empty(),
+        _ => false,
+    };
     match event {
         Event::ReactToPost => {
             let Some(item) = app
@@ -229,6 +258,19 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::ClearTags => app
             .client
             .dispatch(Action::ForumView(ForumViewChange::ClearTags)),
+        Event::MatchAll(all) => {
+            app.forum_post.sort_menu = false;
+            app.client
+                .dispatch(Action::ForumView(ForumViewChange::MatchAll(all)));
+        }
+        Event::PickTagEmoji(at) => {
+            let pressed = app.pressed.get();
+            return crate::picker::open_picker(
+                app,
+                crate::picker::Target::ForumTag(at, pressed),
+                crate::picker::Tab::Emoji,
+            );
+        }
         Event::Tags(input) => app.client.dispatch(Action::ForumTags(input)),
         // An emoji pasted or picked takes the tag's place; anything else
         // typed is left out, and taking a character away clears it.
@@ -237,8 +279,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let was = app
                 .client
                 .state()
-                .forum()
-                .and_then(|forum| forum.editor.as_ref())
+                .forum_tags_editor()
                 .and_then(|editor| editor.tags.get(at))
                 .map(emoji_text)
                 .unwrap_or_default();
@@ -272,6 +313,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.client.dispatch(Action::SearchPosts(query));
         }
         Event::Scrolled(top, seen, whole) => {
+            app.forum_post.scrolled = top;
             let cards = app.forum_post.cards.len();
             let more = app
                 .client
@@ -317,7 +359,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Leave => app.client.dispatch(Action::LeaveNewPost),
         Event::Stay => app.client.dispatch(Action::StayInNewPost),
     }
-    app.sync()
+    if to_top {
+        app.forum_post.scrolled = 0.0;
+    }
+    let synced = app.sync();
+    if !to_top {
+        return synced;
+    }
+    Task::batch([synced, posts_to_top()])
 }
 
 /// The post's first message as typed.
@@ -331,7 +380,7 @@ pub fn forum_body(app: &mut App, body: String) {
 
 /// Takes in the forum's posts and the form, and lets go of them as the
 /// forum or the form closes.
-pub fn forum_sync(app: &mut App) {
+pub fn forum_sync(app: &mut App) -> Task<Message> {
     post_bar(&app.client.app, &mut app.forum_post.bar);
     let state = app.client.state();
     match state.new_post() {
@@ -353,10 +402,15 @@ pub fn forum_sync(app: &mut App) {
             if !same {
                 let link = rgb(app.theme.mention);
                 app.forum_post.guidelines = topic.map(|topic| {
-                    let body =
-                        crate::markdown::parse(&topic.body, &topic.mentions, link, "topic", |_| {
-                            true
-                        });
+                    let mut body = crate::markdown::parse_among(
+                        &topic.body,
+                        &topic.mentions,
+                        &topic.emoji,
+                        link,
+                        "topic",
+                        |_| true,
+                    );
+                    crate::markdown::with_emoji(&mut body, &topic.emoji);
                     (topic.clone(), body)
                 });
             }
@@ -377,14 +431,19 @@ pub fn forum_sync(app: &mut App) {
             app.forum_post.query.clear();
             app.forum_post.sort_menu = false;
         }
-        return;
+        return Task::none();
     };
     let room = forum.list.room.clone();
-    if app.forum_post.room != room {
+    // Another forum's posts show from the first, in the same list.
+    let mut place = if app.forum_post.room == room {
+        Task::none()
+    } else {
         app.forum_post.room.clone_from(&room);
         app.forum_post.query.clear();
         app.forum_post.sort_menu = false;
-    }
+        app.forum_post.scrolled = 0.0;
+        posts_to_top()
+    };
     let posts = app.client.app.forum_posts().unwrap_or_default();
     let cards = posts.active.len() + posts.older.len();
     let (note, empty) = match &posts.found {
@@ -427,6 +486,7 @@ pub fn forum_sync(app: &mut App) {
     app.forum_post.gallery = posts.gallery;
     app.forum_post.filtered = posts.filtered;
     app.forum_post.by_creation = posts.by_creation;
+    app.forum_post.match_all = posts.match_all;
     // A card's time is when it was made while they sort by that.
     let info = ForumInfo {
         by_creation: posts.by_creation,
@@ -452,11 +512,26 @@ pub fn forum_sync(app: &mut App) {
     (&posts, &room, now / 60_000, new_first, new_only).hash(&mut hasher);
     let shown = hasher.finish();
     if app.forum_post.shown == Some(shown) {
-        return;
+        return place;
     }
     app.forum_post.shown = Some(shown);
-    let card = |post| card(post, &info, now);
-    app.forum_post.cards = match &posts.found {
+    let state = app.client.state();
+    let card = |post| {
+        let mut made = card(post, &info, now);
+        // The account's content filters go for its picture too.
+        if let Some((_, cover)) = &mut made.picture
+            && let Some(Some(first)) = &post.starter
+        {
+            use backcord_core::chat::privacy::Redaction;
+            *cover = match state.redaction("", first.sensitive) {
+                Redaction::Show => *cover,
+                Redaction::Blur => Some(Cover::Sensitive),
+                Redaction::Block => Some(Cover::Blocked),
+            };
+        }
+        made
+    };
+    let cards: Vec<Card> = match &posts.found {
         Some(Some(Ok(found))) => found.iter().map(card).collect(),
         _ => {
             let (active, older) = if new_first {
@@ -479,6 +554,82 @@ pub fn forum_sync(app: &mut App) {
             cards
         }
     };
+    // Scrolled down, what's looked at stays put as posts come above it. A
+    // gallery's rows depend on its width, so it stays where it's scrolled.
+    let scrolled = app.forum_post.scrolled;
+    if scrolled > 2.0 && !posts.gallery {
+        let by = moved(&app.forum_post.cards, &cards, scrolled);
+        if by.abs() > 0.5 {
+            app.forum_post.scrolled = (scrolled + by).max(0.0);
+            place = iced::widget::operation::scroll_by(
+                POSTS,
+                iced::widget::scrollable::AbsoluteOffset { x: 0.0, y: by },
+            );
+        }
+    }
+    app.forum_post.cards = cards;
+    place
+}
+
+/// The height a card's heading takes over it, at `index` in the list.
+fn heading_height(card: &Card, index: usize) -> f32 {
+    match card.heading {
+        Some(_) => heading_gap(index) + HEADING,
+        None => 0.0,
+    }
+}
+
+/// The room above a heading, less over the list's first.
+fn heading_gap(index: usize) -> f32 {
+    if index == 0 { 8.0 } else { 32.0 }
+}
+
+/// A card's height in the list, with the gap under it.
+fn card_pitch(card: &Card) -> f32 {
+    let tags = card.pinned || !card.tags.is_empty();
+    CARD_GAP + if tags { CARD_TAGS } else { CARD }
+}
+
+/// Where each card starts in the list.
+fn card_tops(cards: &[Card]) -> Vec<f32> {
+    let mut next = 0.0;
+    cards
+        .iter()
+        .enumerate()
+        .map(|(index, card)| {
+            let top = next + heading_height(card, index);
+            next = top + card_pitch(card);
+            top
+        })
+        .collect()
+}
+
+/// How far the cards at the view's top, `scrolled` down the `old` ones, went
+/// in the `new`: of the first two still listed the one that went least, as a
+/// reply takes a post to the list's top alone.
+fn moved(old: &[Card], new: &[Card], scrolled: f32) -> f32 {
+    let (before, after) = (card_tops(old), card_tops(new));
+    old.iter()
+        .zip(before)
+        .filter(|(card, top)| top + card_pitch(card) > scrolled)
+        .filter_map(|(card, top)| {
+            let at = new.iter().position(|listed| listed.room == card.room)?;
+            Some(after[at] - top)
+        })
+        .take(2)
+        .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+        .unwrap_or(0.0)
+}
+
+/// Scrolls the posts back to the first.
+fn posts_to_top() -> Task<Message> {
+    iced::widget::operation::scroll_to(
+        POSTS,
+        iced::widget::scrollable::AbsoluteOffset {
+            x: None,
+            y: Some(0.0),
+        },
+    )
 }
 
 /// Whether a post is new, or has replies this account hasn't read.
@@ -628,13 +779,14 @@ pub fn forum_pictures(app: &App) -> Vec<&str> {
         urls.extend(
             card.picture
                 .as_ref()
-                .filter(|(_, spoiler)| !spoiler)
+                .filter(|(_, cover)| cover.is_none())
                 .map(|(url, _)| url.as_str()),
         );
         let emoji = card.tags.iter().filter_map(|(_, emoji)| emoji.as_ref());
         for emoji in emoji.chain(card.reaction.as_ref().map(|(emoji, _)| emoji)) {
             urls.extend(emoji.picture.as_deref());
         }
+        urls.extend(card.emoji.iter().map(|emoji| emoji.picture.as_str()));
     }
     urls
 }
@@ -684,10 +836,14 @@ fn card(post: &ForumPost, info: &ForumInfo, now: u64) -> Card {
         more_tags: post.tags.len().saturating_sub(SHOWN_TAGS),
         person: person.map(|person| (person.name.clone(), person.color)),
         text: words.to_owned(),
+        emoji: first.map(|first| first.emoji.clone()).unwrap_or_default(),
         reaction,
         replies: thread.replies,
         time: backcord_iced_kit::i18n::t(crate::header_popovers::ago(at, now)),
-        picture: first.and_then(|first| first.picture.clone().map(|url| (url, first.spoiler))),
+        picture: first.and_then(|first| {
+            let cover = first.spoiler.then_some(Cover::Spoiler);
+            first.picture.clone().map(|url| (url, cover))
+        }),
     }
 }
 
@@ -741,11 +897,8 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     }
     page = page.push(filter_row(ctx, &forum.list.room, &forum.tags));
     // Scrolling asks for older posts; a list too short to scroll, as one of
-    // the tags chosen may be, has a button for them.
-    let more = (forum.list.error.is_none()
-        && forum.wants_more(ctx.forum_post.cards.len())
-        && !forum.loading())
-    .then(|| {
+    // the tags chosen may be, or one that failed to load, has a button for them.
+    let more = (forum.wants_more(ctx.forum_post.cards.len()) && !forum.loading()).then(|| {
         container(
             controls::action(
                 theme,
@@ -775,18 +928,34 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         } else {
             backcord_iced_kit::i18n::tr("There are no posts yet.")
         };
-        page = page.push(
-            container(
-                column![
-                    ctx.look.glyph(Icon::Thread, 48, theme.faint),
-                    text(words).size(18).font(BOLD).color(theme.text),
-                ]
-                .spacing(8)
-                .align_x(Alignment::Center),
-            )
-            .padding(32)
-            .center(Length::Fill),
-        );
+        let mut said = column![
+            ctx.look.glyph(Icon::Thread, 48, theme.faint),
+            text(words).size(18).font(BOLD).color(theme.text),
+        ]
+        .spacing(8)
+        .align_x(Alignment::Center);
+        // What there is to do about it: the tags cleared, or the first post
+        // made.
+        if ctx.forum_post.filtered {
+            said = said.push(
+                controls::action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Clear Tags"),
+                    Kind::Plain,
+                    Some(Message::Forum(Event::ClearTags)),
+                )
+                .small(),
+            );
+        } else if can_post && !ctx.forum_post.searched {
+            said = said.push(
+                text(backcord_iced_kit::i18n::tr(
+                    "Be the first to start one with New Post.",
+                ))
+                .size(14)
+                .color(theme.muted),
+            );
+        }
+        page = page.push(container(said).padding(32).center(Length::Fill));
         if let Some(more) = more {
             page = page.push(more);
         }
@@ -806,11 +975,11 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                     );
                     any_tiles = false;
                 }
-                let above = if index == 0 { 8.0 } else { 32.0 };
+                let above = heading_gap(index);
                 list = list.push(
                     container(elide(heading).size(12).font(BOLD).color(theme.muted))
                         .padding(Padding::ZERO.top(above).left(16).right(16))
-                        .height(above + 24.0)
+                        .height(above + HEADING)
                         .align_y(Alignment::End),
                 );
             }
@@ -843,6 +1012,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         }
         page = page.push(
             scroll_view(list)
+                .id(iced::widget::Id::new(POSTS))
                 .on_scroll(|viewport| {
                     Message::Forum(Event::Scrolled(
                         viewport.absolute_offset().y,
@@ -878,7 +1048,7 @@ fn filter_row<'a>(
     )
     .icon(ctx.look.icon(Icon::ArrowsUpDown, 16, rgb(theme.text)))
     .small();
-    let menu = open.then(|| sort_menu(ctx, ctx.forum_post.gallery));
+    let menu = open.then(|| sort_menu(ctx, ctx.forum_post.gallery, !info.tags.is_empty()));
     let mut line = row![
         Popover::new(sort, menu, Side::Below)
             .width(Width::Own(SORT_MENU))
@@ -962,8 +1132,9 @@ fn filter_row<'a>(
 }
 
 /// Sort & View's menu: Sort by Recent Activity or Creation Date, and View
-/// as a List or a Gallery, the ones that apply checked.
-fn sort_menu<'a>(ctx: crate::ctx::Ctx<'a>, gallery: bool) -> Element<'a, Message> {
+/// as a List or a Gallery, and where the forum has tags, whether posts show
+/// with any of those chosen or need all, the ones that apply checked.
+fn sort_menu<'a>(ctx: crate::ctx::Ctx<'a>, gallery: bool, tags: bool) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let by_creation = ctx.forum_post.by_creation;
     let heading = |words: &'static str| {
@@ -989,7 +1160,7 @@ fn sort_menu<'a>(ctx: crate::ctx::Ctx<'a>, gallery: bool) -> Element<'a, Message
         .on_press(Message::Forum(message))
         .style(controls::lit_style(None, theme.hover, 4.0))
     };
-    let list = column![
+    let mut list = column![
         heading(backcord_iced_kit::i18n::tr("Sort by")),
         choice(
             backcord_iced_kit::i18n::tr("Recent Activity"),
@@ -1013,6 +1184,21 @@ fn sort_menu<'a>(ctx: crate::ctx::Ctx<'a>, gallery: bool) -> Element<'a, Message
             Event::Gallery(true)
         ),
     ];
+    if tags {
+        let all = ctx.forum_post.match_all;
+        list = list
+            .push(heading(backcord_iced_kit::i18n::tr("Tag matching")))
+            .push(choice(
+                backcord_iced_kit::i18n::tr("Any chosen tag"),
+                !all,
+                Event::MatchAll(false),
+            ))
+            .push(choice(
+                backcord_iced_kit::i18n::tr("All chosen tags"),
+                all,
+                Event::MatchAll(true),
+            ));
+    }
     container(list.padding(6))
         .style(controls::menu_panel(theme))
         .into()
@@ -1026,7 +1212,7 @@ fn post_tile<'a>(ctx: crate::ctx::Ctx<'a>, card: &'a Card) -> Element<'a, Messag
     let handle = card
         .picture
         .as_ref()
-        .filter(|(_, spoiler)| !spoiler)
+        .filter(|(_, cover)| cover.is_none())
         .and_then(|(url, _)| ctx.picture(url, TILE as u32, TILE_PICTURE as u32, true));
     let picture: Element<'a, Message> = match handle {
         Some(handle) => Pic::new(handle, Size::new(TILE, TILE_PICTURE))
@@ -1034,7 +1220,7 @@ fn post_tile<'a>(ctx: crate::ctx::Ctx<'a>, card: &'a Card) -> Element<'a, Messag
             .into(),
         None => {
             let mark: Element<'a, Message> = match &card.picture {
-                Some((_, true)) => text(backcord_iced_kit::i18n::tr("SPOILER"))
+                Some((_, Some(cover))) => text(cover.word())
                     .size(10)
                     .font(BOLD)
                     .color(theme.muted)
@@ -1098,8 +1284,6 @@ fn tags_editor_view<'a>(
     editor: &'a backcord_core::application::ForumTagsEditor,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
-    let saving = editor.saving;
-    let tags_input = |input: ForumTagsInput| Message::Forum(Event::Tags(input));
     let head = crate::thread::panel_head(
         ctx,
         row![
@@ -1115,11 +1299,31 @@ fn tags_editor_view<'a>(
                 .icon_button(
                     Icon::X,
                     backcord_iced_kit::i18n::tr("Close"),
-                    tags_input(ForumTagsInput::Close)
+                    Message::Forum(Event::Tags(ForumTagsInput::Close))
                 )
                 .below(),
         ],
     );
+    column![
+        head,
+        scroll_view(container(tags_fields(ctx, editor)).padding(16))
+            .height(Length::Fill)
+            .style(scrollbar(theme)),
+    ]
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into()
+}
+
+/// Edit Tags' own fields, in the forum's place or in its settings: each
+/// tag's row, Add Tag, why the last save failed, and Save.
+pub(crate) fn tags_fields<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    editor: &'a backcord_core::application::ForumTagsEditor,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let saving = editor.saving;
+    let tags_input = |input: ForumTagsInput| Message::Forum(Event::Tags(input));
     let mut fields = column![
         text(backcord_iced_kit::i18n::tr(
             "Tags help people find posts. Moderated tags can only be given by members with Manage Threads."
@@ -1127,8 +1331,7 @@ fn tags_editor_view<'a>(
         .size(14)
         .color(theme.secondary)
     ]
-    .spacing(12)
-    .padding(16);
+    .spacing(12);
     for (at, tag) in editor.tags.iter().enumerate() {
         fields = fields.push(tag_row(ctx, at, tag, saving));
     }
@@ -1160,15 +1363,7 @@ fn tags_editor_view<'a>(
         ))
         .align_right(Length::Fill),
     );
-    column![
-        head,
-        scroll_view(fields)
-            .height(Length::Fill)
-            .style(scrollbar(theme)),
-    ]
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .into()
+    fields.into()
 }
 
 /// A tag's emoji as Edit Tags writes it: a Unicode one itself, a custom
@@ -1192,8 +1387,13 @@ fn tag_row<'a>(
     let theme = ctx.look.theme;
     let face: Element<'a, Message> = match &tag.shown {
         Some(emoji) => post_emoji(ctx, emoji, 20),
-        None => Space::new().width(20).height(20).into(),
+        None => ctx.look.glyph(Icon::SmilePlus, 20, theme.muted).into(),
     };
+    // Its emoji opens the picker, custom ones and all.
+    let face = button(face)
+        .padding(4)
+        .on_press_maybe((!saving).then_some(Message::Forum(Event::PickTagEmoji(at))))
+        .style(controls::lit_style(None, theme.hover, 4.0));
     let mut emoji = controls::field(
         theme,
         iced::widget::Id::from(format!("forum-tag-emoji-{at}")),
@@ -1247,10 +1447,22 @@ fn tag_row<'a>(
         .into()
 }
 
-/// A tag's or reaction's emoji: Twemoji's, or a custom one's picture.
-fn post_emoji<'a>(ctx: crate::ctx::Ctx<'a>, emoji: &ShownEmoji, size: u32) -> Element<'a, Message> {
+/// A tag's or reaction's emoji: Twemoji's, or a custom one's picture,
+/// playing when it moves.
+pub(crate) fn post_emoji<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    emoji: &ShownEmoji,
+    size: u32,
+) -> Element<'a, Message> {
+    let playing = emoji
+        .picture
+        .as_deref()
+        .and_then(|url| ctx.playing_emoji(url, size, &ctx.pictures.players));
+    if let Some(playing) = playing {
+        return playing.into();
+    }
     let handle = match &emoji.picture {
-        Some(url) => ctx.picture(url, size, size, false),
+        Some(url) => ctx.sharp_picture(url, size, false),
         None => emojis::get(&emoji.text).and_then(|found| ctx.emoji_picture(found.as_str(), size)),
     };
     match handle {
@@ -1270,7 +1482,9 @@ fn tag_pill<'a>(
     if let Some(emoji) = emoji {
         pill = pill.push(post_emoji(ctx, emoji, 12));
     }
-    pill = pill.push(text(name).size(12).font(SEMIBOLD).color(theme.secondary));
+    pill = pill.push(
+        container(elide(name).size(12).font(SEMIBOLD).color(theme.secondary)).width(Length::Shrink),
+    );
     let ground = theme.raised;
     container(pill)
         .padding([0, 8])
@@ -1338,11 +1552,22 @@ fn post_card<'a>(ctx: crate::ctx::Ctx<'a>, card: &'a Card) -> Element<'a, Messag
         );
     }
     let lead = if card.person.is_some() && !card.text.is_empty() {
-        format!(": {}", card.text)
+        ": "
     } else {
-        card.text.clone()
+        ""
     };
-    said = said.push(elide(lead).size(14).color(theme.muted));
+    said = said.push(ctx.inline_emoji_line(
+        &[lead],
+        &card.text,
+        &card.emoji,
+        Look {
+            size: 14.0,
+            line_height: 18.0,
+            ink: theme.muted,
+        },
+        18,
+        true,
+    ));
     words = words.push(said);
     let mut foot = row![].spacing(8).height(22).align_y(Alignment::Center);
     if let Some((emoji, count)) = &card.reaction {
@@ -1378,18 +1603,19 @@ fn post_card<'a>(ctx: crate::ctx::Ctx<'a>, card: &'a Card) -> Element<'a, Messag
         .push(text(card.time.as_str()).size(14).color(theme.muted));
     words = words.push(foot);
     let mut content = row![words].spacing(16).align_y(Alignment::Center);
-    if let Some((url, spoiler)) = &card.picture {
+    if let Some((url, cover)) = &card.picture {
         let ground = theme.raised;
-        let handle = (!spoiler)
-            .then(|| ctx.picture(url, PICTURE as u32, PICTURE as u32, true))
+        let handle = cover
+            .is_none()
+            .then(|| ctx.sharp_picture(url, PICTURE as u32, true))
             .flatten();
         let picture: Element<'a, Message> = match handle {
             Some(handle) => Pic::new(handle, Size::new(PICTURE, PICTURE))
                 .radius(8.0)
                 .into(),
             None => {
-                let words: Element<'a, Message> = if *spoiler {
-                    text(backcord_iced_kit::i18n::tr("SPOILER"))
+                let words: Element<'a, Message> = if let Some(cover) = cover {
+                    text(cover.word())
                         .size(10)
                         .font(BOLD)
                         .color(theme.muted)
@@ -1419,7 +1645,7 @@ fn post_card<'a>(ctx: crate::ctx::Ctx<'a>, card: &'a Card) -> Element<'a, Messag
         rest, lit, edge, edge_lit, 8.0,
     ));
     container(face)
-        .padding(Padding::ZERO.left(16).right(16).bottom(8))
+        .padding(Padding::ZERO.left(16).right(16).bottom(CARD_GAP))
         .into()
 }
 
@@ -1505,7 +1731,8 @@ fn new_post_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         } else {
             backcord_iced_kit::i18n::tr("TAGS")
         };
-        fields = fields.push(column![heading(label), chips].spacing(8));
+        // Five tags' chips go on to another line in a narrow window.
+        fields = fields.push(column![heading(label), chips.wrap().vertical_spacing(6)].spacing(8));
     }
     if let Some((_, guidelines)) = &ctx.forum_post.guidelines {
         fields = fields.push(guidelines_view(ctx, guidelines));
@@ -1604,8 +1831,13 @@ fn guidelines_view<'a>(ctx: crate::ctx::Ctx<'a>, guidelines: &'a Body) -> Elemen
                 ink: theme.secondary,
             },
         );
-        guide =
-            guide.push(container(scroll_view(body).style(scrollbar(theme))).max_height(GUIDELINES));
+        guide = guide.push(
+            container(
+                scroll_view(container(body).padding(Padding::ZERO.right(12)))
+                    .style(scrollbar(theme)),
+            )
+            .max_height(GUIDELINES),
+        );
     }
     let (ground, edge) = (theme.sidebar, theme.line);
     container(guide)
@@ -1782,5 +2014,41 @@ mod tests {
         let deleted = card(&post, &info, now);
         assert_eq!(deleted.text, "Original message was deleted");
         assert!(deleted.person.is_none() && deleted.reaction.is_none());
+    }
+
+    /// A post coming on top moved the ones being looked at down.
+    #[test]
+    fn posts_looked_at_stay_put_as_others_come_above_them() {
+        let list = |rooms: &[&str]| -> Vec<Card> {
+            rooms
+                .iter()
+                .map(|room| {
+                    let post = ForumPost {
+                        thread: ListedThread {
+                            room: (*room).to_owned(),
+                            ..Default::default()
+                        },
+                        tags: Vec::new(),
+                        starter: None,
+                        new: false,
+                    };
+                    card(&post, &ForumInfo::default(), 0)
+                })
+                .collect()
+        };
+        let pitch = CARD + CARD_GAP;
+        let old = list(&["a", "b", "c", "d", "e"]);
+        // The view's top is in "c".
+        let scrolled = pitch * 2.0 + 10.0;
+        assert_eq!(
+            moved(&old, &list(&["new", "a", "b", "c", "d"]), scrolled),
+            pitch
+        );
+        // A reply takes "c" itself to the top: "d" stays.
+        assert_eq!(
+            moved(&old, &list(&["c", "a", "b", "d", "e"]), scrolled),
+            0.0
+        );
+        assert_eq!(moved(&old, &old, scrolled), 0.0);
     }
 }

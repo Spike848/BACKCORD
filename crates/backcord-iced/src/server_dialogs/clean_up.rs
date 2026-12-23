@@ -31,8 +31,9 @@ use crate::{
 const WIDTH: f32 = 480.0;
 const ROW: f32 = 52.0;
 const LIST_HEIGHT: f32 = 360.0;
-/// The most rows drawn; the rest are left with Select All.
-pub(super) const SHOWN: usize = 300;
+/// The most rows drawn: as many as Select All ticks, so none is left
+/// unseen.
+pub(super) const SHOWN: usize = backcord_core::application::CLEAN_UP_MOST;
 
 fn clean_up(input: CleanUpInput) -> Message {
     message(Event::CleanUp(input))
@@ -107,7 +108,7 @@ impl<'a> View<'a> {
             list = list.push(self.inactive_row(group, picked, !dialog.leaving));
         }
         body.push(
-            scroll_view(list)
+            scroll_view(list.padding(iced::Padding::ZERO.right(12)))
                 .height(Length::Fixed(
                     (dialog.groups.len().min(SHOWN) as f32 * (ROW + 2.0)).min(LIST_HEIGHT),
                 ))
@@ -115,7 +116,7 @@ impl<'a> View<'a> {
                 .into(),
         );
         if let Some(error) = &dialog.error {
-            body.push(form::note_in(t(error), theme.danger));
+            body.push(form::note_in(t(error), theme.danger_text));
         }
         let count = dialog.picked.len();
         let leave = match count {

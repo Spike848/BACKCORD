@@ -214,6 +214,7 @@ fn a_message_is_reported_through_the_menu_discord_sent() {
             postback,
             kind,
             body,
+            ..
         },
     ] = reported(&app).as_slice()
     else {
@@ -235,8 +236,10 @@ fn a_message_is_reported_through_the_menu_discord_sent() {
     assert!(shows(&app, "Sending…"));
 
     // Discord took it: the success node, with what more can be done.
-    app.client
-        .apply(CoreEvent::Report(ReportAnswer::Sent(Ok(()))));
+    app.client.apply(CoreEvent::Report(ReportAnswer::Sent {
+        ask: 1,
+        result: Ok(()),
+    }));
     let _ = app.sync();
     assert!(shows(&app, "Thanks for reporting"));
     assert!(shows(&app, "MORE YOU CAN DO"));

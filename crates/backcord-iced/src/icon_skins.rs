@@ -102,67 +102,52 @@ pub fn read(data: &[u8]) -> Result<Custom, String> {
     use image::{AnimationDecoder, ImageFormat};
     let format =
         image::guess_format(data).map_err(|_| "That isn't a picture BACKCORD reads.".to_owned())?;
-    let frames: Vec<(image::RgbaImage, Duration)> = match format {
-        ImageFormat::Gif => image::codecs::gif::GifDecoder::new(Cursor::new(data))
-            .map_err(|error| error.to_string())?
-            .into_frames()
-            .take(MOST_FRAMES)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| error.to_string())?
-            .into_iter()
-            .map(|frame| {
-                let delay = Duration::from(frame.delay());
-                (frame.into_buffer(), delay)
-            })
-            .collect(),
+    let frames = match format {
+        ImageFormat::Gif => fitted(
+            image::codecs::gif::GifDecoder::new(Cursor::new(data))
+                .map_err(|error| error.to_string())?
+                .into_frames(),
+        )?,
         ImageFormat::WebP => {
             let decoder = image::codecs::webp::WebPDecoder::new(Cursor::new(data))
                 .map_err(|error| error.to_string())?;
             if decoder.has_animation() {
-                decoder
-                    .into_frames()
-                    .take(MOST_FRAMES)
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(|error| error.to_string())?
-                    .into_iter()
-                    .map(|frame| {
-                        let delay = Duration::from(frame.delay());
-                        (frame.into_buffer(), delay)
-                    })
-                    .collect()
+                fitted(decoder.into_frames())?
             } else {
-                vec![(still(data)?, Duration::ZERO)]
+                vec![(square(&still(data)?), Duration::ZERO)]
             }
         }
         ImageFormat::Png => {
             let decoder = image::codecs::png::PngDecoder::new(Cursor::new(data))
                 .map_err(|error| error.to_string())?;
             if decoder.is_apng().unwrap_or(false) {
-                decoder
-                    .apng()
-                    .map_err(|error| error.to_string())?
-                    .into_frames()
-                    .take(MOST_FRAMES)
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(|error| error.to_string())?
-                    .into_iter()
-                    .map(|frame| {
-                        let delay = Duration::from(frame.delay());
-                        (frame.into_buffer(), delay)
-                    })
-                    .collect()
+                fitted(
+                    decoder
+                        .apng()
+                        .map_err(|error| error.to_string())?
+                        .into_frames(),
+                )?
             } else {
-                vec![(still(data)?, Duration::ZERO)]
+                vec![(square(&still(data)?), Duration::ZERO)]
             }
         }
-        ImageFormat::Jpeg => vec![(still(data)?, Duration::ZERO)],
+        ImageFormat::Jpeg => vec![(square(&still(data)?), Duration::ZERO)],
         _ => return Err("Choose a PNG, JPEG, WebP or GIF picture.".to_owned()),
     };
-    let frames = frames
-        .into_iter()
-        .map(|(frame, delay)| (square(&frame), delay))
-        .collect();
     Custom::new(frames).ok_or_else(|| "The picture is empty.".to_owned())
+}
+
+/// A moving picture's frames, each fitted as it's read, so only one is held
+/// at its full size, and how long each shows.
+fn fitted(frames: image::Frames<'_>) -> Result<Vec<(Vec<u8>, Duration)>, String> {
+    frames
+        .take(MOST_FRAMES)
+        .map(|frame| {
+            let frame = frame.map_err(|error| error.to_string())?;
+            let delay = Duration::from(frame.delay());
+            Ok((square(&frame.into_buffer()), delay))
+        })
+        .collect()
 }
 
 fn still(data: &[u8]) -> Result<image::RgbaImage, String> {
@@ -200,6 +185,12 @@ fn square(frame: &image::RgbaImage) -> Vec<u8> {
     ground.into_raw()
 }
 
+/// Whether `file` is only a file's name, as [`copy_in`] keeps it: a path
+/// joined to the folder would leave it, for a share on the network even.
+fn plain_name(file: &str) -> bool {
+    !file.is_empty() && file != ".." && file != "." && !file.contains(['/', '\\', ':'])
+}
+
 /// Puts the pictures `prefs` keeps in place of their icons, as BACKCORD
 /// starts; one that won't read keeps the icon's own.
 pub fn apply(root: &Path, kept: &BTreeMap<String, String>) {
@@ -207,6 +198,10 @@ pub fn apply(root: &Path, kept: &BTreeMap<String, String>) {
         let Some(icon) = by_name(name) else {
             continue;
         };
+        if !plain_name(file) {
+            tracing::warn!(name, "a custom icon's picture isn't in BACKCORD's folder");
+            continue;
+        }
         match std::fs::read(root.join(FOLDER).join(file))
             .map_err(|error| error.to_string())
             .and_then(|data| read(&data))
@@ -235,20 +230,26 @@ fn copy_in(root: &Path, icon: &str, path: &Path) -> Result<String, String> {
         .to_ascii_lowercase();
     let folder = root.join(FOLDER);
     std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-    // Another picture the icon had goes.
-    forget_files(&folder, icon);
     let file = format!("{icon}.{extension}");
-    std::fs::write(folder.join(&file), data).map_err(|error| error.to_string())?;
+    // Written beside first, so one that can't be leaves the picture the icon
+    // had; then that one goes.
+    let beside = folder.join(format!("{icon}.{extension}.part"));
+    std::fs::write(&beside, data)
+        .and_then(|()| std::fs::rename(&beside, folder.join(&file)))
+        .map_err(|error| error.to_string())?;
+    forget_files(&folder, icon, &file);
     *PICKED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((file.clone(), custom));
     Ok(file)
 }
 
-fn forget_files(folder: &Path, icon: &str) {
+/// Deletes the pictures of `icon` in the folder, but for `kept`.
+fn forget_files(folder: &Path, icon: &str, kept: &str) {
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let path = entry.path();
         if path.file_stem().and_then(|stem| stem.to_str()) == Some(icon)
+            && path.file_name().and_then(|name| name.to_str()) != Some(kept)
             && let Err(error) = std::fs::remove_file(&path)
         {
             tracing::warn!(%error, path = %path.display(), "a custom icon's old picture stayed");
@@ -336,7 +337,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 backcord_iced_kit::icons::set_custom(icon, None);
             }
             app.layout.prefs.custom_icons.remove(&name);
-            forget_files(&root.join(FOLDER), &name);
+            forget_files(&root.join(FOLDER), &name, "");
             keep(app);
         }
         Event::ResetAll => {
@@ -344,7 +345,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 if let Some(icon) = by_name(&name) {
                     backcord_iced_kit::icons::set_custom(icon, None);
                 }
-                forget_files(&root.join(FOLDER), &name);
+                forget_files(&root.join(FOLDER), &name, "");
             }
             keep(app);
         }
@@ -514,6 +515,22 @@ mod tests {
             }
         }
         data
+    }
+
+    #[test]
+    fn a_picture_kept_is_a_name_in_the_folder() {
+        assert!(plain_name("mic.png"));
+        for elsewhere in [
+            "",
+            "..",
+            "../a.png",
+            "C:\\a.png",
+            "C:a.png",
+            "\\\\host\\a.png",
+            "/a.png",
+        ] {
+            assert!(!plain_name(elsewhere), "{elsewhere}");
+        }
     }
 
     #[test]

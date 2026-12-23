@@ -34,9 +34,10 @@ use crate::{
     ctx::{Cx, Pref as Shown, Request},
     fonts::SEMIBOLD,
     form::{self, switch},
-    layout::InputMode,
+    layout::{InputMode, InputProfile},
     pictures::Icon,
     video::Video,
+    widgets::press::{Role, press},
 };
 
 /// The pan slider's middle: each of its steps is 10%.
@@ -46,7 +47,12 @@ pub(crate) const PAN_MIDDLE: u32 = 10;
 /// microphone's menu in a call both set it.
 pub(crate) fn microphone_wide(voice: &mut crate::layout::Voice, root: &std::path::Path, on: bool) {
     voice.stereo_widener = Some(on);
-    backcord_core::volume::set_microphone_wide(on);
+    // Studio sends the microphone as it is: widened, the profile is Custom.
+    if on && voice.input_profile() == InputProfile::Studio {
+        voice.input_custom = true;
+        crate::layout::store(root, "input_custom", true);
+    }
+    voice.tell_wide();
     crate::layout::store(root, "stereo_widener", on);
     // The old key, off by default then, isn't read any more.
     crate::layout::forget(root, "microphone_wide");
@@ -241,9 +247,8 @@ const STRENGTHS: [Strength; 4] = [
 /// What Voice runs while it shows.
 #[derive(Default)]
 pub struct Voice {
-    /// The camera being tried, and why it couldn't start.
-    pub camera: Option<(backcord_core::camera::Camera, Feed)>,
-    pub camera_note: String,
+    /// The camera being tried, or that couldn't start.
+    pub camera: Option<(backcord_core::camera::Preview, Feed)>,
     /// The Discord gate's meter while its slider shows or the mic test
     /// runs, read as it's drawn.
     pub gate: Option<backcord_core::discord_audio::GateMeter>,
@@ -261,9 +266,25 @@ pub struct Voice {
     pub tries: u32,
     /// The soundboard's volume while its slider is dragged.
     pub soundboard: Option<u32>,
+    /// What the last mic test said of the voice it heard.
+    pub checked: Option<backcord_core::discord_audio::Check>,
+    /// The applications playing, while attenuation's list of them is open:
+    /// none in it until the system names them.
+    pub attenuated: Option<Vec<String>>,
+    /// Reset Voice Settings asks before it does.
+    pub resetting: bool,
     /// Entrance sounds: the server chosen ("All servers" first), and the
     /// sounds to choose from while that list is open.
     pub entrance_server: usize,
+}
+
+impl Voice {
+    /// Whether a camera is being tried: opening, or filming.
+    pub fn filming(&self) -> bool {
+        self.camera
+            .as_ref()
+            .is_some_and(|(camera, _)| camera.failed().is_none())
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -312,6 +333,30 @@ pub enum Event {
     Strength(usize),
     InputMode(usize),
     Sensitivity(u32, bool),
+    /// The sensitivity found from the room's noise, or set by hand.
+    FindSensitivity(bool),
+    /// The input profile, one of [`InputProfile::ALL`].
+    Profile(usize),
+    /// Attenuation's sliders, in percent, and whether they're let go of:
+    /// other applications, and the streams watched.
+    Attenuation(u32, bool),
+    StreamAttenuation(u32, bool),
+    /// Attenuation as this account talks, and as the others do.
+    AttenuateMine(bool),
+    AttenuateOthers(bool),
+    /// Attenuation's applications to choose from, open or closed; those
+    /// playing, as the system named them; and one that goes down, or not.
+    AttenuationApps,
+    AttenuationAppsFound(Vec<String>),
+    AttenuateApp(String, bool),
+    /// People's voices evened out, or not.
+    VoiceLevel(bool),
+    /// Quality of Service, and the persistent verification codes.
+    QualityOfService(bool),
+    PersistentCodes(bool),
+    /// Reset Voice Settings asked for, or thought better of; and done.
+    AskReset(bool),
+    Reset,
     /// The voice limiter's slider: 0 for -40 dB up to 40 for off, and
     /// whether it's let go of.
     VoiceLimit(u32, bool),
@@ -394,7 +439,7 @@ impl Settings {
         if !std::mem::take(&mut self.voice.testing) {
             return;
         }
-        self.voice.gate = None;
+        self.voice.checked = self.voice.gate.take().and_then(|gate| gate.check());
         // Whether or not the backend has said the call is deafened yet.
         if std::mem::take(&mut self.voice.test_deafened) && cx.state().voice.active() {
             cx.dispatch(Action::Voice(Command::Deafen(false)));
@@ -432,6 +477,13 @@ impl Settings {
 
     pub(super) fn voice_event(&mut self, event: Event, cx: &mut Cx<'_>) {
         let root = cx.client.root().to_owned();
+        // What the test advised is done, or no longer holds.
+        if matches!(
+            event,
+            Event::Volume(true, ..) | Event::Noise(_) | Event::MicTest
+        ) {
+            self.voice.checked = None;
+        }
         let voice = &mut cx.layout.voice;
         match event {
             Event::Device(drop, index) => {
@@ -512,9 +564,8 @@ impl Settings {
                 crate::layout::store(&root, "camera_preview", on);
             }
             Event::TestCamera => {
-                let testing = self.voice.camera.is_some();
+                let testing = self.voice.filming();
                 self.voice.camera = None;
-                self.voice.camera_note.clear();
                 self.voice.tries += 1;
                 if !testing {
                     self.test_camera(cx);
@@ -658,11 +709,13 @@ impl Settings {
                 voice.echo_reduction = Some(level);
                 backcord_core::noise::set_echo(level);
                 crate::layout::store(&root, "echo_reduction", level);
+                voice.tell_wide();
             }
             Event::Studio(on) => {
                 voice.studio_voice = on;
                 backcord_core::studio::set(on);
                 crate::layout::store(&root, "studio_voice", on);
+                voice.tell_wide();
             }
             Event::StudioBitrate(value, done) => {
                 use backcord_core::studio::MOST_KBPS;
@@ -680,12 +733,14 @@ impl Settings {
                 voice.noise_suppression = suppressor;
                 backcord_core::noise::set(suppressor);
                 crate::layout::store(&root, "noise_suppression", suppressor);
+                voice.tell_wide();
                 cx.request(Request::Changed(Shown::Noise));
             }
             Event::Strength(index) => {
                 voice.noise_strength = STRENGTHS[index.min(STRENGTHS.len() - 1)];
                 backcord_core::noise::set_strength(voice.noise_strength);
                 crate::layout::store(&root, "noise_strength", voice.noise_strength);
+                voice.tell_wide();
             }
             Event::InputMode(index) => {
                 voice.input_mode = if index == 1 {
@@ -705,6 +760,104 @@ impl Settings {
                     crate::layout::store(&root, "input_sensitivity", decibels);
                 }
                 return;
+            }
+            Event::FindSensitivity(on) => {
+                voice.automatic_sensitivity = Some(on);
+                backcord_core::noise::set_automatic_sensitivity(on);
+                crate::layout::store(&root, "automatic_sensitivity", on);
+            }
+            Event::Profile(index) => {
+                let profile = InputProfile::ALL[index.min(InputProfile::ALL.len() - 1)];
+                voice.choose_profile(profile);
+                backcord_core::noise::set(voice.noise_suppression);
+                backcord_core::noise::set_strength(voice.noise_strength);
+                backcord_core::noise::set_echo(voice.echo_reduction.unwrap_or(2));
+                backcord_core::studio::set(voice.studio_voice);
+                voice.tell_wide();
+                crate::layout::store(&root, "noise_suppression", voice.noise_suppression);
+                crate::layout::store(&root, "noise_strength", voice.noise_strength);
+                crate::layout::store(&root, "echo_reduction", voice.echo_reduction);
+                crate::layout::store(&root, "studio_voice", voice.studio_voice);
+                crate::layout::store(&root, "input_custom", voice.input_custom);
+                crate::layout::store(&root, "custom_input", voice.custom_input);
+                cx.request(Request::Changed(Shown::Noise));
+            }
+            Event::Attenuation(value, done) => {
+                let percent = value.min(100) as u8;
+                voice.attenuation = (percent > 0).then_some(percent);
+                voice.attenuate();
+                if done {
+                    crate::layout::store(&root, "attenuation", voice.attenuation);
+                }
+                return;
+            }
+            Event::StreamAttenuation(value, done) => {
+                let percent = value.min(100) as u8;
+                voice.stream_attenuation = (percent > 0).then_some(percent);
+                voice.attenuate();
+                if done {
+                    crate::layout::store(&root, "stream_attenuation", voice.stream_attenuation);
+                }
+                return;
+            }
+            Event::AttenuateMine(on) => {
+                voice.attenuate_speaking = on;
+                voice.attenuate();
+                crate::layout::store(&root, "attenuate_speaking", on);
+            }
+            Event::AttenuateOthers(on) => {
+                voice.attenuate_others = Some(on);
+                voice.attenuate();
+                crate::layout::store(&root, "attenuate_others", on);
+            }
+            Event::AttenuationApps => {
+                self.voice.attenuated = match self.voice.attenuated {
+                    Some(_) => None,
+                    None => Some(Vec::new()),
+                };
+            }
+            Event::AttenuationAppsFound(apps) => {
+                // The list closed meanwhile stays closed.
+                if let Some(playing) = &mut self.voice.attenuated {
+                    *playing = apps;
+                }
+            }
+            Event::AttenuateApp(app, on) => {
+                voice
+                    .attenuation_spares
+                    .retain(|spared| !spared.eq_ignore_ascii_case(&app));
+                if !on {
+                    voice.attenuation_spares.push(app);
+                }
+                voice.attenuate();
+                crate::layout::store(&root, "attenuation_spares", &voice.attenuation_spares);
+            }
+            Event::VoiceLevel(on) => {
+                voice.voice_level = on;
+                backcord_core::volume::set_voice_level(on);
+                crate::layout::store(&root, "voice_level", on);
+            }
+            Event::QualityOfService(on) => {
+                voice.quality_of_service = on;
+                backcord_core::voice::set_quality_of_service(on);
+                crate::layout::store(&root, "quality_of_service", on);
+            }
+            Event::PersistentCodes(on) => {
+                voice.persistent_codes = on;
+                backcord_core::voice::set_persistent_codes(on);
+                crate::layout::store(&root, "persistent_codes", on);
+            }
+            Event::AskReset(ask) => self.voice.resetting = ask,
+            Event::Reset => {
+                self.voice.resetting = false;
+                voice.reset();
+                voice.apply();
+                for key in crate::layout::Voice::RESET {
+                    crate::layout::forget(&root, key);
+                }
+                cx.request(Request::Changed(Shown::Noise));
+                cx.request(Request::Changed(Shown::Keybinds));
+                self.meter_gate(cx);
             }
             Event::TalkDelay(value, done) => {
                 let delay = value.min(backcord_core::push_to_talk::MOST_RELEASE_DELAY);
@@ -746,9 +899,9 @@ impl Settings {
         cx.touch();
     }
 
-    /// Starts trying the camera chosen, or says why it can't.
+    /// Starts trying the camera chosen; its preview says if it can't.
     fn test_camera(&mut self, cx: &Cx<'_>) {
-        let camera = cx.state().voice.camera.as_deref();
+        let camera = cx.state().voice.camera.clone();
         // In the window's pixels.
         let scale = cx.scale;
         let feed = Feed::new();
@@ -757,10 +910,8 @@ impl Settings {
             (PREVIEW.1 as f32 * scale).round() as u32,
         )));
         self.voice.tries += 1;
-        match backcord_core::camera::Camera::open(camera, Box::new(feed.sink())) {
-            Ok(camera) => self.voice.camera = Some((camera, feed)),
-            Err(error) => self.voice.camera_note = error.to_string(),
-        }
+        let camera = backcord_core::camera::Preview::open(camera, Box::new(feed.sink()));
+        self.voice.camera = Some((camera, feed));
     }
 }
 
@@ -837,6 +988,7 @@ impl<'a> Page<'a> {
             )
             .on_release(voice_message(Event::Volume(true, mic_volume, true)))
             .typed(|value| voice_message(Event::Volume(true, value, true)))
+            .resets(100)
             .view(theme),
         ]);
         let input_mode = form::group([
@@ -881,8 +1033,22 @@ impl<'a> Page<'a> {
             )
             .on_release(voice_message(Event::Volume(false, speaker_volume, true)))
             .typed(|value| voice_message(Event::Volume(false, value, true)))
+            .resets(100)
             .view(theme),
         ];
+        if linked {
+            speaker_side.push(
+                switch(
+                    backcord_iced_kit::i18n::tr("Even out people's volumes"),
+                    voice.voice_level,
+                    Some(voice_message(Event::VoiceLevel(!voice.voice_level))),
+                )
+                .description(backcord_iced_kit::i18n::tr(
+                    "In Discord calls, quiet people slowly get louder and loud ones quieter, by up to 9 dB, on top of the volume you gave each.",
+                ))
+                .view(self.cx.look),
+            );
+        }
         if advanced {
             speaker_side.extend([
                 slider(
@@ -1027,7 +1193,7 @@ impl<'a> Page<'a> {
             ]);
         }
         let mut parts = vec![
-            form::title(theme, backcord_iced_kit::i18n::tr("Voice & video")),
+            form::title(theme, backcord_iced_kit::i18n::tr("Voice & Video")),
             switch(
                 backcord_iced_kit::i18n::tr("Advanced mode"),
                 advanced,
@@ -1045,10 +1211,14 @@ impl<'a> Page<'a> {
         if advanced {
             let mut microphone_side = vec![microphone_group, input_mode];
             microphone_side.append(&mut processing);
-            parts.push(form::halves(
-                form::page(microphone_side),
-                form::group(speaker_side),
-            ));
+            let (left, right) = (form::page(microphone_side), form::group(speaker_side));
+            // The two columns' rows of choices need the page's whole width:
+            // in a smaller window, or a zoomed one, one goes under the other.
+            parts.push(if self.cx.look.window.width < super::BESIDE {
+                form::page([left, right])
+            } else {
+                form::halves(left, right)
+            });
         } else {
             parts.push(form::halves(microphone_group, form::group(speaker_side)));
             after_test.push(input_mode);
@@ -1059,6 +1229,20 @@ impl<'a> Page<'a> {
                 backcord_iced_kit::i18n::tr("No audio devices found. Connect one, then refresh."),
             ));
         }
+        // Beside the devices it lists again, rather than at the page's end.
+        parts.push(form::buttons([action(
+            theme,
+            backcord_iced_kit::i18n::tr("Refresh devices"),
+            Kind::Ghost,
+            Some(voice_message(Event::Refresh)),
+        )
+        .small()
+        .icon(
+            self.cx
+                .look
+                .icon(Icon::Refresh, 16, crate::theme::rgb(theme.secondary)),
+        )
+        .into()]));
         if backcord_core::discord_audio::AVAILABLE {
             parts.push(self.mic_test());
         }
@@ -1073,6 +1257,7 @@ impl<'a> Page<'a> {
         // Simplified, what processes the microphone comes after its test.
         parts.append(&mut processing);
         if linked {
+            parts.push(self.attenuation());
             parts.push(self.soundboard());
         }
         let mut camera_group = vec![
@@ -1104,7 +1289,7 @@ impl<'a> Page<'a> {
                 self.camera_preview(),
                 form::buttons([action(
                     theme,
-                    if settings.voice.camera.is_some() {
+                    if settings.voice.filming() {
                         backcord_iced_kit::i18n::tr("Stop video")
                     } else {
                         backcord_iced_kit::i18n::tr("Test video")
@@ -1150,6 +1335,7 @@ impl<'a> Page<'a> {
                 .view(self.cx.look)
             },
         ]));
+        parts.push(self.call_connection());
         // Leaving a call nobody else is in, as Discord does with its
         // "by yourself in this call" message.
         let after = self.cx.layout.prefs.leave_alone_after;
@@ -1178,19 +1364,7 @@ impl<'a> Page<'a> {
                 ),
             ),
         ]));
-        parts.push(form::buttons([action(
-            theme,
-            backcord_iced_kit::i18n::tr("Refresh devices"),
-            Kind::Ghost,
-            Some(voice_message(Event::Refresh)),
-        )
-        .small()
-        .icon(
-            self.cx
-                .look
-                .icon(Icon::Refresh, 16, crate::theme::rgb(theme.secondary)),
-        )
-        .into()]));
+        parts.push(self.reset());
         // The microphone turns on as a call is joined, unless it was muted
         // beforehand, and Windows' own microphone effects run: neither is
         // a setting.
@@ -1207,7 +1381,7 @@ impl<'a> Page<'a> {
     fn camera_preview(self) -> Element<'a, Message> {
         let settings = self.s;
         iced::widget::responsive(move |size| {
-            let testing = settings.voice.camera.is_some();
+            let testing = settings.voice.filming();
             let frame = (testing && self.cx.video.has(CAMERA_TEST)).then(|| {
                 Element::from(
                     Video::new(self.cx.video, CAMERA_TEST, Color::BLACK).scale(self.cx.scale),
@@ -1215,8 +1389,13 @@ impl<'a> Page<'a> {
             });
             let grey = crate::tile::NOTE;
             let body = frame.unwrap_or_else(|| {
-                let note = if !settings.voice.camera_note.is_empty() {
-                    settings.voice.camera_note.as_str()
+                let failed = settings
+                    .voice
+                    .camera
+                    .as_ref()
+                    .and_then(|(camera, _)| camera.failed());
+                let note = if let Some(why) = failed {
+                    why
                 } else if testing {
                     backcord_iced_kit::i18n::tr("Starting your camera...")
                 } else {
@@ -1246,9 +1425,193 @@ impl<'a> Page<'a> {
         .into()
     }
 
-    /// Discord calls' microphone processing, in Settings' order: the
-    /// soundboard's volume, studio mode, then noise suppression and echo
-    /// reduction, which apply in studio mode too.
+    /// Attenuation, as Discord's: how far other applications, where the
+    /// system lets them be turned down, and the streams watched go down
+    /// while people talk, and whose talking does it.
+    fn attenuation(self) -> Element<'a, Message> {
+        let look = self.cx.look;
+        let theme = look.theme;
+        let voice = &self.cx.layout.voice;
+        let apps = u32::from(voice.attenuation.unwrap_or(0));
+        let streams = u32::from(voice.stream_attenuation.unwrap_or(0));
+        let (mine, others) = (
+            voice.attenuate_speaking,
+            voice.attenuate_others.unwrap_or(true),
+        );
+        let mut parts = vec![form::heading(
+            theme,
+            backcord_iced_kit::i18n::tr("ATTENUATION"),
+        )];
+        if backcord_core::attenuation::APPS {
+            parts.push(
+                slider(
+                    backcord_iced_kit::i18n::tr("Other applications"),
+                    apps,
+                    100,
+                    |value| voice_message(Event::Attenuation(value, false)),
+                )
+                .on_release(voice_message(Event::Attenuation(apps, true)))
+                .typed(|value| voice_message(Event::Attenuation(value, true)))
+                .view(theme),
+            );
+        }
+        parts.push(
+            slider(
+                backcord_iced_kit::i18n::tr("Streams you watch"),
+                streams,
+                100,
+                |value| voice_message(Event::StreamAttenuation(value, false)),
+            )
+            .on_release(voice_message(Event::StreamAttenuation(streams, true)))
+            .typed(|value| voice_message(Event::StreamAttenuation(value, true)))
+            .view(theme),
+        );
+        parts.push(form::note(
+            theme,
+            backcord_iced_kit::i18n::tr(
+                "How much quieter they get while people talk in a Discord call: 0% leaves them as they are, 100% silences them. They come back when the talking stops.",
+            ),
+        ));
+        if backcord_core::attenuation::APPS && apps > 0 {
+            parts.extend(self.attenuated_apps());
+        }
+        // Nothing goes down: whose talking does it is moot.
+        if apps > 0 || streams > 0 {
+            parts.push(
+                switch(
+                    backcord_iced_kit::i18n::tr("When others speak"),
+                    others,
+                    Some(voice_message(Event::AttenuateOthers(!others))),
+                )
+                .view(look),
+            );
+            parts.push(
+                switch(
+                    backcord_iced_kit::i18n::tr("When I speak"),
+                    mine,
+                    Some(voice_message(Event::AttenuateMine(!mine))),
+                )
+                .view(look),
+            );
+        }
+        form::group(parts)
+    }
+
+    /// Which applications go down: a button, then a switch for each one
+    /// playing or left alone before.
+    fn attenuated_apps(self) -> Vec<Element<'a, Message>> {
+        use backcord_iced_kit::i18n::tr;
+        let look = self.cx.look;
+        let spares = &self.cx.layout.voice.attenuation_spares;
+        let playing = self.s.voice.attenuated.as_ref();
+        let choose = action(
+            look.theme,
+            if playing.is_some() {
+                tr("Hide applications")
+            } else {
+                tr("Choose applications")
+            },
+            Kind::Plain,
+            Some(voice_message(Event::AttenuationApps)),
+        )
+        .small();
+        let mut parts = vec![row![choose].into()];
+        let Some(playing) = playing else {
+            return parts;
+        };
+        let spared = |app: &str| spares.iter().any(|one| one.eq_ignore_ascii_case(app));
+        let quiet = spares
+            .iter()
+            .filter(|app| !playing.iter().any(|one| one.eq_ignore_ascii_case(app)));
+        for app in playing.iter().chain(quiet) {
+            let down = !spared(app);
+            parts.push(
+                switch(
+                    app.clone(),
+                    down,
+                    Some(voice_message(Event::AttenuateApp(app.clone(), !down))),
+                )
+                .view(look),
+            );
+        }
+        parts.push(form::note(
+            look.theme,
+            tr("The applications playing now. Those turned off keep their volume while people talk."),
+        ));
+        parts
+    }
+
+    /// How calls connect: Discord's "Quality of Service", and end-to-end
+    /// encryption's persistent verification codes.
+    fn call_connection(self) -> Element<'a, Message> {
+        use backcord_iced_kit::i18n::tr;
+        let look = self.cx.look;
+        let voice = &self.cx.layout.voice;
+        let (marked, lasting) = (voice.quality_of_service, voice.persistent_codes);
+        form::group([
+            form::heading(look.theme, tr("CONNECTION")),
+            switch(
+                tr("Quality of Service"),
+                marked,
+                Some(voice_message(Event::QualityOfService(!marked))),
+            )
+            .description(tr(
+                "Asks your router to send your voice ahead of other traffic, from your next call on. Some routers and providers handle this badly: turn it off if calls get worse.",
+            ))
+            .view(look),
+            switch(
+                tr("Persistent verification codes"),
+                lasting,
+                Some(voice_message(Event::PersistentCodes(!lasting))),
+            )
+            .description(tr(
+                "Your end-to-end encryption codes stay the same from call to call, so people verify you once. They can also tell it's this device each time. Its key stays in your system's credential store.",
+            ))
+            .view(look),
+        ])
+    }
+
+    /// Reset Voice Settings, which asks before it does.
+    fn reset(self) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        if !self.s.voice.resetting {
+            return form::buttons([action(
+                theme,
+                backcord_iced_kit::i18n::tr("Reset Voice Settings"),
+                Kind::Ghost,
+                Some(voice_message(Event::AskReset(true))),
+            )
+            .small()
+            .into()]);
+        }
+        form::group([
+            form::note(
+                theme,
+                backcord_iced_kit::i18n::tr(
+                    "Put every voice setting on this page back as it was at first? Your devices, your keybinds and the volumes you chose for people stay.",
+                ),
+            ),
+            form::buttons([
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Reset"),
+                    Kind::Danger,
+                    Some(voice_message(Event::Reset)),
+                )
+                .small()
+                .into(),
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Cancel"),
+                    Kind::Ghost,
+                    Some(voice_message(Event::AskReset(false))),
+                )
+                .small()
+                .into(),
+            ]),
+        ])
+    }
+
     /// The soundboard's volume, for Discord calls.
     fn soundboard(self) -> Element<'a, Message> {
         let settings = self.s;
@@ -1269,6 +1632,7 @@ impl<'a> Page<'a> {
             )
             .mark(false)
             .on_release(voice_message(Event::SoundboardVolume(board, true)))
+            .resets(100)
             .view(theme),
             form::note(
                 theme,
@@ -1289,7 +1653,37 @@ impl<'a> Page<'a> {
         let theme = self.cx.look.theme;
         let voice = &self.cx.layout.voice;
         let studio = voice.studio_voice;
-        let mut parts = vec![];
+        let profile = voice.input_profile();
+        let mut parts = vec![form::group([
+            form::heading(theme, backcord_iced_kit::i18n::tr("INPUT PROFILE")),
+            choices(
+                theme,
+                &[
+                    backcord_iced_kit::i18n::tr("Voice Isolation"),
+                    backcord_iced_kit::i18n::tr("Studio"),
+                    backcord_iced_kit::i18n::tr("Custom"),
+                ],
+                InputProfile::ALL
+                    .iter()
+                    .position(|one| *one == profile)
+                    .unwrap_or(0),
+                |index| voice_message(Event::Profile(index)),
+            ),
+            form::note(
+                theme,
+                match profile {
+                    InputProfile::VoiceIsolation => backcord_iced_kit::i18n::tr(
+                        "Just your beautiful voice: noise suppression and echo reduction take out the rest.",
+                    ),
+                    InputProfile::Studio => backcord_iced_kit::i18n::tr(
+                        "Pure audio: your microphone goes out as it is, at the best quality, with no processing. For a good microphone in a quiet room, with headphones.",
+                    ),
+                    InputProfile::Custom => backcord_iced_kit::i18n::tr(
+                        "Your own choice of noise suppression and echo reduction, kept for when you come back to it.",
+                    ),
+                },
+            ),
+        ])];
         if advanced {
             parts.push(
             switch(
@@ -1687,6 +2081,9 @@ impl<'a> Page<'a> {
             .input_sensitivity
             .unwrap_or(backcord_core::noise::DEFAULT_SENSITIVITY as i32)
             .clamp(-80, 0);
+        // Studio mode keeps to the one set: music isn't the room's noise.
+        let studio = voice.studio_voice;
+        let finds = voice.finds_sensitivity() && !studio;
         // The gate's level and whether it sends, read as they're drawn,
         // twenty times a second: no message, no view.
         let gate = settings.voice.gate.as_ref();
@@ -1696,9 +2093,14 @@ impl<'a> Page<'a> {
             danger: theme.danger,
             field: theme.field,
         };
+        let mark = theme.text;
         let meter = crate::widgets::gauge(METER_EVERY, move |renderer, bounds| {
             let level = gate.map_or(-100.0, |gate| gate.level().max(-100.0));
             gate_level(renderer, bounds, level, inks);
+            // Where the sensitivity found stands, in the handle's place.
+            if finds && let Some(gate) = gate {
+                gate_mark(renderer, bounds, gate.sensitivity(), mark);
+            }
         })
         .height(18);
         let sending = move || gate.is_some_and(backcord_core::discord_audio::GateMeter::sending);
@@ -1736,6 +2138,21 @@ impl<'a> Page<'a> {
                 border_color: Color::TRANSPARENT,
             },
         });
+        let at = (decibels + 80).clamp(0, 80) as u32;
+        let name = backcord_iced_kit::i18n::tr("Input sensitivity");
+        let track = press(
+            format!("{name}, {decibels} dB"),
+            Role::Slider,
+            theme.accent,
+            None,
+        )
+        .choices(
+            (at > 0).then(|| voice_message(Event::Sensitivity(at - 1, false))),
+            (at < 80).then(|| voice_message(Event::Sensitivity(at + 1, false))),
+        )
+        .releases(Some(voice_message(Event::Sensitivity(at, true))))
+        .round(4.0, 2.0)
+        .wrap(track);
         let note = if !backcord_core::discord_audio::AVAILABLE {
             backcord_iced_kit::i18n::tr(
                 "Discord voice and its level aren't available on this system yet.",
@@ -1749,16 +2166,51 @@ impl<'a> Page<'a> {
             backcord_iced_kit::i18n::tr(
                 "BACKCORD can't read this microphone. Check that it's connected, or choose another.",
             )
+        } else if finds {
+            backcord_iced_kit::i18n::tr(
+                "BACKCORD listens to the noise in your room and moves the mark just over it: louder than that, your voice is sent. The bar is your microphone after noise suppression and at its volume, as BACKCORD hears it to decide.",
+            )
         } else {
             backcord_iced_kit::i18n::tr(
                 "BACKCORD sends your voice when it's louder than the handle, and other sounds when they're 18 dB louder still. The bar is your microphone after noise suppression and at its volume, as BACKCORD hears it to decide.",
             )
+        };
+        // The level the gate opens at: the one found as it moves, or the
+        // one set.
+        let shown: Element<'a, Message> = if finds {
+            crate::widgets::live_text(METER_EVERY, move || {
+                let found = gate.map_or(backcord_core::noise::DEFAULT_SENSITIVITY, |gate| {
+                    gate.sensitivity()
+                });
+                format!("{found:.0} dB")
+            })
+            .size(14)
+            .font(SEMIBOLD)
+            .color(theme.text)
+            .into()
+        } else {
+            text(format!("{decibels} dB"))
+                .size(14)
+                .font(SEMIBOLD)
+                .color(theme.text)
+                .into()
+        };
+        let bar: Element<'a, Message> = if finds {
+            meter.into()
+        } else {
+            iced::widget::stack![meter, track].into()
         };
         form::group([
             form::heading(
                 theme,
                 backcord_iced_kit::i18n::tr("INPUT SENSITIVITY IN DISCORD CALLS"),
             ),
+            switch(
+                backcord_iced_kit::i18n::tr("Automatically determine input sensitivity"),
+                finds,
+                (!studio).then(|| voice_message(Event::FindSensitivity(!finds))),
+            )
+            .view(self.cx.look),
             column![
                 row![
                     text(backcord_iced_kit::i18n::tr("Input sensitivity"))
@@ -1767,13 +2219,10 @@ impl<'a> Page<'a> {
                         .color(theme.secondary)
                         .width(Length::Fill),
                     sending_line,
-                    text(format!("{decibels} dB"))
-                        .size(14)
-                        .font(SEMIBOLD)
-                        .color(theme.text),
+                    shown,
                 ]
                 .spacing(10),
-                iced::widget::stack![meter, track]
+                bar
             ]
             .spacing(6)
             .into(),
@@ -1783,6 +2232,46 @@ impl<'a> Page<'a> {
 }
 
 impl<'a> Page<'a> {
+    /// What the mic test said of the voice it heard, with the button that
+    /// puts it right.
+    fn checked(self, check: backcord_core::discord_audio::Check) -> Vec<Element<'a, Message>> {
+        use backcord_core::discord_audio::Check;
+        use backcord_iced_kit::i18n::{t, tr};
+        let now = u32::from(self.cx.layout.voice.microphone_volume.unwrap_or(100));
+        let volume = |slider: u32| {
+            (slider != now).then(|| {
+                (
+                    t(format!("Set the microphone's volume to {slider}%")),
+                    Event::Volume(true, slider, true),
+                )
+            })
+        };
+        let (said, fix) = match check {
+            Check::Good => (tr("Your voice comes through clearly."), None),
+            Check::Loud { slider } => (tr("Your voice is too loud, and distorts."), volume(slider)),
+            Check::Quiet { slider } => (
+                tr("Your voice is quiet: others may struggle to hear you."),
+                volume(slider),
+            ),
+            Check::Noisy => (
+                tr("There's a lot of noise behind your voice."),
+                Some((tr("Turn on noise suppression").to_owned(), Event::Noise(0))),
+            ),
+        };
+        let mut parts = vec![form::note_in(said, self.cx.look.theme.text)];
+        if let Some((label, event)) = fix {
+            let button = action(
+                self.cx.look.theme,
+                label,
+                Kind::Plain,
+                Some(voice_message(event)),
+            )
+            .small();
+            parts.push(row![button].into());
+        }
+        parts
+    }
+
     /// Discord's mic test: its button, a meter of notches lit to the
     /// microphone's level while it plays back, and what it hears, read as
     /// it's drawn.
@@ -1802,7 +2291,6 @@ impl<'a> Page<'a> {
         let microphone = microphone_name(&self.cx.state.voice);
         // Discord's captions, the failures first.
         let said = move || -> (std::borrow::Cow<'static, str>, &'static str, bool) {
-            use backcord_core::discord_audio::Silence;
             let tr = |english| backcord_iced_kit::i18n::tr(english).into();
             match gate {
                 None => ("".into(), "", false),
@@ -1818,35 +2306,11 @@ impl<'a> Page<'a> {
                 ),
                 // Why, where BACKCORD can tell, as Discord's notices.
                 Some(gate) => match gate.silence() {
-                    Some(Silence::SystemMuted) => (
-                        tr(
-                            "Well, it looks like your input device is muted in Windows settings. Let's fix that!",
-                        ),
-                        "",
-                        true,
-                    ),
-                    Some(Silence::SystemZeroVolume) => (
-                        tr(
-                            "Well, it looks like your input device's volume is set to zero in Windows settings. Let's fix that!",
-                        ),
-                        "",
-                        true,
-                    ),
-                    Some(Silence::HardwareMute) if !microphone.is_empty() => (
-                        backcord_iced_kit::i18n::t(format!(
-                            "Well, it looks like the {microphone} microphone hardware mute switch is on."
-                        ))
-                        .into(),
-                        "",
-                        true,
-                    ),
-                    Some(_) => (
-                        tr("BACKCORD isn't detecting any input from your mic."),
-                        backcord_iced_kit::i18n::tr(
-                            "Please check that you've selected the right input device.",
-                        ),
-                        true,
-                    ),
+                    Some(why) => {
+                        let (said, advice) =
+                            crate::call::microphone_notice::silence_words(why, microphone);
+                        (said, advice, true)
+                    }
                     None => (tr("Playing back your beautiful voice"), "", false),
                 },
             }
@@ -1910,6 +2374,9 @@ impl<'a> Page<'a> {
                 .align_y(Alignment::Start)
                 .into(),
         ];
+        if let Some(check) = settings.voice.checked.filter(|_| !testing) {
+            group.extend(self.checked(check));
+        }
         if !testing && self.cx.state.voice.active() {
             group.push(form::note(
                 theme,
@@ -1924,7 +2391,7 @@ impl<'a> Page<'a> {
 
 /// The microphone chosen's name, as the mic test's notices say it: the
 /// default's own; empty if it isn't listed.
-fn microphone_name(voice: &backcord_core::voice::State) -> &str {
+pub(crate) fn microphone_name(voice: &backcord_core::voice::State) -> &str {
     let chosen = voice.microphone.as_deref();
     voice
         .microphones
@@ -2024,6 +2491,31 @@ fn gate_level(
     fill(0.0, shown.min(orange), inks.live);
     fill(orange, shown.min(red), inks.loud);
     fill(red, shown, inks.danger);
+}
+
+/// A line across `bounds` at `level` (dB, -80 to 0), where the gate's
+/// slider would have its handle.
+fn gate_mark(
+    renderer: &mut crate::widgets::Renderer,
+    bounds: iced::Rectangle,
+    level: f32,
+    ink: Color,
+) {
+    use iced::advanced::{Renderer as _, renderer::Quad};
+    const WIDTH: f32 = 3.0;
+    let at = ((level + 80.0) / 80.0).clamp(0.0, 1.0);
+    renderer.fill_quad(
+        Quad {
+            bounds: iced::Rectangle {
+                x: bounds.x + at * (bounds.width - WIDTH),
+                width: WIDTH,
+                ..bounds
+            },
+            border: iced::border::rounded(1.5),
+            ..Default::default()
+        },
+        ink,
+    );
 }
 
 /// The servers an entrance sound can be chosen for: every server (none),

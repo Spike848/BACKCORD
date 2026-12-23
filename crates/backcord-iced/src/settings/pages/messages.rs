@@ -1,4 +1,4 @@
-//! Messages: how messages show, the clock and the date.
+//! Chat: how messages show, the clock and the date.
 
 use iced::{
     Alignment, Element, Length,
@@ -44,9 +44,11 @@ impl<'a> Page<'a> {
                     ]
                     .spacing(8)
                     .align_y(Alignment::Center),
-                    text("Pensavo di entrare su backdoor, discord.gg/backdoor666")
-                        .size(size)
-                        .color(theme.text)
+                    text(backcord_iced_kit::i18n::tr(
+                        "Thinking of joining backdoor, discord.gg/backdoor666"
+                    ))
+                    .size(size)
+                    .color(theme.text)
                 ]
                 .spacing(3)
                 .width(Length::Fill)
@@ -69,7 +71,7 @@ impl<'a> Page<'a> {
             .position(|kind| *kind == prefs.animate)
             .unwrap_or(0);
         let mut parts = vec![
-            form::title(theme, backcord_iced_kit::i18n::tr("Messages")),
+            form::title(theme, backcord_iced_kit::i18n::tr("Chat")),
             preview.into(),
             form::group([
                 form::heading(theme, backcord_iced_kit::i18n::tr("CHAT MESSAGE DISPLAY")),
@@ -205,6 +207,28 @@ impl<'a> Page<'a> {
                 )
                 .description(backcord_iced_kit::i18n::tr(
                     "Typing :word in the message box suggests the stickers named for it too, to send at once.",
+                ))
+                .locked(backcord_iced_kit::i18n::tr("Link a Discord account first."))
+                .view(self.cx.look)
+            },
+            {
+                // The account's too.
+                let on = self.cx.state.discord_privacy.convert_emoticons;
+                switch(
+                    backcord_iced_kit::i18n::tr(
+                        "Automatically convert emoticons in your messages to emoji",
+                    ),
+                    on,
+                    self.linked().then(|| {
+                        Message::Settings(crate::settings::Event::Privacy(
+                            super::privacy::PrivacyEvent::Change(
+                                backcord_core::chat::PrivacyChange::ConvertEmoticons(!on),
+                            ),
+                        ))
+                    }),
+                )
+                .description(backcord_iced_kit::i18n::tr(
+                    "A :) you type is sent as its emoji. Your Discord account keeps this setting.",
                 ))
                 .locked(backcord_iced_kit::i18n::tr("Link a Discord account first."))
                 .view(self.cx.look)

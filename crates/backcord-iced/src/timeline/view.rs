@@ -17,12 +17,13 @@ use crate::{
     fonts::{BOLD, MEDIUM, SEMIBOLD},
     pictures::{Face, Icon},
     style::{corners, rounded, scrollbar},
-    widgets::{Corner, RightPress, Rows, Settle, Watch},
+    widgets::{Corner, Pointed, RightPress, Rows, Settle, Watch},
 };
 
 use super::{
-    ASIDE, DIVIDER, EDGE, Edge, Event, GROUP_GAP, Intro, KEYED_EDGE, MENTION_EDGE, MENTIONED_HOVER,
-    PRESENT_BAR, REPLY_TARGET_HOVER, ROW_GAP, RowLook, TAIL, TIMELINE, UNREAD_BAR, top_space,
+    ASIDE, BOTH_WAYS, DIVIDER, EDGE, Edge, Event, Intro, KEYED_EDGE, MENTION_EDGE, MENTIONED_HOVER,
+    ONE_WAY, PRESENT_BAR, REPLY_TARGET_HOVER, ROW_GAP, RowLook, TAIL, TIMELINE, UNREAD_BAR,
+    top_space,
 };
 
 /// What the unread bar says: how many new messages (more when the window
@@ -42,11 +43,17 @@ pub fn unread_label(unread: &[Arc<ChatMessage>], more: bool) -> String {
     let Some(first) = unread.first().filter(|first| first.time.contains(':')) else {
         return format!("{count} new {messages}");
     };
+    // On the clock Messages' settings chose; the core's own is always the
+    // 24-hour one.
+    let time = match i64::try_from(first.timestamp) {
+        Ok(seconds) if seconds != 0 => backcord_core::clock::timestamp(seconds, 't'),
+        _ => first.time.clone(),
+    };
     let on = backcord_core::clock::day(first.timestamp);
     if on.is_empty() || on == backcord_core::clock::day(backcord_core::clock::now_ms() / 1000) {
-        format!("{count} new {messages} since {}", first.time)
+        format!("{count} new {messages} since {time}")
     } else {
-        format!("{count} new {messages} since {} on {on}", first.time)
+        format!("{count} new {messages} since {time} on {on}")
     }
 }
 
@@ -55,13 +62,12 @@ pub(crate) fn timeline<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         return conversation_start(ctx);
     }
     let (first, last) = ctx.lanes.timeline.in_view(crate::sync::MARGIN);
-    // While someone reads earlier ones, the row at the view's top: it
-    // and those after it keep their tops as they're measured.
+    // While someone reads earlier ones, the row at the view's top, or the
+    // one just jumped to: it and those after it keep their tops as they're
+    // measured.
     let pivot = (!ctx.lanes.timeline.at_end).then(|| {
-        let top = ctx.lanes.timeline.view_top();
-        (first..last)
-            .position(|index| ctx.lanes.timeline.tops[index + 1] > top)
-            .unwrap_or(last - first)
+        let (anchor, _) = ctx.lanes.timeline.anchor_row();
+        anchor.saturating_sub(first).min(last - first)
     });
     let mut rows = Rows::new(ctx.lanes.timeline.total_height()).measured(
         |heights| Message::Timeline(Event::Measured(heights)),
@@ -85,11 +91,17 @@ pub(crate) fn timeline<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         .width(Length::Fill)
         .height(Length::Fill)
         .style(scrollbar(ctx.look.theme));
-    // Its scroll reports build the view again only when they matter.
-    let list = Settle::new(list, |message| match message {
-        Message::Timeline(Event::Scrolled(viewport)) => Some(viewport),
-        _ => None,
-    });
+    // Its scroll reports build the view again only when they matter, and
+    // the rows that pass under the pointer meanwhile not at all.
+    let list = Settle::with(
+        list,
+        |message| match message {
+            Message::Timeline(Event::Scrolled(viewport)) => Some(viewport),
+            _ => None,
+        },
+        hovered,
+        0.0,
+    );
     // A press on no text clears the selection; letting go ends a drag.
     let list = Watch::new(
         list,
@@ -140,7 +152,7 @@ pub(crate) fn timeline<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                 .align_x(Alignment::Center),
         );
     }
-    if ctx.state.detached {
+    if ctx.state.detached || ctx.lanes.timeline.origin().is_some() || ctx.lanes.timeline.far_up() {
         layers = layers.push(
             container(crate::web_video::cover(present_bar(ctx)))
                 .width(Length::Fill)
@@ -153,6 +165,26 @@ pub(crate) fn timeline<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     // A press notes where the list is in the window, for the menus and
     // cards its rows open: what's over the list comes and goes.
     crate::widgets::Spot::new(layers, &ctx.lanes.timeline.place).into()
+}
+
+/// What a row says as the pointer comes onto it or leaves it, or onto a
+/// reaction, a voice message or a video in it: told once the list is
+/// still ([`Settle`]).
+pub(crate) fn hovered(message: &Message) -> Option<Pointed> {
+    let (kind, id, entered) = match message {
+        Message::Timeline(Event::PointRow(item, entered)) => (0, key(item), *entered),
+        Message::Timeline(Event::PointReaction(item, reaction, entered)) => {
+            (1, key(item) ^ key(reaction).rotate_left(1), *entered)
+        }
+        Message::Voice(crate::playback::Event::Point(item, entered)) => (2, key(item), *entered),
+        Message::Clip(crate::playback::Clip::Point(clip, entered)) => (3, key(clip), *entered),
+        _ => return None,
+    };
+    Some(Pointed {
+        // The same message by another kind is another thing.
+        of: id.wrapping_add(kind),
+        entered,
+    })
 }
 
 /// One row: the history's edge above the first, a divider above a new
@@ -208,11 +240,6 @@ pub fn timeline_row<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Element<'a, M
     } else if edited {
         // Discord's edit tint (#29292d on its dark theme).
         Some(crate::theme::mix(theme.active, theme.chat, 0.84))
-    } else if jumped {
-        Some(Color {
-            a: 0.14,
-            ..theme.accent
-        })
     } else if target {
         Some(lifted(theme.reply_highlight, pointed, REPLY_TARGET_HOVER))
     } else if look.highlighted {
@@ -233,7 +260,11 @@ pub fn timeline_row<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Element<'a, M
     };
     // The tint starts under the gap that sets a group apart from the one
     // above it, as Discord's does.
-    let gap = if !head && look.first { GROUP_GAP } else { 0.0 };
+    let gap = if !head && look.first {
+        crate::access::group_gap()
+    } else {
+        0.0
+    };
     // Smooth Messages: a new message comes in with a glow that fades.
     let ground = crate::look_more::arriving(&message.item, theme.accent).or(ground);
     let tinted = container(crate::message::message_content(ctx, index, look))
@@ -251,7 +282,18 @@ pub fn timeline_row<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Element<'a, M
             background: ground.map(Into::into),
             ..container::Style::default()
         });
-    let content = container(tinted)
+    // A message jumped to is tinted a moment, under what else tints it.
+    let flash = jumped.then_some(Color {
+        a: 0.2,
+        ..theme.accent
+    });
+    let jump = ctx
+        .lanes
+        .timeline
+        .jumped
+        .as_ref()
+        .map_or(0, |(_, count)| *count);
+    let content = container(super::flash::under(tinted, flash, jump))
         .width(Length::Fill)
         .padding(Padding::ZERO.top(gap));
     let mut content = stack![content];
@@ -335,7 +377,9 @@ pub fn timeline_row<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Element<'a, M
             .align_y(Alignment::Center),
         );
     }
-    whole.into()
+    // One that just came rises into its place.
+    let came = ctx.lanes.timeline.fresh.message(&message.id);
+    crate::widgets::come::enters(whole, came, crate::widgets::come::How::Rise(12.0))
 }
 
 /// A new day's date, and above the first unread message Discord's
@@ -374,7 +418,7 @@ pub(super) fn divider<'a>(ctx: crate::ctx::Ctx<'a>, look: &'a RowLook) -> Elemen
                             SEMIBOLD
                         })
                         .color(if new {
-                            theme.danger
+                            theme.danger_text
                         } else if terminal {
                             crate::terminal::STAMP
                         } else {
@@ -392,7 +436,7 @@ pub(super) fn divider<'a>(ctx: crate::ctx::Ctx<'a>, look: &'a RowLook) -> Elemen
                 container(
                     text(backcord_iced_kit::i18n::tr("New"))
                         .size(13)
-                        .color(theme.danger),
+                        .color(theme.danger_text),
                 )
                 .padding(Padding::ZERO.left(4)),
             )
@@ -414,7 +458,9 @@ pub(super) fn divider<'a>(ctx: crate::ctx::Ctx<'a>, look: &'a RowLook) -> Elemen
 /// The "NEW" tag at the marker's right end: a red pill with a point at its
 /// left end that narrows to the line's height.
 fn new_tag<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
-    let (red, ink) = (ctx.look.theme.danger, ctx.look.theme.on_danger);
+    let theme = ctx.look.theme;
+    let ink = theme.on_danger;
+    let [red, ..] = crate::theme::faces(theme.danger, theme.danger_hover, ink);
     let pill = container(
         text(backcord_iced_kit::i18n::tr("NEW"))
             .size(10)
@@ -550,12 +596,13 @@ pub(super) fn welcome<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     }
     let theme = ctx.look.theme;
     let title = |words: String, weight| {
-        text(words)
+        // A long name is cut to the room there is.
+        crate::elide::elide(words)
             .size(32)
             .font(weight)
             .color(theme.text)
-            .height(40)
-            .wrapping(text::Wrapping::None)
+            .line_height(40.0)
+            .centred()
     };
     let mut block = column![]
         .align_x(Alignment::Center)
@@ -628,12 +675,11 @@ fn direct_welcome<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let mut block = column![
         ctx.face(Face::new(ctx.header.avatar.as_deref(), &edge.name, 80.0)),
         Space::new().height(8),
-        text(edge.name.as_str())
+        crate::elide::elide(edge.name.as_str())
             .size(32)
             .font(BOLD)
             .color(bright)
-            .height(40)
-            .wrapping(text::Wrapping::None),
+            .line_height(40.0),
     ]
     .width(Length::Fill)
     .padding(Padding {
@@ -644,12 +690,11 @@ fn direct_welcome<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     });
     if let Some(look) = look {
         block = block.push(Space::new().height(8)).push(
-            text(look.profile().handle.as_str())
+            crate::elide::elide(look.profile().handle.as_str())
                 .size(24)
                 .font(MEDIUM)
                 .color(bright)
-                .height(32)
-                .wrapping(text::Wrapping::None),
+                .line_height(32.0),
         );
     }
     // One sentence, which wraps as one where the timeline is narrow.
@@ -782,12 +827,9 @@ pub fn messages_skeleton<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         (104.0, &[260.0]),
         (88.0, &[360.0, 200.0]),
     ];
-    let ground = ctx.look.theme.raised;
-    let bone = move |width: f32, height: f32, radius: f32| {
-        container(Space::new())
-            .width(width)
-            .height(height)
-            .style(move |_| rounded(ground, radius))
+    let theme = ctx.look.theme;
+    let bone = |width: f32, height: f32, radius: f32| {
+        crate::widgets::skeleton::bone(theme, width, height, radius)
     };
     let mut rows = column![].spacing(22).padding(16).width(Length::Fill);
     for (name, lines) in ROWS {
@@ -930,10 +972,6 @@ pub(super) fn unread_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Mes
     )
 }
 
-/// A window of older messages says so over its end, with the way back:
-/// Discord's floating pill over the composer. Measured: 50 px tall in a 1 px
-/// border with a 16 px radius, its button 30 px tall with an 8 px radius;
-/// It's drawn in the theme's raised ground.
 /// While the view scrolls away from the end, and a moment after, the
 /// date of the message at its top, in a pill over the middle of the
 /// timeline's top (`timeline::scroll::date_pill`).
@@ -950,7 +988,7 @@ fn date_pill<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     let theme = ctx.look.theme;
     let (ground, edge) = (theme.raised, theme.edge);
     let pill = container(
-        text(day)
+        text(backcord_iced_kit::i18n::t(day))
             .size(12)
             .font(SEMIBOLD)
             .color(theme.secondary)
@@ -966,37 +1004,76 @@ fn date_pill<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     Some(pill.into())
 }
 
+/// A window of older messages, or a view far above the newest, says so over
+/// its end, with the way back: Discord's floating pill over the composer.
+/// Measured: 50 px tall in a 1 px border with a 16 px radius, its button
+/// 30 px tall with an 8 px radius. It's drawn in the theme's raised ground.
+/// After a reply's quote was followed it leads back to the reply too.
 pub(super) fn present_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let (ground, edge, words) = (theme.raised, theme.edge, theme.secondary);
-    let (rest, lit) = (theme.accent, theme.accent_hover);
-    let on_accent = theme.on_accent;
+    let back = ctx.lanes.timeline.origin().is_some();
+    let older = ctx.state.detached || !back;
     // A button lays its content at its top, so the label sits in a box as
     // tall as the button and centred in it: level with the words beside it.
-    let go = button(
-        container(
-            text(backcord_iced_kit::i18n::tr("Jump to present"))
-                .size(14)
-                .font(SEMIBOLD)
-                .color(on_accent)
-                .wrapping(text::Wrapping::None),
+    let go = |label: &'static str, event: Event, rest: Color, lit: Color, ink: Color| {
+        button(
+            container(
+                text(label)
+                    .size(14)
+                    .font(SEMIBOLD)
+                    .color(ink)
+                    .wrapping(text::Wrapping::None),
+            )
+            .center_y(Length::Fill),
         )
-        .center_y(Length::Fill),
-    )
-    .padding([0, 11])
-    .height(30)
-    .on_press(Message::Timeline(Event::JumpPresent))
-    .style(crate::controls::lit_style(Some(rest), lit, 8.0));
-    let face = row![
-        text(backcord_iced_kit::i18n::tr("You're viewing older messages"))
+        .padding([0, 11])
+        .height(30)
+        .on_press(Message::Timeline(event))
+        .style(crate::controls::lit_style(Some(rest), lit, 8.0))
+    };
+    let main = (theme.accent, theme.accent_hover, theme.on_accent);
+    let mut face = row![].spacing(15).align_y(Alignment::Center);
+    // The buttons leave the words no room in a narrow conversation.
+    let room = if older && back { BOTH_WAYS } else { ONE_WAY };
+    if ctx.lanes.timeline.width >= room {
+        face = face.push(
+            text(if older {
+                backcord_iced_kit::i18n::tr("You're viewing older messages")
+            } else {
+                backcord_iced_kit::i18n::tr("You followed a reply")
+            })
             .size(14)
             .font(MEDIUM)
             .color(words)
             .wrapping(text::Wrapping::None),
-        go,
-    ]
-    .spacing(15)
-    .align_y(Alignment::Center);
+        );
+    }
+    if back {
+        // The quieter of the two beside Jump to present.
+        let (rest, lit, ink) = if older {
+            (theme.hover, theme.active, theme.text)
+        } else {
+            main
+        };
+        face = face.push(go(
+            backcord_iced_kit::i18n::tr("Back to reply"),
+            Event::JumpBack,
+            rest,
+            lit,
+            ink,
+        ));
+    }
+    if older {
+        let (rest, lit, ink) = main;
+        face = face.push(go(
+            backcord_iced_kit::i18n::tr("Jump to present"),
+            Event::JumpPresent,
+            rest,
+            lit,
+            ink,
+        ));
+    }
     container(face)
         .padding(Padding {
             left: 17.0,

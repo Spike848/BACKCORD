@@ -1,7 +1,7 @@
 //! Posting in a Discord forum, as the form at the top of Discord's forum
 //! does: a title, up to five of the forum's tags, and a first message of
-//! text, files or both. The form keeps what was written while other rooms
-//! show, and shows again with its forum; the files are the forum's staged
+//! text, files or both. Each forum's form keeps what was written while other
+//! rooms show, and shows again with its forum; the files are the forum's staged
 //! ones. Once Discord makes the post, it opens beside the forum.
 
 use super::*;
@@ -34,9 +34,15 @@ impl AppState {
     /// The form for a post in the forum on screen, while it's open.
     pub fn new_post(&self) -> Option<&NewPost> {
         let forum = self.forum()?;
-        self.new_post
-            .as_ref()
-            .filter(|post| post.room == forum.list.room)
+        self.new_posts
+            .iter()
+            .find(|post| post.room == forum.list.room)
+    }
+
+    /// [`Self::new_post`], to write in it.
+    pub(super) fn new_post_mut(&mut self) -> Option<&mut NewPost> {
+        let room = self.forum()?.list.room.clone();
+        self.new_posts.iter_mut().find(|post| post.room == room)
     }
 }
 
@@ -69,21 +75,21 @@ impl Application {
         let Some(room) = self.state.selected.clone() else {
             return;
         };
-        match &mut self.state.new_post {
-            Some(post) if post.room == room => post.leaving = false,
-            post => {
-                *post = Some(NewPost {
-                    room,
-                    ..NewPost::default()
-                });
-            }
+        // Another forum's form keeps what was written there.
+        let posts = &mut self.state.new_posts;
+        match posts.iter_mut().find(|post| post.room == room) {
+            Some(post) => post.leaving = false,
+            None => posts.push(NewPost {
+                room,
+                ..NewPost::default()
+            }),
         }
     }
 
     /// Writes the form's title, as a single line of at most
     /// [`POST_TITLE_LIMIT`] characters, or its message.
     pub(super) fn write_new_post(&mut self, title: Option<String>, body: Option<String>) {
-        let Some(post) = self.state.new_post.as_mut().filter(|post| !post.posting) else {
+        let Some(post) = self.state.new_post_mut().filter(|post| !post.posting) else {
             return;
         };
         if let Some(title) = title {
@@ -106,7 +112,7 @@ impl Application {
             return;
         };
         let allowed = self.post_tags(&room).iter().any(|known| known.id == tag);
-        let Some(post) = self.state.new_post.as_mut().filter(|post| !post.posting) else {
+        let Some(post) = self.state.new_post_mut().filter(|post| !post.posting) else {
             return;
         };
         if let Some(index) = post.tags.iter().position(|chosen| *chosen == tag) {
@@ -143,21 +149,31 @@ impl Application {
                 voice: None,
             })
             .collect();
-        let Some(post) = self.state.new_post.as_mut() else {
+        // The first message goes out as the composer's do: the people
+        // picked in it are mentioned, not only named.
+        let body = self.state.new_post().map_or_else(String::new, |post| {
+            self.outgoing_body(&room, &post.body).trim_end().to_owned()
+        });
+        let long = self
+            .message_limit(&room)
+            .filter(|limit| body.chars().count() > *limit);
+        let Some(post) = self.state.new_post_mut() else {
             return vec![];
         };
         let title = post.title.trim().to_owned();
         let problem = if title.is_empty() {
-            Some("A title is required")
-        } else if post.body.trim().is_empty() && files.is_empty() {
-            Some("A message is required")
+            Some("A title is required".to_owned())
+        } else if body.is_empty() && files.is_empty() {
+            Some("A message is required".to_owned())
+        } else if let Some(limit) = long {
+            Some(format!("Discord messages are at most {limit} characters."))
         } else if require_tag && post.tags.is_empty() {
-            Some("A tag is required to create a post in this channel")
+            Some("A tag is required to create a post in this channel".to_owned())
         } else {
             None
         };
         if let Some(problem) = problem {
-            post.error = Some(problem.into());
+            post.error = Some(problem);
             return vec![];
         }
         post.posting = true;
@@ -168,7 +184,7 @@ impl Application {
                 room,
                 title,
                 tags: post.tags.clone(),
-                body: post.body.trim_end().to_owned(),
+                body,
                 files,
             },
         ))]
@@ -178,20 +194,23 @@ impl Application {
     /// something was written in it; with `sure`, closes it anyway, and its
     /// files go.
     pub(super) fn close_new_post(&mut self, sure: bool) {
-        let Some(post) = self.state.new_post.as_mut().filter(|post| !post.posting) else {
+        let Some(post) = self.state.new_post().filter(|post| !post.posting) else {
             return;
         };
+        let room = post.room.clone();
+        let written = !post.title.trim().is_empty() || !post.body.trim().is_empty();
         let staged = self
             .state
             .staged
-            .get(&post.room)
+            .get(&room)
             .is_some_and(|files| !files.is_empty());
-        let written = !post.title.trim().is_empty() || !post.body.trim().is_empty();
         if (written || staged) && !sure {
-            post.leaving = true;
+            if let Some(post) = self.state.new_post_mut() {
+                post.leaving = true;
+            }
         } else {
-            self.state.staged.remove(&post.room);
-            self.state.new_post = None;
+            self.state.staged.remove(&room);
+            self.state.new_posts.retain(|post| post.room != room);
         }
     }
 
@@ -204,16 +223,16 @@ impl Application {
     ) -> Vec<Effect> {
         let Some(post) = self
             .state
-            .new_post
-            .as_mut()
-            .filter(|post| post.room == room && post.posting)
+            .new_posts
+            .iter_mut()
+            .find(|post| post.room == room && post.posting)
         else {
             return vec![];
         };
         match result {
             Ok(made) => {
                 let sent = std::mem::take(&mut post.sent);
-                self.state.new_post = None;
+                self.state.new_posts.retain(|post| post.room != room);
                 if let Some(staged) = self.state.staged.get_mut(&room) {
                     staged.retain(|file| !sent.contains(&file.path));
                 }

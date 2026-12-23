@@ -34,8 +34,7 @@ pub struct StatusInk {
     pub ink: Color,
     pub opacity: f32,
     pub icon: bool,
-    /// An animated custom emoji plays: on a profile, and in a list's row
-    /// under the pointer, as Discord's client plays them.
+    /// An animated custom emoji plays while pictures do.
     pub plays: bool,
 }
 
@@ -55,7 +54,7 @@ impl StatusInk {
             ink: theme.muted,
             opacity,
             icon: true,
-            plays: false,
+            plays: true,
         }
     }
 
@@ -67,7 +66,7 @@ impl StatusInk {
             ink,
             opacity: 1.0,
             icon: false,
-            plays: false,
+            plays: true,
         }
     }
 }
@@ -114,6 +113,9 @@ pub struct NameInk<'a> {
     /// A gradient or holographic role's colours, from `color`'s: its second
     /// and a holographic one's third.
     pub gradient: Option<(u32, Option<u32>)>,
+    /// The gradient's colours run through the name while pictures play: its
+    /// row is pointed at.
+    pub flows: bool,
 }
 
 impl NameInk<'_> {
@@ -124,6 +126,7 @@ impl NameInk<'_> {
             color,
             style: None,
             gradient: None,
+            flows: false,
         }
     }
 }
@@ -138,6 +141,12 @@ impl<'a> NameInk<'a> {
     /// colour and a holographic one's third.
     pub fn gradient(mut self, gradient: Option<(u32, Option<u32>)>) -> Self {
         self.gradient = gradient;
+        self
+    }
+
+    /// The gradient's colours running through the name while `flows`.
+    pub fn flowing(mut self, flows: bool) -> Self {
+        self.flows = flows;
         self
     }
 }
@@ -190,7 +199,7 @@ impl<'a> crate::ctx::Ctx<'a> {
             && let Some(icon) = Icon::activity(status.icon)
         {
             let color = rgb(if icon == Icon::Gamepad {
-                theme.live
+                crate::style::good(theme)
             } else {
                 theme.muted
             });
@@ -206,8 +215,10 @@ impl<'a> crate::ctx::Ctx<'a> {
                 .then(|| self.playing_emoji(emoji, side as u32, &self.pictures.players))
                 .flatten();
             line = line.push(match playing {
-                Some(playing) => Element::from(playing.opacity(look.opacity)),
-                None => match self.picture(emoji, side as u32, side as u32, false) {
+                // Looped whatever count of plays the emoji names: one that
+                // plays once would stop on its last frame for good.
+                Some(playing) => Element::from(playing.forever().opacity(look.opacity)),
+                None => match self.sharp_picture(emoji, side as u32, false) {
                     Some(picture) => {
                         Element::from(Pic::square(picture, side).opacity(look.opacity))
                     }
@@ -269,7 +280,7 @@ impl<'a> crate::ctx::Ctx<'a> {
             let stops = std::iter::once(first)
                 .chain([second].into_iter().chain(third).map(crate::style::hex))
                 .collect();
-            line = line.gradient(stops);
+            line = line.gradient(stops).flowing(ink.flows && self.plays);
         }
         line.color(color).into()
     }

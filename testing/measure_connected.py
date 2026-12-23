@@ -21,13 +21,13 @@ import subprocess
 import tempfile
 import time
 
-from voice_harness import provision, test_binary
+from voice_harness import RAIL, provision, test_binary
 
 ROOT = Path(__file__).resolve().parent.parent
 INPUT = runpy.run_path(str(ROOT / 'scripts/framework-input'))
 INPUT['require_private_display']()
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-parser.add_argument('--exe', type=Path, default=ROOT / 'target/measure/backcord')
+parser.add_argument('--exe', type=Path, default=ROOT / 'target/measure/BACKCORD')
 parser.add_argument('--renderer', action='append', choices=['gpu', 'software'])
 parser.add_argument('--warmup', type=int, default=30, help='seconds before each sample')
 parser.add_argument('--seconds', type=int, default=60, help='sample length')
@@ -55,11 +55,11 @@ def capture(name):
 
 
 def locate_rail(picture):
-    # The rail's exact graphite (Theme.rail, #111215) forms the window's long left edge.
+    # The rail's ground forms the window's long left edge; see use_flat_theme in voice_harness.py.
     pixels = subprocess.check_output(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-i', str(picture),
                                       '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], timeout=10)
     output_width, output_height = 1600, 1000
-    target = bytes([17, 18, 21])
+    target = RAIL
     columns = [sum(pixels[(y * output_width + x) * 3:(y * output_width + x) * 3 + 3] == target
                    for y in range(output_height)) for x in range(output_width)]
     best = max(columns)

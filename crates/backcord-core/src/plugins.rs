@@ -9,7 +9,11 @@
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock, RwLock, mpsc},
+    sync::{
+        Arc, Mutex, OnceLock, RwLock,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -30,6 +34,28 @@ const MAX_ERRORS: usize = 10;
 const CONSOLE_LINES: usize = 400;
 /// Messages a plug-in may send in ten seconds.
 const SENDS: usize = 5;
+/// What a plug-in may ask for (messages, notifications, timers, commands)
+/// before BACKCORD has seen to it: it's kept outside its memory limit.
+const ASKS: usize = 512;
+/// The most characters of a message a plug-in sends: Discord's own most.
+const MESSAGE: usize = 4000;
+/// The most characters of a console line, and of a notification's text.
+const LINE: usize = 2000;
+/// A plug-in's timers and commands at once.
+const TIMERS: usize = 1000;
+const COMMANDS: usize = 200;
+/// Notifications kept until the window takes them.
+const WAITING_ALERTS: usize = 100;
+/// The most `backcord.store` keeps for a plug-in, in bytes.
+const STORE: usize = 16 << 20;
+/// Tables inside tables `backcord.store` takes.
+const STORE_DEPTH: usize = 64;
+/// Gateway events waiting for the host; past them, while a plug-in holds
+/// it, events are dropped.
+const WAITING_EVENTS: usize = 4096;
+/// The most a plug-in's ZIP may hold, unpacked, and its files.
+const UNPACKED: u64 = 64 << 20;
+const ZIP_FILES: usize = 2000;
 
 /// What a plug-in asks to be allowed, in its `plugin.toml`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -154,6 +180,8 @@ static CONSOLE: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 static ALERTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 /// The gateway events a running plug-in hears; "*" for all.
 static WANTED: RwLock<Option<HashSet<String>>> = RwLock::new(None);
+/// The gateway events the host hasn't taken yet.
+static PENDING: AtomicUsize = AtomicUsize::new(0);
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
@@ -167,8 +195,16 @@ fn ask(input: Input) {
     }
 }
 
+/// The first `most` characters of `text`.
+fn head(text: &str, most: usize) -> &str {
+    text.char_indices()
+        .nth(most)
+        .map_or(text, |(end, _)| &text[..end])
+}
+
 /// A line in the plug-ins' console, and BACKCORD's log.
 fn say(plugin: &str, line: &str) {
+    let line = head(line, LINE);
     tracing::info!(plugin, "{line}");
     let stamp = chrono::Local::now().format("%H:%M:%S");
     let mut console = lock(&CONSOLE);
@@ -198,8 +234,10 @@ pub fn start(root: PathBuf) {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .as_ref()
             .is_some_and(|wanted| wanted.contains("*") || wanted.contains(name));
-        if wanted {
-            ask(Input::Gateway(name.to_owned(), Arc::new(data.clone())));
+        if wanted && PENDING.load(Ordering::Relaxed) < WAITING_EVENTS {
+            PENDING.fetch_add(1, Ordering::Relaxed);
+            let data = backcord_discord::plugin_feed::for_plugins(data);
+            ask(Input::Gateway(name.to_owned(), Arc::new(data)));
         }
     })));
     let spawned = std::thread::Builder::new()
@@ -244,6 +282,11 @@ pub fn clear_console() {
 /// text.
 pub fn take_alerts() -> Vec<(String, String)> {
     std::mem::take(&mut *lock(&ALERTS))
+}
+
+/// Whether [`take_alerts`] has any to give.
+pub fn alerts_waiting() -> bool {
+    !lock(&ALERTS).is_empty()
 }
 
 /// Turns a plug-in on or off.
@@ -320,6 +363,17 @@ fn id_from(name: &str) -> String {
 pub fn install(path: &Path) -> Result<String, String> {
     let plugins = folder().ok_or("The plug-in host hasn't started.")?;
     let id = install_into(&plugins, path)?;
+    // One put over another of the same name may ask for more than was
+    // allowed: it's off until turned on too. One read where it already is
+    // stays as it was.
+    let in_place = path
+        .canonicalize()
+        .ok()
+        .zip(plugins.join(&id).canonicalize().ok())
+        .is_some_and(|(path, home)| path.starts_with(home));
+    if !in_place {
+        ask(Input::Enable(id.clone(), false));
+    }
     ask(Input::Reload(id.clone()));
     Ok(id)
 }
@@ -332,10 +386,7 @@ fn install_into(plugins: &Path, path: &Path) -> Result<String, String> {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
     {
         let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
-        let mut archive = zip::ZipArchive::new(file).map_err(|error| error.to_string())?;
-        archive
-            .extract(staging.path())
-            .map_err(|error| error.to_string())?;
+        unpack(file, staging.path())?;
         find_manifest(staging.path()).ok_or("The ZIP has no plugin.toml.")?
     } else if path.file_name().is_some_and(|name| name == "plugin.toml") {
         path.parent().ok_or("No folder.")?.to_owned()
@@ -367,11 +418,130 @@ fn install_into(plugins: &Path, path: &Path) -> Result<String, String> {
     {
         return Ok(id);
     }
-    if target.exists() {
-        std::fs::remove_dir_all(&target).map_err(|error| error.to_string())?;
-    }
-    copy_folder(&source, &target).map_err(|error| error.to_string())?;
+    put_in_place(plugins, &source, &target).map_err(|error| error.to_string())?;
     Ok(id)
+}
+
+/// A path written in a ZIP as plain names joined by `/`; none when it leads
+/// out of the folder, or when Windows would read it as another file's
+/// (`main.lua.`, `main.lua::$DATA`).
+fn plain_path(written: &str) -> Option<String> {
+    let written = written.replace('\\', "/");
+    let mut parts = Vec::new();
+    for part in written.trim_end_matches('/').split('/') {
+        if part == "." {
+            continue;
+        }
+        if part.is_empty()
+            || part.ends_with(['.', ' '])
+            || part.contains(|letter: char| letter == ':' || letter.is_control())
+        {
+            return None;
+        }
+        parts.push(part);
+    }
+    Some(parts.join("/"))
+}
+
+/// The files in a plug-in's ZIP, in its order, as `plain_path` writes them,
+/// folders ending in `/`. A ZIP with links or odd names is refused: what
+/// it installs must be what its preview shows.
+pub(crate) fn zip_names<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+) -> Result<Vec<String>, String> {
+    if archive.len() > ZIP_FILES {
+        return Err(format!("The ZIP holds more than {ZIP_FILES} files."));
+    }
+    let mut names = Vec::with_capacity(archive.len());
+    for index in 0..archive.len() {
+        let entry = archive.by_index(index).map_err(|error| error.to_string())?;
+        if entry.is_symlink() {
+            return Err("The ZIP holds a link, which a plug-in can't have.".into());
+        }
+        let written = entry.name().map_err(|error| error.to_string())?;
+        let mut name = plain_path(&written)
+            .filter(|name| !name.is_empty() || entry.is_dir())
+            .ok_or_else(|| format!("The ZIP holds a file with an unsafe name: {written:?}"))?;
+        if entry.is_dir() && !name.is_empty() {
+            name.push('/');
+        }
+        names.push(name);
+    }
+    Ok(names)
+}
+
+/// Unpacks a plug-in's ZIP into `to`, up to [`UNPACKED`] bytes whatever
+/// sizes it claims, each file once.
+fn unpack(file: std::fs::File, to: &Path) -> Result<(), String> {
+    use std::io::Read as _;
+    let mut archive = zip::ZipArchive::new(file).map_err(|error| error.to_string())?;
+    let mut left = UNPACKED;
+    for (index, name) in zip_names(&mut archive)?.iter().enumerate() {
+        let failed = |error: std::io::Error| format!("{name}: {error}");
+        let target = to.join(name);
+        if name.is_empty() || name.ends_with('/') {
+            std::fs::create_dir_all(&target).map_err(failed)?;
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(failed)?;
+        }
+        let entry = archive.by_index(index).map_err(|error| error.to_string())?;
+        #[cfg(unix)]
+        let mode = entry.unix_mode();
+        // Never over another: two names may be one file on this disk.
+        let mut out = std::fs::File::create_new(&target).map_err(failed)?;
+        let written = std::io::copy(&mut entry.take(left + 1), &mut out).map_err(failed)?;
+        if written > left {
+            return Err(format!(
+                "The ZIP holds more than {} MB of files.",
+                UNPACKED >> 20
+            ));
+        }
+        left -= written;
+        // A program it brings stays one that runs.
+        #[cfg(unix)]
+        if mode.is_some_and(|mode| mode & 0o100 != 0) {
+            use std::os::unix::fs::PermissionsExt as _;
+            out.set_permissions(std::fs::Permissions::from_mode(0o755))
+                .map_err(failed)?;
+        }
+    }
+    Ok(())
+}
+
+/// Copies `source` to `target`, in place of what's there only once all of it
+/// is copied: a full disk or a file in use leaves the plug-in installed
+/// before as it was. The copy is made beside `plugins`, on the same disk but
+/// out of the host's sight.
+fn put_in_place(plugins: &Path, source: &Path, target: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(plugins)?;
+    let beside = tempfile::Builder::new()
+        .prefix("plugin-install-")
+        .tempdir_in(plugins.parent().unwrap_or(plugins))?;
+    let (fresh, earlier) = (beside.path().join("new"), beside.path().join("old"));
+    copy_folder(source, &fresh)?;
+    let replaces = target.exists();
+    if replaces {
+        std::fs::rename(target, &earlier)?;
+    }
+    let placed = std::fs::rename(&fresh, target);
+    if placed.is_err() && replaces && std::fs::rename(&earlier, target).is_err() {
+        // Its only copy: it stays where it is rather than go with the rest.
+        let _ = beside.keep();
+    }
+    placed
+}
+
+/// Writes `bytes` as `file`: beside it, then over it once they're on the
+/// disk, so a crash, a power cut or a full disk leaves what was there whole.
+fn replace_file(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let beside = file.with_extension("json.tmp");
+    let mut fresh = std::fs::File::create(&beside)?;
+    std::io::Write::write_all(&mut fresh, bytes)?;
+    fresh.sync_all()?;
+    drop(fresh);
+    std::fs::rename(&beside, file)
 }
 
 /// Deletes a plug-in's folder.
@@ -382,8 +552,23 @@ pub fn remove(id: &str) -> Result<(), String> {
     // Its sandbox stops first.
     std::thread::sleep(Duration::from_millis(100));
     std::fs::remove_dir_all(&target).map_err(|error| error.to_string())?;
+    forget_kept(&plugins, id);
     ask(Input::Rescan);
     Ok(())
+}
+
+/// Deletes what the plug-in `id` kept: another installed later under the
+/// same name would read it.
+fn forget_kept(plugins: &Path, id: &str) {
+    let Some(root) = plugins.parent() else {
+        return;
+    };
+    let kept = root.join("plugin-data").join(format!("{id}.json"));
+    if let Err(error) = std::fs::remove_file(kept)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(%error, "could not delete what a plug-in kept");
+    }
 }
 
 /// The folder of the plug-in `id`, a folder right inside `plugins` whatever
@@ -411,13 +596,22 @@ fn find_manifest(folder: &Path) -> Option<PathBuf> {
     (inside.next().is_none() && only.path().join("plugin.toml").is_file()).then(|| only.path())
 }
 
+/// Copies a folder's files; one with a link in it is refused, as the link
+/// may lead to anything on this computer, which the plug-in could then read.
 fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
         let path = entry.path();
         let target = to.join(entry.file_name());
-        if path.is_dir() {
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            return Err(std::io::Error::other(format!(
+                "{} is a link, which a plug-in can't have",
+                path.display()
+            )));
+        }
+        if kind.is_dir() {
             copy_folder(&path, &target)?;
         } else {
             std::fs::copy(&path, &target)?;
@@ -447,8 +641,10 @@ fn write_enabled(root: &Path, enabled: &HashSet<String>) {
     let mut list: Vec<&String> = enabled.iter().collect();
     list.sort();
     let _ = std::fs::create_dir_all(root.join(FOLDER));
-    if let Ok(bytes) = serde_json::to_vec_pretty(&list) {
-        let _ = std::fs::write(enabled_file(root), bytes);
+    if let Ok(bytes) = serde_json::to_vec_pretty(&list)
+        && let Err(error) = replace_file(&enabled_file(root), &bytes)
+    {
+        tracing::warn!(%error, "could not keep which plug-ins are on");
     }
 }
 
@@ -496,6 +692,77 @@ struct Timer {
     every: Option<Duration>,
 }
 
+/// How long a program a plug-in runs may take: every plug-in waits for it.
+const RUN_LIMIT: Duration = Duration::from_secs(60);
+/// The most of a program's output kept, from each of its two pipes.
+const RUN_OUTPUT: usize = 16 << 20;
+
+/// Runs `command` to its end and gives what it wrote, or stops it at
+/// `limit`. What it wrote is read beside it, so a full pipe never holds it
+/// up, and one a program it started still holds doesn't hold this up.
+fn output_within(
+    command: &mut std::process::Command,
+    limit: Duration,
+) -> std::io::Result<std::process::Output> {
+    use std::process::Stdio;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let (reading, read) = mpsc::channel();
+    let stdout = drained(child.stdout.take(), reading.clone());
+    let stderr = drained(child.stderr.take(), reading);
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if started.elapsed() >= limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!(
+                    "the program took longer than {} seconds, so it was stopped",
+                    limit.as_secs()
+                ),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    // Both readers drop their end as they finish; nothing is ever sent.
+    let _ = read.recv_timeout(Duration::from_secs(2));
+    Ok(std::process::Output {
+        status,
+        stdout: std::mem::take(&mut *lock(&stdout)),
+        stderr: std::mem::take(&mut *lock(&stderr)),
+    })
+}
+
+/// What `pipe` gives, read on a thread of its own, which drops `reading`
+/// at its end.
+fn drained(
+    pipe: Option<impl std::io::Read + Send + 'static>,
+    reading: mpsc::Sender<()>,
+) -> Arc<Mutex<Vec<u8>>> {
+    let kept = Arc::new(Mutex::new(Vec::new()));
+    let Some(mut pipe) = pipe else { return kept };
+    let held = kept.clone();
+    std::thread::spawn(move || {
+        let _reading = reading;
+        let mut some = [0; 8192];
+        while let Ok(count @ 1..) = pipe.read(&mut some) {
+            let mut held = lock(&held);
+            // Past the most it's read and let go, so the program goes on.
+            if held.len() < RUN_OUTPUT {
+                held.extend_from_slice(&some[..count]);
+            }
+        }
+    });
+    kept
+}
+
 /// Runs `work` with the call's clock stopped: what waits on files or the
 /// network isn't the plug-in's time.
 fn paused<R>(deadline: &Mutex<Option<Instant>>, work: impl FnOnce() -> R) -> R {
@@ -524,12 +791,69 @@ fn needs(permissions: &[Permission], permission: Permission) -> mlua::Result<()>
     }
 }
 
+/// A value as a console line has it, up to its length.
 fn text_of(value: &LuaValue) -> String {
-    match value {
-        LuaValue::String(text) => text.to_string_lossy(),
-        LuaValue::Nil => "nil".into(),
+    let text = match value {
+        LuaValue::String(text) => {
+            // Four bytes at most a character: what's cut here is past the line.
+            let bytes = text.as_bytes();
+            String::from_utf8_lossy(&bytes[..bytes.len().min(LINE * 4)]).into_owned()
+        }
+        LuaValue::Nil => return "nil".into(),
         other => other.to_string().unwrap_or_else(|_| format!("{other:?}")),
+    };
+    head(&text, LINE).to_owned()
+}
+
+/// Hands the host what a plug-in asks for, unless too much is waiting.
+fn put(out: &mpsc::SyncSender<Output>, output: Output) -> mlua::Result<()> {
+    out.try_send(output)
+        .map_err(|_| mlua::Error::runtime("asked for too much at once"))
+}
+
+/// A message to send, refused when Discord would for its length.
+fn message(channel: &str, content: String, reply: Option<String>) -> mlua::Result<Output> {
+    if head(&content, MESSAGE).len() < content.len() {
+        return Err(mlua::Error::runtime(format!(
+            "a message is at most {MESSAGE} characters"
+        )));
     }
+    Ok(Output::Send {
+        channel: short(channel),
+        content,
+        reply,
+    })
+}
+
+/// An id or an emoji as a plug-in gives it, no longer than one can be.
+fn short(text: &str) -> String {
+    head(text, 100).to_owned()
+}
+
+/// Whether `backcord.store` can keep `value`: tables no deeper than `depth`,
+/// and no more than `left` bytes, counting one table each time it's met.
+fn fits(value: &LuaValue, depth: usize, left: &mut usize) -> mlua::Result<()> {
+    let size = match value {
+        LuaValue::String(text) => text.as_bytes().len() + 16,
+        LuaValue::Table(_) => 128,
+        _ => 16,
+    };
+    *left = left
+        .checked_sub(size)
+        .ok_or_else(|| mlua::Error::runtime("too much to keep in backcord.store"))?;
+    if let LuaValue::Table(table) = value {
+        let Some(depth) = depth.checked_sub(1) else {
+            return Err(mlua::Error::runtime(
+                "tables too deep to keep in backcord.store",
+            ));
+        };
+        for pair in table.pairs::<LuaValue, LuaValue>() {
+            let (key, value) = pair?;
+            fits(&key, 0, left)?;
+            fits(&value, depth, left)?;
+        }
+    }
+    Ok(())
 }
 
 fn field(table: &Table, key: &str) -> String {
@@ -551,7 +875,7 @@ impl Vm {
         let folder = root.join(FOLDER).join(id);
         let code = std::fs::read_to_string(folder.join("main.lua"))
             .map_err(|error| format!("main.lua: {error}"))?;
-        let (outputs, heard) = mpsc::channel();
+        let (outputs, heard) = mpsc::sync_channel(ASKS);
         let deadline = Arc::new(Mutex::new(None));
         let lua = Lua::new();
         let made = Self::api(&lua, root, id, manifest, permissions, &outputs, &deadline);
@@ -582,7 +906,7 @@ impl Vm {
         id: &str,
         manifest: &Manifest,
         permissions: &[Permission],
-        outputs: &mpsc::Sender<Output>,
+        outputs: &mpsc::SyncSender<Output>,
         deadline: &Arc<Mutex<Option<Instant>>>,
     ) -> mlua::Result<()> {
         lua.set_memory_limit(MEMORY_LIMIT)?;
@@ -636,10 +960,13 @@ impl Vm {
                     if command.is_empty() || command.contains(char::is_whitespace) {
                         return Err(mlua::Error::runtime("a command's name is one word"));
                     }
+                    if head(&command, 100).len() < command.len() {
+                        return Err(mlua::Error::runtime("a command's name is too long"));
+                    }
                     let commands: Table = lua.named_registry_value("backcord_commands")?;
                     commands.set(command.as_str(), function)?;
-                    let _ = out.send(Output::Command(command, about.unwrap_or_default()));
-                    Ok(())
+                    let about = head(about.as_deref().unwrap_or_default(), LINE).to_owned();
+                    put(&out, Output::Command(command, about))
                 },
             )?,
         )?;
@@ -653,14 +980,16 @@ impl Vm {
                     Some(body) => (first, body),
                     None => (titled.clone(), first),
                 };
-                let _ = out.send(Output::Notify(title, body));
-                Ok(())
+                put(
+                    &out,
+                    Output::Notify(head(&title, 200).to_owned(), head(&body, LINE).to_owned()),
+                )
             })?,
         )?;
 
         let who = id.to_owned();
         let log = lua.create_function(move |_, values: Variadic<LuaValue>| {
-            let line: Vec<String> = values.iter().map(text_of).collect();
+            let line: Vec<String> = values.iter().take(100).map(text_of).collect();
             say(&who, &line.join(" "));
             Ok(())
         })?;
@@ -677,25 +1006,16 @@ impl Vm {
             "send",
             lua.create_function(move |_, (channel, content): (String, String)| {
                 needs(&allowed, Permission::Send)?;
-                let _ = out.send(Output::Send {
-                    channel,
-                    content,
-                    reply: None,
-                });
-                Ok(())
+                put(&out, message(&channel, content, None)?)
             })?,
         )?;
         let (out, allowed) = (outputs.clone(), perms.clone());
         api.set(
             "reply",
-            lua.create_function(move |_, (message, content): (Table, String)| {
+            lua.create_function(move |_, (to, content): (Table, String)| {
                 needs(&allowed, Permission::Send)?;
-                let _ = out.send(Output::Send {
-                    channel: field(&message, "channel_id"),
-                    content,
-                    reply: Some(field(&message, "id")),
-                });
-                Ok(())
+                let reply = Some(short(&field(&to, "id")));
+                put(&out, message(&field(&to, "channel_id"), content, reply)?)
             })?,
         )?;
         let (out, allowed) = (outputs.clone(), perms.clone());
@@ -703,12 +1023,14 @@ impl Vm {
             "react",
             lua.create_function(move |_, (message, emoji): (Table, String)| {
                 needs(&allowed, Permission::Send)?;
-                let _ = out.send(Output::React {
-                    channel: field(&message, "channel_id"),
-                    message: field(&message, "id"),
-                    emoji,
-                });
-                Ok(())
+                put(
+                    &out,
+                    Output::React {
+                        channel: short(&field(&message, "channel_id")),
+                        message: short(&field(&message, "id")),
+                        emoji: short(&emoji),
+                    },
+                )
             })?,
         )?;
 
@@ -720,15 +1042,18 @@ impl Vm {
                     let seconds = if repeat {
                         seconds.max(1.0)
                     } else {
-                        seconds.max(0.0)
+                        // At 0 a chain of them would keep a core busy.
+                        seconds.max(0.05)
                     };
                     let function = lua.create_registry_value(function)?;
-                    let _ = out.send(Output::Timer(
-                        function,
-                        Duration::from_secs_f64(seconds.min(86_400.0 * 30.0)),
-                        repeat,
-                    ));
-                    Ok(())
+                    put(
+                        &out,
+                        Output::Timer(
+                            function,
+                            Duration::from_secs_f64(seconds.min(86_400.0 * 30.0)),
+                            repeat,
+                        ),
+                    )
                 })?,
             )?;
         }
@@ -746,8 +1071,12 @@ impl Vm {
         storage.set(
             "get",
             lua.create_function(move |lua, key: String| {
-                let value = lock(&held).get(&key).cloned().unwrap_or(Value::Null);
-                lua.to_value(&value)
+                // Nil, not JSON's null, which Lua takes for true: plug-ins
+                // write `get("count") or 0`.
+                match lock(&held).get(&key).cloned() {
+                    None | Some(Value::Null) => Ok(LuaValue::Nil),
+                    Some(value) => lua.to_value(&value),
+                }
             })?,
         )?;
         let held = store;
@@ -757,23 +1086,30 @@ impl Vm {
                 let value: Value = if value.is_nil() {
                     Value::Null
                 } else {
+                    // Reading it has no limits of its own: a deep enough
+                    // table would end BACKCORD.
+                    fits(&value, STORE_DEPTH, &mut { STORE })?;
                     lua.from_value(value)?
                 };
                 let mut map = lock(&held);
-                if value.is_null() {
-                    map.remove(&key);
+                let removes = value.is_null();
+                let before = if removes {
+                    map.remove(&key)
                 } else {
-                    map.insert(key, value);
+                    map.insert(key.clone(), value)
+                };
+                let bytes = serde_json::to_vec(&*map).map_err(mlua::Error::external)?;
+                if !removes && bytes.len() > STORE {
+                    match before {
+                        Some(before) => map.insert(key, before),
+                        None => map.remove(&key),
+                    };
+                    return Err(mlua::Error::runtime("backcord.store is full"));
                 }
                 if let Some(parent) = kept.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }
-                serde_json::to_vec(&*map)
-                    .ok()
-                    .map(|bytes| std::fs::write(&kept, bytes))
-                    .transpose()
-                    .map_err(mlua::Error::external)?;
-                Ok(())
+                replace_file(&kept, &bytes).map_err(mlua::Error::external)
             })?,
         )?;
         api.set("store", storage)?;
@@ -851,7 +1187,7 @@ impl Vm {
                         &mut command,
                         0x0800_0000,
                     );
-                    command.output()
+                    output_within(&mut command, RUN_LIMIT)
                 })
                 .map_err(mlua::Error::external)?;
                 let answer = lua.create_table()?;
@@ -1076,7 +1412,7 @@ impl Vm {
             let words: Vec<&str> = args.split_whitespace().collect();
             context.set("words", words)?;
             let replies = lua
-                .app_data_ref::<mpsc::Sender<Output>>()
+                .app_data_ref::<mpsc::SyncSender<Output>>()
                 .map(|sender| sender.clone());
             if let Some(out) = replies {
                 let channel = channel.clone();
@@ -1084,12 +1420,7 @@ impl Vm {
                     "reply",
                     lua.create_function(move |_, content: String| {
                         needs(&allowed, Permission::Send)?;
-                        let _ = out.send(Output::Send {
-                            channel: channel.clone(),
-                            content,
-                            reply: None,
-                        });
-                        Ok(())
+                        put(&out, message(&channel, content, None)?)
                     })?,
                 )?;
             }
@@ -1097,6 +1428,16 @@ impl Vm {
         });
     }
 }
+
+/// Whether a file at the top of a plug-in's folder is what it's made of.
+fn own_code(name: &str) -> bool {
+    ["plugin.toml", "main.lua"]
+        .iter()
+        .any(|kept| name.eq_ignore_ascii_case(kept))
+}
+
+/// The most of a site's answer a plug-in gets.
+const LARGEST_ANSWER: usize = 16 << 20;
 
 /// Where a plug-in with Files may read and write: `written`, a path
 /// relative to its `folder` made of plain names (no `..`, root, drive or
@@ -1121,9 +1462,7 @@ fn inside(folder: &Path, written: &str, writing: bool) -> Result<PathBuf, String
     }
     if writing
         && let [only] = parts.as_slice()
-        && ["plugin.toml", "main.lua"]
-            .iter()
-            .any(|kept| only.eq_ignore_ascii_case(kept))
+        && own_code(only)
     {
         return Err(format!("{written}: a plug-in can't change its own {only}"));
     }
@@ -1140,6 +1479,16 @@ fn inside(folder: &Path, written: &str, writing: bool) -> Result<PathBuf, String
                 let real = path.canonicalize().map_err(|_| outside())?;
                 if !real.starts_with(&home) {
                     return Err(outside());
+                }
+                // Windows' short names ("PLUGIN~1.TOM") lead there too.
+                if writing
+                    && real.parent() == Some(home.as_path())
+                    && real
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(own_code)
+                {
+                    return Err(format!("{written}: a plug-in can't change its own files"));
                 }
             }
             // The rest doesn't exist yet: it's made where it's named.
@@ -1186,42 +1535,7 @@ impl Sites {
     }
 }
 
-/// Whether `address` is out on the internet: not this computer, the local
-/// network, link-local, multicast, reserved or documentation ranges.
-fn public(address: std::net::IpAddr) -> bool {
-    use std::net::IpAddr;
-    match address {
-        IpAddr::V4(v4) => {
-            let [a, b, c, _] = v4.octets();
-            !(v4.is_loopback()
-                || v4.is_private()
-                || v4.is_link_local()
-                || v4.is_broadcast()
-                || v4.is_documentation()
-                || v4.is_unspecified()
-                || v4.is_multicast()
-                || a == 0
-                || a >= 240
-                || (a == 100 && (64..128).contains(&b))
-                || (a == 192 && b == 0 && c == 0)
-                || (a == 198 && (18..20).contains(&b)))
-        }
-        IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                return public(IpAddr::V4(v4));
-            }
-            let first = v6.segments()[0];
-            !(v6.is_loopback()
-                || v6.is_unspecified()
-                || v6.is_multicast()
-                || (first & 0xfe00) == 0xfc00
-                || (first & 0xffc0) == 0xfe80
-                || (first == 0x2001 && v6.segments()[1] == 0x0db8)
-                // NAT64, which carries an IPv4 address inside.
-                || (first == 0x0064 && v6.segments()[1] == 0xff9b))
-        }
-    }
-}
+use backcord_discord::safe_fetch::public;
 
 /// Looks a listed site up, keeping only addresses on the internet, so a
 /// name that leads to this computer or the local network reaches nothing.
@@ -1246,8 +1560,21 @@ impl reqwest::dns::Resolve for Sites {
     }
 }
 
+/// Why a plug-in's request isn't made, if so: with a proxy or tunnel on it
+/// would go around it, as a plug-in's own check of where a name leads is
+/// made on this computer.
+fn around_proxy(proxied: bool) -> Result<(), String> {
+    if proxied {
+        return Err(
+            "plug-ins can't reach the internet while BACKCORD's proxy or tunnel is on".to_owned(),
+        );
+    }
+    Ok(())
+}
+
 /// An HTTP request for a plug-in: status and body. With `sites`, only to
-/// them, through no proxy, following a redirect only to them too.
+/// them, following a redirect only to them too. None while a proxy or tunnel
+/// is on.
 fn http_request(
     method: &str,
     url: &str,
@@ -1255,6 +1582,7 @@ fn http_request(
     body: Option<String>,
     sites: Option<&Sites>,
 ) -> Result<(u16, String), String> {
+    around_proxy(backcord_discord::net::proxied())?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -1285,10 +1613,16 @@ fn http_request(
         if let Some(body) = body {
             request = request.body(body);
         }
-        let answer = request.send().await.map_err(|error| error.to_string())?;
+        let mut answer = request.send().await.map_err(|error| error.to_string())?;
         let status = answer.status().as_u16();
-        let text = answer.text().await.map_err(|error| error.to_string())?;
-        Ok((status, text))
+        let mut body = Vec::new();
+        while let Some(part) = answer.chunk().await.map_err(|error| error.to_string())? {
+            if body.len() + part.len() > LARGEST_ANSWER {
+                return Err("the answer is too large".to_owned());
+            }
+            body.extend_from_slice(&part);
+        }
+        Ok((status, String::from_utf8_lossy(&body).into_owned()))
     })
 }
 
@@ -1338,6 +1672,7 @@ impl Host {
     fn take(&mut self, input: Input) {
         match input {
             Input::Gateway(name, data) => {
+                PENDING.fetch_sub(1, Ordering::Relaxed);
                 for (id, vm) in &mut self.vms {
                     vm.gateway(id, &name, &data);
                 }
@@ -1504,15 +1839,28 @@ impl Host {
                 match output {
                     Output::Command(name, about) => {
                         vm.commands.retain(|(own, _)| *own != name);
-                        vm.commands.push((name, about));
+                        if vm.commands.len() < COMMANDS {
+                            vm.commands.push((name, about));
+                        } else {
+                            say(id, "a command left out: more than 200");
+                        }
                         commands_changed = true;
+                    }
+                    Output::Timer(function, ..) if vm.timers.len() >= TIMERS => {
+                        say(id, "a timer left out: more than 1000 at once");
+                        let _ = vm.lua.remove_registry_value(function);
                     }
                     Output::Timer(function, after, repeat) => vm.timers.push(Timer {
                         function,
                         due: Instant::now() + after,
                         every: repeat.then_some(after),
                     }),
-                    Output::Notify(title, body) => lock(&ALERTS).push((title, body)),
+                    Output::Notify(title, body) => {
+                        let mut alerts = lock(&ALERTS);
+                        if alerts.len() < WAITING_ALERTS {
+                            alerts.push((title, body));
+                        }
+                    }
                     send @ (Output::Send { .. } | Output::React { .. }) => {
                         let now = Instant::now();
                         while vm
@@ -1572,6 +1920,23 @@ impl Host {
     }
 
     fn deliver(&mut self, id: &str, send: Output) {
+        // They're put in the address asked with the account's token: anything
+        // but an id could lead to another of Discord's.
+        let ids = match &send {
+            Output::Send { channel, reply, .. } => [Some(channel), reply.as_ref()],
+            Output::React {
+                channel, message, ..
+            } => [Some(channel), Some(message)],
+            _ => [None, None],
+        };
+        if !ids
+            .into_iter()
+            .flatten()
+            .all(|id| backcord_discord::mr4_rest::is_snowflake(id))
+        {
+            say(id, "not sent: the channel's or message's id isn't one");
+            return;
+        }
         // The linked account is read each time: after a switch plug-ins
         // send as the new one, and after an unlink as none.
         match backcord_discord::token::load() {
@@ -1636,6 +2001,37 @@ mod tests {
             ..Manifest::default()
         };
         Vm::start(root.path(), "test", &manifest, permissions)
+    }
+
+    #[test]
+    fn a_program_gives_its_output_and_one_that_never_ends_is_stopped() {
+        let shell = |line: &str| {
+            let (program, flag) = if cfg!(windows) {
+                ("cmd", "/C")
+            } else {
+                ("sh", "-c")
+            };
+            let mut command = std::process::Command::new(program);
+            command.args([flag, line]);
+            command
+        };
+        let output = output_within(&mut shell("echo ciao"), RUN_LIMIT).unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "ciao");
+
+        let mut waits = if cfg!(windows) {
+            let mut ping = std::process::Command::new(crate::system_program::system("ping.exe"));
+            ping.args(["-n", "30", "127.0.0.1"]);
+            ping
+        } else {
+            let mut sleep = std::process::Command::new("sleep");
+            sleep.arg("30");
+            sleep
+        };
+        let started = Instant::now();
+        let error = output_within(&mut waits, Duration::from_millis(200)).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(20));
     }
 
     #[test]
@@ -1724,6 +2120,86 @@ mod tests {
         }
     }
 
+    /// What it asks for in one call, says and keeps stays within bounds; a
+    /// table too deep to keep is an error, not the end of BACKCORD.
+    #[test]
+    fn what_a_plugin_asks_and_keeps_is_bounded() {
+        let started = plugin(
+            r#"
+            assert(not pcall(function() while true do backcord.notify("x") end end))
+            local deep = {}
+            for _ = 1, 100000 do deep = {deep} end
+            assert(not pcall(backcord.store.set, "deep", deep))
+            backcord.store.set("kept", {a = {1, 2}})
+            assert(not pcall(backcord.store.set, "big", string.rep("x", 17 * 1024 * 1024)))
+            assert(backcord.store.get("kept").a[2] == 2)
+            assert(backcord.store.get("big") == nil)
+            assert((backcord.store.get("count") or 0) + 1 == 1)
+            "#,
+            &[],
+        );
+        assert!(started.is_ok(), "{:?}", started.err());
+        let error = plugin(
+            r#"backcord.send("1", string.rep("x", 4001))"#,
+            &[Permission::Send],
+        )
+        .err()
+        .unwrap();
+        assert!(error.contains("4000 characters"), "{error}");
+        // The same table met twice in each of forty: a trillion once copied.
+        let lua = Lua::new();
+        let wide: LuaValue = lua
+            .load("local wide = 1 for _ = 1, 40 do wide = {wide, wide} end return wide")
+            .eval()
+            .unwrap();
+        assert!(fits(&wide, STORE_DEPTH, &mut 100_000).is_err());
+        assert_eq!(head("caffè e latte", 5), "caffè");
+        assert_eq!(head("caffè", 5), "caffè");
+    }
+
+    #[test]
+    fn a_zip_brings_only_plain_files_inside() {
+        assert_eq!(plain_path("./a\\b.txt").as_deref(), Some("a/b.txt"));
+        assert_eq!(plain_path("a/b/").as_deref(), Some("a/b"));
+        for refused in [
+            "",
+            "/a",
+            "../a",
+            "a/../b",
+            "C:/a",
+            "main.lua.",
+            "a:b",
+            "a//b",
+        ] {
+            assert_eq!(plain_path(refused), None, "{refused}");
+        }
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("plugin.zip");
+        let options = zip::write::SimpleFileOptions::default();
+        let made = |link: bool| {
+            use std::io::Write as _;
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            for (name, text) in [("d/plugin.toml", "name = 'Dado'"), ("d/main.lua", "-- d")] {
+                zip.start_file(name, options).unwrap();
+                zip.write_all(text.as_bytes()).unwrap();
+            }
+            if link {
+                zip.add_symlink("d/data", "/etc", options).unwrap();
+            }
+            zip.finish().unwrap();
+        };
+        let plugins = root.path().join(FOLDER);
+        made(true);
+        assert!(install_into(&plugins, &path).is_err());
+        assert!(!plugins.join("dado").exists());
+        made(false);
+        assert_eq!(install_into(&plugins, &path).unwrap(), "dado");
+        assert_eq!(
+            std::fs::read_to_string(plugins.join("dado/main.lua")).unwrap(),
+            "-- d"
+        );
+    }
+
     /// Installing from the plugin.toml inside the installed folder keeps it,
     /// and a plug-in in a folder named by hand is still found to remove.
     #[test]
@@ -1748,6 +2224,39 @@ mod tests {
         for refused in ["", ".", "..", "../x", "a/b", "missing"] {
             assert_eq!(plugin_folder(&plugins, refused), None, "{refused}");
         }
+    }
+
+    /// Installed over another of its name, it takes its place whole, and
+    /// nothing is left beside the plug-ins.
+    #[test]
+    fn installing_over_a_plugin_replaces_it() {
+        let root = tempfile::tempdir().unwrap();
+        let plugins = root.path().join(FOLDER);
+        let source = root.path().join("source");
+        std::fs::create_dir_all(source.join("sounds")).unwrap();
+        std::fs::write(source.join("plugin.toml"), "name = \"Dado\"\n").unwrap();
+        for code in ["-- one", "-- two"] {
+            std::fs::write(source.join("main.lua"), code).unwrap();
+            assert_eq!(install_into(&plugins, &source).unwrap(), "dado");
+            let kept = std::fs::read_to_string(plugins.join("dado/main.lua")).unwrap();
+            assert_eq!(kept, code);
+        }
+        assert!(plugins.join("dado/sounds").is_dir());
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 2);
+        // What it kept goes when it's removed, and only its own.
+        let data = root.path().join("plugin-data");
+        std::fs::create_dir_all(&data).unwrap();
+        for name in ["dado.json", "other.json"] {
+            std::fs::write(data.join(name), "{}").unwrap();
+        }
+        forget_kept(&plugins, "dado");
+        assert!(!data.join("dado.json").exists() && data.join("other.json").exists());
+    }
+
+    #[test]
+    fn a_plug_in_never_goes_around_the_proxy() {
+        assert!(around_proxy(false).is_ok());
+        assert!(around_proxy(true).is_err_and(|why| why.contains("proxy or tunnel")));
     }
 
     /// Network: only the sites listed, and never this computer or the

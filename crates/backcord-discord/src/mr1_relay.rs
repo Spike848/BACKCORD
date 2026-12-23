@@ -59,6 +59,30 @@ pub fn set(mode: Mode, server: Option<String>) {
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = (mode, server);
 }
 
+/// What [`set`] last set, as words a stream's worker is started with.
+pub(crate) fn setting() -> (&'static str, Option<String>) {
+    let (mode, server) = SETTING
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let mode = match mode {
+        Mode::Off => "off",
+        Mode::Fallback => "fallback",
+        Mode::Only => "only",
+    };
+    (mode, server)
+}
+
+/// Sets what [`setting`] gave.
+pub(crate) fn set_from(mode: &str, server: Option<String>) {
+    let mode = match mode {
+        "fallback" => Mode::Fallback,
+        "only" => Mode::Only,
+        _ => Mode::Off,
+    };
+    set(mode, server);
+}
+
 /// What the last call's connection did with the relay, in a sentence.
 pub fn last() -> Option<String> {
     LAST.lock()

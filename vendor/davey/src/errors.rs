@@ -113,6 +113,9 @@ pub enum ProcessProposalsError {
   CredentialContentConvertFailed(TryFromSliceError),
   #[error("unexpected user in add proposal: {0}")]
   UnexpectedUser(u64),
+  /// BACKCORD: DAVE only adds and removes members.
+  #[error("proposal neither adds nor removes a member")]
+  UnexpectedProposalType,
   #[error("failed to store pending proposal: {0}")]
   StorePendingProposalFailed(MemoryStorageError),
   #[error("processed message was not a proposal")]
@@ -125,6 +128,16 @@ pub enum ProcessProposalsError {
   RemovingPendingCommitFailed(MemoryStorageError),
   #[error("failed to commit to pending proposals: {0}")]
   CommitToPendingProposalsFailed(CommitToPendingProposalsError<MemoryStorageError>),
+}
+
+/// BACKCORD: what makes the members a commit or a welcome leaves a group with
+/// invalid. See [Client Commit Validity](https://daveprotocol.com/#client-commit-validity).
+#[derive(Error, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InvalidMembers {
+  #[error("user {0} is in it more than once")]
+  DuplicateUser(u64),
+  #[error("a member's credential isn't a user id")]
+  MalformedCredential,
 }
 
 #[derive(Error, Debug)]
@@ -143,6 +156,9 @@ pub enum ProcessWelcomeError {
   ExpectedOneExternalSender,
   #[error("expected same external sender in welcome as currently set")]
   UnexpectedExternalSender,
+  /// BACKCORD: see [`InvalidMembers`].
+  #[error("the welcome's group isn't valid: {0}")]
+  InvalidMembers(#[from] InvalidMembers),
   #[error("failed to delete pending group: {0}")]
   DeletingPendingGroupFailed(MemoryStorageError),
   #[error("failed to update ratchets: {0}")]
@@ -169,6 +185,12 @@ pub enum ProcessCommitError {
   ProcessingMessageFailed(#[from] ProcessMessageError<MemoryStorageError>),
   #[error("processed message was not a staged commit")]
   ProcessedMessageNotStagedCommit,
+  /// BACKCORD: every proposal of a commit must have been announced before it.
+  #[error("the commit carries a proposal that wasn't announced")]
+  UnannouncedProposal,
+  /// BACKCORD: see [`InvalidMembers`].
+  #[error("the commit's group isn't valid: {0}")]
+  InvalidMembers(#[from] InvalidMembers),
   #[error("failed to update ratchets: {0}")]
   UpdatingRatchetsFailed(#[from] UpdateRatchetsError),
 }

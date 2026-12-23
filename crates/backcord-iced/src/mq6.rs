@@ -245,19 +245,8 @@ fn played(voice: &voice::State, echo: &voice::Echo) -> Played {
 /// A name for a sound's file from its `title`, without what a file's name
 /// can't hold, and with the ending its `bytes` are: Ogg or MP3.
 pub fn file_name(title: &str, bytes: &[u8]) -> String {
-    let name: String = title
-        .chars()
-        .map(|c| {
-            if c.is_control() || r#"\/:*?"<>|"#.contains(c) {
-                '_'
-            } else {
-                c
-            }
-        })
-        .take(80)
-        .collect();
-    let name = name.trim().trim_matches('.');
-    let name = if name.is_empty() { "sound" } else { name };
+    let title: String = title.chars().take(80).collect();
+    let name = backcord_core::saved_files::safe_name(&title, "sound");
     let ending = if bytes.starts_with(b"OggS") {
         "ogg"
     } else {
@@ -286,7 +275,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     return Ok(None);
                 };
                 let path = file.path().to_owned();
-                std::fs::write(&path, bytes)
+                backcord_core::saved_files::write(&path, bytes)
                     .map(|()| Some(path.display().to_string()))
                     .map_err(|_| "Could not write the file. Choose another folder.".to_owned())
             },

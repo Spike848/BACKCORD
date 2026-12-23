@@ -522,6 +522,7 @@ fn a_channels_management_choices_ask_first() {
             | backcord_core::backcord_discord::ready::permission::CREATE_INSTANT_INVITE,
         |_, _| {},
     );
+    app.client.gone = true;
     open_place(&mut app, GENERAL, Point::new(100.0, 100.0), false);
     let delete = index(&app, "Delete channel");
     let _ = app.update(Message::Menu(crate::menus::Event::Choose(delete)));
@@ -574,6 +575,7 @@ fn a_servers_top_shows_its_boost_goal_and_events_as_discords_does() {
         server.boosts = 7;
         server.events = std::sync::Arc::new(ready::scheduled_events(&serde_json::json!([
             {"id": "1", "name": "Movie night", "status": 2,
+             "description": "Bring **snacks**",
              "scheduled_start_time": "2026-11-14T20:00:00+00:00",
              "entity_metadata": {"location": "Lounge"}},
             {"id": "2", "name": "Over", "status": 3,
@@ -583,8 +585,8 @@ fn a_servers_top_shows_its_boost_goal_and_events_as_discords_does() {
     app.client
         .dispatch(Action::Navigate(Navigation::Server(SERVER.into())));
     let _ = app.sync();
-    assert!(!shows(&app, "Boost Goal"), "BACKCORD shows no boost goal");
-    assert!(shows(&app, "1 Event"));
+    assert!(shows(&app, "Boost Goal") && shows(&app, "7/14 Boosts"));
+    assert!(shows(&app, "1 Event") && shows(&app, "Server Boosts"));
     interact(&mut app, |ui| {
         ui.click("1 Event").expect("the events row");
     });
@@ -593,6 +595,7 @@ fn a_servers_top_shows_its_boost_goal_and_events_as_discords_does() {
     for words in [
         "Movie night",
         "Happening now",
+        "Bring snacks",
         "Lounge",
         "Interested",
         "Share",
@@ -748,6 +751,142 @@ fn a_community_without_events_says_so_and_a_server_without_a_bar_shows_none() {
     });
     assert!(shows(&app, "No upcoming events") || shows(&app, "Loading..."));
     assert!(shows(&app, "Create Event"));
+}
+
+/// The keys of the rows over a server's channels.
+fn lead(app: &App) -> Vec<String> {
+    let rows = &app.sidebar.rows;
+    let end = rows
+        .iter()
+        .position(|row| *row == crate::sidebar::SideRow::LeadEnd)
+        .expect("the line over the channels");
+    rows[..end]
+        .iter()
+        .map(crate::sidebar::SideRow::key)
+        .collect()
+}
+
+#[test]
+fn a_servers_top_lists_what_this_account_may_open() {
+    use backcord_core::backcord_discord::ready::permission;
+    let open = |extra, community, onboarding| {
+        let (mut app, folder) = discord_server(extra, |server, _| {
+            server.community = community;
+            server.onboarding = onboarding;
+        });
+        app.client
+            .dispatch(Action::Navigate(Navigation::Server(SERVER.into())));
+        let _ = app.sync();
+        (app, folder)
+    };
+    let (plain, _plain_folder) = open(0, false, false);
+    assert_eq!(lead(&plain), ["lead-space", "server-boosts"]);
+    let (community, _community_folder) = open(0, true, false);
+    assert_eq!(lead(&community), ["lead-space", "browse", "server-boosts"]);
+    let (mut full, _full_folder) = open(
+        permission::BAN_MEMBERS | permission::CREATE_EVENTS,
+        true,
+        true,
+    );
+    assert_eq!(
+        lead(&full),
+        [
+            "lead-space",
+            "events",
+            "channels-roles",
+            "server-members",
+            "server-boosts"
+        ]
+    );
+    // The keys reach them as they do the channels.
+    let keyed = super::keyed(&full);
+    assert!(keyed.iter().any(|(words, ..)| words == "Server Boosts"));
+    // Members opens on its page of the server's settings.
+    let _ = full.update(Message::Side(crate::sidebar::Event::Members));
+    let settings = full.client.state().server_settings.as_ref();
+    assert_eq!(
+        settings.map(|settings| settings.section),
+        Some(backcord_core::chat::SettingsSection::Members)
+    );
+}
+
+/// A narrow sidebar cuts a label of its top short; wrapped, it ran over
+/// the rows beside it.
+#[test]
+fn a_narrow_sidebar_keeps_its_tops_labels_on_one_line() {
+    let may = ready::permission::KICK_MEMBERS | ready::permission::CREATE_EVENTS;
+    let (mut app, _folder) = discord_server(may, |server, _| {
+        server.community = true;
+        server.onboarding = true;
+    });
+    app.client
+        .dispatch(Action::Navigate(Navigation::Server(SERVER.into())));
+    let _ = app.sync();
+    let mut tall = |width: f32| {
+        app.layout.sidebar_width = Some(width);
+        let mut ui = Simulator::with_size(Settings::default(), app.shell.frame, app.view());
+        let mut found = None;
+        let _ = ui.find(|candidate: Candidate<'_>| {
+            // Cut short, it ends in "…".
+            if let Candidate::Text {
+                content,
+                visible_bounds: Some(bounds),
+                ..
+            } = candidate
+                && content.starts_with("Channels")
+            {
+                found = Some(bounds.height);
+            }
+            None::<()>
+        });
+        found.expect("its row")
+    };
+    assert_eq!(tall(180.0), tall(380.0));
+}
+
+#[test]
+fn the_boost_goal_opens_server_boost_and_the_preview_has_none() {
+    let (mut app, _folder) = discord_server(0, |server, _| {
+        server.boost_bar = true;
+        server.boosts = 31;
+    });
+    app.client
+        .dispatch(Action::Navigate(Navigation::Server(SERVER.into())));
+    let _ = app.sync();
+    assert!(shows(&app, "31 Boosts"), "no goal is left");
+    interact(&mut app, |ui| {
+        ui.click("Boost Goal").expect("the bar");
+    });
+    assert_eq!(
+        app.win.settings_section,
+        crate::settings::Section::ServerBoost
+    );
+    let (preview, _preview_folder) = preview();
+    assert!(!shows(&preview, "Boost Goal") && !shows(&preview, "Server Boosts"));
+}
+
+#[test]
+fn a_moving_banner_plays_for_as_long_as_its_server_shows() {
+    let still = "https://cdn.example/banners/10/a_77.webp?size=600";
+    let (mut app, _folder) = discord_server(0, |server, _| {
+        server.banner = Some(still.into());
+    });
+    app.client
+        .dispatch(Action::Navigate(Navigation::Server(SERVER.into())));
+    let _ = app.sync();
+    let moving = backcord_core::chat::moving_banner(still).expect("it moves");
+    let picture = super::animated_emoji();
+    let at = picture.clone();
+    super::change(&mut app, move |state| {
+        state.pictures.insert(moving, at);
+    });
+    // With nothing under the pointer, and long after it opened.
+    app.pointed.side = None;
+    app.sidebar.opened -= std::time::Duration::from_secs(60);
+    super::redraw(&app);
+    let address = std::sync::Arc::as_ptr(&picture) as usize;
+    let keys = app.win.pictures.players.keys();
+    assert!(keys.iter().any(|key| key.0 == address));
 }
 
 #[test]
@@ -1464,7 +1603,6 @@ fn a_messages_menu_folds_its_rarer_rows_and_its_pictures() {
             can_react: true,
             can_reply: true,
             can_pin: true,
-            can_delete: true,
             reactions: vec![Reaction {
                 key: "👍".into(),
                 count: 1,
@@ -1478,12 +1616,15 @@ fn a_messages_menu_folds_its_rarer_rows_and_its_pictures() {
                 dimensions: Some((40, 30)),
                 preview: None,
                 preview_failed: false,
+                placeholder: None,
+                shown_size: None,
                 placement: backcord_core::chat::Placement::Message,
                 gif: None,
                 spoiler: false,
                 video: false,
                 url: Some("https://cdn.example.org/a.png".into()),
                 description: None,
+                ..Default::default()
             }],
             ..Default::default()
         })]);

@@ -508,6 +508,17 @@ fn a_discord_dms_menu_manages_its_person_and_notifications() {
         app.dispatch(Action::CloseDm(dm.into())).as_slice(),
         [Effect::Backend(Command::Discord(DiscordCommand::CloseDm { room }))] if room == dm
     ));
+    // Its pin goes once Discord closed it, not if it didn't.
+    app.apply(Event::Removed {
+        place: dm.into(),
+        result: Err("Could not close the DM: no".into()),
+    });
+    assert_eq!(app.state.pinned, [dm]);
+    assert!(app.state.notice.is_some());
+    app.apply(Event::Removed {
+        place: dm.into(),
+        result: Ok(()),
+    });
     assert!(app.state.pinned.is_empty());
 
     // Folders: a new one takes both DMs; a DM is in one place at a time.
@@ -577,6 +588,16 @@ fn a_discord_dms_menu_manages_its_person_and_notifications() {
         app.dispatch(Action::AnswerPerson("early".into()))
             .is_empty(),
         "not before the note is here"
+    );
+    app.apply(Event::Note {
+        user: "2".into(),
+        result: Err("503".into()),
+    });
+    let dialog = app.state.person_dialog.as_ref().unwrap();
+    assert!(dialog.error.is_some() && dialog.text.is_none());
+    assert!(
+        app.dispatch(Action::AnswerPerson(String::new())).is_empty(),
+        "nor over one that didn't load"
     );
     app.apply(Event::Note {
         user: "2".into(),

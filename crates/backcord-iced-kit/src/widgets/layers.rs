@@ -23,6 +23,8 @@ pub struct Place<'a, M> {
     at: Point,
     margin: f32,
     anchor: Anchor,
+    /// The height it's placed for, however short its child still is.
+    reserve: f32,
     beside: Option<Beside<'a, M>>,
 }
 
@@ -65,8 +67,16 @@ impl<'a, M> Place<'a, M> {
             at,
             margin,
             anchor: Anchor::Corner,
+            reserve: 0.0,
             beside: None,
         }
+    }
+
+    /// Places a child at its corner as if it were at least `height` tall,
+    /// so one that grows as its content comes doesn't move up.
+    pub fn reserve(mut self, height: f32) -> Self {
+        self.reserve = height;
+        self
     }
 
     pub fn anchor(mut self, anchor: Anchor) -> Self {
@@ -134,7 +144,10 @@ impl<M> Widget<M, Theme, Renderer> for Place<'_, M> {
             .min(room.width - size.width - self.margin)
             .max(self.margin);
         let y = match self.anchor {
-            Anchor::Corner => self.at.y.min(room.height - size.height - self.margin),
+            Anchor::Corner => self
+                .at
+                .y
+                .min(room.height - size.height.max(self.reserve) - self.margin),
             Anchor::Pointer if self.at.y + size.height <= room.height - self.margin => self.at.y,
             // Above it, kept inside the window where it fits neither way.
             Anchor::Pointer if self.at.y - size.height - POINTER_GAP >= self.margin => {
@@ -448,6 +461,11 @@ impl<M> Hooks<M> for Corner {
         child: &mut dyn FnMut(&mut Renderer),
     ) {
         use iced::advanced::Renderer as _;
-        renderer.with_layer(at.child.expand(CORNER_SHADOW), |renderer| child(renderer));
+        // A layer's clip replaces the one around it, so it keeps to what the
+        // list it's in shows: a bar over the topmost row isn't drawn over
+        // the header, where the pointer couldn't reach it.
+        if let Some(shown) = at.child.expand(CORNER_SHADOW).intersection(&at.viewport) {
+            renderer.with_layer(shown, |renderer| child(renderer));
+        }
     }
 }

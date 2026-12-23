@@ -1,4 +1,4 @@
-//! Privacy & Safety's "How Discord Uses My Data" and the email settings
+//! Data & Privacy ("How Discord Uses My Data") and the email settings
 //! of Notifications, on the Discord account: the data request with its
 //! choice of what to include, what Discord says of the last one, the
 //! consents to use data to improve and to personalize Discord, and the
@@ -51,8 +51,17 @@ impl Settings {
 }
 
 impl<'a> Page<'a> {
-    /// Privacy & Safety's data section, after its other groups.
-    pub(in crate::settings) fn data_usage_parts(self) -> Vec<Element<'a, Message>> {
+    /// Data & Privacy: what Discord does with the account's data.
+    pub(in crate::settings) fn data_privacy_page(self) -> Element<'a, Message> {
+        let mut parts = vec![form::title(self.cx.look.theme, tr("Data & Privacy"))];
+        match self.needs_discord() {
+            Some(note) => parts.push(note),
+            None => parts.extend(self.data_usage_parts()),
+        }
+        form::page(parts)
+    }
+
+    fn data_usage_parts(self) -> Vec<Element<'a, Message>> {
         let theme = self.cx.look.theme;
         let look = self.cx.look;
         let state = self.cx.state;
@@ -275,7 +284,7 @@ impl<'a> Page<'a> {
                     Some(message(DataInput::LoadEmail)),
                 ),
             )),
-            (None, None) => parts.push(form::note(theme, tr("Loading..."))),
+            (None, None) => parts.push(form::coming(theme, tr("Loading..."))),
         }
         if let Some(error) = &data.error {
             parts.push(form::error(theme, t(error.clone())).into());

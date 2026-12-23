@@ -4,10 +4,10 @@
 //! and, when a person presses Update and restart, install it ([`install`]).
 //! The decisions are pure functions of the release list, this build and where
 //! its program sits, so tests cover them without a network. [`check`] is the
-//! one small request when a person turns the check on or presses Check now.
+//! one small request it makes as BACKCORD starts and every six hours, unless
+//! a person turned the check off, and when they press Check now.
 //!
-//! The check is off until it's turned on: BACKCORD makes no request of its own
-//! to GitHub otherwise, and it installs only what a person asked for. See
+//! It installs only what a person asked for. See
 //! docs/packaging.md.
 
 use std::cmp::Ordering;
@@ -451,31 +451,65 @@ pub fn source() -> Source {
 
 /// The client every request here uses: the program's name and version, no
 /// cookies, HTTPS only, and the same process-wide TLS provider the other
-/// connections install. A download that stops for a minute is given up.
+/// connections install, through Security's proxy and encrypted DNS. A
+/// download that stops for a minute is given up.
 pub(crate) fn client() -> Result<reqwest::Client, String> {
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    reqwest::Client::builder()
+    backcord_core::backcord_discord::net::https_client()
         .user_agent(concat!("BACKCORD/", env!("CARGO_PKG_VERSION")))
-        .https_only(true)
         .connect_timeout(std::time::Duration::from_secs(20))
         .read_timeout(std::time::Duration::from_secs(60))
         .build()
         .map_err(|error| error.to_string())
 }
 
+/// What About says when GitHub can't be reached, keeps this network
+/// waiting, or answers with anything else but what was asked.
+const OUT_OF_REACH: &str = "Can't reach GitHub. Check your connection, then try again.";
+const LIMITED: &str = "GitHub is limiting requests from this network. Try again in an hour.";
+const TROUBLE: &str = "GitHub is having problems. Try again later.";
+
+/// A failed request in plain words; what the library says of it goes to
+/// the log.
+pub(crate) fn plain(error: reqwest::Error) -> String {
+    let status = error.status().map(|status| status.as_u16());
+    tracing::warn!(error = %error.without_url(), "a request to GitHub failed");
+    words_for(status).to_owned()
+}
+
+/// The words for the status GitHub answered with, or for no answer, or one
+/// cut short.
+fn words_for(status: Option<u16>) -> &'static str {
+    match status {
+        None => OUT_OF_REACH,
+        Some(403 | 429) => LIMITED,
+        Some(_) => TROUBLE,
+    }
+}
+
 /// Asks GitHub for the releases: one request, with no account or identifier
 /// beyond the program's name and version.
 pub async fn check() -> Result<Vec<Release>, String> {
-    let response = client()?
+    /// The most the list may be; GitHub's is a fraction of it.
+    const MOST: usize = 16 << 20;
+    let mut response = client()?
         .get(RELEASES)
         .header("Accept", "application/vnd.github+json")
         .timeout(std::time::Duration::from_secs(20))
         .send()
         .await
         .and_then(|response| response.error_for_status())
-        .map_err(|error| error.without_url().to_string())?;
-    let body = response.bytes().await.map_err(|error| error.to_string())?;
-    parse_releases(&body).map_err(|error| error.to_string())
+        .map_err(plain)?;
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(plain)? {
+        if body.len() + chunk.len() > MOST {
+            return Err("GitHub's list of releases is too large to be right.".into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    parse_releases(&body).map_err(|error| {
+        tracing::warn!(%error, "GitHub's list of releases doesn't read");
+        TROUBLE.to_owned()
+    })
 }
 
 #[cfg(test)]
@@ -494,6 +528,15 @@ mod tests {
             assets: Vec::new(),
             notes: String::new(),
         }
+    }
+
+    #[test]
+    fn a_failed_request_says_what_to_do() {
+        assert_eq!(words_for(None), OUT_OF_REACH);
+        assert_eq!(words_for(Some(403)), LIMITED);
+        assert_eq!(words_for(Some(429)), LIMITED);
+        assert_eq!(words_for(Some(404)), TROUBLE);
+        assert_eq!(words_for(Some(503)), TROUBLE);
     }
 
     #[test]

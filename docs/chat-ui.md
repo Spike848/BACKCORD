@@ -3,9 +3,10 @@
 The chat window for Matrix and Discord, laid out after Discord's client.
 Matrix messages are sent through the SDK's Markdown feature, and the window
 lays formatted text out itself (`crates/backcord-iced/src/markdown.rs`).
-`pulldown-cmark` reads Markdown there, and in `backcord-core` for links,
-spoilers, reply snippets and notification text (`links.rs`, `spoiler.rs`,
-`chat.rs`). `image` decodes pictures within bounds, and `rfd` opens native
+It reads Markdown by Discord's rules there, as `backcord-core` does for
+blocks, code, links and spoilers (`blocks.rs`, `links.rs`, `spoiler.rs`);
+`pulldown-cmark` reads it for reply snippets and notification text
+(`chat.rs`). `image` decodes pictures within bounds, and `rfd` opens native
 file dialogs.
 
 ## Try it
@@ -196,9 +197,8 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   message text and 48px in the large text a message of emoji alone shows, and
   the composer shows a Unicode emoji as its picture too, since each glyph
   also answers to the emoji's own code point. A `:shortcode:` sent without
-  taking its
-  completion draws as its emoji. A link is underlined only while the pointer is
-  on it, as in Discord's client. An emoji is a link, but one whose text is the
+  taking its completion goes out as its emoji. A link is underlined only
+  while the pointer is on it, as in Discord's client. An emoji is a link, but one whose text is the
   picture alone is never underlined: the line would show across the bottom of
   it. Clicking one opens its card, 288px wide and opening
   below it: its name such as `:sob:`, a line saying what it is, and, for a
@@ -271,7 +271,7 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   question, "Delete Messages", or under Shift at once, and Deselect all. A click without Ctrl on a
   message, Escape, a right click on a message not picked or any of the
   menu's rows lets go of them; another channel's no longer count.
-- The Dynamic Island (`island.rs`), off unless Appearance's "Dynamic
+- The Dynamic Island (`island.rs`), off unless Themes' "Dynamic
   Island" turns it on: a pill at the top of the window, over the call's
   layers and under popups and Settings, while this account is in a call
   (with no Spotify linked too) or while a Spotify linked with "Display
@@ -283,7 +283,7 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   channel and how it's connected). Spotify's buttons go to the player
   through the token Discord lends (`spotify.rs`): Spotify only lets a
   Premium account be played and paused from elsewhere, and a refusal
-  changes nothing. Appearance sets its style, Glass (tinted, its opacity
+  changes nothing. Themes sets its style, Glass (tinted, its opacity
   chosen, a thin reflecting edge) or OLED (pure black, a sharp grey edge),
   the glow's intensity, speed and colour (the theme's accent unless
   chosen), the text's and icons' colour (white unless chosen), the corners'
@@ -391,21 +391,20 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   screen either side, and a scroll that brings one in hands it the element of
   one that went out. See
   [Discord](discord/messages.md#stickers).
-- GIFs, animated emoji, stickers and the picker's tiles play only while
-  BACKCORD's window has the focus, as in Discord: on another screen they hold
-  still on the frame they were showing, and go on from there when the
-  window has the focus again. Animated emoji stop too when nobody has
-  touched the window for 15 seconds and while it is minimised, and go on
-  from the frame they stopped on. Settings' "Play GIFs, emoji and stickers",
-  at Always, plays them unfocused, but not while minimised, and at Never
-  keeps them all still. An animated custom emoji plays wherever Markdown
+- GIFs, animated emoji, stickers, the picker's tiles and everything else
+  that moves (avatars, decorations, nameplates, effects, banners) play for
+  as long as they're in sight, whether or not the window has the focus or the
+  pointer is on them. They stop while the window is minimised, under a
+  screen over the whole window, and with Reduce motion on. Settings' "Play
+  GIFs, emoji and stickers" is at Always until another is chosen: while the
+  window has the focus, never, or only in the message under the pointer. An animated custom emoji plays wherever Markdown
   shows it (message text, a reply's quote, an embed, a bio, the topic's
   card, a search's results), in its reaction, in the quick reactions over a
   message and in its menu, in the emoji picker's grid, at its foot for the
   one pointed at, and on its card, in the `:` suggestions, in a voice
-  channel's status, on a profile's custom status and activity, and in a
-  member list's status for the row under the pointer, as Discord plays
-  them; the picker's rail shows its first frame. Only those in view play, an emoji shown many times at one
+  channel's status, on a profile's custom status and activity, in a custom
+  typing indicator, on a poll's answer, rising over a call's tile, and in
+  the status of a member's, a DM's or a friend's row; the picker's rail shows its first frame. Only those in view play, an emoji shown many times at one
   size is decoded once, and each one's decoder goes with the first view
   that doesn't show it.
 - Who reacted, as in Discord's client: half a second on a reaction shows a
@@ -499,7 +498,8 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   text), and Select All, which Discord's lacks. A thread's composer
   has the menu too, and pastes text only, as it holds no files. In Matrix the SDK encrypts
   and uploads each file through its send queue, up to 50 MB, then sends the
-  text after them. Images show a decoded preview of up to
+  text after them. The text, the reply and every file are checked before any
+  goes, and sending again after a failure skips the files already queued. Images show a decoded preview of up to
   360×270, decoded with dimension and memory limits, with a save button over the
   picture on hover. Other files show a card with a save button. Saving writes the
   decrypted file where you choose. A Discord message with several images shows
@@ -521,8 +521,9 @@ errors make it taller than the minimum window. SSO and OAuth are still pending.
   they survive closing BACKCORD.
 - Save each room's draft in the encrypted session store, so drafts survive
   restarts. Sending clears the saved draft.
-- Show unread channels in bold with a short pill at the sidebar edge, and the
-  same pill beside servers and the DM button that contain them. Mentions show a
+- Show unread channels in bold with a short pill at the sidebar edge, and
+  the servers that contain them at full brightness beside slightly dimmed
+  read ones. Mentions show a
   red count. A conversation is read once its newest message is in view with
   the window in front, as Discord's client reads one: a Discord channel
   then, a Matrix room as its timeline loads. A conversation opened with
@@ -617,7 +618,9 @@ read (`window_bar::Event::InboxMarkTopRead`, for a keybind) marks the
 Unreads' first channel read, or takes the Mentions' newest message off
 the list and off Discord's recent mentions. Unreads lists at most 20
 (`chat::INBOX_ROOMS`), a Discord one with its newest unread messages, up to
-five: the newest page of the channel, less what was read. A row opens
+five: the newest page of the channel, less what was read. A message shows
+its mentions and times as the timeline does, its custom emoji by name, and
+one without text says "Sticker" or "Poll". A row opens
 its conversation, and
 clicking outside or Escape closes it. Its rows exist only while it shows.
 Channel tabs, as Discord's, keep several channels and DMs open across the
@@ -635,7 +638,8 @@ unpinned tab leaves none. The + after them opens Recently Closed, the last
 10 tabs closed, a click opening one again. A tab is only its room's id:
 nothing loads for it until it's in front. `layout.json` keeps them, under
 `channel_tabs`, and those whose rooms are gone are dropped once Discord's
-lists are in.
+lists are in. Each account has its own: switching keeps the others' for when
+they're back.
 Pressing on it and
 moving moves the window, a double click maximizes it, and close does what
 the desktop's close button did. Without the desktop's frame, the window's
@@ -647,14 +651,10 @@ LXQt, LXDE,
 Budgie, Pantheon, Deepin, COSMIC, Unity and Enlightenment get BACKCORD's bar,
 and a tiling compositor such as Hyprland, sway or niri, or any desktop not
 listed, keeps whatever the desktop draws, which may be nothing. "Use the
-system title bar" in Appearance (under its "Neon ring intensity", the soft
-glow in the ring's colour, 0 to 100% and 50% unless set (`neon_glow`),
-around the speaking rings of the voice channel list and the account card and
-around the call's speaking tiles, a shadow with no offset under them)
-overrides it either way
+system title bar" in Performance overrides it either way
 (`system_title_bar` in `layout.json`) and applies at once. Each window is
 made with the desktop's frame or without it, so the window is made again
-when the setting changes, with Settings still open on Appearance: where the
+when the setting changes, with Settings still open on Performance: where the
 desktop draws no frame, as on GNOME and
 Weston, winit draws one, and adding it to a maximized window or taking it
 off makes the window larger or smaller than maximized, for which Weston ends
@@ -668,7 +668,8 @@ full screen, as a call's stage is, the bar goes.
 The window follows Discord's arrangement:
 
 - A 72px server rail. Each server is a circle that becomes a rounded square,
-  with a white pill at the rail edge for hover, selection or unread activity.
+  the open one in a thin ring of the accent, those with nothing unread
+  slightly dimmed.
   The server of a call this account is in, joining included, shows a white
   speaker on green at its icon's top right, so the call stays in sight from
   anywhere; a closed folder shows it for its servers. A Discord server
@@ -759,9 +760,11 @@ The window follows Discord's arrangement:
   days, or for good) and how many may use it (any number, or 1 to 100), as
   Discord's dialog offers them, make another with Generate a new link.
 - Creating a channel asks for its name and, as Discord's dialog does,
-  whether it's for text or voice; a category asks only for a name. Editing
-  a text channel loads its name, topic, slowmode, stepped through Discord's
-  choices from off to 6 hours, and age restriction, and saves them with
+  its type: text, voice or forum, and in a Community server announcement
+  or stage; a category asks only for a name. Either may be private, which
+  asks next for the roles and members who see it. Editing
+  a text channel loads its name, topic, slowmode, one of Discord's
+  choices from off to 6 hours, and content visibility, and saves them with
   Save changes; a voice channel or a category edits only its name.
   Duplicating asks for the copy's name. Deleting asks first, in red. Text
   channel names become lower case with dashes, as Discord makes them, and

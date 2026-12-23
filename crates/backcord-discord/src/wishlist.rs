@@ -3,9 +3,9 @@
 //! holds the ids, by which `{updated_at, visibility}`; `POST
 //! /users/@me/wishlist/items` only adds, so BACKCORD never sends it.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::ready;
+use crate::{ready, shop::ProductKind, wardrobe};
 
 /// Discord's numbers for what an item is, `sku_product_line`.
 const PREMIUM: u64 = 1;
@@ -27,7 +27,11 @@ pub struct Place {
 
 /// The wishlist in a profile, the first as in Discord's client.
 pub fn place(profile: &Value) -> Option<Place> {
-    let (id, settings) = profile["wishlist_settings"].as_object()?.iter().next()?;
+    // It goes in a request's address, so only an id is taken for one.
+    let (id, settings) = profile["wishlist_settings"]
+        .as_object()?
+        .iter()
+        .find(|(id, _)| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))?;
     Some(Place {
         id: id.clone(),
         // Public unless it says otherwise; 0 is private and 1 public.
@@ -36,13 +40,19 @@ pub fn place(profile: &Value) -> Option<Place> {
 }
 
 /// An item on a wishlist.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
     pub sku: String,
     pub name: String,
     /// The address of its picture. Nitro has none: Discord's client draws its
     /// own.
     pub picture: Option<String>,
+    /// What it is, and the collectibles it gives, as the shop's catalog has
+    /// them: one, or a bundle's each.
+    pub kind: ProductKind,
+    pub items: Vec<wardrobe::Item>,
+    /// The list says it's owned already.
+    pub owned: bool,
 }
 
 /// The items in an answer from `GET /wishlists/{id}`, or none if it holds no
@@ -78,11 +88,69 @@ fn item(item: &Value) -> Option<Item> {
         }),
         _ => store_picture(sku),
     };
+    let items = if line == Some(COLLECTIBLES) {
+        given(id, item)
+    } else {
+        Vec::new()
+    };
+    let bundle = [&item["bundle_items"], &sku["bundled_skus"]]
+        .into_iter()
+        .any(|parts| parts.as_array().is_some_and(|parts| !parts.is_empty()));
+    let kind = match items.first() {
+        None => ProductKind::Other,
+        Some(_) if bundle || items.len() > 1 => ProductKind::Bundle,
+        Some(one) => match one.kind {
+            wardrobe::Kind::Decoration => ProductKind::Decoration,
+            wardrobe::Kind::Effect => ProductKind::Effect,
+            wardrobe::Kind::Nameplate => ProductKind::Nameplate,
+            wardrobe::Kind::Frame => ProductKind::Frame,
+        },
+    };
     Some(Item {
         sku: id.to_owned(),
         name: name.to_owned(),
         picture,
+        kind,
+        items,
+        owned: item["is_owned"].as_bool() == Some(true),
     })
+}
+
+/// The collectibles an item gives, each read as the catalog's are, so one is
+/// previewed as the Shop previews it.
+fn given(id: &str, item: &Value) -> Vec<wardrobe::Item> {
+    let give =
+        |id: &str, found: &Value| wardrobe::items_of(&json!({"sku_id": id, "items": [found]}));
+    let sku = &item["sku"];
+    let own = [
+        &sku["tenant_metadata"]["collectibles"]["item"],
+        &item["collectibles_item"],
+    ]
+    .into_iter()
+    .find(|found| found.is_object());
+    if let Some(found) = own {
+        return give(id, found);
+    }
+    if let Some(parts) = item["bundle_items"]
+        .as_array()
+        .filter(|parts| !parts.is_empty())
+    {
+        return parts
+            .iter()
+            .flat_map(|part| give(part["sku_id"].as_str().unwrap_or_default(), part))
+            .collect();
+    }
+    sku["bundled_skus"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|part| {
+            give(
+                part["id"].as_str().unwrap_or_default(),
+                &part["tenant_metadata"]["collectibles"]["item"],
+            )
+        })
+        .collect()
 }
 
 /// A collectible's picture, from its SKU: a bundle's own, else the picture of
@@ -102,8 +170,11 @@ fn collectible_picture(id: &str, sku: &Value) -> Option<String> {
 /// it.
 pub(crate) fn collectible_item_picture(id: &str, item: &Value) -> Option<String> {
     let id = item["sku_id"].as_str().unwrap_or(id);
+    if !is_plain(id) {
+        return None;
+    }
     match item["type"].as_u64()? {
-        DECORATION => text(&item["asset"]).map(decoration_still),
+        DECORATION => plain(&item["asset"]).map(decoration_still),
         EFFECT => ["thumbnailPreviewSrc", "reducedMotionSrc", "staticFrameSrc"]
             .iter()
             .find_map(|source| text(&item[source]))
@@ -114,7 +185,7 @@ pub(crate) fn collectible_item_picture(id: &str, item: &Value) -> Option<String>
                 .as_array()?
                 .iter()
                 .find(|layer| layer["responsive"] != true)?;
-            Some(shop_asset(id, Some(layer["id"].as_str()?)))
+            Some(shop_asset(id, Some(plain(&layer["id"])?)))
         }
         _ => None,
     }
@@ -140,13 +211,24 @@ fn shop_asset(sku: &str, layer: Option<&str>) -> String {
 
 /// A game's item's card: its picture from its application's store assets.
 fn store_picture(sku: &Value) -> Option<String> {
-    let application = sku["application_id"].as_str()?;
-    let asset = text(&sku["tenant_metadata"]["social_layer"]["card_image_asset_id"])
-        .or_else(|| text(&sku["thumbnail_asset_id"]))?;
+    let application = plain(&sku["application_id"])?;
+    let asset = plain(&sku["tenant_metadata"]["social_layer"]["card_image_asset_id"])
+        .or_else(|| plain(&sku["thumbnail_asset_id"]))?;
     Some(format!(
         "{}/app-assets/{application}/store/{asset}.webp?size=512",
         ready::cdn()
     ))
+}
+
+/// An id or an asset's name, for an address: one that could lead it
+/// elsewhere (`../`, `?`) isn't one.
+pub(crate) fn plain(value: &Value) -> Option<&str> {
+    text(value).filter(|name| is_plain(name))
+}
+
+pub(crate) fn is_plain(name: &str) -> bool {
+    name.bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
 /// A text field that may be missing, null or empty.
@@ -174,6 +256,23 @@ mod tests {
         assert!(!place_of(&unsaid).private);
         assert_eq!(place(&json!({"wishlist_settings": {}})), None);
         assert_eq!(place(&json!({})), None);
+    }
+
+    /// What Discord sends goes in addresses only as a plain id or name.
+    #[test]
+    fn a_name_that_leads_elsewhere_makes_no_address() {
+        let odd = json!({"wishlist_settings": {"../users/@me?": {"visibility": 1}}});
+        assert_eq!(place(&odd), None);
+        let picture = |item: Value| collectible_item_picture("1", &item);
+        assert_eq!(picture(json!({"type": 0, "asset": "../../x?"})), None);
+        assert!(picture(json!({"type": 0, "asset": "a_0f-1"})).is_some());
+        let frame = json!({"type": 3, "layers": [{"id": "../9"}]});
+        assert_eq!(picture(frame), None);
+        assert_eq!(picture(json!({"type": 2, "sku_id": "1/../2"})), None);
+        let layers = [json!({"id": "../9", "type": "rail"})];
+        assert!(crate::profile::layers_of("1", &layers).is_empty());
+        let game = json!({"application_id": "2/../3", "thumbnail_asset_id": "4"});
+        assert_eq!(store_picture(&game), None);
     }
 
     /// What the client's `WishlistItem` classes read for each kind.
@@ -282,6 +381,52 @@ mod tests {
                 .ends_with("/app-assets/20/store/thumb.webp?size=512")
         );
         assert_eq!(picture("j"), None);
+    }
+
+    /// What a tile previews each kind by: its layers, or a bundle's parts.
+    #[test]
+    fn an_item_gives_what_the_shop_previews_it_by() {
+        let answer = json!({"wishlist_items": [
+            {"sku_id": "1", "sku_product_line": 1, "sku_name": "Nitro"},
+            {"sku_id": "2", "sku_product_line": 7, "sku_name": "Petals", "is_owned": true,
+             "sku": {"tenant_metadata": {"collectibles": {"item": {
+                 "type": 1, "thumbnailPreviewSrc": "https://x/thumb",
+                 "effects": [{"src": "https://x/loop", "loop": true, "duration": 100,
+                              "start": 0, "loopDelay": 0, "zIndex": 1,
+                              "randomizedSources": []}],
+             }}}}},
+            {"sku_id": "3", "sku_product_line": 7, "sku_name": "Brass",
+             "collectibles_item": {"type": 3, "layers": [{"id": "9", "type": "rail"}]}},
+            {"sku_id": "4", "sku_product_line": 7, "sku_name": "Haunted",
+             "bundle_items": [{"type": 0, "sku_id": "5"}, {"type": 2, "sku_id": "6"}]},
+            {"sku_id": "7", "sku_product_line": 7, "sku_name": "Pair",
+             "sku": {"bundled_skus": [
+                 {"id": "8", "tenant_metadata": {"collectibles": {"item": {"type": 0}}}},
+                 {"id": "9", "tenant_metadata": {"collectibles": {"item": {"type": 2}}}},
+             ]}},
+        ]});
+        let items = parse(&answer).unwrap();
+        let kinds: Vec<_> = items.iter().map(|item| item.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                ProductKind::Other,
+                ProductKind::Effect,
+                ProductKind::Frame,
+                ProductKind::Bundle,
+                ProductKind::Bundle,
+            ]
+        );
+        let layers = &items[1].items[0].effect.as_ref().expect("plays").layers;
+        assert_eq!(layers[0].src, "https://x/loop");
+        assert_eq!(items[2].items[0].frame.len(), 1, "drawn whole");
+        let parts = |at: usize| -> Vec<&str> {
+            let parts = items[at].items.iter();
+            parts.map(|part| part.sku.as_str()).collect()
+        };
+        assert_eq!(parts(3), ["5", "6"]);
+        assert_eq!(parts(4), ["8", "9"]);
+        assert!(items[1].owned && !items[0].owned);
     }
 
     #[test]

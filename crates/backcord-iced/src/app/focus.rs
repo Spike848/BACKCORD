@@ -1,0 +1,989 @@
+//! Tab and Shift+Tab among fields and controls (`widgets::press`): only those
+//! of the topmost dialog, screen of settings or popup over them, never one
+//! of what's behind, which a person couldn't see the caret in. iced's own
+//! `focus_next` goes over the whole window. The one reached is scrolled into
+//! view. In an open dropdown and in a screen's list of pages the up and
+//! down arrows step too, and Tab comes to the list of pages once, at the
+//! chosen one.
+//!
+//! A control pressed with a key keeps the keys, unless what it opened is
+//! over it, which then has them; once that closes they come back to it.
+//!
+//! In the window itself F6 and Shift+F6 go among its parts ([`next_place`]):
+//! its lists' rows, which the up and down arrows step through, the messages
+//! (`timeline/keys.rs`) and the composer.
+//!
+//! What's topmost is read off the widgets as they're drawn, one over the
+//! last: each dialog begins with its dimmed layer ([`DIMMED`]), a popup with
+//! its own container ([`POPUP`]), the sign-in screen with [`START`]; what
+//! the window draws past [`END`] (its title bar, notices, panels) is no
+//! dialog's.
+
+use backcord_iced_kit::{
+    controls::DIMMED,
+    popover::POPUP,
+    widgets::press::{self, Listed, Role, Said},
+};
+use iced::{
+    Rectangle, Task, Vector,
+    advanced::widget::{
+        Id, Operation,
+        operation::{self, Outcome, scrollable::AbsoluteOffset},
+    },
+    keyboard,
+};
+
+use super::{App, Message};
+
+/// The container that holds a screen with fields and no dimmed layer.
+pub const START: &str = "focus-start";
+/// The container after the window's content.
+pub const END: &str = "focus-end";
+
+/// The next field or control of what's topmost takes the keys, or the one
+/// before; round to the first or last, which takes them when none had them.
+pub fn step(forward: bool) -> Task<Message> {
+    go(if forward { Way::Next } else { Way::Before })
+}
+
+/// The next row of the open dropdown or the list of pages with the keys, or
+/// the one before.
+pub fn step_rows(forward: bool) -> Task<Message> {
+    go(if forward { Way::Down } else { Way::Up })
+}
+
+/// A control was pressed with a key, or something opened over the window:
+/// one left under what's now topmost lets the keys go, so Space and Enter
+/// don't press it unseen; one still there says how it is now.
+pub fn settled(pressed: bool) -> Task<Message> {
+    let left = iced::advanced::widget::operate(Find::new(Way::Leave)).discard();
+    if pressed && crate::desktop::desktop().reader_listens() {
+        let name = Name {
+            changed: true,
+            ..Name::default()
+        };
+        left.chain(iced::advanced::widget::operate(name).discard())
+    } else {
+        left
+    }
+}
+
+/// What was over a dialog or a screen closed: the control there last
+/// pressed with a key has the keys again, unless something has them.
+pub fn back() -> Task<Message> {
+    iced::advanced::widget::operate(Find::new(Way::Back)).discard()
+}
+
+/// Tells a screen reader what opened over the window: `name`, or the
+/// dialog's title and the line after it, then what Enter does there when
+/// that's its last button (`enter`).
+pub fn opened(name: Option<&'static str>, enter: bool) -> Task<Message> {
+    iced::advanced::widget::operate(Opened {
+        name,
+        enter,
+        ..Opened::default()
+    })
+    .discard()
+}
+
+/// F6's places, in its order.
+const PLACES: [Place; 5] = [
+    Place::List(Listed::Servers),
+    Place::List(Listed::Channels),
+    Place::Messages,
+    Place::Composer,
+    Place::List(Listed::Members),
+];
+
+/// A part of the window F6 gives the keys to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    List(Listed),
+    Messages,
+    Composer,
+}
+
+/// The place after `now` among those `shown`, or the one before, round to
+/// the first or last.
+fn after_place(now: Place, forward: bool, shown: impl Fn(Place) -> bool) -> Place {
+    let count = PLACES.len();
+    let at = PLACES.iter().position(|place| *place == now).unwrap_or(0);
+    (1..count)
+        .map(|step| PLACES[(at + if forward { step } else { count - step }) % count])
+        .find(|place| shown(*place))
+        .unwrap_or(now)
+}
+
+/// The messages of an open conversation show, rather than a screen, a call
+/// or a lock in their place.
+fn messages_shown(app: &App) -> bool {
+    !app.timeline.messages.is_empty()
+        && crate::friends::dm_screen(app).is_none()
+        && !crate::call::stage::voice_selected(app)
+        && crate::browse_channels::view(app.ctx()).is_none()
+        && crate::look_more::lock_view(app).is_none()
+        && !crate::age_gate::up(app.ctx())
+        && crate::forum::view(app.ctx()).is_none()
+}
+
+/// One of the window's lists shows, with rows for the keys to be on: Focus
+/// View hides the servers, and Messenger Skin's buddies may be none.
+pub(crate) fn list_shown(app: &App, list: Listed) -> bool {
+    match list {
+        Listed::Servers => crate::rail::shown(&app.layout) > 0.0,
+        Listed::Channels => {
+            let state = app.client.state();
+            !crate::conversation::hides_channels(&app.layout)
+                && !(crate::mr3_msn::shows(&app.layout.prefs, state)
+                    && crate::mr3_msn::sections(state, &app.layout.friends_list.groups).is_empty())
+        }
+        Listed::Members => crate::header::members_shown(app),
+    }
+}
+
+/// F6 and Shift+F6: the keys go to the next of the window's parts, or the
+/// one before: the servers, the channels, the messages, the composer, the
+/// members.
+pub fn next_place(app: &mut App, forward: bool) -> Task<Message> {
+    // The call full screen covers them all.
+    if crate::call::stage::theatre_shown(app) {
+        return Task::none();
+    }
+    let now = if app.keyed.is_some() {
+        Place::Messages
+    } else if let Some(Role::Row { list, .. }) = press::held() {
+        Place::List(list)
+    } else {
+        Place::Composer
+    };
+    let to = after_place(now, forward, |place| match place {
+        Place::Composer => true,
+        Place::List(list) => list_shown(app, list),
+        Place::Messages => messages_shown(app),
+    });
+    if to == Place::Messages {
+        return crate::timeline::keys::step_into_messages(app);
+    }
+    crate::timeline::keys::leave_messages(app);
+    match to {
+        Place::List(list) => go(Way::Row(list, None)),
+        _ => crate::composer::refocus(app),
+    }
+}
+
+/// The row after the one with the keys in one of the window's lists, or the
+/// one before.
+pub fn step_list(list: Listed, forward: bool) -> Task<Message> {
+    go(Way::Row(list, Some(forward)))
+}
+
+fn go(way: Way) -> Task<Message> {
+    let stepped = iced::advanced::widget::operate(Find::new(way)).discard();
+    if crate::desktop::desktop().reader_listens() {
+        stepped.chain(iced::advanced::widget::operate(Name::default()).discard())
+    } else {
+        stepped
+    }
+}
+
+/// The keys a multi-line field in a dialog leaves to the window: Tab, and
+/// Shift+Tab, which in the composer goes up into the messages.
+pub fn passes_tab(key: &keyboard::Key, _: keyboard::Modifiers, _: bool) -> bool {
+    *key == keyboard::Key::Named(keyboard::key::Named::Tab)
+}
+
+/// Where [`Find`] goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Way {
+    /// Tab's and Shift+Tab's.
+    Next,
+    Before,
+    /// The arrows', among rows of a kind.
+    Down,
+    Up,
+    /// Nowhere, from a control under what's topmost.
+    Leave,
+    /// To the control last pressed with a key.
+    Back,
+    /// To one of the window's lists, or down or up it.
+    Row(Listed, Option<bool>),
+}
+
+/// A field or a control met: its place among all the window's, and the
+/// scrollable to move, by its place among them, with how far down to go,
+/// for one out of its view; what it is and when it was last pressed with a
+/// key, for a control.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Field {
+    index: usize,
+    scroll: Option<(usize, f32)>,
+    role: Option<Role>,
+    pressed: u64,
+}
+
+impl Field {
+    fn page(&self) -> bool {
+        matches!(self.role, Some(Role::Page { .. }))
+    }
+
+    fn chosen(&self) -> bool {
+        matches!(
+            self.role,
+            Some(
+                Role::Page { selected: true }
+                    | Role::Option { chosen: true }
+                    | Role::Row { selected: true, .. }
+            )
+        )
+    }
+
+    /// Whether the arrows go from this one to `other`.
+    fn alike(&self, other: &Field) -> bool {
+        match self.role {
+            Some(Role::Page { .. }) => other.page(),
+            Some(Role::Option { .. }) => matches!(other.role, Some(Role::Option { .. })),
+            _ => false,
+        }
+    }
+}
+
+/// A dialog's, a screen's or a popup's fields.
+#[derive(Default)]
+struct Scope {
+    popup: bool,
+    fields: Vec<Field>,
+    focused: Option<usize>,
+}
+
+/// A scrollable met, as the fields in it are placed.
+struct View {
+    index: usize,
+    bounds: Rectangle,
+    content: Rectangle,
+    offset: f32,
+}
+
+/// Looks for the field to go to, which [`Go`] then goes to.
+struct Find {
+    way: Way,
+    scopes: Vec<Scope>,
+    /// What's met now is in the last scope.
+    open: bool,
+    fields: usize,
+    scrollables: usize,
+    views: Vec<View>,
+    /// The control about to be met.
+    said: Option<(Role, u64)>,
+    /// The control with the keys, by how many scopes had begun with it: in
+    /// the last of them, or in none.
+    held: Option<(usize, bool)>,
+    /// The rows of the list gone to, and which has the keys.
+    rows: Vec<Field>,
+    row: Option<usize>,
+}
+
+impl Find {
+    fn new(way: Way) -> Self {
+        Self {
+            way,
+            scopes: Vec::new(),
+            open: false,
+            fields: 0,
+            scrollables: 0,
+            views: Vec::new(),
+            said: None,
+            held: None,
+            rows: Vec::new(),
+            row: None,
+        }
+    }
+
+    /// The row to go to in a list: in it, the one that's open (the last of
+    /// them, as one inside an open one is the nearer: a channel under the
+    /// Terminal theme's open server), else the first in view; from one of its
+    /// rows, the next or the one before, none past its ends.
+    fn list_target(&self, to: Option<bool>) -> Option<Field> {
+        let next = match (to, self.row) {
+            (Some(true), Some(at)) => self.rows.get(at + 1),
+            (Some(false), Some(at)) => at.checked_sub(1).and_then(|at| self.rows.get(at)),
+            _ => self
+                .rows
+                .iter()
+                .rev()
+                .find(|row| row.chosen())
+                .or_else(|| self.rows.iter().find(|row| row.scroll.is_none()))
+                .or(self.rows.first()),
+        };
+        next.copied()
+    }
+
+    /// The field to go to: of the last scope, or under a popup with none
+    /// (a list of suggestions), of the one it opened from.
+    fn target(&self) -> Option<Field> {
+        if let Way::Row(_, to) = self.way {
+            return self.list_target(to);
+        }
+        let scope = self
+            .scopes
+            .iter()
+            .rev()
+            .find(|scope| !(scope.popup && scope.fields.is_empty()))?;
+        let fields = &scope.fields;
+        let count = fields.len();
+        if count == 0 {
+            return None;
+        }
+        let (forward, arrows) = match self.way {
+            Way::Next => (true, false),
+            Way::Before => (false, false),
+            Way::Down => (true, true),
+            Way::Up => (false, true),
+            Way::Leave | Way::Row(..) => return None,
+            Way::Back => {
+                return fields
+                    .iter()
+                    .filter(|field| scope.focused.is_none() && field.pressed > 0)
+                    .max_by_key(|field| field.pressed)
+                    .copied();
+            }
+        };
+        let from = scope.focused.map(|at| &fields[at]);
+        // An open list begins at what's chosen in it.
+        if from.is_none()
+            && scope.popup
+            && let Some(chosen) = fields.iter().find(|field| field.chosen())
+        {
+            return Some(*chosen);
+        }
+        let page_chosen = fields.iter().any(|field| field.page() && field.chosen());
+        let takes = |field: &&Field| match from {
+            Some(from) if arrows => from.alike(field),
+            // The pages are one stop, at the chosen one.
+            Some(from) if from.page() && field.page() => false,
+            _ => !field.page() || field.chosen() || !page_chosen,
+        };
+        let start = scope.focused.unwrap_or(if forward { count - 1 } else { 0 });
+        (1..=count)
+            .map(|step| {
+                let step = if forward { step } else { count - step };
+                &fields[(start + step) % count]
+            })
+            .find(takes)
+            .copied()
+    }
+
+    /// Whether the control with the keys is under what's topmost: a popup
+    /// opens from what has them, a dialog comes over it.
+    fn left_under(&self) -> bool {
+        self.held.is_some_and(|(scopes, open)| {
+            let since = if open { scopes } else { 0 };
+            self.scopes.iter().skip(since).any(|scope| !scope.popup)
+        })
+    }
+}
+
+impl Operation for Find {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+
+    fn container(&mut self, id: Option<&Id>, _: Rectangle) {
+        let Some(id) = id else {
+            return;
+        };
+        let popup = *id == Id::new(POPUP);
+        if popup || *id == Id::new(DIMMED) || *id == Id::new(START) {
+            self.scopes.push(Scope {
+                popup,
+                ..Scope::default()
+            });
+            self.views.clear();
+            self.open = true;
+        } else if *id == Id::new(END) {
+            self.open = false;
+        }
+    }
+
+    fn scrollable(
+        &mut self,
+        _: Option<&Id>,
+        bounds: Rectangle,
+        content: Rectangle,
+        translation: Vector,
+        _: &mut dyn operation::Scrollable,
+    ) {
+        self.views.push(View {
+            index: self.scrollables,
+            bounds,
+            content,
+            offset: translation.y,
+        });
+        self.scrollables += 1;
+    }
+
+    fn focusable(
+        &mut self,
+        _: Option<&Id>,
+        bounds: Rectangle,
+        state: &mut dyn operation::Focusable,
+    ) {
+        let index = self.fields;
+        self.fields += 1;
+        let said = self.said.take();
+        if said.is_some() && state.is_focused() {
+            self.held = Some((self.scopes.len(), self.open));
+        }
+        // A row of the window's lists is no dialog's: only F6 and the arrows
+        // go to one.
+        let list = match said {
+            Some((Role::Row { list, .. }, _)) => Some(list),
+            _ => None,
+        };
+        let row = matches!(self.way, Way::Row(wanted, _) if list == Some(wanted));
+        if !row && (list.is_some() || !self.open) {
+            return;
+        }
+        // The innermost scrollable it's in: the last met that holds it.
+        let scroll = self
+            .views
+            .iter()
+            .rev()
+            .find(|view| view.content.contains(bounds.center()))
+            .and_then(|view| {
+                let top = bounds.y - view.bounds.y;
+                let seen =
+                    top >= view.offset && top + bounds.height <= view.offset + view.bounds.height;
+                let middle = top + (bounds.height - view.bounds.height) / 2.0;
+                (!seen).then_some((view.index, middle.max(0.0)))
+            });
+        let field = Field {
+            index,
+            scroll,
+            role: said.map(|(role, _)| role),
+            pressed: said.map_or(0, |(_, pressed)| pressed),
+        };
+        if row {
+            if state.is_focused() {
+                self.row = Some(self.rows.len());
+            }
+            self.rows.push(field);
+        } else if let Some(scope) = self.scopes.last_mut() {
+            if state.is_focused() {
+                scope.focused = Some(scope.fields.len());
+            }
+            scope.fields.push(field);
+        }
+    }
+
+    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+        if let Some(said) = state.downcast_ref::<Said>() {
+            self.said = Some((said.role, said.pressed));
+        }
+    }
+
+    fn finish(&self) -> Outcome<()> {
+        // Past every field: none has the keys then.
+        let nowhere = Field {
+            index: usize::MAX,
+            scroll: None,
+            role: None,
+            pressed: 0,
+        };
+        let to = if self.way == Way::Leave {
+            self.left_under().then_some(nowhere)
+        } else {
+            self.target()
+        };
+        match to {
+            Some(to) => Outcome::Chain(Box::new(Go {
+                to,
+                fields: 0,
+                scrollables: 0,
+            })),
+            None => Outcome::None,
+        }
+    }
+}
+
+/// Gives a field the keys, taking them from any other.
+struct Go {
+    to: Field,
+    fields: usize,
+    scrollables: usize,
+}
+
+impl Operation for Go {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+
+    fn scrollable(
+        &mut self,
+        _: Option<&Id>,
+        _: Rectangle,
+        _: Rectangle,
+        _: Vector,
+        state: &mut dyn operation::Scrollable,
+    ) {
+        if let Some((index, y)) = self.to.scroll
+            && index == self.scrollables
+        {
+            state.scroll_to(AbsoluteOffset {
+                x: None,
+                y: Some(y),
+            });
+        }
+        self.scrollables += 1;
+    }
+
+    fn focusable(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn operation::Focusable) {
+        if self.fields == self.to.index {
+            state.focus();
+        } else if state.is_focused() {
+            state.unfocus();
+        }
+        self.fields += 1;
+    }
+}
+
+/// How far over a field its label ends at most.
+const LABEL_OVER: f32 = 40.0;
+
+/// Tells a screen reader which field or control has the keys, by its label:
+/// a field's is the last words met before it, right over it or on its row;
+/// a control has its own, after those for one that shows only its value.
+#[derive(Default)]
+struct Name {
+    words: String,
+    bounds: Rectangle,
+    /// The control about to be met.
+    said: Option<Said>,
+    /// The field's label, empty for one without, once it's met.
+    label: Option<String>,
+    /// What it is, unless it's a field.
+    role: Option<Role>,
+    /// Said again as it was pressed: only one that shows a value.
+    changed: bool,
+}
+
+/// What a control's called to the screen reader.
+fn spoken(label: &str, role: Role) -> String {
+    use backcord_iced_kit::i18n::{t, tr};
+    match role {
+        Role::Button if label.is_empty() => tr("Button").to_owned(),
+        Role::Button => t(format!("{label}, button")),
+        Role::Switch(true) => t(format!("{label}, switch, on")),
+        Role::Switch(false) => t(format!("{label}, switch, off")),
+        Role::Choice { at, of } => t(format!("{label}, choice {at} of {of}")),
+        Role::List { open: true } => t(format!("{label}, list, open")),
+        Role::List { open: false } => t(format!("{label}, list")),
+        Role::Option { chosen: true } => t(format!("{label}, option, chosen")),
+        Role::Option { chosen: false } => t(format!("{label}, option")),
+        Role::Page { selected: true } => t(format!("{label}, page, open")),
+        Role::Page { selected: false } => t(format!("{label}, page")),
+        Role::Slider => t(format!("{label}, slider")),
+        Role::Row { selected: true, .. } => t(format!("{label}, open")),
+        Role::Row { .. } => label.to_owned(),
+    }
+}
+
+impl Operation for Name {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+
+    fn text(&mut self, _: Option<&Id>, bounds: Rectangle, text: &str) {
+        if self.label.is_none() && !text.trim().is_empty() {
+            text.trim().clone_into(&mut self.words);
+            self.bounds = bounds;
+        }
+    }
+
+    fn focusable(
+        &mut self,
+        _: Option<&Id>,
+        bounds: Rectangle,
+        state: &mut dyn operation::Focusable,
+    ) {
+        let said = self.said.take();
+        if self.label.is_none() && state.is_focused() {
+            let over = bounds.y - (self.bounds.y + self.bounds.height);
+            let before = if (-bounds.height..=LABEL_OVER).contains(&over) {
+                std::mem::take(&mut self.words)
+            } else {
+                String::new()
+            };
+            self.role = said.as_ref().map(|said| said.role);
+            self.label = Some(match said {
+                None => before,
+                Some(said) if said.words.is_empty() => before,
+                Some(said)
+                    if matches!(said.role, Role::Choice { .. } | Role::List { .. })
+                        && !before.is_empty() =>
+                {
+                    format!("{before}, {}", said.words)
+                }
+                Some(said) => said.words,
+            });
+        }
+    }
+
+    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+        if self.label.is_none() {
+            self.said = state.downcast_ref::<Said>().cloned();
+        }
+    }
+
+    fn finish(&self) -> Outcome<()> {
+        use backcord_iced_kit::i18n::{t, tr};
+        let silent = self.changed
+            && !matches!(
+                self.role,
+                Some(Role::Switch(_) | Role::Choice { .. } | Role::List { .. } | Role::Slider)
+            );
+        if let Some(label) = &self.label
+            && !silent
+        {
+            let words = if let Some(role) = self.role {
+                spoken(label, role)
+            } else if label.is_empty() {
+                tr("Text field").to_owned()
+            } else {
+                t(format!("{label}, text field"))
+            };
+            crate::desktop::desktop().tell_reader(&words, true);
+        }
+        Outcome::None
+    }
+}
+
+/// `more` as another sentence of `words`.
+fn after(words: &mut String, more: &str) {
+    words.push_str(if words.ends_with(['.', '?', '!', ':']) {
+        " "
+    } else {
+        ". "
+    });
+    words.push_str(more);
+}
+
+/// The longest line after a dialog's title that's said with it.
+const LINE: usize = 300;
+
+/// Reads what [`opened`] says off the topmost dialog.
+#[derive(Default)]
+struct Opened {
+    name: Option<&'static str>,
+    enter: bool,
+    /// In a dialog, not past the window's content nor in a popup.
+    open: bool,
+    texts: Vec<String>,
+    button: String,
+}
+
+impl Opened {
+    fn words(&self) -> String {
+        use backcord_iced_kit::i18n::t;
+        let mut words = match (self.name, self.texts.first()) {
+            (Some(name), _) => name.to_owned(),
+            (None, Some(title)) => t(format!("{title}, dialog")),
+            (None, None) => return String::new(),
+        };
+        if self.name.is_none()
+            && let Some(line) = self.texts.get(1)
+            && line.len() <= LINE
+        {
+            after(&mut words, line);
+        }
+        if self.enter && !self.button.is_empty() {
+            let button = &self.button;
+            after(&mut words, &t(format!("Enter: {button}")));
+        }
+        words
+    }
+}
+
+impl Operation for Opened {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+
+    fn container(&mut self, id: Option<&Id>, _: Rectangle) {
+        let Some(id) = id else {
+            return;
+        };
+        if *id == Id::new(DIMMED) {
+            self.texts.clear();
+            self.button.clear();
+            self.open = true;
+        } else if *id == Id::new(END) || *id == Id::new(POPUP) {
+            self.open = false;
+        }
+    }
+
+    fn text(&mut self, _: Option<&Id>, _: Rectangle, text: &str) {
+        if self.open && self.texts.len() < 2 && !text.trim().is_empty() {
+            self.texts.push(text.trim().to_owned());
+        }
+    }
+
+    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+        if self.open
+            && let Some(said) = state.downcast_ref::<Said>()
+            && said.role == Role::Button
+        {
+            said.words.clone_into(&mut self.button);
+        }
+    }
+
+    fn finish(&self) -> Outcome<()> {
+        let words = self.words();
+        if !words.is_empty() {
+            crate::desktop::desktop().tell_reader(&words, true);
+        }
+        Outcome::None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::{Point, Size};
+
+    /// A field that has the keys or not.
+    struct Typed(bool);
+
+    impl operation::Focusable for Typed {
+        fn is_focused(&self) -> bool {
+            self.0
+        }
+
+        fn focus(&mut self) {
+            self.0 = true;
+        }
+
+        fn unfocus(&mut self) {
+            self.0 = false;
+        }
+    }
+
+    fn at(y: f32) -> Rectangle {
+        Rectangle::new(Point::new(0.0, y), Size::new(100.0, 20.0))
+    }
+
+    /// Meets the containers and fields of `window` in order.
+    fn find(forward: bool, window: &[Result<bool, &'static str>]) -> Option<usize> {
+        let mut find = Find::new(if forward { Way::Next } else { Way::Before });
+        for met in window {
+            match met {
+                Ok(focused) => find.focusable(None, at(0.0), &mut Typed(*focused)),
+                Err(id) => find.container(Some(&Id::new(id)), at(0.0)),
+            }
+        }
+        find.target().map(|field| field.index)
+    }
+
+    /// Meets rows of the window's lists: each one's list, whether it's the
+    /// open one, and whether it has the keys.
+    fn row_target(way: Way, rows: &[(Listed, bool, bool)]) -> Option<usize> {
+        let mut find = Find::new(way);
+        for (list, selected, focused) in rows {
+            let role = Role::Row {
+                list: *list,
+                selected: *selected,
+            };
+            let mut said = Said {
+                words: String::new(),
+                role,
+                pressed: 0,
+            };
+            find.custom(None, at(0.0), &mut said);
+            find.focusable(None, at(0.0), &mut Typed(*focused));
+        }
+        find.target().map(|field| field.index)
+    }
+
+    /// The Terminal theme's open server and the channel open in it are both
+    /// open rows of one list.
+    #[test]
+    fn f6_enters_a_list_at_the_innermost_open_row() {
+        let rows = [
+            (Listed::Channels, true, false),
+            (Listed::Channels, false, false),
+            (Listed::Channels, true, false),
+            (Listed::Channels, false, false),
+        ];
+        assert_eq!(row_target(Way::Row(Listed::Channels, None), &rows), Some(2));
+    }
+
+    #[test]
+    fn f6_enters_a_list_at_the_open_row_and_arrows_stop_at_its_ends() {
+        let rows = |focused: usize| {
+            [
+                (Listed::Servers, true, focused == 0),
+                (Listed::Channels, false, focused == 1),
+                (Listed::Channels, true, focused == 2),
+                (Listed::Members, false, focused == 3),
+            ]
+        };
+        let none = rows(9);
+        let to = |list, step, rows: &[(Listed, bool, bool)]| row_target(Way::Row(list, step), rows);
+        assert_eq!(to(Listed::Channels, None, &none), Some(2), "the open one");
+        assert_eq!(to(Listed::Members, None, &none), Some(3), "the first");
+        assert_eq!(to(Listed::Channels, Some(true), &rows(1)), Some(2));
+        assert_eq!(to(Listed::Channels, Some(true), &rows(2)), None, "its end");
+        assert_eq!(to(Listed::Channels, Some(false), &rows(2)), Some(1));
+        assert_eq!(row_target(Way::Next, &none), None, "Tab passes them over");
+    }
+
+    #[test]
+    fn f6_goes_round_the_parts_that_show() {
+        let shown = |place| place != Place::List(Listed::Members);
+        let after = |now, forward| after_place(now, forward, shown);
+        let servers = Place::List(Listed::Servers);
+        assert_eq!(after(Place::Composer, true), servers);
+        assert_eq!(after(servers, false), Place::Composer);
+        assert_eq!(after(Place::Composer, false), Place::Messages);
+        assert_eq!(after_place(servers, true, |_| false), servers);
+    }
+
+    #[test]
+    fn tab_stays_in_the_topmost_dialog() {
+        // The composer, Settings with two fields, a dialog over it with
+        // two, the title bar's.
+        let window = |second: bool| {
+            [
+                Ok(false),
+                Err(DIMMED),
+                Ok(true),
+                Ok(false),
+                Err(DIMMED),
+                Ok(!second),
+                Ok(second),
+                Err(END),
+                Ok(false),
+            ]
+        };
+        assert_eq!(find(true, &window(false)), Some(4));
+        assert_eq!(find(true, &window(true)), Some(3), "round to the first");
+        assert_eq!(find(false, &window(false)), Some(4), "round to the last");
+    }
+
+    #[test]
+    fn a_field_is_named_by_the_label_over_it() {
+        let named = |label: f32, field: f32| {
+            let mut name = Name::default();
+            name.text(None, at(label), "Email");
+            name.focusable(None, at(field), &mut Typed(true));
+            name.text(None, at(field + 30.0), "Password");
+            name.label
+        };
+        assert_eq!(named(0.0, 28.0).as_deref(), Some("Email"));
+        assert_eq!(named(28.0, 28.0).as_deref(), Some("Email"), "beside it");
+        assert_eq!(named(0.0, 300.0).as_deref(), Some(""), "far from it");
+    }
+
+    /// Meets a control as `press` shows itself, with the keys on it or not.
+    fn control(find: &mut Find, role: Role, focused: bool, pressed: u64) {
+        let mut said = Said {
+            words: "Go".into(),
+            role,
+            pressed,
+        };
+        find.custom(None, at(0.0), &mut said);
+        find.focusable(None, at(0.0), &mut Typed(focused));
+    }
+
+    #[test]
+    fn tab_comes_to_the_pages_once_and_the_arrows_go_through_them() {
+        // A field, three pages with the second chosen, a switch.
+        let goes = |way: Way, on: usize| {
+            let mut find = Find::new(way);
+            find.container(Some(&Id::new(DIMMED)), at(0.0));
+            find.focusable(None, at(0.0), &mut Typed(on == 0));
+            for page in 1..4 {
+                let selected = page == 2;
+                control(&mut find, Role::Page { selected }, on == page, 0);
+            }
+            control(&mut find, Role::Switch(true), on == 4, 0);
+            find.target().map(|field| field.index)
+        };
+        assert_eq!(goes(Way::Next, 0), Some(2), "the chosen page");
+        assert_eq!(goes(Way::Next, 1), Some(4), "past the pages");
+        assert_eq!(goes(Way::Before, 4), Some(2));
+        assert_eq!(goes(Way::Before, 2), Some(0));
+        assert_eq!(goes(Way::Down, 2), Some(3));
+        assert_eq!(goes(Way::Down, 3), Some(1), "round to the first");
+        assert_eq!(goes(Way::Up, 1), Some(3), "round to the last");
+        assert_eq!(goes(Way::Down, 4), None, "a switch isn't one of them");
+    }
+
+    #[test]
+    fn an_open_list_begins_at_what_is_chosen() {
+        let mut find = Find::new(Way::Down);
+        find.container(Some(&Id::new(DIMMED)), at(0.0));
+        control(&mut find, Role::List { open: true }, true, 0);
+        find.container(Some(&Id::new(POPUP)), at(0.0));
+        for row in 0..3 {
+            control(&mut find, Role::Option { chosen: row == 1 }, false, 0);
+        }
+        assert_eq!(find.target().map(|field| field.index), Some(2));
+        assert!(!find.left_under(), "its list opens from it");
+    }
+
+    #[test]
+    fn a_control_under_a_new_dialog_lets_the_keys_go_and_has_them_after() {
+        let mut find = Find::new(Way::Leave);
+        find.container(Some(&Id::new(DIMMED)), at(0.0));
+        control(&mut find, Role::Button, true, 1);
+        assert!(!find.left_under(), "nothing is over it");
+        find.container(Some(&Id::new(DIMMED)), at(0.0));
+        control(&mut find, Role::Button, false, 0);
+        assert!(find.left_under());
+
+        let mut back = Find::new(Way::Back);
+        back.container(Some(&Id::new(DIMMED)), at(0.0));
+        control(&mut back, Role::Button, false, 1);
+        control(&mut back, Role::Button, false, 4);
+        control(&mut back, Role::Button, false, 0);
+        assert_eq!(back.target().map(|field| field.index), Some(1));
+    }
+
+    #[test]
+    fn a_dialog_that_opens_is_told_with_what_enter_does() {
+        let mut opened = Opened {
+            enter: true,
+            ..Opened::default()
+        };
+        opened.text(None, at(0.0), "general");
+        opened.container(Some(&Id::new(DIMMED)), at(0.0));
+        for text in ["Leave server", "Sure?", "Cancel", "Leave"] {
+            opened.text(None, at(0.0), text);
+        }
+        for words in ["Cancel", "Leave"] {
+            let mut said = Said {
+                words: words.into(),
+                role: Role::Button,
+                pressed: 0,
+            };
+            opened.custom(None, at(0.0), &mut said);
+        }
+        opened.container(Some(&Id::new(END)), at(0.0));
+        opened.text(None, at(0.0), "BACKCORD");
+        assert_eq!(opened.words(), "Leave server, dialog. Sure? Enter: Leave");
+    }
+
+    #[test]
+    fn a_dialog_with_no_field_leaves_those_behind_it_alone() {
+        assert_eq!(find(true, &[Err(DIMMED), Ok(true), Err(DIMMED)]), None);
+        assert_eq!(find(true, &[Ok(true)]), None, "no dialog is open");
+    }
+
+    #[test]
+    fn a_popups_fields_come_first_and_one_with_none_is_passed_over() {
+        let dialog = [Err(DIMMED), Ok(true), Ok(false), Err(END), Err(POPUP)];
+        assert_eq!(find(true, &dialog), Some(1));
+        let palette = [Err(DIMMED), Ok(true), Err(END), Err(POPUP), Ok(false)];
+        assert_eq!(find(true, &palette), Some(1));
+    }
+}

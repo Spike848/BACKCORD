@@ -94,6 +94,25 @@ fn a_slash_asks_for_the_index_once_until_discord_says_it_changed() {
     );
 }
 
+/// A command written whole before the commands came is picked as they do:
+/// Enter used to post it as a message for everyone to read.
+#[test]
+fn a_command_written_while_the_commands_load_is_picked_once_they_come() {
+    let mut app = super::discord_server();
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.dispatch(Action::SelectRoom(GENERAL.into()));
+    app.dispatch(Action::SetDraft("/".into()));
+    app.dispatch(Action::SetDraft("/note secret".into()));
+    assert!(app.state.command_draft().is_none());
+    app.apply(Event::CommandIndex {
+        room: GENERAL.into(),
+        index: Ok(index()),
+    });
+    let command = app.state.command_draft().expect("/note picked");
+    assert_eq!(command.name, "note");
+    assert_eq!(app.state.draft(), "");
+}
+
 #[test]
 fn a_commands_name_and_a_space_picks_it_and_a_slash_waits_for_the_commands() {
     let mut app = super::discord_server();

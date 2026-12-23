@@ -112,8 +112,8 @@ impl<'a> super::View<'a> {
     }
 
     /// The server's banner behind the header and the list's top: it
-    /// stays where it is and fades as the list scrolls over it, as
-    /// Discord's.
+    /// stays where it is, its foot folding up with the rows under it, and
+    /// fades as the list scrolls, as Discord's. A moving one plays.
     pub(super) fn banner_back(self) -> Option<Element<'a, Message>> {
         let head = &self.s.header;
         let banner = head.banner.as_deref().filter(|_| head.server.is_some())?;
@@ -128,7 +128,6 @@ impl<'a> super::View<'a> {
             self.cx
                 .moving(&url, size, iced::Rectangle::with_size(size), true)
         });
-        // It stays where it is and fades as the list scrolls, as Discord's.
         let shown = self.s.banner_shown();
         if shown <= 0.0 {
             // Faded out: nothing to draw.
@@ -147,7 +146,7 @@ impl<'a> super::View<'a> {
                     .opacity(shown),
             );
         }
-        Some(layers.width(Length::Fill).height(height).into())
+        Some(self.folded_banner(layers.width(Length::Fill).height(height), height))
     }
 
     /// A server's name at the top of its channels: its Community badge,

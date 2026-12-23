@@ -26,6 +26,8 @@ use crate::mr4_headless::Status;
 pub const KEY_FILE: &str = "mr4-panel.key";
 /// The most a request may be.
 const LARGEST: usize = 64 * 1024;
+/// How long a request may take to come, and its answer to go.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// What the panel shows and acts on.
 pub struct Panel {
@@ -40,6 +42,12 @@ pub fn key(root: &Path) -> std::io::Result<String> {
     if let Ok(kept) = std::fs::read_to_string(&path) {
         let kept = kept.trim();
         if kept.len() >= 32 {
+            // One kept before was readable by everyone on this computer.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            }
             return Ok(kept.to_owned());
         }
     }
@@ -50,7 +58,11 @@ pub fn key(root: &Path) -> std::io::Result<String> {
         key
     });
     std::fs::create_dir_all(root)?;
-    std::fs::write(&path, &key)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    std::io::Write::write_all(&mut options.open(&path)?, key.as_bytes())?;
     Ok(key)
 }
 
@@ -320,7 +332,9 @@ pub fn route(panel: &Panel, request: &Request) -> Result<Answer, (String, String
 pub fn page(status: &Status, key: &str, said: &str) -> String {
     let mut html = String::from(
         "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width'>\
-         <meta http-equiv=refresh content=20><title>BACKCORD headless</title><style>\
+         <title>BACKCORD headless</title><script>\
+         setInterval(()=>{if(![...document.querySelectorAll('[name=channel],textarea')].some(e=>e.value))location.replace('/')},20000)\
+         </script><style>\
          body{font:14px system-ui,sans-serif;background:#1e1f22;color:#dbdee1;margin:24px;max-width:900px}\
          h1{font-size:20px}h2{font-size:15px;margin-top:22px;color:#b5bac1}td{padding:2px 12px 2px 0}\
          input,textarea,button{font:inherit;background:#2b2d31;color:#dbdee1;border:1px solid #3f4147;border-radius:4px;padding:6px}\
@@ -415,36 +429,51 @@ pub async fn serve(address: SocketAddr, panel: Arc<Panel>) {
         .and_then(Api::new)
         .ok()
         .map(Arc::new);
-    while let Ok((stream, _)) = listener.accept().await {
-        tokio::spawn(answer(stream, panel.clone(), api.clone()));
+    loop {
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                tokio::spawn(answer(stream, panel.clone(), api.clone()));
+            }
+            // A connection reset before it was taken, or no descriptor
+            // left: the panel goes on.
+            Err(error) => {
+                tracing::debug!(%error, "the panel couldn't take a connection");
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+        }
     }
 }
 
-async fn answer(mut stream: TcpStream, panel: Arc<Panel>, api: Option<Arc<Api>>) {
+/// The request a client sends, once all of it came.
+async fn read_request(stream: &mut TcpStream) -> Option<Request> {
     let mut bytes = Vec::new();
     let mut buffer = [0u8; 4096];
     // The head, then as much body as it says.
-    let request = loop {
-        let read =
-            tokio::time::timeout(std::time::Duration::from_secs(10), stream.read(&mut buffer))
-                .await;
-        let Ok(Ok(read)) = read else { return };
+    loop {
+        let read = stream.read(&mut buffer).await.ok()?;
         if read == 0 {
-            return;
+            return None;
         }
         bytes.extend_from_slice(&buffer[..read]);
         if bytes.len() > LARGEST {
-            return;
+            return None;
         }
         let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") else {
             continue;
         };
         let head = String::from_utf8_lossy(&bytes[..end]).into_owned();
-        if bytes.len() >= end + 4 + wanted_length(&head) {
-            break parse(&bytes);
+        if bytes.len() >= wanted_length(&head).saturating_add(end + 4) {
+            return parse(&bytes);
         }
+    }
+}
+
+async fn answer(mut stream: TcpStream, panel: Arc<Panel>, api: Option<Arc<Api>>) {
+    // All of it in time, not each piece: one sent a byte at a time would
+    // hold the connection for ever.
+    let Ok(Some(request)) = tokio::time::timeout(PATIENCE, read_request(&mut stream)).await else {
+        return;
     };
-    let Some(request) = request else { return };
     let answer = match route(&panel, &request) {
         Ok(answer) => answer,
         Err((channel, text)) => {
@@ -468,8 +497,11 @@ async fn answer(mut stream: TcpStream, panel: Arc<Panel>, api: Option<Arc<Api>>)
             Answer::redirect(&format!("/?said={said}"))
         }
     };
-    let _ = stream.write_all(&answer.bytes()).await;
-    let _ = stream.shutdown().await;
+    let _ = tokio::time::timeout(PATIENCE, async {
+        let _ = stream.write_all(&answer.bytes()).await;
+        let _ = stream.shutdown().await;
+    })
+    .await;
 }
 
 #[cfg(test)]
@@ -561,11 +593,11 @@ mod tests {
     #[test]
     fn the_page_escapes_what_it_shows() {
         let status = Status {
-            account: "<script>".into(),
+            account: "<img>".into(),
             ..Status::default()
         };
         let html = page(&status, "key", "<b>");
-        assert!(!html.contains("<script>"));
-        assert!(html.contains("&lt;script&gt;"));
+        assert!(!html.contains("<img>"));
+        assert!(html.contains("&lt;img&gt;"));
     }
 }

@@ -291,10 +291,7 @@ impl Sending {
     /// SSRC looked like old packets to the server and the other clients,
     /// which dropped them, and the picture froze.
     pub async fn replace(&mut self, camera: Camera, connection: &mut Connection) -> Result<()> {
-        self.camera = camera;
-        self.camera.keyframe.store(true, Ordering::Relaxed);
-        // At a new size, from its own bitrate again.
-        self.pacing = camera_pacing(&self.camera);
+        self.change(camera);
         let (ssrc, video, rtx) = (connection.ssrc, connection.video, connection.rtx);
         send_json(
             &mut connection.ws,
@@ -309,6 +306,15 @@ impl Sending {
             ),
         )
         .await
+    }
+
+    /// Films with `camera` from now on, the same numbering going on, for
+    /// [`Self::announce`] to tell of once the call is connected again.
+    pub fn change(&mut self, camera: Camera) {
+        self.camera = camera;
+        self.camera.keyframe.store(true, Ordering::Relaxed);
+        // At a new size, from its own bitrate again.
+        self.pacing = camera_pacing(&self.camera);
     }
 
     /// Announces the camera with op 12, as on a new connection. A resumed
@@ -551,6 +557,8 @@ struct Incoming {
     wanted_at: Instant,
     /// What came and what became of it since the last report.
     counts: Counts,
+    /// When it was announced, or its last packet came.
+    heard: Instant,
     /// What came of it since it was announced, for the call's details.
     inbound: crate::inbound::Inbound,
     /// The highest sequence number and the packets lost the last receiver
@@ -601,6 +609,9 @@ const FIRST_KEYFRAME_EVERY: Duration = Duration::from_secs(1);
 /// again with op 15, as one asked for the moment it started, or the
 /// moment this account came back to the call, can go unheard.
 const WANT_AGAIN: Duration = Duration::from_secs(4);
+/// A camera announced that sends nothing for this long isn't taken as one
+/// on the voice server's word alone.
+const QUIET: Duration = Duration::from_secs(8);
 
 /// Everyone else's cameras: who films on which SSRC, what BACKCORD asked for,
 /// and the frames on their way.
@@ -642,10 +653,11 @@ impl Receiving {
     }
 
     /// Learns who films on which SSRC from op 12; a zero video SSRC means
-    /// their camera stopped. A camera already known on that SSRC carries on
+    /// their camera stopped, and op 13 that they left the call, which says
+    /// nothing of the camera they had. A camera already known on that SSRC carries on
     /// as it was. Says whether op 15 should be sent again.
     pub fn learn(&mut self, op: u64, data: &Value) -> bool {
-        if op != 12 {
+        if !matches!(op, 12 | 13) {
             return false;
         }
         let Some(user) = data["user_id"]
@@ -654,6 +666,10 @@ impl Receiving {
         else {
             return false;
         };
+        if op == 13 {
+            self.incoming.retain(|_, incoming| incoming.user != user);
+            return false;
+        }
         let video = data["video_ssrc"]
             .as_u64()
             .filter(|&ssrc| ssrc != 0)
@@ -677,6 +693,7 @@ impl Receiving {
             && known.user == user
         {
             known.rtx = rtx;
+            known.heard = Instant::now();
             self.incoming
                 .retain(|&ssrc, incoming| incoming.user != user || ssrc == video);
             return false;
@@ -704,6 +721,7 @@ impl Receiving {
                 awaiting_key: false,
                 wanted_at: Instant::now(),
                 counts: Counts::default(),
+                heard: Instant::now(),
                 inbound: crate::inbound::Inbound::default(),
                 reported: (0, 0),
                 last_report: None,
@@ -732,10 +750,12 @@ impl Receiving {
         cameras
     }
 
-    /// Who films, as the voice server announced them.
+    /// Who films, as the voice server announced them: not those it left
+    /// announced though nothing comes of their camera.
     pub fn filming(&self) -> Vec<u64> {
         self.incoming
             .values()
+            .filter(|incoming| incoming.heard.elapsed() < QUIET)
             .map(|incoming| incoming.user)
             .collect()
     }
@@ -838,6 +858,7 @@ impl Receiving {
         }
         let ssrc = held.ssrc;
         let marker = held.marker;
+        incoming.heard = Instant::now();
         incoming.counts.packets += 1;
         incoming.counts.bytes += held.payload.len() as u64;
         incoming
@@ -1169,6 +1190,22 @@ mod tests {
             at,
         );
         assert_eq!(receiving.incoming[&101].last_report, Some((middle, at)));
+    }
+
+    #[test]
+    fn a_camera_goes_with_who_leaves_and_once_nothing_comes_of_it() {
+        let (video, _) = video(1);
+        let mut receiving = Receiving::new(video);
+        let said = json!({"user_id": "7", "audio_ssrc": 100, "video_ssrc": 101, "streams": []});
+        assert!(receiving.learn(12, &said));
+        assert_eq!(receiving.filming(), [7]);
+        // They went to another channel with it on, and came back without.
+        receiving.learn(13, &json!({"user_id": "7"}));
+        assert!(receiving.filming().is_empty());
+        assert!(receiving.learn(12, &said));
+        let camera = receiving.incoming.get_mut(&101).expect("the camera");
+        camera.heard = Instant::now() - QUIET;
+        assert!(receiving.filming().is_empty(), "nothing came of it");
     }
 
     /// Discord tells the call of a camera again as its video state changes,

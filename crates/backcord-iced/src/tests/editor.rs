@@ -160,18 +160,19 @@ fn a_banner_colour_that_isnt_one_says_so() {
 }
 
 #[test]
-fn a_custom_status_set_meanwhile_shows_on_the_card() {
+fn a_custom_status_set_meanwhile_shows_on_the_card_and_plays() {
     let mut app = open();
     change(&mut app, |state| {
         state.custom_status = Some(backcord_core::chat::CustomStatus {
             text: "Testing".into(),
             emoji: Some("blob".into()),
             emoji_id: Some("77".into()),
+            emoji_animated: true,
             ..Default::default()
         });
     });
-    // Its emoji's picture is asked for by the card alone.
-    let picture = backcord_core::discord::emoji_picture("77").expect("an address");
+    // Its emoji's moving picture is asked for by the card alone.
+    let picture = backcord_core::discord::custom_emoji_picture("77", true).expect("an address");
     let asked = |app: &App| crate::profile::profile_pictures(app.ctx()).contains(&picture);
     assert!(asked(&app));
     change(&mut app, |state| state.custom_status = None);
@@ -181,7 +182,6 @@ fn a_custom_status_set_meanwhile_shows_on_the_card() {
 #[test]
 fn the_effect_worn_shows_on_its_tile() {
     let mut app = open();
-    assert!(!shows(&app, "Effect on"));
     change(&mut app, |state| {
         state
             .profile_effects
@@ -195,15 +195,125 @@ fn the_effect_worn_shows_on_its_tile() {
         own.fallback.effect = Some("9".into());
     });
     // The tile is the effect's still over a little card, its picture
-    // asked for; only an effect the client hasn't fetched says it's on.
-    assert!(
+    // asked for; until it comes the little card shows alone, no words.
+    let asked = |app: &App| {
         crate::profile::profile_pictures(app.ctx())
             .iter()
             .any(|url| url == "effect-still")
-    );
+    };
+    assert!(asked(&app));
     assert!(!shows(&app, "Effect on"));
     change(&mut app, |state| state.profile_effects.clear());
-    assert!(shows(&app, "Effect on"));
+    assert!(!asked(&app) && !shows(&app, "Effect on"));
+}
+
+/// The choice of a collectible is laid out as Discord's: None and Shop
+/// first, no names under the tiles, a moving picture asked for only while
+/// its tile is pointed at or it's the one the preview wears, and Go to
+/// Shop for one not owned.
+#[test]
+fn the_choice_of_a_decoration_plays_what_is_pointed_at_and_what_it_previews() {
+    use backcord_core::{
+        application::Action,
+        chat::{Collectible, CollectibleKind, Wardrobe},
+    };
+    let mut app = open();
+    let item = |sku: &str| Collectible {
+        kind: CollectibleKind::Decoration,
+        sku: sku.into(),
+        product: sku.into(),
+        name: format!("Decoration {sku}"),
+        picture: Some(format!("https://cdn/collectibles-shop/{sku}/static")),
+        frame: Vec::new(),
+        effect: None,
+    };
+    change(&mut app, |state| {
+        state.profile_editor.as_mut().expect("open").wardrobe = Wardrobe::Loaded {
+            owned: vec![item("7")],
+            shop: vec![item("8")],
+        };
+    });
+    let _ = app.update(edit(EditorEvent::Wardrobe(Some(
+        CollectibleKind::Decoration,
+    ))));
+    for words in [
+        "Change Avatar Decoration",
+        "Your Decorations",
+        "None",
+        "Shop",
+        "See What's in Shop",
+        "Apply",
+        "Cancel",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    assert!(!shows(&app, "Decoration 7") && !shows(&app, "Go to Shop"));
+    let moves = |app: &App, sku: &str| {
+        crate::profile::profile_pictures(app.ctx())
+            .contains(&format!("https://cdn/collectibles-shop/{sku}/animated"))
+    };
+    assert!(!moves(&app, "7") && !moves(&app, "8"));
+    let _ = app.update(edit(EditorEvent::Point("7".into(), true)));
+    assert!(moves(&app, "7") && !moves(&app, "8"));
+    let _ = app.update(edit(EditorEvent::Point("8".into(), true)));
+    let _ = app.update(edit(EditorEvent::Point("7".into(), false)));
+    assert!(!moves(&app, "7") && moves(&app, "8"), "one at a time");
+    let _ = app.update(edit(EditorEvent::Point("8".into(), false)));
+    app.client.dispatch(Action::ChooseCollectible(Some((
+        CollectibleKind::Decoration,
+        Some("8".into()),
+    ))));
+    change(&mut app, |_| {});
+    assert!(moves(&app, "8"), "the preview wears it");
+    assert!(shows(&app, "Go to Shop") && !shows(&app, "Apply"));
+    assert!(shows(&app, "Decoration 8"), "what's chosen, by name");
+    let _ = app.update(edit(EditorEvent::WardrobeFind("nothing like it".into())));
+    assert!(shows(&app, "No results found"));
+    let _ = app.update(edit(EditorEvent::WardrobeFind("ration 7".into())));
+    assert!(!shows(&app, "No results found") && !shows(&app, "See What's in Shop"));
+}
+
+/// A name of characters that draw nothing would leave its style's tile
+/// empty: the username shows there instead.
+#[test]
+fn a_name_of_blanks_shows_the_username_on_its_styles_tile() {
+    let mut app = open();
+    assert!(!shows(&app, "alice.b"));
+    change(&mut app, |state| {
+        let editor = state.profile_editor.as_mut().expect("open");
+        editor.name = "\u{3164}\u{200b}".into();
+        editor.profile.as_mut().expect("own").fallback.handle = "alice.b".into();
+    });
+    let mut ui =
+        iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    let tile = ui.find(
+        |candidate: iced_test::selector::Candidate<'_>| match candidate {
+            iced_test::selector::Candidate::Text {
+                content: "alice.b",
+                visible_bounds: Some(bounds),
+                ..
+            } if bounds.x < 300.0 => Some(bounds),
+            _ => None,
+        },
+    );
+    assert!(tile.is_ok());
+}
+
+/// The editor's card asks for the avatar's moving version, or it stays
+/// still there while the profile's moves.
+#[test]
+fn the_editors_card_asks_for_the_moving_avatar() {
+    let mut app = open();
+    change(&mut app, |state| {
+        let editor = state.profile_editor.as_mut().expect("open");
+        editor.profile.as_mut().expect("own").fallback.avatar =
+            Some("https://cdn/avatars/42/a_b.webp?size=80".into());
+    });
+    assert!(
+        crate::profile::profile_pictures(app.ctx())
+            .iter()
+            .any(|url| url.contains("/a_b.webp?") && url.contains("animated=true"))
+    );
 }
 
 #[test]
@@ -320,8 +430,11 @@ fn the_typing_indicator_tile_opens_its_window_which_applies_the_style_chosen() {
         shows(&app, "Alice is typing..."),
         "the preview: Discord's own line"
     );
-    // Three emojis, a wave and "yapping".
-    let _ = app.update(typing(Typing::Emojis("🔥 ✨ 💬".into())));
+    // Three emojis, each picked for its slot, a wave and "yapping".
+    for (slot, emoji) in ["🔥", "✨", "💬"].into_iter().enumerate() {
+        let _ = app.update(typing(Typing::Slot(slot)));
+        let _ = app.update(typing(Typing::Picked(emoji.into())));
+    }
     let _ = app.update(typing(Typing::Animation(TypingAnimation::Wave)));
     let _ = app.update(typing(Typing::Word(1)));
     assert!(shows(&app, "Alice is yapping..."));
@@ -348,12 +461,12 @@ fn the_typing_indicator_tile_opens_its_window_which_applies_the_style_chosen() {
         .get()
         .and_then(|editor| editor.typing.as_ref());
     assert_eq!(
-        window.map(|window| (window.field.clone(), window.changed())),
-        Some(("🔥 ✨ 💬".to_owned(), false))
+        window.map(|window| (window.emojis.clone(), window.changed())),
+        Some((applied.emojis, false))
     );
     let _ = app.update(typing(Typing::Reset));
-    // The emoji button opens the expression picker over the window, and
-    // what it picks joins the field.
+    // A slot opens the expression picker over the window, and what it
+    // picks fills it and the empty ones.
     let _ = app.update(crate::app::Message::Format(
         crate::format::Event::TypingEmoji,
     ));
@@ -375,7 +488,7 @@ fn the_typing_indicator_tile_opens_its_window_which_applies_the_style_chosen() {
         .and_then(|editor| editor.typing.as_ref());
     assert_eq!(
         window.map(|window| window.emojis.len()),
-        Some(1),
+        Some(3),
         "the picked emoji"
     );
     let _ = app.update(typing(Typing::Reset));
@@ -447,7 +560,10 @@ fn the_editors_tabs_say_what_the_profile_will_show() {
     let _ = app.update(edit(EditorEvent::Tab(crate::profile::look::Tab::Board)));
     for words in [
         "Nothing on your board yet.",
-        "Adding more from BACKCORD is coming soon.",
+        "Favorite Game",
+        "Games in Rotation",
+        "Games I Like",
+        "Want to Play",
     ] {
         assert!(shows(&app, words), "{words}");
     }
@@ -840,4 +956,74 @@ fn what_only_this_window_shows_says_so_in_the_styles_column() {
         };
     });
     assert!(!shows(&app, local_decoration) && !present(&app, spoofed));
+}
+
+#[test]
+fn a_game_is_added_to_the_board_from_its_window_and_taken_off() {
+    use crate::profile::editor::board::Event as Board;
+    use backcord_core::chat::{BoardList, ProfileGame};
+    let mut app = open();
+    app.shell.frame.width = 1600.0;
+    crate::window_bar::fit_window(&mut app);
+    let _ = app.update(edit(EditorEvent::Tab(crate::profile::look::Tab::Board)));
+    let _ = app.update(edit(EditorEvent::Board(Board::Open(Some(
+        BoardList::Played,
+    )))));
+    assert!(shows(&app, "Add a game you like"));
+    change(&mut app, |state| {
+        state
+            .profile_editor
+            .as_mut()
+            .expect("open")
+            .board_games
+            .found = Some(Ok(vec![ProfileGame {
+            id: "9".into(),
+            name: "Moss Garden".into(),
+            ..Default::default()
+        }]));
+    });
+    interact(&mut app, |ui| {
+        ui.click("Moss Garden").expect("the game found");
+    });
+    let listed = |app: &App| {
+        app.client
+            .state()
+            .profile_editor
+            .as_ref()
+            .expect("open")
+            .board_list(BoardList::Played)
+            .len()
+    };
+    assert_eq!(listed(&app), 1);
+    // Escape closes the window, then the editor would be next.
+    escape(&mut app);
+    assert!(!shows(&app, "Add a game you like"));
+    assert!(app.client.state().profile_editor.is_some());
+    assert!(shows(&app, BAR), "it's saved with the profile");
+    let _ = app.update(edit(EditorEvent::Board(Board::Remove(
+        BoardList::Played,
+        "9".into(),
+    ))));
+    assert_eq!(listed(&app), 0);
+    assert!(!shows(&app, BAR), "back as Discord has it");
+}
+
+#[test]
+fn the_avatars_menu_offers_the_last_ones() {
+    use backcord_core::chat::{ProfilePicture, RecentAvatar, RecentAvatars};
+    let mut app = open();
+    let _ = app.update(edit(EditorEvent::Picture(ProfilePicture::Avatar)));
+    assert!(shows(&app, "Change Avatar") && shows(&app, "Recent avatars"));
+    assert!(!shows(&app, "Remove Avatar"), "she has none to remove");
+    change(&mut app, |state| {
+        state.profile_editor.as_mut().expect("open").recent_avatars =
+            RecentAvatars::Loaded(vec![RecentAvatar {
+                id: "7".into(),
+                picture: "seven.webp".into(),
+                animated: false,
+                description: String::new(),
+            }]);
+    });
+    let _ = app.update(edit(EditorEvent::RecentAvatar("7".into())));
+    assert!(shows(&app, BAR), "worn once saved");
 }

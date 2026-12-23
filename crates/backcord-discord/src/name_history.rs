@@ -64,7 +64,7 @@ fn load(book: &mut Book) {
     }
     book.loaded = true;
     let read: HashMap<String, Vec<Seen>> = file()
-        .and_then(|file| std::fs::read(file).ok())
+        .and_then(|file| crate::cache::read_own(&file))
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
     for (user, seen) in read {
@@ -157,7 +157,7 @@ fn write(copy: u64, kept: &HashMap<String, Vec<Seen>>) {
     *written = copy;
     if let Some(file) = file()
         && let Ok(json) = serde_json::to_vec(kept)
-        && let Err(error) = crate::cache::write_bytes(&file, &json)
+        && let Err(error) = crate::cache::write_own(&file, &json)
     {
         tracing::warn!(%error, "could not keep the name history");
     }

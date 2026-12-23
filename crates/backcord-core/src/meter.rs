@@ -36,6 +36,11 @@ impl InputMeter {
         if cfg!(feature = "test-fixtures") {
             return Self { shared };
         }
+        // Hardening's Allow microphone: refused, it stays closed.
+        if crate::hardening::refusal(crate::hardening::Device::Microphone).is_some() {
+            shared.failed.store(true, Ordering::Relaxed);
+            return Self { shared };
+        }
         let microphone = microphone.map(str::to_owned);
         let worker = shared.clone();
         // Opening and reading the device block, so the meter has its own

@@ -95,6 +95,13 @@ int backcord_decoder_decode(struct backcord_decoder *decoder, const unsigned cha
                         size_t size, struct backcord_picture *picture) {
   if (size > INT_MAX - AV_INPUT_BUFFER_PADDING_SIZE) return -1;
   if (decoder->codec == BACKCORD_VP8) {
+    /* A keyframe's header says its size (RFC 6386, 9.1), which libvpx
+     * allocates for before a picture comes back to check. */
+    if (size >= 10 && !(data[0] & 1) &&
+        ((((data[7] << 8) | data[6]) & 0x3fff) > MAX_SIDE ||
+         (((data[9] << 8) | data[8]) & 0x3fff) > MAX_SIDE)) {
+      return -2;
+    }
     if (vpx_codec_decode(&decoder->vpx, data, (unsigned int)size, NULL, 0)) return -1;
     vpx_codec_iter_t iter = NULL;
     vpx_image_t *image = vpx_codec_get_frame(&decoder->vpx, &iter);

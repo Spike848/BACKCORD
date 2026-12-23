@@ -20,9 +20,16 @@ use crate::{
 /// How long a stream waits for Discord to assign its server.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// How long after stopping a stream the end Discord says is still that
+/// one's, not one's opened again since.
+const LAST_END: Duration = Duration::from_secs(5);
+
 /// The streams waiting for their server, by stream key.
 pub(super) struct StreamOpenings {
     waiting: HashMap<String, PendingStream>,
+    /// The streams just stopped, and until when Discord's word that they
+    /// ended is theirs.
+    stopped: HashMap<String, Instant>,
     deadline: Pin<Box<Sleep>>,
 }
 
@@ -37,6 +44,7 @@ impl StreamOpenings {
     pub(super) fn new() -> Self {
         Self {
             waiting: HashMap::new(),
+            stopped: HashMap::new(),
             deadline: Box::pin(tokio::time::sleep(OPEN_TIMEOUT)),
         }
     }
@@ -133,7 +141,14 @@ impl StreamOpenings {
                 .reply
                 .send(Err(anyhow!("The stream was stopped before it started.")));
         }
+        self.note_stopped(stream_key);
         gateway.delete_stream(stream_key).await
+    }
+
+    fn note_stopped(&mut self, stream_key: &str) {
+        let now = Instant::now();
+        self.stopped.retain(|_, until| *until > now);
+        self.stopped.insert(stream_key.to_owned(), now + LAST_END);
     }
 
     /// Whether a stream server update is for a stream waiting here, rather
@@ -151,6 +166,17 @@ impl StreamOpenings {
         let Some(key) = data["stream_key"].as_str() else {
             return;
         };
+        // The end of the one stopped just before this one was asked for: it
+        // waits on. A refusal, with a reason of its own, is this one's.
+        if event.event == Event::StreamDelete
+            && matches!(data["reason"].as_str(), None | Some("user_requested"))
+            && self
+                .stopped
+                .remove(key)
+                .is_some_and(|until| until > Instant::now())
+        {
+            return;
+        }
         let Some(mut waiting) = self.waiting.remove(key) else {
             return;
         };
@@ -210,6 +236,32 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[tokio::test]
+    async fn a_stream_opened_again_outlives_the_last_ones_end() {
+        let ready = json!({"user": {"id": "1", "username": "me"}, "guilds": []});
+        let tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let mut openings = StreamOpenings::new();
+        let key = "guild:10:11:2";
+        let ended = |reason: &str| Dispatch {
+            event: Event::StreamDelete,
+            data: json!({"stream_key": key, "reason": reason}),
+        };
+        openings.note_stopped(key);
+        let (reply, mut answer) = oneshot::channel();
+        openings.wait(key.into(), "10".into(), reply, "replaced");
+        openings.apply(&tracker, &ended("user_requested"));
+        assert!(answer.try_recv().is_err(), "the last one's end");
+        assert!(openings.waiting());
+        openings.apply(&tracker, &ended("user_requested"));
+        assert!(answer.try_recv().expect("answered").is_err(), "its own");
+        // A refusal is never the last one's.
+        openings.note_stopped(key);
+        let (reply, mut answer) = oneshot::channel();
+        openings.wait(key.into(), "10".into(), reply, "replaced");
+        openings.apply(&tracker, &ended("stream_full"));
+        assert!(answer.try_recv().expect("answered").is_err());
+    }
 
     #[tokio::test]
     async fn a_stream_opens_when_the_voice_session_comes_last() {

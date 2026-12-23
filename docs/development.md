@@ -53,11 +53,11 @@ display ([seeing the app](building.md#seeing-the-app)).
 
 ## Renderer
 
-BACKCORD draws on the CPU, with tiny-skia, unless Settings → Advanced → "Render
-with the GPU" is on. To draw on the GPU, with wgpu, for one start:
+BACKCORD draws on the GPU, with wgpu, unless Settings → Advanced → "Render
+with the GPU" is off. To draw on the CPU, with tiny-skia, for one start:
 
 ```sh
-nix develop path:./nix --command cargo run --locked -- --preview --renderer gpu
+nix develop path:./nix --command cargo run --locked -- --preview --renderer software
 ```
 
 Omit `--preview` to sign in or restore your real account. If the GPU cannot

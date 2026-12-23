@@ -160,12 +160,17 @@ pub fn places(rows: &[SideRow], discord: bool, filtered: bool) -> Places {
     if !discord || filtered {
         return places;
     }
-    // Pinned channels come first, before a line.
-    let mut pinned = rows.iter().any(|row| matches!(row, SideRow::Pinned));
+    // Pinned channels come first, before a line, and the suggested ones,
+    // before one too.
+    let mut pinned = false;
     let mut folded = false;
     for (index, row) in rows.iter().enumerate() {
         let id = match row {
-            SideRow::PinnedEnd => {
+            SideRow::Pinned | SideRow::Suggested => {
+                pinned = true;
+                None
+            }
+            SideRow::PinnedEnd | SideRow::SuggestedEnd => {
                 pinned = false;
                 None
             }
@@ -303,7 +308,7 @@ fn start_arranging(app: &mut App, place: usize, grab: f32) -> Task<Message> {
             false,
             false,
             room.voice,
-            sidebar::ROW,
+            sidebar::room_tall(),
         ),
         _ => return Task::none(),
     };

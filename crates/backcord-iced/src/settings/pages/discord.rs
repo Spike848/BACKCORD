@@ -166,19 +166,17 @@ impl<'a> Page<'a> {
             let mut people = column![];
             for person in found.into_iter().take(settings.blocked_shown) {
                 let mut names = column![
-                    text(person.name.as_str())
+                    crate::elide::elide(person.name.as_str())
                         .size(16)
                         .font(crate::fonts::SEMIBOLD)
                         .color(theme.text)
-                        .wrapping(text::Wrapping::None)
                 ]
                 .spacing(2);
                 if let Some(username) = person.username.as_deref() {
                     names = names.push(
-                        text(username)
+                        crate::elide::elide(username)
                             .size(14)
-                            .color(theme.secondary)
-                            .wrapping(text::Wrapping::None),
+                            .color(theme.secondary),
                     );
                 }
                 people = people.push(

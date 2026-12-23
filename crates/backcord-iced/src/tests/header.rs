@@ -687,6 +687,86 @@ fn search_results_show_their_count_channel_pages_and_a_sort_menu() {
     assert!(search.loading);
 }
 
+/// Up and Down in the box go through the results once it searched, round
+/// at the ends, and Enter goes to the one they're on; typing ends it.
+#[test]
+fn the_arrows_in_the_search_box_go_through_its_results() {
+    use crate::{field, search::Event};
+    use backcord_core::chat::{Event as Core, SearchSort, Searched};
+    let (mut app, _folder) = in_general();
+    let press = |app: &mut crate::app::App, event| {
+        let _ = app.update(Message::Search(Event::Field(event)));
+    };
+    press(&mut app, field::Event::Focus(true));
+    app.searching.text = "plan".into();
+    let _ = app.update(Message::Search(Event::Search));
+    app.client.apply(Core::Found {
+        place: "discord:10".into(),
+        query: "plan".into(),
+        sort: SearchSort::Newest,
+        offset: 0,
+        result: Ok(Searched::Page {
+            total: 3,
+            hits: (0..3)
+                .map(|n| SearchHit {
+                    room: "discord:10:11".into(),
+                    message: said(&format!("d:{n}"), "The plan"),
+                    thread: None,
+                })
+                .collect(),
+            words: "plan".into(),
+            indexing_older: false,
+        }),
+    });
+    let _ = app.sync();
+    let on = |app: &crate::app::App| match crate::search::choose_result(app) {
+        Some(Message::Search(Event::Jump(_, item))) => Some(item),
+        _ => None,
+    };
+    assert_eq!(on(&app), None, "Enter still searches");
+    press(&mut app, field::Event::Step(1));
+    assert_eq!(on(&app).as_deref(), Some("d:0"));
+    press(&mut app, field::Event::Step(-1));
+    assert_eq!(on(&app).as_deref(), Some("d:2"), "round to the last");
+    super::redraw(&app);
+    let _ = app.update(Message::Search(Event::Text("plans".into())));
+    assert!(!crate::search::steps_results(
+        &app.searching,
+        app.client.state()
+    ));
+}
+
+/// The tabs over the results search the same words for one kind, one
+/// filter in place of another, and All takes it out.
+#[test]
+fn search_tabs_narrow_the_same_search_to_one_kind() {
+    use crate::search::Event;
+    let (mut app, _folder) = in_general();
+    app.searching.text = "plan".into();
+    let _ = app.update(Message::Search(Event::Search));
+    let asked = |app: &crate::app::App| app.client.state().search.clone().unwrap().query;
+    for (tab, query) in [
+        ("Images", "plan has: image"),
+        ("Pins", "plan pinned: true"),
+        ("Links", "plan has: link"),
+        ("All", "plan"),
+    ] {
+        interact(&mut app, |ui| {
+            ui.click(tab).expect(tab);
+        });
+        assert_eq!(asked(&app), query);
+        assert_eq!(app.searching.text, query, "the box says it too");
+    }
+    // In the order chosen, which another search starts anew.
+    use backcord_core::chat::SearchSort;
+    let sorted = |app: &crate::app::App| app.client.state().search.clone().unwrap().sort;
+    app.client.app.state.search.as_mut().unwrap().sort = SearchSort::Oldest;
+    let _ = app.update(Message::Search(Event::Tab(1)));
+    assert_eq!(sorted(&app), SearchSort::Oldest);
+    let _ = app.update(Message::Search(Event::Search));
+    assert_eq!(sorted(&app), SearchSort::Newest);
+}
+
 #[test]
 fn search_results_highlight_the_words_found_but_not_in_code() {
     use backcord_core::search_words::Words;
@@ -941,4 +1021,24 @@ fn a_site_trusted_from_the_question_opens_its_masked_links_at_once() {
     let _ = app.update(Message::Dialog(Event::TrustSite));
     let _ = app.update(Message::Dialog(Event::Leave(false)));
     assert!(!app.layout.trusted_domains.contains("other.example"));
+}
+
+#[test]
+fn a_site_whose_letters_pass_for_anothers_asks_even_unmasked() {
+    use crate::dialogs::Event;
+    let (mut app, _folder) = preview();
+    // The first letter is Cyrillic.
+    let link = "https://\u{430}pple.com/login";
+    let _ = crate::links::follow_link(&mut app, link, iced::Point::ORIGIN);
+    assert_eq!(app.leaving.as_deref(), Some(link));
+    assert!(shows(&app, "Trust xn--pple-43d.com links from now on"));
+    assert!(shows(
+        &app,
+        "This site's name has letters that can pass for others. Check that it's the site you expect."
+    ));
+    let _ = app.update(Message::Dialog(Event::TrustSite));
+    let _ = app.update(Message::Dialog(Event::Leave(true)));
+    assert!(app.layout.trusted_domains.contains("xn--pple-43d.com"));
+    let _ = crate::links::follow_link(&mut app, link, iced::Point::ORIGIN);
+    assert!(app.leaving.is_none(), "trusted by that name");
 }

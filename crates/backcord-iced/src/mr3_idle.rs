@@ -241,11 +241,20 @@ pub enum Reel {
 }
 
 impl Progress {
-    /// Read from `root`'s file; a new one when there's none.
+    /// Read from `root`'s file; a new one when there's none, or when it's
+    /// broken, which is set aside.
     pub fn read(root: &Path) -> Self {
-        let mut progress: Self = std::fs::read(root.join(FILE))
+        let path = root.join(FILE);
+        let mut progress: Self = std::fs::read(&path)
             .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .and_then(|bytes| {
+                serde_json::from_slice(&bytes)
+                    .inspect_err(|error| {
+                        tracing::warn!(%error, "Idle Games: could not read the progress");
+                        std::fs::rename(&path, path.with_extension("json.broken")).ok();
+                    })
+                    .ok()
+            })
             .unwrap_or_default();
         progress.plots.resize(PLOTS, None);
         seen_now(root, &progress);
@@ -257,7 +266,7 @@ impl Progress {
         seen_now(root, self);
         match serde_json::to_vec(self) {
             Ok(bytes) => {
-                if let Err(error) = std::fs::write(root.join(FILE), bytes) {
+                if let Err(error) = crate::mp6::write_whole(&root.join(FILE), bytes) {
                     tracing::warn!(%error, "Idle Games: could not keep the progress");
                 }
             }
@@ -1060,14 +1069,16 @@ impl Widget<Message, IcedTheme, Renderer> for Scene {
         &mut self,
         tree: &mut Tree,
         event: &iced::Event,
-        _layout: Layout<'_>,
+        layout: Layout<'_>,
         _cursor: mouse::Cursor,
         _renderer: &Renderer,
         _clipboard: &mut dyn iced::advanced::Clipboard,
         shell: &mut iced::advanced::Shell<'_, Message>,
-        _viewport: &Rectangle,
+        viewport: &Rectangle,
     ) {
-        if !self.moving {
+        // Scrolled out of view it rests; the scroll that brings it back
+        // draws a frame, which starts it again.
+        if !self.moving || !layout.bounds().intersects(viewport) {
             return;
         }
         if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
@@ -1085,12 +1096,17 @@ impl Widget<Message, IcedTheme, Renderer> for Scene {
         _style: &renderer::Style,
         layout: Layout<'_>,
         _cursor: mouse::Cursor,
-        _viewport: &Rectangle,
+        viewport: &Rectangle,
     ) {
         use iced::advanced::Renderer as _;
         let bounds = layout.bounds();
+        // A layer's clip replaces the one around it, so it keeps to what
+        // the page shows.
+        let Some(shown) = bounds.intersection(viewport) else {
+            return;
+        };
         let seconds = tree.state.downcast_ref::<Clock>().seconds;
-        renderer.with_layer(bounds, |renderer| {
+        renderer.with_layer(shown, |renderer| {
             for drawn in shapes(&self.scenery, seconds, bounds.size()) {
                 renderer.fill_quad(
                     renderer::Quad {
@@ -1189,6 +1205,11 @@ mod tests {
             Progress::read(folder.path()).coins,
             0,
             "a broken file starts over"
+        );
+        assert_eq!(
+            std::fs::read(folder.path().join("mr3-idle.json.broken")).unwrap(),
+            b"not json",
+            "and is set aside"
         );
     }
 

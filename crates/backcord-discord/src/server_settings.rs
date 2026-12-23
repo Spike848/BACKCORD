@@ -13,6 +13,27 @@ pub struct ServerProfile {
     pub description: String,
     /// The address of its icon, when it has one.
     pub icon: Option<String>,
+    /// Its banner's colour, `#rrggbb`; none for its icon's.
+    pub banner: Option<String>,
+    pub traits: Vec<ServerTrait>,
+    /// Who sees the profile: 1 anyone, 2 members, 3 anyone, recruiting.
+    pub visibility: Option<u8>,
+    /// Listed in Server Discovery, which keeps the profile public.
+    pub discoverable: bool,
+    pub members: Option<u64>,
+    pub online: Option<u64>,
+    /// When the server was made, in Unix milliseconds.
+    pub created_ms: u64,
+}
+
+/// A trait of a server's profile: an emoji, a custom one by id or a Unicode
+/// one by its shortcode's name, and its words.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerTrait {
+    pub emoji_id: Option<String>,
+    pub emoji: Option<String>,
+    pub animated: bool,
+    pub label: String,
 }
 
 /// A server's profile from `GET /guilds/{id}/profile`.
@@ -26,6 +47,28 @@ pub fn parse_profile(guild: &str, profile: &Value) -> ServerProfile {
         icon: profile["icon_hash"]
             .as_str()
             .map(|hash| ready::server_icon(guild, hash)),
+        banner: profile["brand_color_primary"].as_str().map(str::to_owned),
+        traits: profile["traits"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|one| one["label"].as_str().is_some_and(|label| !label.is_empty()))
+            .map(|one| ServerTrait {
+                emoji_id: one["emoji_id"].as_str().map(str::to_owned),
+                emoji: one["emoji_name"].as_str().map(str::to_owned),
+                animated: one["emoji_animated"].as_bool().unwrap_or(false),
+                label: one["label"].as_str().unwrap_or_default().to_owned(),
+            })
+            .collect(),
+        visibility: profile["visibility"]
+            .as_u64()
+            .and_then(|visibility| u8::try_from(visibility).ok()),
+        discoverable: profile["features"]
+            .as_array()
+            .is_some_and(|features| features.iter().any(|feature| feature == "DISCOVERABLE")),
+        members: profile["member_count"].as_u64(),
+        online: profile["online_count"].as_u64(),
+        created_ms: crate::message::snowflake_ms(guild),
     }
 }
 
@@ -42,6 +85,8 @@ pub struct ServerTag {
     pub secondary: Option<String>,
     /// The address of the badge's picture, as Discord drew it.
     pub badge_url: Option<String>,
+    /// The server's profile is private (`visibility` 2).
+    pub private: bool,
 }
 
 /// A server's tag from its profile.
@@ -62,6 +107,7 @@ pub fn parse_tag(guild: &str, profile: &Value) -> ServerTag {
         badge_url: profile["badge_hash"]
             .as_str()
             .map(|hash| ready::guild_tag_badge(guild, hash)),
+        private: profile["visibility"].as_u64() == Some(2),
     }
 }
 
@@ -129,6 +175,8 @@ pub struct GuildSettings {
     pub rules_channel: Option<String>,
     pub updates_channel: Option<String>,
     pub locale: String,
+    /// Its `description`, which its invites' embeds show.
+    pub description: String,
     /// Its Custom Invite Link's code, from `vanity_url_code`.
     pub vanity_code: Option<String>,
     /// The colour its official messages show in (`official_message_color`,
@@ -186,6 +234,7 @@ pub fn parse_guild(guild: &Value) -> GuildSettings {
         rules_channel: text("rules_channel_id"),
         updates_channel: text("public_updates_channel_id"),
         locale: text("preferred_locale").unwrap_or_else(|| "en-US".to_owned()),
+        description: text("description").unwrap_or_default(),
         vanity_code: text("vanity_url_code").filter(|code| !code.is_empty()),
         official_color: field("official_message_color")
             .as_u64()
@@ -270,6 +319,8 @@ pub struct FoundMember {
     pub unusual_dms_until: u64,
     /// Discord's member `flags`, which mark a quarantined name.
     pub flags: u64,
+    /// They haven't agreed to the server's rules yet.
+    pub pending: bool,
     /// Discord flagged the account for spam.
     pub spammer: bool,
     /// A bot's account, which can't be given a server.
@@ -319,6 +370,7 @@ pub fn parse_members_search(found: &Value) -> (Vec<FoundMember>, Option<u64>) {
                 timed_out_until: time(&member["communication_disabled_until"]),
                 unusual_dms_until: time(&member["unusual_dm_activity_until"]),
                 flags: member["flags"].as_u64().unwrap_or_default(),
+                pending: member["pending"].as_bool().unwrap_or_default(),
                 spammer: user_flags & SPAMMER != 0,
                 bot: user["bot"].as_bool().unwrap_or_default(),
                 join_source: found["join_source_type"].as_u64().unwrap_or_default() as u8,

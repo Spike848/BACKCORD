@@ -120,6 +120,16 @@ pub fn text_of<'p>(prefs: &'p Prefs, key: &str) -> &'p str {
     prefs.mq5_text.get(key).map_or("", String::as_str)
 }
 
+/// Keeps the plug-ins' texts, but for those of the moment only.
+pub fn keep_text(root: &std::path::Path, prefs: &Prefs) {
+    let kept: std::collections::BTreeMap<&String, &String> = prefs
+        .mq5_text
+        .iter()
+        .filter(|(key, _)| !key.starts_with('~'))
+        .collect();
+    crate::layout::store(root, "mq5_text", kept);
+}
+
 /// A setting changed.
 #[derive(Clone, Debug)]
 pub enum Setting {

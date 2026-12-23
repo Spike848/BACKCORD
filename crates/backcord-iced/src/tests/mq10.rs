@@ -134,6 +134,7 @@ fn wallpaper_colours_take_the_accent_from_the_picture() {
         Setting::Text(mq10_plugins::WALL_SOURCE, picture.display().to_string()),
     );
     set(&mut app, Setting::On(Mq10::WallpaperColours, true));
+    let _ = app.update(Message::Mq10(Mq10Event::WallLooked(picture.clone(), None)));
     let _ = app.update(Message::Mq10(Mq10Event::WallCame(picture, Some(0x2a9d4a))));
     assert_eq!(crate::mq10::wall_colour(), Some(0x2a9d4a));
     let [r, g, b, _] = app.theme.accent.into_rgba8();

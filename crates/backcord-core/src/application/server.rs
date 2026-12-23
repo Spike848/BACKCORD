@@ -555,6 +555,7 @@ impl Application {
         if self.state.preview || Network::of(&server) != Network::Discord {
             return vec![];
         }
+        self.tag_asked = Some(server.clone());
         if !self.state.discord_online {
             let failed = Err("Discord is out of reach".to_owned());
             self.state.tag_server = Some((server, failed));
@@ -573,9 +574,13 @@ impl Application {
         ))]
     }
 
-    /// Keeps what Discord said of a tag's server, for its card. A failure
-    /// leaves what an earlier answer for the same server said.
+    /// Keeps what Discord said of a tag's server, for its card, unless
+    /// another's card opened since. A failure leaves what an earlier answer
+    /// for the same server said.
     pub(super) fn show_tag_server(&mut self, server: String, result: TagServerAnswer) {
+        if self.tag_asked.as_ref() != Some(&server) {
+            return;
+        }
         if let Err(error) = &result {
             tracing::debug!(%error, "Discord didn't show a server tag's server");
             if self

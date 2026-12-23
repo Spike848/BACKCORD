@@ -1,16 +1,22 @@
 //! The server rail down the window's left, with its Discord look: the DM
 //! home (the app's logo), a line, the DMs with unread messages, then each
-//! server and folder, then the tile that adds a server. Each
-//! tile has its pill at the rail's edge (tall while open, half under the
-//! pointer, a dot while unread), its mentions in a red badge, a speaker
-//! when people are in its voice channels (green while this account is in
-//! a call there), and its name in a tooltip to the right, with who is in
-//! which voice channel beneath.
+//! server and folder, then the tile that adds a server. The open one
+//! has a thin ring in the accent, those with nothing unread are a little
+//! dimmed, and each has its mentions in a red badge, a speaker when people
+//! are in its voice channels (green while this account is in a call there),
+//! and its name in a tooltip to the right, with who is in voice there
+//! beneath. How it all moves is the kit's `rail_motion`.
 
 use crate::widgets::scroll_view;
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use backcord_iced_kit::widgets::rail_motion::{
+    Lifted, Start, Tile, bounce, drift, lively, stretch,
+};
 
 use backcord_core::{
     application::{Action, AppState, FAVORITES, Navigation, network_id},
@@ -32,7 +38,10 @@ use crate::{
     style::{corners, hex, rounded, scrollbar},
     sync::MARGIN,
     sync::Scroll,
-    widgets::{Pic, RightPress, Rows},
+    widgets::{
+        Pic, RightPress, Rows,
+        press::{Listed, Role, press},
+    },
 };
 
 /// The server rail: its DM home, its rows and its viewport.
@@ -47,37 +56,83 @@ pub struct Rail {
     pub picked: Vec<String>,
     /// While a box is dragged over the rail, the servers picked before it.
     pub boxing: Option<Vec<String>>,
+    /// The rows that came with the last change, to pop in, and those that
+    /// went, to shrink away.
+    arrivals: Vec<Arrival>,
+    ghosts: Vec<Ghost>,
+    /// What was let go, kept where it was let go until the core's order
+    /// has it there.
+    settling: Option<Settling>,
+    /// The tile something was last let go into, and when: it wobbles.
+    kick: Option<(String, Instant)>,
 }
 
-/// A server or folder held down on the rail: by its id, where the pointer
-/// first moved and where it is now, down the rail's rows, and whether it
-/// moved far enough to be dragged rather than clicked.
+/// A row that came: by its id, when it pops in and where from.
+#[derive(Clone, Debug, PartialEq)]
+struct Arrival {
+    id: String,
+    start: Start,
+}
+
+/// A row that went: it shrinks away from `at` on, on its way `to` a place.
+#[derive(Clone, Debug)]
+struct Ghost {
+    item: RailItem,
+    to: f32,
+    at: Instant,
+}
+
+/// How long after a change the rows that went are still built, and how long
+/// what was let go waits for the core's order.
+const GHOSTS: Duration = Duration::from_millis(900);
+const SETTLES: Duration = Duration::from_millis(1500);
+/// A folder's servers come and go this long after one another, up to so
+/// many; and with more rows than this changing at once (an account
+/// switched to), they're just there.
+const STAGGER: Duration = Duration::from_millis(22);
+const STAGGERED: usize = 8;
+const CROWD: usize = 4;
+
+#[derive(Clone, Debug)]
+struct Settling {
+    id: String,
+    aim: Aim,
+    since: Instant,
+}
+
+/// A server or folder held down on the rail, by its id: whether the pointer
+/// went far enough to pick it up rather than click it, and where it would
+/// go. Its row keeps to the pointer by itself (`rail_motion` in the kit).
 #[derive(Clone, Debug)]
 pub struct Drag {
     pub id: String,
-    /// The middle of what's held, down the rail's rows.
-    start: f32,
-    /// Where the pointer was first seen and is now, in the window.
-    from: Option<f32>,
-    at: f32,
     moved: bool,
+    aim: Aim,
 }
 
-impl Drag {
-    /// Where what's held is now, down the rail's rows.
-    fn y(&self) -> f32 {
-        self.start + self.from.map_or(0.0, |from| self.at - from)
+/// Where what's held would go, among the rail's rows: the gap open for it
+/// (before the row of that index), and the row it's over the middle of, to
+/// go into a folder with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Aim {
+    gap: usize,
+    into: Option<usize>,
+}
+
+impl Aim {
+    /// Back to where it was.
+    fn home(held: &Range<usize>) -> Self {
+        Self {
+            gap: held.start,
+            into: None,
+        }
     }
 }
 
-/// While something is held on the rail, where the pointer goes and where
-/// it's let go, in the window: the rail's own widgets see neither once the
-/// pointer leaves the tile pressed.
+/// While something is held on the rail, where it's let go, anywhere in the
+/// window.
 pub fn drag_subscription() -> iced::Subscription<Message> {
     iced::event::listen_with(|event, _, _| match event {
-        iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
-            Some(Message::Rail(Event::DragTo(position)))
-        }
         iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => {
             Some(Message::Rail(Event::Release))
         }
@@ -152,6 +207,21 @@ fn boxed(app: &mut App, area: iced::Rectangle, done: bool) -> Task<Message> {
     Task::none()
 }
 
+/// The servers picked that this account is still in; the rest are let go,
+/// as are those of an account switched from.
+pub fn keep_picked(app: &mut App) {
+    let rail = &mut app.rail;
+    if rail.picked.is_empty() && rail.boxing.is_none() {
+        return;
+    }
+    let servers = &app.client.state().servers;
+    let listed = |id: &String| servers.iter().any(|server| server.id == *id);
+    rail.picked.retain(listed);
+    if let Some(before) = &mut rail.boxing {
+        before.retain(listed);
+    }
+}
+
 /// The menu of the servers picked together, at `at`.
 fn open_picked_menu(app: &mut App, at: iced::Point) -> Task<Message> {
     use crate::menus::{Menu, MenuAct, MenuRow};
@@ -214,9 +284,6 @@ pub fn choose_picked(
     app.sync()
 }
 
-/// How far the pointer moves before a press drags.
-const DRAG_START: f32 = 6.0;
-
 /// The rail, down the window's left edge.
 pub fn view<'a>(rail: &'a Rail, cx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     View { s: rail, cx }.rail_view()
@@ -238,8 +305,150 @@ impl Rail {
             drag: None,
             picked: Vec::new(),
             boxing: None,
+            arrivals: Vec::new(),
+            ghosts: Vec::new(),
+            settling: None,
+            kick: None,
         }
     }
+
+    /// The rows as the core and the layout have them now. Those that came
+    /// pop in and those that went shrink away; what's held or was let go
+    /// takes its place among them.
+    pub fn take(&mut self, items: Vec<RailItem>) {
+        let kind = |item: &RailItem| std::mem::discriminant(&item.kind);
+        let same = self.items.len() == items.len()
+            && self
+                .items
+                .iter()
+                .zip(&items)
+                .all(|(old, new)| old.id == new.id && kind(old) == kind(new));
+        if same {
+            self.items = items;
+            return;
+        }
+        self.settling = None;
+        let before = std::mem::replace(&mut self.items, items);
+        self.regroup(before, Instant::now());
+        if let Some(drag) = &mut self.drag {
+            match held_span(&self.items, &drag.id) {
+                Some(held) => drag.aim = Aim::home(&held),
+                None => self.drag = None,
+            }
+        }
+    }
+
+    /// What came and went between the rows `before` and now.
+    fn regroup(&mut self, before: Vec<RailItem>, now: Instant) {
+        self.arrivals.clear();
+        self.ghosts.clear();
+        if !lively() || before.is_empty() {
+            return;
+        }
+        let (old_tops, new_tops) = (arranged(&before, None), arranged(&self.items, None));
+        let old: HashMap<&str, usize> = indices(&before);
+        let new: HashMap<&str, usize> = indices(&self.items);
+        let wait = |place: usize| STAGGER * place.min(STAGGERED) as u32;
+        // The folder a server is listed in, and its place there.
+        let mut folder = None;
+        for (index, item) in self.items.iter().enumerate() {
+            let nested = matches!(item.kind, Kind::Nested { .. });
+            if !nested {
+                folder = matches!(item.kind, Kind::Folder { .. }).then_some(index);
+            }
+            if old.contains_key(item.id.as_str()) || item.kind == Kind::Divider {
+                continue;
+            }
+            let from = folder
+                .filter(|_| nested)
+                .and_then(|at| Some((at, *old.get(self.items[at].id.as_str())?)));
+            self.arrivals.push(Arrival {
+                id: item.id.clone(),
+                start: Start {
+                    at: from.map_or(now, |(at, _)| now + wait(index - at - 1)),
+                    from: from.map(|(_, was)| old_tops[was] - ABOVE),
+                },
+            });
+        }
+        let mut folder = None;
+        for (index, item) in before.iter().enumerate() {
+            let nested = matches!(item.kind, Kind::Nested { .. });
+            if !nested {
+                folder = matches!(item.kind, Kind::Folder { .. }).then_some(index);
+            }
+            if new.contains_key(item.id.as_str()) || item.kind == Kind::Divider {
+                continue;
+            }
+            // Into the folder that closed, the last first.
+            let into = folder
+                .filter(|_| nested)
+                .and_then(|at| new.get(before[at].id.as_str()))
+                .filter(|at| matches!(self.items[**at].kind, Kind::Folder { open: false, .. }));
+            let after = before[index + 1..]
+                .iter()
+                .take_while(|item| matches!(item.kind, Kind::Nested { .. }))
+                .count();
+            self.ghosts.push(Ghost {
+                item: RailItem {
+                    busy: Busy::default(),
+                    ..item.clone()
+                },
+                to: into.map_or(old_tops[index], |at| new_tops[*at]),
+                at: into.map_or(now, |_| now + wait(after)),
+            });
+        }
+        // Many at once are another account's, not a change to look at.
+        let came = self.arrivals.iter().filter(|it| it.start.from.is_none());
+        let went = self
+            .ghosts
+            .iter()
+            .filter(|ghost| !matches!(ghost.item.kind, Kind::Nested { .. }));
+        if came.count() > CROWD || went.count() > CROWD {
+            self.arrivals.retain(|it| it.start.from.is_some());
+            self.ghosts.clear();
+        }
+    }
+
+    /// The rows held or just let go, where they would go, and whether
+    /// they're still held.
+    fn arrangement(&self) -> Option<(Range<usize>, Aim, bool)> {
+        let (id, aim, held) = match (&self.drag, &self.settling) {
+            (Some(drag), _) if drag.moved => (&drag.id, drag.aim, true),
+            (_, Some(settling)) => (&settling.id, settling.aim, false),
+            _ => return None,
+        };
+        Some((held_span(&self.items, id)?, aim, held))
+    }
+
+    /// Lets go of `drag`: the row it goes before and the one it goes into,
+    /// for the core; none when it goes back to where it was.
+    fn let_go(
+        &mut self,
+        drag: &Drag,
+        placed: &dyn Fn(&str) -> bool,
+        now: Instant,
+    ) -> Option<Landing> {
+        let held = held_span(&self.items, &drag.id)?;
+        let landing = landing(&self.items, &held, drag.aim, placed)?;
+        let entered = drag
+            .aim
+            .into
+            .or_else(|| folder_around(&self.items, &held, drag.aim.gap));
+        self.kick = entered
+            .and_then(|at| self.items.get(at))
+            .map(|item| (item.id.clone(), now));
+        self.settling = Some(Settling {
+            id: drag.id.clone(),
+            aim: drag.aim,
+            since: now,
+        });
+        Some(landing)
+    }
+}
+
+fn indices(items: &[RailItem]) -> HashMap<&str, usize> {
+    let ids = items.iter().map(|item| item.id.as_str());
+    ids.zip(0..).collect()
 }
 
 pub const WIDTH: f32 = 72.0;
@@ -275,25 +484,33 @@ pub(crate) fn icon_radius(radius: f32) -> f32 {
 /// Room left above each tile for the call speaker, which stands 3 px above
 /// it, and below it for the badge, 4 px past it.
 const ABOVE: f32 = 3.0;
+/// The focus ring's gap round a tile: with its 2 px line it takes the room
+/// left above a tile, so nothing cuts it, the first in the list and Direct
+/// Messages' at the window's top edge neither.
+const RING_GAP: f32 = 1.0;
+const _: () = assert!(RING_GAP + 2.0 <= ABOVE, "the focus ring is cut");
 /// The same, for Server Labels' names beside the tiles (`mp3.rs`).
 pub(crate) const LABEL_TOP: f32 = ABOVE;
 const BELOW: f32 = 4.0;
 /// Discord's colour for a folder that wasn't given one.
 const FOLDER_COLOR: u32 = 0x5865f2;
-/// The pill at the rail's edge: open, pointed at, unread.
-const PILL_OPEN: f32 = 40.0;
-const PILL_POINTED: f32 = 20.0;
-const PILL_UNREAD: f32 = 8.0;
-/// A server's tooltip lists this many busy voice channels at most, each
-/// with this many faces, and counts the rest.
-pub(crate) const CARD_ROOMS: usize = 4;
-pub(crate) const CARD_FACES: usize = 6;
+/// How bright a server's picture is with nothing unread, of one with
+/// something: enough to tell them apart side by side, and still legible.
+const READ: f32 = 0.76;
+/// Each row of a server's voice card shows this many faces at most, and
+/// counts the rest.
+const CARD_FACES: usize = 6;
 const CARD_WIDTH: f32 = 220.0;
+
+/// The rail's list, for scrolling it.
+const LIST: &str = "rail-list";
 
 /// What's done on the rail.
 #[derive(Clone, Debug)]
 pub enum Event {
     Scrolled(Viewport),
+    /// The mentions' pill over the rail's edge: the rail scrolls here.
+    Unreads(f32),
     /// The pointer came onto a tile or left it, by its id ("" for the home,
     /// "+" for the add-a-server tile).
     Point(String, bool),
@@ -312,8 +529,12 @@ pub enum Event {
     Menu(String, iced::Point),
     /// A server or folder pressed: a click once let go, or a drag.
     Press(String),
-    /// The pointer moved while one is held, down the rail's rows.
-    DragTo(iced::Point),
+    /// The one held was picked up: the pointer went far enough.
+    Lift,
+    /// Where it would go changed.
+    Aim(Aim),
+    /// What was let go at this moment had its time to settle in.
+    Settled(Instant),
     /// Let go: a click where it didn't move, else a drop.
     Release,
     /// The pointer left the rail while one was held, or the window lost
@@ -327,60 +548,200 @@ pub enum Event {
     Elsewhere,
 }
 
-/// Where a server or folder dragged to `y`, down the rail's rows, would
-/// drop.
-struct Drop {
-    /// The server or folder it goes before; none after the last.
-    before: Option<String>,
-    /// The server or folder it's dropped onto, to go into a folder with.
-    into: Option<String>,
-    /// Down the rows, the gap it goes into, or the top and height of the
-    /// tile it's dropped onto.
-    line: f32,
-    tile: (f32, f32),
+/// The rows that go with the one of this `id`: an open folder's servers
+/// with it.
+fn held_span(items: &[RailItem], id: &str) -> Option<Range<usize>> {
+    let start = items.iter().position(|item| item.id == id)?;
+    let inside = match items[start].kind {
+        Kind::Folder { .. } => items[start + 1..]
+            .iter()
+            .take_while(|item| matches!(item.kind, Kind::Nested { .. }))
+            .count(),
+        _ => 0,
+    };
+    Some(start..start + 1 + inside)
 }
 
-/// Where `moved` dragged to `y` drops: onto the middle of another server
-/// or a folder, a server goes into a folder with it, as on Discord;
-/// otherwise before the row whose top half it's in.
-/// What BACKCORD places itself (`placed`: pinned servers, hidden ones
-/// and their folder) takes no drop.
-fn drop_target(items: &[RailItem], moved: &str, y: f32, placed: &dyn Fn(&str) -> bool) -> Drop {
-    let folder = items
-        .iter()
-        .any(|item| item.id == moved && matches!(item.kind, Kind::Folder { .. }));
-    let mut top = 0.0;
-    for (index, item) in items.iter().enumerate() {
-        let height = item.height(index);
-        let movable = matches!(
-            item.kind,
-            Kind::Server | Kind::Folder { .. } | Kind::Nested { .. }
-        ) && !placed(&item.id);
-        let joins = !folder && item.id != moved && movable;
-        let face = height - GAP;
-        if joins && y >= top + face * 0.25 && y < top + face * 0.75 {
-            return Drop {
-                before: None,
-                into: Some(item.id.clone()),
-                line: 0.0,
-                tile: (top, face),
-            };
-        }
-        if movable && y < top + height / 2.0 {
-            return Drop {
-                before: Some(item.id.clone()),
-                into: None,
-                line: top - GAP / 2.0,
-                tile: (0.0, 0.0),
-            };
-        }
-        top += height;
+/// Each row's top down the rail; with rows held, theirs is the gap open for
+/// them before the row at the index given, which the others make room for.
+fn arranged(items: &[RailItem], held: Option<(&Range<usize>, usize)>) -> Vec<f32> {
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    if let Some((held, gap)) = held {
+        order.retain(|index| !held.contains(index));
+        let at = order
+            .iter()
+            .position(|index| *index >= gap)
+            .unwrap_or(order.len());
+        order.splice(at..at, held.clone());
     }
-    Drop {
-        before: None,
+    let mut tops = vec![0.0; items.len()];
+    let mut top = 0.0;
+    for index in order {
+        tops[index] = top;
+        top += items[index].height(index);
+    }
+    tops
+}
+
+/// Whether `item` has a place in Discord's order: what BACKCORD places
+/// itself (`placed`: pinned servers, hidden ones and their folder) hasn't.
+fn movable(item: &RailItem, placed: &dyn Fn(&str) -> bool) -> bool {
+    matches!(
+        item.kind,
+        Kind::Server | Kind::Folder { .. } | Kind::Nested { .. }
+    ) && !placed(&item.id)
+}
+
+/// Where the rows `held` would go with their tile's middle at `y`, the rows
+/// standing as `aim` has them: over the middle of another server or a
+/// folder, a server goes into a folder with it, as on Discord; over its
+/// upper or lower end, the gap goes to that side. Over the gap itself
+/// nothing changes, so the rows never flicker between two places.
+fn aim_at(
+    items: &[RailItem],
+    held: &Range<usize>,
+    aim: Aim,
+    y: f32,
+    placed: &dyn Fn(&str) -> bool,
+) -> Aim {
+    let tops = arranged(items, Some((held, aim.gap)));
+    let stays = Aim {
+        gap: aim.gap,
         into: None,
-        line: top - GAP / 2.0,
-        tile: (0.0, 0.0),
+    };
+    let folder = matches!(items[held.start].kind, Kind::Folder { .. });
+    let last_inside = matches!(items[held.start].kind, Kind::Nested { last: true, .. });
+    let over = (0..items.len()).find(|index| {
+        !held.contains(index)
+            && y >= tops[*index]
+            && y < tops[*index] + items[*index].height(*index)
+    });
+    let gap = match over {
+        Some(index) => {
+            let item = &items[index];
+            if !movable(item, placed) {
+                return stays;
+            }
+            let height = item.height(index);
+            let within = y - tops[index];
+            let face = height - GAP;
+            // In its own folder already, it only changes place there.
+            let folder_of = |at: usize| {
+                items[..=at]
+                    .iter()
+                    .rposition(|item| matches!(item.kind, Kind::Folder { .. }))
+            };
+            let own = matches!(items[held.start].kind, Kind::Nested { .. })
+                && matches!(item.kind, Kind::Nested { .. } | Kind::Folder { .. })
+                && folder_of(index) == folder_of(held.start);
+            if !folder && !own && within >= face * 0.25 && within < face * 0.75 {
+                return Aim {
+                    gap: aim.gap,
+                    into: Some(index),
+                };
+            }
+            let below = within >= height / 2.0;
+            // A folder goes before or after another whole one, never in it.
+            let around = items[..=index]
+                .iter()
+                .rposition(|item| !matches!(item.kind, Kind::Nested { .. }))
+                .filter(|_| folder)
+                .and_then(|start| held_span(items, &items[start].id));
+            match around {
+                Some(block) if below => block.end,
+                Some(block) => block.start,
+                None => index + usize::from(below),
+            }
+        }
+        None => {
+            // Past either end of what moves, or over the gap.
+            let ends = |index: &usize| !held.contains(index) && movable(&items[*index], placed);
+            let first = (0..items.len()).find(ends);
+            let last = (0..items.len()).rfind(ends);
+            match (first, last) {
+                (Some(first), _) if y < 0.0 => first,
+                (_, Some(last)) if y >= tops[last].max(tops[held.end - 1]) + FOLDER + GAP => {
+                    last + 1
+                }
+                _ => return stays,
+            }
+        }
+    };
+    // Its own two sides are one place, but for a folder's last server:
+    // after it is out of the folder.
+    let home = held.contains(&gap) || (gap == held.end && !last_inside);
+    Aim {
+        gap: if home { held.start } else { gap },
+        into: None,
+    }
+}
+
+/// What the core is told of a drop: the server or folder it goes before
+/// (none after the last), and the one it goes into a folder with.
+type Landing = (Option<String>, Option<String>);
+
+/// Where the rows `held` land let go at `aim`; none back where they were.
+fn landing(
+    items: &[RailItem],
+    held: &Range<usize>,
+    aim: Aim,
+    placed: &dyn Fn(&str) -> bool,
+) -> Option<Landing> {
+    if let Some(into) = aim.into {
+        return Some((None, Some(items.get(into)?.id.clone())));
+    }
+    if aim.gap == held.start {
+        return None;
+    }
+    let before = items
+        .iter()
+        .enumerate()
+        .skip(aim.gap)
+        .find(|(index, item)| !held.contains(index) && movable(item, placed))
+        .map(|(_, item)| item.id.clone());
+    Some((before, None))
+}
+
+/// The open folder a server from elsewhere enters in the gap before `gap`.
+fn folder_around(items: &[RailItem], held: &Range<usize>, gap: usize) -> Option<usize> {
+    let nested = |index: usize| {
+        items
+            .get(index)
+            .is_some_and(|item| matches!(item.kind, Kind::Nested { .. }))
+    };
+    if nested(held.start) || !nested(gap) {
+        return None;
+    }
+    items[..gap]
+        .iter()
+        .rposition(|item| matches!(item.kind, Kind::Folder { .. }))
+}
+
+/// The moving icons of the servers in view, to the disk cache ahead, each
+/// once a session, so they play as soon as the pointer comes. They decode
+/// only then. None with Reduce Motion, which keeps them still.
+pub fn moving_ahead(app: &mut App) {
+    if app.layout.prefs.reduce_motion == Some(true) {
+        return;
+    }
+    let view = app.rail.scroll;
+    let mut ahead = Vec::new();
+    let mut top = 0.0;
+    for (index, item) in app.rail.items.iter().enumerate() {
+        let at = top;
+        top += item.height(index);
+        if top < view.offset || at > view.offset + view.height {
+            continue;
+        }
+        ahead.extend(
+            item.icon
+                .as_deref()
+                .and_then(backcord_core::chat::moving_banner),
+        );
+    }
+    ahead.retain(|url| app.icons_ahead.insert(url.clone()));
+    if !ahead.is_empty() {
+        app.client.dispatch(Action::PrefetchPictures(ahead));
     }
 }
 
@@ -496,6 +857,14 @@ impl RailItem {
         }
     }
 
+    /// Its tile's side.
+    fn side(&self) -> f32 {
+        match self.kind {
+            Kind::Folder { .. } => FOLDER,
+            _ => TILE,
+        }
+    }
+
     /// The row's height, its gap included.
     pub fn height(&self, index: usize) -> f32 {
         match &self.kind {
@@ -549,7 +918,7 @@ pub(crate) fn home_face(
 }
 
 /// The picture at `file`, cut square at its middle and `side` pixels.
-fn square_picture(file: &str, side: u32) -> Option<iced::advanced::image::Handle> {
+pub(crate) fn square_picture(file: &str, side: u32) -> Option<iced::advanced::image::Handle> {
     let picture = image::open(file).ok()?.to_rgba8();
     let (width, height) = picture.dimensions();
     let cut = width.min(height);
@@ -604,7 +973,7 @@ fn own_logo(theme: &str) -> Option<(&'static str, &'static [u8], bool)> {
         };
     }
     match theme {
-        "discord" => logo!("discord", false),
+        "discord" | "discord-light" | "discord-ash" | "discord-onyx" => logo!("discord", false),
         "inferno-red" => logo!("inferno-red", true),
         "cyberpunk-purple" => logo!("cyberpunk-purple", true),
         "premium-gold" => logo!("premium-gold", true),
@@ -1078,7 +1447,7 @@ pub fn rail(state: &AppState, local: Local<'_>) -> Vec<RailItem> {
 
 /// The people the rail leaves out of who is in voice: those this Discord
 /// account blocked or ignored, as Discord's server list does.
-fn hidden_people(state: &AppState) -> HashSet<&str> {
+pub(crate) fn hidden_people(state: &AppState) -> HashSet<&str> {
     state
         .discord_blocked
         .iter()
@@ -1102,6 +1471,31 @@ fn counted(server: &ChatServer, room: &ChatRoom) -> bool {
 /// may see, but the inactive channel.
 fn carded(server: &ChatServer, room: &ChatRoom) -> bool {
     room.voice && !room.locked && server.afk_channel.as_deref() != Some(room.id.as_str())
+}
+
+/// Everyone a server's voice card counts, in its channels' order.
+fn card_people<'a>(
+    busy: &'a [Arc<ChatRoom>],
+    hidden: &HashSet<&str>,
+) -> impl Iterator<Item = &'a VoicePerson> {
+    busy.iter()
+        .flat_map(|room| room.people.iter())
+        .filter(move |person| !hidden.contains(person.id.as_str()))
+}
+
+/// The avatars a server's voice card shows, and no others: a large
+/// server's hundreds in voice aren't fetched for the few faces it has.
+pub(crate) fn card_pictures<'a>(
+    busy: &'a Busy,
+    hidden: &HashSet<&str>,
+) -> impl Iterator<Item = &'a str> {
+    let sharing = card_people(&busy.0, hidden)
+        .filter(|person| person.streaming)
+        .take(CARD_FACES);
+    card_people(&busy.0, hidden)
+        .take(CARD_FACES)
+        .chain(sharing)
+        .filter_map(|person| person.avatar.as_deref())
 }
 
 /// What a voice channel's people show on its server's speaker, if anyone
@@ -1145,18 +1539,44 @@ fn tile_initials(item: &RailItem) -> String {
 /// What a tile shows around it.
 #[derive(Default)]
 struct Marks<'a> {
+    /// Its name to the keyboard's reader.
+    name: String,
     selected: bool,
-    unread: bool,
     badge: &'a str,
     /// Its speaker, and whether this account is in a call there.
     speaker: Option<(Media, bool)>,
-    pointed: bool,
-    open_folder: bool,
     /// A right click on it opens its menu.
     menu: bool,
     /// What a middle click does, and the badge's own colour (Questify's).
     middle: Option<Message>,
     badge_ground: Option<Color>,
+    /// Nothing unread in it: a little dimmed.
+    read: bool,
+    /// Questify's marker on the Quests button: the open one's ring.
+    called: bool,
+    motion: Moves,
+    /// Its picture, while it's the one carried.
+    picture: Option<iced::advanced::image::Handle>,
+}
+
+/// What a drag does to a tile: something held over it would go into it,
+/// when something last did, and whether it's the one carried.
+#[derive(Clone, Copy, Default)]
+struct Moves {
+    into: bool,
+    kicked: Option<Instant>,
+    held: bool,
+}
+
+/// Whether `item` is a server or a closed folder with nothing new in it,
+/// which is a little dimmed.
+fn is_read(item: &RailItem) -> bool {
+    let dims = matches!(
+        item.kind,
+        Kind::Server | Kind::Nested { .. } | Kind::Folder { open: false, .. } | Kind::Favorites
+    );
+    let marked = item.unread || item.selected || item.call || !item.badge.is_empty();
+    dims && !marked && !item.unavailable
 }
 
 /// Questify's count on the Quests button, in its own colour: as the
@@ -1187,7 +1607,55 @@ fn tinted_pill<'a>(
         .into()
 }
 
-/// What's done on the rail.
+/// A row's tile's middle, from the row's corner.
+fn middle(item: &RailItem) -> iced::Point {
+    iced::Point::new(WIDTH / 2.0, ABOVE + item.side() / 2.0)
+}
+
+/// How tall the ground of the open folder at `index` is, down to the last of
+/// what stands in it: its servers, less one carried away, and the gap open
+/// in it for one carried there.
+fn strip_height(
+    items: &[RailItem],
+    tops: &[f32],
+    index: usize,
+    gap: Option<(&Range<usize>, usize)>,
+) -> f32 {
+    let end = index
+        + 1
+        + items[index + 1..]
+            .iter()
+            .take_while(|item| matches!(item.kind, Kind::Nested { .. }))
+            .count();
+    let inside = |at: usize| match gap {
+        Some((held, gap)) if held.contains(&at) && held.start != index => {
+            // At home, or in a gap between the folder's own.
+            let home = gap == held.start && (index + 1..end).contains(&at);
+            home || (gap != held.start && gap > index && gap < end)
+        }
+        _ => (index + 1..end).contains(&at),
+    };
+    let last = (0..items.len())
+        .filter(|at| inside(*at))
+        .map(|at| tops[at])
+        .fold(tops[index], f32::max);
+    if last > tops[index] {
+        last + TILE + 4.0 - tops[index]
+    } else {
+        FOLDER
+    }
+}
+
+/// The faces of `people` as a server's voice card shows them.
+#[cfg(test)]
+pub fn voice_faces<'a>(app: &'a App, people: &[&'a VoicePerson]) -> Element<'a, Message> {
+    let view = View {
+        s: &app.rail,
+        cx: app.ctx(),
+    };
+    view.faces(people)
+}
+
 /// Close All Folders, from a folder's menu: every folder of the rail
 /// closes, as Discord's does.
 pub fn close_all_folders(app: &mut App) -> Task<Message> {
@@ -1204,8 +1672,9 @@ pub fn close_all_folders(app: &mut App) -> Task<Message> {
 /// The rail's rows built again from the core's state and the layout, the
 /// Quests tile with them.
 fn refresh_items(app: &mut App) {
-    app.rail.items = rail(app.client.state(), Local::of(&app.layout));
-    crate::questify::rail_tile(&mut app.rail.items, app.client.state(), &app.layout.prefs);
+    let mut items = rail(app.client.state(), Local::of(&app.layout));
+    crate::questify::rail_tile(&mut items, app.client.state(), &app.layout.prefs);
+    app.rail.take(items);
 }
 
 /// Hide Servers, from a server's menu: the server hidden, or shown again.
@@ -1248,7 +1717,21 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Scrolled(viewport) => {
             app.rail.scroll = Scroll::of(viewport);
+            moving_ahead(app);
             return app.ask();
+        }
+        Event::Unreads(offset) => {
+            app.rail.scroll.offset = offset;
+            return Task::batch([
+                iced::widget::operation::scroll_to(
+                    LIST,
+                    iced::widget::scrollable::AbsoluteOffset {
+                        x: None,
+                        y: Some(offset),
+                    },
+                ),
+                app.ask(),
+            ]);
         }
         Event::Point(id, entered) => {
             crate::app::point(&mut app.pointed.rail, id.clone(), entered);
@@ -1315,31 +1798,37 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return Task::none();
         }
         Event::Press(id) => {
-            // The middle of the tile held, down the rows.
-            let mut top = 0.0;
-            let mut start = 0.0;
-            for (index, item) in app.rail.items.iter().enumerate() {
-                let height = item.height(index);
-                if item.id == id {
-                    start = top + height / 2.0;
-                    break;
-                }
-                top += height;
-            }
+            let Some(held) = held_span(&app.rail.items, &id) else {
+                return Task::none();
+            };
+            app.rail.settling = None;
             app.rail.drag = Some(Drag {
                 id,
-                start,
-                from: None,
-                at: 0.0,
                 moved: false,
+                aim: Aim::home(&held),
             });
             return Task::none();
         }
-        Event::DragTo(at) => {
+        Event::Lift => {
             if let Some(drag) = &mut app.rail.drag {
-                let from = *drag.from.get_or_insert(at.y);
-                drag.at = at.y;
-                drag.moved |= (at.y - from).abs() > DRAG_START;
+                drag.moved = true;
+            }
+            return Task::none();
+        }
+        Event::Aim(aim) => {
+            let rows = app.rail.items.len();
+            if let Some(drag) = &mut app.rail.drag
+                && aim.gap <= rows
+                && aim.into.is_none_or(|into| into < rows)
+            {
+                drag.aim = aim;
+            }
+            return Task::none();
+        }
+        Event::Settled(since) => {
+            let rail = &mut app.rail;
+            if rail.settling.as_ref().is_some_and(|it| it.since == since) {
+                rail.settling = None;
             }
             return Task::none();
         }
@@ -1385,22 +1874,24 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             if local.placed(&drag.id) {
                 return Task::none();
             }
-            let Drop { before, into, .. } =
-                drop_target(&app.rail.items, &drag.id, drag.y(), &|id| local.placed(id));
+            let now = Instant::now();
+            // Let go at its own place, or off the rail, it springs back.
+            let Some((before, into)) = app.rail.let_go(&drag, &|id| local.placed(id), now) else {
+                return Task::none();
+            };
             tracing::debug!(
                 moved = drag.id,
                 ?before,
                 ?into,
                 "a server dropped on the rail"
             );
-            if into.is_none() && before.as_deref() == Some(drag.id.as_str()) {
-                return Task::none();
-            }
             app.client.dispatch(Action::MoveServer {
                 moved: drag.id,
                 before,
                 into,
             });
+            let settled = Message::Rail(Event::Settled(now));
+            return Task::batch([app.sync(), crate::after(SETTLES, settled)]);
         }
     }
     app.sync()
@@ -1410,86 +1901,155 @@ impl<'a> View<'a> {
     pub fn rail_view(self) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let viewport = self.s.scroll;
-        let mut top = 0.0;
-        let mut rows = Rows::new(
-            self.s
-                .items
-                .iter()
-                .enumerate()
-                .map(|(i, item)| item.height(i))
-                .sum(),
-        );
-        for (index, item) in self.s.items.iter().enumerate() {
-            let height = item.height(index);
-            let at = top;
-            top += height;
-            if at + height < viewport.offset - MARGIN
-                || at > viewport.offset + viewport.height + MARGIN
-            {
+        let items = &self.s.items;
+        let top: f32 = items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| item.height(i))
+            .sum();
+        let mut rows = Rows::new(top);
+        let arrangement = self.s.arrangement();
+        let dragging = matches!(arrangement, Some((_, _, true)));
+        let gap = arrangement.as_ref().map(|(held, aim, _)| (held, aim.gap));
+        let tops = arranged(items, gap);
+        let near = |at: f32, height: f32| {
+            at + height >= viewport.offset - MARGIN
+                && at <= viewport.offset + viewport.height + MARGIN
+        };
+        // Under everything, each folder's ground, which grows as it opens.
+        for (index, item) in items.iter().enumerate() {
+            let Kind::Folder { open, tint, .. } = item.kind else {
+                continue;
+            };
+            let carried = gap.is_some_and(|(held, _)| dragging && held.start == index);
+            let height = if open {
+                strip_height(items, &tops, index, gap)
+            } else {
+                FOLDER
+            };
+            if !near(tops[index], height) {
                 continue;
             }
-            // Each row reaches above its tile for the call speaker.
+            let ground = Color {
+                a: 0.16,
+                ..hex(tint)
+            };
             rows.push(
-                key(&item.id),
-                at - ABOVE,
-                height + ABOVE,
-                self.rail_row(index, item, height),
+                key(&format!("ground:{}", item.id)),
+                tops[index],
+                height,
+                stretch(
+                    (tops[index], tops[index]),
+                    (FOLDER, height),
+                    open && !carried,
+                    ground,
+                    // The closed tile's own corners, which it grows from.
+                    icon_radius(FOLDER_RADIUS),
+                ),
             );
         }
-        // While one is held, where the pointer goes and where it's let go;
-        // dragged, a line where it would drop.
-        let rows: Element<'a, Message> = match &self.s.drag {
-            Some(drag) => {
-                let local = Local::of(self.cx.layout);
-                if drag.moved && !local.placed(&drag.id) {
-                    let drop =
-                        drop_target(&self.s.items, &drag.id, drag.y(), &|id| local.placed(id));
-                    if drop.into.is_some() {
-                        // A ring round the tile it goes into a folder with.
-                        let (top, height) = drop.tile;
-                        let accent = theme.accent;
-                        rows.push(
-                            key("rail-drop"),
-                            top - 3.0,
-                            height + 6.0,
-                            container(
-                                container(column![])
-                                    .width(height + 6.0)
-                                    .height(height + 6.0)
-                                    .style(move |_| iced::widget::container::Style {
-                                        border: iced::Border {
-                                            color: accent,
-                                            width: 2.0,
-                                            radius: 18.0.into(),
-                                        },
-                                        ..Default::default()
-                                    }),
-                            )
-                            .center_x(WIDTH),
-                        );
-                    } else {
-                        rows.push(
-                            key("rail-drop"),
-                            drop.line - 1.0,
-                            2.0,
-                            container(bar::<Message>(theme.accent, FOLDER, 2)).center_x(WIDTH),
-                        );
-                    }
-                }
-                mouse_area(rows)
-                    .interaction(if drag.moved {
-                        iced::mouse::Interaction::Grabbing
-                    } else {
-                        iced::mouse::Interaction::Pointer
-                    })
-                    .into()
+        // Rows that went shrink away under those there.
+        for ghost in &self.s.ghosts {
+            if ghost.at.elapsed() > GHOSTS || !near(ghost.to, TILE) {
+                continue;
             }
-            None => rows.into(),
-        };
-        let list = scroll_view(rows)
-            .on_scroll(|viewport| Message::Rail(Event::Scrolled(viewport)))
-            .height(Length::Fill)
-            .style(scrollbar(theme));
+            let height = ghost.item.height(1);
+            let row = self.rail_row(1, &ghost.item, height, Moves::default());
+            let to = ghost.to - ABOVE;
+            let row = drift(to, to, middle(&ghost.item))
+                .shown(false)
+                .start(Some(Start {
+                    at: ghost.at,
+                    from: None,
+                }))
+                .wrap(row);
+            rows.push(key(&ghost.item.id), to, height + ABOVE, row);
+        }
+        let mut carried = None;
+        for (index, item) in items.iter().enumerate() {
+            let height = item.height(index);
+            let held = arrangement
+                .as_ref()
+                .filter(|(held, _, _)| held.contains(&index));
+            let leads = held.is_some_and(|(held, _, _)| held.start == index);
+            let lifted = dragging && leads;
+            if !lifted && !near(tops[index], height) {
+                continue;
+            }
+            let moves = Moves {
+                into: dragging
+                    && arrangement
+                        .as_ref()
+                        .is_some_and(|(_, aim, _)| aim.into == Some(index)),
+                kicked: self
+                    .s
+                    .kick
+                    .as_ref()
+                    .filter(|(id, _)| *id == item.id)
+                    .map(|(_, at)| *at),
+                held: lifted,
+            };
+            // An open folder is carried closed; what went into another
+            // shrinks away into it.
+            let shown = match held {
+                Some((_, _, true)) => leads,
+                Some((_, aim, false)) => aim.into.is_none(),
+                None => true,
+            };
+            let to = tops[index] - ABOVE;
+            // The one carried is always in view, wherever its place is.
+            let at = if lifted {
+                viewport.offset + viewport.height / 2.0
+            } else {
+                to
+            };
+            let arrival = self.s.arrivals.iter().find(|come| come.id == item.id);
+            let row = drift(at, to, middle(item))
+                .shown(shown)
+                .quiet(dragging)
+                .start(arrival.map(|come| come.start))
+                .lifted(self.lifted(item))
+                .wrap(self.rail_row(index, item, height, moves));
+            // Each row reaches above its tile for the call speaker.
+            let row = (key(&item.id), at, height + ABOVE, row);
+            if lifted {
+                carried = Some(row);
+            } else {
+                rows.push(row.0, row.1, row.2, row.3);
+            }
+        }
+        if let Some((key, at, height, row)) = carried {
+            rows.push(key, at, height, row);
+        }
+        // Always in it, so the rows keep their state as a drag starts.
+        let mut rows = mouse_area(rows);
+        if dragging {
+            rows = rows.interaction(iced::mouse::Interaction::Grabbing);
+        }
+        let rows: Element<'a, Message> = rows.into();
+        // Tiles that only pass under the pointer say nothing.
+        let list = crate::widgets::Settle::with(
+            scroll_view(rows)
+                .id(LIST)
+                .on_scroll(|viewport| Message::Rail(Event::Scrolled(viewport)))
+                .height(Length::Fill)
+                .style(scrollbar(theme)),
+            |message| match message {
+                Message::Rail(Event::Scrolled(viewport)) => Some(viewport),
+                _ => None,
+            },
+            |message| match message {
+                Message::Rail(Event::Point(id, entered)) => Some(crate::widgets::Pointed {
+                    of: crate::app::key(id),
+                    entered: *entered,
+                }),
+                _ => None,
+            },
+            0.0,
+        );
+        // Something carried to the rail's ends scrolls it.
+        let list: Element<'a, Message> =
+            backcord_iced_kit::widgets::marquee::edge_scroll(list, dragging);
         // A box dragged from the rail's margins, or anywhere with Ctrl,
         // picks the servers it touches.
         let list =
@@ -1497,6 +2057,28 @@ impl<'a> View<'a> {
                 Message::Rail(Event::Boxed(area, done))
             })
             .forced(self.cx.modifiers.control());
+        // Mentions out of view, as Discord's rail calls for them. Always a
+        // stack, the list its first layer, so it keeps where it's scrolled.
+        let mut list = stack![list];
+        if self.s.drag.is_none() {
+            use crate::rail_arrows::{arrow, away};
+            let rows = self.s.items.iter().enumerate().map(|(index, item)| {
+                let mentioned = !item.selected && !item.badge.is_empty();
+                (item.height(index), mentioned)
+            });
+            let shown = Scroll {
+                offset: viewport.offset.min(top - viewport.height).max(0.0),
+                ..viewport
+            };
+            let (above, below) = away(rows, top, shown);
+            for (away, up) in [(above, true), (below, false)] {
+                let Some(offset) = away else {
+                    continue;
+                };
+                let message = Message::Rail(Event::Unreads(offset));
+                list = list.push(container(arrow(self.cx.look, up, message)).width(WIDTH));
+            }
+        }
         let line = container(bar(theme.outline, 32, 1)).center_x(WIDTH);
         // Server Labels: the names beside the tiles widen the rail.
         let across = WIDTH + crate::mp3::labels_width(&self.cx.layout.prefs);
@@ -1526,12 +2108,37 @@ impl<'a> View<'a> {
         }
         let items = items.push(line).push(list);
         container(items.padding(Padding {
+            // The focus ring's round Direct Messages.
+            top: ABOVE,
             bottom: 12.0,
             ..Padding::ZERO
         }))
         .width(across)
         .height(Length::Fill)
         .into()
+    }
+
+    /// What its row needs to be picked up, while `item` is held down.
+    fn lifted(self, item: &RailItem) -> Option<Lifted<'a, Message>> {
+        let drag = self.s.drag.as_ref().filter(|drag| drag.id == item.id)?;
+        let items = &self.s.items;
+        let held = held_span(items, &drag.id)?;
+        let (aim, layout) = (drag.aim, self.cx.layout);
+        Some(Lifted {
+            moved: drag.moved,
+            tucked: drag.moved && aim.into.is_some(),
+            start: Message::Rail(Event::Lift),
+            aim: Box::new(move |middle, outside| {
+                let local = Local::of(layout);
+                let placed = |id: &str| local.placed(id);
+                let next = if outside || placed(&items[held.start].id) {
+                    Aim::home(&held)
+                } else {
+                    aim_at(items, &held, aim, middle, &placed)
+                };
+                (next != aim).then_some(Message::Rail(Event::Aim(next)))
+            }),
+        })
     }
 
     /// The DM home: the app's logo, as Discord puts its own there.
@@ -1561,14 +2168,13 @@ impl<'a> View<'a> {
                         .any(|room| room.direct && room.id == *id)
             });
         let marks = Marks {
+            name: backcord_iced_kit::i18n::tr("Direct messages").to_owned(),
             selected: home.selected,
-            unread: home.unread,
             badge: if typing && home.badge.is_empty() {
                 "•••"
             } else {
                 &home.badge
             },
-            pointed,
             ..Marks::default()
         };
         // Its badge reaches into the gap below it.
@@ -1671,8 +2277,35 @@ impl<'a> View<'a> {
         if let Some(picture) = item
             .icon
             .as_deref()
-            .and_then(|url| self.cx.picture(url, side, side, true))
+            .and_then(|url| self.cx.sharp_picture(url, side, true))
         {
+            // A moving icon plays while pointed at, as Discord's.
+            let square = iced::Size::new(TILE, TILE);
+            // Whatever Messages' Animate choice is, which is of GIFs, emoji
+            // and stickers; only Reduce Motion keeps it still.
+            let cx = crate::ctx::Ctx {
+                plays: self.cx.layout.prefs.reduce_motion != Some(true),
+                ..self.cx
+            };
+            let moving = (self.cx.pointed.rail.as_deref() == Some(item.id.as_str()))
+                .then(|| {
+                    item.icon
+                        .as_deref()
+                        .and_then(backcord_core::chat::moving_banner)
+                })
+                .flatten()
+                .and_then(|url| {
+                    let at = iced::Rectangle::with_size(square);
+                    cx.moving(&url, square, at, true)
+                });
+            if let Some(moving) = moving {
+                return moving
+                    .forever()
+                    .still(Some(picture))
+                    .radius(icon_radius(RADIUS))
+                    .opacity(opacity)
+                    .into();
+            }
             return Pic::square(picture, TILE)
                 .radius(icon_radius(RADIUS))
                 .opacity(opacity)
@@ -1683,9 +2316,10 @@ impl<'a> View<'a> {
         } else {
             (theme.raised, theme.text)
         };
+        let read = if is_read(item) && !lit { READ } else { 1.0 };
         let (ground, ink) = (
             crate::style::faded(ground, opacity),
-            crate::style::faded(ink, opacity),
+            crate::style::faded(ink, opacity * read),
         );
         crate::widgets::motion::ground(
             container(text(tile_initials(item)).size(16).font(MEDIUM).color(ink)).center(TILE),
@@ -1725,7 +2359,7 @@ impl<'a> View<'a> {
             radius[[0, 1, 3, 2][index]] = icon_radius(13.0);
             let face: Element<'a, Message> = match icon
                 .as_deref()
-                .and_then(|url| self.cx.picture(url, SMALL as u32, SMALL as u32, true))
+                .and_then(|url| self.cx.sharp_picture(url, SMALL as u32, true))
             {
                 Some(picture) => Pic::square(picture, SMALL).radius_each(radius).into(),
                 None => container(
@@ -1755,7 +2389,13 @@ impl<'a> View<'a> {
             .into()
     }
 
-    fn rail_row(self, index: usize, item: &'a RailItem, height: f32) -> Element<'a, Message> {
+    fn rail_row(
+        self,
+        index: usize,
+        item: &'a RailItem,
+        height: f32,
+        motion: Moves,
+    ) -> Element<'a, Message> {
         let pointed = self.cx.pointed.rail.as_deref() == Some(item.id.as_str());
         if item.kind == Kind::Divider {
             return if index == 0 {
@@ -1826,15 +2466,13 @@ impl<'a> View<'a> {
         };
         let open_folder = matches!(item.kind, Kind::Folder { open: true, .. });
         let marks = Marks {
+            name: item.name.clone(),
             selected: item.selected,
-            unread: item.unread,
             badge: if open_folder { "" } else { &item.badge },
             speaker: item
                 .media
                 .filter(|_| !open_folder)
                 .map(|media| (media, item.call)),
-            pointed,
-            open_folder,
             menu: !matches!(item.kind, Kind::Add | Kind::Quests | Kind::Explore)
                 || (questify && item.kind == Kind::Quests),
             middle: (questify && item.kind == Kind::Quests)
@@ -1842,6 +2480,14 @@ impl<'a> View<'a> {
             badge_ground: (item.kind == Kind::Quests)
                 .then(|| crate::questify::badge_color(&self.cx.layout.prefs))
                 .flatten(),
+            read: is_read(item),
+            called: item.kind == Kind::Quests && item.unread,
+            motion,
+            picture: item
+                .icon
+                .as_deref()
+                .filter(|_| motion.held)
+                .and_then(|url| self.cx.sharp_picture(url, TILE as u32, true)),
         };
         // A server out of reach in a Discord outage says so, besides
         // fading.
@@ -1895,34 +2541,7 @@ impl<'a> View<'a> {
         // Server Labels: the name beside the tile, which a click opens too.
         let label = crate::mp3::server_label(self.cx, item, side, message.clone());
         let cell = self.tile_cell(item.id.clone(), tip, face, (side, ABOVE), marks, message);
-        // An open folder's servers sit on a strip of its colour, from the
-        // folder down to its last server.
-        let strip = match &item.kind {
-            Kind::Folder {
-                open: true, tint, ..
-            } => Some((*tint, true, false)),
-            Kind::Nested { tint, last } => Some((*tint, false, *last)),
-            _ => None,
-        };
-        let mut layers = stack![];
-        if let Some((tint, top, last)) = strip {
-            let ground = Color {
-                a: 0.16,
-                ..hex(tint)
-            };
-            let round = |on: bool| if on { RADIUS } else { 0.0 };
-            let shape = [round(top), round(top), round(last), round(last)];
-            let strip_height = if last { TILE + 4.0 } else { height };
-            layers = layers.push(controls::placed(
-                container(Space::new())
-                    .width(FOLDER)
-                    .height(strip_height)
-                    .style(move |_| rounded(ground, corners(shape))),
-                (WIDTH - FOLDER) / 2.0,
-                ABOVE,
-            ));
-        }
-        let tile = layers.push(cell).width(WIDTH).height(height + ABOVE);
+        let tile = container(cell).width(WIDTH).height(height + ABOVE);
         match label {
             Some(label) => iced::widget::row![tile, label].into(),
             None => tile.into(),
@@ -1930,8 +2549,8 @@ impl<'a> View<'a> {
     }
 
     /// A tile of `side` in its cell across the rail, `above` px under the
-    /// cell's top: the pill at the rail's edge, the tile under the pointer's
-    /// watch, its badge and speaker, its tooltip.
+    /// cell's top: the tile under the pointer's watch, its ring while open,
+    /// its badge and speaker, its tooltip.
     fn tile_cell(
         self,
         id: String,
@@ -1943,36 +2562,36 @@ impl<'a> View<'a> {
     ) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let left = (WIDTH - side) / 2.0;
-        let pill = if marks.open_folder {
-            0.0
-        } else if marks.selected {
-            PILL_OPEN
-        } else if marks.pointed {
-            PILL_POINTED
-        } else if marks.unread {
-            PILL_UNREAD
-        } else {
-            0.0
-        };
-        let ink = theme.text;
-        let mut layers = stack![];
-        if crate::widgets::motion::phoenix() {
-            // Always there, so it grows from nothing and shrinks to it.
-            layers = layers.push(controls::placed(
-                crate::widgets::motion::pill(4.0, side, pill, ink),
-                0.0,
-                above,
-            ));
-        } else if pill > 0.0 {
-            layers = layers.push(controls::placed(
-                container(Space::new())
-                    .width(4)
-                    .height(pill)
-                    .style(move |_| rounded(ink, corners([0.0, 4.0, 4.0, 0.0]))),
-                0.0,
-                above + (side - pill) / 2.0,
-            ));
+        let face = Tile {
+            radius: icon_radius(if side == FOLDER {
+                FOLDER_RADIUS
+            } else {
+                RADIUS
+            }),
+            accent: theme.accent,
+            open: marks.selected || marks.called,
+            bright: if marks.read { READ } else { 1.0 },
+            into: marks.motion.into,
+            knocked: marks.motion.kicked,
+            held: marks.motion.held,
+            picture: marks.picture,
         }
+        .wrap(face);
+        let mut layers = stack![];
+        // A key opens at once what a press holds until it's let go.
+        let opens = match &message {
+            Message::Rail(Event::Press(id)) if side == FOLDER => {
+                Message::Rail(Event::Folder(id.clone()))
+            }
+            Message::Rail(Event::Press(id)) => Message::Rail(Event::Server(id.clone())),
+            other => other.clone(),
+        };
+        let role = Role::Row {
+            list: Listed::Servers,
+            selected: marks.selected,
+        };
+        let keys =
+            press(marks.name, role, theme.accent, Some(opens)).round(icon_radius(RADIUS), RING_GAP);
         let mut tile = mouse_area(face)
             .interaction(iced::mouse::Interaction::Pointer)
             .on_enter(Message::Rail(Event::Point(id.clone(), true)))
@@ -1991,30 +2610,35 @@ impl<'a> View<'a> {
         } else {
             tile.into()
         };
-        let tile = tooltip(tile, tip, tooltip::Position::Right)
+        let tile = tooltip(keys.wrap(tile), tip, tooltip::Position::Right)
             .gap(8)
             .snap_within_viewport(true);
         layers = layers.push(controls::placed(tile, left, above));
+        // Always there, so it pops as its count comes and changes.
+        let count: Element<'a, Message> = match marks.badge_ground {
+            _ if marks.badge.is_empty() => Space::new().into(),
+            Some(ground) => tinted_pill(theme, marks.badge, ground),
+            None => count_pill(theme, marks.badge, RAIL_COUNT, Some(theme.rail)),
+        };
+        let counts = if marks.badge.is_empty() {
+            0
+        } else {
+            key(marks.badge)
+        };
+        // Its right and bottom edges 4 px past the tile's.
+        layers = layers.push(
+            container(bounce(count, counts))
+                .width(left + side + BELOW)
+                .height(above + side + BELOW)
+                .align_x(Alignment::End)
+                .align_y(Alignment::End),
+        );
         if let Some((media, joined)) = marks.speaker {
             layers = layers.push(controls::placed(
                 self.speaker(media, joined),
                 left + side + 3.0 - 20.0,
                 above - 3.0,
             ));
-        }
-        if !marks.badge.is_empty() {
-            let pill = match marks.badge_ground {
-                Some(ground) => tinted_pill(theme, marks.badge, ground),
-                None => count_pill(theme, marks.badge, RAIL_COUNT, Some(theme.rail)),
-            };
-            // Its right and bottom edges 4 px past the tile's.
-            layers = layers.push(
-                container(pill)
-                    .width(left + side + BELOW)
-                    .height(above + side + BELOW)
-                    .align_x(Alignment::End)
-                    .align_y(Alignment::End),
-            );
         }
         layers.width(WIDTH).height(above + side + BELOW).into()
     }
@@ -2084,25 +2708,17 @@ impl<'a> View<'a> {
             .into()
     }
 
-    /// A server's tooltip while people are in its voice channels: its
-    /// name, then each busy channel's name over its people's faces (a
-    /// screen for a channel someone shares theirs in, else a speaker), the
-    /// first [`CARD_ROOMS`] channels and [`CARD_FACES`] faces each, and
-    /// how many more. Discord's puts everyone in one row; by channel, it
-    /// says who is together.
+    /// A server's tooltip while people are in its voice channels, as
+    /// Discord's: its name, then everyone in voice in one row after a
+    /// speaker, and those sharing a screen in one after a screen, the first
+    /// [`CARD_FACES`] faces each and how many more.
     fn voice_card(self, name: Cow<'a, str>, busy: &'a [Arc<ChatRoom>]) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let hidden = hidden_people(self.cx.state);
         let mut card = column![text(name).size(14).font(BOLD).color(theme.text)]
             .spacing(8)
             .width(CARD_WIDTH);
-        // As Discord's: everyone in voice in one row after a speaker, and
-        // those sharing a screen in one row after a screen.
-        let people: Vec<&'a VoicePerson> = busy
-            .iter()
-            .flat_map(|room| room.people.iter())
-            .filter(|person| !hidden.contains(person.id.as_str()))
-            .collect();
+        let people: Vec<&'a VoicePerson> = card_people(busy, &hidden).collect();
         let sharing: Vec<&'a VoicePerson> = people
             .iter()
             .copied()
@@ -2128,7 +2744,10 @@ impl<'a> View<'a> {
     /// rings of the tooltip's colour.
     fn faces(self, people: &[&'a VoicePerson]) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
-        let (ring, sunken, secondary) = (theme.tooltip, theme.sunken, theme.secondary);
+        // A step from the card's own colour in every theme: the raised ground
+        // is the card's in some, and near black in others.
+        let (ring, ink) = (theme.tooltip, theme.text);
+        let ground = crate::style::faded(ink, 0.16);
         let shown = people.len().min(CARD_FACES);
         let more = people.len() - shown;
         let count = shown + usize::from(more > 0);
@@ -2136,8 +2755,17 @@ impl<'a> View<'a> {
         for (index, person) in people.iter().take(shown).enumerate() {
             layers = layers.push(controls::placed(
                 container(
-                    self.cx
-                        .avatar(person.avatar.as_deref(), &person.name, 22.0, 11.0, 1.0),
+                    // On a ground: an avatar with see-through parts, or all
+                    // of it, is a face still, not a hole in the card.
+                    container(self.cx.avatar(
+                        person.avatar.as_deref(),
+                        &person.name,
+                        22.0,
+                        11.0,
+                        1.0,
+                    ))
+                    .center(22)
+                    .style(move |_| rounded(ground, 11)),
                 )
                 .center(26)
                 .style(move |_| rounded(ring, 13)),
@@ -2149,13 +2777,14 @@ impl<'a> View<'a> {
             layers = layers.push(controls::placed(
                 container(
                     container(
-                        text(format!("+{more}"))
+                        text(format!("+{}", more.min(99)))
                             .size(10)
                             .font(BOLD)
-                            .color(secondary),
+                            .color(ink)
+                            .wrapping(iced::widget::text::Wrapping::None),
                     )
                     .center(22)
-                    .style(move |_| rounded(sunken, 11)),
+                    .style(move |_| rounded(ground, 11)),
                 )
                 .center(26)
                 .style(move |_| rounded(ring, 13)),
@@ -2170,6 +2799,246 @@ impl<'a> View<'a> {
 #[cfg(test)]
 mod tests {
     use iced::advanced::image::Handle;
+
+    use super::{
+        ABOVE, Aim, Busy, CROWD, Drag, FOLDER, GAP, Kind, Rail, RailItem, STAGGER, TILE, aim_at,
+        arranged, held_span, is_read, landing, strip_height,
+    };
+
+    fn item(id: &str, kind: Kind) -> RailItem {
+        RailItem {
+            id: id.into(),
+            name: id.into(),
+            icon: None,
+            kind,
+            selected: false,
+            unread: false,
+            badge: String::new(),
+            call: false,
+            media: None,
+            busy: Busy::default(),
+            unavailable: false,
+        }
+    }
+
+    fn folder(id: &str, open: bool) -> RailItem {
+        let kind = Kind::Folder {
+            open,
+            tint: 0,
+            preview: vec![],
+        };
+        item(id, kind)
+    }
+
+    fn nested(id: &str, last: bool) -> RailItem {
+        item(id, Kind::Nested { tint: 0, last })
+    }
+
+    /// Add a server, a, an open folder with b and c, d.
+    fn rows() -> Vec<RailItem> {
+        vec![
+            item("+", Kind::Add),
+            item("a", Kind::Server),
+            folder("folder", true),
+            nested("b", false),
+            nested("c", true),
+            item("d", Kind::Server),
+        ]
+    }
+
+    /// Carries `id` to each of `stops` in turn, given as a row and how far
+    /// down its tile, as the rows stand then.
+    fn carry(items: &[RailItem], id: &str, stops: &[(usize, f32)]) -> Aim {
+        let held = held_span(items, id).expect("listed");
+        let mut aim = Aim::home(&held);
+        for (row, down) in stops {
+            let tops = arranged(items, Some((&held, aim.gap)));
+            let y = tops[*row] + down * (items[*row].height(*row) - GAP);
+            aim = aim_at(items, &held, aim, y, &|_| false);
+        }
+        aim
+    }
+
+    fn lands(items: &[RailItem], id: &str, stops: &[(usize, f32)]) -> Option<super::Landing> {
+        let held = held_span(items, id).expect("listed");
+        landing(items, &held, carry(items, id, stops), &|_| false)
+    }
+
+    #[test]
+    fn a_carried_server_opens_its_gap_or_goes_into_what_its_over() {
+        let items = rows();
+        let before = |id: &str| Some((Some(id.to_owned()), None));
+        let into = |id: &str| Some((None, Some(id.to_owned())));
+        assert_eq!(lands(&items, "a", &[(5, 0.5)]), into("d"));
+        assert_eq!(lands(&items, "a", &[(2, 0.5)]), into("folder"));
+        assert_eq!(lands(&items, "a", &[(5, 0.1)]), before("d"));
+        assert_eq!(lands(&items, "a", &[(5, 0.95)]), Some((None, None)), "last");
+        assert_eq!(lands(&items, "d", &[(1, 0.1)]), before("a"));
+        assert_eq!(
+            lands(&items, "d", &[(3, 0.95)]),
+            before("c"),
+            "in the folder"
+        );
+        assert_eq!(
+            lands(&items, "c", &[(3, 0.3)]),
+            before("b"),
+            "only moved in its own folder"
+        );
+        assert_eq!(lands(&items, "a", &[(0, 0.5)]), None, "Add takes nothing");
+        // Its gap opened, over the gap nothing changes.
+        let aim = carry(&items, "a", &[(5, 0.95)]);
+        let held = held_span(&items, "a").expect("a");
+        let gap = arranged(&items, Some((&held, aim.gap)))[1] + TILE / 2.0;
+        assert_eq!(aim_at(&items, &held, aim, gap, &|_| false), aim);
+        // And back over its own place it goes home.
+        assert_eq!(lands(&items, "a", &[(5, 0.95), (2, 0.05)]), None);
+    }
+
+    #[test]
+    fn a_folders_last_server_leaves_it_and_a_folder_goes_into_none() {
+        let items = rows();
+        let leaves = lands(&items, "c", &[(5, 0.1)]);
+        assert_eq!(leaves, Some((Some("d".to_owned()), None)));
+        let mut items = rows();
+        items.push(folder("other", false));
+        assert_eq!(held_span(&items, "folder"), Some(2..5));
+        let over = |row, down| lands(&items, "other", &[(row, down)]);
+        assert_eq!(over(1, 0.4), Some((Some("a".to_owned()), None)));
+        let block = Some((Some("folder".to_owned()), None));
+        assert_eq!(over(2, 0.4), block);
+        assert_eq!(over(3, 0.2), block, "before the whole folder");
+        assert_eq!(over(4, 0.9), Some((Some("d".to_owned()), None)));
+    }
+
+    #[test]
+    fn what_backcord_places_itself_takes_no_drop() {
+        let items = rows();
+        let held = held_span(&items, "a").expect("a");
+        let tops = arranged(&items, None);
+        let home = Aim::home(&held);
+        let over = tops[5] + TILE / 2.0;
+        assert_eq!(aim_at(&items, &held, home, over, &|id| id == "d"), home);
+    }
+
+    #[test]
+    fn a_folders_ground_reaches_what_stands_in_it() {
+        let items = rows();
+        let height = |id: &str, gap: Option<usize>| {
+            let held = held_span(&items, id).expect("listed");
+            let gap = gap.map(|gap| (&held, gap));
+            strip_height(&items, &arranged(&items, gap), 2, gap)
+        };
+        let whole = height("a", None);
+        assert_eq!(whole, FOLDER + 4.0 + 2.0 * TILE + GAP + 4.0);
+        assert_eq!(
+            height("a", Some(4)),
+            whole + TILE + GAP,
+            "room for one more"
+        );
+        assert!(height("c", Some(5)) < whole, "one leaves");
+        assert_eq!(height("c", Some(4)), whole, "at home");
+    }
+
+    #[test]
+    fn a_folders_servers_unfold_from_it_and_fold_back_one_after_another() {
+        use backcord_iced_kit::widgets::motion;
+        let closed = || {
+            vec![
+                item("a", Kind::Server),
+                folder("folder", false),
+                item("d", Kind::Server),
+            ]
+        };
+        let open = || {
+            vec![
+                item("a", Kind::Server),
+                folder("folder", true),
+                nested("b", false),
+                nested("c", true),
+                item("d", Kind::Server),
+            ]
+        };
+        let mut rail = Rail::new(600.0);
+        rail.take(closed());
+        rail.take(open());
+        assert!(
+            rail.arrivals.is_empty(),
+            "at once without Phoenix animations"
+        );
+        rail.take(closed());
+        motion::set_phoenix(true);
+        rail.take(open());
+        let [b, c] = &rail.arrivals[..] else {
+            panic!("two came: {:?}", rail.arrivals);
+        };
+        let from = Some(TILE + GAP - ABOVE);
+        assert_eq!((b.start.from, c.start.from), (from, from), "their folder");
+        assert_eq!(c.start.at - b.start.at, STAGGER);
+        rail.take(closed());
+        let [b, c] = &rail.ghosts[..] else {
+            panic!("two went: {:?}", rail.ghosts);
+        };
+        assert_eq!((b.to, c.to), (TILE + GAP, TILE + GAP));
+        assert_eq!(b.at - c.at, STAGGER, "the last first");
+        // A server joined pops in where it is; another account's are there.
+        let mut joined = closed();
+        joined.push(item("e", Kind::Server));
+        rail.take(joined);
+        assert_eq!(rail.arrivals.len(), 1);
+        assert_eq!(rail.arrivals[0].start.from, None);
+        let others = (0..=CROWD).map(|index| item(&format!("other{index}"), Kind::Server));
+        rail.take(others.collect());
+        motion::set_phoenix(false);
+        assert!(rail.arrivals.is_empty() && rail.ghosts.is_empty());
+    }
+
+    #[test]
+    fn what_was_let_go_waits_there_for_the_cores_order() {
+        let mut rail = Rail::new(600.0);
+        rail.take(rows());
+        let aim = carry(&rail.items, "a", &[(5, 0.95)]);
+        let drag = Drag {
+            id: "a".into(),
+            moved: true,
+            aim,
+        };
+        let now = std::time::Instant::now();
+        assert_eq!(rail.let_go(&drag, &|_| false, now), Some((None, None)));
+        assert_eq!(rail.arrangement(), Some((1..2, aim, false)));
+        let mut marked = rows();
+        marked[5].unread = true;
+        rail.take(marked);
+        assert!(rail.arrangement().is_some(), "a mark isn't the order");
+        let mut moved = rows();
+        let a = moved.remove(1);
+        moved.push(a);
+        rail.take(moved);
+        assert_eq!(rail.arrangement(), None);
+        // Held as the rows change, it's carried from its new place.
+        rail.drag = Some(drag);
+        rail.take(rows());
+        assert_eq!(rail.arrangement(), Some((1..2, Aim::home(&(1..2)), true)));
+        rail.take(vec![item("d", Kind::Server)]);
+        assert!(rail.drag.is_none(), "it's gone");
+    }
+
+    #[test]
+    fn only_a_server_with_nothing_new_is_dimmed() {
+        let server = || item("a", Kind::Server);
+        assert!(is_read(&server()));
+        let marks: [fn(&mut RailItem); 4] = [
+            |item| item.unread = true,
+            |item| item.selected = true,
+            |item| item.call = true,
+            |item| item.badge = "3".into(),
+        ];
+        for mark in marks {
+            let mut marked = server();
+            mark(&mut marked);
+            assert!(!is_read(&marked), "{marked:?}");
+        }
+        assert!(!is_read(&item("+", Kind::Add)));
+    }
 
     #[test]
     fn the_home_logo_is_made_at_each_size_asked() {

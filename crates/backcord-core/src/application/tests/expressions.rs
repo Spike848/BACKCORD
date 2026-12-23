@@ -165,6 +165,30 @@ fn expression_pages_follow_the_servers_pages_for_expression_managers() {
 }
 
 #[test]
+fn a_stickers_form_is_held_back_once_when_changed() {
+    let mut app = granting(permission::MANAGE_GUILD_EXPRESSIONS);
+    open(
+        &mut app,
+        SettingsSection::Stickers,
+        ServerSettingsPage::Stickers {
+            stickers: vec![sticker("7", "1")],
+            settings: settings(0, &[]),
+        },
+    );
+    let held = |app: &Application| app.state.server_settings.as_ref().unwrap().holds_form();
+    app.dispatch(Action::Stickers(StickerInput::Edit("7".into())));
+    assert!(!held(&app), "nothing changed");
+    app.dispatch(Action::Stickers(StickerInput::Name("wave".into())));
+    assert!(held(&app));
+    app.dispatch(Action::CloseServerSettings);
+    assert!(stickers(&app).draft.as_ref().unwrap().error.is_some());
+    assert!(!held(&app), "the next try drops it");
+    app.dispatch(Action::Stickers(StickerInput::Cancel));
+    app.dispatch(Action::CloseServerSettings);
+    assert!(app.state.server_settings.is_none());
+}
+
+#[test]
 fn emoji_slots_and_names_are_counted_as_discords_client_counts_them() {
     let page = |tier, features: &[&str], extra| {
         let mut settings = settings(tier, features);
@@ -373,11 +397,17 @@ fn emoji_change_at_once_and_create_only_changes_its_own() {
         Some(EmojiAction::Rename { id, name }) if id == "6" && name == "myemoji"
     ));
     assert_eq!(emojis(&app).emojis[1].name, "myemoji");
+    assert!(emoji_asked(app.dispatch(rename("6", "  "))).is_none());
+    assert_eq!(emojis(&app).emojis[1].name, "myemoji", "an emptied name");
+    let deleted = app.dispatch(Action::Emoji(EmojiInput::Delete("7".into())));
+    assert!(deleted.is_empty(), "Undo can still put it back");
+    assert_eq!(emojis(&app).emojis.len(), 2);
+    let since = emojis(&app).held.as_ref().unwrap().since;
     assert!(matches!(
-        emoji_asked(app.dispatch(Action::Emoji(EmojiInput::Delete("7".into())))),
+        emoji_asked(app.dispatch(Action::Emoji(EmojiInput::DeleteHeld(since)))),
         Some(EmojiAction::Delete(id)) if id == "7"
     ));
-    assert_eq!(emojis(&app).emojis.len(), 2);
+    assert!(emojis(&app).held.is_none());
 
     // The first answer's list predates the delete: only the last is taken.
     emojis_now(
@@ -402,6 +432,136 @@ fn emoji_change_at_once_and_create_only_changes_its_own() {
     let ids: Vec<_> = emojis(&app).emojis.iter().map(|e| e.id.as_str()).collect();
     assert_eq!(ids, ["5", "7"]);
     assert!(app.state.server_settings.as_ref().unwrap().error.is_some());
+}
+
+#[test]
+fn a_deleted_emoji_can_be_put_back_until_it_goes_to_discord() {
+    let mut app = granting(permission::MANAGE_GUILD_EXPRESSIONS);
+    let list = || {
+        vec![
+            emoji("5", false, "2"),
+            emoji("6", false, "2"),
+            emoji("7", false, "2"),
+        ]
+    };
+    let show = |app: &mut Application| {
+        open(
+            app,
+            SettingsSection::Emoji,
+            ServerSettingsPage::Emoji {
+                emojis: list(),
+                settings: settings(0, &[]),
+            },
+        );
+    };
+    let delete = |id: &str| Action::Emoji(EmojiInput::Delete(id.into()));
+    let ids = |app: &Application| {
+        emojis(app)
+            .emojis
+            .iter()
+            .map(|known| known.id.clone())
+            .collect::<Vec<_>>()
+    };
+    show(&mut app);
+    assert!(app.dispatch(delete("6")).is_empty());
+    assert_eq!(ids(&app), ["5", "7"]);
+    assert_eq!(emojis(&app).free(false), 47, "Discord still has it");
+    // A list that comes meanwhile doesn't show it again.
+    app.apply(Event::EmojisChanged {
+        server: SERVER.into(),
+        upload: false,
+        result: Ok(()),
+        emojis: Some(list()),
+    });
+    assert_eq!(ids(&app), ["5", "7"]);
+    let since = emojis(&app).held.as_ref().unwrap().since;
+    assert!(app.dispatch(Action::Emoji(EmojiInput::Undo)).is_empty());
+    assert_eq!(ids(&app), ["5", "6", "7"], "back in its place");
+    let late = app.dispatch(Action::Emoji(EmojiInput::DeleteHeld(since)));
+    assert!(late.is_empty(), "its seconds end with nothing to delete");
+
+    // Another deleted sends the one before.
+    app.dispatch(delete("5"));
+    assert!(matches!(
+        emoji_asked(app.dispatch(delete("6"))),
+        Some(EmojiAction::Delete(id)) if id == "5"
+    ));
+    // Another page, or closing the settings, sends the last.
+    let left = app.dispatch(Action::ServerSettingsSection(SettingsSection::Stickers));
+    assert!(matches!(
+        left.first(),
+        Some(Effect::Backend(Command::Discord(DiscordCommand::Emoji {
+            action: EmojiAction::Delete(id),
+            ..
+        }))) if id == "6"
+    ));
+    // Refused by then, it's a notice.
+    app.apply(Event::EmojisChanged {
+        server: SERVER.into(),
+        upload: false,
+        result: Err("no".into()),
+        emojis: None,
+    });
+    assert_eq!(app.state.notice.as_deref(), Some("no"));
+
+    app.apply(Event::ServerSettingsLoaded {
+        server: SERVER.into(),
+        section: SettingsSection::Stickers,
+        result: Ok(ServerSettingsPage::Stickers {
+            stickers: vec![sticker("8", "2")],
+            settings: settings(0, &[]),
+        }),
+    });
+    let kept = app.dispatch(Action::Stickers(StickerInput::Delete("8".into())));
+    assert!(kept.is_empty() && stickers(&app).stickers.is_empty());
+    app.dispatch(Action::Stickers(StickerInput::Undo));
+    assert_eq!(stickers(&app).stickers.len(), 1);
+    app.dispatch(Action::Stickers(StickerInput::Delete("8".into())));
+    assert!(matches!(
+        sticker_asked(app.dispatch(Action::CloseServerSettings)),
+        Some(StickerAction::Delete(id)) if id == "8"
+    ));
+    assert!(app.state.server_settings.is_none());
+}
+
+#[test]
+fn a_refused_emoji_change_stays_said_and_slots_follow_the_boosts() {
+    let mut app = granting(permission::MANAGE_GUILD_EXPRESSIONS);
+    open(
+        &mut app,
+        SettingsSection::Emoji,
+        ServerSettingsPage::Emoji {
+            emojis: vec![emoji("5", false, "2"), emoji("6", false, "2")],
+            settings: settings(0, &[]),
+        },
+    );
+    let rename = |id: &str| {
+        Action::Emoji(EmojiInput::Rename {
+            id: id.into(),
+            name: "renamed".into(),
+        })
+    };
+    app.dispatch(rename("5"));
+    app.dispatch(rename("6"));
+    for result in [Err("no".to_owned()), Ok(())] {
+        app.apply(Event::EmojisChanged {
+            server: SERVER.into(),
+            upload: false,
+            result,
+            emojis: None,
+        });
+    }
+    let error = |app: &Application| app.state.server_settings.as_ref().unwrap().error.clone();
+    assert_eq!(error(&app).as_deref(), Some("no"), "the other went through");
+    app.dispatch(Action::Emoji(EmojiInput::Delete("5".into())));
+    assert_eq!(error(&app), None, "a new change puts it away");
+
+    assert_eq!(emojis(&app).slots(), 50);
+    app.apply(Event::ServerSettingsChanged {
+        server: SERVER.into(),
+        settings: Box::new(settings(1, &[])),
+    });
+    assert_eq!(emojis(&app).slots(), 100);
 }
 
 #[test]

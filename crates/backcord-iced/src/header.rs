@@ -20,12 +20,12 @@ use iced::{
 use crate::{
     app::{App, Message},
     controls::{self, lit_style},
+    elide::elide,
     fonts::{MEDIUM, SEMIBOLD},
     looks::Status,
     markdown::{self, Body},
     people::StatusInk,
     pictures::{Face, Icon},
-    piece::Piece,
     sidebar::room_icon,
     style::rounded,
     theme::rgb,
@@ -37,6 +37,8 @@ pub const HEIGHT: f32 = 50.0;
 /// A DM's avatar, and the icons before a name.
 const AVATAR: f32 = 26.0;
 const ROOM_ICON: u32 = 22;
+/// A topic's custom emoji: Discord's 1.375 of its 14 px text.
+const TOPIC_EMOJI: u32 = 19;
 pub const BUTTON: f32 = 30.0;
 const GLYPH: u32 = 20;
 
@@ -110,7 +112,11 @@ pub fn header(state: &AppState, was: &Header, link: u32) -> Header {
         .filter(|_| !room.forum)
         .map(|shown| match &was.topic {
             Some((topic, body)) if Arc::ptr_eq(topic, shown) => (topic.clone(), body.clone()),
-            _ => (shown.clone(), Arc::new(one_line(shown, link))),
+            _ => {
+                let line =
+                    markdown::one_line(&shown.body, &shown.mentions, &shown.emoji, link, "topic");
+                (shown.clone(), Arc::new(line))
+            }
         });
     let dm_call = room.direct && room.capabilities.dm_calls && !room.request;
     let voice_here = state.voice.room.as_deref() == Some(room.id.as_str());
@@ -184,31 +190,6 @@ pub fn header(state: &AppState, was: &Header, link: u32) -> Header {
             backcord_iced_kit::i18n::t(format!("Search {looks_in}"))
         }),
     }
-}
-
-/// A topic's Markdown on one line, as the header shows it.
-fn one_line(topic: &Topic, link: u32) -> Body {
-    let words = topic.body.split_whitespace().collect::<Vec<_>>().join(" ");
-    // The mentions' places are in the topic as written; on one line they
-    // move, so they're found again by their text.
-    let mentions: Vec<_> = topic
-        .mentions
-        .iter()
-        .map(|mention| backcord_core::mention::Mentioned {
-            at: words
-                .match_indices(&mention.text)
-                .map(|(at, _)| at)
-                .collect(),
-            ..mention.clone()
-        })
-        .collect();
-    let mut body = markdown::parse(&words, &mentions, link, "topic", |_| true);
-    for run in body.parts.iter_mut().flat_map(|part| &mut part.runs) {
-        if run.text.contains('\n') {
-            run.text = run.text.replace('\n', " ");
-        }
-    }
-    body
 }
 
 /// Whether the member list shows beside the timeline.
@@ -310,7 +291,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     }
     let fills = header.topic.is_none() && header.activity.is_empty();
     let name = container(
-        text(header.name.as_str())
+        elide(header.name.as_str())
             .size(16)
             .font(SEMIBOLD)
             // Local Edits: the colour chosen here for a channel's name.
@@ -321,10 +302,10 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                     .filter(|_| !header.direct)
                     .and_then(crate::settings::localedit::channel_ink)
                     .unwrap_or(theme.channel_white),
-            )
-            .wrapping(text::Wrapping::None),
+            ),
     )
-    .clip(true);
+    // No wider than the name, so the topic after it fills the row.
+    .width(Length::Shrink);
     let buttons = buttons(ctx);
     // Beside a topic or a status a long name takes no more than leaves the
     // buttons and the search their room.
@@ -359,9 +340,17 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         // A click shows it in full under the line, as Discord does;
         // its links open from there.
         let line = iced::widget::mouse_area(
-            container(topic_line(ctx, topic))
-                .width(Length::Fill)
-                .clip(true),
+            container(ctx.body_line(
+                topic,
+                markdown::Look {
+                    size: 14.0,
+                    line_height: 18.0,
+                    ink: theme.muted,
+                },
+                TOPIC_EMOJI,
+            ))
+            .width(Length::Fill)
+            .clip(true),
         )
         .on_press(Message::Popover(crate::header_popovers::Event::Topic))
         .interaction(iced::mouse::Interaction::Pointer);
@@ -369,9 +358,10 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     } else if !header.activity.is_empty() {
         head = head.push(
             container(
-                container(
-                    ctx.status_line(&header.activity, StatusInk::under_name(ctx.look.theme, 1.0)),
-                )
+                container(ctx.status_line(
+                    &header.activity,
+                    StatusInk::under_name(ctx.look.theme, 1.0).playing(true),
+                ))
                 .padding([0, 10])
                 .height(24)
                 .align_y(Alignment::Center)
@@ -389,23 +379,6 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         .height(HEIGHT)
         .align_y(Alignment::Center)
         .style(move |_| crate::style::fill(ground))
-        .into()
-}
-
-/// The topic's one line, in the muted ink.
-fn topic_line<'a>(ctx: crate::ctx::Ctx<'a>, topic: &'a Body) -> Element<'a, Message> {
-    let ink = ctx.look.theme.muted;
-    let spans = topic
-        .parts
-        .iter()
-        .flat_map(|part| &part.runs)
-        .map(|run| ctx.run_span(run, ink))
-        .collect();
-    Piece::new(spans, usize::MAX, 0, Message::Link, Message::Select)
-        .unlined(backcord_core::emoji::card::LINK)
-        .size(14.0, 18.0)
-        .color(ink)
-        .starts(false)
         .into()
 }
 
@@ -578,7 +551,7 @@ pub fn buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
             Icon::Pin,
             backcord_iced_kit::i18n::tr("Pinned messages"),
             Message::Popover(crate::header_popovers::Event::Pins),
-            false,
+            crate::header_popovers::pins_open(ctx.state),
         );
     }
     if let Some(room) = &header.export {
@@ -599,7 +572,7 @@ pub fn buttons<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Message>> {
             Icon::UserPlus,
             label,
             Message::Popover(crate::header_popovers::Event::AddPeople),
-            false,
+            crate::header_popovers::people_open(ctx.state),
         );
     }
     // The call's signal, in the conversation it's in, as in Discord's

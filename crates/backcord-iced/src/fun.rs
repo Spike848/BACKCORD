@@ -26,8 +26,9 @@ type Renderer = iced::Renderer;
 
 #[derive(Clone, Debug)]
 pub enum Event {
-    /// Chinese Whispers' answer for the conversation it was asked in.
-    Whispered(String, Result<String, String>),
+    /// Chinese Whispers' answer for the conversation it was asked in, whose
+    /// draft was this then.
+    Whispered(String, String, Result<String, String>),
 }
 
 /// What the fun plug-ins keep while BACKCORD runs.
@@ -128,12 +129,14 @@ pub fn rewrite(app: &App, text: &mut String) -> Option<Task<Message>> {
     }
     if let Some(said) = whispers_asked(text) {
         let room = app.client.state().selected.clone()?;
+        let asked = app.client.state().draft().to_owned();
         let Some(service) = crate::translate::service(prefs) else {
             let note = backcord_iced_kit::i18n::tr(
                 "Chinese Whispers needs a translation service: choose one in Settings, Language.",
             );
             return Some(Task::done(Message::Fun(Event::Whispered(
                 room,
+                asked,
                 Err(note.to_owned()),
             ))));
         };
@@ -151,7 +154,7 @@ pub fn rewrite(app: &App, text: &mut String) -> Option<Task<Message>> {
                 }
                 Ok(text)
             },
-            move |result| Message::Fun(Event::Whispered(room, result)),
+            move |result| Message::Fun(Event::Whispered(room, asked, result)),
         ));
     }
     if let Some(rewritten) = backcord_core::fun_text::asked(text, backcord_core::fun_text::seed()) {
@@ -177,7 +180,7 @@ pub fn sign(app: &App, text: &mut String) {
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
-        Event::Whispered(room, result) => {
+        Event::Whispered(room, asked, result) => {
             if app.client.state().selected.as_deref() != Some(room.as_str()) {
                 return Task::none();
             }
@@ -188,6 +191,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     app.client.app.state.notice = Some(why);
                     return app.sync();
                 }
+            };
+            // What was written meanwhile stays, the answer after it.
+            let now = app.client.state().draft();
+            let text = if now == asked || now.trim().is_empty() {
+                text
+            } else {
+                format!("{now}\n{text}")
             };
             let caret = text.len();
             crate::composer::replace_text(app, crate::composer::Writing::Draft, text, caret);
@@ -352,7 +362,10 @@ const FLAKES: usize = 70;
 const FRAME: Duration = Duration::from_millis(33);
 
 /// Snowfall's flakes, drawn over the window without taking its clicks.
-struct Snow;
+struct Snow {
+    /// White, or a cold blue on a light theme, where white wouldn't show.
+    ink: Color,
+}
 
 struct Started(Instant);
 
@@ -435,7 +448,10 @@ impl Widget<Message, Theme, Renderer> for Snow {
                     border: iced::Border::default().rounded(radius),
                     ..Default::default()
                 },
-                Color::from_rgba(1.0, 1.0, 1.0, 0.55 + unit(n, 6) * 0.35),
+                Color {
+                    a: 0.55 + unit(n, 6) * 0.35,
+                    ..self.ink
+                },
             );
         }
     }
@@ -445,6 +461,8 @@ impl Widget<Message, Theme, Renderer> for Snow {
 /// behind, and looks where it goes.
 struct Buddy {
     body: Color,
+    /// Reduce motion: he's beside the pointer at once, without gliding.
+    still: bool,
 }
 
 /// Where the buddy is, and where it heads.
@@ -457,6 +475,15 @@ struct Follows {
 /// The buddy's size, and how far behind the pointer it stays.
 const BUDDY: f32 = 22.0;
 const BEHIND: f32 = 26.0;
+
+/// The most time one of his steps counts, in seconds: after a rest the
+/// last step was long ago, and he sets off rather than jumps.
+const STRIDE: f32 = 0.06;
+
+/// How many seconds the buddy's next step covers, `since` the last one.
+fn stride(since: f32, still: bool) -> f32 {
+    if still { 1.0 } else { since.min(STRIDE) }
+}
 
 /// The buddy's next place, a step from `at` towards `to` over `seconds`,
 /// stopping `BEHIND` short of it.
@@ -514,7 +541,7 @@ impl Widget<Message, Theme, Renderer> for Buddy {
                 follows.last = Instant::now();
                 if let Some(to) = follows.to {
                     let at = follows.at.unwrap_or(to);
-                    let next = buddy_step(at, to, seconds);
+                    let next = buddy_step(at, to, stride(seconds, self.still));
                     follows.at = Some(next);
                     if (next.x - at.x).abs() > 0.2 || (next.y - at.y).abs() > 0.2 {
                         shell.request_redraw_at(*now + backcord_iced_kit::widgets::paced(FRAME));
@@ -595,11 +622,19 @@ pub fn overlays<'a>(app: &'a App) -> Vec<Element<'a, Message>> {
     let mut layers: Vec<Element<'a, Message>> = Vec::new();
     // Not while moving pictures are still (Reduced Motion and the like).
     if on(prefs.snowfall) && crate::pictures::plays(app) {
-        layers.push(Element::new(Snow));
+        let ink = if app.theme.dark {
+            Color::WHITE
+        } else {
+            Color::from_rgb8(0x7d, 0x9c, 0xc6)
+        };
+        layers.push(Element::new(Snow { ink }));
     }
     if on(prefs.cursor_buddy) {
         let accent = app.theme.accent;
-        layers.push(Element::new(Buddy { body: accent }));
+        layers.push(Element::new(Buddy {
+            body: accent,
+            still: crate::access::still(prefs),
+        }));
     }
     layers
 }
@@ -701,5 +736,10 @@ mod tests {
         assert!((moved.x - (100.0 - BEHIND)).abs() < 0.01, "{moved:?}");
         let step = buddy_step(at, Point::new(100.0, 0.0), 0.033);
         assert!(step.x > 0.0 && step.x < 100.0 - BEHIND);
+        // After a long rest he sets off as at any other step; with Reduce
+        // motion he's there at once.
+        assert_eq!(super::stride(600.0, false), super::STRIDE);
+        assert_eq!(super::stride(0.01, false), 0.01);
+        assert_eq!(super::stride(0.01, true), 1.0);
     }
 }

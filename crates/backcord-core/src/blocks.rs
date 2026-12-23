@@ -236,7 +236,7 @@ fn scan(text: &str, quotes: bool, tables: bool) -> Vec<Part> {
                 }
             }
             b'`' => {
-                if let Some((content, end)) = code(text, at) {
+                if let Some((content, end)) = fence(text, at) {
                     flush(&mut parts, start, at);
                     parts.push(Part::Block(Kind::Code, content));
                     // The line break after the fence ends the block.
@@ -249,7 +249,7 @@ fn scan(text: &str, quotes: bool, tables: bool) -> Vec<Part> {
                     (start, fresh) = (at, false);
                     continue;
                 }
-                at = inline_code(text, at);
+                at = past_code(text, at);
             }
             _ => at += text[at..].chars().next().map_or(1, char::len_utf8),
         }
@@ -397,7 +397,7 @@ pub fn table_cells(line: &str) -> Vec<&str> {
         }
         match bytes[at] {
             b'\\' => at += 2,
-            b'`' => at = inline_code(line, at).max(at + 1),
+            b'`' => at = past_code(line, at),
             b'|' => {
                 cells.push(line[start..at].trim());
                 at += 1;
@@ -443,7 +443,7 @@ pub fn table_aligns(line: &str) -> Option<Vec<Align>> {
 
 /// Fenced code at `at`: its content's range, without the language or the
 /// line breaks at either end, and where the closing fence ends.
-fn code(text: &str, at: usize) -> Option<(Range<usize>, usize)> {
+pub fn fence(text: &str, at: usize) -> Option<(Range<usize>, usize)> {
     let open = at + 3;
     if !text[at..].starts_with("```") {
         return None;
@@ -470,20 +470,66 @@ fn fenced(text: &str, start: usize) -> Option<(Range<usize>, usize)> {
     Some((start..end, close + 3))
 }
 
-/// Past inline code at `at`, or past the backticks there when they don't
-/// open any.
-fn inline_code(text: &str, at: usize) -> usize {
-    let run = text[at..].bytes().take_while(|&byte| byte == b'`').count();
-    let after = at + run;
-    // At least a character of code, then as many backticks.
-    let Some(first) = text[after..].chars().next() else {
-        return after;
-    };
-    let from = after + first.len_utf8();
-    match crate::spoiler::find_run(&text[from..], &text[at..after]) {
-        Some(end) => from + end + run,
-        None => after,
+/// Inline code opened by the backticks at `at`: what it shows, and where it
+/// ends. As many backticks close it, or else the most there are of fewer,
+/// those left over being its text, as Discord's client reads it. A space
+/// that only keeps a backtick off its fence doesn't show.
+pub fn code_span(text: &str, at: usize) -> Option<(Range<usize>, usize)> {
+    let run = backticks(text, at);
+    let mut closing: Option<(usize, usize)> = None;
+    let mut from = at + run;
+    while let Some(found) = text[from..].find('`') {
+        let close = from + found;
+        let length = backticks(text, close);
+        if length <= run && closing.is_none_or(|(most, _)| length > most) {
+            closing = Some((length, close));
+            if length == run {
+                break;
+            }
+        }
+        from = close + length;
     }
+    let (length, close) = closing?;
+    let shown = &text[at + length..close];
+    let before = shown.starts_with(' ') && shown.trim_start_matches(' ').starts_with('`');
+    let after = shown.ends_with(' ') && shown.trim_end_matches(' ').ends_with('`');
+    Some((
+        at + length + usize::from(before)..close - usize::from(after),
+        close + length,
+    ))
+}
+
+/// Where the code opened by the backticks at `at` ends, fenced or inline, or
+/// where those backticks do when they open none.
+pub fn past_code(text: &str, at: usize) -> usize {
+    fence(text, at)
+        .or_else(|| code_span(text, at))
+        .map_or_else(|| at + backticks(text, at), |(_, end)| end)
+}
+
+/// Where the code in `text` is, fences and all, in order.
+pub fn code_ranges(text: &str) -> Vec<Range<usize>> {
+    let bytes = text.as_bytes();
+    let mut ranges = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'\\' => at += 2,
+            b'`' => {
+                let end = past_code(text, at);
+                if end > at + backticks(text, at) {
+                    ranges.push(at..end);
+                }
+                at = end;
+            }
+            _ => at += 1,
+        }
+    }
+    ranges
+}
+
+fn backticks(text: &str, at: usize) -> usize {
+    text[at..].bytes().take_while(|&byte| byte == b'`').count()
 }
 
 #[cfg(test)]

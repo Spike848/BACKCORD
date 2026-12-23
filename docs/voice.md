@@ -3,11 +3,11 @@
 BACKCORD can join one encrypted voice channel at a time, wait alone, and keep
 the connection while browsing text channels, other servers and DMs. Each join
 starts muted and turns the microphone on as the call connects, unless Settings
-› Voice & video turns that off. The dock under the rail and sidebar exposes
+› Voice & Video turns that off. The dock under the rail and sidebar exposes
 mute, deafen, audio devices and Leave. A caret beside mute and beside deafen
 opens a menu, as Vesktop's: the input or output device chosen, which a click
 opens into the list of devices in place, the microphone or speaker volume
-(the same as Settings › Voice & video, saved as the slider is let go), and a
+(the same as Settings › Voice & Video, saved as the slider is let go), and a
 way into the voice settings. The input menu adds the microphone's level, and
 with Discord linked, its noise suppression. Deafen also mutes the microphone,
 and undeafening leaves the mute as it was before, as Discord's client does:
@@ -32,7 +32,7 @@ confirming joins it the same way. Coming back to a server that had a voice
 channel selected shows it without joining.
 
 The native LiveKit audio engine captures and plays audio through system
-devices. Settings › Voice & video selects the microphone and speakers too.
+devices. Settings › Voice & Video selects the microphone and speakers too.
 BACKCORD remembers the choice in `devices.json` in its data folder; it never
 leaves the machine. A remembered device that is unplugged gives way to the
 system default until it returns. A device plugged in while BACKCORD runs is
@@ -58,10 +58,11 @@ one. Tests list nothing.
 
 ## Microphone test
 
-Settings › Voice & video has Discord's mic test, wherever Discord voice
+Settings › Voice & Video has Discord's mic test, wherever Discord voice
 runs (`discord_audio::AVAILABLE`), without a call or a linked account:
 Let's check plays the chosen microphone back through the chosen speakers
-until Stop testing, Voice & video is left or Settings close. Choosing
+until Stop testing, Voice & Video is left, Settings close, a call is
+joined or the account undeafens. Choosing
 another microphone or speakers restarts it on them. Wear headphones, or it
 echoes.
 
@@ -90,9 +91,45 @@ mute back as it was. The call undeafened while it plays, or joined
 undeafened, ends it, as Discord's does; the change ends it, not the state,
 since a deafening asked for shows only once the backend says so.
 
+Stopped after a second of speech or more, the test says what it heard
+(`GateMeter::check`): the voice comes through, distorts, is quiet, or has loud
+noise behind it with no suppression on, with a button that sets the
+microphone's volume or turns noise suppression on.
+
+In a call the microphone's thread looks for the same causes: 5 seconds of
+nothing at all and Windows is asked, every 3 seconds, whether it mutes the
+microphone; where it doesn't, 15 seconds count as a hardware switch or no
+input. A microphone that came back by itself from a silence of 0.2 to 5
+seconds has a noise gate of its own, and isn't taken for a switched-off one for
+the rest of the call, muted meanwhile or not. The dock says why (`call/microphone_notice.rs`) until the microphone gives something
+or Dismiss is pressed.
+
+## Attenuation
+
+While people talk in a Discord call, other applications (on Windows) and the
+streams watched play quieter, by the percentages in Settings › Voice & Video,
+both 0 unless changed (`attenuation.rs`; `attenuation` and
+`stream_attenuation` in `layout.json`). When others speak (on) and When I
+speak (off) choose whose talking counts; music bots' doesn't. The sound goes
+down in 0.15 s, stays down half a second after the last word, and comes back
+over 0.8 s.
+
+Applications are turned down in Windows' volume mixer, on the default output
+and the call's, but for BACKCORD and virtual mixers it may play through. One moved
+by hand meanwhile keeps where it was put, or, moved lower than the others go,
+comes back up from there. A thread does it, started when
+someone first talks and asleep between, only while it's on. The
+volumes come back as the call ends; were BACKCORD killed, the next start puts them
+back from `attenuated-<process>.json` in the data folder, a file for each
+BACKCORD running. Choose applications lists those playing, with a switch each:
+those turned off keep their volume (`attenuation_spares`). An application that ended while it was low, whose low volume
+Windows keeps, is put back once it plays again. Sharing sound with a stream
+shares the applications as they play, so viewers hear them go down too. Linux
+attenuates streams only.
+
 ## Cameras
 
-Settings › Voice & video chooses the camera, beside the microphone and
+Settings › Voice & Video chooses the camera, beside the microphone and
 speakers, and remembers it in `devices.json`. "Test video" films with it in a
 preview there until stopped, or until settings close. An unplugged camera
 gives way to the first one listed until it returns, as audio devices do.
@@ -216,7 +253,10 @@ the first picture, the call says the camera is starting: its buttons pulse
 with "Starting camera...", and your own tile says so too. Clicking the button
 then stops it. Only then does Discord's voice state say `self_video`, and a
 Matrix call publish or unmute the track; a camera that fails to open turns
-off again with the reason. Choosing another camera while filming opens it the
+off again with the reason. On Windows, one that didn't open is said to be
+refused by Windows' privacy settings when they're what refuses it (the
+`webcam` consent in the registry, for the device, the person's apps or their
+desktop apps), and maybe in use by another app otherwise. Choosing another camera while filming opens it the
 same way, after the old one closes. Listing the cameras looks at the devices
 once, rather than once for each camera listed.
 
@@ -294,7 +334,18 @@ stream_started and stream_ended, as Discord's web client loads them from
 `discord.com/assets/` (`Sound::discord_file` names each file by its hash).
 BACKCORD bundles none: `sounds.rs` downloads each the first time it plays,
 through `Api::client_asset`, and keeps it in the data folder's `sounds/` as
-`discord-<file>`. Tests download nothing. A sound is read and decoded as the
+`discord-<file>`. Tests download nothing.
+
+Eight more are BACKCORD's own, a few soft notes `fun_sounds::notes` makes as
+they play (`Sound::notes`), rising as something starts and falling as it ends:
+push to talk's key pressed and let go, this account's camera going on and off,
+being moved to another channel, the call disconnecting (it ended by itself, or
+someone ended it, where leaving keeps user_leave), and an Activity starting or
+ending in the call's channel. Push to talk's two are off unless turned on
+(`Sound::default_percent`), and play from the thread that hears the key
+(`sounds::talk`), only in a call, unmuted and undeafened.
+
+A sound is read and decoded as the
 soundboard's are, MP3 or Ogg at 48 kHz stereo, and played on the call's
 speakers through `audio_io.rs`, on Linux and Windows, like ringing.
 
@@ -310,7 +361,8 @@ name and its files with the names they had) and the one playing
 (`sound_preset`, none for Discord's). The volume goes from 0% to 200%; a
 slider's percentage becomes a gain by its square, which spreads the quiet
 settings along more of it, and 100%, the default, plays a file as it is. Each
-sound also has its own volume up to 100%, as a share of that one. Desktop notifications ask the desktop to stay quiet, since BACKCORD sounds
+sound also has its own volume up to 100%, as a share of that one, and a
+button before it that turns the sound off (0%) and on again. Desktop notifications ask the desktop to stay quiet, since BACKCORD sounds
 itself; someone who had turned the desktop's sound off starts with messages and
 mentions at 0%.
 
@@ -345,7 +397,11 @@ own audio goes through WebRTC's device module, which these don't cover.
 Right-clicking someone in a call, in the sidebar or on their tile, sets how
 loud they sound from 0% to 400%, past Discord's 200%, and their stream's
 sound too while they're live; the percentage can also be typed in the field
-beside its label, kept as it's typed. A drag snaps to 100% near it. The
+beside its label. It plays as it moves and is saved once it's left there: as
+a drag ends, a moment after the wheel, the arrows or typing stop, on Enter or
+as the field loses the keys, and as the menu closes. A drag snaps to 100%
+near it, and a double click or a right click on the track puts the default
+back. The
 sliders follow Discord's, read from its web client: below 100% the gain is
 `(slider / 100)^2.8`, so 50% is about −17 dB and 40% a gain of 0.077; from
 100% to 200% each 100% adds 6 dB; past 200%, where Discord's sliders stop,
@@ -355,17 +411,21 @@ A linear slider had a music bot at 4% to sound as Discord's 40% did. A
 stream's sound plays at Discord's default gain of 0.18, about 54% on the
 slider, and voices at 1.0. BACKCORD remembers the gains by Discord or Matrix
 user id in `layout.json`, so they hold in every call and after a restart. Discord
-voice scales each person as it mixes the call, and a watched stream's worker
-scales its sound. BACKCORD calls play remote audio inside WebRTC, which LiveKit's
+voice scales each person as it mixes the call, going from one gain to the
+next over 15 ms so a change makes no click (`Ramp` in `discord_audio.rs`);
+someone who starts talking starts at their gain, so turned to 0 while quiet
+they're silent from the first word. Over 100% the sum clips at full scale
+unless the voice limiter is on. A watched stream's worker scales its sound,
+going to a new gain over one packet. BACKCORD calls play remote audio inside WebRTC, which LiveKit's
 Rust API can't adjust per track, so BACKCORD's patch to `webrtc-sys` sets each
 track's volume through WebRTC's `SetVolume` by track id.
 
-Settings › Voice & video has a volume under each device, as Discord's
+Settings › Voice & Video has a volume under each device, as Discord's
 does: "Microphone volume" sets how loud every call sends you, and "Speaker
 volume" how loud every call plays, on the same curve as a person's volume,
 with 100% marked: the microphone from 0% to 400%, its percentage also typed
 in the field beside its label there and in the call's microphone menu, the
-speakers to 200%. Dragging plays each step at once,
+speakers the same. Dragging plays each step at once,
 and letting go saves the value in `layout.json` (`microphone_volume`,
 `speaker_volume`). Everyone in a call, and their stream's sound, plays at
 their own volume times the speakers' (`volume::heard`), so BACKCORD calls

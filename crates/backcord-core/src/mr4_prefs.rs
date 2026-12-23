@@ -79,12 +79,14 @@ impl Mr4Prefs {
     }
 }
 
-/// `root`'s `layout.json`, or nothing.
+/// `root`'s `layout.json`, its secrets opened, or nothing.
 pub fn layout(root: &Path) -> Value {
-    std::fs::read(root.join(LAYOUT))
+    let mut layout = std::fs::read(root.join(LAYOUT))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or(Value::Null)
+        .unwrap_or(Value::Null);
+    backcord_discord::kept_secrets::open(&mut layout);
+    layout
 }
 
 /// The switches and settings `root` keeps.
@@ -93,7 +95,7 @@ pub fn read(root: &Path) -> Mr4Prefs {
 }
 
 /// Turns a switch on or off in `root`'s `layout.json`, as `backcord cli
-/// enable` does. A window open on the folder keeps its own copy and
+/// enable` does; IRC Bridge gets a password when it has none. A window open on the folder keeps its own copy and
 /// writes it back when its settings change. A file that's there but can't
 /// be read stays as it is: written over, every other setting would be lost.
 pub fn set_on(root: &Path, key: &str, on: bool) -> std::io::Result<()> {
@@ -109,8 +111,30 @@ pub fn set_on(root: &Path, key: &str, on: bool) -> std::io::Result<()> {
         layout[ON] = Value::Object(serde_json::Map::new());
     }
     layout[ON][key] = Value::Bool(on);
+    if on
+        && key == IRC
+        && layout[TEXT][IRC_PASSWORD]
+            .as_str()
+            .is_none_or(|kept| kept.trim().is_empty())
+    {
+        if !layout[TEXT].is_object() {
+            layout[TEXT] = Value::Object(serde_json::Map::new());
+        }
+        layout[TEXT][IRC_PASSWORD] = Value::String(new_password());
+    }
     let bytes = serde_json::to_vec(&layout).map_err(std::io::Error::other)?;
     crate::layout_file::write(root, &bytes)
+}
+
+/// A new password for IRC Bridge, which listens only with one.
+pub fn new_password() -> String {
+    use std::fmt::Write as _;
+    let mut bytes = [0u8; 16];
+    rand::fill(&mut bytes);
+    bytes.iter().fold(String::new(), |mut password, byte| {
+        let _ = write!(password, "{byte:02x}");
+        password
+    })
 }
 
 /// The encrypted DNS servers Security offers, by their place after the
@@ -143,9 +167,63 @@ pub fn network(layout: &Value) -> (Option<String>, Option<String>) {
     (proxy, dns)
 }
 
+/// Connects as `layout` says before anything else does, without a window to
+/// ask: through VLESS Tunnel's Xray or the proxy when either is on, and an
+/// error, never straight, when that one can't be used. `--connect-directly`
+/// leaves both out for the run.
+pub fn connect(root: &Path, layout: &Value) -> Result<(), String> {
+    const DIRECTLY: &str = "Run it again, or add --connect-directly to go without it this once.";
+    let (proxy, dns) = network(layout);
+    let on = |value: &Value| value.as_bool().unwrap_or(false);
+    let proxy =
+        if crate::discord::direct() {
+            None
+        } else if on(&layout["mq11_on"]["vless_tunnel"]) {
+            let text = |key: &str| layout["mq11_text"][key].as_str().unwrap_or_default();
+            let opened = crate::mq11_vless::open(
+                root,
+                text("vless_link"),
+                text("vless_port"),
+                text("vless_xray"),
+            );
+            Some(opened.map_err(|error| {
+                format!("VLESS Tunnel is on but didn't start: {error}. {DIRECTLY}")
+            })?)
+        } else if on(&layout["proxy_on"]) && proxy.is_none() {
+            return Err(format!(
+                "The proxy in Settings → Security is on but its address can't be used. {DIRECTLY}"
+            ));
+        } else {
+            proxy
+        };
+    crate::discord::set_network(proxy, dns);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Without a window to ask, a proxy or tunnel that is on and can't be
+    /// used is an error, not a straight connection.
+    #[test]
+    fn a_proxy_or_tunnel_that_cant_be_used_is_refused() {
+        let folder = tempfile::tempdir().expect("a folder");
+        for layout in [
+            serde_json::json!({"proxy_on": true}),
+            serde_json::json!({"proxy_on": true, "proxy": "127.0.0.1:1080"}),
+            serde_json::json!({"mq11_on": {"vless_tunnel": true}}),
+            serde_json::json!({
+                "mq11_on": {"vless_tunnel": true},
+                "mq11_text": {"vless_link": "vmess://nope"},
+                "proxy_on": true,
+                "proxy": "socks5://127.0.0.1:1080",
+            }),
+        ] {
+            let refused = connect(folder.path(), &layout).expect_err("refused");
+            assert!(refused.contains("--connect-directly"), "{refused}");
+        }
+    }
 
     #[test]
     fn switches_start_off_and_are_written_into_the_layout() {
@@ -162,6 +240,18 @@ mod tests {
         assert!(!prefs.is_on(IRC));
         assert_eq!(prefs.text(IRC_PORT), "6668");
         assert_eq!(layout(folder.path())["theme"], 3, "the rest stays");
+    }
+
+    #[test]
+    fn irc_bridge_gets_a_password_and_keeps_its_own() {
+        let folder = tempfile::tempdir().expect("a folder");
+        set_on(folder.path(), IRC, true).expect("set");
+        let made = read(folder.path()).text(IRC_PASSWORD).to_owned();
+        assert_eq!(made.len(), 32);
+        set_on(folder.path(), IRC, false).expect("set");
+        set_on(folder.path(), IRC, true).expect("set");
+        assert_eq!(read(folder.path()).text(IRC_PASSWORD), made);
+        assert_ne!(new_password(), new_password());
     }
 
     #[test]

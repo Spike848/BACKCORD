@@ -24,11 +24,18 @@ const LEAST: Size = Size::new(192.0, 108.0);
 pub struct Pip {
     pub id: window::Id,
     pub size: Size,
+    /// Its display's scale factor, once told.
+    pub scale: Option<f32>,
+}
+
+/// The window's pixels to the app's units.
+fn scale(app: &App) -> f32 {
+    app.scale_in(app.playback.pip.as_ref().and_then(|pip| pip.scale))
 }
 
 /// The pixels a window of `size` shows frames at.
 pub(crate) fn pixels(app: &App, size: Size) -> (u32, u32) {
-    let scale = app.device_scale();
+    let scale = scale(app);
     (
         ((size.width * scale).round() as u32).max(1),
         ((size.height * scale).round() as u32).max(1),
@@ -51,12 +58,17 @@ pub fn open(app: &mut App) -> Task<Message> {
     settings.level = window::Level::AlwaysOnTop;
     settings.position = window::Position::Centered;
     let (id, opened) = window::open(settings);
-    app.playback.pip = Some(Pip { id, size: FIRST });
+    app.playback.pip = Some(Pip {
+        id,
+        size: FIRST,
+        scale: None,
+    });
     app.playback.clip_full = false;
     let (width, height) = pixels(app, FIRST);
     app.client
         .dispatch(Action::Video(VideoCommand::Size { width, height }));
-    Task::batch([opened.discard(), app.sync()])
+    let opened = app.hide_opened(opened).chain(App::read_scale(id));
+    Task::batch([opened, app.sync()])
 }
 
 /// Closes it: the video goes back to its cell.
@@ -100,6 +112,19 @@ pub fn resized(app: &mut App, size: Size) {
     }
 }
 
+/// It opened on a display of this scale factor, or moved to one.
+pub fn rescaled(app: &mut App, scale: f32) {
+    if let Some(pip) = &mut app.playback.pip
+        && pip.scale != Some(scale)
+    {
+        pip.scale = Some(scale);
+        let size = pip.size;
+        let (width, height) = pixels(app, size);
+        app.client
+            .dispatch(Action::Video(VideoCommand::Size { width, height }));
+    }
+}
+
 /// The video stopped (another channel, or it was closed): the window goes.
 pub fn sync(app: &mut App) -> Task<Message> {
     if app.playback.pip.is_some() && app.client.state().video.is_none() {
@@ -125,7 +150,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let source = format!("clip:{}/{}", video.item, video.index);
     let picture: Element<'_, Message> = if app.video.has(&source) {
         Video::new(&app.video, source, Color::BLACK)
-            .scale(app.device_scale())
+            .scale(scale(app))
             .into()
     } else {
         container(

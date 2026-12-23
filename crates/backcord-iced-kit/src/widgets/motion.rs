@@ -7,14 +7,16 @@
 //! nothing sends a message or builds the view anew for it. One closing
 //! ([`leave`]) is drawn and takes nothing, neither the pointer nor the
 //! keys, and says once it's gone. Outside a `Motion` a card is drawn as it
-//! is. The rail's [`pill`] grows and shrinks the same way.
+//! is.
 //!
 //! How long each of the window's animations takes, and how far a card
 //! grows, is said here alone ([`Kind::timing`]): BACKCORD's own, or with
 //! Performance's Phoenix animations on ([`set_phoenix`]) the timings of
-//! Discord's Phoenix client. Menus, tooltips, hovers and a channel
-//! switch show at once either way, as Phoenix's menus, message hovers and
-//! channel switches do; the soundboard's panel ([`Kind::Panel`]) and a
+//! Discord's Phoenix client. Menus, dropdowns, tooltips ([`super::ghost::tip`])
+//! and Settings' pages come with a short move unless Animate menus and
+//! pages is off ([`set_menus`]); hovers show at once with BACKCORD's own,
+//! and a channel switch always. What a popup leaves as it closes is
+//! [`super::ghost`]'s; the soundboard's panel ([`Kind::Panel`]) and a
 //! dialog's steps ([`slide`]) move only with Phoenix's.
 
 use std::{
@@ -23,11 +25,8 @@ use std::{
 };
 
 use iced::{
-    Color, Element, Length, Rectangle, Size, Theme, Transformation,
-    advanced::{
-        Clipboard, Layout, Renderer as _, Shell, Widget, layout, renderer,
-        widget::{Operation, Tree, tree},
-    },
+    Color, Element, Point, Rectangle, Size, Transformation,
+    advanced::{Renderer as _, Shell, renderer, widget::Operation},
     mouse, window,
 };
 
@@ -45,10 +44,15 @@ pub const FROM: f32 = 0.8;
 pub enum Kind {
     /// A dialog, a card, a popover or a profile opening over the window.
     Popup,
+    /// A profile's card, or the full one: a popup that comes in on a soft
+    /// spring, its parts after it ([`super::come::Arrivals`]).
+    Profile,
+    /// A picture opening large, out of where it was pressed.
+    Picture,
+    /// The emoji, GIF and sticker picker, out of its button.
+    Picker,
     /// Settings, a server's or a channel's, over the whole window.
     Screen,
-    /// The rail's pill growing (open, then close for shrinking).
-    Pill,
     /// A wheel's notch moving a list (`open`), on the wheel's own curve
     /// (`flick`).
     Wheel,
@@ -59,6 +63,14 @@ pub enum Kind {
     Panel,
     /// A dialog going on to its next step, or back ([`slide`]).
     Step,
+    /// A switch's knob going to its other end ([`toggle`]), and the ground
+    /// of a row of choices to another one ([`thumb`]).
+    Switch,
+    /// A menu, a submenu or a dropdown's list opening ([`pop`]), and a
+    /// settings page coming in place of another ([`enter`]): at once with
+    /// Animate menus and pages off ([`set_menus`]).
+    Menu,
+    Page,
 }
 
 /// How an animation of a [`Kind`] moves: eased out on a quadratic curve,
@@ -85,6 +97,16 @@ thread_local! {
 thread_local! {
     /// Reduce Motion: every animation shows at once.
     static STILL: Cell<bool> = const { Cell::new(false) };
+}
+
+thread_local! {
+    /// Themes' Animate menus and pages.
+    static MENUS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Animate menus and pages turned on or off.
+pub fn set_menus(on: bool) {
+    MENUS.set(on);
 }
 
 /// Reduce Motion turned on or off.
@@ -123,10 +145,22 @@ impl Kind {
             return even(Duration::ZERO, Duration::ZERO, 1.0);
         }
         match (self, phoenix()) {
-            (Kind::Popup | Kind::Screen, false) => even(DURATION, DURATION, FROM),
+            (Kind::Popup | Kind::Profile | Kind::Screen, false) => even(DURATION, DURATION, FROM),
             // Phoenix's profile and dialogs: in over 190 ms from 94% of
             // their size, the backdrop with them, out over 135 ms.
             (Kind::Popup, true) => even(ms(190), ms(135), 0.94),
+            // Its spring is nearly there by 190 ms too.
+            (Kind::Profile, true) => Timing {
+                open: ms(280),
+                close: ms(135),
+                from: 0.94,
+                dim_open: ms(190),
+                dim_close: ms(135),
+            },
+            // BACKCORD's viewer and pickers show at once.
+            (Kind::Picture, true) if super::come::arrivals() => even(ms(220), Duration::ZERO, 0.4),
+            (Kind::Picker, true) if super::come::arrivals() => even(ms(150), Duration::ZERO, 0.88),
+            (Kind::Picture | Kind::Picker, _) => even(Duration::ZERO, Duration::ZERO, 1.0),
             // Phoenix's settings: the backdrop dims by 100 ms and the
             // content is in by 140; back in 90 and 110.
             (Kind::Screen, true) => Timing {
@@ -136,10 +170,6 @@ impl Kind {
                 dim_open: ms(100),
                 dim_close: ms(90),
             },
-            // BACKCORD's pill changes at once; Phoenix's grows over 175 ms
-            // and shrinks over 75.
-            (Kind::Pill, false) => even(Duration::ZERO, Duration::ZERO, 1.0),
-            (Kind::Pill, true) => even(ms(175), ms(75), 1.0),
             // Phoenix shows no wheel of its own to match: a notch takes
             // Phoenix's snappier 150 ms.
             (Kind::Wheel, false) => {
@@ -161,6 +191,15 @@ impl Kind {
             // out, and the one before back in from the left.
             (Kind::Step, false) => even(Duration::ZERO, Duration::ZERO, 1.0),
             (Kind::Step, true) => even(ms(190), ms(190), 1.0),
+            // Discord's switches slide in about 150 ms; BACKCORD's own in
+            // a popup's time.
+            (Kind::Switch, false) => even(DURATION, DURATION, 1.0),
+            (Kind::Switch, true) => even(ms(150), ms(150), 1.0),
+            // Nearly its size from its first frame, and taking a click from
+            // then on, where it will be.
+            (Kind::Menu, _) if MENUS.get() => even(ms(120), Duration::ZERO, 0.92),
+            (Kind::Page, _) if MENUS.get() => even(ms(130), Duration::ZERO, 1.0),
+            (Kind::Menu | Kind::Page, _) => even(Duration::ZERO, Duration::ZERO, 1.0),
         }
     }
 }
@@ -214,6 +253,8 @@ pub fn reopened(start: Instant, now: Instant, kind: Kind) -> Instant {
 pub struct Motion<'a, M> {
     start: &'a Cell<Option<Instant>>,
     timing: Timing,
+    /// It opens on a spring rather than eased out.
+    springs: bool,
     /// While it closes, what it says once it's closed.
     closed: Option<M>,
 }
@@ -230,10 +271,13 @@ impl<M> Motion<'_, M> {
                 1.0 - shown(start, now, timing.dim_close),
             )
         } else {
-            (
-                shown(start, now, timing.open),
-                shown(start, now, timing.dim_open),
-            )
+            let card = if self.springs && !timing.open.is_zero() {
+                let gone = now.saturating_duration_since(start).as_secs_f32();
+                super::come::spring(gone / timing.open.as_secs_f32())
+            } else {
+                shown(start, now, timing.open)
+            };
+            (card, shown(start, now, timing.dim_open))
         };
         Drawn {
             card,
@@ -255,6 +299,7 @@ pub fn motion<'a, M: Clone + 'a>(
         Motion {
             start,
             timing: kind.timing(),
+            springs: kind == Kind::Profile && phoenix(),
             closed: None,
         },
     )
@@ -274,6 +319,7 @@ pub fn leave<'a, M: Clone + 'a>(
         Motion {
             start,
             timing: kind.timing(),
+            springs: false,
             closed: Some(closed),
         },
     )
@@ -358,13 +404,28 @@ impl<M: Clone> Hooks<M> for Motion<'_, M> {
     }
 }
 
-/// A popup's card, grown from its [`Timing::from`] of its size about its
-/// centre as the [`Motion`] it's drawn in opens.
-pub struct Grow;
+/// A popup's card, grown from its [`Timing::from`] of its size as the
+/// [`Motion`] it's drawn in opens, and fading in with it where things come
+/// in ([`super::come::arrivals`]).
+pub struct Grow {
+    /// The point it grows about, as parts of its width and height.
+    about: (f32, f32),
+}
 
-/// `card`, grown as its layer opens.
+/// `card`, grown about its centre as its layer opens.
 pub fn grow<'a, M: 'a>(card: impl Into<Element<'a, M>>) -> Element<'a, M> {
-    Wrap::new(card, Grow).into()
+    grow_from(card, 0.5, 0.5)
+}
+
+/// `card`, grown as its layer opens out of the point `across` of its width
+/// and `down` of its height: the corner by what opened it.
+pub fn grow_from<'a, M: 'a>(
+    card: impl Into<Element<'a, M>>,
+    across: f32,
+    down: f32,
+) -> Element<'a, M> {
+    let about = (across, down);
+    Wrap::new(card, Grow { about }).into()
 }
 
 impl<M> Hooks<M> for Grow {
@@ -383,11 +444,47 @@ impl<M> Hooks<M> for Grow {
             return;
         }
         let scale = drawn.from + (1.0 - drawn.from) * drawn.card;
-        let centre = at.child.center();
-        let transformation = Transformation::translate(centre.x, centre.y)
+        let x = at.child.x + at.child.width * self.about.0;
+        let y = at.child.y + at.child.height * self.about.1;
+        let transformation = Transformation::translate(x, y)
             * Transformation::scale(scale)
-            * Transformation::translate(-centre.x, -centre.y);
-        renderer.with_transformation(transformation, |renderer| child(renderer));
+            * Transformation::translate(-x, -y);
+        let mut grown = || {
+            renderer.with_transformation(transformation, |renderer| child(renderer));
+        };
+        if super::come::arrivals() {
+            crate::renderer::faded((drawn.card * 1.5).min(1.0), grown);
+        } else {
+            grown();
+        }
+    }
+}
+
+/// `layer`, all that's on it fading in as it opens, where things come in
+/// ([`super::come::arrivals`]).
+pub fn fade<'a, M: 'a>(layer: impl Into<Element<'a, M>>) -> Element<'a, M> {
+    Wrap::new(layer, Fade).into()
+}
+
+/// What [`fade`] does.
+struct Fade;
+
+impl<M> Hooks<M> for Fade {
+    type State = Stateless;
+
+    fn draw(
+        &self,
+        _state: &Stateless,
+        renderer: &mut Renderer,
+        _at: At,
+        child: &mut dyn FnMut(&mut Renderer),
+    ) {
+        let shown = DRAWN.get().dim;
+        if shown < 1.0 && super::come::arrivals() {
+            crate::renderer::faded(shown, || child(renderer));
+        } else {
+            child(renderer);
+        }
     }
 }
 
@@ -424,144 +521,6 @@ impl<M> Hooks<M> for Dim {
             color,
         );
         child(renderer);
-    }
-}
-
-/// The rail's pill at a tile's edge, `width` across and `height` tall in
-/// the middle of the tile's `side`, rounded on its right. A new height is
-/// grown or shrunk to over [`Kind::Pill`]'s time, from the height it was
-/// drawn at; at once when that's none.
-pub fn pill<'a, M: 'a>(width: f32, side: f32, height: f32, color: Color) -> Element<'a, M> {
-    Element::new(Pill {
-        width,
-        side,
-        height,
-        color,
-    })
-}
-
-/// What [`pill`] draws.
-struct Pill {
-    width: f32,
-    side: f32,
-    height: f32,
-    color: Color,
-}
-
-/// A pill's height changing: from what it was, to what it's becoming,
-/// since when (none once it's there).
-struct PillState {
-    from: f32,
-    to: f32,
-    since: Option<Instant>,
-}
-
-impl PillState {
-    /// How long its change takes: growing or shrinking.
-    fn length(&self) -> Duration {
-        let timing = Kind::Pill.timing();
-        if self.to >= self.from {
-            timing.open
-        } else {
-            timing.close
-        }
-    }
-
-    /// How tall it is at `now`.
-    fn height(&self, now: Instant) -> f32 {
-        match self.since {
-            Some(since) => self.from + (self.to - self.from) * shown(since, now, self.length()),
-            None => self.to,
-        }
-    }
-}
-
-impl<M> Widget<M, Theme, Renderer> for Pill {
-    fn size(&self) -> Size<Length> {
-        Size::new(Length::Fixed(self.width), Length::Fixed(self.side))
-    }
-
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<PillState>()
-    }
-
-    fn state(&self) -> tree::State {
-        tree::State::new(PillState {
-            from: self.height,
-            to: self.height,
-            since: None,
-        })
-    }
-
-    fn layout(
-        &mut self,
-        _tree: &mut Tree,
-        _renderer: &Renderer,
-        _limits: &layout::Limits,
-    ) -> layout::Node {
-        layout::Node::new(Size::new(self.width, self.side))
-    }
-
-    fn update(
-        &mut self,
-        tree: &mut Tree,
-        event: &iced::Event,
-        _layout: Layout<'_>,
-        _cursor: mouse::Cursor,
-        _renderer: &Renderer,
-        _clipboard: &mut dyn Clipboard,
-        shell: &mut Shell<'_, M>,
-        _viewport: &Rectangle,
-    ) {
-        let iced::Event::Window(window::Event::RedrawRequested(now)) = event else {
-            return;
-        };
-        let state = tree.state.downcast_mut::<PillState>();
-        if state.to != self.height {
-            state.from = state.height(*now);
-            state.to = self.height;
-            state.since = Some(*now);
-        }
-        if let Some(since) = state.since {
-            if now.saturating_duration_since(since) < state.length() {
-                shell.request_redraw();
-            } else {
-                state.since = None;
-            }
-        }
-    }
-
-    fn draw(
-        &self,
-        tree: &Tree,
-        renderer: &mut Renderer,
-        _theme: &Theme,
-        _style: &renderer::Style,
-        layout: Layout<'_>,
-        _cursor: mouse::Cursor,
-        _viewport: &Rectangle,
-    ) {
-        let height = tree
-            .state
-            .downcast_ref::<PillState>()
-            .height(Instant::now());
-        if height <= 0.0 {
-            return;
-        }
-        let bounds = layout.bounds();
-        renderer.fill_quad(
-            renderer::Quad {
-                bounds: Rectangle {
-                    y: bounds.y + (self.side - height) / 2.0,
-                    height,
-                    ..bounds
-                },
-                border: iced::Border::default()
-                    .rounded(crate::style::corners([0.0, self.width, self.width, 0.0])),
-                ..Default::default()
-            },
-            self.color,
-        );
     }
 }
 
@@ -747,11 +706,656 @@ impl<M> Hooks<M> for Slide {
         }
         let side = if state.from_right { 1.0 } else { -1.0 };
         let shift = side * at.bounds.width * (1.0 - shown);
-        renderer.with_layer(at.bounds, |renderer| {
+        let Some(within) = at.bounds.intersection(&at.viewport) else {
+            return;
+        };
+        renderer.with_layer(within, |renderer| {
             renderer.with_transformation(Transformation::translate(shift, 0.0), |renderer| {
                 child(renderer);
             });
         });
+    }
+}
+
+/// What tells `of` from another in its place, for [`pop`], [`enter`],
+/// [`toggle`] and [`thumb`].
+pub fn key(of: &(impl std::hash::Hash + ?Sized)) -> u64 {
+    use std::hash::Hasher as _;
+    let mut hasher = std::hash::DefaultHasher::new();
+    of.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// `menu`, just opened, growing the last of its way over [`Kind::Menu`]'s
+/// time out of the point it was opened at, `from`: the corner it has there,
+/// whichever way it had room to open; about its middle with none. `key` is
+/// which menu it is: another in its place opens anew.
+pub fn pop<'a, M: 'a>(
+    menu: impl Into<Element<'a, M>>,
+    key: u64,
+    from: Option<Point>,
+) -> Element<'a, M> {
+    let how = Come::Grow(from);
+    Wrap::new(menu, Coming { key, how }).into()
+}
+
+/// `page`, rising the last few pixels into its place over
+/// [`Kind::Page`]'s time when it comes in place of another, by `key`. The
+/// first one shows as it is: the window it's in opens by itself.
+pub fn enter<'a, M: 'a>(page: impl Into<Element<'a, M>>, key: u64) -> Element<'a, M> {
+    let how = Come::Rise;
+    Wrap::new(page, Coming { key, how }).into()
+}
+
+/// How far below its place a page starts.
+const RISE: f32 = 10.0;
+
+#[derive(Clone, Copy)]
+enum Come {
+    Grow(Option<Point>),
+    Rise,
+}
+
+/// The point of `card` it grows about, opened at `from`: the nearest it has
+/// to it, or its middle.
+pub(super) fn pivot(card: Rectangle, from: Option<Point>) -> Point {
+    from.map_or(card.center(), |from| {
+        Point::new(
+            from.x.min(card.x + card.width).max(card.x),
+            from.y.min(card.y + card.height).max(card.y),
+        )
+    })
+}
+
+/// What [`pop`] and [`enter`] do to their child.
+struct Coming {
+    key: u64,
+    how: Come,
+}
+
+/// Which one was last drawn, and since when it comes, none once it's there.
+#[derive(Default)]
+struct ComingState {
+    key: Option<u64>,
+    since: Option<Instant>,
+}
+
+impl Coming {
+    fn timing(&self) -> Timing {
+        match self.how {
+            Come::Grow(_) => Kind::Menu.timing(),
+            Come::Rise => Kind::Page.timing(),
+        }
+    }
+
+    /// Takes in which one shows at `now`: whether it's still on its way.
+    fn take(&self, state: &mut ComingState, now: Instant) -> bool {
+        let length = self.timing().open;
+        if state.key != Some(self.key) {
+            let first = state.key.is_none();
+            let comes = !length.is_zero() && !(first && matches!(self.how, Come::Rise));
+            state.since = comes.then_some(now);
+            state.key = Some(self.key);
+        }
+        if state
+            .since
+            .is_some_and(|since| now.saturating_duration_since(since) >= length)
+        {
+            state.since = None;
+        }
+        state.since.is_some()
+    }
+}
+
+impl<M> Hooks<M> for Coming {
+    type State = ComingState;
+
+    fn update(
+        &mut self,
+        state: &mut ComingState,
+        event: &iced::Event,
+        _at: At,
+        shell: &mut Shell<'_, M>,
+        child: &mut Inner<'_, '_, M>,
+    ) {
+        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
+            && self.take(state, *now)
+        {
+            shell.request_redraw();
+        }
+        child.update(shell);
+    }
+
+    fn draw(
+        &self,
+        state: &ComingState,
+        renderer: &mut Renderer,
+        at: At,
+        child: &mut dyn FnMut(&mut Renderer),
+    ) {
+        let Some(since) = state.since else {
+            child(renderer);
+            return;
+        };
+        let timing = self.timing();
+        let shown = shown(since, Instant::now(), timing.open);
+        let transformation = match self.how {
+            Come::Grow(from) => {
+                let scale = timing.from + (1.0 - timing.from) * shown;
+                let Point { x, y } = pivot(at.child, from);
+                Transformation::translate(x, y)
+                    * Transformation::scale(scale)
+                    * Transformation::translate(-x, -y)
+            }
+            Come::Rise => Transformation::translate(0.0, RISE * (1.0 - shown)),
+        };
+        let mut moved = || {
+            renderer.with_transformation(transformation, |renderer| child(renderer));
+        };
+        if matches!(self.how, Come::Grow(_)) && super::come::arrivals() {
+            // Never bare: it's read from the start.
+            crate::renderer::faded(0.4 + 0.6 * shown, moved);
+        } else {
+            moved();
+        }
+    }
+}
+
+/// `child`, a card that came `since` then, sliding in from the right over
+/// [`Kind::Popup`]'s time, `from` px away: it's laid out, and takes the
+/// pointer, where it will be. Once it's `left` it slides back out and takes
+/// nothing; whoever keeps it lets go of it after that kind's `close`.
+pub fn arrive<'a, M: 'a>(
+    child: impl Into<Element<'a, M>>,
+    since: Instant,
+    left: Option<Instant>,
+    from: f32,
+) -> Element<'a, M> {
+    Wrap::new(child, Arrive { since, left, from }).into()
+}
+
+struct Arrive {
+    since: Instant,
+    left: Option<Instant>,
+    from: f32,
+}
+
+impl Arrive {
+    /// How far right of its place it is at `now`.
+    fn away(&self, now: Instant) -> f32 {
+        let timing = Kind::Popup.timing();
+        let gone = 1.0 - shown(self.since, now, timing.open);
+        let gone = match self.left {
+            Some(left) => gone.max(shown(left, now, timing.close)),
+            None => gone,
+        };
+        self.from * gone
+    }
+
+    /// Whether it's still moving at `now`.
+    fn moves(&self, now: Instant) -> bool {
+        let away = self.away(now);
+        match self.left {
+            Some(_) => away < self.from,
+            None => away > 0.0,
+        }
+    }
+}
+
+impl<M> Hooks<M> for Arrive {
+    type State = Stateless;
+
+    fn update(
+        &mut self,
+        _state: &mut Stateless,
+        event: &iced::Event,
+        _at: At,
+        shell: &mut Shell<'_, M>,
+        child: &mut Inner<'_, '_, M>,
+    ) {
+        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
+            && self.moves(*now)
+        {
+            shell.request_redraw();
+        }
+        if self.left.is_none() {
+            child.update(shell);
+        }
+    }
+
+    fn draw(
+        &self,
+        _state: &Stateless,
+        renderer: &mut Renderer,
+        _at: At,
+        child: &mut dyn FnMut(&mut Renderer),
+    ) {
+        let away = self.away(Instant::now());
+        if away <= 0.0 {
+            child(renderer);
+            return;
+        }
+        renderer.with_transformation(Transformation::translate(away, 0.0), |renderer| {
+            child(renderer);
+        });
+    }
+}
+
+/// `from` on its way to `to`, `t` of it gone.
+fn between(from: Color, to: Color, t: f32) -> Color {
+    Color {
+        r: from.r + (to.r - from.r) * t,
+        g: from.g + (to.g - from.g) * t,
+        b: from.b + (to.b - from.b) * t,
+        a: from.a + (to.a - from.a) * t,
+    }
+}
+
+/// A button that draws no ground of its own on `faces`' (at rest, under
+/// the pointer, pressed) with corners of `radius`: it fades from one to
+/// the next over [`Kind::Hover`]'s time, at once unless Phoenix animations
+/// are on; the pressed one shows at once, as a press answers. One not
+/// `enabled` stays at rest.
+pub fn lit<'a, M: 'a>(
+    button: impl Into<Element<'a, M>>,
+    faces: [Color; 3],
+    radius: f32,
+    enabled: bool,
+) -> Element<'a, M> {
+    Wrap::new(
+        button,
+        Lit {
+            faces,
+            radius,
+            enabled,
+        },
+    )
+    .into()
+}
+
+/// What [`lit`] draws under its button.
+struct Lit {
+    faces: [Color; 3],
+    radius: f32,
+    enabled: bool,
+}
+
+/// Which face shows, and the colour it's fading from since when (none once
+/// it's there): kept as a face, so a new theme's colours show at once.
+#[derive(Default)]
+struct LitState {
+    face: usize,
+    fading: Option<(Color, Instant)>,
+    held: bool,
+}
+
+impl Lit {
+    fn color(&self, state: &LitState, now: Instant) -> Color {
+        let to = self.faces[state.face];
+        match state.fading {
+            Some((from, since)) => between(from, to, shown(since, now, fade_time(state.face))),
+            None => to,
+        }
+    }
+}
+
+/// How long a face takes to fade in: none for the pressed one.
+fn fade_time(face: usize) -> Duration {
+    match face {
+        0 => Kind::Hover.timing().close,
+        1 => Kind::Hover.timing().open,
+        _ => Duration::ZERO,
+    }
+}
+
+impl<M> Hooks<M> for Lit {
+    type State = LitState;
+
+    fn update(
+        &mut self,
+        state: &mut LitState,
+        event: &iced::Event,
+        at: At,
+        shell: &mut Shell<'_, M>,
+        child: &mut Inner<'_, '_, M>,
+    ) {
+        let over = self.enabled && at.cursor.is_over(at.child);
+        let now = match event {
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                state.held = over;
+                Instant::now()
+            }
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                state.held = false;
+                Instant::now()
+            }
+            iced::Event::Window(window::Event::RedrawRequested(now)) => *now,
+            _ => Instant::now(),
+        };
+        let face = match (over, state.held) {
+            (true, true) => 2,
+            (true, false) => 1,
+            (false, _) => 0,
+        };
+        if face != state.face {
+            let from = self.color(state, now);
+            state.face = face;
+            state.fading = (!fade_time(face).is_zero()).then_some((from, now));
+            shell.request_redraw();
+        }
+        if let Some((_, since)) = state.fading {
+            if now.saturating_duration_since(since) < fade_time(state.face) {
+                shell.request_redraw();
+            } else {
+                state.fading = None;
+            }
+        }
+        child.update(shell);
+    }
+
+    fn draw(
+        &self,
+        state: &LitState,
+        renderer: &mut Renderer,
+        at: At,
+        child: &mut dyn FnMut(&mut Renderer),
+    ) {
+        let color = self.color(state, Instant::now());
+        if color.a > 0.0 {
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: at.child,
+                    border: iced::Border::default().rounded(self.radius),
+                    ..Default::default()
+                },
+                color,
+            );
+        }
+        child(renderer);
+    }
+}
+
+/// How a switch's pill is drawn: its ground at rest and under the pointer,
+/// its edge, its knob's ink and side.
+#[derive(Clone, Copy)]
+pub struct Track {
+    pub ground: [Color; 2],
+    pub edge: Color,
+    pub ink: Color,
+    pub knob: f32,
+}
+
+/// The switch `button` (its room alone, no look of its own) drawn as a pill
+/// with its knob at the end `on` says, off and on as `tracks` say. Turned,
+/// its knob slides over and its ground fades with it over
+/// [`Kind::Switch`]'s time; held down, the knob stretches towards the
+/// other end, as Discord's do. `key` is the setting it stands for: another
+/// one coming in its place, as a page changes, shows as it is. One not
+/// `enabled` takes no press.
+pub fn toggle<'a, M: 'a>(
+    button: impl Into<Element<'a, M>>,
+    on: bool,
+    enabled: bool,
+    tracks: [Track; 2],
+    key: u64,
+) -> Element<'a, M> {
+    Wrap::new(
+        button,
+        Toggle {
+            on,
+            enabled,
+            tracks,
+            key,
+        },
+    )
+    .into()
+}
+
+struct Toggle {
+    on: bool,
+    enabled: bool,
+    tracks: [Track; 2],
+    key: u64,
+}
+
+/// Which setting it showed and which way, how far over its knob was as it
+/// last turned (0 off, 1 on) and when, and whether it's held down.
+#[derive(Default)]
+struct ToggleState {
+    shows: Option<(u64, bool)>,
+    from: f32,
+    since: Option<Instant>,
+    held: bool,
+}
+
+/// How much longer a switch's knob is while it's held down.
+const STRETCH: f32 = 4.0;
+
+impl ToggleState {
+    /// How far over the knob is at `now`, for a switch now `on`.
+    fn along(&self, on: bool, now: Instant) -> f32 {
+        let to = f32::from(u8::from(on));
+        match self.since {
+            Some(since) => {
+                self.from + (to - self.from) * shown(since, now, Kind::Switch.timing().open)
+            }
+            None => to,
+        }
+    }
+
+    /// Takes in what it shows now, starting to turn when that changed.
+    fn take(&mut self, key: u64, on: bool, now: Instant) {
+        match self.shows {
+            Some((was, before)) if was == key && before != on => {
+                self.from = self.along(before, now);
+                self.since = Some(now);
+            }
+            Some((was, _)) if was == key => {}
+            _ => self.since = None,
+        }
+        self.shows = Some((key, on));
+    }
+}
+
+impl<M> Hooks<M> for Toggle {
+    type State = ToggleState;
+
+    fn update(
+        &mut self,
+        state: &mut ToggleState,
+        event: &iced::Event,
+        at: At,
+        shell: &mut Shell<'_, M>,
+        child: &mut Inner<'_, '_, M>,
+    ) {
+        match event {
+            iced::Event::Window(window::Event::RedrawRequested(now)) => {
+                state.take(self.key, self.on, *now);
+                if let Some(since) = state.since {
+                    if now.saturating_duration_since(since) < Kind::Switch.timing().open {
+                        shell.request_redraw();
+                    } else {
+                        state.since = None;
+                    }
+                }
+            }
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                if self.enabled && at.cursor.is_over(at.child) =>
+            {
+                state.held = true;
+                shell.request_redraw();
+            }
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.held => {
+                state.held = false;
+                shell.request_redraw();
+            }
+            _ => {}
+        }
+        child.update(shell);
+    }
+
+    fn draw(
+        &self,
+        state: &ToggleState,
+        renderer: &mut Renderer,
+        at: At,
+        child: &mut dyn FnMut(&mut Renderer),
+    ) {
+        // Built anew since the last frame, it's drawn where it was until
+        // the redraw above starts it moving.
+        let on = match state.shows {
+            Some((key, on)) if key == self.key => on,
+            _ => self.on,
+        };
+        let along = state.along(on, Instant::now());
+        let lit = usize::from(at.cursor.is_over(at.child));
+        let [off, over] = self.tracks;
+        let bounds = at.child;
+        renderer.fill_quad(
+            renderer::Quad {
+                bounds,
+                border: crate::style::edge(
+                    between(off.edge, over.edge, along),
+                    bounds.height / 2.0,
+                ),
+                ..Default::default()
+            },
+            between(off.ground[lit], over.ground[lit], along),
+        );
+        let side = off.knob;
+        let gap = (bounds.height - side) / 2.0;
+        let width = if state.held { side + STRETCH } else { side };
+        renderer.fill_quad(
+            renderer::Quad {
+                bounds: Rectangle {
+                    x: bounds.x + gap + (bounds.width - 2.0 * gap - width) * along,
+                    y: bounds.y + gap,
+                    width,
+                    height: side,
+                },
+                border: iced::Border::default().rounded(side / 2.0),
+                ..Default::default()
+            },
+            between(off.ink, over.ink, along),
+        );
+        child(renderer);
+    }
+}
+
+/// `row`, choices of which one is chosen, with the chosen one's ground of
+/// `color` under it, `radius` round, at `place` worked out from the row's
+/// own size. When another is chosen it slides there over
+/// [`Kind::Switch`]'s time. `key` is what the choices are: others coming in
+/// their place show as they are.
+pub fn thumb<'a, M: 'a>(
+    row: impl Into<Element<'a, M>>,
+    place: impl Fn(Size) -> Rectangle + 'a,
+    chosen: usize,
+    color: Color,
+    radius: f32,
+    key: u64,
+) -> Element<'a, M> {
+    Wrap::new(
+        row,
+        Thumb {
+            place: Box::new(place),
+            chosen,
+            color,
+            radius,
+            key,
+        },
+    )
+    .into()
+}
+
+struct Thumb<'a> {
+    place: Box<dyn Fn(Size) -> Rectangle + 'a>,
+    chosen: usize,
+    color: Color,
+    radius: f32,
+    key: u64,
+}
+
+/// The choice it's under, and, while it slides, from where (in the row's
+/// own space) and since when.
+#[derive(Default)]
+struct ThumbState {
+    shows: Option<(u64, usize)>,
+    /// Where it was last headed.
+    to: Rectangle,
+    sliding: Option<(Rectangle, Instant)>,
+}
+
+impl ThumbState {
+    fn at(&self, to: Rectangle, now: Instant) -> Rectangle {
+        let Some((from, since)) = self.sliding else {
+            return to;
+        };
+        let t = shown(since, now, Kind::Switch.timing().open);
+        let along = |from: f32, to: f32| from + (to - from) * t;
+        Rectangle {
+            x: along(from.x, to.x),
+            y: along(from.y, to.y),
+            width: along(from.width, to.width),
+            height: along(from.height, to.height),
+        }
+    }
+}
+
+impl<M> Hooks<M> for Thumb<'_> {
+    type State = ThumbState;
+
+    fn update(
+        &mut self,
+        state: &mut ThumbState,
+        event: &iced::Event,
+        at: At,
+        shell: &mut Shell<'_, M>,
+        child: &mut Inner<'_, '_, M>,
+    ) {
+        if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
+            let to = (self.place)(at.child.size());
+            match state.shows {
+                Some((key, was)) if key == self.key && was != self.chosen => {
+                    state.sliding = Some((state.at(state.to, *now), *now));
+                }
+                Some((key, _)) if key == self.key => {}
+                _ => state.sliding = None,
+            }
+            state.shows = Some((self.key, self.chosen));
+            state.to = to;
+            if let Some((_, since)) = state.sliding {
+                if now.saturating_duration_since(since) < Kind::Switch.timing().open {
+                    shell.request_redraw();
+                } else {
+                    state.sliding = None;
+                }
+            }
+        }
+        child.update(shell);
+    }
+
+    fn draw(
+        &self,
+        state: &ThumbState,
+        renderer: &mut Renderer,
+        at: At,
+        child: &mut dyn FnMut(&mut Renderer),
+    ) {
+        let place = state.at((self.place)(at.child.size()), Instant::now());
+        renderer.fill_quad(
+            renderer::Quad {
+                bounds: Rectangle {
+                    x: at.child.x + place.x,
+                    y: at.child.y + place.y,
+                    ..place
+                },
+                border: iced::Border::default().rounded(self.radius),
+                ..Default::default()
+            },
+            self.color,
+        );
+        child(renderer);
     }
 }
 
@@ -889,30 +1493,6 @@ mod tests {
     }
 
     #[test]
-    fn the_pill_changes_at_once_unless_phoenixs_grow_it() {
-        let start = Instant::now();
-        let growing = PillState {
-            from: 0.0,
-            to: 40.0,
-            since: Some(start),
-        };
-        assert_eq!(growing.height(start), 40.0, "at once");
-        set_phoenix(true);
-        assert_eq!(growing.height(start), 0.0);
-        // Eased out: past half way at half the time.
-        assert!(growing.height(start + Duration::from_millis(88)) > 25.0);
-        assert_eq!(growing.height(start + Duration::from_millis(175)), 40.0);
-        let shrinking = PillState {
-            from: 40.0,
-            to: 20.0,
-            since: Some(start),
-        };
-        assert_eq!(shrinking.length(), Duration::from_millis(75));
-        assert_eq!(shrinking.height(start + Duration::from_millis(75)), 20.0);
-        set_phoenix(false);
-    }
-
-    #[test]
     fn panels_and_steps_move_only_with_phoenixs_animations() {
         assert_eq!(Kind::Panel.timing().open, Duration::ZERO);
         assert_eq!(Kind::Step.timing().open, Duration::ZERO);
@@ -934,6 +1514,138 @@ mod tests {
     }
 
     #[test]
+    fn a_switch_slides_over_when_turned_but_not_when_another_takes_its_place() {
+        let start = Instant::now();
+        let length = Kind::Switch.timing().open;
+        let mut state = ToggleState::default();
+        state.take(1, false, start);
+        assert_eq!(state.along(false, start), 0.0, "off as it first shows");
+        state.take(1, true, start);
+        assert_eq!(state.along(true, start), 0.0, "from where it was");
+        let half = state.along(true, start + length / 2);
+        assert!((half - 0.75).abs() < 1e-3, "eased out: {half}");
+        // Turned back half way, it goes back from there.
+        state.take(1, false, start + length / 2);
+        assert!((state.along(false, start + length / 2) - half).abs() < 1e-3);
+        assert_eq!(state.along(false, start + length * 2), 0.0);
+        // Another page's switch in its place is just on.
+        state.take(2, true, start + length / 2);
+        assert_eq!(state.along(true, start + length / 2), 1.0);
+    }
+
+    #[test]
+    fn a_choices_ground_slides_from_the_one_before() {
+        let start = Instant::now();
+        let place = |x: f32| Rectangle {
+            x,
+            y: 0.0,
+            width: 40.0,
+            height: 30.0,
+        };
+        let state = ThumbState {
+            shows: Some((1, 1)),
+            to: place(100.0),
+            sliding: Some((place(0.0), start)),
+        };
+        let length = Kind::Switch.timing().open;
+        assert_eq!(state.at(place(100.0), start), place(0.0));
+        assert_eq!(state.at(place(100.0), start + length), place(100.0));
+        set_reduce_motion(true);
+        assert_eq!(state.at(place(100.0), start), place(100.0), "at once");
+        set_reduce_motion(false);
+    }
+
+    #[test]
+    fn a_card_slides_in_rests_and_slides_out() {
+        let start = Instant::now();
+        let timing = Kind::Popup.timing();
+        let mut card = Arrive {
+            since: start,
+            left: None,
+            from: 300.0,
+        };
+        assert_eq!(card.away(start), 300.0);
+        let there = start + timing.open;
+        assert!(card.away(there) == 0.0 && !card.moves(there), "at rest");
+        card.left = Some(there);
+        assert!(card.away(there) == 0.0 && card.moves(there));
+        let gone = there + timing.close;
+        assert!(
+            card.away(gone) == 300.0 && !card.moves(gone),
+            "out, at rest"
+        );
+    }
+
+    #[test]
+    fn a_menu_grows_from_the_corner_at_the_pointer_wherever_it_opened() {
+        let card = Rectangle {
+            x: 100.0,
+            y: 200.0,
+            width: 80.0,
+            height: 120.0,
+        };
+        let below = pivot(card, Some(Point::new(100.0, 196.0)));
+        assert_eq!(below, Point::new(100.0, 200.0));
+        // No room under the pointer, it opened over it, and to its left.
+        let above = pivot(card, Some(Point::new(190.0, 324.0)));
+        assert_eq!(above, Point::new(180.0, 320.0));
+        assert_eq!(pivot(card, None), card.center());
+    }
+
+    #[test]
+    fn menus_and_pages_come_with_a_move_only_while_animated() {
+        let menu = Coming {
+            key: 1,
+            how: Come::Grow(None),
+        };
+        let page = |key| Coming {
+            key,
+            how: Come::Rise,
+        };
+        let start = Instant::now();
+        assert!(!menu.take(&mut ComingState::default(), start), "at once");
+        set_menus(true);
+        let mut state = ComingState::default();
+        assert!(menu.take(&mut state, start));
+        let length = Kind::Menu.timing().open;
+        assert!(length < Duration::from_millis(150));
+        assert!(!menu.take(&mut state, start + length), "then it rests");
+        let mut state = ComingState::default();
+        assert!(!page(1).take(&mut state, start), "the first as it is");
+        assert!(page(2).take(&mut state, start), "another rises");
+        set_reduce_motion(true);
+        assert!(!menu.take(&mut ComingState::default(), start));
+        set_reduce_motion(false);
+        set_menus(false);
+    }
+
+    #[test]
+    fn a_button_fades_to_its_lit_face_and_answers_a_press_at_once() {
+        let faces = [Color::BLACK, Color::WHITE, Color::from_rgb(1.0, 0.0, 0.0)];
+        let button = Lit {
+            faces,
+            radius: 6.0,
+            enabled: true,
+        };
+        let start = Instant::now();
+        let mut state = LitState {
+            face: 1,
+            fading: Some((faces[0], start)),
+            held: false,
+        };
+        assert_eq!(button.color(&state, start), faces[1], "at once");
+        set_phoenix(true);
+        assert_eq!(button.color(&state, start), faces[0]);
+        assert_eq!(
+            button.color(&state, start + Duration::from_millis(130)),
+            faces[1]
+        );
+        state.face = 2;
+        assert_eq!(button.color(&state, start), faces[2], "pressed: at once");
+        set_phoenix(false);
+    }
+
+    #[test]
     fn phoenix_reopens_on_its_own_times() {
         set_phoenix(true);
         let timing = Kind::Popup.timing();
@@ -951,9 +1663,9 @@ mod tests {
         for kind in [
             Kind::Popup,
             Kind::Screen,
-            Kind::Pill,
             Kind::Wheel,
             Kind::Panel,
+            Kind::Switch,
         ] {
             let timing = kind.timing();
             assert_eq!(

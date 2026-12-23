@@ -927,7 +927,7 @@ fn calls<'a>(t: &Theme) -> Element<'a, Message> {
         column![
             row![tile(SAM, true), tile(ROBIN, false)].spacing(12),
             row![
-                with_dot(22.0, SAM, t.live, ring),
+                with_dot(22.0, SAM, crate::style::good(t), ring),
                 with_dot(22.0, ROBIN, t.idle, ring),
                 with_dot(22.0, ALEX, t.dnd, ring),
                 meter,
@@ -1110,7 +1110,7 @@ fn round<'a>(ctx: Ctx<'a>, t: &Theme) -> Element<'a, Message> {
     ground(
         column![
             row![
-                with_dot(36.0, SAM, t.live, t.chat),
+                with_dot(36.0, SAM, crate::style::good(t), t.chat),
                 with_dot(36.0, ROBIN, t.idle, t.chat),
                 with_dot(36.0, ALEX, t.dnd, t.chat),
             ]

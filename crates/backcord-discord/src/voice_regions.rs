@@ -4,7 +4,8 @@
 //! first, and names them as it joins a call: a call it starts goes to a
 //! server in one of them, when the channel's region is left automatic.
 
-use std::sync::{Once, RwLock};
+use std::sync::RwLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// Discord's latency service: regions near the asking network, nearest
@@ -22,25 +23,30 @@ pub fn nearest() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Asks the latency service which regions are near, once a run.
+/// Asks the latency service which regions are near, once a run; again at
+/// the next call after it couldn't be asked.
 pub fn refresh() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        tokio::spawn(async {
-            match ask().await {
-                Ok(regions) if !regions.is_empty() => {
-                    tracing::info!(?regions, "the nearest voice regions");
-                    if let Ok(mut nearest) = NEAREST.write() {
-                        *nearest = regions;
-                    }
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    if ASKED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    tokio::spawn(async {
+        match ask().await {
+            Ok(regions) if !regions.is_empty() => {
+                tracing::info!(?regions, "the nearest voice regions");
+                if let Ok(mut nearest) = NEAREST.write() {
+                    *nearest = regions;
                 }
-                Ok(_) => tracing::info!("the latency service named no voice region"),
-                Err(error) => tracing::info!(
+            }
+            Ok(_) => tracing::info!("the latency service named no voice region"),
+            Err(error) => {
+                tracing::info!(
                     error = format!("{error:#}"),
                     "could not ask which voice regions are near"
-                ),
+                );
+                ASKED.store(false, Ordering::Relaxed);
             }
-        });
+        }
     });
 }
 

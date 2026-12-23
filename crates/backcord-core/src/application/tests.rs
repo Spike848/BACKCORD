@@ -322,6 +322,8 @@ mod arrange;
 #[cfg(feature = "discord")]
 mod audit_log;
 mod badge_farm;
+#[cfg(feature = "discord")]
+mod billing;
 mod calls;
 #[cfg(feature = "discord")]
 mod channel_list;
@@ -338,9 +340,12 @@ mod composer_extras;
 mod data_privacy;
 mod direct_messages;
 mod discord_account;
+#[cfg(feature = "discord")]
 mod events;
 #[cfg(feature = "discord")]
 mod expressions;
+#[cfg(feature = "discord")]
+mod family;
 #[cfg(feature = "discord")]
 mod favorites;
 mod forwarding;
@@ -357,6 +362,7 @@ mod mentions;
 mod menus;
 #[cfg(feature = "discord")]
 mod moderation;
+#[cfg(feature = "discord")]
 mod mp4;
 mod navigation;
 #[cfg(feature = "discord")]
@@ -370,6 +376,7 @@ mod polls;
 #[cfg(feature = "discord")]
 mod profile_editor;
 mod profiles;
+#[cfg(feature = "discord")]
 mod quests;
 #[cfg(feature = "discord")]
 mod recovery;
@@ -390,6 +397,7 @@ mod servers;
 mod session;
 #[cfg(feature = "discord")]
 mod shop;
+#[cfg(feature = "discord")]
 mod slash_commands;
 #[cfg(feature = "discord")]
 mod stage;

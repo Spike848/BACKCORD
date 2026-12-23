@@ -127,7 +127,7 @@ fn the_switches_that_overlap_are_backcords_own_settings() {
     set(&mut app, Setting::NoAutoplayGifs(true));
     assert_eq!(app.layout.prefs.animate, crate::layout::Animate::Pointed);
     set(&mut app, Setting::NoAutoplayGifs(false));
-    assert_eq!(app.layout.prefs.animate, crate::layout::Animate::Focused);
+    assert_eq!(app.layout.prefs.animate, crate::layout::Animate::Always);
 }
 
 /// A message whose only embed links to `url`.

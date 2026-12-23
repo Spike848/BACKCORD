@@ -200,14 +200,16 @@ pub(crate) fn choose_upscale(
     app.dirty = true;
 }
 
-/// Someone's voice or stream volume from their menu: within a step of
-/// the default is the default, as Discord snaps it; the drag's last is
-/// kept.
+/// Someone's voice or stream volume from their menu: where the slider
+/// shows the default is the default, which isn't a whole number for a
+/// stream; the drag's last is kept.
 pub(in crate::call) fn person_volume(app: &mut App, stream: bool, value: u32, done: bool) {
     use backcord_core::volume::{self, Kind};
+    // Without its menu, `keep_volume` has kept it.
     let Some(volumes) = app.win.menu.as_mut().and_then(|menu| menu.volumes.as_mut()) else {
         return;
     };
+    let value = value.min(volume::MOST);
     if stream {
         volumes.stream = value;
     } else {
@@ -216,25 +218,60 @@ pub(in crate::call) fn person_volume(app: &mut App, stream: bool, value: u32, do
     let person = volumes.person.clone();
     let kind = if stream { Kind::Stream } else { Kind::Voice };
     let default = kind.default_gain();
-    let gain = if (value as f32 - volume::to_slider(default)).abs() < 1.0 {
+    let gain = if value == volume::to_slider(default).round() as u32 {
         default
     } else {
         volume::from_slider(value as f32)
     };
     volume::set(kind, &person, gain);
+    // Their other volume, turned just before: the wheel says it's left there
+    // only once it's still, which it may never be.
+    let moved = Some((stream, person));
+    if app.call.unkept_volume != moved {
+        keep_volume(app);
+    }
+    app.call.unkept_volume = moved;
     if done {
-        let voice = &mut app.layout.voice;
-        let (kept, key) = if stream {
-            (&mut voice.stream_volumes, "stream_volumes")
-        } else {
-            (&mut voice.volumes, "volumes")
-        };
-        if gain == default {
-            kept.remove(&person);
-        } else {
-            kept.insert(person, gain);
-        }
-        crate::layout::store(app.client.root(), key, &*kept);
+        keep_volume(app);
+    }
+}
+
+/// Keeps the volume last moved in someone's menu, if it isn't yet.
+fn keep_volume(app: &mut App) {
+    use backcord_core::volume::{self, Kind};
+    let Some((stream, person)) = app.call.unkept_volume.take() else {
+        return;
+    };
+    let kind = if stream { Kind::Stream } else { Kind::Voice };
+    let gain = volume::get(kind, &person);
+    let voice = &mut app.layout.voice;
+    let (kept, key) = if stream {
+        (&mut voice.stream_volumes, "stream_volumes")
+    } else {
+        (&mut voice.volumes, "volumes")
+    };
+    if gain == kind.default_gain() {
+        kept.remove(&person);
+    } else {
+        kept.insert(person, gain);
+    }
+    crate::layout::store(app.client.root(), key, &*kept);
+}
+
+/// Someone's menu gone while their volume moved, as Escape in a drag or the
+/// wheel just turned leaves it: what was heard last is kept.
+pub fn keep_left_volume(app: &mut App) {
+    let Some((_, person)) = &app.call.unkept_volume else {
+        return;
+    };
+    let shown = app
+        .win
+        .menu
+        .as_ref()
+        .and_then(|menu| menu.volumes.as_ref())
+        .is_some_and(|volumes| volumes.person == *person);
+    if !shown {
+        keep_volume(app);
     }
 }
 
@@ -654,12 +691,20 @@ pub fn choose_voice(
 pub fn volumes_view<'a>(ctx: crate::ctx::Ctx<'a>, volumes: &'a Volumes) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let slider = |label, stream: bool, value| {
+        // A stream's plays at its own default unless it's chosen.
+        let kind = if stream {
+            backcord_core::volume::Kind::Stream
+        } else {
+            backcord_core::volume::Kind::Voice
+        };
+        let reset = backcord_core::volume::to_slider(kind.default_gain()).round() as u32;
         controls::slider(label, value, backcord_core::volume::MOST, move |value| {
             Message::Call(Event::Volume(stream, value, false))
         })
         .on_release(Message::Call(Event::Volume(stream, value, true)))
-        // The exact percentage typed, kept as it's typed.
         .typed(move |value| Message::Call(Event::Volume(stream, value, true)))
+        .resets(reset)
+        .wheels()
         .view(theme)
     };
     let mut panel = column![

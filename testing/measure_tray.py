@@ -62,7 +62,7 @@ def heap():
     log = SESSION / 'backcord.log'
     before = log.stat().st_size
     session('do', 'window stats')
-    text = log.read_text(errors='replace')[before:]
+    text = log.read_bytes()[before:].decode(errors='replace')
     totals = re.findall(r'Total \(incl\. mmap\):\s*system bytes\s*=\s*(\d+)\s*in use bytes\s*=\s*(\d+)', text)
     mib = lambda value: round(int(value) / 2**20, 2)
     # Each `stats` lists the arenas glibc has made, from Arena 0.
@@ -154,7 +154,7 @@ try:
         startup = {'run': run}
         watcher = threading.Thread(target=watch_startup, args=(startup,))
         watcher.start()
-        session('start', '--discord', '--tray', '--profile', 'measure', '--fake-args', args.fake_args,
+        session('start', '--discord', '--tray', '--profile', 'measure', f'--fake-args={args.fake_args}',
                 '--renderer', args.renderer,
                 *(['--bin', str(args.bin)] if args.bin else [] if build else ['--no-build']))
         build = False
@@ -176,7 +176,7 @@ finally:
     subprocess.run([str(ROOT / 'scripts/ui-session'), 'stop'], cwd=ROOT, capture_output=True)
     (args.output / 'results.json').write_text(json.dumps({
         'recorded_on': time.strftime('%Y-%m-%d'),
-        'binary': str(args.bin or ROOT / 'target/measure/backcord'),
+        'binary': str(args.bin or ROOT / 'target/measure/BACKCORD'),
         'environment': args.env,
         'os': f'{platform.system()} {platform.release()}', 'machine': platform.machine(),
         'isolation': 'scripts/ui-session --tray: private headless Weston, PulseAudio and D-Bus, '

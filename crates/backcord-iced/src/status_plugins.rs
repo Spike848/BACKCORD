@@ -214,12 +214,10 @@ fn tell_steam(status: &str) {
     if cfg!(test) || std::env::var("BACKCORD_FRAMEWORK_ISOLATED_DISPLAY").as_deref() == Ok("1") {
         return tracing::info!(uri, "not telling Steam from the test display");
     }
-    let opener = if cfg!(windows) {
-        "explorer.exe"
-    } else {
-        "xdg-open"
-    };
-    if let Err(error) = std::process::Command::new(opener).arg(&uri).spawn() {
+    #[cfg(windows)]
+    backcord_core::system_program::open_link(&uri);
+    #[cfg(not(windows))]
+    if let Err(error) = std::process::Command::new("xdg-open").arg(&uri).spawn() {
         tracing::warn!(%error, "Steam Status Sync couldn't tell Steam");
     }
 }

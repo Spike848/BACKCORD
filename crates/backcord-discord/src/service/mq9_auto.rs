@@ -4,11 +4,13 @@
 //! what it decides is done at once, in order, as fast as Discord answers.
 //!
 //! - Giveaway Joiner: a bot's message that says "giveaway" and isn't over
-//!   is told to the window ([`take_seen`]) and, when joining is on,
+//!   is told to the window ([`take_seen`]) and, when joining is on in its server,
 //!   entered: its 🎉, Enter or Join button pressed, or else a 🎉 added.
 //! - Channel Bridge: each message of a source channel is posted again to a
 //!   Discord webhook, with its author's name and avatar and its files'
 //!   links. A webhook needs no account: nothing of it goes with the post.
+//!   Its posts go in order beside the rest, waiting as long as Discord asks
+//!   when it limits the webhook, so a wait holds up no button or reaction.
 //! - Soften Messages: this account's latest messages in a channel, or one
 //!   of them, rewritten by the window's rules ([`Rewrite::keywords`]) and,
 //!   when one is set, by a language model at an OpenAI-compatible address,
@@ -24,7 +26,8 @@ use crate::api::Api;
 use crate::event::Event;
 
 /// Giveaway Joiner's settings: whether it enters, and the servers it
-/// watches (none: all).
+/// watches. With none it tells of those of every server and enters none:
+/// any server's bot could have this account press a button of its choosing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Giveaways {
     pub join: bool,
@@ -103,6 +106,14 @@ const SEEN_KEPT: usize = 2000;
 
 static QUEUE: Mutex<VecDeque<Act>> = Mutex::new(VecDeque::new());
 static WAKE: Notify = Notify::const_new();
+/// Channel Bridge's posts on their way, oldest first: each webhook's
+/// address, and the body.
+static POSTS: Mutex<VecDeque<(String, Value)>> = Mutex::new(VecDeque::new());
+static WAKE_POSTS: Notify = Notify::const_new();
+/// The most posts waiting; past it, new ones are dropped.
+const POSTS_MOST: usize = 500;
+/// How many tries a post Discord limits gets before it's dropped.
+const POST_TRIES: u32 = 5;
 static SEEN: Mutex<Vec<Seen>> = Mutex::new(Vec::new());
 /// Wakes the window when giveaways join [`SEEN`].
 static WAKE_SEEN: Notify = Notify::const_new();
@@ -385,7 +396,7 @@ pub(crate) fn decide(
             entered.clear();
         }
         if entered.insert(id.to_owned()) {
-            let joining = giveaways.join && !me.is_empty();
+            let joining = giveaways.join && !giveaways.servers.is_empty() && !me.is_empty();
             if joining {
                 match entry {
                     Entry::Button(custom_id) => {
@@ -458,7 +469,7 @@ pub(super) fn note(me: &str, session: Option<&str>, event: &Event, data: &Value)
 /// Does what waits, and Soften Messages' rewriting, for as long as the
 /// service runs.
 pub(super) async fn run(api: Arc<Api>) {
-    tokio::join!(acts(api.clone()), rewrites(api));
+    tokio::join!(acts(api.clone()), posts(), rewrites(api));
 }
 
 async fn acts(api: Arc<Api>) {
@@ -468,15 +479,88 @@ async fn acts(api: Arc<Api>) {
             WAKE.notified().await;
             continue;
         };
-        let done = match &act {
-            Act::Press(body) => api.interact(body, false).await,
-            Act::React { channel, message } => api.react(channel, message, PARTY, true).await,
-            Act::Post { webhook, body } => post(webhook, body).await.map_err(anyhow::Error::msg),
+        let done = match act {
+            Act::Press(body) => api.interact(&body, false).await,
+            Act::React { channel, message } => api.react(&channel, &message, PARTY, true).await,
+            Act::Post { webhook, body } => {
+                keep_post(webhook, body);
+                continue;
+            }
         };
         if let Err(error) = done {
             tracing::warn!(%error, "mq9 automations: refused");
         }
     }
+}
+
+/// Leaves a post for [`posts`] to make.
+fn keep_post(webhook: String, body: Value) {
+    let mut posts = lock(&POSTS);
+    if posts.len() >= POSTS_MOST {
+        tracing::warn!("Channel Bridge: too many posts waiting; one is dropped");
+        return;
+    }
+    posts.push_back((webhook, body));
+    drop(posts);
+    WAKE_POSTS.notify_one();
+}
+
+/// Makes Channel Bridge's posts, one at a time and in order. One Discord
+/// limits goes again after the wait it asks for, a few times at most.
+async fn posts() {
+    let mut tries = 0;
+    loop {
+        let next = lock(&POSTS).pop_front();
+        let Some((webhook, body)) = next else {
+            WAKE_POSTS.notified().await;
+            continue;
+        };
+        // Its bridge was taken off while it waited.
+        if !bridges_to(&webhook) {
+            tries = 0;
+            continue;
+        }
+        let posted = post(&webhook, &body).await;
+        match posted {
+            Ok(None) => tries = 0,
+            Ok(Some(wait)) => {
+                tries += 1;
+                if tries < POST_TRIES {
+                    lock(&POSTS).push_front((webhook, body));
+                } else {
+                    tracing::warn!("Channel Bridge: the webhook stays limited; a post is dropped");
+                    tries = 0;
+                }
+                tokio::time::sleep(wait).await;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "Channel Bridge: refused");
+                tries = 0;
+            }
+        }
+    }
+}
+
+/// Whether a bridge still goes to `webhook`.
+fn bridges_to(webhook: &str) -> bool {
+    CONFIG
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .bridges
+        .iter()
+        .any(|bridge| bridge.webhook == webhook)
+}
+
+/// How long a 429 asks to wait: its `Retry-After`, in seconds, or one
+/// second without a number that reads.
+fn retry_after(headers: &reqwest::header::HeaderMap) -> std::time::Duration {
+    headers
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .and_then(|seconds| std::time::Duration::try_from_secs_f64(seconds).ok())
+        .unwrap_or(std::time::Duration::from_secs(1))
+        .max(std::time::Duration::from_millis(200))
 }
 
 /// A web client of its own, for webhooks and language models: no cookie,
@@ -496,8 +580,9 @@ fn client() -> Option<&'static reqwest::Client> {
         .as_ref()
 }
 
-/// Posts `body` to the webhook at `webhook`.
-async fn post(webhook: &str, body: &Value) -> Result<(), String> {
+/// Posts `body` to the webhook at `webhook`: how long to wait before it goes
+/// again when Discord limited it, none once it's posted.
+async fn post(webhook: &str, body: &Value) -> Result<Option<std::time::Duration>, String> {
     if !crate::webhook_send::valid_webhook(webhook) {
         return Err("not a Discord webhook's address".into());
     }
@@ -510,7 +595,9 @@ async fn post(webhook: &str, body: &Value) -> Result<(), String> {
         .await
         .map_err(|error| error.without_url().to_string())?;
     if answer.status().is_success() {
-        Ok(())
+        Ok(None)
+    } else if answer.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        Ok(Some(retry_after(answer.headers())))
     } else {
         Err(format!("the webhook answered {}", answer.status()))
     }
@@ -883,7 +970,7 @@ mod tests {
         let config = Config {
             giveaways: Some(Giveaways {
                 join: true,
-                servers: Vec::new(),
+                servers: vec!["10".into()],
             }),
             bridges: Vec::new(),
         };
@@ -914,6 +1001,37 @@ mod tests {
         let (mut entered, mut seen) = (HashSet::new(), Vec::new());
         assert!(decide(&told, "1", Some("s"), &message, &mut entered, &mut seen).is_empty());
         assert!(seen.is_empty(), "another server");
+        // With no server chosen, told of and never entered.
+        let anywhere = Config {
+            giveaways: Some(Giveaways {
+                join: true,
+                servers: Vec::new(),
+            }),
+            bridges: Vec::new(),
+        };
+        let (mut entered, mut seen) = (HashSet::new(), Vec::new());
+        assert!(decide(&anywhere, "1", Some("s"), &message, &mut entered, &mut seen).is_empty());
+        assert!(seen.len() == 1 && !seen[0].joining);
+    }
+
+    #[test]
+    fn a_limited_webhook_is_waited_for_as_long_as_it_asks() {
+        let asked = |value: &'static str| {
+            let mut headers = reqwest::header::HeaderMap::new();
+            headers.insert(
+                reqwest::header::RETRY_AFTER,
+                reqwest::header::HeaderValue::from_static(value),
+            );
+            retry_after(&headers).as_millis()
+        };
+        assert_eq!(asked("2"), 2000);
+        assert_eq!(asked("0.65"), 650);
+        assert_eq!(asked("120"), 120_000, "however long");
+        assert_eq!(asked("0"), 200);
+        for unread in ["soon", "-1", "NaN", "inf"] {
+            assert_eq!(asked(unread), 1000, "{unread}");
+        }
+        assert_eq!(retry_after(&reqwest::header::HeaderMap::new()).as_secs(), 1);
     }
 
     #[test]

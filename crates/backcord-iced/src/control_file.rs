@@ -10,7 +10,8 @@
 //! (a file for the next message), `pick KIND PATH` (a picture for a profile
 //! or a server's settings; `pick backdrop PATH` for Appearance's custom
 //! background), `theme ID` (a theme, built in or custom, as
-//! Appearance chooses it).
+//! Appearance chooses it), `lose-gpu` (as if the graphics card's driver
+//! reset).
 
 use std::{collections::VecDeque, path::PathBuf, time::Duration};
 
@@ -89,6 +90,8 @@ pub enum Command {
     Backdrop(PathBuf),
     /// Appearance's DM home picture chosen, as its file chooser would.
     HomeIcon(PathBuf),
+    /// The windows' GPU device taken for lost.
+    LoseGpu,
     Unknown,
 }
 
@@ -102,6 +105,7 @@ pub fn parse(command: &str) -> Command {
         "open" | "create" => Command::Open,
         "hide" => Command::Hide,
         "show" => Command::Show,
+        "lose-gpu" => Command::LoseGpu,
         _ => {
             if let Some(path) = command.strip_prefix("stage ") {
                 Command::Act(Action::Stage(vec![PathBuf::from(path)]))
@@ -134,6 +138,7 @@ fn pick(kind: &str, path: PathBuf) -> Action {
         "server-banner" => server(ServerPicture::Banner),
         "splash" => server(ServerPicture::Splash),
         "role-icon" => server(ServerPicture::RoleIcon),
+        "webhook" => server(ServerPicture::Webhook),
         "emoji" => server(ServerPicture::Emoji),
         "sticker" => server(ServerPicture::Sticker),
         "banner" => Action::PickProfilePicture {
@@ -211,6 +216,12 @@ pub(crate) fn control(app: &mut App, command: &str) -> Task<Message> {
                 tracing::warn!(id, "no such theme");
             }
         }
+        // On the CPU there's none to lose.
+        Command::LoseGpu => {
+            if crate::renderer::gpu() {
+                iced_wgpu::pretend_device_lost();
+            }
+        }
         Command::Unknown => tracing::warn!(command, "unknown window control"),
     }
     Task::none()
@@ -252,6 +263,7 @@ mod tests {
             Command::Backdrop(path) if path == std::path::Path::new("b.png")
         ));
         assert!(matches!(parse("open"), Command::Open));
+        assert!(matches!(parse("lose-gpu"), Command::LoseGpu));
         assert!(matches!(parse("dance"), Command::Unknown));
     }
 }

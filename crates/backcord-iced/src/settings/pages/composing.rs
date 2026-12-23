@@ -83,8 +83,8 @@ pub const RULE_SAMPLE: &str = "text-replace-sample";
 const PING_ALWAYS: &str = "reply-ping-always";
 const PING_NEVER: &str = "reply-ping-never";
 
-/// Hands the core what they do, as `prefs` keeps them: each off unless
-/// turned on.
+/// Hands the core what they do, as `prefs` keeps them, each with its
+/// default.
 pub fn apply(prefs: &Prefs) {
     backcord_core::extras::set_quick_reply(prefs.quick_reply.unwrap_or(true));
     backcord_core::extras::set_reply_pings(reply_pings(prefs));
@@ -574,7 +574,14 @@ pub fn scheduled_list<'a>(ctx: Ctx<'a>, settings: bool) -> Vec<Element<'a, Messa
         );
     }
     if none {
-        rows.push(form::note(theme, tr("Nothing is scheduled.")));
+        rows.push(form::note(
+            theme,
+            if scheduled.elsewhere {
+                tr("Scheduled messages are open in another BACKCORD window.")
+            } else {
+                tr("Nothing is scheduled.")
+            },
+        ));
     }
     rows
 }

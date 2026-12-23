@@ -96,8 +96,7 @@ impl<'a> super::View<'a> {
         let speaking = live.is_some_and(crate::call::speaking);
         // Role Colors Everywhere: their highest coloured role's, unless
         // they've lost their connection.
-        let role = person
-            .color
+        let role = crate::access::role(person.color)
             .filter(|_| backcord_core::extras::role_colors_everywhere())
             .map(role_ink);
         // Mark User: the marked in bright red, over everything else.

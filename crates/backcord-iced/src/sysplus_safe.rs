@@ -173,8 +173,9 @@ pub fn enter(app: &mut App) -> Task<Message> {
     crate::layout::sysplus_hold(false);
     app.sysplus.safe = true;
     app.sysplus.masked = on;
-    // The default theme, the chosen one kept in the file.
+    // The default theme, the chosen one and a color theme kept in the file.
     app.themes.chosen = None;
+    app.layout.prefs.colour_theme = None;
     let theme = app.themes.shown();
     app.show_theme(theme);
     task

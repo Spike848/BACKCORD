@@ -7,8 +7,10 @@ use std::time::Duration;
 
 use backcord_discord::{
     api::MembersSearch,
+    mfa::Cancelled,
     server_settings::{FoundMember, Invite, parse_members_search},
 };
+use base64::Engine as _;
 use serde_json::{Map, Value, json};
 
 use super::{commands::NOT_DISCORD, *};
@@ -31,6 +33,10 @@ const INDEXING_RETRIES: usize = 3;
 /// Discord's member flags for a name, bio or server tag AutoMod
 /// quarantined.
 const QUARANTINED: u64 = 128 | 256 | 1024;
+
+/// Discord's member flag for one a moderator let past the server's
+/// verification, `BYPASSES_VERIFICATION`.
+const BYPASSES: u64 = 4;
 
 /// Unusual DMs count for two days after Discord last saw them.
 const UNUSUAL_DMS_MS: u64 = 2 * 86_400_000;
@@ -94,7 +100,7 @@ pub(super) fn command(
                     days,
                     roles,
                     prune,
-                    result: Err(NOT_DISCORD.to_owned()),
+                    result: Err(discord.err().unwrap_or(NOT_DISCORD).to_owned()),
                 });
                 return None;
             };
@@ -163,7 +169,8 @@ pub(super) fn command(
 /// Does `action` to each of `users`, counting those Discord took it for:
 /// a ban with Discord's bulk ban, the rest one member after another, as
 /// Discord's client does, each confirmed with two-factor authentication
-/// when the server asks for it.
+/// when the server asks for it. Cancelling that ends it there, those not
+/// reached counted as failed, rather than asking again for each.
 fn bulk(
     discord: Result<&Discord, &str>,
     events: &UnboundedSender<Event>,
@@ -172,18 +179,23 @@ fn bulk(
     action: BulkAction,
 ) {
     let (Ok(discord), Some(guild)) = (discord, discord::parse_server(&server)) else {
+        let why = discord.err().unwrap_or(NOT_DISCORD).to_owned();
         let _ = events.send(Event::MembersBulkDone {
             server,
             action,
             succeeded: 0,
-            failed: users.len(),
+            failed: users,
+            why: Some(why),
         });
         return;
     };
     let (discord, guild, events) = (discord.clone(), guild.to_owned(), events.clone());
     tokio::spawn(async move {
-        let total = users.len();
-        let succeeded = match &action {
+        let mut why: Option<String> = None;
+        let mut say = |error: &anyhow::Error| {
+            why.get_or_insert_with(|| error.to_string());
+        };
+        let refused: Vec<String> = match &action {
             BulkAction::Ban {
                 delete_seconds,
                 reason,
@@ -193,39 +205,65 @@ fn bulk(
                 .map_or_else(
                     |error| {
                         tracing::info!(error = format!("{error:#}"), "Discord banned none");
-                        0
+                        say(&error);
+                        users.clone()
                     },
-                    |banned| banned.len(),
+                    |banned| {
+                        let missed = |user: &&String| !banned.contains(user);
+                        users.iter().filter(missed).cloned().collect()
+                    },
                 ),
             BulkAction::Roles { add, remove } => {
                 let mut refused: Vec<&String> = Vec::new();
-                for role in add {
-                    for chunk in users.chunks(ROLE_CHUNK) {
+                let mut cancelled = false;
+                'add: for (at, role) in add.iter().enumerate() {
+                    for (done, chunk) in users.chunks(ROLE_CHUNK).enumerate() {
                         let given = discord
                             .stepping_up(|| discord.add_role_members(&guild, role, chunk))
                             .await;
                         if let Err(error) = given {
                             tracing::info!(error = format!("{error:#}"), "a role wasn't given");
+                            say(&error);
+                            if error.is::<Cancelled>() {
+                                cancelled = true;
+                                // Those given the last role have all of it.
+                                let last = at + 1 == add.len() && remove.is_empty();
+                                let from = if last { done * ROLE_CHUNK } else { 0 };
+                                refused.extend(&users[from..]);
+                                break 'add;
+                            }
                             refused.extend(chunk);
                         }
                     }
                 }
-                for user in &users {
+                'remove: for (at, user) in users.iter().enumerate() {
+                    if cancelled {
+                        break;
+                    }
                     for role in remove {
                         let taken = discord
                             .stepping_up(|| discord.member_role(&guild, user, role, false))
                             .await;
                         if let Err(error) = taken {
                             tracing::info!(error = format!("{error:#}"), "a role wasn't taken");
+                            say(&error);
+                            if error.is::<Cancelled>() {
+                                refused.extend(&users[at..]);
+                                break 'remove;
+                            }
                             refused.push(user);
                         }
                     }
                 }
-                users.iter().filter(|user| !refused.contains(user)).count()
+                users
+                    .iter()
+                    .filter(|user| refused.contains(user))
+                    .cloned()
+                    .collect()
             }
             _ => {
-                let mut done = 0;
-                for user in &users {
+                let mut refused = Vec::new();
+                for (at, user) in users.iter().enumerate() {
                     let result = match &action {
                         BulkAction::Kick { reason } => {
                             discord
@@ -245,21 +283,25 @@ fn bulk(
                                 .await
                         }
                     };
-                    match result {
-                        Ok(()) => done += 1,
-                        Err(error) => {
-                            tracing::info!(error = format!("{error:#}"), "a member wasn't changed");
+                    if let Err(error) = result {
+                        tracing::info!(error = format!("{error:#}"), "a member wasn't changed");
+                        say(&error);
+                        if error.is::<Cancelled>() {
+                            refused.extend(users[at..].iter().cloned());
+                            break;
                         }
+                        refused.push(user.clone());
                     }
                 }
-                done
+                refused
             }
         };
         let _ = events.send(Event::MembersBulkDone {
             server,
             action,
-            succeeded,
-            failed: total - succeeded,
+            succeeded: users.len() - refused.len(),
+            failed: refused,
+            why,
         });
     });
 }
@@ -276,6 +318,7 @@ fn by_list(
         let why = discord.err().unwrap_or(NOT_DISCORD).to_owned();
         let _ = events.send(Event::MembersListed {
             server,
+            entries,
             result: Err(why),
         });
         return;
@@ -283,7 +326,11 @@ fn by_list(
     let (discord, guild, events) = (discord.clone(), guild.to_owned(), events.clone());
     tokio::spawn(async move {
         let result = lookup(&discord, &guild, &server, &entries, &events).await;
-        let _ = events.send(Event::MembersListed { server, result });
+        let _ = events.send(Event::MembersListed {
+            server,
+            entries,
+            result,
+        });
     });
 }
 
@@ -321,17 +368,11 @@ async fn lookup(
             limit: 25,
             ..MembersQuery::default()
         };
-        let (members, _) = members(discord, guild, server, &query, events).await?;
-        let mut exact = members.into_iter().filter(|member| {
-            let person = &member.person;
-            person.name.eq_ignore_ascii_case(name)
-                || person
-                    .username
-                    .as_deref()
-                    .is_some_and(|username| username.eq_ignore_ascii_case(name))
-        });
+        let (members, _) = found_members(discord, guild, server, &query, events).await?;
+        let mut exact = members.into_iter().filter(|member| goes_by(member, name));
         match (exact.next(), exact.next()) {
             (Some(member), None) => {
+                let member = listed(member, crate::clock::now_ms());
                 if !found
                     .iter()
                     .any(|known| known.person.id == member.person.id)
@@ -344,6 +385,21 @@ async fn lookup(
         }
     }
     Ok(MemberLookup { found, unmatched })
+}
+
+/// Whether `name` is one of a member's names, whatever its capitals: their
+/// username, their display name or their nickname, which hides the display
+/// name in the list.
+fn goes_by(member: &FoundMember, name: &str) -> bool {
+    let name = name.to_lowercase();
+    [
+        Some(&member.user.username),
+        member.user.global_name.as_ref(),
+        member.nick.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|known| known.to_lowercase() == name)
 }
 
 /// A Discord user id, 17 to 19 digits.
@@ -394,9 +450,10 @@ async fn invites(discord: &Discord, guild: &str, server: String, action: Invites
             invites,
             dms,
             hours,
+            kept,
         } => {
             let result = discord
-                .stepping_up(|| discord.pause_server(guild, invites, dms, hours))
+                .stepping_up(|| discord.pause_server(guild, invites, dms, hours, kept))
                 .await
                 .map_err(|error| {
                     tracing::info!(error = format!("{error:#}"), "Discord didn't pause");
@@ -450,6 +507,20 @@ pub(super) async fn members(
     query: &MembersQuery,
     events: &UnboundedSender<Event>,
 ) -> Result<(Vec<ListedMember>, Option<u64>), String> {
+    let (found, total) = found_members(discord, guild, server, query, events).await?;
+    let now = crate::clock::now_ms();
+    let members = found.into_iter().map(|member| listed(member, now));
+    Ok((members.collect(), total))
+}
+
+/// The same chunk with every name Discord has for them.
+async fn found_members(
+    discord: &Discord,
+    guild: &str,
+    server: &str,
+    query: &MembersQuery,
+    events: &UnboundedSender<Event>,
+) -> Result<(Vec<FoundMember>, Option<u64>), String> {
     let body = search_body(query);
     for attempt in 0..=INDEXING_RETRIES {
         let found = discord
@@ -461,15 +532,7 @@ pub(super) async fn members(
             })?;
         match found {
             MembersSearch::Found(found) => {
-                let (members, total) = parse_members_search(&found);
-                let now = crate::clock::now_ms();
-                return Ok((
-                    members
-                        .into_iter()
-                        .map(|member| listed(member, now))
-                        .collect(),
-                    total,
-                ));
+                return Ok(parse_members_search(&found));
             }
             MembersSearch::Indexing(wait) if attempt < INDEXING_RETRIES => {
                 let _ = events.send(Event::MembersIndexing {
@@ -680,9 +743,15 @@ fn listed(member: FoundMember, now: u64) -> ListedMember {
         spammer: member.spammer,
         bot: member.bot,
         quarantined: member.flags & QUARANTINED != 0,
+        pending: member.pending,
+        bypassed: member.flags & BYPASSES != 0,
         joined_by,
     }
 }
+
+/// Channels' invites: of two revoked quickly, the list after the first
+/// mustn't come last.
+static REVOKES: super::expressions::Turns = super::expressions::Turns::new();
 
 /// Revokes a channel's invite, if asked, then lists the channel's.
 fn channel_invites(
@@ -695,12 +764,12 @@ fn channel_invites(
     let Some((discord, channel)) = discord.ok().zip(channel) else {
         let _ = events.send(Event::ChannelInvitesLoaded {
             room,
-            result: Err(NOT_DISCORD.to_owned()),
+            result: Err(discord.err().unwrap_or(NOT_DISCORD).to_owned()),
         });
         return;
     };
     let (discord, events) = (discord.clone(), events.clone());
-    tokio::spawn(async move {
+    REVOKES.spawn(async move {
         let revoked = match &revoke {
             Some(code) => discord
                 .stepping_up(|| discord.revoke_invite(code))
@@ -726,6 +795,15 @@ fn channel_invites(
     });
 }
 
+/// Logs a refusal whole. The page says apart whether a change was refused
+/// or only the list after it: one that went through isn't to be tried again.
+fn logged(error: &anyhow::Error) {
+    tracing::info!(
+        error = format!("{error:#}"),
+        "Discord refused a server settings call"
+    );
+}
+
 /// Makes, changes or deletes a channel's webhook, if asked, then lists the
 /// channel's.
 fn channel_webhooks(
@@ -738,7 +816,7 @@ fn channel_webhooks(
     let Some((discord, channel)) = discord.ok().zip(channel) else {
         let _ = events.send(Event::ChannelWebhooksLoaded {
             room,
-            result: Err(NOT_DISCORD.to_owned()),
+            result: Err(discord.err().unwrap_or(NOT_DISCORD).to_owned()),
         });
         return;
     };
@@ -756,16 +834,16 @@ fn channel_webhooks(
             Ok(()) => discord
                 .channel_webhooks(&channel)
                 .await
-                .map(|hooks| hooks.into_iter().map(webhook).collect()),
-            Err(error) => Err(error),
-        }
-        .map_err(|error| {
-            tracing::info!(
-                error = format!("{error:#}"),
-                "Discord didn't list or change a channel's webhooks"
-            );
-            format!("Couldn't change the webhooks: {error}")
-        });
+                .map(|hooks| hooks.into_iter().map(webhook).collect())
+                .map_err(|error| {
+                    logged(&error);
+                    format!("Discord didn't send the webhooks: {error}")
+                }),
+            Err(error) => {
+                logged(&error);
+                Err(format!("Couldn't change the webhooks: {error}"))
+            }
+        };
         let _ = events.send(Event::ChannelWebhooksLoaded { room, result });
     });
 }
@@ -774,7 +852,23 @@ fn channel_webhooks(
 async fn change_webhook(discord: &Discord, action: &WebhooksAction) -> anyhow::Result<()> {
     match action {
         WebhooksAction::Create { channel, name } => discord.create_webhook(channel, name).await,
-        WebhooksAction::Edit { id, name, channel } => discord.edit_webhook(id, name, channel).await,
+        WebhooksAction::Edit {
+            id,
+            name,
+            channel,
+            avatar,
+        } => {
+            let avatar = avatar.as_ref().map(|avatar| match avatar {
+                Some((mime, data)) => Value::String(format!(
+                    "data:{mime};base64,{}",
+                    base64::engine::general_purpose::STANDARD.encode(data)
+                )),
+                None => Value::Null,
+            });
+            discord
+                .edit_webhook(id, name.as_deref(), channel.as_deref(), avatar.as_ref())
+                .await
+        }
         WebhooksAction::Delete(id) => discord.delete_webhook(id).await,
         // A server's; see `webhooks`.
         WebhooksAction::LoadApps
@@ -792,9 +886,19 @@ fn webhooks(
     action: WebhooksAction,
 ) {
     let Some((discord, guild)) = discord.ok().zip(discord::parse_server(&server)) else {
-        let _ = events.send(Event::WebhooksLoaded {
-            server,
-            result: Err(NOT_DISCORD.to_owned()),
+        let refused = discord.err().unwrap_or(NOT_DISCORD).to_owned();
+        // Command Permissions waits for its own answer.
+        let _ = events.send(match action {
+            WebhooksAction::LoadCommands(app)
+            | WebhooksAction::SaveCommandPermissions { app, .. } => Event::AppCommandsLoaded {
+                server,
+                app,
+                result: Err(refused),
+            },
+            _ => Event::WebhooksLoaded {
+                server,
+                result: Err(refused),
+            },
         });
         return;
     };
@@ -833,16 +937,16 @@ fn webhooks(
                 Ok(()) => discord
                     .app_commands(&guild, app)
                     .await
-                    .map(|commands| app_commands(&discord, &guild, commands)),
-                Err(error) => Err(error),
-            }
-            .map_err(|error| {
-                tracing::info!(
-                    error = format!("{error:#}"),
-                    "Discord didn't list or change an app's command permissions"
-                );
-                format!("Couldn't change the command permissions: {error}")
-            });
+                    .map(|commands| app_commands(&discord, &guild, commands))
+                    .map_err(|error| {
+                        logged(&error);
+                        format!("Discord didn't send the command permissions: {error}")
+                    }),
+                Err(error) => {
+                    logged(&error);
+                    Err(format!("Couldn't change the command permissions: {error}"))
+                }
+            };
             let _ = events.send(Event::AppCommandsLoaded {
                 server,
                 app: app.clone(),
@@ -865,16 +969,16 @@ fn webhooks(
                 Ok(()) => discord
                     .server_apps(&guild)
                     .await
-                    .map(|apps| apps.into_iter().map(server_app).collect()),
-                Err(error) => Err(error),
-            }
-            .map_err(|error| {
-                tracing::info!(
-                    error = format!("{error:#}"),
-                    "Discord didn't list or remove an app"
-                );
-                format!("Couldn't change the apps: {error}")
-            });
+                    .map(|apps| apps.into_iter().map(server_app).collect())
+                    .map_err(|error| {
+                        logged(&error);
+                        format!("Discord didn't send the apps: {error}")
+                    }),
+                Err(error) => {
+                    logged(&error);
+                    Err(format!("Couldn't change the apps: {error}"))
+                }
+            };
             // A refusal stays on the page, which the webhooks' list
             // would clear.
             let refused = result.is_err();
@@ -893,16 +997,16 @@ fn webhooks(
             Ok(()) => discord
                 .webhooks(&guild)
                 .await
-                .map(|hooks| hooks.into_iter().map(webhook).collect()),
-            Err(error) => Err(error),
-        }
-        .map_err(|error| {
-            tracing::info!(
-                error = format!("{error:#}"),
-                "Discord didn't change a webhook"
-            );
-            format!("Couldn't change the webhooks: {error}")
-        });
+                .map(|hooks| hooks.into_iter().map(webhook).collect())
+                .map_err(|error| {
+                    logged(&error);
+                    format!("Discord didn't send the webhooks: {error}")
+                }),
+            Err(error) => {
+                logged(&error);
+                Err(format!("Couldn't change the webhooks: {error}"))
+            }
+        };
         let _ = events.send(Event::WebhooksLoaded { server, result });
     });
 }
@@ -918,7 +1022,7 @@ fn insights(
         let _ = events.send(Event::InsightsLoaded {
             server,
             tab,
-            result: Err(NOT_DISCORD.to_owned()),
+            result: Err(discord.err().unwrap_or(NOT_DISCORD).to_owned()),
         });
         return;
     };
@@ -953,7 +1057,7 @@ fn applications(
         let _ = events.send(Event::ApplicationsLoaded {
             server,
             status,
-            result: Err(NOT_DISCORD.to_owned()),
+            result: Err(discord.err().unwrap_or(NOT_DISCORD).to_owned()),
         });
         return;
     };
@@ -968,16 +1072,17 @@ fn applications(
             }
         };
         let result = match done {
-            Ok(()) => join_requests(&discord, &guild, status).await,
-            Err(error) => Err(error),
-        }
-        .map_err(|error| {
-            tracing::info!(
-                error = format!("{error:#}"),
-                "Discord didn't review an application"
-            );
-            format!("Couldn't review the applications: {error}")
-        });
+            Ok(()) => join_requests(&discord, &guild, status)
+                .await
+                .map_err(|error| {
+                    logged(&error);
+                    format!("Discord didn't send the applications: {error}")
+                }),
+            Err(error) => {
+                logged(&error);
+                Err(format!("Couldn't review the applications: {error}"))
+            }
+        };
         let _ = events.send(Event::ApplicationsLoaded {
             server,
             status,
@@ -993,18 +1098,24 @@ pub(super) async fn join_requests(
     status: ApplicationStatus,
 ) -> anyhow::Result<(Vec<JoinRequest>, u64)> {
     let (requests, total) = discord.join_requests(guild, status.discord()).await?;
-    let requests = requests
-        .into_iter()
-        .map(|request| JoinRequest {
-            id: request.id,
-            user_id: request.user_id,
-            user: request.user,
-            created_ms: request.created_ms,
-            answers: request.answers,
-            rejection_reason: request.rejection_reason,
-        })
-        .collect();
+    let requests = requests.into_iter().map(join_request).collect();
     Ok((requests, total))
+}
+
+/// An application to join as the core keeps it.
+pub(super) fn join_request(request: backcord_discord::service::JoinRequest) -> JoinRequest {
+    JoinRequest {
+        id: request.id,
+        user_id: request.user_id,
+        user: request.user,
+        username: request.username,
+        avatar: request.avatar,
+        created_ms: request.created_ms,
+        answers: request.answers,
+        rejection_reason: request.rejection_reason,
+        reviewed_ms: request.reviewed_ms,
+        reviewed_by: request.reviewed_by,
+    }
 }
 
 /// A webhook as the core keeps it.
@@ -1015,6 +1126,7 @@ pub(super) fn webhook(hook: backcord_discord::service::Webhook) -> Webhook {
         channel: hook.channel,
         kind: hook.kind,
         url: hook.url,
+        avatar: hook.avatar,
         creator: hook.creator,
         created_ms: hook.created_ms,
         source_guild: hook.source_guild,
@@ -1085,6 +1197,19 @@ fn server_app(app: backcord_discord::server_settings::ServerApp) -> ServerApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_in_the_list_is_any_of_a_members_names() {
+        let mut member = FoundMember::default();
+        member.user.username = "elise.m".into();
+        member.user.global_name = Some("Élise".into());
+        member.nick = Some("Moderator".into());
+        for name in ["Elise.M", "élise", "moderator"] {
+            assert!(goes_by(&member, name), "{name}");
+        }
+        assert!(!goes_by(&member, "elise"), "only a whole name");
+        assert!(!goes_by(&member, "mod"));
+    }
 
     #[test]
     fn filters_go_in_discords_queries() {

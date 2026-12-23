@@ -116,16 +116,19 @@ pub const FX_FPS: &str = "fx_fps";
 pub const FX_CPU: &str = "fx_cpu";
 /// Messenger Skin: the nudge's sound and shake ("off" turns one off), the
 /// classic DM list shown in place of the buddies ("on"), and conversations
-/// in the main window rather than windows of their own ("off").
+/// in the main window rather than windows of their own ("off"), and its
+/// sections folded or opened by hand (`mr3_msn::folded`).
 pub const MSN_SOUND: &str = "msn_sound";
 pub const MSN_SHAKE: &str = "msn_shake";
 pub const MSN_CLASSIC: &str = "msn_classic";
 pub const MSN_WINDOWS: &str = "msn_windows";
+pub const MSN_FOLDS: &str = "msn_folds";
 /// Retro Discord's theme, and what it replaced, to put back.
 pub const RETRO_THEME: &str = "retro_theme";
 pub const RETRO_BEFORE: &str = "retro_before";
 pub const RETRO_CORNERS: &str = "retro_corners";
 pub const RETRO_ROUND: &str = "retro_round";
+pub const RETRO_BLEND: &str = "retro_blend";
 /// Plugin Playground's plug-in: its name, permissions (by comma) and code.
 pub const PLAY_NAME: &str = "play_name";
 pub const PLAY_PERMS: &str = "play_perms";

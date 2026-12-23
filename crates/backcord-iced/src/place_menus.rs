@@ -1352,7 +1352,7 @@ pub fn icon(choice: MenuChoice) -> Icon {
         C::Apps => Icon::Slash,
         C::ServerSettings => Icon::Settings,
         C::PrivacySettings => Icon::Shield,
-        C::ChannelsRoles => Icon::Hash,
+        C::ChannelsRoles => Icon::ListSearch,
         C::Unfriend => Icon::UserMinus,
         C::Ignore | C::Unignore | C::HideMuted | C::RemoveFromChannelList | C::UnfollowCategory => {
             Icon::EyeOff

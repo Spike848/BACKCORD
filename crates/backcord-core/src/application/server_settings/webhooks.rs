@@ -1,12 +1,15 @@
 //! Integrations' Webhooks, as Discord's server settings list them: each
 //! webhook with who made it and when, and New Webhook; opening one shows
-//! its name and channel, Copy Webhook URL and Delete Webhook, and Save
-//! Changes once either changed. In a server's settings, Channels Followed
+//! its avatar, name and channel, Copy Webhook URL and Delete Webhook, and
+//! Save Changes once one changed. In a server's settings, Channels Followed
 //! lists the announcement channels followed, each with Unfollow, and Bots
 //! and Apps the apps added, each with its permissions and Remove App. See
 //! "Webhooks" in docs/discord/server-settings.md.
 
-use crate::chat::{ServerApp, Webhook, WebhooksAction};
+use crate::{
+    application::profile_editor::PictureEdit,
+    chat::{ServerApp, Webhook, WebhooksAction},
+};
 
 use super::command_permissions::{CommandInput, CommandPerms};
 
@@ -19,11 +22,11 @@ pub const WEBHOOK_NAME_LIMIT: usize = 80;
 /// A part of a server's Integrations.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum IntegrationsTab {
-    #[default]
     Webhooks,
     /// Channels Followed: the webhooks announcement channels post with.
     Followed,
-    /// Bots and Apps.
+    /// The first page: the other two's rows over Bots and Apps.
+    #[default]
     Apps,
 }
 
@@ -31,8 +34,8 @@ pub enum IntegrationsTab {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WebhookInput {
     Tab(IntegrationsTab),
-    /// Unfollow on a followed channel's webhook, by id, which asks first.
-    Unfollow(String),
+    /// Filters the apps by name.
+    SearchApps(String),
     /// Opens an app, by its integration's id, or closes it when it's open.
     OpenApp(String),
     /// Remove App on the open app, which asks first.
@@ -54,11 +57,24 @@ pub enum WebhookInput {
 }
 
 /// The open webhook's draft.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct WebhookDraft {
     pub id: String,
     pub name: String,
     pub channel: String,
+    pub avatar: PictureEdit,
+}
+
+impl WebhookDraft {
+    /// A webhook as Discord has it.
+    fn new(hook: &Webhook) -> Self {
+        Self {
+            id: hook.id.clone(),
+            name: hook.name.clone(),
+            channel: hook.channel.clone(),
+            avatar: PictureEdit::Keep,
+        }
+    }
 }
 
 /// Webhooks, as fetched.
@@ -72,6 +88,8 @@ pub struct WebhooksPage {
     /// The apps added to the server, once Discord has listed them, which
     /// takes Manage Server.
     pub apps: Option<Vec<ServerApp>>,
+    /// What the apps are filtered by.
+    pub app_search: String,
     /// The open app, by its integration's id.
     pub open_app: Option<String>,
     /// Remove App's question is showing.
@@ -104,10 +122,22 @@ impl WebhooksPage {
         self.apps.iter().flatten().find(|app| app.id == *id)
     }
 
+    /// The apps whose names hold what's searched.
+    pub fn listed_apps(&self) -> impl Iterator<Item = &ServerApp> {
+        let query = self.app_search.trim().to_lowercase();
+        self.apps
+            .iter()
+            .flatten()
+            .filter(move |app| query.is_empty() || app.name.to_lowercase().contains(&query))
+    }
+
     /// Takes in the apps Discord listed; the open one stays open while
-    /// it's still there.
+    /// it's still there. The list comes unasked as the page opens, so it
+    /// ends only the wait for Remove App.
     pub(in crate::application) fn apps_loaded(&mut self, result: Result<Vec<ServerApp>, String>) {
-        self.busy = false;
+        if self.removing {
+            self.busy = false;
+        }
         self.removing = false;
         match result {
             Ok(apps) => {
@@ -124,17 +154,36 @@ impl WebhooksPage {
         }
     }
 
-    /// The open webhook's change, once it differs and may be saved.
+    /// Whether the open webhook's draft differs from what Discord has.
+    pub(super) fn edited(&self) -> bool {
+        self.open
+            .as_ref()
+            .zip(self.opened())
+            .is_some_and(|(draft, hook)| {
+                // Spaces Discord keeps around a name are no change.
+                draft.name.trim() != hook.name.trim()
+                    || draft.channel != hook.channel
+                    || !matches!(draft.avatar, PictureEdit::Keep)
+            })
+    }
+
+    /// The open webhook's change, once it differs and may be saved: only
+    /// what differs, so what was changed elsewhere meanwhile stays.
     pub fn change(&self) -> Option<WebhooksAction> {
-        let (draft, hook) = (self.open.as_ref()?, self.opened()?);
+        let draft = self.open.as_ref()?;
+        let hook = self.opened()?;
         let name = draft.name.trim();
         let valid = !name.is_empty() && name.chars().count() <= WEBHOOK_NAME_LIMIT;
-        (valid && (name != hook.name || draft.channel != hook.channel)).then(|| {
-            WebhooksAction::Edit {
-                id: draft.id.clone(),
-                name: name.to_owned(),
-                channel: draft.channel.clone(),
-            }
+        let avatar = match &draft.avatar {
+            PictureEdit::Keep => None,
+            PictureEdit::Reset => Some(None),
+            PictureEdit::New(picked) => Some(Some((picked.mime, picked.data.clone()))),
+        };
+        (valid && self.edited()).then(|| WebhooksAction::Edit {
+            id: draft.id.clone(),
+            name: (name != hook.name.trim()).then(|| name.to_owned()),
+            channel: (draft.channel != hook.channel).then(|| draft.channel.clone()),
+            avatar,
         })
     }
 
@@ -163,12 +212,10 @@ impl WebhooksPage {
                     .map(|hook| hook.id.clone());
                 let id = made.or_else(|| self.open.as_ref().map(|open| open.id.clone()));
                 self.open = id.and_then(|id| {
-                    let hook = self.webhooks.iter().find(|hook| hook.id == id)?;
-                    Some(WebhookDraft {
-                        id,
-                        name: hook.name.clone(),
-                        channel: hook.channel.clone(),
-                    })
+                    self.webhooks
+                        .iter()
+                        .find(|hook| hook.id == id)
+                        .map(WebhookDraft::new)
                 });
             }
             Err(error) => self.error = Some(error),
@@ -192,16 +239,7 @@ impl WebhooksPage {
                 self.commands = None;
                 self.error = None;
             }
-            WebhookInput::Unfollow(id) => {
-                let hook = self.webhooks.iter().find(|hook| hook.id == id)?;
-                self.open = Some(WebhookDraft {
-                    id,
-                    name: hook.name.clone(),
-                    channel: hook.channel.clone(),
-                });
-                self.deleting = true;
-                self.error = None;
-            }
+            WebhookInput::SearchApps(text) => self.app_search = text,
             WebhookInput::OpenApp(id) => {
                 self.open_app = (self.open_app.as_ref() != Some(&id)).then_some(id);
                 self.commands = None;
@@ -215,6 +253,8 @@ impl WebhooksPage {
             WebhookInput::Create => {
                 let channel = first_channel?;
                 self.busy = true;
+                // It opens on Webhooks' own page.
+                self.tab = IntegrationsTab::Webhooks;
                 return Some(WebhooksAction::Create {
                     channel,
                     name: self.next_name().to_owned(),
@@ -224,11 +264,7 @@ impl WebhooksPage {
                 if self.open.as_ref().is_some_and(|open| open.id == id) {
                     self.open = None;
                 } else if let Some(hook) = self.webhooks.iter().find(|hook| hook.id == id) {
-                    self.open = Some(WebhookDraft {
-                        id,
-                        name: hook.name.clone(),
-                        channel: hook.channel.clone(),
-                    });
+                    self.open = Some(WebhookDraft::new(hook));
                 }
                 self.deleting = false;
                 self.error = None;
@@ -307,8 +343,9 @@ mod tests {
             page.input(WebhookInput::Save, None),
             Some(WebhooksAction::Edit {
                 id: "2".into(),
-                name: "Deploys".into(),
-                channel: "13".into()
+                name: Some("Deploys".into()),
+                channel: Some("13".into()),
+                avatar: None,
             })
         );
         page.loaded(Err("no".into()));
@@ -324,6 +361,58 @@ mod tests {
     }
 
     #[test]
+    fn a_webhooks_avatar_is_changed_or_removed_with_the_rest() {
+        let mut page = WebhooksPage::new(vec![hook("1", "Captain Hook")]);
+        page.input(WebhookInput::Open("1".into()), None);
+        assert_eq!(page.change(), None);
+        page.open.as_mut().unwrap().avatar = PictureEdit::Reset;
+        assert!(matches!(
+            page.change(),
+            Some(WebhooksAction::Edit {
+                name: None,
+                channel: None,
+                avatar: Some(None),
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn a_webhook_moved_keeps_the_name_it_has() {
+        let mut page = WebhooksPage::new(vec![hook("1", "Captain Hook ")]);
+        page.input(WebhookInput::Open("1".into()), None);
+        assert_eq!(page.change(), None, "a space Discord kept is no change");
+        page.input(WebhookInput::Channel("13".into()), None);
+        assert_eq!(
+            page.change(),
+            Some(WebhooksAction::Edit {
+                id: "1".into(),
+                name: None,
+                channel: Some("13".into()),
+                avatar: None,
+            })
+        );
+    }
+
+    #[test]
+    fn the_search_finds_apps_by_name() {
+        let app = |id: &str, name: &str| ServerApp {
+            id: id.into(),
+            name: name.into(),
+            ..Default::default()
+        };
+        let mut page = WebhooksPage::default();
+        // The list coming doesn't end the wait for a webhook being made.
+        page.input(WebhookInput::Create, Some("12".into()));
+        page.apps_loaded(Ok(vec![app("1", "Status Bot"), app("2", "Notes")]));
+        assert!(page.busy);
+        page.loaded(Ok(vec![]));
+        page.input(WebhookInput::SearchApps("noTE".into()), None);
+        let found: Vec<&str> = page.listed_apps().map(|app| app.id.as_str()).collect();
+        assert_eq!(found, ["2"]);
+    }
+
+    #[test]
     fn a_followed_channel_is_unfollowed_and_an_app_removed() {
         let followed = Webhook {
             kind: 2,
@@ -331,7 +420,8 @@ mod tests {
         };
         let mut page = WebhooksPage::new(vec![hook("1", "Captain Hook"), followed]);
         page.input(WebhookInput::Tab(IntegrationsTab::Followed), None);
-        page.input(WebhookInput::Unfollow("3".into()), None);
+        page.input(WebhookInput::Open("3".into()), None);
+        page.input(WebhookInput::Delete, None);
         assert!(page.deleting && page.opened().is_some_and(|hook| hook.kind == 2));
         assert_eq!(
             page.input(WebhookInput::Confirm, None),

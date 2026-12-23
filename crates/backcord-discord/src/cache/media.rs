@@ -682,6 +682,13 @@ impl Media {
         self.empty_index();
         let aside = self.root.with_extension(format!("wiped-{}", now()));
         let moved = std::fs::rename(&self.root, &aside).is_ok();
+        if !moved {
+            // Windows moves no folder a file is open in: the rest go here,
+            // before another picture is kept.
+            for folder in ["small", "large", "accounts"] {
+                delete_within(&self.root.join(folder));
+            }
+        }
         // The budget stays chosen.
         self.keep_budget();
         let legacy = self.legacy.clone();
@@ -777,6 +784,23 @@ impl Media {
                 let _ = super::write_bytes(&since, b"");
                 bytes
             }
+        }
+    }
+}
+
+/// Deletes what `folder` holds, one by one: a file that can't go, open in
+/// another place, leaves the others going.
+fn delete_within(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            delete_within(&path);
+            let _ = std::fs::remove_dir(&path);
+        } else {
+            let _ = std::fs::remove_file(&path);
         }
     }
 }
@@ -1012,6 +1036,32 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(!legacy.exists());
+        assert_eq!(super::tests::media(folder.path()).budget(), BUDGETS[2]);
+    }
+
+    #[test]
+    fn clearing_deletes_the_pictures_where_the_folder_cannot_move() {
+        let folder = tempfile::tempdir().unwrap();
+        let media = media(folder.path());
+        media.set_budget(BUDGETS[2]);
+        let file = keep(&media, &format!("{CDN}/emojis/1.webp?size=48"), 10);
+        let preview = media
+            .root
+            .join("accounts")
+            .join("a")
+            .join("small")
+            .join("b");
+        std::fs::create_dir_all(preview.parent().unwrap()).unwrap();
+        std::fs::write(&preview, b"preview").unwrap();
+        // Where it would move to is taken, whichever second it is.
+        let start = now();
+        for second in start..start + 30 {
+            let taken = media.root.with_extension(format!("wiped-{second}"));
+            std::fs::create_dir_all(taken.join("inside")).unwrap();
+        }
+        media.clear();
+        assert!(media.root.exists(), "it didn't move");
+        assert!(!file.exists() && !preview.exists());
         assert_eq!(super::tests::media(folder.path()).budget(), BUDGETS[2]);
     }
 

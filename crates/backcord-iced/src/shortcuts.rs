@@ -69,6 +69,18 @@ pub enum Shortcut {
     CreateServer,
     /// Ctrl+/ (or Ctrl+Shift+/): Keyboard Combos.
     Combos,
+    /// Heard wherever the keys are, as while writing (`anywhere`): this
+    /// account's microphone, Ctrl+Shift+M, and its sound, Ctrl+Shift+D.
+    ToggleMute,
+    ToggleDeafen,
+    /// Ctrl+Shift+B, in a call.
+    Soundboard,
+    /// Ctrl+': a call in the open DM.
+    StartCall,
+    /// Ctrl+Shift+H.
+    Help,
+    /// Ctrl+Enter, while a call rings.
+    AnswerCall,
     /// Quick Reply, while it's on: the message below (`down`) or above to
     /// reply to, Ctrl+Down and Ctrl+Up, or with Shift one's own to edit
     /// (`composing::quick_step`).
@@ -113,6 +125,7 @@ pub fn of(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
         {
             Some(Shortcut::QuickDelete)
         }
+        Key::Named(Named::Enter) if ctrl && !alt && !shift => Some(Shortcut::AnswerCall),
         Key::Named(Named::PageDown) if shift && !ctrl && !alt => Some(Shortcut::MarkChannelRead),
         Key::Named(Named::PageUp) if shift && !ctrl && !alt => Some(Shortcut::JumpToFirstUnread),
         Key::Character(typed) => {
@@ -148,15 +161,72 @@ pub fn of(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
     }
 }
 
+/// The shortcut Ctrl and `letter` are, with `shift` or without, of those
+/// heard wherever the keys are and once however long they're held.
+pub fn anywhere(letter: char, shift: bool) -> Option<Shortcut> {
+    match (letter, shift) {
+        ('m', true) => Some(Shortcut::ToggleMute),
+        ('d', true) => Some(Shortcut::ToggleDeafen),
+        ('b', true) => Some(Shortcut::Soundboard),
+        ('h', true) => Some(Shortcut::Help),
+        ('\'', false) => Some(Shortcut::StartCall),
+        _ => None,
+    }
+}
+
+/// Whether a keybind of Settings does `action` on the same keys already, as
+/// Discord's own Ctrl+Shift+M set there, or on fewer of them: both would
+/// turn it on and off. One that needs another key held isn't pressed.
+fn bound(app: &App, action: backcord_core::keybinds::Action, letter: &str) -> bool {
+    app.layout.keybinds.iter().any(|binding| {
+        binding.action == action
+            && !binding.disabled
+            && binding
+                .keys
+                .as_ref()
+                .map(|keys| keys.keys())
+                .is_some_and(|keys| {
+                    keys.last()
+                        .is_some_and(|key| key.name.eq_ignore_ascii_case(letter))
+                        && keys[..keys.len() - 1].iter().all(|key| {
+                            let name = key.name.as_str();
+                            let side = name
+                                .strip_prefix("Left ")
+                                .or_else(|| name.strip_prefix("Right "));
+                            matches!(side.unwrap_or(name), "Ctrl" | "Shift")
+                        })
+                })
+    })
+}
+
 /// Whether a composer's field leaves `key` to the window, given whether
 /// text is selected in it ([`backcord_iced_kit::field::Passes`]).
 pub fn passes(key: &Key, modifiers: Modifiers, selected: bool) -> bool {
     match of(key, modifiers) {
-        // The field opens the emoji picker itself.
-        None | Some(Shortcut::Emoji) => false,
+        // The field opens the emoji picker itself, and Ctrl+Enter is its
+        // own while no call rings ([`passes_ringing`]).
+        None | Some(Shortcut::Emoji | Shortcut::AnswerCall) => false,
         // Ctrl+I and Ctrl+U make the selection italic or underlined.
         Some(Shortcut::Inbox | Shortcut::Members) => !selected,
         Some(_) => true,
+    }
+}
+
+/// [`passes`] while a call rings: Ctrl+Enter answers it.
+pub fn passes_ringing(key: &Key, modifiers: Modifiers, selected: bool) -> bool {
+    of(key, modifiers) == Some(Shortcut::AnswerCall) || passes(key, modifiers, selected)
+}
+
+/// The keys a message's field leaves to the window now: with `sends`,
+/// Ctrl+Enter sends what's written in it, whoever rings.
+pub fn field_passes(
+    state: &backcord_core::application::AppState,
+    sends: bool,
+) -> backcord_iced_kit::field::Passes {
+    if !sends && crate::call::ringing(state).next().is_some() {
+        passes_ringing
+    } else {
+        passes
     }
 }
 
@@ -248,6 +318,55 @@ impl App {
                 self.combos = !self.combos;
                 Task::none()
             }
+            // Settings is recording these keys as a keybind.
+            Shortcut::ToggleMute
+            | Shortcut::ToggleDeafen
+            | Shortcut::Soundboard
+            | Shortcut::StartCall
+            | Shortcut::Help
+                if self.recording_keybind() =>
+            {
+                Task::none()
+            }
+            Shortcut::AnswerCall => {
+                let ringing = crate::call::ringing(self.client.state())
+                    .next()
+                    .map(|room| room.id.clone());
+                match ringing {
+                    Some(room) => {
+                        self.update(Message::Call(crate::call::Event::Answer(room, true)))
+                    }
+                    None => Task::none(),
+                }
+            }
+            Shortcut::ToggleMute => {
+                if bound(self, backcord_core::keybinds::Action::ToggleMute, "M") {
+                    return Task::none();
+                }
+                self.update(Message::Account(crate::account::Event::Mute))
+            }
+            Shortcut::ToggleDeafen => {
+                if bound(self, backcord_core::keybinds::Action::ToggleDeafen, "D") {
+                    return Task::none();
+                }
+                self.update(Message::Account(crate::account::Event::Deafen))
+            }
+            Shortcut::Soundboard => {
+                if !self.account.in_call
+                    || self.win.settings.is_open()
+                    || bound(self, backcord_core::keybinds::Action::Soundboard, "B")
+                {
+                    return Task::none();
+                }
+                crate::keybinds::run_action(self, backcord_core::keybinds::Action::Soundboard)
+            }
+            Shortcut::StartCall => {
+                if self.win.settings.is_open() || !self.header.can_call || !self.header.can_join {
+                    return Task::none();
+                }
+                self.update(Message::Call(crate::call::Event::Start(false)))
+            }
+            Shortcut::Help => self.update(Message::Bar(crate::window_bar::Event::Help)),
         }
     }
 
@@ -451,45 +570,13 @@ impl App {
 /// Keyboard Combos' width.
 const WIDTH: f32 = 720.0;
 
-/// The rows Keyboard Combos lists: what each does, in Discord's words, and
-/// its keys, those BACKCORD has.
-fn combos() -> Vec<(&'static str, &'static [&'static str])> {
-    let mut rows: Vec<(&'static str, &'static [&'static str])> = vec![
-        ("Navigate between servers", &["Ctrl", "Alt", "↑", "↓"]),
-        ("Navigate between channels", &["Alt", "↑", "↓"]),
-        (
-            "Navigate between unread channels",
-            &["Alt", "Shift", "↑", "↓"],
-        ),
-        (
-            "Navigate between unread channels with mentions",
-            &["Ctrl", "Shift", "Alt", "↑", "↓"],
-        ),
-        (
-            "Navigate forward and backward in page history",
-            &["Alt", "←", "→"],
-        ),
-        ("Toggle between last server and DMs", &["Ctrl", "Alt", "→"]),
-        ("Navigate to current call", &["Ctrl", "Shift", "Alt", "V"]),
-        ("Mark channel as read", &["Esc"]),
-        ("Mark server read", &["Shift", "Esc"]),
-        ("Jump to oldest unread message", &["Shift", "Page Up"]),
-        ("Toggle QuickSwitcher", &["Ctrl", "K"]),
-        ("Toggle Command Palette", &["Ctrl", "Shift", "K"]),
-        ("Create a private group", &["Ctrl", "Shift", "T"]),
-        ("Create or join a server", &["Ctrl", "Shift", "N"]),
-        ("Create a thread", &["Ctrl", "Shift", "Alt", "N"]),
-        ("Toggle pins popout", &["Ctrl", "P"]),
-        ("Toggle inbox popout", &["Ctrl", "I"]),
-        ("Mark top inbox channel read", &["Ctrl", "Shift", "E"]),
-        ("Toggle channel member list", &["Ctrl", "U"]),
-        ("Toggle emoji picker", &["Ctrl", "E"]),
-        ("Toggle GIF picker", &["Ctrl", "G"]),
-        ("Toggle sticker picker", &["Ctrl", "S"]),
-        ("Upload a file", &["Ctrl", "Shift", "U"]),
-        ("Record a voice message", &["Alt", "R"]),
-        ("Search", &["Ctrl", "F"]),
-        ("Open context menu", &["Shift", "F10"]),
+/// One of Keyboard Combos' rows: what it does, in Discord's words, and its
+/// keys.
+type Combo = (&'static str, &'static [&'static str]);
+
+/// What Keyboard Combos lists, those BACKCORD has, under headings.
+fn combos() -> Vec<(&'static str, Vec<Combo>)> {
+    let mut messages: Vec<Combo> = vec![
         ("Edit Message", &["E"]),
         ("Delete Message", &["Delete"]),
         ("Add Reaction", &["+"]),
@@ -497,16 +584,80 @@ fn combos() -> Vec<(&'static str, &'static [&'static str])> {
         ("Forward Message", &["F"]),
         ("Copy Text", &["C"]),
         ("Mark Unread", &["Alt", "Enter"]),
-        ("Keyboard Combos", &["Ctrl", "/"]),
     ];
     // The plug-ins' keys, while they're on.
     if backcord_core::quick_tools::quick_delete() {
-        rows.push(("Delete your last message", &["Ctrl", "Shift", "Delete"]));
+        messages.push(("Delete your last message", &["Ctrl", "Shift", "Delete"]));
     }
     if backcord_core::quick_tools::convert_times() {
-        rows.push(("Turn written times into timestamps", &["Alt", "T"]));
+        messages.push(("Turn written times into timestamps", &["Alt", "T"]));
     }
-    rows
+    vec![
+        (
+            "NAVIGATION",
+            vec![
+                ("Navigate between servers", &["Ctrl", "Alt", "↑", "↓"]),
+                ("Navigate between channels", &["Alt", "↑", "↓"]),
+                (
+                    "Navigate between unread channels",
+                    &["Alt", "Shift", "↑", "↓"],
+                ),
+                (
+                    "Navigate between unread channels with mentions",
+                    &["Ctrl", "Shift", "Alt", "↑", "↓"],
+                ),
+                (
+                    "Navigate forward and backward in page history",
+                    &["Alt", "←", "→"],
+                ),
+                ("Toggle between last server and DMs", &["Ctrl", "Alt", "→"]),
+                ("Navigate to current call", &["Ctrl", "Shift", "Alt", "V"]),
+                ("Toggle QuickSwitcher", &["Ctrl", "K"]),
+                ("Toggle Command Palette", &["Ctrl", "Shift", "K"]),
+                ("Search", &["Ctrl", "F"]),
+                ("Move between the lists, messages and composer", &["F6"]),
+                ("Create or join a server", &["Ctrl", "Shift", "N"]),
+                ("Create a private group", &["Ctrl", "Shift", "T"]),
+            ],
+        ),
+        (
+            "VOICE AND VIDEO",
+            vec![
+                ("Toggle Mute", &["Ctrl", "Shift", "M"]),
+                ("Toggle Deafen", &["Ctrl", "Shift", "D"]),
+                ("Open Soundboard", &["Ctrl", "Shift", "B"]),
+                ("Start Voice Call", &["Ctrl", "'"]),
+                ("Answer Incoming Call", &["Ctrl", "Enter"]),
+            ],
+        ),
+        (
+            "CHAT",
+            vec![
+                ("Mark channel as read", &["Esc"]),
+                ("Mark server read", &["Shift", "Esc"]),
+                ("Jump to oldest unread message", &["Shift", "Page Up"]),
+                ("Toggle pins popout", &["Ctrl", "P"]),
+                ("Toggle inbox popout", &["Ctrl", "I"]),
+                ("Mark top inbox channel read", &["Ctrl", "Shift", "E"]),
+                ("Toggle channel member list", &["Ctrl", "U"]),
+                ("Toggle emoji picker", &["Ctrl", "E"]),
+                ("Toggle GIF picker", &["Ctrl", "G"]),
+                ("Toggle sticker picker", &["Ctrl", "S"]),
+                ("Upload a file", &["Ctrl", "Shift", "U"]),
+                ("Record a voice message", &["Alt", "R"]),
+                ("Create a thread", &["Ctrl", "Shift", "Alt", "N"]),
+            ],
+        ),
+        ("SELECTED MESSAGE", messages),
+        (
+            "WINDOW",
+            vec![
+                ("Keyboard Combos", &["Ctrl", "/"]),
+                ("Open context menu", &["Shift", "F10"]),
+                ("Get Help", &["Ctrl", "Shift", "H"]),
+            ],
+        ),
+    ]
 }
 
 /// A key as Discord's list draws it: its name on a small raised cap.
@@ -524,15 +675,15 @@ fn key_cap<'a>(ctx: Ctx<'a>, name: &'static str) -> Element<'a, Message> {
 }
 
 /// Keyboard Combos over the dimmed window, while it's open: Discord's
-/// title and line under it, then each shortcut with its keys, in two
-/// columns.
+/// title and line under it, then each shortcut with its keys under its
+/// section's heading, in two columns.
 pub fn view(ctx: Ctx<'_>, open: bool) -> Option<Element<'_, Message>> {
     if !open {
         return None;
     }
     let theme = ctx.look.theme;
     let close = Message::Combos(false);
-    let line = |(what, keys): (&'static str, &'static [&'static str])| -> Element<'_, Message> {
+    let line = |(what, keys): Combo| -> Element<'_, Message> {
         let mut caps = row![].spacing(4).align_y(Alignment::Center);
         for key in keys {
             caps = caps.push(key_cap(ctx, key));
@@ -548,16 +699,25 @@ pub fn view(ctx: Ctx<'_>, open: bool) -> Option<Element<'_, Message>> {
         .align_y(Alignment::Center)
         .into()
     };
-    let rows = combos();
-    let half = rows.len().div_ceil(2);
-    let mut left = column![].spacing(12).width(Length::Fill);
-    let mut right = column![].spacing(12).width(Length::Fill);
-    for (index, each) in rows.into_iter().enumerate() {
-        if index < half {
-            left = left.push(line(each));
-        } else {
-            right = right.push(line(each));
+    let sections = combos();
+    let half = sections.iter().map(|(_, rows)| rows.len()).sum::<usize>() / 2;
+    let mut left = column![].spacing(20).width(Length::Fill);
+    let mut right = column![].spacing(20).width(Length::Fill);
+    let mut listed = 0;
+    for (heading, rows) in sections {
+        let count = rows.len();
+        // Each section whole, in the column its middle falls in.
+        let first = listed + count / 2 < half;
+        let mut part = column![crate::form::heading(theme, tr(heading))].spacing(12);
+        for each in rows {
+            part = part.push(line(each));
         }
+        if first {
+            left = left.push(part);
+        } else {
+            right = right.push(part);
+        }
+        listed += count;
     }
     let body = vec![
         ctx.look.dialog_head(tr("Keyboard Combos"), close.clone()),
@@ -578,7 +738,7 @@ pub fn view(ctx: Ctx<'_>, open: bool) -> Option<Element<'_, Message>> {
 mod tests {
     use iced::keyboard::{Key, Modifiers, key::Named};
 
-    use super::{Shortcut, of, passes};
+    use super::{Shortcut, of, passes, passes_ringing};
 
     fn with(ctrl: bool, alt: bool, shift: bool) -> Modifiers {
         let mut modifiers = Modifiers::empty();
@@ -586,6 +746,19 @@ mod tests {
         modifiers.set(Modifiers::ALT, alt);
         modifiers.set(Modifiers::SHIFT, shift);
         modifiers
+    }
+
+    #[test]
+    fn ctrl_enter_leaves_the_composer_only_while_a_call_rings() {
+        let enter = Key::Named(Named::Enter);
+        let ctrl = with(true, false, false);
+        assert_eq!(of(&enter, ctrl), Some(Shortcut::AnswerCall));
+        assert!(!passes(&enter, ctrl, false));
+        assert!(passes_ringing(&enter, ctrl, false));
+        for plain in [with(false, false, false), with(false, false, true)] {
+            assert_eq!(of(&enter, plain), None);
+            assert!(!passes_ringing(&enter, plain, false), "Enter sends");
+        }
     }
 
     #[test]
@@ -651,6 +824,14 @@ mod tests {
             of(&Key::Named(Named::PageUp), with(false, false, true)),
             Some(Shortcut::JumpToFirstUnread)
         );
+    }
+
+    #[test]
+    fn the_calls_keys_are_heard_anywhere_only_with_shift_as_discords() {
+        assert_eq!(super::anywhere('m', true), Some(Shortcut::ToggleMute));
+        assert_eq!(super::anywhere('d', true), Some(Shortcut::ToggleDeafen));
+        assert_eq!(super::anywhere('b', false), None, "bold, in a field");
+        assert_eq!(super::anywhere('\'', false), Some(Shortcut::StartCall));
     }
 
     #[test]

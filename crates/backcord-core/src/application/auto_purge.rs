@@ -48,8 +48,7 @@ impl AppState {
 
 impl AppState {
     /// Whether this account knows the chat `room`: a DM or group it
-    /// lists, or a channel or thread of a server it's in. The chats kept
-    /// are this device's, so another account's wait for it.
+    /// lists, or a channel or thread of a server it's in.
     fn knows_chat(&self, room: &str) -> bool {
         match crate::discord::parse_room(room) {
             Some((guild, _)) if guild == crate::discord::DM_GUILD => {
@@ -65,6 +64,25 @@ impl AppState {
 }
 
 impl Application {
+    /// The people of the Discord group DM `room` besides this account, by
+    /// user id; nobody for any other room.
+    pub fn group_people(&self, room: &str) -> &[String] {
+        #[cfg(feature = "discord")]
+        if let Some((guild, channel)) = crate::discord::parse_room(room)
+            && guild == crate::discord::DM_GUILD
+            && let Some(snapshot) = &self.discord
+            && let Some(group) = snapshot
+                .conversations
+                .iter()
+                .find(|conversation| conversation.group && conversation.id == channel)
+        {
+            return &group.recipients;
+        }
+        #[cfg(not(feature = "discord"))]
+        let _ = room;
+        &[]
+    }
+
     pub(super) fn auto_purge_input(&mut self, input: AutoPurgeInput) -> Vec<Effect> {
         let purges = &mut self.state.auto_purge;
         match input {
@@ -108,6 +126,7 @@ impl Application {
                 }
                 let every_min = every_min.clamp(1, crate::auto_purge::MOST_MINUTES);
                 let name = self.state.place_name(&room);
+                let user = self.state.discord_user.clone();
                 let purges = &mut self.state.auto_purge;
                 let mut effects = vec![];
                 match purges.chats.iter_mut().find(|chat| chat.room == room) {
@@ -123,12 +142,19 @@ impl Application {
                             chat.mode = mode;
                             chat.newest = None;
                         }
+                        // It's this account's now, whose messages no run
+                        // read yet.
+                        if chat.user != user {
+                            chat.user = user;
+                            chat.newest = None;
+                        }
                         chat.every_min = every_min;
                         chat.name = name;
                         chat.next_ms = 0;
                     }
                     None => purges.chats.push(AutoPurgeChat {
                         room,
+                        user,
                         name,
                         mode,
                         every_min,
@@ -160,8 +186,9 @@ impl Application {
         }
     }
 
-    /// Starts the runs due at `now` of the chats whose plug-in is on,
-    /// while Discord is connected; each next one is due a while after.
+    /// Starts the runs due at `now` of the chats this account asked for
+    /// whose plug-in is on, while Discord is connected: one another account
+    /// asked for would delete with this one's login. Each next one is due a while after.
     pub(super) fn auto_purge_due(&mut self, now: u64) -> Vec<Effect> {
         if self.state.preview || !self.state.discord_online {
             return vec![];
@@ -174,6 +201,7 @@ impl Application {
             .filter(|chat| {
                 self.state.auto_purge.on(chat.mode)
                     && chat.due(now)
+                    && chat.runs_for(self.state.discord_user.as_deref())
                     && self.state.knows_chat(&chat.room)
             })
             .map(|chat| (chat.room.clone(), chat.mode, chat.newest.clone()))

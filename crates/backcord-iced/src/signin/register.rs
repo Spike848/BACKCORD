@@ -309,12 +309,15 @@ fn availability<'a>(cx: Ctx<'a>, typed: &str) -> Option<Element<'a, Message>> {
     let tr = backcord_iced_kit::i18n::tr;
     let (words, ink) = match check.free {
         None => (tr("Checking..."), theme.muted),
-        Some(true) => (tr("Nice! This username is available."), theme.live),
+        Some(true) => (
+            tr("Nice! This username is available."),
+            crate::style::good(theme),
+        ),
         Some(false) => (
             tr(
                 "This username is unavailable. Try adding numbers, letters, underscores _ , or periods.",
             ),
-            theme.danger,
+            theme.danger_text,
         ),
     };
     Some(text(words).size(14).color(ink).width(Length::Fill).into())
@@ -335,7 +338,7 @@ fn label<'a>(theme: &Theme, words: &'a str, needed: bool) -> Element<'a, Message
         text("*")
             .size(14)
             .font(crate::fonts::BOLD)
-            .color(theme.danger),
+            .color(theme.danger_text),
     ]
     .spacing(4)
     .width(Length::Fill)

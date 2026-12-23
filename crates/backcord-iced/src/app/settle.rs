@@ -3,6 +3,7 @@
 //! pass after each message that does what their updates asked
 //! ([`App::settle`]).
 
+use backcord_core::application::BillingInput;
 use iced::Task;
 
 use super::{App, Message};
@@ -42,6 +43,7 @@ impl App {
             stream_proof: self.stream_proof.active,
             stream_hidden: self.stream_hidden(),
             gpu_notice: self.shell.gpu_notice,
+            settings_notice: self.shell.settings_notice,
             crash_report: self.shell.crash_report.as_deref(),
             sysplus: &self.sysplus,
             tray: self
@@ -149,12 +151,36 @@ impl App {
                 &[("key", key)],
             );
         }
+        // Nothing about payments changes, nor an address shows, while the
+        // window is locked or others may be watching it.
+        let event = match event {
+            Event::Billing(input)
+                if (self.stream_proof.active || self.lock.locked)
+                    && (input.changes() || matches!(input, BillingInput::Address(Some(_)))) =>
+            {
+                Event::Billing(BillingInput::Held)
+            }
+            event => event,
+        };
         let mut cx = cx!(self);
         let Some(settings) = self.win.settings.get_mut() else {
             // Settings closed while one of Backy's tools worked: what it
             // brought isn't lost with its page.
             if let Event::Backy(event) = event {
                 return crate::backy::closed(event, &mut cx);
+            }
+            // Nor a plug-in's file chosen, nor how its files went.
+            match event {
+                Event::PluginChosen(path) => return crate::settings::install_plugin(path),
+                Event::PluginPicked(Ok(id)) => {
+                    cx.client.app.state.notice = Some(backcord_iced_kit::i18n::t(format!(
+                        "Installed {id}: turn it on in Custom Plugins."
+                    )));
+                }
+                Event::PluginPicked(Err(why)) | Event::PluginRemoved(Err(why)) => {
+                    cx.client.app.state.notice = Some(backcord_iced_kit::i18n::t(why));
+                }
+                _ => {}
             }
             return Task::none();
         };
@@ -192,6 +218,8 @@ impl App {
         let mut tasks = Vec::new();
         // Remember Reading Position: the place read, and the way back to it.
         crate::mq2::place_sync(self);
+        // Someone's volume moved as their menu went is kept.
+        crate::call::popups::person::keep_left_volume(self);
         // A sync may close a screen the core closed, whose close asks
         // more; a few passes are enough for any chain the screens make.
         for _ in 0..PASSES {
@@ -224,11 +252,20 @@ impl App {
         // Staff Scanner: who joins the voice channel this account is in.
         crate::mod_tools::scan(self);
         // Record My Mic turned off while it records: it stops there.
-        crate::palette::record_mic_off(self);
+        tasks.push(crate::palette::record_mic_off(self));
         let recording = self.recording_keybind();
         if recording != self.keybinds.paused {
             self.keybinds.paused = recording;
             crate::desktop::desktop().pause_keybinds(recording);
+        }
+        // A control pressed with a key may have opened something over it.
+        if backcord_iced_kit::widgets::press::take_pressed() {
+            tasks.push(super::focus::settled(true));
+        }
+        // An update that waited for the call to end finishes now.
+        if self.update_waits && !self.client.state().voice.active() {
+            self.update_waits = false;
+            tasks.push(crate::updates::updates_heard(self));
         }
         Task::batch(tasks)
     }

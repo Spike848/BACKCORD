@@ -113,7 +113,7 @@ pub enum EditorEvent {
     AddImage,
     /// The picture file chosen, for the editor with this number: its name
     /// and bytes, or why not.
-    Picked(u64, Arc<Result<(String, Vec<u8>), String>>),
+    Picked(u64, Arc<Result<(String, Overlay), String>>),
     RemoveImage,
     ImageX(u32),
     ImageY(u32),
@@ -413,9 +413,11 @@ impl Settings {
                                     .file_name()
                                     .map(|name| name.to_string_lossy().into_owned())
                                     .unwrap_or_default();
-                                std::fs::read(path)
-                                    .map(|bytes| (name, bytes))
-                                    .map_err(|_| "generic".to_owned())
+                                let bytes =
+                                    std::fs::read(path).map_err(|_| "generic".to_owned())?;
+                                edit::image_overlay(&bytes)
+                                    .map(|base| (name, base))
+                                    .map_err(|_| "decode".to_owned())
                             })
                             .await
                             .unwrap_or_else(|_| Err("generic".to_owned())),
@@ -428,24 +430,21 @@ impl Settings {
                 );
             }
             EditorEvent::Picked(_, picked) => match &*picked {
-                Ok((name, bytes)) => match edit::image_overlay(bytes) {
-                    Ok(base) => {
-                        editor.image_note = None;
-                        let (x, y, width) = editor
-                            .image
-                            .as_ref()
-                            .map_or((50, 50, 25), |image| (image.x, image.y, image.width));
-                        editor.image = Some(ImageLayer {
-                            name: name.clone(),
-                            base,
-                            x,
-                            y,
-                            width,
-                        });
-                        return editor.refresh();
-                    }
-                    Err(_) => editor.image_note = Some(image_problem("decode").to_owned()),
-                },
+                Ok((name, base)) => {
+                    editor.image_note = None;
+                    let (x, y, width) = editor
+                        .image
+                        .as_ref()
+                        .map_or((50, 50, 25), |image| (image.x, image.y, image.width));
+                    editor.image = Some(ImageLayer {
+                        name: name.clone(),
+                        base: base.clone(),
+                        x,
+                        y,
+                        width,
+                    });
+                    return editor.refresh();
+                }
                 Err(why) => editor.image_note = Some(image_problem(why).to_owned()),
             },
             EditorEvent::RemoveImage => {

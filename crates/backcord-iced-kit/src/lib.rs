@@ -5,6 +5,7 @@
 //! client's own widgets. Each is generic over the message it sends; the
 //! app uses them with its one `Message`. See docs/client/kit.md.
 
+pub mod access;
 pub mod canvas;
 pub mod controls;
 pub mod dialog;
@@ -27,6 +28,7 @@ pub mod reorder;
 pub mod shared;
 pub mod sheet;
 pub mod style;
+pub mod tag_badges;
 pub mod theme;
 pub mod tile;
 pub mod timer;

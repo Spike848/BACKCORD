@@ -9,8 +9,7 @@
 //! and the picture's fade always move: they cost a redraw a frame only
 //! while they show.
 //!
-//! The renderers draw no see-through layers, so what fades does it with
-//! the alpha of each quad or picture it draws.
+//! What fades does it with the alpha of each quad or picture it draws.
 
 use std::time::{Duration, Instant};
 
@@ -299,7 +298,11 @@ impl<M> Hooks<M> for Rise {
         if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
             && self.along(*now) < 1.0
         {
-            shell.request_redraw();
+            if super::motion::reduce_motion() {
+                shell.request_redraw_at(self.since + self.lasts);
+            } else {
+                shell.request_redraw();
+            }
         }
     }
 
@@ -323,7 +326,11 @@ impl<M> Hooks<M> for Rise {
         if along >= 1.0 {
             return;
         }
-        let off = risen(along, at.bounds.height, self.sway);
+        let off = if super::motion::reduce_motion() {
+            Vector::ZERO
+        } else {
+            risen(along, at.bounds.height, self.sway)
+        };
         renderer.with_translation(off, |renderer| child(renderer));
     }
 }

@@ -367,6 +367,37 @@ fn nicknames_change_for_oneself_and_those_below() {
     );
 }
 
+/// Mod View's Reset Nickname has no dialog: it goes to Discord for those
+/// this account may rename, and why it didn't is a notice. The answer
+/// leaves another dialog, open and not saving, as it is.
+#[test]
+fn a_nickname_resets_with_no_dialog() {
+    let mut app = staff();
+    let reset = |app: &mut Application, user: &str| {
+        app.dispatch(Action::ChangeMember {
+            place: SERVER.into(),
+            user: user.into(),
+            change: MemberChange::Nickname(String::new()),
+        })
+    };
+    assert!(reset(&mut app, "3").is_empty(), "above her");
+    assert!(matches!(
+        reset(&mut app, "4").as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::Member { user, change: MemberChange::Nickname(nick), .. }))]
+            if user == "4" && nick.is_empty()
+    ));
+    app.dispatch(Action::AskMember {
+        place: SERVER.into(),
+        user: "4".into(),
+        ask: PersonAsk::Kick,
+    });
+    app.apply(Event::PersonSaved(Ok(())));
+    assert!(app.state.person_dialog.is_some(), "not its answer");
+    app.apply(Event::PersonSaved(Err("Discord refused".into())));
+    assert_eq!(app.state.person_dialog.as_ref().unwrap().error, None);
+    assert_eq!(app.state.notice.as_deref(), Some("Discord refused"));
+}
+
 #[test]
 fn a_members_note_and_dm_need_no_dm_first() {
     let mut app = staff();
@@ -421,9 +452,9 @@ fn calling_someone_starts_the_dm_and_then_its_call() {
         app.dispatch(Action::CallPerson("4".into())).as_slice(),
         [Effect::Backend(Command::StartDm { id, discord: true })] if id == "4"
     ));
-    assert!(app.pending_call);
+    assert_eq!(app.pending_call.as_deref(), Some("4"));
     app.apply(Event::DmStarted(Err("no".into())));
-    assert!(!app.pending_call, "nothing to call once it failed");
+    assert!(app.pending_call.is_none(), "nothing to call once it failed");
     assert!(
         matches!(
             app.dispatch(Action::CallPerson("3".into())).as_slice(),
@@ -457,7 +488,7 @@ fn a_call_from_a_menu_asks_first_unless_told_not_to() {
         location: "ContextMenu",
     };
     assert!(app.dispatch(ask()).is_empty(), "nothing goes yet");
-    assert!(!app.pending_call);
+    assert!(app.pending_call.is_none());
     assert!(app.state.person_dialog.is_some());
     assert!(matches!(
         app.dispatch(Action::AnswerPerson(String::new())).as_slice(),
@@ -559,6 +590,20 @@ fn inviting_someone_sends_them_a_link_to_the_first_channel_by_position() {
         invite(&mut app, SERVER).is_empty(),
         "Cara is shown as its member"
     );
+    // With a Custom Invite Link, that one goes instead.
+    let mut snapshot = backcord_discord::service::Snapshot::clone(app.discord.as_ref().unwrap());
+    let club = snapshot
+        .servers
+        .iter_mut()
+        .find(|server| server.id == "60")
+        .unwrap();
+    Arc::make_mut(&mut club.server).vanity = Some("crew".into());
+    app.apply(Event::Discord(Arc::new(snapshot)));
+    assert!(matches!(
+        invite(&mut app, "discord:60").as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::SendInviteLink { user, link, .. }))]
+            if user == "3" && link == "https://discord.gg/crew"
+    ));
     app.apply(Event::InviteSent {
         user: "3".into(),
         room: "discord:50:54".into(),

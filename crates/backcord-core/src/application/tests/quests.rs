@@ -594,3 +594,105 @@ fn reads_the_orbs_balance() {
     }));
     assert_eq!(asked(&effects), [&QuestAsk::Load, &QuestAsk::Orbs]);
 }
+
+/// A quest a message links to is looked up once, unless this account's list
+/// has it; its link opens the Quests page at it, with its details.
+#[test]
+fn a_quest_link_shows_its_card_and_opens_its_details() {
+    use crate::application::QuestCard;
+    let mut app = discord_server();
+    app.apply(Event::Quests(QuestAnswer::List(Ok(list()))));
+    app.dispatch(Action::Open("discord:10:11".into()));
+    let mut linking = message("a", false);
+    linking.body = "https://discord.com/quests/1 https://discord.com/quests/41 \
+                    https://discord.com/quests/42 `https://discord.com/quests/43`"
+        .into();
+    app.apply(Event::Timeline {
+        room: "discord:10:11".into(),
+        messages: timeline(vec![linking]),
+    });
+    let effects = app.dispatch(Action::VisibleMessages {
+        room: "discord:10:11".into(),
+        items: vec!["a".into()],
+        at_end: false,
+    });
+    assert_eq!(
+        asked(&effects),
+        [
+            &QuestAsk::Linked("41".into()),
+            &QuestAsk::Linked("42".into())
+        ],
+        "the first is in the list, the last in code"
+    );
+    assert_eq!(app.state.quest_cards.get("41"), Some(&QuestCard::Loading));
+    let mut found = list().quests.remove(0);
+    found.id = "41".into();
+    app.apply(Event::Quests(QuestAnswer::Linked {
+        quest: "41".into(),
+        result: Ok(Box::new(found)),
+    }));
+    app.apply(Event::Quests(QuestAnswer::Linked {
+        quest: "42".into(),
+        result: Err("Unknown Quest".into()),
+    }));
+    assert!(
+        app.state
+            .linked_quest("1")
+            .is_some_and(|quest| quest.accepted())
+    );
+    assert!(app.state.linked_quest("41").is_some());
+    assert_eq!(
+        app.state.quest_cards.get("42"),
+        Some(&QuestCard::Unavailable)
+    );
+
+    input(&mut app, QuestInput::Show("2".into()));
+    let page = &app.state.quests;
+    assert!(page.open);
+    assert_eq!(page.details.as_deref(), Some("2"));
+    assert_eq!(page.linked.as_deref(), Some("2"));
+    // Opened from the rail, it's the plain page again.
+    input(&mut app, QuestInput::Open);
+    assert!(app.state.quests.linked.is_none());
+}
+
+/// The bar over the account's card: a reward to claim before a quest under
+/// way, before one only suggested; never one ended, hidden or closed there.
+#[test]
+fn the_quest_bar_shows_the_one_that_matters_most() {
+    let mut app = discord_server();
+    let now = crate::clock::now_ms();
+    let bar = |app: &Application| app.state.quests.bar(now).map(|quest| quest.id.clone());
+    assert_eq!(bar(&app), None, "nothing read yet");
+    let null = serde_json::Value::Null;
+    let hidden = serde_json::json!({"quest_id": "hidden", "dismissed_quest_content": 2});
+    let going = serde_json::json!({"quest_id": "going", "enrolled_at": LONG_AGO});
+    let done =
+        serde_json::json!({"quest_id": "done", "enrolled_at": LONG_AGO, "completed_at": LONG_AGO});
+    app.apply(Event::Quests(QuestAnswer::List(Ok(questify_list(
+        vec![
+            questify_quest("ended", LONG_AGO, ENDED, null.clone()),
+            questify_quest("hidden", LONG_AGO, LATER, hidden),
+            questify_quest("new", LONG_AGO, LATER, null),
+            questify_quest("going", LONG_AGO, LATER, going),
+            questify_quest("done", LONG_AGO, LATER, done),
+        ],
+        &[],
+    )))));
+    assert_eq!(bar(&app).as_deref(), Some("done"));
+    input(&mut app, QuestInput::BarClosed(vec!["done".into()]));
+    assert_eq!(bar(&app).as_deref(), Some("going"));
+    input(
+        &mut app,
+        QuestInput::BarClosed(vec!["done".into(), "going".into()]),
+    );
+    assert_eq!(bar(&app).as_deref(), Some("new"));
+    with_questify(
+        &mut app,
+        crate::application::Questify {
+            off: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(bar(&app), None, "every Quest feature off");
+}

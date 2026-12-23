@@ -1,6 +1,6 @@
 # Themes
 
-Settings → Appearance shows the window in one of the themes BACKCORD comes with,
+Settings → Themes shows the window in one of the themes BACKCORD comes with,
 or one of the person's own. Each is a full set of the colours of `Theme` in
 `backcord_core::theme` (`crates/backcord-core/src/theme.rs`), plus whether it's
 dark, which sets the scrollbars' shade and the colours worked out from the
@@ -19,14 +19,17 @@ window shows BACKDOOR. Vencord and Testcord are no longer built in: a
 layout that kept either shows BACKDOOR, as if it had chosen it
 (`theme::current_id`), and a custom theme copied from one keeps their colours
 for any it doesn't name, its base now `backdoor`. The window-control command
-`theme ID` chooses and keeps one as Appearance does.
+`theme ID` chooses and keeps one as Themes does.
 
 ## Built-in themes
 
 | Theme | Id | Accent | Rings (`live`), meter's loud part (`loud`) | Neon |
 | --- | --- | --- | --- | --- |
-| BACKDOOR | `backdoor` | red | green `#23a55a` | default (50) |
+| BACKDOOR | `backdoor` | red | fire red `#ff3b00`, orange `#ff8a1f` | 75 |
 | Discord Phoenix | `discord` | blurple | green `#45a366` | default (50) |
+| Discord Light | `discord-light` | blurple | green `#1b7a41` | default (50) |
+| Discord Ash | `discord-ash` | blurple | green `#4fb872` | default (50) |
+| Discord Onyx | `discord-onyx` | blurple | green `#45a366` | default (50) |
 | Inferno Red | `inferno-red` | red | ember red `#ff3d1f`, ember orange `#ff8a1f` | 65 |
 | Cyberpunk Purple | `cyberpunk-purple` | violet | magenta `#ff2d91`, green `#31d18b` | 75 |
 | Premium Gold | `premium-gold` | satin gold | gold `#f2c14e`, amber `#e8902a` | 30 |
@@ -38,13 +41,44 @@ Terminal follows endcord's default theme (its xterm-256 colours) and is the
 one built-in theme with square corners and avatars (`Look` 0) and the
 system's monospace face (`UiFace::Mono`, Consolas on Windows).
 
-All are dark, in this order on Themes, BACKDOOR first, each card with its
+Discord Light, Ash and Onyx are Discord's other looks in BACKCORD's own
+values: white cards on pale greys with dark text, a softer mid grey, and
+black lists for OLED screens. They share Discord Phoenix's face and its
+picture on the DMs.
+
+**Contrast.** In every built-in theme the text, secondary and muted text,
+links, mentions, red text and code read at 4.5:1 or more (WCAG AA) on every
+ground they're written on, which
+`every_built_in_themes_text_reads_on_its_grounds` holds them to; so the
+presets' muted text is a little lighter than in their file. What a theme's
+colours alone don't give is worked out by the kit (`theme::legible`,
+`theme::faces`), a custom theme's too: a strong button whose words wouldn't
+read on it is deepened until they do, and a placeholder and the member
+list's headings are lifted.
+
+**Match Windows' light or dark** (`crates/backcord-iced/src/system_theme.rs`,
+off unless turned on, on Windows only, `theme_system` in `layout.json`)
+shows a light theme while Windows' apps are light and a dark one while
+they're dark: the light and the dark theme last left for the other
+(`theme_light`, `theme_dark`), Discord Light and Discord Phoenix before
+there's one. It turns only when Windows does (`theme_system_dark`, as last
+seen), so another card chosen meanwhile stays until then. Windows is asked
+as the switch is turned on, as the window comes to the front and as Windows
+says one of its settings changed (`WM_SETTINGCHANGE`), never on a timer.
+Auto Theme Switcher, which goes by the clock, goes before it.
+
+All but Discord Light are dark, in this order on Themes, BACKDOOR first, each card with its
 name and a line about it (`BuiltIn::description`, translated). The card
 has room for four lines of it at its narrowest, enough for every
 built-in one in English and Italian; a longer one is cut at the card's
 bottom, never past its border. `live` is
 the colour of the rings and tiles of those speaking and their neon glow,
-the connected call, the online dot and other marks of success; `loud`
+and, through `style::good`, of the connected call, the online dot and
+other marks of success: where `live` is a red or a pink (Inferno Red,
+Cyberpunk Purple), those are Discord's green, so online never looks like Do
+Not Disturb. BACKDOOR has no green: they are its rings' own orange there,
+less saturated and under a color theme too, and so are the few greens
+other themes always draw the same (`style::green`). `loud` is
 the voice meter's loud part. Inferno Red, Cyberpunk Purple, Premium Gold
 and Frost Blue are BACKCORD Spark's presets:
 their colours and settings are those of
@@ -62,8 +96,28 @@ default, where the file's `cornerRadius` and `avatarIconRadius` are 0:
 the round look was asked for over the presets' square one. Their opaque
 menus with no blur, no background and no DMs icon are what choosing a
 built-in card puts back anyway; their `density`, `balanced`, has no
-BACKCORD setting. BACKDOOR and Discord Phoenix leave every slider at
-BACKCORD's default.
+BACKCORD setting. Discord Phoenix leaves every slider at BACKCORD's
+default.
+
+BACKDOOR's links are blue (`#4d8eff`) and its mentions red (`#ff4d4d`),
+and it has a look of its own for the settings never set
+(`theme::Defaults`, in `layout.rs`'s `Prefs::defaults`): the neon rings
+at 75, Neon icons and text on at 5 in their own colours, and a background
+picture built into the program (`packaging/themes/backdoor-background.png`)
+at opacity 10 with no blur. Flaming buttons, Avatar neon and snowfall stay
+off. None of it is written in `layout.json`: a fresh install shows it, as
+does anyone whose theme is BACKDOOR for each setting they never set, and it
+goes with the theme (`Prefs::take_theme`, `backdrop::follow_theme`). What a
+person set stays: Neon icons and text turned off is kept as `neon_icons`
+false, and a background removed as `backdrop_off`, so neither comes back
+until BACKDOOR's card is chosen or that section's Reset pressed. The picture
+takes a chosen picture's path: decoded once, off the UI thread, held while
+it's the one shown and let go of with the theme. A picture of the person's
+own goes in its place (at BACKDOOR's opacity unless they set one), and it
+gives way to a color theme, Animated Background, Nitro Client Themes and
+Window Material while one of them is on. A copy of BACKDOOR made in Colours or the theme
+editor keeps the look as the person's own, the picture written to the data
+folder as if chosen; custom themes made before are left as they are.
 
 Each of the four also has its own logo (`packaging/themes/<id>.png`, 256 px
 with transparency), shown while it's the theme: as the DMs' face at the top
@@ -92,16 +146,21 @@ messages, code in messages, side panels, menus and popups, fields and
 buttons, calls and status, deleting and warnings, window;
 `settings/theme_parts.rs`), each with a plain label, a line saying where it
 shows, a swatch and its hex, which takes `#rgb`, `#rrggbb` or
-`#rrggbbaa` and marks anything else. `avatar` is kept in files but not
+`#rrggbbaa` and marks anything else. Under each text's colour the editor
+says the least contrast it has with the grounds it's written on (the open
+and pointed rows too, for text and secondary text), and where that's under
+4.5:1 names the ground and offers Make it readable, which moves the colour
+towards white, or black in a light theme, only as far as it needs
+(`settings/theme_reads.rs`). `avatar` is kept in files but not
 listed, as nothing draws with it. Each change shows at once in the window,
 and a small preview of just the part it paints shows over its row (see
 below). Save keeps the theme and chooses it; Cancel, leaving
-Appearance or closing settings shows the theme from before. A saved theme's
+Themes or closing settings shows the theme from before. A saved theme's
 card has a pencil that opens it again to rename, change or delete it;
 deleting the chosen one shows BACKDOOR. Closing the window to the
 [tray](tray.md) closes Settings, so it drops the unsaved edit too.
 
-`layout.json` keeps them in `custom_themes`, in the order Appearance shows
+`layout.json` keeps them in `custom_themes`, in the order Themes shows
 them after the built-in ones:
 
 ```json
@@ -137,8 +196,11 @@ card.
 A custom theme whose base this version doesn't have takes BACKDOOR's colours
 for any it doesn't name.
 
-Discord role colours stay as servers set them, and some read faintly on a
-light theme; BACKCORD doesn't adjust them yet.
+Discord role colours stay as servers set them on a dark theme. On a light one
+each is deepened, only as far as it needs, to read at 4.5:1 on the chat
+(`access::role`, `theme::legible`), and so are the colours that are the same
+in every theme: gold stars and crowns, a boost's pink, highlighted words
+(`style::seen`).
 
 ## Themes and Performance
 
@@ -160,8 +222,12 @@ pictures the window already holds. Tab and Shift+Tab go from one of the page's f
 value, a colour's code), which is how its sliders are set without a pointer.
 The sections:
 
-- **Theme**: the theme cards, Import, Export and New theme, and the theme
-  editor.
+- **Theme**: the theme cards (BACKDOOR, the other built-in ones and the
+  person's own), Import, Export and New theme, and the theme editor.
+- **Default Discord themes**: the cards of Discord Phoenix, Light, Ash and
+  Onyx (`theme::DISCORDS`).
+- **Color themes**: the blends under the whole window, over the theme
+  chosen (see [Color themes](#color-themes)). Reset takes the blend off.
 - **Colours** lists the window's parts by the same labels and lines as the
   editor (main colour, chat background, channel list background, server
   list background, text, muted text; side panels and Settings, cards,
@@ -192,19 +258,23 @@ The sections:
   and controls stay solid (a pointed or chosen row is a see-through wash);
   dialogs, cards and popups over the window are drawn in the solid theme.
   The picture is copied to the data folder as `backdrop.<ext>`. Reset puts
-  the sliders and the part shown back; the picture stays. Under More
+  the sliders and the part shown back, to BACKDOOR's own while it's the
+  theme; the person's picture stays, and BACKDOOR's comes back if it was
+  removed. Under More
   options, **Direct messages icon** replaces the picture at the top left,
   over the DMs, with any picture, cut square at its middle and fitted to the
   tile (`home-icon.<ext>` in the data folder); its own Reset puts the
   theme's back.
 - **Glow and motion**: **Phoenix animations** (described below; the preview
-  can't show timings, so its line says what it does) and the neon rings'
+  can't show timings, so its line says what it does), **Animate menus and
+  pages** (below it) and the neon rings'
   intensity, which the preview's speaking ring and tile glow with, then
   **Speaking lights in profile colours** (described below), then **Flaming
   buttons**, **Neon icons and text** and **Avatar neon** (described
   below). Reset puts the theme's own neon back, Phoenix animations on,
-  Speaking lights in profile colours off, Flaming buttons and Neon icons
-  and text off (in their own colours), and Avatar neon off, from the
+  Animate menus and pages on, Speaking lights in profile colours off, Flaming buttons off, Neon icons
+  and text as the theme has it (on in BACKDOOR, else off, in their own
+  colours), and Avatar neon off, from the
   avatar, at its default, and both neon colours back to the accent.
 - **Window**: on Windows, **Window corner roundness** (the preview's own
   frame takes it), a radius of 0 to 16 px. While BACKCORD draws its own
@@ -238,25 +308,72 @@ switches.
 `phoenix_animations` in `layout.json`) moves the window as Discord's
 Phoenix client does. Off,
 every popup opens and closes over 100 ms, growing from 80% of its size as
-the dim under it fades in, the rail's pill changes height at once and a
-wheel's notch scrolls over 180 ms. On:
+the dim under it fades in, the server rail's tiles and rows are where
+they go at once and a wheel's notch scrolls over 180 ms. On:
 
 - Dialogs, cards, popovers and profiles open over 190 ms from 94% of their
   size, the dim with them, and close over 135 ms.
 - Settings, a server's and a channel's open over 140 ms from 94%, the dim
   in by 100 ms, and close over 110 ms, the dim gone by 90 ms.
-- The rail's pill grows over 175 ms (opened or pointed at) and shrinks over
-  75 ms.
+- The server rail moves on springs: its tiles under the pointer and a
+  press, a server or folder carried, folders opening, badges; see
+  [Rail and sidebar](client/navigation.md).
 - A wheel's notch scrolls over 150 ms.
 - The soundboard's panel grows from 88% of its size over 130 ms as it
   opens above its button, as Phoenix's soundboard and activities do; the
   call's device and share menus still show at once.
+- A switch's knob slides to its other end over 150 ms, its ground fading
+  with it, and the ground of a row of choices slides to the one picked;
+  100 ms without Phoenix animations.
+- Dialogs' and forms' buttons fade to their lit face as tiles do; a press
+  shows at once.
 - Create a Server's steps slide: the next step comes in from the right
   over 190 ms, the one before (Back) from the left, cut to the dialog.
 
-All of them ease out. Either way right-click menus and their submenus,
-tooltips, hovers and a channel switch show at once, and a card grows
-without fading, as the renderers draw no layer see-through as a whole.
+All of them ease out. Without Phoenix animations tooltips and hovers show at
+once; a channel switch always does. What opens and what's new also comes in, only with Phoenix
+animations (`widgets/come.rs` in the kit), its fade each quad's, word's and
+picture's own (`renderer::faded`):
+
+- Cards and dialogs fade in as they grow. A profile's card comes in on a
+  soft spring over 280 ms, and its parts after it, 28 ms apart: the banner,
+  the avatar with a small pop and its decoration, the name, then the
+  badges, buttons, bio and the rest, each rising 8 px. What Discord hasn't
+  said yet comes in as it arrives, and what's there stays. Beside a DM the
+  card's ground fades from the last person's.
+- A picture, GIF, video's poster or sticker in a message fades in over its
+  blurred placeholder in 180 ms, settling from 102% of its size, the first
+  time it's seen; at once in a list scrolled fast. Its room is kept from the
+  start.
+- The picker grows out of its button, its GIFs, stickers and custom emoji
+  fade in as each loads, and a tile grows a little under the pointer.
+- A new message at the end rises 12 px as it fades in (more than five at
+  once just show), a new reaction pops and its count rolls to a new one.
+- The typing line and the panel beside the chat come in as they open, and
+  the image viewer opens out of where the picture was pressed.
+
+What closes goes the same way (`widgets/ghost.rs` in the kit). It's gone from
+the window at once, so a click or a key already reaches what's under it; only
+its last drawing is played back for a moment, a video or frosted glass in it
+left out:
+
+- Cards, popovers, dialogs, the picker and menus fade out over 110 ms.
+  Settings closes as said above; a dropdown's list and a tooltip go at once.
+- The typing line sinks 6 px as it fades, over 110 ms, and the panel beside
+  the chat slides 24 px to its right over 150 ms.
+- A picture viewed large shrinks back onto its place in the message over
+  180 ms. Stepped to another, or opened from elsewhere, it fades.
+- Going to another DM, what the profile beside it said fades out under the
+  next one's over 140 ms, and so do a card's placeholders under what comes.
+
+**Animate menus and pages** (on unless turned off; `menu_motion` in
+`layout.json`) opens right-click menus, their submenus
+and dropdown lists from 92% of their size over 120 ms, a menu out of the
+pointer whichever side of it it opens; pops tooltips out of what they're for
+over the same time, with Phoenix animations on; and raises another
+page of Settings, a server's or a channel's, 10 px into its place over
+130 ms (`motion::pop`, `motion::enter`). They take
+clicks from their first frame, where they will be. Reduce motion goes before it.
 
 ### Speaking lights in profile colours
 
@@ -364,9 +481,10 @@ the flames do, and takes no pointer.
 
 ### Neon icons and text
 
-**Neon icons and text** (off unless turned on, in every theme, kept as
-`neon_icons` in `layout.json`, with **Neon icon intensity** under it
-while it's on, 1 to 100, 60 unless set, kept as `neon_icons_glow`) lights
+**Neon icons and text** (on in BACKDOOR and off in every other theme
+unless set, kept as `neon_icons` in `layout.json`, with **Neon icon intensity** under it
+while it's on, 1 to 100, unless set 5 in BACKDOOR and 60 elsewhere, kept
+as `neon_icons_glow`) lights
 the bottom left's card and the call's control bar like neon, with a soft
 glow that's always on and never moves: in the card, the call's status
 ("Voice Connected") and its signal's icon beside it, and every icon of
@@ -452,6 +570,54 @@ the avatar outside its layout, so it takes no room and moves nothing,
 and asks for no frame. The speaking ring, round the tile's edge, stays
 as it is. An avatar without a picture yet (initials) has none.
 
+## Color themes
+
+A color theme is a blend of one to five colours behind the whole window,
+over whatever theme is chosen (`backcord_core::theme::blend`,
+`crates/backcord-iced/src/colour_theme.rs`,
+`crates/backcord-iced/src/settings/colour_themes.rs`). Themes shows the 22
+BACKCORD comes with (`blend::READY`: its own names and colours, 11 light and
+11 dark) as small gradient tiles, named by their tips, a tick over the
+corner of the one shown. The first tile opens
+**Customize your theme** down the window's right edge, in Settings' place:
+Appearance (a moon for dark, a sun for light), Colors (a saturation and brightness square with
+a hue bar, the blend's colours with Remove, a hex code, Add Color),
+Controls (**Color Intensity** in percent, **Angle**), **Surprise
+Me!** (colours near each other on the wheel) and **Reset** (the blend it
+opened with). The whole window shows it as it's made, its moving pictures
+playing (`Settings::customizing`); a drag on the square or the hue bar
+tells of its newest colour once a drawn frame (`ColourPad`), and the panel
+slides out as it closes. **Apply** keeps it;
+**Back**, its X, Escape, another page and closing Settings put back what was there.
+
+It's kept in `layout.json` as `colour_theme`:
+
+```json
+"colour_theme": { "dark": true, "colours": ["#7a1f0c", "#c2410c"], "intensity": 75, "angle": 145 }
+```
+
+It goes into Settings Backup and, under `appearance`, into an exported theme.
+Choosing, saving or importing a theme, or choosing a background picture,
+takes it off; Themes' colours, Match Windows' light or dark and Auto Theme
+Switcher change the theme under it. It's local: Discord's own client theme
+isn't read or changed, and nothing is sent.
+
+`App::show_theme` dresses the theme in it (`colour_theme::restyle`): each
+colour is mixed into the theme's ground by the intensity, then held where
+text reads; a theme that's light under a dark blend, or the other way round,
+takes Discord Phoenix's or Discord Light's grounds and inks and keeps its
+accent. Text, secondary and muted text, links, mentions, red text and code
+are moved (`theme::legible`) till they read at 4.5:1 on the hardest ground,
+which `text_reads_on_every_blend_over_every_theme` holds for every blend
+over every built-in theme. The blend is one gradient quad under all of the
+window, its title bar too; the rail, lists, panels and a call's stage are
+see-through tints over it and the chat has no ground of its own. Menus,
+dialogs, fields and buttons are opaque (menus as Menu opacity says). No
+frame is asked for while it shows. Meanwhile the background picture is let
+go of and an era theme's wallpaper, Animated Background, Nitro Client
+Themes, Window Material and Black Glass's glass give way; the theme editor
+shows the theme it edits without the blend.
+
 ## Discord Phoenix's icons and text
 
 Every theme, custom ones too, draws Phoenix's icons and its touches on the
@@ -475,8 +641,8 @@ the shape under it) and the face is a free one.
 - **The rail**, in every theme: Add a server and Explore servers light on
   the accent, their plus and needle cut through to it, as Phoenix's do.
 - **The channel list**, in every theme: the voice channel this account is
-  in has its speaker in `live` (green in Discord Phoenix and BACKDOOR, the
-  theme's own hue in the others).
+  in has its speaker in `live` (green in Discord Phoenix, the theme's own
+  hue in the others).
 - **Text**, Discord Phoenix alone: Figtree (SIL Open Font License, `crates/backcord-iced-kit/fonts/`)
   in place of DM Sans. Discord's gg sans is proprietary; Figtree is as narrow
   as it at the window's sizes (a line of 15 px Figtree is as wide as one of
@@ -506,7 +672,8 @@ soundboard rays move each part on its own; BACKCORD moves the whole icon.
 Export writes the chosen theme as `layout.json` keeps a custom theme, plus
 an `appearance` object with the rest of the look: `neon_glow`, `corners`,
 `round`, the background's `backdrop_blur`, `backdrop_opacity`, `backdrop_x`
-and `backdrop_y`, `menu_opacity`, `menu_blur`, and the background and DM
+and `backdrop_y`, `menu_opacity`, `menu_blur`, the color theme as
+`colour_theme` (null when none is on), and the background and DM
 icon pictures themselves as `{ "type": "png", "data": "<base64>" }` (null
 when there's none). Import adds the theme and, when the file has
 `appearance`, sets all of it: the pictures are written to the data folder
@@ -521,11 +688,11 @@ Y2K, Frutiger Aero, Windows XP and Windows 7 each bring more than colours
 - a wallpaper: a picture built in (`crates/backcord-iced/assets/wallpapers/`,
   credited in its CREDITS.md), else one painted from shapes and gradients
   when it's first shown. A picture of one's own named for the theme in the
-  data folder's `wallpapers` (Appearance → Background → Wallpapers folder)
+  data folder's `wallpapers` (Themes → Background → Wallpapers folder)
   goes over the built-in one. A veil of the theme's chat colour lies over
   it, thicker over a picture than over the painted ones and thickest over
   Y2K's collage, and the lists are glass over that. A background picture
-  chosen in Appearance goes in its place.
+  chosen in Themes goes in its place.
 - a face of their own (`backcord-iced-kit/fonts/README.md`): Pixelify Sans,
   Open Sans, PT Sans and Selawik.
 - emoji of their own, made once of Twemoji's and kept beside the emoji
@@ -590,7 +757,7 @@ glass, its owner's profile colours left out; its banner's colour, where
 it has no picture, at most 35% solid (`mq10::glass_banner`); its banner
 picture, avatar, decoration and frame stay. A profile card that opens over the window keeps them.
 
-Appearance, while Black Glass or a copy of it is the theme, has **Glass
+Themes, while Black Glass or a copy of it is the theme, has **Glass
 opacity** (5–95%, 73% unless set; it sets the veil and scales the tints
 alike, `glass_opacity` in `layout.json`) and **Glass blur** (0–100, 0
 unless set, `glass_blur`; an older layout's switch reads as 100 on, 0
@@ -620,13 +787,13 @@ DirectComposition swap chain with premultiplied alpha
 (`vendor/iced_wgpu/src/window/compositor.rs`); the clear colour is
 premultiplied as the shaders' output is. Drawn on the processor
 (tiny-skia, whose frames go through GDI without alpha), the window stays
-opaque and Appearance says Black Glass needs the GPU.
+opaque and Themes says Black Glass needs the GPU.
 
 While Window Material is on, its own material and grounds win. A custom
 theme copied from Black Glass (its `base`) is glass too, its washes its
 own at half their solidity. The window is made see-through only as it's
 made, so Black Glass chosen in a window made solid shows its palette
-opaque, and Appearance says that a restart makes it see-through, with
+opaque, and Themes says that a restart makes it see-through, with
 Restart BACKCORD under the themes. On other systems it's always opaque. A
-background picture chosen in Appearance, or Animated Background, covers
+background picture chosen in Themes, or Animated Background, covers
 the desktop: the grounds are then glass over it, as in any theme.

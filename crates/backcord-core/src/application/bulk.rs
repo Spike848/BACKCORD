@@ -185,7 +185,13 @@ impl Application {
             }
             MassInput::Close => {
                 if dialog.running.is_none() {
+                    // A search still going stops: what it finds would go in
+                    // the next one's list.
+                    let searching = dialog.searching;
                     self.state.mass_actions = None;
+                    if searching {
+                        return vec![Effect::Backend(Command::Discord(DiscordCommand::StopMass))];
+                    }
                 }
             }
             MassInput::Pick(server) => {

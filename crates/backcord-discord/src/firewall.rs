@@ -518,12 +518,12 @@ pub fn clear_blocks() {
 
 /// The request log, the newest first, without what's past its retention.
 pub fn requests() -> Vec<Seen> {
-    let mut log = lock(&REQUESTS);
-    if let Some(rules) = RULES
+    // The rules before the log, as `judge` takes them.
+    let rules = RULES
         .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .as_ref()
-    {
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut log = lock(&REQUESTS);
+    if let Some(rules) = rules.as_ref() {
         log.prune(now_ms(), rules.retention, rules.limit);
     }
     log.0.iter().rev().cloned().collect()

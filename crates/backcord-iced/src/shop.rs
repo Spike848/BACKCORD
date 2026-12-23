@@ -8,11 +8,17 @@
 //! Buy. What it shows is the core's (`AppState::shop`); see
 //! docs/discord/shop.md, docs/client/navigation.md and docs/client/dialogs.md.
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use backcord_core::{
     application::{AppState, Checkout, CheckoutStage, ShopFilter, ShopInput, ShopPay, ShopSort},
-    chat::{ORBS, PaymentMethod, ProfileEffect, ShopCatalog, ShopKind, ShopProduct},
+    chat::{
+        ORBS, PaymentMethod, ProfileEffect, ShopCatalog, ShopCategory, ShopKind, ShopProduct,
+        Wishlist,
+    },
 };
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{
@@ -21,7 +27,7 @@ use iced::{
 };
 
 use crate::{
-    app::Message,
+    app::{App, Message},
     controls::{self, Kind, bar},
     ctx::{Ctx, Cx},
     dialog::dialog,
@@ -29,14 +35,26 @@ use crate::{
     fonts::{BOLD, MEDIUM, SEMIBOLD},
     pictures::{Face, Icon},
     style::{outlined, rounded, scrollbar},
-    widgets::{Pic, PlateRow, scroll_view},
+    sync::{MARGIN, Scroll},
+    widgets::{Pic, PlateRow, Rows, scroll_view},
 };
 
-/// A card's width, its preview's height, and the details' and the
+/// A card's least width, its preview's height, and the details' and the
 /// checkout's widths at most; a narrower window (or a larger zoom) makes
 /// them narrower, down to [`LEAST`].
 const CARD: f32 = 188.0;
 const PREVIEW: f32 = 132.0;
+/// A card's height: its preview and three lines, each kept to one line, so
+/// where every card goes is known without building it.
+const CARD_HEIGHT: f32 = 214.0;
+/// A category's heading, with and without what Discord says of it.
+const HEADING: f32 = 38.0;
+const HEADING_SUMMARY: f32 = 60.0;
+/// The room between cards, and round the list.
+const GAP: f32 = 12.0;
+const PAD: f32 = 16.0;
+/// The least time between the views a profile effect's layers ask for.
+const TICK: Duration = Duration::from_millis(16);
 const DETAILS: f32 = 520.0;
 const CHECKOUT: f32 = 480.0;
 const LEAST: f32 = 280.0;
@@ -50,8 +68,9 @@ const THUMB_AVATAR: f32 = 52.0;
 /// Where a gift's link goes.
 const GIFT_LINK: &str = "https://discord.gift/";
 /// The least time between the frames of the Shop's moving previews: at
-/// most 30 a second, each at its own pace ([`crate::animated::Players::thrifty`]).
-pub const FRAME_GAP: Duration = Duration::from_millis(33);
+/// most 60 a second, each at its own pace; a longer gap halved the frames
+/// of what's made at 40 a second ([`crate::animated::Players::thrifty`]).
+pub const FRAME_GAP: Duration = Duration::from_millis(16);
 /// The width Discord makes a profile effect's layers for, in whose pixels
 /// a layer's place is given.
 const EFFECT_WIDTH: f32 = 450.0;
@@ -63,16 +82,28 @@ pub enum Event {
     Copy(String),
     /// Local Decoration: wear this decoration's SKU here alone, or none.
     WearLocally(Option<String>),
-    /// The pointer came onto a product's card, by SKU, or left it: its
-    /// preview plays while it's there.
-    Point(String, bool),
+    /// The cards were scrolled.
+    Scrolled(iced::widget::scrollable::Viewport),
+    /// This account's own wishlist, on its full profile.
+    Wishlist,
     /// A layer of a profile effect's preview shows or goes now, by the
     /// generation of the [`EffectClock`] it was asked in.
     EffectTick(u64),
 }
 
-/// When the Shop's profile effect previews began to play: the card pointed
-/// at's and the open details' or checkout's, each by its product. As on a
+impl Event {
+    /// Whether it shows other cards, or in another order.
+    pub fn reorders(&self) -> bool {
+        matches!(
+            self,
+            Self::Input(ShopInput::Search(_) | ShopInput::Filter(_) | ShopInput::Sort(_))
+        )
+    }
+}
+
+/// When the Shop's profile effect previews began to play: the cards' in
+/// view, a wishlist's tiles' in view and the open details' or checkout's,
+/// each by its product. As on a
 /// profile, a tick falls due only when one of their layers shows or goes,
 /// carrying the generation it was asked in, so one asked before a change
 /// does nothing; there is none while no effect plays, nor once the Shop
@@ -80,28 +111,37 @@ pub enum Event {
 /// pictures' ([`crate::animated::Animated`]).
 #[derive(Debug, Default)]
 pub struct EffectClock {
-    card: Option<(String, Instant)>,
+    cards: HashMap<String, Instant>,
+    tiles: HashMap<String, Instant>,
     dialog: Option<(String, Instant)>,
     generation: u64,
+    /// Whether pictures played when a tick was last asked for: none falls
+    /// due while they don't, so one is asked for as they do again.
+    played: bool,
 }
 
 impl EffectClock {
     /// When the preview of the product `sku` in `slot` began to play.
     fn since(&self, sku: &str, slot: Slot) -> Option<Instant> {
-        let clock = match slot {
-            Slot::Card => &self.card,
-            Slot::Details | Slot::Checkout => &self.dialog,
-        };
-        clock
-            .as_ref()
-            .filter(|(playing, _)| playing == sku)
-            .map(|(_, since)| *since)
+        match slot {
+            Slot::Card => self.cards.get(sku).copied(),
+            Slot::Details | Slot::Checkout => self
+                .dialog
+                .as_ref()
+                .filter(|(playing, _)| playing == sku)
+                .map(|(_, since)| *since),
+        }
+    }
+
+    /// When the effect of the wishlist's item `sku` began to play.
+    pub(crate) fn tile_since(&self, sku: &str) -> Option<Instant> {
+        self.tiles.get(sku).copied()
     }
 
     /// Whether an effect's preview is playing.
     #[cfg(test)]
     pub fn running(&self) -> bool {
-        self.card.is_some() || self.dialog.is_some()
+        !self.cards.is_empty() || !self.tiles.is_empty() || self.dialog.is_some()
     }
 
     #[cfg(test)]
@@ -115,6 +155,19 @@ fn effect_of<'a>(state: &'a AppState, sku: &str) -> Option<&'a ProfileEffect> {
     state.shop.catalog.value.as_ref()?.product(sku)?.1.effect()
 }
 
+/// The layers of the item `sku` on the open profile's wishlist, when it's a
+/// profile effect.
+fn wished_effect<'a>(state: &'a AppState, sku: &str) -> Option<&'a ProfileEffect> {
+    let Wishlist::Loaded(items) = &state.profile.as_ref()?.profile.wishlist else {
+        return None;
+    };
+    items
+        .iter()
+        .find(|item| item.product.sku == sku)?
+        .product
+        .effect()
+}
+
 /// The product the open checkout, else the open details, shows.
 fn dialog_sku(state: &AppState) -> Option<&str> {
     let shop = &state.shop;
@@ -124,25 +177,145 @@ fn dialog_sku(state: &AppState) -> Option<&str> {
         .or(shop.details.as_deref())
 }
 
-/// The pointer came onto a card, by its product, or left it: an effect's
-/// preview plays from its beginning, or stops.
-pub fn point_effect(
+/// Cards came into view or left it, or pictures play again: each effect's
+/// preview plays from its beginning as its card comes, and stops as it goes.
+fn sync_cards(clock: &mut EffectClock, state: &AppState, plays: bool) -> Task<Message> {
+    let in_view: Vec<&String> = state
+        .shop
+        .in_view
+        .iter()
+        .filter(|sku| effect_of(state, sku).is_some())
+        .collect();
+    let changed = keep_playing(&mut clock.cards, &in_view);
+    retick(clock, state, plays, changed)
+}
+
+/// As [`sync_cards`], for the open profile's wishlist: `in_view` are the
+/// items its tiles in view play.
+pub(crate) fn sync_tiles(
     clock: &mut EffectClock,
     state: &AppState,
-    sku: &str,
-    entered: bool,
+    in_view: &[String],
     plays: bool,
 ) -> Task<Message> {
-    let playing = clock.card.as_ref().is_some_and(|(on, _)| on == sku);
-    if entered == playing {
+    if in_view.is_empty() && clock.tiles.is_empty() {
         return Task::none();
     }
-    clock.card = entered
-        .then(|| effect_of(state, sku))
-        .flatten()
-        .map(|_| (sku.to_owned(), Instant::now()));
+    let in_view: Vec<&String> = in_view
+        .iter()
+        .filter(|sku| wished_effect(state, sku).is_some())
+        .collect();
+    let changed = keep_playing(&mut clock.tiles, &in_view);
+    retick(clock, state, plays, changed)
+}
+
+/// Those of `playing` out of view stop and those come into it begin; whether
+/// any did.
+fn keep_playing(playing: &mut HashMap<String, Instant>, in_view: &[&String]) -> bool {
+    let before = playing.len();
+    playing.retain(|sku, _| in_view.contains(&sku));
+    let mut changed = playing.len() != before;
+    for sku in in_view {
+        if !playing.contains_key(*sku) {
+            playing.insert((*sku).clone(), Instant::now());
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Asks for the next tick when what plays `changed`, or pictures play again.
+fn retick(clock: &mut EffectClock, state: &AppState, plays: bool, changed: bool) -> Task<Message> {
+    let turned = std::mem::replace(&mut clock.played, plays) != plays;
+    if !changed && !turned {
+        return Task::none();
+    }
     clock.generation += 1;
     effect_tick(clock, state, plays, clock.generation)
+}
+
+/// The Shop's list, where it's scrolled to.
+#[derive(Debug, Default)]
+pub struct Shelf {
+    scroll: Option<Scroll>,
+}
+
+impl Shelf {
+    pub fn scrolled(&mut self, scroll: Scroll) {
+        self.scroll = Some(scroll);
+    }
+}
+
+/// The list of the Shop's cards.
+const LIST: &str = "shop-cards";
+
+/// The list goes back to its top: another search, filter or order shows
+/// other cards, and under the old place a shorter list would show nothing.
+pub fn to_top(shelf: &mut Shelf) -> Task<Message> {
+    shelf.scroll = None;
+    iced::widget::operation::scroll_to(
+        LIST,
+        iced::widget::scrollable::AbsoluteOffset {
+            x: None,
+            y: Some(0.0),
+        },
+    )
+}
+
+/// Tells the core which cards are in view, whose previews play, and keeps
+/// their effects' clocks: after anything that may have moved or changed
+/// them (a scroll, a filter, the window's size, the catalog). Nothing while
+/// the Shop's screen doesn't show.
+pub fn follow(app: &mut App) -> Task<Message> {
+    let shop = &app.client.state().shop;
+    let shown = app.client.state().shop_screen();
+    if !shown && shop.in_view.is_empty() && app.pointed.shop_effect.cards.is_empty() {
+        return Task::none();
+    }
+    let mut cards = Vec::new();
+    let mut near = Vec::new();
+    if shown {
+        let ctx = app.ctx();
+        let (lines, total) = lines(ctx);
+        let scroll = list_place(ctx, total);
+        let end = scroll.offset + scroll.height;
+        let mut later = Vec::new();
+        for line in &lines {
+            let Line::Cards(products) = &line.line else {
+                continue;
+            };
+            let bottom = line.top + line.height;
+            let stills = products
+                .iter()
+                .filter_map(|product| product.preview_picture())
+                .map(str::to_owned);
+            if bottom > scroll.offset && line.top < end {
+                cards.extend(products.iter().map(|product| product.sku.clone()));
+                near.extend(stills);
+            } else if bottom > scroll.offset - scroll.height && line.top < end + scroll.height {
+                later.extend(stills);
+            }
+        }
+        near.extend(later);
+    }
+    let mut ask = Task::none();
+    if !shop.shows(&cards, &near) {
+        app.client
+            .dispatch(backcord_core::application::Action::Shop(
+                ShopInput::InView { cards, near },
+            ));
+        // Asked here: this runs last, and a still pointer brings no other
+        // message to ask after it.
+        ask = app.ask();
+    }
+    let plays = crate::pictures::plays(app);
+    Task::batch([
+        ask,
+        // The details open by themselves too, as a catalog that has the
+        // product they wait for comes (`ShopInput::Open`).
+        sync_dialog(&mut app.pointed.shop_effect, app.client.state(), plays),
+        sync_cards(&mut app.pointed.shop_effect, app.client.state(), plays),
+    ])
 }
 
 /// The details or the checkout opened, closed or shows another product: an
@@ -173,8 +346,9 @@ pub fn effect_tick(
 
 /// How long after `now` a layer of a playing preview shows or goes. None
 /// for a tick of an older generation, while pictures don't play, when
-/// nothing more changes, and once the Shop doesn't show or the card or
-/// dialog playing went: their clocks stop then.
+/// nothing more changes, and once the Shop doesn't show or the cards and
+/// dialog playing went: their clocks stop then. At least [`TICK`], so many
+/// effects' changes a moment apart cost one view.
 pub(crate) fn next_tick(
     clock: &mut EffectClock,
     state: &AppState,
@@ -186,20 +360,34 @@ pub(crate) fn next_tick(
         return None;
     }
     let shown = state.shop_shown();
-    if !shown || clock.card.as_ref().map(|(sku, _)| sku) != state.shop.pointed.as_ref() {
-        clock.card = None;
+    if shown {
+        clock
+            .cards
+            .retain(|sku, _| state.shop.in_view.contains(sku));
+    } else {
+        clock.cards.clear();
     }
+    clock
+        .tiles
+        .retain(|sku, _| wished_effect(state, sku).is_some());
     if !shown || clock.dialog.as_ref().map(|(sku, _)| sku.as_str()) != dialog_sku(state) {
         clock.dialog = None;
     }
     if !plays {
         return None;
     }
-    [&clock.card, &clock.dialog]
-        .into_iter()
-        .flatten()
-        .filter_map(|(sku, since)| {
-            let effect = effect_of(state, sku)?;
+    let shop = clock
+        .cards
+        .iter()
+        .chain(clock.dialog.iter().map(|(sku, since)| (sku, since)))
+        .map(|(sku, since)| (effect_of(state, sku), since));
+    let tiles = clock
+        .tiles
+        .iter()
+        .map(|(sku, since)| (wished_effect(state, sku), since));
+    shop.chain(tiles)
+        .filter_map(|(effect, since)| {
+            let effect = effect?;
             let time = crate::profile::cycle_time(
                 effect,
                 now.saturating_duration_since(*since).as_millis() as u64,
@@ -207,6 +395,7 @@ pub(crate) fn next_tick(
             crate::profile::next_change(effect, time).map(|at| Duration::from_millis(at - time))
         })
         .min()
+        .map(|wait| wait.max(TICK))
 }
 
 fn input(input: ShopInput) -> Message {
@@ -220,9 +409,9 @@ pub fn update(event: Event, cx: &mut Cx<'_>) -> Task<Message> {
             Task::none()
         }
         Event::Copy(text) => iced::clipboard::write(text),
-        // The window keeps what's pointed at, and the effects' clocks
-        // (`app/mod.rs`).
-        Event::Point(..) | Event::EffectTick(_) => Task::none(),
+        // The window keeps where the list is and the effects' clocks, and
+        // opens the profile (`app/mod.rs`).
+        Event::Scrolled(_) | Event::EffectTick(_) | Event::Wishlist => Task::none(),
         Event::WearLocally(sku) => {
             let prefs = &mut cx.layout.prefs;
             prefs.local_decoration.clone_from(&sku);
@@ -254,10 +443,10 @@ pub fn escape(cx: &mut Cx<'_>) -> Task<Message> {
 /// An amount in a currency's smallest unit as Discord's checkout writes it:
 /// "€5.99", "$5.99", "5.99 PLN".
 pub fn money(amount: i64, currency: &str, exponent: u8) -> String {
-    let unit = 10i64.pow(u32::from(exponent));
+    // An exponent past what a number holds shows the price as less than one.
+    let unit = 10u64.saturating_pow(u32::from(exponent));
     let sign = if amount < 0 { "-" } else { "" };
     let amount = amount.unsigned_abs();
-    let unit = unit.unsigned_abs();
     let number = if exponent == 0 {
         grouped(amount)
     } else {
@@ -357,12 +546,12 @@ fn sort_words(sort: ShopSort) -> &'static str {
 }
 
 /// The account has Nitro, whose prices it pays.
-fn nitro(ctx: Ctx<'_>) -> bool {
+pub(crate) fn nitro(ctx: Ctx<'_>) -> bool {
     ctx.app.discord_nitro()
 }
 
 /// A product's price line: its money price for this account, or Owned.
-fn price_words(catalog: &ShopCatalog, product: &ShopProduct, nitro: bool) -> String {
+pub(crate) fn price_words(catalog: &ShopCatalog, product: &ShopProduct, nitro: bool) -> String {
     if catalog.owns(product) {
         return tr("Owned").to_owned();
     }
@@ -380,11 +569,9 @@ fn price_words(catalog: &ShopCatalog, product: &ShopProduct, nitro: bool) -> Str
     }
 }
 
-/// The pictures the Shop shows, each card's preview by its product's
-/// [`ShopProduct::preview_picture`]: the open details' or checkout's
-/// product first, then the cards in view, then every other product's, so a
-/// filter, a search or another order finds its cards' pictures come. The
-/// core keeps them all while the Shop shows (`AppState::shop_shown`).
+/// The pictures the Shop shows: the open details' or checkout's product
+/// first, then the core's list of what's in view and near
+/// (`Shop::pictures`, from [`follow`]).
 pub fn pictures(ctx: Ctx<'_>) -> Vec<String> {
     let shop = &ctx.state.shop;
     let mut urls: Vec<String> = ctx.state.account_avatar.iter().cloned().collect();
@@ -400,26 +587,7 @@ pub fn pictures(ctx: Ctx<'_>) -> Vec<String> {
         urls.extend(product.preview_picture().map(str::to_owned));
         urls.extend(product.moving_pictures());
     }
-    // The card pointed at plays its preview's moving version, asked for
-    // only then: a catalog's would be hundreds of large pictures.
-    if let Some((_, product)) = ctx
-        .pointed
-        .shop
-        .as_deref()
-        .and_then(|sku| catalog.product(sku))
-    {
-        urls.extend(product.moving_pictures());
-    }
-    for section in shop.sections(nitro(ctx)) {
-        urls.extend(
-            section
-                .products
-                .iter()
-                .filter_map(|product| product.preview_picture())
-                .map(str::to_owned),
-        );
-    }
-    urls.extend(catalog.pictures().map(str::to_owned));
+    urls.extend(shop.pictures(true).map(str::to_owned));
     urls
 }
 
@@ -471,22 +639,26 @@ fn contained(width: u32, height: u32, side: f32) -> Size {
     )
 }
 
-/// A product's still at `url` within `slot`: its size, and its copy made
+/// A product's still at `url` within a square of `side`: its size, and its copy made
 /// at the screen's pixels for it, once its picture has come. The copy is
 /// made once and kept with the picture ([`Ctx::fit`]).
-fn still(ctx: Ctx<'_>, url: &str, slot: Slot) -> Option<(iced::advanced::image::Handle, Size)> {
+pub(crate) fn still(
+    ctx: Ctx<'_>,
+    url: &str,
+    side: f32,
+) -> Option<(iced::advanced::image::Handle, Size)> {
     let picture = ctx.state.pictures.get(url)?;
-    let size = contained(picture.width, picture.height, slot.side());
+    let size = contained(picture.width, picture.height, side);
     let pixels = |side: f32| (side * ctx.scale).round() as u32;
     let handle = ctx.fit(picture, pixels(size.width), pixels(size.height), false)?;
     Some((handle, size))
 }
 
-/// Keeps the copies of every card's still through this view, those a
-/// filter or a search hides too, and has those not made yet made: so a
-/// card shows its picture as soon as it's in view, rather than its
-/// placeholder until a copy comes. Only large pictures' copies need it;
-/// the rest are kept with their pictures anyway.
+/// Keeps the copies of every card's still that's in memory through this
+/// view, those out of view or hidden by a filter too: so a card shows its
+/// picture as soon as it's in view, rather than its placeholder until a
+/// copy comes. Only large pictures' copies need it; the rest are kept with
+/// their pictures anyway.
 fn keep_stills(ctx: Ctx<'_>, catalog: &ShopCatalog) {
     for product in catalog
         .categories
@@ -509,8 +681,7 @@ fn keep_stills(ctx: Ctx<'_>, catalog: &ShopCatalog) {
 /// A product shown on this account: a decoration round its avatar, a
 /// nameplate behind its name, anything else its picture; until that comes,
 /// the Shop's glyph, in the same room. With `play`, its moving version
-/// plays over its still, as Discord's Shop plays a card pointed at and the
-/// open details, while pictures play at all (`pictures::plays`: not with
+/// plays over its still, on the cards in view and in the open details, while pictures play at all (`pictures::plays`: not with
 /// the window in the background or minimized) and once it has come.
 fn preview<'a>(
     ctx: Ctx<'a>,
@@ -543,12 +714,7 @@ fn preview<'a>(
             let height = if slot == Slot::Checkout { 36.0 } else { 44.0 };
             let face = row![
                 ctx.avatar(avatar, name, 32.0, 16.0, 1.0),
-                text(name.to_owned())
-                    .size(14)
-                    .font(SEMIBOLD)
-                    .color(theme.text)
-                    .wrapping(text::Wrapping::None),
-                Space::new().width(Length::Fill),
+                elide(name).size(14).font(SEMIBOLD).color(theme.text),
             ]
             .spacing(8)
             .padding([0, 8])
@@ -560,7 +726,7 @@ fn preview<'a>(
                 .clip(true)
                 .into()
         }
-        (ShopKind::Effect, Some(url)) => match still(ctx, url, slot) {
+        (ShopKind::Effect, Some(url)) => match still(ctx, url, side) {
             Some((handle, size)) => {
                 let since = play
                     .then(|| ctx.pointed.shop_effect.since(&product.sku, slot))
@@ -569,7 +735,7 @@ fn preview<'a>(
             }
             None => glyph(),
         },
-        (_, Some(url)) => match still(ctx, url, slot) {
+        (_, Some(url)) => match still(ctx, url, side) {
             Some((handle, size)) => {
                 let moving = play
                     .then(|| product.moving_picture())
@@ -604,7 +770,7 @@ fn preview<'a>(
 /// play) its layers instead, each from its start for its duration and again
 /// after its delay, as on a profile, each layer's frames its picture's. Its
 /// still shows until a layer's picture has come, so it never goes bare.
-fn effect_preview<'a>(
+pub(crate) fn effect_preview<'a>(
     ctx: Ctx<'a>,
     product: &'a ShopProduct,
     still: iced::advanced::image::Handle,
@@ -683,6 +849,17 @@ pub fn screen(ctx: Ctx<'_>) -> Element<'_, Message> {
                 .style(move |_| rounded(ground, 12)),
         );
     }
+    if ctx.state.discord_user.is_some() {
+        head = head.push(
+            controls::action(
+                theme,
+                tr("Wishlist"),
+                Kind::Plain,
+                Some(Message::Shop(Event::Wishlist)),
+            )
+            .small(),
+        );
+    }
     head = head.push(
         ctx.look
             .icon_button(Icon::Refresh, tr("Refresh"), input(ShopInput::Reload))
@@ -696,8 +873,9 @@ pub fn screen(ctx: Ctx<'_>) -> Element<'_, Message> {
     let line = bar(theme.line, Length::Fill, 1);
     let body: Element<'_, Message> = match catalog {
         None if shop.catalog.loading || shop.catalog.error.is_none() => {
-            container(text(tr("Loading...")).size(14).color(theme.muted))
-                .center(Length::Fill)
+            container(crate::form::coming(theme, tr("Loading...")))
+                .padding(24)
+                .height(Length::Fill)
                 .into()
         }
         None => {
@@ -720,7 +898,19 @@ pub fn screen(ctx: Ctx<'_>) -> Element<'_, Message> {
         }
         Some(catalog) => catalog_view(ctx, catalog),
     };
-    column![head, line, body]
+    let mut screen = column![head, line];
+    if shop.not_sold {
+        screen = screen.push(
+            container(
+                text(tr("This item isn't in the Shop right now."))
+                    .size(14)
+                    .color(theme.muted),
+            )
+            .padding(Padding::ZERO.top(12.0).left(PAD).right(PAD)),
+        );
+    }
+    screen
+        .push(body)
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
@@ -812,41 +1002,157 @@ fn catalog_view<'a>(ctx: Ctx<'a>, catalog: &'a ShopCatalog) -> Element<'a, Messa
         ));
     }
     let nitro = nitro(ctx);
-    let sections = shop.sections(nitro);
-    let mut list = column![search, filters.wrap().vertical_spacing(6), sorts].spacing(12);
-    if sections.is_empty() {
-        list = list.push(
-            container(text(tr("No results found")).size(14).color(theme.muted)).padding([24, 0]),
+    let head = container(column![search, filters.wrap().vertical_spacing(6), sorts].spacing(12))
+        .padding(PAD)
+        .width(Length::Fill);
+    let (lines, total) = lines(ctx);
+    if lines.is_empty() {
+        return column![
+            head,
+            container(text(tr("No results found")).size(14).color(theme.muted)).padding([8.0, PAD]),
+        ]
+        .height(Length::Fill)
+        .into();
+    }
+    // Only the cards in view and a little beyond are built: a catalog's
+    // hundreds, each with its picture, made every view slow.
+    let scroll = list_place(ctx, total);
+    let (_, width) = columns(ctx);
+    let mut rows = Rows::new(total);
+    for (index, line) in lines.iter().enumerate() {
+        if line.top + line.height < scroll.offset - MARGIN
+            || line.top > scroll.offset + scroll.height + MARGIN
+        {
+            continue;
+        }
+        match &line.line {
+            Line::Heading(category) => rows.push(
+                crate::app::key(&format!("heading:{}", category.sku)),
+                line.top,
+                line.height,
+                heading(ctx, category),
+            ),
+            Line::Cards(products) => {
+                for (column, product) in products.iter().enumerate() {
+                    rows.place(
+                        crate::app::key(&format!("{index}:{}", product.sku)),
+                        Rectangle::new(
+                            Point::new(PAD + column as f32 * (width + GAP), line.top),
+                            Size::new(width, line.height),
+                        ),
+                        card(ctx, catalog, product, nitro),
+                    );
+                }
+            }
+        }
+    }
+    let list = crate::widgets::Settle::new(
+        scroll_view(rows)
+            .id(iced::widget::Id::new(LIST))
+            .on_scroll(|viewport| Message::Shop(Event::Scrolled(viewport)))
+            .height(Length::Fill)
+            .style(scrollbar(theme)),
+        |message| match message {
+            Message::Shop(Event::Scrolled(viewport)) => Some(viewport),
+            _ => None,
+        },
+    );
+    column![head, list].height(Length::Fill).into()
+}
+
+/// A category's name and what Discord says of it, each on one line.
+fn heading<'a>(ctx: Ctx<'a>, category: &'a ShopCategory) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let mut words = column![
+        elide(category.name.as_str())
+            .size(20)
+            .font(BOLD)
+            .color(theme.text)
+    ]
+    .spacing(2);
+    if !category.summary.is_empty() {
+        words = words.push(
+            elide(category.summary.as_str())
+                .size(14)
+                .color(theme.secondary),
         );
     }
-    for section in &sections {
-        if let Some(category) = section.category {
-            let mut heading = column![
-                text(category.name.clone())
-                    .size(20)
-                    .font(BOLD)
-                    .color(theme.text)
-            ]
-            .spacing(2);
-            if !category.summary.is_empty() {
-                heading = heading.push(
-                    text(category.summary.clone())
-                        .size(14)
-                        .color(theme.secondary),
-                );
-            }
-            list = list.push(container(heading).padding(Padding::ZERO.top(12)));
-        }
-        let mut cards = row![].spacing(12);
-        for product in &section.products {
-            cards = cards.push(card(ctx, catalog, product, nitro));
-        }
-        list = list.push(cards.wrap().vertical_spacing(12));
-    }
-    scroll_view(container(list).padding(16).width(Length::Fill))
-        .height(Length::Fill)
-        .style(scrollbar(theme))
+    container(words)
+        .padding(Padding {
+            top: 12.0,
+            right: PAD,
+            bottom: 0.0,
+            left: PAD,
+        })
         .into()
+}
+
+/// A line of the Shop's list: a category's heading, or a row of cards.
+enum Line<'a> {
+    Heading(&'a ShopCategory),
+    Cards(Vec<&'a ShopProduct>),
+}
+
+/// A line where it goes in the list.
+struct Placed<'a> {
+    top: f32,
+    height: f32,
+    line: Line<'a>,
+}
+
+/// How many cards go in a row, and how wide each is: as many as fit at
+/// [`CARD`], the room left over shared among them.
+fn columns(ctx: Ctx<'_>) -> (usize, f32) {
+    let sides =
+        crate::free_layout::left_width(ctx.layout) + crate::free_layout::right_width(ctx.layout);
+    let room = (ctx.look.window.width - sides - 2.0 * PAD).max(CARD);
+    let count = ((room + GAP) / (CARD + GAP)).floor().max(1.0);
+    (count as usize, ((room + GAP) / count - GAP).floor())
+}
+
+/// The list's lines, each in its place, and its height in all: worked out
+/// from the products shown alone, every card one height, so nothing out of
+/// view is built to know where it goes.
+fn lines(ctx: Ctx<'_>) -> (Vec<Placed<'_>>, f32) {
+    let (columns, _) = columns(ctx);
+    let mut lines = Vec::new();
+    let mut top = 0.0;
+    for section in ctx.state.shop.sections(nitro(ctx)) {
+        if let Some(category) = section.category {
+            let height = if category.summary.is_empty() {
+                HEADING
+            } else {
+                HEADING_SUMMARY
+            };
+            lines.push(Placed {
+                top,
+                height,
+                line: Line::Heading(category),
+            });
+            top += height + GAP;
+        }
+        for row in section.products.chunks(columns) {
+            lines.push(Placed {
+                top,
+                height: CARD_HEIGHT,
+                line: Line::Cards(row.to_vec()),
+            });
+            top += CARD_HEIGHT + GAP;
+        }
+    }
+    (lines, top + PAD - GAP)
+}
+
+/// Where the list, `total` tall, is scrolled to: no further than its end,
+/// which comes nearer as a wider window fits more cards in a row.
+fn list_place(ctx: Ctx<'_>, total: f32) -> Scroll {
+    let mut scroll = ctx
+        .pointed
+        .shop
+        .scroll
+        .unwrap_or(Scroll::new(ctx.look.window.height));
+    scroll.offset = scroll.offset.clamp(0.0, (total - scroll.height).max(0.0));
+    scroll
 }
 
 /// A product's card: its preview, its name, and its price or Owned.
@@ -866,32 +1172,33 @@ fn card<'a>(
     if product.standard.orbs.is_some() && product.standard.money.is_none() {
         tags = tags.push(tag(ctx, tr("Orbs Exclusive")));
     }
-    let pointed = ctx.pointed.shop.as_deref() == Some(product.sku.as_str());
+    // Its preview plays while it's in view (`Animated` rests out of it).
     let face = column![
-        container(preview(ctx, product, Slot::Card, pointed))
-            .width(Length::Fill)
-            .height(PREVIEW)
-            .center(Length::Fill)
-            .clip(true)
-            .style(move |_| rounded(backdrop, 8)),
-        text(product.name.clone())
+        stack![
+            container(preview(ctx, product, Slot::Card, true))
+                .width(Length::Fill)
+                .height(PREVIEW)
+                .center(Length::Fill)
+                .clip(true)
+                .style(move |_| rounded(backdrop, 8)),
+            container(tags).padding(6),
+        ],
+        elide(product.name.as_str())
             .size(14)
             .font(SEMIBOLD)
-            .color(theme.text)
-            .wrapping(text::Wrapping::WordOrGlyph),
+            .color(theme.text),
         elide(kind_words(product.kind)).size(12).color(theme.muted),
-        text(price_words(catalog, product, nitro))
+        elide(price_words(catalog, product, nitro))
             .size(14)
             .font(if owned { MEDIUM } else { SEMIBOLD })
-            .color(if owned { theme.secondary } else { theme.text })
-            .wrapping(text::Wrapping::WordOrGlyph),
-        tags.wrap().vertical_spacing(4),
+            .color(if owned { theme.secondary } else { theme.text }),
     ]
     .spacing(4)
     .padding(8);
     let (ground, hover) = (theme.raised, theme.hover);
-    let card = button(face)
-        .width(CARD)
+    button(face)
+        .width(Length::Fill)
+        .height(CARD_HEIGHT)
         .padding(0)
         .on_press(input(ShopInput::Details(Some(product.sku.clone()))))
         .style(move |_, status| {
@@ -906,10 +1213,7 @@ fn card<'a>(
                 ..Default::default()
             };
             style
-        });
-    iced::widget::mouse_area(card)
-        .on_enter(Message::Shop(Event::Point(product.sku.clone(), true)))
-        .on_exit(Message::Shop(Event::Point(product.sku.clone(), false)))
+        })
         .into()
 }
 
@@ -1038,6 +1342,8 @@ fn details_view<'a>(
         let days = ends.saturating_sub(backcord_core::clock::now_ms()) / 86_400_000;
         let words = if days == 0 {
             tr("Last day to buy").to_owned()
+        } else if days == 1 {
+            tr("1 day left").to_owned()
         } else {
             t(format!("{days} days left"))
         };
@@ -1071,12 +1377,14 @@ fn details_view<'a>(
             Kind::Primary,
             can_buy.then(|| checkout(ShopPay::Money, false)),
         ));
-        if product.standard.orbs.is_some() {
+        // As the card and the price line say: Nitro's own Orbs price too,
+        // and what only Nitro may have isn't claimed without it.
+        if product.tier(nitro).orbs.or(product.standard.orbs).is_some() {
             buttons = buttons.push(controls::action(
                 theme,
                 tr("Claim with Orbs"),
                 Kind::Plain,
-                Some(checkout(ShopPay::Orbs, false)),
+                (!product.nitro_only || nitro).then(|| checkout(ShopPay::Orbs, false)),
             ));
         }
     }
@@ -1116,12 +1424,9 @@ fn details_view<'a>(
         );
     }
     if let Some(why) = &shop.use_error {
-        part = part.push(paragraph(t(why), 14, theme.danger));
+        part = part.push(paragraph(t(why), 14, theme.danger_text));
     }
-    scroll_view(part)
-        .height(Length::Shrink)
-        .style(scrollbar(theme))
-        .into()
+    scrolled(ctx, part)
 }
 
 fn checkout_view<'a>(
@@ -1220,7 +1525,7 @@ fn checkout_view<'a>(
                 ));
             }
             if let Some(why) = &shop.use_error {
-                part = part.push(paragraph(t(why), 14, theme.danger));
+                part = part.push(paragraph(t(why), 14, theme.danger_text));
             }
             // Once the catalog says it's owned, and one at a time.
             let usable = shop.using.is_none() && catalog.owns(product);
@@ -1270,7 +1575,7 @@ fn checkout_view<'a>(
                     true,
                 ));
             } else {
-                lines = lines.push(paragraph(tr("Not enough Orbs"), 14, theme.danger));
+                lines = lines.push(paragraph(tr("Not enough Orbs"), 14, theme.danger_text));
             }
             part = part.push(lines);
         }
@@ -1304,7 +1609,7 @@ fn checkout_view<'a>(
             );
         }
         CheckoutStage::Failed { why, unsure } => {
-            part = part.push(paragraph(t(why), 14, theme.danger));
+            part = part.push(paragraph(t(why), 14, theme.danger_text));
             if *unsure {
                 part = part.push(paragraph(
                     tr("Discord didn't answer, so it may have gone through. Check your email or billing history before buying again: a new Buy here is this same purchase, which Discord charges once."),
@@ -1515,7 +1820,7 @@ fn invoice<'a>(
         return Space::new().into();
     }
     if let Some(why) = &checkout.invoice.error {
-        return paragraph(t(why), 14, theme.danger);
+        return paragraph(t(why), 14, theme.danger_text);
     }
     let Some(invoice) = checkout
         .invoice
@@ -1608,15 +1913,15 @@ fn friends<'a>(ctx: Ctx<'a>, checkout: &'a Checkout) -> Element<'a, Message> {
         (Some(_), Some(Ok(false))) => Some(paragraph(
             tr("They can't receive this gift."),
             12,
-            theme.danger,
+            theme.danger_text,
         )),
-        (Some(_), Some(Err(why))) => Some(paragraph(t(why), 12, theme.danger)),
+        (Some(_), Some(Err(why))) => Some(paragraph(t(why), 12, theme.danger_text)),
         _ => None,
     };
     let ground = theme.sunken;
     let mut part = column![
         container(
-            scroll_view(list)
+            scroll_view(list.padding(Padding::ZERO.right(12)))
                 .height(Length::Shrink)
                 .style(scrollbar(theme))
         )
@@ -1642,6 +1947,8 @@ mod tests {
         assert_eq!(money(1999, "pln", 2), "19.99 PLN");
         assert_eq!(money(500, "jpy", 0), "¥500");
         assert_eq!(money(-5, "eur", 2), "-€0.05");
+        // An exponent no currency has reads as next to nothing, no overflow.
+        assert!(money(599, "eur", 30).ends_with("0599"));
         assert_eq!(orbs(1200), "1,200 Orbs");
         let card = PaymentMethod {
             id: "1".into(),

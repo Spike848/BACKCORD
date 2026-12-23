@@ -254,6 +254,21 @@ impl Quests {
                     }
                     say(QuestAnswer::Excluded(found));
                 }
+                QuestAsk::Linked(quest) => {
+                    let result = match discord.quest_config(&quest).await {
+                        Ok(config) => Quest::from_config(&config)
+                            .map(Box::new)
+                            .ok_or_else(|| "Discord's answer had no quest.".to_owned()),
+                        Err(error) => {
+                            tracing::warn!(
+                                error = format!("{error:#}"),
+                                "a linked quest wasn't read"
+                            );
+                            Err(crate::chat::failure_text(&error))
+                        }
+                    };
+                    say(QuestAnswer::Linked { quest, result });
+                }
                 // The chat plays it, as it plays a message's.
                 QuestAsk::PlayVideo { .. } => {}
             }
@@ -294,6 +309,11 @@ pub(super) fn refused(
             QuestAnswer::VideoFailed { quest, error: why }
         }
         QuestAsk::Excluded(_) => QuestAnswer::Excluded(Vec::new()),
+        // Offline: asked again as it shows again.
+        QuestAsk::Linked(quest) => QuestAnswer::Linked {
+            quest,
+            result: Err(format!("{}{why}", crate::chat::PASSING)),
+        },
         QuestAsk::Orbs => QuestAnswer::Orbs(Err(why)),
         QuestAsk::AutoVideoProgress { quest, .. } => QuestAnswer::VideoFailed { quest, error: why },
         QuestAsk::AutoHeartbeat { .. } => return None,

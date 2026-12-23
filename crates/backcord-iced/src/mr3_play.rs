@@ -31,6 +31,8 @@ pub struct Play {
     pub console: Vec<Line>,
     /// The fake events come from this account rather than the friend.
     pub mine: bool,
+    /// Install is writing the plug-in, off the window's thread.
+    installing: bool,
 }
 
 impl Default for Play {
@@ -41,6 +43,7 @@ impl Default for Play {
             sandbox: None,
             console: Vec::new(),
             mine: false,
+            installing: false,
         }
     }
 }
@@ -60,6 +63,7 @@ pub enum Act {
     Example,
     Clear,
     Install,
+    Installed(Result<String, String>),
 }
 
 /// The permissions chosen.
@@ -191,11 +195,28 @@ pub fn update(app: &mut App, act: Act) -> Task<Message> {
         }
         Act::Clear => app.mr3.play.console.clear(),
         Act::Install => {
+            if app.mr3.play.installing {
+                return Task::none();
+            }
             keep_code(app);
             let name = plugins::text_of(&app.layout.prefs, plugins::PLAY_NAME).to_owned();
             let permissions = permissions(app);
             let code = app.mr3.play.code.text();
-            let said = match playground::install(&name, &permissions, &code) {
+            app.mr3.play.installing = true;
+            return Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || {
+                        playground::install(&name, &permissions, &code)
+                    })
+                    .await
+                    .unwrap_or_else(|error| Err(error.to_string()))
+                },
+                |done| self::act(Act::Installed(done)),
+            );
+        }
+        Act::Installed(done) => {
+            app.mr3.play.installing = false;
+            let said = match done {
                 Ok(id) => (
                     LineKind::Note,
                     t(format!(
@@ -296,7 +317,7 @@ pub fn view<'a>(ctx: Ctx<'a>, play: &'a Play) -> Vec<Element<'a, Message>> {
         let colour = match line.kind {
             LineKind::Log => theme.text,
             LineKind::Did => theme.link,
-            LineKind::Error => theme.danger,
+            LineKind::Error => theme.danger_text,
             LineKind::Note => theme.secondary,
         };
         console = console.push(
@@ -351,7 +372,16 @@ pub fn view<'a>(ctx: Ctx<'a>, play: &'a Play) -> Vec<Element<'a, Message>> {
                 Some(act(Act::Clear))
             ),
             iced::widget::Space::new().width(Length::Fill),
-            action(theme, tr("Install"), Kind::Primary, Some(act(Act::Install))),
+            action(
+                theme,
+                if play.installing {
+                    tr("Installing the plugin...")
+                } else {
+                    tr("Install")
+                },
+                Kind::Primary,
+                (!play.installing).then(|| act(Act::Install)),
+            ),
         ]
         .spacing(8)
         .into(),

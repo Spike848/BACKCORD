@@ -1,12 +1,108 @@
 //! The GIF picker's commands: trending terms, searches, suggestions, the
 //! account's favourites, and the pictures the picker shows.
 
+use std::sync::{
+    LazyLock, Mutex, MutexGuard, PoisonError,
+    atomic::{AtomicU64, Ordering},
+};
+
 use super::*;
-use crate::chat::{FavoriteGif, Gif, GifCategory};
+use crate::{
+    chat::{FavoriteGif, Gif, GifCategory},
+    discord::Turns,
+};
 
 /// The largest GIF picture the picker downloads. A favourite from another
 /// client may be a full-size `.gif`.
 const MAX_GIF_BYTES: usize = 8 * 1024 * 1024;
+
+/// The picker's downloads at once: turns of their own, so its tiles don't
+/// wait behind the open channel's previews, nor those behind the tiles. The
+/// tiles asked for last go first: those scrolled past wait behind those in
+/// sight.
+static PICKER_TURNS: LazyLock<Arc<Turns>> = LazyLock::new(|| Turns::new(8));
+
+/// The tiles' pictures on their way.
+static PICKING: Mutex<Picking> = Mutex::new(Picking {
+    batch: 0,
+    asked: None,
+    going: Vec::new(),
+});
+
+/// Tiles asked for within this of each other came into sight together, and
+/// go in the order they were asked in.
+const TOGETHER: Duration = Duration::from_millis(30);
+
+/// The home's pictures being kept, each with a lock its one download holds.
+static HOME: LazyLock<Mutex<Keeping>> = LazyLock::new(Mutex::default);
+type Keeping = HashMap<String, Arc<tokio::sync::Mutex<()>>>;
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The tiles' pictures on their way, so one asked for again, as its tile
+/// comes back into sight, moves ahead rather than downloading twice.
+struct Picking {
+    batch: u64,
+    asked: Option<Instant>,
+    going: Vec<Going>,
+}
+
+struct Going {
+    url: String,
+    size: (u32, u32),
+    /// Who hears of it: another account's window asks for its own.
+    events: UnboundedSender<Event>,
+    batch: Arc<AtomicU64>,
+}
+
+/// One tile's picture on its way, listed in [`PICKING`] until it drops.
+struct Picked(Arc<AtomicU64>);
+
+impl Picking {
+    /// A tile's picture is asked for: its place in the queue, or none when
+    /// it's on its way already, which moves it ahead.
+    fn ask(
+        &mut self,
+        url: &str,
+        size: (u32, u32),
+        events: &UnboundedSender<Event>,
+        now: Instant,
+    ) -> Option<Arc<AtomicU64>> {
+        if self
+            .asked
+            .is_none_or(|asked| now.saturating_duration_since(asked) > TOGETHER)
+        {
+            self.batch += 1;
+        }
+        self.asked = Some(now);
+        if let Some(going) = self.going.iter().find(|going| {
+            going.url == url && going.size == size && going.events.same_channel(events)
+        }) {
+            going.batch.store(self.batch, Ordering::Relaxed);
+            return None;
+        }
+        let batch = Arc::new(AtomicU64::new(self.batch));
+        self.going.push(Going {
+            url: url.to_owned(),
+            size,
+            events: events.clone(),
+            batch: batch.clone(),
+        });
+        Some(batch)
+    }
+
+    fn ended(&mut self, batch: &Arc<AtomicU64>) {
+        self.going.retain(|going| !Arc::ptr_eq(&going.batch, batch));
+    }
+}
+
+impl Drop for Picked {
+    fn drop(&mut self) {
+        locked(&PICKING).ended(&self.0);
+    }
+}
 
 /// Carries out a GIF picker command, or gives back any other.
 pub(super) fn command(
@@ -315,12 +411,21 @@ pub(super) fn command(
             height,
             favorite,
         } => {
+            // At the display's pixels, as a message's preview is.
+            let scale = backcord_discord::message::picture_scale();
+            let side = |side: u32| (f64::from(side) * scale).round() as u32;
+            let (width, height) = (side(width), side(height));
+            let asked = locked(&PICKING).ask(&url, (width, height), &events, Instant::now());
+            let picked = Picked(asked?);
             tokio::spawn(async move {
                 let picture = if favorite {
-                    favorite_picture(&discord, &url, width, height).await
+                    favorite_picture(&discord, &url, (width, height), &picked.0).await
                 } else {
-                    picture(&discord, &url, width, height).await
+                    picture(&discord, &url, (width, height), &picked.0).await
                 };
+                // Off the list before the window hears, so asked for again
+                // from then on it goes again.
+                drop(picked);
                 let _ = events.send(Event::GifPicture {
                     url,
                     picture: picture.map(Arc::new),
@@ -332,24 +437,44 @@ pub(super) fn command(
     None
 }
 
-/// The GIF picture at `url`, fit to `width` by `height`.
-async fn picture(discord: &Discord, url: &str, width: u32, height: u32) -> Option<Picture> {
+/// The home's picture at `url` as it's kept, decoded to fit `width` by
+/// `height`: none when it isn't kept, and none inside when it doesn't decode.
+async fn kept_home_picture(url: &str, (width, height): (u32, u32)) -> Option<Option<Picture>> {
+    let url = url.to_owned();
+    tokio::task::spawn_blocking(move || {
+        backcord_discord::cache::kept_gif_home(&url)
+            .map(|kept| crate::chat::decode_picture_at(&kept, width, height))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// The GIF picture at `url`, fit to `width` by `height`, in its turn by
+/// `batch`.
+async fn picture(
+    discord: &Discord,
+    url: &str,
+    (width, height): (u32, u32),
+    batch: &Arc<AtomicU64>,
+) -> Option<Picture> {
     // The home's pictures are fetched ahead into the home's cache, and its tiles
     // read them from there.
-    let lookup = url.to_owned();
-    let kept = tokio::task::spawn_blocking(move || backcord_discord::cache::kept_gif_home(&lookup))
-        .await
-        .ok()
-        .flatten();
-    if let Some(kept) = kept {
-        return tokio::task::spawn_blocking(move || {
-            crate::chat::decode_picture_at(&kept, width, height)
-        })
-        .await
-        .ok()
-        .flatten();
+    if let Some(kept) = kept_home_picture(url, (width, height)).await {
+        return kept;
     }
-    match discord.download(url, MAX_GIF_BYTES).await {
+    let turn = PICKER_TURNS.take(batch).await?;
+    // One the home is about to keep downloads once, for both.
+    let homes = locked(&HOME).contains_key(url);
+    if homes {
+        keep_home_picture(discord, url).await;
+        if let Some(kept) = kept_home_picture(url, (width, height)).await {
+            return kept;
+        }
+    }
+    let downloaded = discord.download_now(url, MAX_GIF_BYTES).await;
+    drop(turn);
+    match downloaded {
         Ok(data) => {
             tokio::task::spawn_blocking(move || crate::chat::decode_picture(&data, width, height))
                 .await
@@ -368,8 +493,8 @@ async fn picture(discord: &Discord, url: &str, width: u32, height: u32) -> Optio
 async fn favorite_picture(
     discord: &Discord,
     url: &str,
-    width: u32,
-    height: u32,
+    (width, height): (u32, u32),
+    batch: &Arc<AtomicU64>,
 ) -> Option<Picture> {
     let lookup = url.to_owned();
     let kept = tokio::task::spawn_blocking(move || {
@@ -381,7 +506,10 @@ async fn favorite_picture(
     if let Some(picture) = kept {
         return picture;
     }
+    // Its download, of up to tens of megabytes, and its encoding take a turn.
+    let turn = PICKER_TURNS.take(batch).await?;
     let made = make_thumbnail(discord, url, width).await?;
+    drop(turn);
     tokio::task::spawn_blocking(move || crate::chat::decode_picture_at(&made, width, height))
         .await
         .ok()?
@@ -527,7 +655,7 @@ impl FetchedAhead {
 
 /// Whether the address at `url` names a video, whose file is its own thumbnail
 /// however large: most favourites' are Discord's proxy of one.
-fn names_video(url: &str) -> bool {
+pub(super) fn names_video(url: &str) -> bool {
     let path = url.split(['?', '#']).next().unwrap_or_default();
     path.ends_with(".mp4") || path.ends_with(".webm")
 }
@@ -605,6 +733,11 @@ async fn keep_home_pictures(discord: &Discord, mut urls: Vec<String>) {
     urls.retain(|url| !url.is_empty());
     urls.sort_unstable();
     urls.dedup();
+    // Before anything waits: the tiles ask for these from now on.
+    *locked(&HOME) = urls
+        .iter()
+        .map(|url| (url.clone(), Arc::default()))
+        .collect();
     let Ok(urls) = tokio::task::spawn_blocking(move || {
         backcord_discord::cache::retain_gif_home(&urls);
         urls
@@ -662,6 +795,13 @@ fn kept_gif(gif: &backcord_discord::gifs::Gif) -> backcord_discord::cache::KeptH
 /// Keeps the home's picture at `url` in the home's own cache, unless it's there
 /// already.
 async fn keep_home_picture(discord: &Discord, url: &str) -> Option<()> {
+    let going = locked(&HOME).get(url).cloned();
+    // Its tile and the fetching ahead may both be after it: the second to
+    // come finds it kept.
+    let _one = match &going {
+        Some(going) => Some(going.lock().await),
+        None => None,
+    };
     let known = url.to_owned();
     let kept = tokio::task::spawn_blocking(move || backcord_discord::cache::kept_gif_home(&known))
         .await
@@ -942,6 +1082,34 @@ mod tests {
         let large_file = download("large", &large);
         assert!(!is_own_thumbnail(&large_file, large.len() as u64));
         assert!(is_own_thumbnail(&large_file, KEPT_AS_IS));
+    }
+
+    /// Tiles that came into sight together go in their order, later ones
+    /// before them; one asked for again while on its way moves ahead
+    /// rather than going twice.
+    #[test]
+    fn a_tile_asked_for_again_moves_ahead_rather_than_going_twice() {
+        let (events, _heard) = tokio::sync::mpsc::unbounded_channel();
+        let (others, _theirs) = tokio::sync::mpsc::unbounded_channel();
+        let mut picking = Picking {
+            batch: 0,
+            asked: None,
+            going: Vec::new(),
+        };
+        let start = Instant::now();
+        let later = start + TOGETHER * 2;
+        let at = |batch: &Arc<AtomicU64>| batch.load(Ordering::Relaxed);
+        let first = picking.ask("a", (200, 150), &events, start).unwrap();
+        let second = picking.ask("b", (200, 150), &events, start).unwrap();
+        assert_eq!(at(&first), at(&second), "together");
+        let third = picking.ask("c", (200, 150), &events, later).unwrap();
+        assert!(at(&third) > at(&first), "scrolled to later: ahead");
+        assert!(picking.ask("a", (200, 150), &events, later).is_none());
+        assert_eq!(at(&first), at(&third), "it moved ahead");
+        assert!(picking.ask("a", (300, 225), &events, later).is_some());
+        assert!(picking.ask("a", (200, 150), &others, later).is_some());
+        picking.ended(&first);
+        assert!(picking.ask("a", (200, 150), &events, later).is_some());
     }
 
     #[test]

@@ -18,8 +18,12 @@ const REQUIRE_TAG: u64 = 1 << 4;
 const PINNED: u64 = 1 << 1;
 /// Its `default_sort_order` that sorts posts by when they were made.
 const CREATION_DATE: u64 = 1;
-/// Its `default_forum_layout` that shows posts as tiles.
+/// Its `default_forum_layout` that shows posts as tiles, and as a list.
 const GALLERY: u64 = 2;
+const LIST: u64 = 1;
+/// Its `default_tag_setting` that shows only the posts with every tag
+/// chosen, rather than any.
+const MATCH_ALL: &str = "match_all";
 
 /// What a forum channel has that a text channel doesn't.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -37,6 +41,10 @@ pub struct Forum {
     /// default layout says; a media channel's always do.
     #[serde(default)]
     pub gallery: bool,
+    /// Choosing several tags shows the posts with all of them, rather than
+    /// with any, as its default tag setting says.
+    #[serde(default)]
+    pub match_all: bool,
 }
 
 /// A tag a forum's posts may take.
@@ -53,26 +61,42 @@ pub struct Tag {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Emoji {
     Unicode(String),
-    Custom { id: String, name: String },
+    Custom {
+        id: String,
+        name: String,
+        /// Whether it moves, which only a reaction says: a tag gives its id
+        /// alone.
+        #[serde(default)]
+        animated: bool,
+    },
 }
 
 impl Emoji {
     /// An emoji as a tag or a forum's default reaction carries it, by
     /// `emoji_id` and `emoji_name`.
     fn of_tag(value: &Value) -> Option<Self> {
-        Self::parse(value["emoji_id"].as_str(), value["emoji_name"].as_str())
+        Self::parse(
+            value["emoji_id"].as_str(),
+            value["emoji_name"].as_str(),
+            false,
+        )
     }
 
     /// An emoji object, as a reaction carries it.
     fn of_reaction(emoji: &Value) -> Option<Self> {
-        Self::parse(emoji["id"].as_str(), emoji["name"].as_str())
+        Self::parse(
+            emoji["id"].as_str(),
+            emoji["name"].as_str(),
+            emoji["animated"] == true,
+        )
     }
 
-    fn parse(id: Option<&str>, name: Option<&str>) -> Option<Self> {
+    fn parse(id: Option<&str>, name: Option<&str>, animated: bool) -> Option<Self> {
         match (id, name) {
             (Some(id), name) => Some(Self::Custom {
                 id: id.to_owned(),
                 name: name.unwrap_or_default().to_owned(),
+                animated,
             }),
             (None, Some(name)) if !name.is_empty() => Some(Self::Unicode(name.to_owned())),
             _ => None,
@@ -106,7 +130,63 @@ pub fn parse(channel: &Value) -> Option<Box<Forum>> {
         reaction: Emoji::of_tag(&channel["default_reaction_emoji"]),
         gallery: channel["type"].as_u64() == Some(GUILD_MEDIA)
             || channel["default_forum_layout"].as_u64() == Some(GALLERY),
+        match_all: channel["default_tag_setting"].as_str() == Some(MATCH_ALL),
     }))
+}
+
+/// What a forum's settings choose for its posts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Defaults {
+    /// See [`Forum::reaction`], [`Forum::by_creation`] and
+    /// [`Forum::gallery`].
+    pub reaction: Option<Emoji>,
+    pub by_creation: bool,
+    pub gallery: bool,
+    /// How many seconds each member waits between messages in a new post,
+    /// its `default_thread_rate_limit_per_user`; the forum's own slowmode
+    /// is between posts.
+    pub post_slowmode: u32,
+}
+
+impl Defaults {
+    /// A forum or media channel object's; none for another channel.
+    pub fn of(channel: &Value) -> Option<Self> {
+        let forum = parse(channel)?;
+        Some(Self {
+            reaction: forum.reaction,
+            by_creation: forum.by_creation,
+            gallery: forum.gallery,
+            post_slowmode: channel["default_thread_rate_limit_per_user"]
+                .as_u64()
+                .and_then(|seconds| u32::try_from(seconds).ok())
+                .unwrap_or_default(),
+        })
+    }
+
+    /// Adds to `body`, of `PATCH /channels/{forum}`, what changes `was`
+    /// into these.
+    pub fn changes(&self, was: &Self, body: &mut Value) {
+        if self.reaction != was.reaction {
+            body["default_reaction_emoji"] = match &self.reaction {
+                Some(Emoji::Custom { id, .. }) => {
+                    serde_json::json!({"emoji_id": id, "emoji_name": null})
+                }
+                Some(Emoji::Unicode(name)) => {
+                    serde_json::json!({"emoji_id": null, "emoji_name": name})
+                }
+                None => Value::Null,
+            };
+        }
+        if self.by_creation != was.by_creation {
+            body["default_sort_order"] = if self.by_creation { CREATION_DATE } else { 0 }.into();
+        }
+        if self.gallery != was.gallery {
+            body["default_forum_layout"] = if self.gallery { GALLERY } else { LIST }.into();
+        }
+        if self.post_slowmode != was.post_slowmode {
+            body["default_thread_rate_limit_per_user"] = self.post_slowmode.into();
+        }
+    }
 }
 
 /// A tag as a forum's settings send it: an existing one by its id, or a new
@@ -177,6 +257,8 @@ pub struct Starter {
     /// card's thumbnail needs, and whether it's a spoiler.
     pub picture: Option<String>,
     pub spoiler: bool,
+    /// What Discord marked that picture as showing.
+    pub sensitive: message::Sensitive,
 }
 
 /// How large a thumbnail BACKCORD asks for: its card shows it at 72px.
@@ -214,7 +296,7 @@ impl Starter {
                 let spoiler = file["filename"]
                     .as_str()
                     .is_some_and(|name| name.starts_with("SPOILER_"));
-                (file, spoiler)
+                (file, spoiler, message::Sensitive::of(file))
             });
         let embed = || {
             message["embeds"].as_array()?.iter().find_map(|embed| {
@@ -224,24 +306,24 @@ impl Starter {
                 } else {
                     &embed["thumbnail"]
                 };
-                picture.is_object().then_some((picture, false))
+                let marks = message::Sensitive::of(picture).or(message::Sensitive::of(embed));
+                picture.is_object().then_some((picture, false, marks))
             })
         };
-        let (picture, spoiler) = file
-            .or_else(embed)
-            .and_then(|(picture, spoiler)| {
-                Some((
-                    message::scaled_url(picture, THUMBNAIL, THUMBNAIL, false)?,
-                    spoiler,
-                ))
-            })
-            .unzip();
+        let shown = file.or_else(embed).and_then(|(picture, spoiler, marks)| {
+            let url = message::scaled_url(picture, THUMBNAIL, THUMBNAIL, false)?;
+            Some((url, spoiler, marks))
+        });
         Some(Self {
             author: recent.author,
             content: recent.content,
             reaction,
-            picture,
-            spoiler: spoiler.unwrap_or(false),
+            spoiler: shown.as_ref().is_some_and(|(_, spoiler, _)| *spoiler),
+            sensitive: shown
+                .as_ref()
+                .map(|(_, _, marks)| *marks)
+                .unwrap_or_default(),
+            picture: shown.map(|(url, ..)| url),
         })
     }
 }
@@ -279,7 +361,8 @@ mod tests {
                     "Staff",
                     Some(Emoji::Custom {
                         id: "9".into(),
-                        name: String::new()
+                        name: String::new(),
+                        animated: false,
                     }),
                     true
                 ),
@@ -292,7 +375,53 @@ mod tests {
         let media = parse(&json!({"id": "4", "type": 16, "flags": 16})).unwrap();
         assert!(media.require_tag && media.gallery);
         let tiles = parse(&json!({"id": "5", "type": 15, "default_forum_layout": 2})).unwrap();
-        assert!(tiles.gallery);
+        assert!(tiles.gallery && !tiles.match_all);
+        let all =
+            parse(&json!({"id": "6", "type": 15, "default_tag_setting": "match_all"})).unwrap();
+        assert!(all.match_all);
+    }
+
+    #[test]
+    fn a_forums_defaults_send_only_what_changed() {
+        let was = Defaults::of(&json!({
+            "id": "1", "type": 15, "default_sort_order": null, "default_forum_layout": 0,
+            "default_reaction_emoji": {"emoji_id": null, "emoji_name": "👍"},
+            "default_thread_rate_limit_per_user": 5,
+        }))
+        .unwrap();
+        assert_eq!(was.post_slowmode, 5);
+        assert!(Defaults::of(&json!({"id": "2", "type": 0})).is_none());
+        let sent = |now: &Defaults| {
+            let mut body = json!({});
+            now.changes(&was, &mut body);
+            body
+        };
+        assert_eq!(sent(&was), json!({}));
+        assert_eq!(
+            sent(&Defaults {
+                reaction: Some(Emoji::Custom {
+                    id: "9".into(),
+                    name: "idea".into(),
+                    animated: false,
+                }),
+                by_creation: true,
+                gallery: true,
+                post_slowmode: 0,
+            }),
+            json!({
+                "default_reaction_emoji": {"emoji_id": "9", "emoji_name": null},
+                "default_sort_order": 1,
+                "default_forum_layout": 2,
+                "default_thread_rate_limit_per_user": 0,
+            })
+        );
+        assert_eq!(
+            sent(&Defaults {
+                reaction: None,
+                ..was.clone()
+            }),
+            json!({"default_reaction_emoji": null})
+        );
     }
 
     #[test]
@@ -311,6 +440,7 @@ mod tests {
                 emoji: Some(Emoji::Custom {
                     id: "9".into(),
                     name: "staff".into(),
+                    animated: false,
                 }),
             },
         ]);
@@ -330,7 +460,7 @@ mod tests {
             "author": {"id": "2", "username": "bob"},
             "reactions": [
                 {"emoji": {"id": null, "name": "👀"}, "count": 2, "burst_count": 0},
-                {"emoji": {"id": "6", "name": "party"}, "count": 2, "burst_count": 1},
+                {"emoji": {"id": "6", "name": "party", "animated": true}, "count": 2, "burst_count": 1},
                 {"emoji": {"id": null, "name": "🎉"}, "count": 2, "burst_count": 0},
             ],
             "attachments": [
@@ -348,14 +478,15 @@ mod tests {
             Some((
                 Emoji::Custom {
                     id: "6".into(),
-                    name: "party".into()
+                    name: "party".into(),
+                    animated: true,
                 },
                 2
             ))
         );
         assert_eq!(
             starter.picture.as_deref(),
-            Some("https://media/cat.png?format=webp&width=144&height=72")
+            Some("https://media/cat.png?format=webp&quality=lossless&width=144&height=72")
         );
         assert!(starter.spoiler);
         let embedded = Starter::of(&json!({

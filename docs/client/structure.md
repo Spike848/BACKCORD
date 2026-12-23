@@ -27,23 +27,39 @@ iced builds the whole view again after every message and lays it out, so
 what costs is kept out of the view:
 
 - The backend's events come on its receiver, batched, as messages
-  (`app::batches`); nothing polls. Fonts the shaper wants, the control file and
+  (`app::batches`); nothing polls. Each batch says which backend it's from
+  (`backend_generation`), and `App::take_in` drops one from a backend since
+  replaced and, once the account is switched or signed out, everything the
+  old one still answers but why it ended and the logins kept: its email,
+  payment methods or people never show in the next account's window. Fonts the shaper wants, the control file and
   the window's size as it opens and is resized come as subscriptions.
 - After each batch of the backend's events, `sync.rs` takes in only what
   changed, by what the core gives to tell: the core counts changes to its
   rooms and servers (`list_changes`), to the people lists (friends,
-  requests, those blocked, pinned DMs: `people_changes`) and to the
+  requests, those blocked, pinned DMs: `people_changes`, or
+  `people_set_changes` without what friends are up to) and to the
   profile editor (`profile_editor_changes`), and shares messages and the
   profiles shown by `Arc`, so what's made of them is kept while those
-  stay the same.
+  stay the same. When only rooms or servers changed, the rail and the
+  sidebar are each made again only if something they show did
+  (`lists_seen.rs`, which compares the `Arc`s in scope and the unread
+  rooms' marks, and for the Favorites their names, order and folds and
+  their forums' unread posts; only DMs with Last Online or Streaks on are
+  made each time), and what the title, the tray and the taskbar count over
+  every room is counted once per change (`ListsSeen::totals`).
 - Lists are virtualized by hand: `widgets::Rows` holds only the rows near
   its viewport, each keyed by its id, so its widget state follows it as
   rows come and go. A message's text is laid out once, when it comes, and
-  kept with its row. The timeline's and the member list's scroll reports
+  kept with its row. The scroll reports of the timeline, the thread beside,
+  the sidebar and the member list
   go on only when they matter (`widgets::Settle`): a step well inside the
   rows built beyond the edges, an end reached or left, a new size, and the
-  last a moment after the list stops; a scrolling list reports on every
-  frame it moves, and each report builds the view again. The member list keeps the
+  last a moment after the list stops (and, under a server's banner, each
+  that fades it); a scrolling list reports on every
+  frame it moves, and each report builds the view again. So does each row
+  that passes under a still pointer, by saying it's pointed at: that waits
+  until the list has been still for 100 ms, or a press, and a row that only
+  passed says nothing. The member list keeps the
   look of each member who didn't change as the roster changes. The
   sidebar's list comes back where it was left in each place (a server, the
   DMs, the Favorites), as Discord's does, at its top in one not seen yet,
@@ -65,14 +81,26 @@ what costs is kept out of the view:
   shows it; the window's are `Pictures::players`, and the emoji picker's
   tab holds its own, so they go with the tab before the heap is given
   back. A piece of text plays the custom emoji over its spans through the
-  kit's `piece::Moving`, which `Animated` implements. They play as
-  Messages' Animate setting says (`pictures::plays`): always, never, or
-  while the window has the focus; held still, each shows its first frame.
+  kit's `piece::Moving`, which `Animated` implements. One rule says
+  whether they play, wherever they show (`mp5_animate::everywhere`, asked
+  through `pictures::plays`): always, unless Messages' Animate says
+  otherwise, Reduce motion is on or the window is minimized; held
+  still, each shows its first frame. Only a server's icon in the rail waits
+  for the pointer. `App::pictures_shown` asks for the moving version of
+  each still it names (`looks::moving_face`), so a new place that shows an
+  avatar (`Ctx::avatar`, `Ctx::face`) needs nothing more to play it. What's
+  out of view, or under a screen over the whole window (`Players::cover`),
+  asks for no frame. Past three pictures playing, frames due within 8 ms of
+  each other (16 past twelve) share a redraw. A budget covers them all
+  (`pictures/budget.rs`), looked at once a second: 16 MiB of kept frames and
+  half a second of decoding a second. Past it the small ones (up to 96
+  pixels a side) all show one frame in two, three or four at the same speed,
+  rather than some of them freezing.
 - Popups open with a motion: over 100 ms,
   eased out, the card grows from 80% of its size about its centre and the
   dim under it fades in. How long each animation takes is said in one
   place, `widgets::motion::Kind::timing`, by its kind (a popup, a
-  screen such as Settings, the rail's pill, a wheel's notch), so
+  screen such as Settings, a wheel's notch), so
   Themes' Phoenix animations (`motion::set_phoenix`) change them
   all at once; see "Themes and Performance" in `docs/themes.md`. The root keeps which popups are open and when
   each was first drawn (`app::layers::Opening`, compared as a mask of the
@@ -82,8 +110,25 @@ what costs is kept out of the view:
   says how far open it is to the `grow` round the card (in `dialog`,
   `panel`, `sheet::backdrop` and the placed cards and popovers) and to the
   dim (`controls::dimmed`). No message is sent and no view built for a
-  frame of it. Which layers open so is `Layer::moves`; menus, the picker
-  and the viewer open at once.
+  frame of it. Which layers open so is `Layer::moves`; the picker and the
+  viewer move only with Phoenix animations, and menus unless Animate
+  menus and pages is off.
+- The rest that closes is gone from the view at once; with Phoenix
+  animations its last drawing fades out over the window
+  (`widgets/ghost.rs`: `App::popup` wraps each layer in `leaves`, and
+  `ghost::host` round the window's content finds at each frame which ones
+  the view no longer has). It takes no input and keeps no state, and is let
+  go of after 110 to 180 ms. A drawing is a copy of all that's in it, so while
+  frames follow each other it's taken every 100 ms at most, once more
+  120 ms after they stop, and in the frame after a press (`ghost::Turn`).
+  App Lock shutting, the window closing and an account left let go of them
+  all (`ghost::forget`), so none fades out over what comes next.
+- What comes in on its own (`widgets/come.rs`) is a wrapper too: a card's
+  parts (`Arrivals`, kept with the profile shown), a picture first seen
+  (`reveal`, asked for with `Shot::comes`), what's new in the timeline
+  (`enters`, with `timeline/fresh.rs` finding it), and what mounts
+  (`appear`). It asks for redraws only while it moves. The tests turn all
+  of it off (`set_arrivals`), as they look at one frame.
 - Settings and a server tag's card close the same way backwards: their
   screen says it's drawn going (`Closes::LEAVES`), so its slot keeps it
   once its close has run (`Slot::leaving`), and the view draws it in
@@ -184,6 +229,35 @@ What's open is one list, `app::layers::LAYERS`: the first open layer that takes
 the keys has them (a dialog, settings, the menu), Escape that nothing took
 closes the first open one that closes on it, and while one with a field
 that keeps Escape is open, the window takes a captured Escape too.
+
+Tab and Shift+Tab go among the fields of the topmost dialog, screen of
+settings or popup over them, round from the last to the first, and never to
+one behind it (`app/focus.rs`): what's topmost is read off the widgets as
+they're drawn, each dialog beginning with its dimmed layer. So a dialog made
+with `dialog::dialog`, `dialog::panel` or `sheet::backdrop` needs nothing
+more than its `Layer` in `field_keeps_escape`; a multi-line `Field` in one
+passes Tab on (`focus::passes_tab`).
+
+Buttons, switches, dropdowns, sliders and rows of choices are among those
+fields: `widgets::press` wraps each with its words and its `Role`, draws the
+ring while the keys are on it, and has Space and Enter press it (the arrows,
+in a slider or a row of choices). The kit's own come wrapped; a plain
+`button` of iced's takes `press::key_button` round it, or Tab passes it by.
+The account's popover and a profile card are such places too: each begins with
+the container `popover::POPUP` names, and its `Layer` is in `tabs_fields`.
+The mouse never gives one the keys, and a press of it takes them away. One
+pressed with a key has them again once what it opened closes.
+
+In the window itself F6 and Shift+F6 (`focus::next_place`) go among its
+parts: the servers, the channels, the messages, the composer and the
+members, those that show (`focus::list_shown`: not the servers in Focus
+View). The channels' rows are the Terminal theme's top rows and Messenger
+Skin's buddies as well. Up and Down step through a list's rows
+(`Role::Row`), Enter opens one and Escape goes back to the composer.
+
+`LAYERS` (`app/layers.rs`) says who has the keys and Escape first. What
+`app/view.rs` draws over a screen of settings comes before it there, which a
+test holds.
 
 ## Screens
 

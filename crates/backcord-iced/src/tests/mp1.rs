@@ -220,6 +220,7 @@ fn auto_spoiler_marks_the_pictures_attached_and_leaves_the_rest() {
 #[test]
 fn embed_and_animation_commands_rewrite_what_enter_sends() {
     let (mut app, _folder) = in_general();
+    app.client.gone = true;
     let send = |app: &mut App, text: &str| -> Vec<String> {
         crate::composer::replace_text(
             app,

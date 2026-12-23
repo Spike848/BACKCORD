@@ -41,6 +41,9 @@ parts in `service/`: `tracker.rs` keeps the account's servers, voice, DMs,
 friends and settings current from gateway events, `publisher.rs` sends out
 snapshots of it, and `member_lists.rs` keeps the member lists beside
 channels. The service publishes an `Arc<Snapshot>` on a watch channel;
+at most one goes each 16 ms, or each 250 ms while the window is minimized or
+in the tray and only a server's unread marks or member counts changed
+(`Publisher::counted`): notifications, calls, DMs and all else keep their pace.
 `crates/backcord-core/src/discord_text.rs` receives it and passes it on as
 `Event::Discord`, which `show_snapshot` in `application/discord_account.rs`
 applies. `discord.rs` turns a snapshot into rooms and servers, making again
@@ -53,6 +56,13 @@ the conversation view, which `video_player.rs` plays in the stream worker.
 reads video files, `encode.rs` encodes Go Live and the camera, and
 `decode.rs` decodes a watched stream, each through C in `native/*.c`.
 `audio_io.rs` and `audio_io/` are BACKCORD's own sound devices.
+`preview_worker.rs` reads a PDF, Office, ZIP, SVG, BMP, ICO or TIFF file's
+preview in a child process, `backcord --preview-worker`, which ends after one file
+or 30 s. `confine.rs` holds what workers may use: 2 GB for a preview, with
+low integrity on Windows; there, 4 GB and no other process for a worker that
+plays a video or watches a stream. BACKCORD reads at most 64 MB for one line of
+a worker's reports (`LONGEST_REPORT`), past which it takes them for ended.
+`decode_limits.rs` has the size limits of pictures.
 
 `vendor/` holds iced's two renderers and cosmic-text, patched, webrtc-sys,
 matrix-rtc-livekit, davey and tungstenite, plus x264's and FFmpeg's C source; see
@@ -110,8 +120,8 @@ Discord and Matrix download and decode previews for those items and release
 distant decoded handles. A report goes out at once after a quiet spell and at most every 50 ms
 while the view moves; reports reject old rooms,
 and refresh when temporary message ids become server event ids even if the
-row count stays the same. Discord's recent channels share an 8 MiB LRU cache
-of decoded preview pixels; closing a channel clears its own preview handles
+row count stays the same. Discord's recent channels share an LRU cache
+of decoded preview pixels, 8 MiB and up to 48 MiB on sharper displays; closing a channel clears its own preview handles
 and the remembered application's handles. Active rows can hold additional
 images outside the cache budget.
 
@@ -125,15 +135,23 @@ over. A picture drawn at another size is copied once: by the view itself
 when it's an avatar or emoji (256 across or less), else on the fitter's
 thread. Until the copy comes, its place shows what the last view drew of
 the picture, stretched, as after a zoom step or a resize, so no picture
-goes bare for a frame; a picture drawn for the first time shows its
-ground. A moving picture drawn at a new size likewise shows the frame it
-was at until its player at that size has one. A moving picture decodes only its first
+goes bare for a frame; one drawn for the first time shows the picture itself
+where it has its place's shape, else its placeholder. A moving picture drawn at a new size likewise shows the frame it
+was at until its player at that size has one. Moving pictures' frames decode on
+at most four threads they share (`pictures/decoding.rs`), two to six ahead of
+the one showing, the picture nearest running out first; a pass of 1 MiB or less
+(6 MiB in the Shop) is kept as drawn and replayed without decoding, within a
+bound for all of them (`Room` in `pictures.rs`). Frames are made at the
+display's pixels where the picture has them. A moving picture decodes only its first
 frame before it shows: a GIF's, PNG's or WebP's timings come from its frames' headers, a
 video's (a Tenor GIF's MP4) from its packets (`video.c`'s `backcord_video_times`). A GIF
 that plays from a video shows its still while the video downloads, as Discord's poster does. `perf.rs` logs
 the copies the view made and how long they took. The pointer coming onto an
-image in the timeline fetches it at viewing size for the viewer, one at a
-time, so a click opens it at once. A one-second timer releases animation decoders and their
+image in the timeline and resting there a moment (`AHEAD_WAIT`) fetches it at
+viewing size for the viewer, one at a time, so a click opens it at once; the
+pointer moving to another calls it off, and a click before it came waits for
+it rather than downloading it twice. An original (Original Images) isn't
+fetched ahead of the first click. A one-second timer releases animation decoders and their
 last frames after they stop being used, and stops itself when no decoders
 need checking.
 

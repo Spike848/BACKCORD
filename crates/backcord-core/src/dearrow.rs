@@ -150,7 +150,7 @@ fn run(asks: mpsc::Receiver<String>) {
         Ok(runtime) => runtime,
         Err(error) => return tracing::warn!(%error, "DeArrow can't start"),
     };
-    let client = reqwest::Client::builder()
+    let client = backcord_discord::net::https_client()
         .user_agent(concat!("BACKCORD/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(10))
         .build();

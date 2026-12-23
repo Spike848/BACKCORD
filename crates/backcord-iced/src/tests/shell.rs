@@ -79,6 +79,103 @@ fn closing_with_a_tray_drops_the_window_and_the_tray_brings_it_back() {
     );
 }
 
+#[test]
+fn a_lost_gpu_makes_the_windows_again_and_the_call_goes_on() {
+    use crate::shell::{Back, Lost};
+    let (mut app, _folder) = preview();
+    with_tray(&mut app, true);
+    let first = app.shell.window.expect("the window");
+    let _ = app.open_settings(Section::Advanced);
+    let in_call = app.client.state().voice.active();
+    app.shell.minimized = true;
+    app.shell.focused = false;
+    app.shell.size = Some(iced::Size::new(900.0, 700.0));
+    app.shell.frame = iced::Size::ZERO;
+    heard(&mut app, Heard::GpuLost);
+    assert_eq!(app.shell.window, Some(first), "a moment for the driver");
+    let _ = app.update(Message::Shell(Event::CloseLost));
+    assert!(app.shell.window.is_none(), "closed, so the GPU is let go");
+    assert_eq!(
+        app.shell.size,
+        Some(iced::Size::new(900.0, 700.0)),
+        "minimized, it keeps the size it had"
+    );
+    assert_eq!(
+        app.shell.lost,
+        Some(Lost {
+            main: true,
+            minimized: true,
+            ..Lost::default()
+        })
+    );
+    let _ = app.update(Message::Shell(Event::OpenLost));
+    assert_eq!(app.shell.lost, None);
+    let id = app.shell.window.expect("a window");
+    assert_ne!(id, first, "a new one");
+    let back = Back {
+        minimized: true,
+        focused: false,
+    };
+    assert_eq!(app.shell.back, Some(back));
+    let _ = app.update(Message::Shell(Event::Opened(id)));
+    assert!(!app.shell.focused, "minimized, nobody looks at it");
+    assert_eq!(app.shell.back, None);
+    assert!(app.win.settings.is_open(), "Settings stay");
+    assert_eq!(app.client.state().voice.active(), in_call);
+}
+
+#[test]
+fn a_gpu_lost_in_the_tray_opens_no_window() {
+    let (mut app, _folder) = preview();
+    with_tray(&mut app, true);
+    app.shell.window = None;
+    let _ = app.update(Message::Shell(Event::CloseLost));
+    let _ = app.update(Message::Shell(Event::OpenLost));
+    assert!(app.shell.window.is_none());
+}
+
+#[test]
+fn a_window_asked_for_while_the_card_is_away_opens_once_its_back() {
+    let (mut app, _folder) = preview();
+    with_tray(&mut app, true);
+    app.shell.window = None;
+    let _ = app.update(Message::Shell(Event::CloseLost));
+    let _ = app.open_window();
+    assert!(app.shell.window.is_none(), "no card to open it on yet");
+    let _ = app.update(Message::Shell(Event::OpenLost));
+    assert!(app.shell.window.is_some());
+    let id = app.shell.window.expect("the window");
+    let _ = app.update(Message::Shell(Event::Opened(id)));
+    assert!(app.shell.focused);
+}
+
+#[test]
+fn a_window_brought_back_isnt_long_minimized() {
+    let (mut app, _folder) = preview();
+    let _ = app.update(Message::Shell(Event::Resized(iced::Size::ZERO)));
+    let sized = app.shell.sized;
+    assert!(app.long_minimized(sized));
+    let size = iced::Size::new(900.0, 700.0);
+    let _ = app.update(Message::Shell(Event::Resized(size)));
+    assert!(!app.long_minimized(sized));
+    // Minimized again, the first time's wait says nothing of it.
+    let _ = app.update(Message::Shell(Event::Resized(iced::Size::ZERO)));
+    assert!(!app.long_minimized(sized));
+}
+
+#[test]
+fn a_window_on_another_display_has_its_own_scale() {
+    let (mut app, _folder) = preview();
+    app.shell.display_scale = Some(1.0);
+    app.shell.monitor_scale = None;
+    app.shell.zoom = 1.0;
+    let near = |a: f32, b: f32| (a - b).abs() < 0.001;
+    assert!(near(app.scale_in(None), app.device_scale()));
+    assert!(near(app.scale_in(Some(1.5)), 1.5));
+    app.shell.zoom = 1.25;
+    assert!(near(app.scale_in(Some(2.0)), 2.5));
+}
+
 /// A theme being edited in Appearance, a colour changed: what the window
 /// shows until it's saved or cancelled; and the colour it had.
 fn editing_a_theme(app: &mut App) -> iced::Color {
@@ -387,7 +484,7 @@ fn ctrl_and_the_wheel_zoom_and_nothing_scrolls() {
 }
 
 #[test]
-fn nobody_using_backcord_holds_pictures_still_until_they_are_back() {
+fn pictures_play_while_nobody_uses_backcord_but_not_with_reduce_motion() {
     use std::sync::atomic::Ordering;
 
     use crate::away::{Event as Away, LAST_USE, QUIET};
@@ -398,16 +495,22 @@ fn nobody_using_backcord_holds_pictures_still_until_they_are_back() {
     LAST_USE.store(super::now_ms(), Ordering::Relaxed);
     let _ = app.update(Message::Away(Away::Check));
     assert!(!app.away.inactive);
-    // Quiet for longer than QUIET: Discord hears, and pictures hold still
-    // whatever Animate says.
+    // Quiet for longer than QUIET: Discord hears, and pictures play on, as
+    // in Discord, which stops them only out of focus.
     let quiet = super::now_ms() - QUIET.as_millis() as u64 - 1000;
     LAST_USE.store(quiet, Ordering::Relaxed);
     let _ = app.update(Message::Away(Away::Check));
     assert!(app.away.inactive);
-    assert!(!crate::pictures::plays(&app));
+    assert!(crate::pictures::plays(&app));
     let _ = app.update(Message::Away(Away::Used));
     assert!(!app.away.inactive);
+    app.layout.prefs.animate = crate::layout::Animate::Focused;
     assert!(crate::pictures::plays(&app));
+    app.shell.focused = false;
+    assert!(!crate::pictures::plays(&app));
+    app.shell.focused = true;
+    app.layout.prefs.reduce_motion = Some(true);
+    assert!(!crate::pictures::plays(&app));
 }
 
 #[test]
@@ -1237,14 +1340,67 @@ struct Noted {
     read: Arc<Mutex<Vec<String>>>,
 }
 
+/// What [`Noted`] was told of all notifications, in place of a conversation.
+const CLEARED: &str = "everything";
+
 impl crate::desktop::Notifier for Noted {
-    fn show(&self, alert: backcord_core::chat::Alert, _text: bool) {
+    fn show(&self, alert: backcord_core::chat::Alert, _text: bool, _long: bool) {
         self.shown.lock().expect("shown").push(alert.title);
     }
 
     fn read(&self, room: &str) {
         self.read.lock().expect("read").push(room.to_owned());
     }
+
+    fn rung(&self, room: &str) {
+        self.read.lock().expect("read").push(format!("call {room}"));
+    }
+
+    fn clear(&self) {
+        self.read.lock().expect("read").push(CLEARED.to_owned());
+    }
+}
+
+#[test]
+fn the_taskbars_menu_names_the_latest_dms_and_none_while_they_hide() {
+    use crate::jump_list::places;
+    let (app, _folder) = preview();
+    let state = app.client.state();
+    let latest = places(state, &[], true);
+    assert!(latest.contains(&"riley"));
+    assert!(places(state, &[], false).is_empty(), "with none opened too");
+    let visited = ["games".to_owned()];
+    let after = places(state, &visited, true);
+    assert_eq!(after[0], "games");
+    assert_ne!(after, latest, "so the menu is written again");
+}
+
+#[test]
+fn automatic_lets_go_of_the_zoom_chosen_by_hand() {
+    let (mut app, _folder) = preview();
+    let _ = app.update(Message::Shell(Event::ZoomStep(
+        backcord_core::zoom::Step::Out,
+    )));
+    assert!(app.layout.zoom.is_some());
+    let _ = app.update(Message::Shell(Event::ZoomAutomatic));
+    assert_eq!(app.layout.zoom, None);
+    assert_eq!(app.shell.zoom, crate::access::system_zoom());
+}
+
+#[test]
+fn the_test_notification_shows_with_notifications_off_and_says_how_it_went() {
+    use crate::settings::NoticeTest;
+    let (mut app, _folder) = preview();
+    let _ = app.open_settings(Section::Notifications);
+    let went = |app: &App| app.win.settings.get().and_then(|open| open.notice_test);
+    app.shell.notifier = None;
+    let _ = app.update(Message::Shell(Event::TestNotification));
+    assert_eq!(went(&app), Some(NoticeTest::Missing));
+    let (shown, _read) = noted(&mut app);
+    app.layout.prefs.notifications = Some(false);
+    let _ = app.update(Message::Shell(Event::TestNotification));
+    assert_eq!(went(&app), Some(NoticeTest::Sent));
+    assert_eq!(*shown.lock().expect("shown"), ["BACKCORD"]);
 }
 
 /// What a [`Noted`] keeps, shared with the test.
@@ -1302,6 +1458,77 @@ fn a_conversations_notification_goes_once_it_is_read() {
     });
     assert_eq!(*read.lock().expect("read"), ["riley"]);
     assert!(app.shell.notified.is_empty());
+}
+
+/// A ringing call's notification stays while it rings, and goes as it's
+/// answered elsewhere or given up.
+#[test]
+fn a_calls_notification_goes_once_it_stops_ringing() {
+    let (mut app, _folder) = preview();
+    let (shown, read) = noted(&mut app);
+    app.shell.focused = false;
+    let ring = |app: &mut App, rings: bool| {
+        change(app, |state| {
+            for room in state.rooms.iter_mut().filter(|room| room.id == "riley") {
+                Arc::make_mut(room).incoming = rings;
+            }
+        });
+    };
+    ring(&mut app, true);
+    let _ = app.alert(backcord_core::chat::Alert {
+        call: true,
+        ..message_alert("riley")
+    });
+    assert_eq!(*shown.lock().expect("shown"), ["Riley"]);
+    let _ = app.sync();
+    assert!(read.lock().expect("read").is_empty(), "it rings");
+    ring(&mut app, false);
+    assert_eq!(*read.lock().expect("read"), ["call riley"]);
+    assert!(app.shell.rung.is_empty());
+}
+
+/// App Lock takes every notification away, a call's and a friend request's
+/// with their names too, and the cards in the window.
+#[test]
+fn app_lock_takes_every_notification_away() {
+    let (mut app, _folder) = preview();
+    let (_shown, read) = noted(&mut app);
+    app.shell.window = Some(window::Id::unique());
+    app.shell.focused = true;
+    change(&mut app, |state| state.selected = Some("games".into()));
+    app.client.notify(message_alert("riley"));
+    let _ = app.shell_sync();
+    assert_eq!(app.shell.notices.rooms(), ["riley"]);
+    app.layout.prefs.app_lock = Some(true);
+    app.layout.prefs.app_lock_password_hash = backcord_core::security::lock_hash("open sesame");
+    let _ = app.update(Message::AppLock(crate::app_lock::Event::LockNow));
+    assert!(app.lock.locked);
+    assert!(app.shell.notices.rooms().is_empty());
+    assert!(read.lock().expect("read").contains(&CLEARED.to_owned()));
+}
+
+/// The account left takes its notifications with it: their buttons would
+/// answer as the next one.
+#[test]
+fn an_account_left_takes_its_notifications_with_it() {
+    let (mut app, _folder) = preview();
+    let (_shown, read) = noted(&mut app);
+    app.shell.window = Some(window::Id::unique());
+    app.shell.focused = true;
+    change(&mut app, |state| state.selected = Some("games".into()));
+    app.client.notify(message_alert("riley"));
+    let _ = app.shell_sync();
+    assert_eq!(app.shell.notices.rooms(), ["riley"]);
+    let generation = app.backend_generation;
+    app.take_in(
+        generation,
+        vec![backcord_core::chat::Event::AccountSwitched {
+            restart: false,
+            failed: None,
+        }],
+    );
+    assert!(app.shell.notices.rooms().is_empty());
+    assert!(read.lock().expect("read").contains(&CLEARED.to_owned()));
 }
 
 #[test]
@@ -1412,10 +1639,11 @@ fn a_call_left_alone_is_left_after_the_time_chosen() {
     assert_eq!(app.shell.alone, None);
 }
 
-/// Game Mode holds moving pictures still while a game plays and BACKCORD
-/// isn't in front, unless it's turned off.
+/// Game Mode slows moving pictures while a game plays and BACKCORD isn't in
+/// front, and never holds them still: this account's own shown activity
+/// turned it on, and froze every avatar behind another window.
 #[test]
-fn game_mode_holds_animations_while_a_game_plays_behind() {
+fn game_mode_slows_animations_while_a_game_plays_behind() {
     let (mut app, _folder) = preview();
     app.layout.prefs.animate = crate::layout::Animate::Always;
     app.shell.focused = false;
@@ -1427,11 +1655,62 @@ fn game_mode_holds_animations_while_a_game_plays_behind() {
         });
     });
     assert!(crate::pictures::game_mode(&app));
-    assert!(!crate::pictures::plays(&app));
+    assert!(crate::pictures::plays(&app));
     app.shell.focused = true;
-    assert!(crate::pictures::plays(&app), "in front, it lifts");
+    assert!(!crate::pictures::game_mode(&app), "in front, it lifts");
     app.shell.focused = false;
     app.layout.prefs.game_mode = Some(false);
-    assert!(crate::pictures::plays(&app));
+    assert!(!crate::pictures::game_mode(&app));
     backcord_iced_kit::widgets::set_game_mode(false);
+}
+
+/// A network that keeps BACKCORD from Discord is told of over the
+/// conversation, with Reconnect; Discord out of reach otherwise isn't.
+#[test]
+fn a_network_without_the_internet_is_told_of_until_its_back() {
+    use backcord_core::discord::{OFFLINE, SIGN_IN};
+    let (mut app, _folder) = super::server::discord_server(0, |_, _| {});
+    let say = |app: &mut App, online: bool, words: &str| {
+        change(app, |state| {
+            state.preview = false;
+            state.online = online;
+            state.account_status = Some(words.to_owned());
+        });
+    };
+    say(&mut app, false, "Can't reach Discord. Reconnecting...");
+    assert_eq!(crate::banners::offline(app.client.state()), None);
+    say(&mut app, false, OFFLINE);
+    assert_eq!(crate::banners::offline(app.client.state()), Some(OFFLINE));
+    assert!(shows(&app, OFFLINE));
+    assert!(shows(&app, "Reconnect"));
+    assert!(!shows(&app, "Open sign-in page"));
+    say(&mut app, false, SIGN_IN);
+    assert!(shows(&app, "Open sign-in page"));
+    say(&mut app, true, "Online");
+    assert_eq!(crate::banners::offline(app.client.state()), None);
+}
+
+/// An update that's ready during a call waits for its end, and says so once.
+#[test]
+fn an_update_ready_during_a_call_waits_for_its_end() {
+    use backcord_core::{application::Action, voice};
+    let (mut app, _folder) = preview();
+    assert!(!crate::updates::waits_for_call(&mut app), "no call");
+    app.client.dispatch(Action::SelectRoom("lounge".into()));
+    let _ = app.sync();
+    assert!(crate::updates::waits_for_call(&mut app));
+    assert_eq!(
+        app.client.state().notice.as_deref(),
+        Some(crate::updates::AFTER_CALL)
+    );
+    app.client.dispatch(Action::DismissNotice);
+    assert!(crate::updates::waits_for_call(&mut app));
+    assert_eq!(app.client.state().notice, None, "said once");
+    let _ = app.settle();
+    assert!(app.update_waits, "still in the call");
+    change(&mut app, |state| {
+        state.voice.phase = voice::Phase::Disconnected;
+    });
+    let _ = app.settle();
+    assert!(!app.update_waits, "it goes on");
 }

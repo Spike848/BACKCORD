@@ -283,7 +283,7 @@ impl Henchmen {
                         tag: read.tag,
                         tags: read.tags,
                     })
-                    .map_err(|error| format!("{error:#}"));
+                    .map_err(|error| super::in_words(&error));
                     let _ = sent.send(Event::Henchmen(HenchAnswer::Profile { account, result }));
                 });
             }
@@ -309,7 +309,7 @@ impl Henchmen {
                             error = format!("{error:#}"),
                             "a henchman's profile didn't change"
                         );
-                        format!("{error:#}")
+                        error.to_string()
                     });
                     let _ = sent.send(Event::Henchmen(HenchAnswer::Saved { account, result }));
                 });
@@ -403,8 +403,8 @@ impl Henchmen {
                                 .await;
                             }
                             Err(error) => {
-                                say(crate::badge_farm::AltNote::Ended(Some(format!(
-                                    "{error:#}"
+                                say(crate::badge_farm::AltNote::Ended(Some(super::in_words(
+                                    &error,
                                 ))));
                             }
                         }

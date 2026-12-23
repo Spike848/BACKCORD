@@ -196,7 +196,7 @@ pub fn friend_date(prefs: &Prefs, since: Option<u64>) -> String {
             if is_on(prefs, Mp4::SortFriendsByDate)
                 && text(prefs, FRIENDS_DATES_HIDDEN).is_empty() =>
         {
-            backcord_core::clock::profile_day(since / 1000)
+            backcord_iced_kit::i18n::t(backcord_core::clock::profile_day(since / 1000))
         }
         _ => String::new(),
     }

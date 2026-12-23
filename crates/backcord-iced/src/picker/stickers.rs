@@ -71,6 +71,19 @@ impl Stickers {
         self.grid.sections.get(index).map(|section| section.top)
     }
 
+    /// Where an arrow key goes from `from`, and how far the grid scrolls
+    /// to show it.
+    pub(super) fn step(
+        &self,
+        from: Option<usize>,
+        way: kit::Way,
+        scroll: kit::Scroll,
+    ) -> (Option<usize>, Option<f32>) {
+        let takes = |item: &Item| matches!(item, Item::Sticker { .. });
+        let to = self.grid.step(from, way, scroll, false, takes);
+        (to, to.and_then(|to| self.grid.reveal(to, scroll)))
+    }
+
     /// The collection id of the rail's section at `index`.
     pub fn section_id(&self, index: usize) -> Option<&str> {
         self.ids.get(index).map(String::as_str)
@@ -222,6 +235,7 @@ impl Picker {
         tab.headings = headings;
         tab.ids = ids;
         picker.hover = None;
+        picker.keyed = None;
     }
 
     /// Tells the core the pictures of the tiles in sight, and the packs'
@@ -276,8 +290,12 @@ impl Picker {
         self.ask_close(cx)
     }
 
-    /// Enter sends the first sticker the search shows.
+    /// Enter sends the first sticker the search shows; nothing without a
+    /// search.
     pub(super) fn sticker_first(&self, cx: &mut Cx<'_>) -> Task<Message> {
+        if self.field.text().trim().is_empty() {
+            return Task::none();
+        }
         let first = Some(self).and_then(|picker| {
             picker
                 .stickers
@@ -312,7 +330,7 @@ impl<'a> View<'a> {
                 .glyph(Icon::Clock, size, self.cx.look.theme.secondary)
                 .boxed(side)
                 .into(),
-            Mark::Icon(url) => match self.cx.picture(url, size, size, true) {
+            Mark::Icon(url) => match self.cx.sharp_picture(url, size, true) {
                 Some(handle) => Pic::square(handle, side).into(),
                 None => Space::new().width(side).height(side).into(),
             },
@@ -339,6 +357,7 @@ impl<'a> View<'a> {
         let field = kit::search(
             &picker.field,
             backcord_iced_kit::i18n::tr("Find the perfect sticker"),
+            picker.keyed.is_some(),
             theme,
         );
         let rail = kit::rail(
@@ -378,6 +397,7 @@ impl<'a> View<'a> {
                             Shot::new(shown, Size::new(TILE, TILE))
                                 .fit(Fit::Contain)
                                 .bare()
+                                .comes_after(&("sticker", picture), index)
                         )
                     ];
                     if !usable {
@@ -396,14 +416,17 @@ impl<'a> View<'a> {
                             4.0,
                         ));
                     }
-                    let tile = button(face)
+                    let tile = button(crate::widgets::come::swell(face, 1.06))
                         .padding(0)
                         .width(TILE)
                         .height(TILE)
                         .on_press_maybe(usable.then_some(Message::Picker(Event::Pick(index))))
                         .style(lit_style(None, hover, 8.0));
                     let mut layers = stack![tile];
-                    if picker.hover == Some(index) {
+                    if picker.keyed == Some(index) {
+                        layers = layers.push(kit::ring(8.0, theme));
+                    }
+                    if picker.pointed() == Some(index) {
                         layers = layers.push(kit::pinned(
                             kit::star(
                                 self.cx.look,
@@ -441,7 +464,7 @@ impl<'a> View<'a> {
             kit::grid(rows, theme)
         };
         let pointed = picker
-            .hover
+            .pointed()
             .and_then(|index| match &tab.grid.tiles.get(index)?.item {
                 // Another server's, where the channel turns them off: why
                 // it's locked, in Discord's words.

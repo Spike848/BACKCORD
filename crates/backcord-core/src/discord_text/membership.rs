@@ -68,7 +68,11 @@ pub(super) fn command(
                 let _ = events.send(Event::MemberFormSent { server, result });
             });
         }
-        DiscordCommand::AnswerOnboarding { server, chosen } => {
+        DiscordCommand::AnswerOnboarding {
+            server,
+            chosen,
+            follow,
+        } => {
             let (Ok(discord), Some(guild)) = (discord, discord::parse_server(&server)) else {
                 let _ = events.send(Event::OnboardingAnswered {
                     server,
@@ -85,6 +89,16 @@ pub(super) fn command(
                         tracing::warn!(error = format!("{error:#}"), "could not answer onboarding");
                         format!("Discord didn't take your answers: {error}")
                     });
+                // The answers count even when the list can't follow them.
+                if result.is_ok()
+                    && let Some((flags, follow)) = follow
+                    && let Err(error) = discord.show_all_channels(&guild, flags, &follow).await
+                {
+                    tracing::warn!(
+                        error = format!("{error:#}"),
+                        "could not follow the onboarding's channels"
+                    );
+                }
                 let _ = events.send(Event::OnboardingAnswered { server, result });
             });
         }
@@ -132,12 +146,65 @@ pub(super) fn command(
                         );
                         format!("Discord didn't send the Server Guide: {error}")
                     });
-                let _ = events.send(Event::ServerGuide { server, result });
+                // The guide shows at once with those of its authors already
+                // known, then again with the rest once Discord names them.
+                let Ok(Some(mut guide)) = result else {
+                    let _ = events.send(Event::ServerGuide { server, result });
+                    return;
+                };
+                let authors: Vec<String> = std::mem::take(&mut guide.authors)
+                    .into_iter()
+                    .map(|author| author.id)
+                    .collect();
+                guide.authors = named(&discord, &guild, &authors);
+                let missing = guide.authors.len() < authors.len();
+                let _ = events.send(Event::ServerGuide {
+                    server: server.clone(),
+                    result: Ok(Some(guide.clone())),
+                });
+                if missing {
+                    discord.learn_members(&guild, &authors).await;
+                    guide.authors = named(&discord, &guild, &authors);
+                    let _ = events.send(Event::ServerGuide {
+                        server,
+                        result: Ok(Some(guide)),
+                    });
+                }
+            });
+        }
+        DiscordCommand::GuideTaskDone { server, channel } => {
+            let (Ok(discord), Some(guild)) = (discord, discord::parse_server(&server)) else {
+                return None;
+            };
+            let (discord, guild) = (discord.clone(), guild.to_owned());
+            tokio::spawn(async move {
+                // The guide shows it to do again the next time it opens.
+                if let Err(error) = discord.complete_guide_task(&guild, &channel).await {
+                    tracing::warn!(
+                        error = format!("{error:#}"),
+                        "could not mark a Server Guide's task done"
+                    );
+                }
             });
         }
         other => return Some(Command::Discord(other)),
     }
     None
+}
+
+/// Those of `users` whose names in a server are known.
+fn named(discord: &Discord, guild: &str, users: &[String]) -> Vec<crate::chat::RoleMember> {
+    users
+        .iter()
+        .filter_map(|user| {
+            Some(crate::chat::RoleMember {
+                name: discord.name(guild, user)?,
+                username: discord.username(user),
+                avatar: discord.avatar(Some(guild), user),
+                id: user.clone(),
+            })
+        })
+        .collect()
 }
 
 fn answer(answer: MemberAnswer) -> gate::Answer {
@@ -205,5 +272,10 @@ fn membership(form: Option<gate::Form>, onboarding: gate::Onboarding) -> Members
             })
             .collect(),
         chosen: onboarding.chosen,
+        defaults: if onboarding.enabled {
+            onboarding.defaults
+        } else {
+            vec![]
+        },
     }
 }

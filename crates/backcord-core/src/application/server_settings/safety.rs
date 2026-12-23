@@ -1,6 +1,7 @@
 //! Safety Setup: what members must have done before they may talk, whose
-//! images Discord filters, and whether moderators need two-factor
-//! authentication, and where Activity Alerts go. As in Discord's client,
+//! images Discord filters, whether moderators need two-factor
+//! authentication, whether pruning is left to administrators, and where
+//! Activity Alerts go. As in Discord's client,
 //! each choice is saved as it's made, without the bar: with `PATCH
 //! /guilds/{id}`, but the two-factor rule with `POST /guilds/{id}/mfa`.
 
@@ -11,8 +12,13 @@ pub const HIGHEST_VERIFICATION: u8 = 4;
 /// The explicit content filter's widest, everyone's images.
 pub const FILTER_ALL: u8 = 2;
 
-/// The feature that turns a server's Activity Alerts off.
+/// The features that say whether Activity Alerts are on: a Community
+/// server has them unless it turned them off, another once it turned them
+/// on.
 const ALERTS_OFF: &str = "RAID_ALERTS_DISABLED";
+const ALERTS_ON: &str = "NON_COMMUNITY_RAID_ALERTS";
+/// The feature that leaves pruning members to administrators.
+const PRUNE_ADMINS: &str = "PRUNE_REQUIRES_ADMIN";
 
 /// A choice on Safety Setup.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +33,8 @@ pub enum SafetyChoice {
     ActivityAlerts(bool),
     /// The text channel Activity Alerts go to, by its Discord id.
     AlertsChannel(String),
+    /// Only administrators and the owner may prune members.
+    PruneAdmins(bool),
 }
 
 /// Who may change whether moderators need two-factor authentication, as
@@ -47,6 +55,9 @@ pub struct SafetyPage {
     /// What Discord has.
     pub settings: GuildSettings,
     pub choosing: Option<SafetyChoice>,
+    /// How many of AutoMod's rules are on and how many it could have, for a
+    /// Community server's checklist; none until Discord sends them.
+    pub automod: Option<(usize, usize)>,
 }
 
 impl SafetyPage {
@@ -54,6 +65,7 @@ impl SafetyPage {
         Self {
             settings,
             choosing: None,
+            automod: None,
         }
     }
 
@@ -84,20 +96,51 @@ impl SafetyPage {
         }
     }
 
-    /// Whether Activity Alerts are on: they have a channel and the server
-    /// hasn't turned them off.
+    /// Whether Activity Alerts are on, as the server's features say.
     pub fn activity_alerts(&self) -> bool {
         match self.choosing {
             Some(SafetyChoice::ActivityAlerts(on)) => on,
-            _ => self.settings.safety_alerts_channel.is_some() && !self.settings.has(ALERTS_OFF),
+            _ if self.community() => !self.settings.has(ALERTS_OFF),
+            _ => self.settings.has(ALERTS_ON),
         }
     }
 
-    /// The channel Activity Alerts go to, by its Discord id.
+    /// The channel Activity Alerts go to, by its Discord id: a Community
+    /// server's own updates channel until it chooses one.
     pub fn alerts_channel(&self) -> Option<&str> {
+        let settings = &self.settings;
         match &self.choosing {
             Some(SafetyChoice::AlertsChannel(channel)) => Some(channel),
-            _ => self.settings.safety_alerts_channel.as_deref(),
+            _ => settings
+                .safety_alerts_channel
+                .as_deref()
+                .or(settings.updates_channel.as_deref()),
+        }
+    }
+
+    /// Whether only administrators and the owner may prune members.
+    pub fn prune_admins(&self) -> bool {
+        match self.choosing {
+            Some(SafetyChoice::PruneAdmins(on)) => on,
+            _ => self.settings.has(PRUNE_ADMINS),
+        }
+    }
+
+    /// The server's features with `feature` put on or taken off.
+    fn features(&self, feature: &str, on: bool) -> ServerSettingsChange {
+        let mut features: Vec<String> = self
+            .settings
+            .features
+            .iter()
+            .filter(|known| *known != feature)
+            .cloned()
+            .collect();
+        if on {
+            features.push(feature.to_owned());
+        }
+        ServerSettingsChange::SafetyFeatures {
+            features: Some(features),
+            channel: None,
         }
     }
 
@@ -170,27 +213,24 @@ impl SafetyPage {
             // Turning them on takes a channel first, as Discord's client
             // says: "Select a channel to turn on Activity Alerts."
             SafetyChoice::ActivityAlerts(on)
-                if on != self.activity_alerts()
-                    && (!on || settings.safety_alerts_channel.is_some()) =>
+                if on != self.activity_alerts() && (!on || self.alerts_channel().is_some()) =>
             {
-                let mut features: Vec<String> = settings
-                    .features
-                    .iter()
-                    .filter(|feature| *feature != ALERTS_OFF)
-                    .cloned()
-                    .collect();
-                if !on {
-                    features.push(ALERTS_OFF.to_owned());
-                }
-                Some(ServerSettingsChange::ActivityAlerts {
-                    features: Some(features),
-                    channel: None,
+                Some(if self.community() {
+                    self.features(ALERTS_OFF, !on)
+                } else {
+                    self.features(ALERTS_ON, on)
                 })
+            }
+            // Discord's client leaves this one to the owner.
+            SafetyChoice::PruneAdmins(on)
+                if rule != MfaRule::NotOwner && on != settings.has(PRUNE_ADMINS) =>
+            {
+                Some(self.features(PRUNE_ADMINS, on))
             }
             SafetyChoice::AlertsChannel(ref channel)
                 if settings.safety_alerts_channel.as_ref() != Some(channel) =>
             {
-                Some(ServerSettingsChange::ActivityAlerts {
+                Some(ServerSettingsChange::SafetyFeatures {
                     features: None,
                     channel: Some(channel.clone()),
                 })
@@ -231,13 +271,22 @@ mod tests {
     #[test]
     fn activity_alerts_take_a_channel_then_turn_on_and_off() {
         let alerts = |change| match change {
-            Some(ServerSettingsChange::ActivityAlerts { features, channel }) => {
+            Some(ServerSettingsChange::SafetyFeatures { features, channel }) => {
                 Some((features, channel))
             }
             _ => None,
         };
+        // A Community server's are on until it turns them off, another's
+        // off until it turns them on.
+        let mut page = SafetyPage::new(GuildSettings::default());
+        assert!(!page.activity_alerts());
+        page.settings.safety_alerts_channel = Some("7".into());
+        assert_eq!(
+            alerts(page.choose(&SafetyChoice::ActivityAlerts(true), MfaRule::NotOwner)),
+            Some((Some(vec![ALERTS_ON.into()]), None))
+        );
         let mut page = SafetyPage::new(GuildSettings {
-            features: vec!["COMMUNITY".into()],
+            features: vec!["COMMUNITY".into(), ALERTS_OFF.into()],
             ..Default::default()
         });
         assert!(!page.activity_alerts());
@@ -248,8 +297,6 @@ mod tests {
             Some((None, Some("7".into())))
         );
         page.settings.safety_alerts_channel = Some("7".into());
-        page.settings.features.push(ALERTS_OFF.into());
-        assert!(!page.activity_alerts());
         assert_eq!(
             alerts(page.choose(&on, MfaRule::May)),
             Some((Some(vec!["COMMUNITY".into()]), None))
@@ -260,6 +307,20 @@ mod tests {
             alerts(page.choose(&SafetyChoice::ActivityAlerts(false), MfaRule::May)),
             Some((Some(vec!["COMMUNITY".into(), ALERTS_OFF.into()]), None))
         );
+    }
+
+    #[test]
+    fn only_the_owner_leaves_pruning_to_administrators() {
+        let mut page = SafetyPage::new(GuildSettings::default());
+        let on = SafetyChoice::PruneAdmins(true);
+        assert!(!page.prune_admins() && page.choose(&on, MfaRule::NotOwner).is_none());
+        assert!(matches!(
+            page.choose(&on, MfaRule::OwnerWithoutMfa),
+            Some(ServerSettingsChange::SafetyFeatures { features: Some(features), .. })
+                if features == [PRUNE_ADMINS]
+        ));
+        page.settings.features = vec![PRUNE_ADMINS.into()];
+        assert!(page.prune_admins());
     }
 
     #[test]

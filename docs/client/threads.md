@@ -6,21 +6,26 @@ A Discord forum shows in place of a channel's messages and composer
 (`forum.rs`): a search of its posts'
 titles in the header's search box (`search::search_field`, its Clear
 showing the posts again) and New Post; under them Sort & View, a
-`Popover` menu of Sort by (Recent Activity, Creation Date) and View as
-(List, Gallery), the forum's tags as pills that show only the posts with
+`Popover` menu of Sort by (Recent Activity, Creation Date), View as
+(List, Gallery) and, where the forum has tags, Tag matching (any chosen
+or all), the forum's tags as pills that show only the posts with
 those lit (`filter_row`), Clear, and Edit Tags where the core says this
 account may (`Application::may_edit_forum_tags`); then its posts as cards (tags, title with NEW, who
-wrote the first message and how it starts, the top reaction or the
+wrote the first message and how it starts, its custom emoji as pictures,
+the top reaction or the
 forum's own, replies, how long ago, the first picture), or in a gallery
 as 260 px tiles in rows that wrap (`post_tile`), the active ones
 first and older ones a page at a time as the list nears its end, or by
 Show more where it is too short to scroll. The
-core sorts and filters them (`ForumView`'s `sort`, `gallery` and
-`tags`), so the cards only follow `ForumPosts`. Edit Tags
+core sorts and filters them (`ForumView`'s `sort`, `gallery`, `tags` and
+`match_all`), so the cards only follow `ForumPosts`. Edit Tags
 (`tags_editor_view`) shows in the list's place, as New Post does: a row
-for each tag with its emoji, a field for its emoji (only an emoji pasted
-or picked takes, and taking a character away clears it), its name, the
-Moderated box and Delete; Add Tag, and Save. The custom emoji pictures
+for each tag with its emoji, which opens the emoji picker
+(`Target::ForumTag`), a field for its emoji (only an emoji pasted
+takes, and taking a character away clears it), its name, the
+Moderated box and Delete; Add Tag, and Save. Channel settings' Overview of
+a forum has the same fields (`tags_fields`) under its Edit Tags; the core
+keeps the one open there apart (`AppState::forum_tags_editor`). The custom emoji pictures
 of the forum's tags are kept with the cards' (`forum_pictures`). A click
 opens a post beside the forum, Shift and a click in its place. New Post
 shows the form in the list's place (`new_post_view`): the title, tags from

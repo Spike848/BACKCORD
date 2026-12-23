@@ -97,7 +97,7 @@ pub fn screen(ctx: Ctx<'_>) -> Element<'_, Message> {
                 ctx,
                 words(backcord_iced_kit::i18n::t(error.clone()), 14, theme.muted).into(),
             ),
-            (None, None) => back_and(ctx, words(tr("Loading..."), 14, theme.muted).into()),
+            (None, None) => back_and(ctx, crate::form::coming(theme, tr("Loading..."))),
         },
         None => results(ctx),
     };
@@ -246,7 +246,7 @@ fn results(ctx: Ctx<'_>) -> Element<'_, Message> {
                 theme.muted,
             ));
         }
-        (None, None) => list = list.push(words(tr("Loading..."), 14, theme.muted)),
+        (None, None) => list = list.push(crate::form::coming(theme, tr("Loading..."))),
     }
     list.into()
 }

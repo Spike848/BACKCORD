@@ -788,6 +788,30 @@ fn bookmarks_are_fetched_as_discord_connects_and_change_at_once() {
 
 #[test]
 #[cfg(feature = "discord")]
+fn private_bookmarks_kept_on_disk_join_those_listed() {
+    let bookmark = |item: &str, saved_at| chat::Bookmark {
+        room: "discord:10:21".into(),
+        item: item.into(),
+        saved_at,
+        due_at: None,
+        message: None,
+    };
+    // One saved before the disk was read stays, among those kept there.
+    let mut bookmarks = Bookmarks::default();
+    bookmarks.list.push(bookmark("d:3", 30));
+    bookmarks.private.insert("d:3".into());
+    bookmarks.take_private(vec![bookmark("d:1", 10), bookmark("d:3", 5)]);
+    let items: Vec<(&str, u64)> = bookmarks
+        .list
+        .iter()
+        .map(|kept| (kept.item.as_str(), kept.saved_at))
+        .collect();
+    assert_eq!(items, [("d:3", 30), ("d:1", 10)]);
+    assert_eq!(bookmarks.private.len(), 2);
+}
+
+#[test]
+#[cfg(feature = "discord")]
 fn a_private_bookmark_stays_here_and_among_discords_bookmarks() {
     let general = "discord:10:21";
     let mut app = discord_server();
@@ -825,6 +849,32 @@ fn a_private_bookmark_stays_here_and_among_discords_bookmarks() {
         .map(|b| b.item.as_str())
         .collect();
     assert_eq!(items, ["d:103", "d:42"]);
+    // A reminder on it goes to Discord, and the private copy stays until
+    // Discord has it: refused, it's the bookmark it was.
+    let remind = |app: &mut Application| {
+        app.dispatch(Action::Reminder(crate::application::ReminderAction::Set {
+            item: "d:103".into(),
+            choice: crate::application::ReminderChoice::OneHour,
+        }))
+    };
+    let answer = |result| Event::Bookmarked {
+        item: "d:103".into(),
+        saved: true,
+        due_at: Some(1),
+        result,
+    };
+    assert_eq!(remind(&mut app).len(), 1);
+    assert!(app.state.reminder("d:103").is_some());
+    assert!(app.state.bookmarks.private.contains("d:103"));
+    app.apply(answer(Err("no".into())));
+    assert!(app.state.bookmarked("d:103"));
+    assert!(app.state.bookmarks.private.contains("d:103"));
+    remind(&mut app);
+    app.apply(answer(Ok(())));
+    assert!(app.state.reminder("d:103").is_some());
+    assert!(app.state.bookmarks.private.is_empty(), "Discord's now");
+    app.state.bookmarks.private.insert("d:103".into());
+    app.state.bookmarks.list[0].due_at = None;
     // Taken away here too, with the switch off since.
     assert!(
         app.dispatch(Action::Bookmark {

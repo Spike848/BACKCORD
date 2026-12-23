@@ -13,6 +13,8 @@ use std::{
 use backcord_core::{
     application::{Action, AppState, PersonAsk},
     chat::{ChatMessage, Event as CoreEvent},
+    saved_files::safe_name,
+    security::file_warning,
 };
 use backcord_iced_kit::i18n::tr;
 use iced::{
@@ -58,9 +60,9 @@ pub enum Event {
     /// Confirm First's answer is yes.
     Yes,
     Close,
-    /// External Editor's editor closed: the room the draft was of, and what
-    /// it left, or why there's none.
-    Edited(String, Result<String, String>),
+    /// External Editor's editor closed: the room the draft was of, the draft
+    /// it was given, and what it left, or why there's none.
+    Edited(String, String, Result<String, String>),
 }
 
 fn message(event: Event) -> Message {
@@ -175,26 +177,10 @@ fn adds_to_old(state: &AppState, item: &str, key: &str, days: u64) -> bool {
 // ---------------------------------------------------------------------------
 // Auto-Save Files
 
-/// A name as a folder's or file's: without what a path can't hold.
-fn file_safe(name: &str) -> String {
-    let safe: String = name
-        .chars()
-        .map(|c| {
-            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let safe = safe.trim().trim_matches('.').to_owned();
-    if safe.is_empty() { "_".into() } else { safe }
-}
-
 /// Where a file named `name` goes in `folder`: under its name, or with
 /// " (2)", " (3)"… before its extension while `taken` says the place is.
 fn free_path(folder: &Path, name: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
-    let name = file_safe(name);
+    let name = safe_name(name, "attachment");
     let (stem, extension) = match name.rsplit_once('.') {
         Some((stem, extension)) if !stem.is_empty() => (stem, format!(".{extension}")),
         _ => (name.as_str(), String::new()),
@@ -208,9 +194,13 @@ fn free_path(folder: &Path, name: &str, taken: impl Fn(&Path) -> bool) -> PathBu
     path
 }
 
+/// The most messages Auto-Save Files remembers it looked at.
+const MOST_SEEN: usize = 65_536;
+
 /// The files of `messages` Auto-Save Files saves under `folder`: those of
 /// other people's messages sent since `since` and not looked at before,
-/// each with its place in its person's folder.
+/// each with its place in its person's folder. A program, a document with
+/// macros and a name that hides what it is stay for the person to save.
 fn to_save(
     messages: &[std::sync::Arc<ChatMessage>],
     folder: &Path,
@@ -228,14 +218,16 @@ fn to_save(
         {
             continue;
         }
-        // A list that only grows would never be let go.
-        if seen.len() > 4096 {
-            seen.clear();
+        // A list that only grows would never be let go. What this
+        // conversation still shows stays, or it'd be saved again.
+        if seen.len() > MOST_SEEN {
+            seen.retain(|item| messages.iter().any(|shown| shown.item == *item));
         }
         seen.insert(message.item.clone());
-        let person = folder.join(file_safe(&message.author));
+        let person = folder.join(safe_name(&message.author, "_"));
         for (index, attachment) in message.attachments.iter().enumerate() {
-            if attachment.url.is_none() {
+            // What runs, or hides what it is, is never saved unasked.
+            if attachment.url.is_none() || file_warning(&attachment.name).is_some() {
                 continue;
             }
             let path = free_path(&person, &attachment.name, |path| {
@@ -472,6 +464,21 @@ fn edit_outside(command: &str, draft: &str) -> Result<String, String> {
     }
 }
 
+/// The draft once the editor closed: what was `written` there, after what
+/// was typed in the composer meanwhile if `now` isn't `given`, the draft the
+/// editor was given.
+fn after_editing(given: &str, now: &str, written: String) -> String {
+    if now == given {
+        written
+    } else if written == given {
+        now.to_owned()
+    } else if now.trim().is_empty() || now == written {
+        written
+    } else {
+        format!("{now}\n{written}")
+    }
+}
+
 fn open_editor(app: &mut App) -> Task<Message> {
     let Some(room) = app.client.state().selected.clone() else {
         return Task::none();
@@ -486,13 +493,14 @@ fn open_editor(app: &mut App) -> Task<Message> {
     };
     let draft = app.composer.draft.text();
     app.mp2.editing = true;
+    let given = draft.clone();
     Task::perform(
         async move {
             tokio::task::spawn_blocking(move || edit_outside(&command, &draft))
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()))
         },
-        move |result| message(Event::Edited(room, result)),
+        move |result| message(Event::Edited(room, given, result)),
     )
 }
 
@@ -543,20 +551,19 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             HELD.set(None);
             crate::composer::refocus(app)
         }
-        Event::Edited(room, result) => {
+        Event::Edited(room, given, result) => {
             app.mp2.editing = false;
             match result {
                 // Back in the chat it was written for, the one open or not.
                 Ok(written) if app.client.state().selected.as_deref() == Some(room.as_str()) => {
+                    let written = after_editing(&given, &app.composer.draft.text(), written);
                     let caret = written.len();
                     crate::composer::replace_text(app, Writing::Draft, written, caret);
                     Task::batch([app.sync(), operation::focus(crate::composer::COMPOSER)])
                 }
                 Ok(written) => {
-                    app.client.dispatch(Action::KeepDraft {
-                        room,
-                        body: written,
-                    });
+                    let body = after_editing(&given, app.client.state().draft_in(&room), written);
+                    app.client.dispatch(Action::KeepDraft { room, body });
                     app.sync()
                 }
                 Err(error) => {
@@ -737,12 +744,15 @@ mod tests {
             dimensions: None,
             preview: None,
             preview_failed: false,
+            placeholder: None,
+            shown_size: None,
             placement: Default::default(),
             spoiler: false,
             video: false,
             gif: None,
             url: Some(Arc::from("https://cdn.discordapp.com/x")),
             description: None,
+            ..Default::default()
         };
         let message =
             |item: &str, author: &str, timestamp: u64, own: bool, files: Vec<Attachment>| {
@@ -762,7 +772,12 @@ mod tests {
                 "Ann/Bob:?",
                 150,
                 false,
-                vec![file("a.png"), file("a.png")],
+                vec![
+                    file("a.png"),
+                    file("photo.jpg.exe"),
+                    file("cat\u{202e}gnp.scr"),
+                    file("a.png"),
+                ],
             ),
             message("3", "Me", 150, true, vec![file("mine.png")]),
             message("4", "Carl", 150, false, vec![]),
@@ -777,7 +792,7 @@ mod tests {
             files,
             [
                 ("2".to_owned(), 0, person.join("a.png")),
-                ("2".to_owned(), 1, person.join("a (3).png")),
+                ("2".to_owned(), 3, person.join("a (3).png")),
             ]
         );
         // The same messages again, as a timeline comes again: nothing more.

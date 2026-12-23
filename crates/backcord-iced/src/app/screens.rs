@@ -45,6 +45,14 @@ impl App {
         &mut self,
         event: crate::channel_settings::Event,
     ) -> Task<Message> {
+        if matches!(event, crate::channel_settings::Event::PickReaction) {
+            let at = self.pressed.get();
+            return crate::picker::open_picker(
+                self,
+                crate::picker::Target::PostReaction(at),
+                crate::picker::Tab::Emoji,
+            );
+        }
         let mut cx = cx!(self);
         let Some(screen) = self.channel_screen.get_mut() else {
             return Task::none();
@@ -61,6 +69,35 @@ impl App {
     }
 
     pub fn server_settings_event(&mut self, event: crate::server_settings::Event) -> Task<Message> {
+        use crate::server_settings::Event;
+        match event {
+            Event::TraitEmoji(index) => {
+                let at = self.pressed.get();
+                return crate::picker::open_picker(
+                    self,
+                    crate::picker::Target::ServerTrait(index, at),
+                    crate::picker::Tab::Emoji,
+                );
+            }
+            Event::PickEmoji => {
+                let at = self.pressed.get();
+                return crate::picker::open_picker(
+                    self,
+                    crate::picker::Target::Expression(at),
+                    crate::picker::Tab::Emoji,
+                );
+            }
+            Event::RoleLocal(crate::server_settings::roles::Event::PickEmoji) => {
+                let at = self.pressed.get();
+                return crate::picker::open_picker(
+                    self,
+                    crate::picker::Target::RoleIcon(at),
+                    crate::picker::Tab::Emoji,
+                );
+            }
+            Event::BoostServer => return self.boost_from_server_settings(),
+            _ => {}
+        }
         let mut cx = cx!(self);
         let Some(screen) = self.server_screen.get_mut() else {
             return Task::none();
@@ -68,9 +105,28 @@ impl App {
         screen.update(event, &mut cx)
     }
 
-    /// Escape in a server's settings: a member's menu or profile over them,
-    /// from Members, closes first; then the settings' own.
+    /// A locked boost perk's button: the server's settings close, unless
+    /// they hold changes, and User Settings opens on Server Boost.
+    fn boost_from_server_settings(&mut self) -> Task<Message> {
+        self.client
+            .dispatch(backcord_core::application::Action::CloseServerSettings);
+        let closed = self.sync();
+        if self.client.state().server_settings.is_some() {
+            return closed;
+        }
+        Task::batch([
+            closed,
+            self.open_settings(crate::settings::Section::ServerBoost),
+        ])
+    }
+
+    /// Escape in a server's settings: the emoji picker, or a member's
+    /// menu or profile over them, closes first; then the
+    /// settings' own.
     pub fn server_settings_escape(&mut self) -> Task<Message> {
+        if self.win.picker.is_open() {
+            return crate::picker::close_picker(self);
+        }
         if self.win.menu.take().is_some() {
             return Task::none();
         }
@@ -124,7 +180,8 @@ impl App {
     }
 
     /// The switcher's, New message's and the poll's: Ctrl+K does nothing
-    /// over Settings or the question a masked link asks before it opens,
+    /// over a dialog or a screen that has the keys, which it would open
+    /// behind,
     /// and an answer's emoji opens the picker beside it.
     pub fn switcher_event(&mut self, event: crate::switcher::Event) -> Task<Message> {
         use crate::switcher::Event;
@@ -135,7 +192,7 @@ impl App {
         };
         match event {
             Event::Toggle | Event::Commands
-                if self.win.settings.is_open() || self.leaving.is_some() =>
+                if self.client.state().switcher.is_none() && self.dialog_holds_keys() =>
             {
                 Task::none()
             }
@@ -186,6 +243,10 @@ impl App {
                 crate::picker::Tab::Emoji,
             );
         }
+        // The sign-in comes with what the account signs in with typed.
+        if let Event::LogInAgain(id) = &event {
+            self.sign_in.expect_account(self.client.state(), id);
+        }
         let mut cx = cx!(self);
         let task = self.status.update(event, &mut cx);
         if settings {
@@ -207,6 +268,13 @@ impl App {
                 crate::image_viewer::media_menu(self, item, index, video)
             }
             event => {
+                let event = match event {
+                    Event::Step(by) => {
+                        self.viewer.stepped(by);
+                        Event::Step(crate::image_viewer::step_over(self.ctx(), by))
+                    }
+                    event => event,
+                };
                 let mut cx = cx!(self);
                 self.viewer.update(event, &mut cx)
             }
@@ -226,6 +294,10 @@ impl App {
     pub fn profile_event(&mut self, event: crate::profile::Event) -> Task<Message> {
         use crate::profile::Event;
         match event {
+            // Nothing of an effect moves now: its clock rests till it can.
+            Event::EffectTick(_) if !crate::profile::effects_play(self) => {
+                crate::profile::hold_effects(self)
+            }
             Event::ActivityMenu(privacy) => {
                 let mut rows = vec![crate::menus::MenuRow::new(
                     crate::menus::MenuAct::AllActivity,
@@ -270,8 +342,20 @@ impl App {
                 task
             }
             Event::Editor(event) => self.editor_event(event),
-            // In the open channel's server, whose profile it is.
-            Event::AddRole(user) => match self.client.state().selected.clone() {
+            Event::OpenShop(sku) => crate::profile::wishlist::open_shop(self, sku),
+            Event::WishlistScrolled(viewport) => {
+                self.pointed.wishlist.scrolled(viewport);
+                Task::none()
+            }
+            // In the server whose settings list them as a member, else the
+            // open channel's, whose profile it is.
+            Event::AddRole(user) => match self
+                .client
+                .app
+                .member_place(&user)
+                .map(str::to_owned)
+                .or_else(|| self.client.state().selected.clone())
+            {
                 Some(place) => crate::mod_view::add_role_menu(self, &place, user),
                 None => Task::none(),
             },

@@ -14,7 +14,7 @@ use crate::{
     looks::Status,
     people::StatusInk,
     style::rounded,
-    widgets::Pic,
+    widgets::{Pic, press::key_button},
 };
 
 /// The large picture, the small one on its ring, and where the ring sits.
@@ -68,12 +68,13 @@ pub fn activity_card_view<'a>(
     menu: Option<bool>,
 ) -> Element<'a, Message> {
     let mut head = row![
-        text(activity.heading.as_str())
-            .size(12)
-            .font(BOLD)
-            .color(inks.ink3)
-            .wrapping(text::Wrapping::None)
-            .width(Length::Fill)
+        container(
+            crate::elide::elide(activity.heading.as_str())
+                .size(12)
+                .font(BOLD)
+                .color(inks.ink3)
+        )
+        .width(Length::Fill)
     ]
     .height(16)
     .align_y(Alignment::Center);
@@ -98,16 +99,22 @@ pub fn activity_card_view<'a>(
     let mut lines = column![].spacing(2).width(Length::Fill);
     let title: Element<'a, Message> = match &activity.link {
         // A song's title opens its page, as in Discord.
-        Some(link) => button(
-            text(activity.name.as_str())
-                .size(14)
-                .font(BOLD)
-                .wrapping(text::Wrapping::None),
-        )
-        .padding(0)
-        .on_press(Message::Link(link.clone(), Point::ORIGIN))
-        .style(ink_style(inks.ink, ctx.look.theme.link))
-        .into(),
+        Some(link) => key_button(
+            activity.name.as_str(),
+            ctx.look.theme.accent,
+            4.0,
+            Some(Message::Link(link.clone(), Point::ORIGIN)),
+            button(
+                crate::elide::elide(activity.name.as_str())
+                    .size(14)
+                    .font(BOLD)
+                    .inherit(),
+            )
+            .width(Length::Shrink)
+            .padding(0)
+            .on_press(Message::Link(link.clone(), Point::ORIGIN))
+            .style(ink_style(inks.ink, ctx.look.theme.link)),
+        ),
         None => {
             let status = Status {
                 words: activity.name.clone(),
@@ -123,12 +130,7 @@ pub fn activity_card_view<'a>(
     lines = lines.push(title);
     for line in [&activity.details, &activity.state] {
         if !line.is_empty() {
-            lines = lines.push(
-                text(line.as_str())
-                    .size(14)
-                    .color(inks.ink2)
-                    .wrapping(text::Wrapping::None),
-            );
+            lines = lines.push(crate::elide::elide(line.as_str()).size(14).color(inks.ink2));
         }
     }
     // Its times move by themselves, each second: no message, no view.
@@ -192,17 +194,29 @@ pub fn activity_card_view<'a>(
     body = body.push(container(lines).width(Length::Fill).clip(true));
     card = card.push(body);
     if let Some(url) = &activity.url {
+        // A stream is on Twitch or YouTube; anywhere else asks first.
+        let site = backcord_core::links::ascii_host(url);
+        let site = site.strip_prefix("www.").unwrap_or(&site);
+        let url = if matches!(site, "twitch.tv" | "youtube.com" | "youtu.be") {
+            url.clone()
+        } else {
+            backcord_core::links::labelled("", url)
+        };
         card = card.push(card_button(
             ctx,
             backcord_iced_kit::i18n::tr("Watch stream"),
-            Some(Message::Link(url.clone(), Point::ORIGIN)),
+            Some(Message::Link(url, Point::ORIGIN)),
         ));
     }
     // Its Rich Presence buttons, in their own words. A link the presence
     // carries opens; another is asked of Discord first.
     for (at, (label, url)) in activity.buttons.iter().enumerate() {
         let press = match (url, &activity.application) {
-            (Some(url), _) => Some(Message::Link(url.clone(), Point::ORIGIN)),
+            // Its words are theirs, not where it goes.
+            (Some(url), _) => Some(Message::Link(
+                backcord_core::links::labelled(label, url),
+                Point::ORIGIN,
+            )),
             (None, Some(application)) if !activity.user.is_empty() => {
                 Some(Message::Profile(super::Event::ActivityButton {
                     user: activity.user.clone(),
@@ -280,12 +294,13 @@ fn card_button<'a>(
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let (rest, lit, ink) = (theme.button_default, theme.button_default_hover, theme.text);
-    button(
+    let face = button(
         container(
-            text(label)
+            crate::elide::elide(label)
                 .size(14)
                 .font(SEMIBOLD)
-                .wrapping(text::Wrapping::None),
+                .inherit()
+                .centred(),
         )
         .center_x(Length::Fill)
         .center_y(Length::Fill),
@@ -293,7 +308,7 @@ fn card_button<'a>(
     .padding([0, 8])
     .width(Length::Fill)
     .height(32)
-    .on_press_maybe(press)
+    .on_press_maybe(press.clone())
     .style(move |_, status| iced::widget::button::Style {
         background: Some(
             if matches!(
@@ -309,8 +324,8 @@ fn card_button<'a>(
         text_color: ink,
         border: iced::Border::default().rounded(6),
         ..Default::default()
-    })
-    .into()
+    });
+    key_button(label, theme.accent, 6.0, press, face)
 }
 
 /// The large picture, with the small one on a ring of the card's ground
@@ -330,7 +345,7 @@ fn activity_art<'a>(
             .style(move |_| rounded(raised, LARGE / 6.0))
     ];
     // A GIF plays, its first frame showing until it's ready.
-    let still = ctx.picture(large, LARGE as u32, LARGE as u32, true);
+    let still = ctx.sharp_picture(large, LARGE as u32, true);
     if let Some(moving) = ctx.moving(large, square, Rectangle::with_size(square), true) {
         pictures = pictures.push(moving.radius(LARGE / 6.0).still(still));
     } else if let Some(picture) = still {
@@ -346,7 +361,7 @@ fn activity_art<'a>(
             RING_AT,
             RING_AT,
         ));
-        if let Some(picture) = ctx.picture(small, SMALL as u32, SMALL as u32, true) {
+        if let Some(picture) = ctx.sharp_picture(small, SMALL as u32, true) {
             let inset = RING_AT + (RING - SMALL) / 2.0;
             pictures = pictures.push(
                 Pic::new(picture, Size::new(RING_AT + RING, RING_AT + RING))

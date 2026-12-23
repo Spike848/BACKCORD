@@ -7,12 +7,17 @@ use iced::{
     widget::Id,
 };
 
-use super::{a_picture_shown, change, interact, local, present, preview, shows, start};
+#[cfg(not(feature = "matrix"))]
+use super::present;
+use super::{a_picture_shown, change, interact, local, preview, shows, start};
 #[cfg(not(feature = "matrix"))]
 use crate::app::Message;
-use crate::{mfa, signin};
+use crate::mfa;
+#[cfg(not(feature = "matrix"))]
+use crate::signin;
 
 #[test]
+#[cfg(not(feature = "matrix"))]
 fn without_an_account_the_sign_in_screen_shows_and_the_preview_leaves_it() {
     let folder = tempfile::tempdir_in(local()).expect("test folder");
     let mut app = start(&folder, false);
@@ -299,6 +304,7 @@ fn a_held_request_asks_for_a_code_and_cancelling_closes_the_prompt() {
 }
 
 #[test]
+#[cfg(not(feature = "matrix"))]
 fn a_saved_account_restoring_at_start_shows_only_the_notice_until_it_fails() {
     let folder = tempfile::tempdir_in(local()).expect("test folder");
     let mut app = start(&folder, false);
@@ -361,6 +367,21 @@ fn the_window_says_backcord_closed_unexpectedly_with_its_report_until_dismissed(
 }
 
 #[test]
+fn the_sign_in_screen_says_the_settings_didnt_read_until_dismissed() {
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start(&folder, false);
+    let recovered = crate::layout::Recovered::Reset;
+    assert!(!shows(&app, recovered.words()));
+    app.shell.settings_notice = Some(recovered);
+    assert!(shows(&app, recovered.words()));
+    interact(&mut app, |ui| {
+        ui.click("Dismiss").expect("Dismiss");
+    });
+    assert!(!shows(&app, recovered.words()));
+}
+
+#[test]
+#[cfg(not(feature = "matrix"))]
 fn the_sign_in_screen_says_the_gpu_failed_until_dismissed() {
     let folder = tempfile::tempdir_in(local()).expect("test folder");
     let mut app = start(&folder, false);
@@ -654,6 +675,19 @@ fn a_two_factor_reset_asks_for_the_code() {
     let event = signin::Event::EmailLink("https://discord.com/reset#token=t".into());
     assert!(!format!("{event:?}").contains("token=t"));
     let _ = app.update(Message::SignIn(event));
+    // It waits in its field: nothing goes to Discord before Continue.
+    assert!(matches!(
+        app.client.state().discord_link,
+        Some(DiscordLink::Recover(Recover::Link { .. }))
+    ));
+    assert_eq!(app.sign_in.recover, "https://discord.com/reset#token=t");
+    assert!(shows(&app, "A link from Discord's email"));
+    // One that logs in at once says so.
+    let link = "https://discord.com/login/one-time#token=t";
+    let _ = app.update(Message::SignIn(signin::Event::EmailLink(link.into())));
+    let does = backcord_core::discord::email_link_does(link).expect("it acts");
+    assert!(shows(&app, does));
+    let _ = app.update(Message::SignIn(signin::Event::RecoverStep));
     assert!(matches!(
         app.client.state().discord_link,
         Some(DiscordLink::Checking)
@@ -828,6 +862,7 @@ fn the_sign_in_answers_as_discords_does() {
 /// "Can't log in? Reset everything" says what it deletes before it does,
 /// and Cancel takes it back.
 #[test]
+#[cfg(not(feature = "matrix"))]
 fn the_reset_button_asks_before_it_resets_everything() {
     let folder = tempfile::tempdir_in(local()).expect("test folder");
     let mut app = start(&folder, false);

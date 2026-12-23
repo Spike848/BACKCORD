@@ -1,11 +1,15 @@
 //! The cards under messages for the Discord links their text has: an
-//! invite's server ([`InviteCard`], in `join.rs`) and a linked message
-//! ([`MessageCard`]), as Vencord's MessageLinkEmbeds shows one. Each is
-//! looked up once, as a message linking to it first shows, and kept by its
-//! invite's code or its message's id.
+//! invite's server ([`InviteCard`], in `join.rs`), a server's scheduled
+//! event ([`EventCard`]), a quest ([`QuestCard`]) and a linked message ([`MessageCard`]), as
+//! Vencord's MessageLinkEmbeds shows one. Each is looked up once, as a
+//! message linking to it first shows, and kept by its invite's code or its
+//! event's or message's id.
 
 use super::*;
-use crate::discord::MessageLink;
+use crate::{
+    chat::EventPreview,
+    discord::{EventLink, MessageLink},
+};
 
 /// The card under a message for a Discord message it links to, by the
 /// linked message's id in [`AppState::message_cards`].
@@ -19,13 +23,53 @@ pub enum MessageCard {
     Unavailable,
 }
 
+/// The card under a message for a scheduled event it links to, by the
+/// event's id in [`AppState::event_cards`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EventCard {
+    /// Asked of Discord, which hasn't answered yet.
+    Loading,
+    Found {
+        preview: Box<EventPreview>,
+        /// Changing whether this account is interested.
+        marking: bool,
+    },
+    /// Gone, or in a server this account isn't in.
+    Unavailable,
+}
+
+/// The card under a message for a quest it links to that this account's own
+/// list doesn't have, by the quest's id in [`AppState::quest_cards`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QuestCard {
+    /// Asked of Discord, which hasn't answered yet.
+    Loading,
+    Found(Box<crate::quests::Quest>),
+    /// Discord doesn't know it.
+    Unavailable,
+}
+
+impl AppState {
+    /// The quest a message links to, as this account's list has it, with
+    /// its progress, else as it was looked up.
+    pub fn linked_quest(&self, id: &str) -> Option<&crate::quests::Quest> {
+        self.quests
+            .quest(id)
+            .or_else(|| match self.quest_cards.get(id)? {
+                QuestCard::Found(quest) => Some(quest.as_ref()),
+                QuestCard::Loading | QuestCard::Unavailable => None,
+            })
+    }
+}
+
 /// How many cards of each kind are kept before those not loading go.
 const CARDS_KEPT: usize = 300;
 
 impl Application {
     /// Looks up what the links of the messages on screen lead to, each
     /// once whatever shows it later: the invites' servers (see
-    /// [`AppState::invite_cards`]) and, unless they're hidden, the
+    /// [`AppState::invite_cards`]), the scheduled events (see
+    /// [`AppState::event_cards`]) and, unless they're hidden, the
     /// messages (see [`AppState::message_cards`]). A linked message already
     /// in the timeline or the thread beside is taken from there. Like the
     /// pictures on screen, the timeline is gone through only when it, or
@@ -37,7 +81,10 @@ impl Application {
         // Cards none shows any more go past a few hundred, so a long session
         // doesn't keep every linked message (and its pictures) it saw; those
         // on screen are asked again.
-        if self.state.message_cards.len() > CARDS_KEPT || self.state.invite_cards.len() > CARDS_KEPT
+        if self.state.message_cards.len() > CARDS_KEPT
+            || self.state.invite_cards.len() > CARDS_KEPT
+            || self.state.event_cards.len() > CARDS_KEPT
+            || self.state.quest_cards.len() > CARDS_KEPT
         {
             self.state
                 .message_cards
@@ -45,6 +92,12 @@ impl Application {
             self.state
                 .invite_cards
                 .retain(|_, card| matches!(card, InviteCard::Loading));
+            self.state
+                .event_cards
+                .retain(|_, card| matches!(card, EventCard::Loading));
+            self.state
+                .quest_cards
+                .retain(|_, card| matches!(card, QuestCard::Loading));
             self.carded_timeline = Arc::new(Vec::new());
             self.carded_aside = Arc::new(Vec::new());
         }
@@ -67,6 +120,14 @@ impl Application {
         let codes: Vec<String> = linking
             .iter()
             .flat_map(|message| discord::invite_codes(&message.body))
+            .collect();
+        let scheduled: Vec<EventLink> = linking
+            .iter()
+            .flat_map(|message| discord::event_links(&message.body))
+            .collect();
+        let quests: Vec<String> = linking
+            .iter()
+            .flat_map(|message| discord::quest_links(&message.body))
             .collect();
         let links: Vec<MessageLink> = if state.hide_message_links {
             Vec::new()
@@ -91,6 +152,34 @@ impl Application {
             effects.push(Effect::Backend(Command::Discord(
                 DiscordCommand::ResolveInvite { code, typed: None },
             )));
+        }
+        for link in scheduled {
+            if self.state.event_cards.contains_key(&link.event) {
+                continue;
+            }
+            self.state
+                .event_cards
+                .insert(link.event.clone(), EventCard::Loading);
+            effects.push(Effect::Backend(Command::Discord(
+                DiscordCommand::ResolveEvent {
+                    guild: link.guild,
+                    event: link.event,
+                },
+            )));
+        }
+        for quest in quests {
+            // One this account's list has needs no asking.
+            if self.state.quests.quest(&quest).is_some()
+                || self.state.quest_cards.contains_key(&quest)
+            {
+                continue;
+            }
+            self.state
+                .quest_cards
+                .insert(quest.clone(), QuestCard::Loading);
+            effects.push(Effect::Backend(Command::Discord(DiscordCommand::Quests(
+                crate::quests::QuestAsk::Linked(quest),
+            ))));
         }
         for link in links {
             if self.state.message_cards.contains_key(&link.message) {
@@ -135,6 +224,89 @@ impl Application {
             }
             Ok(None) | Err(_) => MessageCard::Unavailable,
         };
+    }
+
+    /// What came of looking up a quest a message links to.
+    pub(super) fn quest_card_resolved(
+        &mut self,
+        quest: &str,
+        result: Result<Box<crate::quests::Quest>, String>,
+    ) {
+        let Some(card) = self.state.quest_cards.get_mut(quest) else {
+            return;
+        };
+        *card = match result {
+            Ok(found) => QuestCard::Found(found),
+            // Asked again as it shows again, once Discord can answer.
+            Err(error) if error.starts_with(crate::chat::PASSING) => {
+                self.state.quest_cards.remove(quest);
+                return;
+            }
+            Err(_) => QuestCard::Unavailable,
+        };
+    }
+
+    /// What came of looking up a scheduled event, for its card, whichever
+    /// asked.
+    pub(super) fn event_card_resolved(
+        &mut self,
+        event: &str,
+        result: &Result<EventPreview, String>,
+    ) {
+        let Some(card) = self.state.event_cards.get_mut(event) else {
+            return;
+        };
+        *card = match result {
+            Ok(preview) => EventCard::Found {
+                preview: Box::new(preview.clone()),
+                marking: false,
+            },
+            // Asked again as it shows again, once Discord can answer.
+            Err(error) if error.starts_with(crate::chat::PASSING) => {
+                self.state.event_cards.remove(event);
+                return;
+            }
+            Err(_) => EventCard::Unavailable,
+        };
+    }
+
+    /// Interested on an event's card: marks this account interested in it,
+    /// or no longer, while the event isn't over.
+    pub(super) fn toggle_card_interest(&mut self, event: &str) -> Vec<Effect> {
+        let Some(EventCard::Found { preview, marking }) = self.state.event_cards.get_mut(event)
+        else {
+            return vec![];
+        };
+        if *marking || preview.over || self.state.preview || !self.state.discord_online {
+            return vec![];
+        }
+        *marking = true;
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::SetEventInterest {
+                interested: !preview.interested,
+                preview: preview.clone(),
+            },
+        ))]
+    }
+
+    /// How marking interest in an event went, for its card, whichever
+    /// asked.
+    pub(super) fn card_interest_set(
+        &mut self,
+        event: &str,
+        interested: bool,
+        result: &Result<(), String>,
+    ) {
+        let Some(EventCard::Found { preview, marking }) = self.state.event_cards.get_mut(event)
+        else {
+            return;
+        };
+        let asked = std::mem::take(marking);
+        match result {
+            Ok(()) => preview.set_interested(interested),
+            Err(error) if asked => self.state.notice = Some(error.clone()),
+            Err(_) => {}
+        }
     }
 
     /// Message link cards show, or go: those on screen are looked up as

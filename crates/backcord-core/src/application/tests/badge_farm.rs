@@ -159,6 +159,10 @@ fn stopping_leaves_the_persons_own_stream_alone() {
         note: AltNote::Watching("alt".into()),
     }));
     assert!(app.state.badge_farm.blank_live);
+    // A drop the call gets over doesn't forget it.
+    app.state.voice.phase = voice::Phase::Reconnecting;
+    assert!(app.blank_still_live());
+    app.state.voice.phase = voice::Phase::Connected;
 
     // The blank stream ended, and the person went live themselves.
     app.state.voice.sharing = None;

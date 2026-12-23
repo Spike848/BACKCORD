@@ -121,9 +121,31 @@ pub(in crate::call) fn device_volume(app: &mut App, input: bool, value: u32, don
         (&mut voice.speaker_volume, "speaker_volume")
     };
     *kept = Some(value);
-    voice.play_volumes();
+    // Only the volume moved: the rest of the audio settings stay as they
+    // are.
+    let gain = backcord_core::volume::from_slider(f32::from(value));
+    if input {
+        backcord_core::volume::set_microphone(gain);
+    } else {
+        backcord_core::volume::set_speakers(gain);
+    }
+    app.call.unkept_device = (!done).then_some(input);
     if done {
         crate::layout::store(app.client.root(), key, value);
+    }
+}
+
+/// The menu gone while its volume moved, as Escape in a drag leaves it:
+/// what was heard last is kept.
+pub(super) fn keep_left_volume(app: &mut App) {
+    if let Some(input) = app.call.unkept_device.take() {
+        let voice = &app.layout.voice;
+        let value = if input {
+            voice.microphone_volume
+        } else {
+            voice.speaker_volume
+        };
+        device_volume(app, input, u32::from(value.unwrap_or(100)), true);
     }
 }
 
@@ -149,6 +171,8 @@ pub(in crate::call) fn volume_slider<'a>(
     )
     .on_release(Message::Call(Event::DeviceVolume(input, volume, true)))
     .typed(move |value| Message::Call(Event::DeviceVolume(input, value, true)))
+    .resets(100)
+    .wheels()
     .view(ctx.look.theme)
 }
 
@@ -209,6 +233,12 @@ pub(super) fn device_menu<'a>(ctx: crate::ctx::Ctx<'a>, input: bool) -> Element<
             // The list's height counts a chosen device's "(not connected)"
             // row too.
             let shown = rows.len().clamp(1, DEVICES_SHOWN) as f32;
+            // Room for the bar once the list scrolls.
+            let side = if rows.len() > DEVICES_SHOWN {
+                12.0_f32
+            } else {
+                0.0
+            };
             for (index, label) in rows.into_iter().enumerate() {
                 let check = if current == Some(index) {
                     Check::Current
@@ -221,7 +251,10 @@ pub(super) fn device_menu<'a>(ctx: crate::ctx::Ctx<'a>, input: bool) -> Element<
                     ctx, label, None, None, check, press,
                 ));
             }
-            menu = menu.push(scroll_view(list).height(shown * controls::ITEM + 4.0));
+            menu = menu.push(
+                scroll_view(list.padding(Padding::ZERO.right(side)))
+                    .height(shown * controls::ITEM + 4.0),
+            );
         }
     }
     menu = menu

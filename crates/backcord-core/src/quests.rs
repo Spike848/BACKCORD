@@ -597,6 +597,8 @@ pub enum QuestAsk {
     /// The configs of excluded quests, by their ids (`GET /quests/{id}`),
     /// for Questify's new excluded quests.
     Excluded(Vec<String>),
+    /// The quest a message links to (`GET /quests/{id}`), for its card.
+    Linked(String),
     /// How far a video quest's video was watched, in whole seconds.
     VideoProgress { quest: String, timestamp: u64 },
     /// Play a video quest's video, drawn this large.
@@ -624,6 +626,12 @@ pub enum QuestAsk {
 pub enum QuestAnswer {
     List(Result<QuestList, String>),
     Claimed(Result<Vec<ClaimedQuest>, String>),
+    /// A quest a message links to. Its error starts with
+    /// [`crate::chat::PASSING`] when asking again later may help.
+    Linked {
+        quest: String,
+        result: Result<Box<Quest>, String>,
+    },
     /// A quest's progress changed: a heartbeat's or a video's answer, or
     /// QUESTS_USER_STATUS_UPDATE.
     Status {

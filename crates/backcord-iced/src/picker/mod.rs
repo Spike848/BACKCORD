@@ -17,6 +17,8 @@ mod gifs;
 pub mod kit;
 mod stickers;
 
+use std::time::{Duration, Instant};
+
 use backcord_core::application::Action;
 pub use emoji::{drawn, forget_made};
 use iced::{
@@ -54,6 +56,20 @@ pub enum Target {
     /// One of the custom typing indicator's emojis, in its window in the
     /// profile editor, beside its emoji button.
     TypingStyle(Point),
+    /// The emoji of a trait in a server's Server Profile, by its place,
+    /// beside its emoji button.
+    ServerTrait(usize, Point),
+    /// The icon of the role open in a server's settings, beside Choose
+    /// Emoji: Unicode's emoji alone, as Discord takes for one.
+    RoleIcon(Point),
+    /// The related emoji of a server's sticker or sound, in its form in
+    /// the server's settings, beside its button.
+    Expression(Point),
+    /// A forum's: its default reaction, in its channel settings, and the
+    /// emoji of one of its tags in Edit Tags, by its place, beside the
+    /// button.
+    PostReaction(Point),
+    ForumTag(usize, Point),
 }
 
 /// The expression picker's tabs, as Discord orders them.
@@ -68,6 +84,8 @@ pub enum Tab {
 pub enum Event {
     Field(field::Event),
     Scrolled(Viewport),
+    /// An arrow key the search left to the grid.
+    Step(kit::Way),
     /// The pointer came onto a tile, by its place, or left it.
     Hover(usize),
     Left(usize),
@@ -114,6 +132,9 @@ pub enum Event {
 /// left edge drags it wider.
 pub const WIDTH: f32 = 498.0;
 const HEIGHT: f32 = 486.0;
+/// How long after an arrow key a tile coming under the pointer is the
+/// grid's scrolling, not the pointer's doing.
+const KEYS_HOLD: Duration = Duration::from_millis(400);
 
 pub struct Picker {
     pub target: Target,
@@ -124,6 +145,10 @@ pub struct Picker {
     pub scroll: Scroll,
     /// The tile the pointer is on, by its place.
     pub hover: Option<usize>,
+    /// The tile the arrow keys chose, which Enter picks, and when they did:
+    /// tiles that scroll under a resting pointer then don't take it back.
+    keyed: Option<usize>,
+    keyed_at: Option<Instant>,
     /// The rail's section the pointer is on, which the foot names.
     rail_hover: Option<usize>,
     emoji: Option<emoji::Emoji>,
@@ -155,6 +180,12 @@ impl Picker {
         }
     }
 
+    /// [`Self::size`] in a window `tall`, whose edges it stays inside.
+    pub fn fitted(&self, tall: f32) -> Size {
+        let size = self.size();
+        Size::new(size.width, size.height.min((tall - 16.0).max(200.0)))
+    }
+
     /// The tab's own grid's width, beside its rail.
     fn grid_width(&self) -> f32 {
         match self.tab {
@@ -167,9 +198,12 @@ impl Picker {
     /// stickers' are kept while the picker is shut, as Discord's are.
     fn show(&mut self, tab: Tab, query: &str) {
         self.tab = tab;
+        // A search still waiting was the other tab's.
+        self.typed += 1;
         self.field.reset(query);
         self.scroll = Scroll::default();
         self.hover = None;
+        self.keyed = None;
         self.rail_hover = None;
         self.built = 0;
         self.emoji = (tab == Tab::Emoji).then(emoji::Emoji::default);
@@ -195,6 +229,8 @@ impl Picker {
             field: Draft::default(),
             scroll: Scroll::default(),
             hover: None,
+            keyed: None,
+            keyed_at: None,
             rail_hover: None,
             emoji: None,
             gifs: None,
@@ -319,8 +355,12 @@ impl Picker {
                 }
                 Task::none()
             }
+            Event::Step(way) => self.step(way, cx),
             Event::Hover(index) => {
                 self.hover = Some(index);
+                if self.keyed_at.is_none_or(|at| at.elapsed() > KEYS_HOLD) {
+                    self.keyed = None;
+                }
                 Task::none()
             }
             Event::Left(index) => {
@@ -352,11 +392,14 @@ impl Picker {
                 Tab::Gifs => self.gifs_escape(cx),
                 _ => self.ask_close(cx),
             },
-            Event::Field(field::Event::Edited(text, _)) => match tab {
-                Tab::Emoji => self.emoji_search(cx),
-                Tab::Gifs => self.gifs_typed(text, cx),
-                Tab::Stickers => self.stickers_search(text, cx),
-            },
+            Event::Field(field::Event::Edited(text, _)) => {
+                self.keyed = None;
+                match tab {
+                    Tab::Emoji => self.emoji_search(cx),
+                    Tab::Gifs => self.gifs_typed(text, cx),
+                    Tab::Stickers => self.stickers_search(text, cx),
+                }
+            }
             Event::Field(field::Event::Send) => match tab {
                 Tab::Emoji => self.emoji_first(cx),
                 Tab::Gifs => self.gifs_search_now(cx),
@@ -386,7 +429,7 @@ impl Picker {
                 }
                 self.built = 0;
                 cx.touch();
-                Task::none()
+                self.scroll_grid(0.0)
             }
             Event::NewCollection => {
                 let named = self.field.text().trim().to_owned();
@@ -412,7 +455,7 @@ impl Picker {
                 }
                 self.built = 0;
                 cx.touch();
-                Task::none()
+                self.scroll_grid(0.0)
             }
             Event::DeleteCollection(at) => {
                 let collections = &mut cx.layout.prefs.gif_collections;
@@ -427,7 +470,7 @@ impl Picker {
                 }
                 self.built = 0;
                 cx.touch();
-                Task::none()
+                self.scroll_grid(0.0)
             }
             Event::Collect(index) => {
                 self.gif_collect(index, cx);
@@ -458,6 +501,45 @@ impl Picker {
             }
             Event::Widen(_) => Task::none(),
         }
+    }
+
+    /// The tile the arrows chose, else the one the pointer is on: what the
+    /// foot names and whose star shows.
+    pub fn pointed(&self) -> Option<usize> {
+        self.keyed.or(self.hover)
+    }
+
+    /// An arrow key goes to the next tile that way, which scrolls into
+    /// sight; Up from the top row goes back to the search.
+    fn step(&mut self, way: kit::Way, cx: &mut Cx<'_>) -> Task<Message> {
+        let (from, scroll) = (self.keyed, self.scroll);
+        let (to, top) = match self.tab {
+            Tab::Emoji => self.emoji.as_ref().map(|tab| tab.step(from, way, scroll)),
+            Tab::Gifs => self.gifs.as_ref().map(|tab| tab.step(from, way, scroll)),
+            Tab::Stickers => self
+                .stickers
+                .as_ref()
+                .map(|tab| tab.step(from, way, scroll)),
+        }
+        .unwrap_or_default();
+        if to.is_none() {
+            if way == kit::Way::Up {
+                self.keyed = None;
+            }
+            return Task::none();
+        }
+        self.keyed = to;
+        self.keyed_at = Some(Instant::now());
+        let Some(top) = top else {
+            return Task::none();
+        };
+        let task = self.scroll_grid(top);
+        match self.tab {
+            Tab::Gifs => self.ask_gifs(cx),
+            Tab::Stickers => self.ask_stickers(cx),
+            Tab::Emoji => self.emoji_reach(cx),
+        }
+        task
     }
 
     /// Its left edge dragged `by` since the press, in `room`.
@@ -679,8 +761,29 @@ pub fn gifs_key(
     (gifs && ctrl_g).then(|| close_picker(app))
 }
 
+/// An arrow key goes among the open picker's tiles; any other key, or one
+/// with a modifier held, isn't the picker's.
+pub fn step_key(
+    app: &mut App,
+    named: Option<iced::keyboard::key::Named>,
+    modifiers: iced::keyboard::Modifiers,
+) -> Option<Task<Message>> {
+    let way = kit::Way::of(named?)?;
+    (modifiers.is_empty() && app.win.picker.is_open()).then(|| picker_event(app, Event::Step(way)))
+}
+
 /// The picker's: its edge dragged widens it in the room it has.
 pub fn picker_event(app: &mut App, event: Event) -> Task<Message> {
+    // Enter picks the tile the arrows chose, as a click on it would.
+    let event = match event {
+        Event::Field(field::Event::Send) => {
+            match app.win.picker.get().and_then(|picker| picker.keyed) {
+                Some(index) => Event::Pick(index),
+                None => event,
+            }
+        }
+        event => event,
+    };
     // Sticker Preview, in Plugins: a sticker picked waits over the composer.
     if let Event::Pick(index) = event
         && let Some(staged) = crate::mp1::stage_sticker(app, index)
@@ -765,6 +868,29 @@ pub fn place_emoji(app: &mut App, target: Target, key: String, burst: bool) -> T
         Target::TypingStyle(_) => {
             return app.update(crate::profile::typing_style::picked(text));
         }
+        Target::ServerTrait(index, _) => {
+            return app.update(crate::server_settings::trait_emoji(index, key));
+        }
+        Target::RoleIcon(_) => {
+            return app.update(crate::server_settings::roles::icon_emoji(key));
+        }
+        Target::Expression(_) => {
+            return app.update(Message::ServerSettings(
+                crate::server_settings::Event::EmojiPicked(key),
+            ));
+        }
+        Target::PostReaction(_) => {
+            return app.update(Message::ChannelSettings(
+                crate::channel_settings::Event::Input(
+                    backcord_core::application::ChannelInput::PostReaction(Some(key)),
+                ),
+            ));
+        }
+        Target::ForumTag(index, _) => {
+            return app.update(Message::Forum(crate::forum::Event::Tags(
+                backcord_core::application::ForumTagsInput::Pick(index, key),
+            )));
+        }
     }
     Task::none()
 }
@@ -820,7 +946,8 @@ impl<'a> View<'a> {
             body
         };
         // A press nothing in it took gives the keys back to the search.
-        iced::widget::mouse_area(kit::frame(content, picker.size(), theme))
+        let size = picker.fitted(self.cx.look.window.height);
+        iced::widget::mouse_area(kit::frame(content, size, theme))
             .on_press(Message::Picker(Event::Pressed))
             .into()
     }

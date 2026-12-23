@@ -352,15 +352,30 @@ fn a_reset_with_two_factor_authentication_asks_for_each_methods_code() {
 }
 
 #[test]
-fn a_handed_reset_link_opens_on_the_recovery_screens() {
+fn a_handed_links_screen_sends_it_only_once_gone_on() {
     let link = "https://discord.com/reset#token=t";
     assert!(crate::discord::discord_email_link(link));
     assert_eq!(crate::discord::discord_link(link).as_deref(), Some(link));
     assert!(!crate::discord::discord_email_link(
         "https://example.com/reset#token=t"
     ));
+    // The links that act at once say what they do; a reset asks for the
+    // new password first.
+    let does = crate::discord::email_link_does;
+    assert_eq!(does(link), None);
+    assert!(
+        does("https://discord.com/login/one-time#token=t")
+            .is_some_and(|words| words.contains("logs BACKCORD in"))
+    );
+    assert!(does("discord://-/authorize-ip#token=t").is_some());
+    assert!(does("https://discord.com/report-review#token=t").is_some());
+    // The screen opens with nothing sent; Continue sends the link.
     let mut app = Application::default();
-    let effects = app.dispatch(Action::OpenDiscordEmailLink(link.into()));
+    assert!(app.dispatch(Action::OpenDiscordRecover(false)).is_empty());
+    let effects = app.dispatch(Action::DiscordStep {
+        text: link.into(),
+        password: String::new(),
+    });
     assert!(matches!(
         effects.as_slice(),
         [Effect::LinkDiscordStep(LinkStep::Link {
@@ -380,15 +395,6 @@ fn a_handed_reset_link_opens_on_the_recovery_screens() {
         app.state.discord_link,
         Some(DiscordLink::Recover(Recover::NewPassword { .. }))
     ));
-    // Not while an account is linked.
-    let mut linked = Application::default();
-    linked.state.discord_linked = true;
-    assert!(
-        linked
-            .dispatch(Action::OpenDiscordEmailLink(link.into()))
-            .is_empty()
-    );
-    assert_eq!(linked.state.discord_link, None);
 }
 
 #[test]

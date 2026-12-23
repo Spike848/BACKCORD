@@ -135,8 +135,7 @@ fn loaded() {
     let Some(file) = file() else {
         return;
     };
-    let mut read: Kept = std::fs::read(file)
-        .ok()
+    let mut read: Kept = crate::cache::read_own(&file)
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
     let mut kept = KEPT.write().unwrap_or_else(PoisonError::into_inner);
@@ -242,7 +241,7 @@ pub fn set(kind: Kind, id: &str, edit: Edit) {
     }
     if let Some(file) = file()
         && let Ok(json) = json
-        && let Err(error) = crate::cache::write_bytes(&file, &json)
+        && let Err(error) = crate::cache::write_own(&file, &json)
     {
         tracing::warn!(%error, "could not keep the local edits");
     }

@@ -171,7 +171,7 @@ impl Application {
                 vec![]
             }
             HenchInput::ProfileField(field, typed) => {
-                if let Some(editing) = &mut self.state.henchmen.editing {
+                if let Some(editing) = self.editable_profile() {
                     let profile = &mut editing.draft.profile;
                     match field {
                         ProfileField::DisplayName => profile.display_name = typed,
@@ -184,21 +184,21 @@ impl Application {
                 vec![]
             }
             HenchInput::ProfileTag(tag) => {
-                if let Some(editing) = &mut self.state.henchmen.editing {
+                if let Some(editing) = self.editable_profile() {
                     editing.draft.profile.tag = tag;
                     editing.saved = None;
                 }
                 vec![]
             }
             HenchInput::ProfileAvatar(mime, bytes) => {
-                if let Some(editing) = &mut self.state.henchmen.editing {
+                if let Some(editing) = self.editable_profile() {
                     editing.draft.avatar = Some((mime, bytes));
                     editing.saved = None;
                 }
                 vec![]
             }
             HenchInput::ProfileRandom => {
-                if let Some(editing) = &mut self.state.henchmen.editing {
+                if let Some(editing) = self.editable_profile() {
                     let made = crate::identity::random(&mut rand::rng());
                     let profile = &mut editing.draft.profile;
                     profile.display_name.clone_from(&made.display_name);
@@ -263,6 +263,16 @@ impl Application {
                 effects
             }
         }
+    }
+
+    /// The henchman's profile being edited, while it can change: not while
+    /// it saves, as what's typed then would show as saved without going.
+    fn editable_profile(&mut self) -> Option<&mut ProfileEditing> {
+        self.state
+            .henchmen
+            .editing
+            .as_mut()
+            .filter(|editing| !editing.busy)
     }
 
     /// Auto Voice Status as henchmen keep it, while their mode is on and

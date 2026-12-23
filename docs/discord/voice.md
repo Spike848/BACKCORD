@@ -42,7 +42,8 @@ deafen and camera again, or others would see it muted in the new channel.
 Discord may also name the new server before the old call ends, and that
 server then answers 4006 (Session is no longer valid) once the move has
 ended the old call: the call keeps waiting, BACKCORD asks where it is, and
-it follows to the fresh server Discord names.
+it follows to the fresh server Discord names. Leaving, muting and deafening
+work while it connects there.
 A stream moves the same way, with a new `STREAM_CREATE` and
 `STREAM_SERVER_UPDATE`: sharing sends to the new server, after waiting up to
 five seconds for it when the old connection ends, and watching connects again.
@@ -110,6 +111,16 @@ run on BACKCORD's own voice connection, the one Go Live uses, rather than
 [songbird](https://github.com/serenity-rs/songbird); [How calls carry
 video](#how-calls-carry-video) says why.
 
+The group a commit or a welcome leaves is checked before it's used: one with a
+person in it twice, or a member without a user id, is refused, as DAVE's
+protocol asks, and the call answers with op 31 and a new key package. It isn't
+refused for one commit that removes someone and adds them again. When the call
+goes back to version 0, for someone whose app has no DAVE, unencrypted frames
+of others pass for up to 120 s before the switch, and for 10 s after the way
+back up. The call warns (`call_stats.rs`'s `Alarm`) when its encryption
+stopped after it had been on, and when for 5 s its group is being made again,
+while nothing is sent, or has someone in it the call doesn't show.
+
 BACKCORD's current audio path runs inside LiveKit's libwebrtc. Discord voice
 needs its own Opus encoding and decoding plus the same audio processing.
 libwebrtc's device module can't be reused outside a LiveKit room: it hands
@@ -127,11 +138,55 @@ Opus comes from the libopus inside BACKCORD's libwebrtc archive, called directly
 libopus of its own: two copies of the same symbols risk a clash when
 linking, particularly with MSVC on Windows.
 
+## How fast a call joins
+
+From the click to the first sound, each step waits for the one before:
+
+1. Discord's gateway is asked and names a voice server: one round trip.
+2. The voice server's WebSocket: DNS, TCP, TLS and the upgrade, three or four
+   round trips. Then Identify and Ready, one; UDP address discovery, one, asked
+   again after a second if lost; Select Protocol and the session's key, one.
+3. DAVE's key package, and the group's welcome, before others can be heard.
+
+What needs no answer from Discord goes on beside those rather than after: the
+speakers open, the noise suppressor loads on the microphone's thread
+(`MicrophoneThread::warm`, only when calls start with the microphone on), and
+the encryption key is made or read. The microphone itself opens only once the
+call has connected, so a join that fails never listened. The log has the
+milliseconds since asking, at info level: "Discord named the call's voice
+server", "the call's voice server is ready" and "the call's speakers play".
+
+### Quality of Service
+
+Settings › Voice & Video › Connection has Discord's switch, off unless turned
+on, as some routers handle marked packets badly. From the next call on,
+`qos.rs` marks the call's UDP packets as voice: on Windows through qWAVE
+(`QOSAddSocketToFlow`, voice traffic, looked up as BACKCORD runs, on a small
+thread that then sleeps until the call ends), as Windows ignores the mark set
+on a socket; on Linux with DSCP Expedited Forwarding on the socket. The call
+goes on unmarked where the system refuses, which the log says, and through
+Voice Relay. Streams aren't marked.
+
+### Persistent verification codes
+
+As the [public protocol](https://daveprotocol.com/#signature-keypairs) has it,
+each call signs with a new key pair, which its streams share: the window tells
+their workers (`StreamServer::with_key`), and moves and reconnections keep it.
+With Persistent verification codes on (off unless turned on: others can then
+tell it's the same device each time), one key pair lasts as long as the
+account's sign-in (`dave_keys.rs`). Its private half stays in the OS credential
+store (`discord-dave-key-` and the account's id), never sent or logged; its
+public half goes to Discord once, with `PUT /voice/public-keys`, signed for the
+sign-in READY names (`static_client_session_id`). Another sign-in makes
+another. If the store, Discord or READY fails, or the key takes over a second
+beside the join, that call has a key of its own.
+
 ## How long a channel's call has gone on
 
-As in Discord's client, a voice channel with people in it says in the
-channel list how long its call has gone on, counted from when its first
-person joined: `<1m`, `42m`, `1h 05m`, `2d 3h`. Discord keeps that time,
+The core keeps when each busy voice channel's call started, counted from
+when its first person joined (`ChatRoom::voice_started`); with Call
+Timer on, its row in the channel list and the page of a channel not joined
+show it (`call::dock::call_clock`). Discord keeps that time,
 not BACKCORD. Opening a server asks for its voice channels' start times with
 op 43 (Request Channel Info, `fields: ["status", "voice_start_time"]`, the
 web client's own request, whose statuses the list shows too), once a
@@ -142,15 +197,8 @@ server's channels with a time on each busy one; a voice channel without one
 is quiet. Then it sends VOICE_CHANNEL_START_TIME_UPDATE when a channel's
 call starts or ends.
 CHANNEL_INFO is documented with an ISO 8601 time and the update with Unix
-seconds, so the tracker reads either. A channel that empties stops showing
+seconds, so the tracker reads either. A channel that empties loses
 its time at once, though Discord's word that its call ended may come after.
-
-The time is to the minute, and may run a little over a minute behind, so
-the list redraws once a minute rather than each second. It reads
-`ActivityClock`, the window's one clock, which ticks every 15 seconds while
-a busy channel's row shows one and nothing else needs it, once a second
-while a profile times an activity, and not at all otherwise; the rows read
-its minute, which changes only as the minute turns.
 
 ## Who is in a voice channel
 
@@ -211,7 +259,12 @@ Connection tab with a graph of the ping over the last five minutes, the
 average and last ping, and the outbound packet loss rate; and while the call
 is end-to-end encrypted with someone else in it, a Privacy tab with the voice
 privacy code in six groups of five digits, to compare with the others, and
-a button that copies it. Under it, Verify People has each other member of
+a button that copies it. A stream has a DAVE group of its own, so under it
+Stream Privacy Code has the code of each stream watched and of this
+account's own, which its streamer and viewers all see: the worker sends it
+with the numbers it reports each second (`InboundStats::privacy_code`,
+`StreamStats::privacy_code`), and the tab says nothing of streams while none
+is encrypted. Under those, Verify People has each other member of
 the DAVE group with their verification code, as Discord's person menu
 does: DAVE's displayable code (45 digits, groups of five) of the pairwise
 fingerprint of this account's key and theirs
@@ -225,7 +278,8 @@ once per key. Mark as Verified keeps
 the person's key, a SHA-256 of its fingerprint cut to 16 bytes
 (`dave::key_id`), on this device; a later call where their key differs
 says Key changed until it's verified again. BACKCORD's own key is new each
-call, as Discord's web client's is, so the codes change from call to call;
+call, as Discord's web client's is, so the codes change from call to call,
+unless [persistent verification codes](#persistent-verification-codes) are on;
 someone whose client keeps its key keeps their verification. Discord's
 client shows its graph only in developer
 mode; BACKCORD shows it to everyone. A notice at the bottom says "End-to-end
@@ -283,7 +337,18 @@ connection carrying video with DAVE. It also leaves one libopus, libwebrtc's.
 
 A call's connection sends Opus stereo at 128 kbit/s in its music mode, 20 ms
 a packet, with five silent frames when the microphone pauses, as Discord's
-clients do. It marks speaking with op 5 when it starts. A tick with less than
+clients do. After a second in which both channels carried the same sound, as
+a microphone alone gives, it encodes the one for both, which sounds the same
+for less work, until a frame differs (`ALIKE` in `call_connection.rs`); the
+widener and panning set them apart, so it applies with both off.
+
+While over 5% of the microphone's packets get lost, by the server's receiver
+reports, over 4 s of talking, the voice goes out for speech at 64 kbit/s with
+Opus's forward error correction, from which listeners rebuild a lost packet out
+of the next (`Lossy`). It's back at 128 kbit/s after 16 s of talking with at
+most 2% lost, and after 32 s, then 64 s, each time that didn't hold. Studio mode
+keeps its rate. The call's details show the rate and the correction. It
+marks speaking with op 5 when it starts. A tick with less than
 20 ms of the microphone waiting, as when the microphone's thread is held up,
 sends nothing, and what waited goes in the next packet: others' clients
 conceal the missing one, which sounds smoother than a frame cut short with
@@ -295,12 +360,28 @@ that stopped during pauses, every packet after a pause looked as late as the
 pause was long, and the start of speech was held back by up to half the pause
 (`decision_logic.cc`, `packet_arrival_history.cc` in NetEq's source). When the
 voice gateway drops, the connection resumes with op 7, and connects again
-from scratch if resuming fails. When the UDP socket failed instead (a send or
+from scratch if resuming fails. If that fails too, it tries again, up to
+three times in a row, waiting longer each time, then waits five seconds for
+Discord to move the call before it ends. Leaving, or a move to another
+voice server, doesn't wait for a try to end, a call's first one neither.
+Devices open on a thread of their own, so a slow headset holds up nothing.
+While no speakers open, the call goes on, says so, and tries again every five
+seconds; a microphone or speakers that go away give way to the default ones
+until they're back, which the dock says (`Capture::away`, `Speakers::away`). When the UDP socket failed instead (a send or
 receive error, as "host unreachable" after a Wi-Fi switch, or its reader
 thread stopped), it connects again from scratch at once, with a new socket:
 resuming keeps the socket, and a call resumed with a dead reader heard
 nothing and dropped again until it ended (`socket_failed` in
 `call_connection.rs`).
+
+While the voice connection is away for more than a second, the call says
+"Reconnecting voice..." and stays as it is (`CallStats::reconnecting`,
+`connected_phase` in `discord_voice.rs`). The main gateway dropping no longer
+ends it: the voices have a connection of their own, so the call goes on for up
+to a minute (`GATEWAY_GRACE`), keeping its people on screen. When the gateway
+resumes, nothing changes; when it's back in a new session, which Discord
+doesn't count in the call, BACKCORD asks for the channel again and moves the
+call to the voice server it names.
 
 ### Playing what others say
 
@@ -377,20 +458,29 @@ While a call goes on, BACKCORD holds `audio_io::FullSpeed`: on Windows the
 process opts out of power throttling (`SetProcessInformation` with
 `ProcessPowerThrottling`, clearing `PROCESS_POWER_THROTTLING_EXECUTION_SPEED`
 and `PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION`), as Windows 11 may
-otherwise run a minimized or hidden window's process at EcoQoS, on efficient
+otherwise run a process that isn't in front at EcoQoS, on efficient
 cores at a low clock, and asks for a 1 ms timer (`timeBeginPeriod`), so the
 call's 20 ms ticks come on time rather than on Windows' 15.6 ms clock. The call
 ending gives both back. Linux has neither.
 
+### Even volumes
+
+Voice & Video's Even out people's volumes (`voice_level`, off unless turned
+on) follows how loud each person is while they talk, over about 10 s, and
+brings them towards -24 dBFS, by at most 9 dB and 3 dB a second, on top of the
+volume chosen for them (`Leveler` in `discord_audio.rs`). Pauses change
+nothing, a voice goes up only as far as its peaks stay whole, and music bots
+and people whose effects are bypassed play as they come.
+
 ### Voice limiter
 
-Voice & video's Voice limiter, under the speakers' volume
+Voice & Video's Voice limiter, under the speakers' volume
 (`voice_limit` in `layout.json`, off unless set), holds each person's
 voice under a ceiling from -40 dBFS up, so someone shouting or playing loud
 into their microphone plays no louder than it. Its slider goes in 1 dB
 steps; all the way up is off. Each voice goes through its own look-ahead
-limiter (`voice_limiter.rs`), in `mix` after their own volume and the
-speakers'. It turns the voice's gain, not each sample: the voice plays 5 ms
+limiter (`voice_limiter.rs`), in `mix` after their own volume, also over 100%, and
+the speakers'. It turns the voice's gain, not each sample: the voice plays 5 ms
 late, the gain ramps down smoothly as a loud peak enters those 5 ms, so it
 is at the ceiling when the peak plays, and comes back up over 150 ms once
 the voice is quieter. Both channels go down by the same share. A hard
@@ -478,8 +568,10 @@ gateway's voice state says `self_video`, and the call's connection announces
 the camera with op 12, its video and RTX SSRCs (those op 2 assigned) and one
 stream at rid "100", at most 1280×720 and 30 frames a second. Discord's
 clients offer a second layer at quality 50; BACKCORD sends one, as its Go Live
-does. Turning it off sends op 12 again with a video SSRC of 0 and no
-streams, and the camera closes on a blocking thread rather than the call's
+does. Someone else's camera is forgotten as they leave the call (op 13), with
+or without an op 12 that says it stopped, and one announced that sends nothing
+for 8 s shows only if their voice state says they film. Turning it off sends
+op 12 again with a video SSRC of 0 and no streams, and the camera closes on a blocking thread rather than the call's
 loop (`Camera::close`), its last pictures going nowhere. One camera opens or
 closes at a time (`camera::OPENING`): one chosen while another is still
 opening waits for it, where both used to open the device at once and the
@@ -894,7 +986,7 @@ so does BACKCORD, in its layout.
 
 ### Soundboard volume and entrance sounds
 
-Settings, Voice & video, has Discord's soundboard volume, a slider from 0%
+Settings, Voice & Video, has Discord's soundboard volume, a slider from 0%
 to 100%, and the account's entrance sounds, both kept by Discord for every
 client in the first settings, `PreloadedUserSettings`. The volume is
 `voice_and_video.soundboard_settings.volume` (fields 5, 9, 1), a float
@@ -962,6 +1054,14 @@ own effects unless asked; see [Windows](../windows-beta.md#discord-voice-on-wind
 No automatic gain control runs: what's sent moves only with the
 microphone's volume.
 
+The input profiles, as Discord's, set the processing below at once: Voice
+Isolation is what BACKCORD starts with, Studio is studio mode with noise
+suppression and echo reduction off, and any other choice is Custom, which is
+kept (`custom_input`) while another profile is on.
+
+When DeepFilterNet falls behind the microphone for 5 seconds in about a minute
+(`Pace`), the dock says this computer is too busy for it and offers RNNoise.
+
 Studio mode (`studio_voice`) sends with Opus at its best: 320 kbit/s unless
 another is chosen under its switch (`studio_bitrate`, 1 to 510 kbit/s, the
 most Discord takes; `studio::set_bitrate`, which a call going on takes at its
@@ -969,7 +1069,9 @@ next block), complexity 10, fullband, in its music mode, rather
 than 128 kbit/s with the bandwidth and signal left to Opus. Noise
 suppression and echo reduction stay as chosen, so a noisy or echoey room can
 have it too; with both off the microphone goes out as it came, at its volume.
-The microphone is captured mono, so its two channels are the same.
+The microphone is captured mono, so its two channels are the same until the
+stereo widener, on at 20% unless turned off, sets them apart; the Studio
+profile has no widener, and turning it on there makes the profile Custom.
 
 Noise comes out first and echo after it, as Settings order them: the
 blocks go two at a time, a call's 20 ms frame (`PAIR` in `noise.rs`),
@@ -1009,7 +1111,7 @@ is down, so it runs in full then, and with the key up only its encoder runs,
 whatever the microphone hears.
 
 RNNoise, through `nnnoiseless` (BSD-3-Clause), lets keyboard clicks through,
-and they hold the gate open. Settings → Voice & video → "Noise suppression in
+and they hold the gate open. Settings → Voice & Video → "Noise suppression in
 Discord calls" still chooses it, to compare the two, as does Off, for a quiet
 room: RNNoise then only tells the gate which blocks are speech. BACKCORD keeps
 the choice in `layout.json` as `noise_suppression`. The microphone's menu, from
@@ -1069,6 +1171,14 @@ microphone opens it sooner.
 "Input sensitivity in Discord calls" sets it from -80 to 0 dBFS
 (`input_sensitivity`); behind its handle, the microphone's level goes from
 green through orange at -18 dBFS to red at -6, with whether the gate is open.
+"Automatically determine input sensitivity" (`automatic_sensitivity`), on
+unless a sensitivity was set, finds it instead: 8 dB over the level of the
+blocks that aren't speech, followed down in about 0.2 s and up in about 2 s
+(`RoomNoise`), and always from -60 to -40 dBFS. It goes up only 0.3 s after
+the last speech, so a quiet talker's "s" and breaths aren't taken for noise.
+Unmuting goes on from what the same microphone's room was. A mark on the level
+shows where it is. Studio mode keeps to the sensitivity set, as a guitar or
+singing isn't speech and would be taken for the room's noise.
 While the setting shows, BACKCORD runs the chosen microphone through a call's
 processing on a thread of its own, `backcord-gate-meter`, and sends nothing; in
 a call that's a second copy of the processing. DeepFilterNet takes a block for
@@ -1174,7 +1284,7 @@ session AFK in its presence (`settings::Away`), which moves nothing.
 
 ## Push to talk
 
-Settings → Voice & video → Input mode chooses voice activity or push to talk,
+Settings → Voice & Video → Input mode chooses voice activity or push to talk,
 as Discord's Input Mode does (`input_mode` in `layout.json`). In push to talk
 the microphone sends only while a push-to-talk keybind is held, and for a
 release delay after it comes up: 20 ms unless changed, from 0 to 2 s, Discord's
@@ -1250,7 +1360,8 @@ Four plug-ins in Plugins → Voice, each off until turned on
   header for the voice server and unwraps the answers; address discovery
   goes through it too. When the relay can't be set up or discovery gets no
   answer through it within 6 s, the call connects straight, unless Relay
-  only is on.
+  only is on. Go Live's worker is told the proxy, the encrypted DNS and the
+  relay as it starts (`net::for_worker`).
 
 ## Troubleshooting
 
@@ -1311,12 +1422,27 @@ own (`ChatRoom::voice_activities`). The application's icon is asked for as
 an activity's is, with GET `/applications/public?application_ids=`, whose
 answer names it too (`activity::application_name`).
 
-Join Activity opens the channel on discord.com, as Discord's client runs
-an Activity in a frame of its web view (POST
-`/activities/{channel.id}/{application.id}` launches one there). BACKCORD
-doesn't launch or join one itself: iced has no web view to run it in, and
-a participant must have a frame that speaks the Embedded App SDK with
-Discord's client.
+Discord's client runs an Activity in a frame of its web view, which
+speaks the Embedded App SDK with it (POST
+`/activities/{channel.id}/{application.id}` launches one, or joins the one
+going on there). Where the desktop has a web view (Windows), BACKCORD does
+the same: Join Activity joins the voice channel, launches the Activity,
+waits up to 15 seconds for Discord to tell of it with this account in it,
+and opens its page in a window of its own (the root crate's
+`activity_window.rs`), with `backcord_core::activity_host` answering the
+SDK. The page is its maker's, so what it asks is held to bounds: four
+sign-ins under way at once, a link opened a second, and of its
+`SET_ACTIVITY` only the fields Discord takes, texts cut to 128 characters.
+Its `AUTHORIZE`, which signs it in and adds its application to the account
+or to the call's server, waits for the person: a question in the window
+(`MessageAsk::Activity`) names the Activity and says each scope in words,
+with Don't Allow and Allow; Enter isn't its yes. Allow is kept for the
+account, the application and those scopes (`activity_grants` in
+`layout.json`), so only a scope not allowed before asks again. Don't Allow
+lasts until the Activity's window closes, and the page gets the RPC error
+5000 with OAuth2's `access_denied`. So it does, and may ask again, when
+another dialog is open, BACKCORD is locked, or nobody answers in five
+minutes. Elsewhere it opens the channel on discord.com.
 
 Before it opens, the core (`Application::activity_refusal`) says in the
 notice, in the words of Discord's client, why this account can't use the

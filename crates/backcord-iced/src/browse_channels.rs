@@ -98,9 +98,10 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         list = list.push(container(browse_row(ctx, channel)).padding(Padding::ZERO.bottom(2)));
         shown += 1;
     }
-    let mut page = column![field]
+    // The list's bar runs in the room beside its rows.
+    let mut page = column![container(field).padding(Padding::ZERO.right(16))]
         .spacing(8)
-        .padding(Padding::new(16.0).bottom(0));
+        .padding(Padding::new(16.0).right(0).bottom(0));
     if shown == 0 {
         let words = if query.is_empty() {
             backcord_iced_kit::i18n::tr("There are no channels to browse.")
@@ -113,7 +114,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         );
     }
     page = page.push(
-        scroll_view(list.padding(Padding::ZERO.bottom(16)))
+        scroll_view(list.padding(Padding::ZERO.right(16).bottom(16)))
             .height(Length::Fill)
             .style(scrollbar(theme)),
     );
@@ -179,7 +180,18 @@ fn browse_row<'a>(ctx: crate::ctx::Ctx<'a>, channel: &'a BrowsedChannel) -> Elem
     )]
     .spacing(2);
     if !channel.topic.is_empty() {
-        words = words.push(elide(channel.topic.as_str()).size(12).color(theme.muted));
+        words = words.push(ctx.inline_emoji_line(
+            &[],
+            &channel.topic,
+            &channel.topic_emoji,
+            crate::markdown::Look {
+                size: 12.0,
+                line_height: 16.0,
+                ink: theme.muted,
+            },
+            16,
+            true,
+        ));
     }
     let label = match channel.kind {
         BrowsedKind::Voice => backcord_iced_kit::i18n::tr("Join"),

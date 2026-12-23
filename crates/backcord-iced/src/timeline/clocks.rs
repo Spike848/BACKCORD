@@ -36,11 +36,14 @@ pub fn relative_time(message: &ChatMessage) -> bool {
     };
     relative(&message.mentions)
         || message.embeds.iter().any(|embed| {
-            relative(&embed.description_mentions)
-                || embed
-                    .fields
-                    .iter()
-                    .any(|field| relative(&field.value_mentions))
+            relative(&embed.title_mentions)
+                || relative(&embed.description_mentions)
+                || embed.fields.iter().any(|field| {
+                    relative(&field.name_mentions) || relative(&field.value_mentions)
+                })
+        })
+        || message.cards.iter().flat_map(|card| &card.rows).any(|row| {
+            matches!(row, backcord_core::chat::CardRow::Text { mentions, .. } if relative(mentions))
         })
 }
 
@@ -77,13 +80,22 @@ impl Clock {
         if message.timestamp == 0 {
             return message.time.clone();
         }
-        backcord_core::clock::sent(message.timestamp, now, self.twelve_hour, self.seconds)
+        backcord_iced_kit::i18n::t(backcord_core::clock::sent(
+            message.timestamp,
+            now,
+            self.twelve_hour,
+            self.seconds,
+        ))
     }
 }
 
 /// Whether something on screen shows minutes.
 pub(super) fn minutes_shown(app: &App) -> bool {
     app.timeline.clocks.polls
+        || app
+            .aside
+            .as_ref()
+            .is_some_and(|aside| crate::polls::open_poll(&aside.messages, app.minute))
         || app.timeline.clocks.relative
         || (crate::header::members_shown(app) && !app.roster.activity_cards.is_empty())
         || crate::active_now::active_now_minutes(app)

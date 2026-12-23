@@ -34,23 +34,28 @@ mod protocol;
 /// The window's app ID on Linux, and the name of its desktop entry and
 /// icon; keybinds' portal session goes by it too.
 #[cfg(feature = "desktop")]
-#[cfg(windows)]
-pub const APP_ID: &str = "io.github.spike848.BACKCORD";
-/// On Linux the desktop entry and its icon are named by it.
-#[cfg(not(windows))]
 pub const APP_ID: &str = "io.github.spike848.BACKCORD";
 #[cfg(all(windows, feature = "desktop"))]
 mod activity_window;
 #[cfg(all(windows, feature = "desktop"))]
 mod captcha_window;
 #[cfg(all(windows, feature = "desktop"))]
+mod jump_list;
+#[cfg(all(windows, feature = "desktop"))]
 mod mq10_material;
 #[cfg(feature = "desktop")]
 mod mq7_thumbar;
 #[cfg(all(windows, feature = "desktop"))]
 mod overlay_window;
+#[cfg(all(windows, feature = "desktop"))]
+mod screen_reader;
+#[cfg(all(windows, feature = "desktop"))]
+mod session_end;
 #[cfg(feature = "desktop")]
 mod sysplus_awake;
+#[cfg(all(windows, feature = "desktop"))]
+mod system_settings;
+#[cfg(feature = "desktop")]
 mod taskbar_badge;
 #[cfg(feature = "desktop")]
 mod tray;
@@ -99,19 +104,27 @@ fn main() -> Result<()> {
         logging::init_to_stderr();
         return backcord_core::stream_worker::run();
     }
+    // Nor does a preview worker, which reads one file someone sent.
+    #[cfg(feature = "discord")]
+    if std::env::args().nth(1).as_deref() == Some(backcord_core::preview_worker::ARGUMENT) {
+        logging::init_to_stderr();
+        return backcord_core::preview_worker::run();
+    }
     let mut arguments: Vec<_> = std::env::args().skip(1).collect();
     // First, so nothing a desktop handed over with the link is read as an option.
     let handed = handed_link(&mut arguments);
     let renderer = renderer_argument(&mut arguments)?;
     let background = flag_argument(&mut arguments, "--background");
     let safe_mode = flag_argument(&mut arguments, "--safe-mode");
+    // Without the proxy or VLESS Tunnel that is on, for this run.
+    backcord_core::discord::set_direct(flag_argument(&mut arguments, CONNECT_DIRECTLY));
     // Command-Line Actions, --minimized, --demo, --repair and --peak-mb.
     let asked = mq11_cli::take(&mut arguments)?;
     let background = background || asked.minimized;
     if let Some(mb) = asked.peak_mb {
         backcord_core::mq11_memory::set_cli_ceiling(mb);
     }
-    // Headless Mode: --headless and --panel PORT (`mr4`).
+    // Headless Mode: --headless, --panel PORT and --insecure-panel (`mr4`).
     #[cfg(feature = "discord")]
     let headless = backcord_core::mr4_headless::take(&mut arguments).map_err(anyhow::Error::msg)?;
     let account = account_argument(&mut arguments)?;
@@ -133,14 +146,13 @@ fn main() -> Result<()> {
     let reset =
         data_directory(&arguments).and_then(|directory| backcord_core::reset_if_asked(&directory));
     #[cfg(all(windows, feature = "desktop"))]
+    let console = has_console();
+    #[cfg(all(windows, feature = "desktop"))]
     match data_directory(&arguments) {
         // Always to the file: a start from Explorer or a shortcut can
         // still be handed a standard output nobody reads.
         // A console started from still gets what BACKCORD prints.
-        Some(directory) => {
-            has_console();
-            logging::init_to_file(&directory.join("backcord.log"));
-        }
+        Some(directory) => logging::init_to_file(&directory.join("backcord.log")),
         _ => logging::init(),
     }
     // Scriptable Mode's standard output is its JSON alone (`mr4`).
@@ -183,7 +195,7 @@ fn main() -> Result<()> {
     if asked.action.is_some() && open_link.is_some() {
         bail!("specify a Discord link or an action, not both");
     }
-    let open_link = asked.action.clone().or(open_link);
+    let open_link = asked.action.or(open_link);
     #[cfg(feature = "desktop")]
     if asked.repair
         && let Some(directory) = data_directory(&arguments)
@@ -196,10 +208,7 @@ fn main() -> Result<()> {
     backcord_core::init_tls()?;
     // What a portable update put aside, once the BACKCORD it replaced ends.
     #[cfg(feature = "desktop")]
-    {
-        update::install::remove_old_program();
-        update::install::name_for_version();
-    }
+    update::install::remove_old_program();
 
     let runtime = BackgroundRuntime::new().context("could not start background workers")?;
     #[cfg(feature = "matrix")]
@@ -224,9 +233,11 @@ fn main() -> Result<()> {
         let root = match arguments.as_slice() {
             [] => backcord_core::default_directory()?,
             [argument, path] if argument == "--data-dir" => path.into(),
-            _ => bail!("--headless takes --panel PORT and --data-dir PATH alone"),
+            _ => bail!("--headless takes --panel PORT, --insecure-panel and --data-dir PATH alone"),
         };
-        return backcord_core::mr4_headless::run(std::sync::Arc::new(runtime), root, &asked);
+        let ran = backcord_core::mr4_headless::run(std::sync::Arc::new(runtime), root, &asked);
+        backcord_core::mq11_vless::stop();
+        return ran;
     }
     let start = Start {
         renderer,
@@ -293,6 +304,16 @@ fn main() -> Result<()> {
     backcord_core::mq11_vless::stop();
     // Bot Manager's bots stop with BACKCORD.
     backcord_core::mr5_bots::stop_all();
+    // Opened from Explorer there's nowhere to print why no window opened.
+    #[cfg(all(windows, feature = "desktop"))]
+    if let Err(error) = &outcome
+        && opens_a_window(&arguments)
+    {
+        tracing::error!(error = format!("{error:#}"), "BACKCORD couldn't start");
+        if !console {
+            tell_failed_start(error, data_directory(&arguments).as_deref());
+        }
+    }
     outcome?;
     backcord_core::mq11_memory::verify_cli_peak().map_err(anyhow::Error::msg)
 }
@@ -311,6 +332,75 @@ fn has_console() -> bool {
         let output = GetStdHandle(STD_OUTPUT_HANDLE);
         (!output.is_null() && output != INVALID_HANDLE_VALUE)
             || AttachConsole(ATTACH_PARENT_PROCESS) != 0
+    }
+}
+
+/// Whether `arguments` start the window rather than print or do one thing.
+#[cfg(all(windows, feature = "desktop"))]
+fn opens_a_window(arguments: &[String]) -> bool {
+    arguments.iter().all(|argument| {
+        !argument.starts_with('-') || argument == "--preview" || argument == "--data-dir"
+    })
+}
+
+/// Why a start opened no window when it's that another BACKCORD has the
+/// data folder and doesn't answer: words for the person as they are.
+#[cfg(feature = "desktop")]
+#[derive(Debug)]
+struct Unanswered;
+
+#[cfg(feature = "desktop")]
+impl std::fmt::Display for Unanswered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "BACKCORD is already running but doesn't answer. End it in Task Manager, then \
+             start BACKCORD again.",
+        )
+    }
+}
+
+#[cfg(feature = "desktop")]
+impl std::error::Error for Unanswered {}
+
+/// Says in a message box that BACKCORD couldn't start and what to do, and
+/// opens the log's folder if asked. Not on a test display, where nobody
+/// would close it.
+#[cfg(all(windows, feature = "desktop"))]
+fn tell_failed_start(error: &anyhow::Error, folder: Option<&std::path::Path>) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IDYES, MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MB_YESNO, MessageBoxW,
+    };
+    if std::env::var("BACKCORD_FRAMEWORK_ISOLATED_DISPLAY").as_deref() == Ok("1") {
+        return;
+    }
+    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
+    let unanswered = error.downcast_ref::<Unanswered>().map(ToString::to_string);
+    let folder = folder.filter(|_| unanswered.is_none());
+    let words = match unanswered {
+        Some(words) => backcord_iced::t(words),
+        None => backcord_iced::tr(
+            "BACKCORD couldn't start. Restart the computer, then try again. If it happens again, backcord.log says why. Open its folder?",
+        )
+        .into(),
+    };
+    let buttons = if folder.is_some() { MB_YESNO } else { MB_OK };
+    let (words, title) = (wide(&words), wide("BACKCORD"));
+    // SAFETY: both strings end in a zero and outlive the call; no window owns it.
+    let answer = unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            words.as_ptr(),
+            title.as_ptr(),
+            buttons | MB_ICONERROR | MB_SETFOREGROUND,
+        )
+    };
+    if answer == IDYES
+        && let Some(folder) = folder
+        && let Err(error) = std::process::Command::new(backcord_core::system_program::explorer())
+            .arg(folder)
+            .spawn()
+    {
+        tracing::warn!(%error, "could not open the log's folder");
     }
 }
 
@@ -336,6 +426,7 @@ fn help() -> String {
          If wgpu fails to start, BACKCORD restarts with tiny-skia.\n\
          --background starts in the system tray with a saved session, as starting at sign-in does.\n\
          --safe-mode starts with every plugin and custom theme off, the settings left as they are.\n\
+         --connect-directly leaves out the proxy or VLESS Tunnel that is on, for this run.\n\
          --account (or --open-account) USER_ID starts with that Discord account, one Switch Accounts keeps.\n\
          LINK opens a Discord server, channel, message, profile or invite link in BACKCORD.\n\
          --release-discord-links gives discord:// links back to the app that had them, as uninstalling does.\n"
@@ -350,7 +441,7 @@ fn help() -> String {
     // Scriptable Mode and Headless Mode (`mr4`).
     let mr4 = if cfg!(feature = "discord") {
         "backcord cli COMMAND runs one command with the saved session and prints JSON (Scriptable Mode, in Plugins); backcord cli help lists them.\n\
-         --headless runs without a window (Headless Mode, in Plugins): the saved session, custom plug-ins, IRC Bridge and Folder Mirror. --panel PORT adds a web panel on 127.0.0.1:PORT.\n"
+         --headless runs without a window (Headless Mode, in Plugins): the saved session, custom plug-ins, IRC Bridge and Folder Mirror. --panel PORT adds a web panel on 127.0.0.1:PORT; --insecure-panel lets it listen on the address its settings name, without encryption.\n"
     } else {
         ""
     };
@@ -360,7 +451,7 @@ fn help() -> String {
         ""
     };
     format!(
-        "Usage: backcord [--preview] [--data-dir PATH] [--renderer gpu|software] [--background] [--safe-mode] [--account USER_ID] [LINK]\n\
+        "Usage: backcord [--preview] [--data-dir PATH] [--renderer gpu|software] [--background] [--safe-mode] [--connect-directly] [--account USER_ID] [LINK]\n\
          \x20      backcord [--smoke-test | --version | --help{links}]\n\
          \x20      backcord --call-experiment [--resume PATH]\n\
          \x20      backcord [--voice-demo | --audio-devices]\n\
@@ -425,7 +516,7 @@ fn finish_update(prepared: update::install::Prepared, arguments: &[String]) -> R
             }
         },
         Prepared::Installer { installer, program } => {
-            match update::install::run_installer(&installer, &program, arguments) {
+            match update::install::run_installer(&installer, Some(&program), arguments) {
                 Ok(()) => Ok(()),
                 Err(error) => {
                     tracing::error!(%error, "could not run the installer; starting the old version");
@@ -433,6 +524,31 @@ fn finish_update(prepared: update::install::Prepared, arguments: &[String]) -> R
                 }
             }
         }
+    }
+}
+
+/// Puts an update in place as BACKCORD quits, starting nothing after it. One
+/// that fails leaves the old version, which offers it again.
+#[cfg(feature = "desktop")]
+fn install_quietly(prepared: update::install::Prepared) {
+    use update::install::Prepared;
+    let done = match prepared {
+        // Its file is the new version already.
+        Prepared::Replaced(_) => Ok(()),
+        Prepared::Portable {
+            new,
+            program,
+            named,
+        } => update::install::swap_in(&new, &program, &named).inspect_err(|_| {
+            let _ = std::fs::remove_file(&new);
+        }),
+        Prepared::Installer { installer, .. } => {
+            update::install::run_installer(&installer, None, &[])
+        }
+    };
+    match done {
+        Ok(()) => tracing::info!("the update that waited goes in as BACKCORD quits"),
+        Err(error) => tracing::error!(%error, "could not put the update in place"),
     }
 }
 
@@ -457,8 +573,17 @@ fn relaunch_program(
 ) -> Result<()> {
     // Bot Manager's bots stop here; the new BACKCORD starts its own.
     backcord_core::mr5_bots::stop_all();
+    // VLESS Tunnel's Xray too: on Unix this process becomes the next one.
+    backcord_core::mq11_vless::stop();
     let mut command = std::process::Command::new(program);
     command.args(arguments);
+    // Connect directly: for the next run alone, and again when that one only
+    // changes its renderer.
+    if backcord_core::discord::next_start_direct()
+        || (gpu_failure.is_some() && backcord_core::discord::direct())
+    {
+        command.arg(CONNECT_DIRECTLY);
+    }
     command.env(instance::RESTARTED, "1");
     match gpu_failure {
         Some(reason) => command
@@ -509,12 +634,26 @@ fn launch(
         ) {
             instance::Start::Run(instance) => instance,
             instance::Start::Handed => return Ok(()),
-            instance::Start::Unreachable => bail!(
-                "BACKCORD already runs on {} but didn't answer; close it, or end it in the task manager, and start BACKCORD again",
-                root.display()
-            ),
+            instance::Start::Unreachable => {
+                return Err(anyhow::Error::new(Unanswered)
+                    .context(format!("BACKCORD already runs on {}", root.display())));
+            }
         }
     };
+    // A program named for another version goes on from its own name, with
+    // all this start was given; the new one waits for this one's hold.
+    if !preview
+        && !chat_window
+        && update::install::name_for_version(|named| {
+            std::process::Command::new(named)
+                .args(std::env::args_os().skip(1))
+                .env(instance::RESTARTED, "1")
+                .spawn()
+                .map(drop)
+        })
+    {
+        std::process::exit(0);
+    }
     // Only once this start is the folder's BACKCORD, so a running one
     // never has its login swapped under it.
     // A window of its own for a saved account: pinned to it, the linked
@@ -552,10 +691,22 @@ fn launch(
         desktop_entry::install();
     }
     if !preview {
-        if protocol::SUPPORTED {
-            protocol::refresh(&root);
+        autostart::runs_on(&root);
+        // Beside the window, which needs neither: they read and write the
+        // system's registrations, which an antivirus may hold up.
+        let root = root.clone();
+        let refresh = move || {
+            if protocol::SUPPORTED {
+                protocol::refresh(&root);
+            }
+            autostart::refresh();
+        };
+        if let Err(error) = std::thread::Builder::new()
+            .name("backcord-registrations".into())
+            .spawn(refresh)
+        {
+            tracing::warn!(%error, "could not refresh the system's registrations");
         }
-        autostart::refresh(&root);
     }
     backcord_core::keep_discord_files(&root);
     // Counts this start, and says whether it's in Safe Mode: asked for, or
@@ -563,6 +714,10 @@ fn launch(
     // A chat window's start isn't one: it only follows the flag, which the
     // BACKCORD that opened it gives it in Safe Mode.
     backcord_core::sysplus_safe::begin(&root, start.safe_mode, !preview && !chat_window);
+    #[cfg(windows)]
+    if !preview {
+        session_end::watch();
+    }
     let runtime = std::sync::Arc::new(runtime);
     let shell = desktop::Shell::new(runtime.clone(), preview, instance);
     // The last start's crash report, unless a start has told of it.
@@ -604,24 +759,48 @@ fn launch(
     // Whatever starts next mustn't hand itself to this ending BACKCORD.
     shell.release_instance();
     match ran? {
-        backcord_iced::Exit::Closed => Ok(()),
+        // An update that waited for a call to end is put in place all the
+        // same: the next start is the new version.
+        backcord_iced::Exit::Closed => {
+            if let Some(prepared) = shell.take_prepared() {
+                install_quietly(prepared);
+            }
+            Ok(())
+        }
         backcord_iced::Exit::Update => match shell.take_prepared() {
             Some(prepared) => finish_update(prepared, start.arguments),
             None => Ok(()),
         },
-        // The GPU failed before anything opened the link: the next start does.
+        // The GPU failed before anything opened the link: the next start
+        // does. Lost later, the link was opened long ago.
         backcord_iced::Exit::UseSoftware(reason) => {
-            relaunch(start.arguments, Some(&reason), start.open_link.as_deref())
+            let link = start.open_link.as_deref();
+            let link = link.filter(|_| !backcord_iced::gpu_lost());
+            let safe = backcord_core::sysplus_safe::active();
+            relaunch(&again(start.arguments, safe), Some(&reason), link)
         }
         backcord_iced::Exit::Restart => {
             // Plugins' Restart in Safe Mode; any other restart is a usual one.
-            let mut arguments = start.arguments.to_vec();
-            if backcord_core::sysplus_safe::next_start_safe() {
-                arguments.push("--safe-mode".into());
+            let safe = backcord_core::sysplus_safe::next_start_safe();
+            let arguments = again(start.arguments, safe);
+            // A restart puts an update that waited in place too.
+            match shell.take_prepared() {
+                Some(prepared) => finish_update(prepared, &arguments),
+                None => relaunch(&arguments, None, None),
             }
-            relaunch(&arguments, None, None)
         }
     }
+}
+
+/// The arguments BACKCORD starts again with: this start's, in Safe Mode if
+/// `safe`.
+#[cfg(feature = "desktop")]
+fn again(arguments: &[String], safe: bool) -> Vec<String> {
+    let mut arguments = arguments.to_vec();
+    if safe {
+        arguments.push("--safe-mode".into());
+    }
+    arguments
 }
 
 /// Whether Settings → Advanced allows more than one BACKCORD on a folder, as
@@ -648,6 +827,10 @@ fn flag_argument(arguments: &mut Vec<String>, flag: &str) -> bool {
     arguments.retain(|argument| argument != flag);
     arguments.len() != before
 }
+
+/// Leaves out the proxy or VLESS Tunnel that is on, for this run: what the
+/// window's Connect directly restarts with.
+const CONNECT_DIRECTLY: &str = "--connect-directly";
 
 /// The first word of a Scriptable Mode command: `backcord cli ...`.
 const MR4_CLI: &str = "cli";
@@ -756,6 +939,15 @@ mod tests {
             .iter()
             .map(|&argument| argument.to_owned())
             .collect()
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn safe_mode_goes_on_in_the_next_start() {
+        let mut arguments = again(&strings(&["--data-dir", "folder"]), true);
+        assert!(flag_argument(&mut arguments, "--safe-mode"));
+        assert_eq!(arguments, ["--data-dir", "folder"]);
+        assert_eq!(again(&arguments, false), arguments);
     }
 
     #[test]

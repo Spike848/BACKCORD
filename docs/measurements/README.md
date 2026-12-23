@@ -87,7 +87,7 @@ own, so a measurement never runs a build that tests or local runs made. Use
 `release` only when the question is the shipped build's absolute number.
 
 ```sh
-nix develop path:./nix --command cargo build --locked --profile measure --bin backcord
+nix develop path:./nix --command cargo build --locked --profile measure --bin BACKCORD
 ```
 
 `scripts/ui-session start --discord --profile measure` builds the same and
@@ -111,6 +111,30 @@ swap and heap in use with #general open, closed to the tray and in a call;
 it takes `--bin` for a saved build. The other `testing/measure_*.py` harnesses
 and `testing/join_voice.py` cover cameras, scrolling, the network builds and
 joining a call.
+
+On Windows, `scripts/measure-windows.ps1 -Seconds 20` prints a running
+BACKCORD's processor time by thread, as a share of one core counted in
+cycles, with each thread's name and the module it started in (the unnamed
+ones are the graphics driver's and Windows' own), and its
+private memory split into the heap's and what the graphics driver and the
+renderer hold to upload through. Say whether it's in a call: the call's
+threads (`backcord-discord-call`, `-in`, `-out`, `-udp`) work all through
+one. DevTools' Performance lists what the renderer's own buffers and textures
+take (`iced_wgpu::gpu_memory`, Direct3D 12 only).
+
+It also gives how often each thread woke in a second, which is what timers
+cost at rest, and the log's last two `startup:` lines (`-Log PATH` for a
+`--data-dir` of its own). What to run it for:
+
+- A start: quit BACKCORD, start it and open the script once the chat shows.
+  `first frame` and `chat shown` are milliseconds from the process's start,
+  the chat's from the disk when it was kept. The first start after the
+  computer's is the cold one; the second in a row, the warm one.
+- At rest: a channel open, nobody writing, the pointer out of the window,
+  `-Seconds 60`; then again minimised for over ten seconds.
+- Memory after an hour: once a minute after the start, again after opening
+  fifty channels and leaving a call, and 40 seconds after that, once the
+  heap's free pages went back.
 
 Alternate the builds over several runs and give the spread between runs of
 one build. Keep the hardware, workload, warm-up, window state and memory
@@ -168,7 +192,9 @@ message handled costs the window on the crowded account of
 `search_speed.rs` (5,000 DMs, 300 servers of 67 channels) with 300 messages
 in the open conversation: the tree built (`App::view`), built and laid out
 (`iced_test::Simulator`, as the window lays it out), `App::update` of a
-message that changes nothing, and `App::sync` from the core. It prints the
+message that changes nothing, `App::sync` from the core, and that sync after
+one more unread message in a server not on screen, with the DMs and with a
+server open. It prints the
 median and the slowest of `FRAME_ROUNDS` runs (60 by default); drawing,
 which the GPU renderer does, isn't in it. Animations (the typing dots,
 moving pictures, a speaker's glow) redraw their own widgets with
@@ -194,10 +220,15 @@ Idle, the GPU renderer took 0.05–0.16% of the GPU's engines and about 0.1%
 of the processor. `scripts/ui-session` and its display have no GPU under
 WSL, so the GPU renderer's memory is measured on Windows itself.
 
-Pictures go to the renderer's atlas, 2048×2048 layers of 16 MiB of video
-memory each. Stock iced_wgpu only ever added layers; the vendored one gives
+Small pictures go to the renderer's atlas, 1024×1024 layers of 4 MiB of
+video memory each, one atlas for each window. Stock iced_wgpu only ever added layers; the vendored one gives
 back the empty layers at the end once the pictures in them left (keeping one
 spare), as `Atlas::shrink` in `vendor/iced_wgpu/src/image/atlas.rs` says.
-It waits until those layers stayed empty for three seconds: a stream frame
-wider than 2048 takes several layers, and with no wait the atlas was rebuilt
-(64 to 80 MB) about every frame.
+It waits until those layers stayed empty for three seconds, so moving
+pictures don't have it rebuilt every frame.
+
+A picture of 640×360 or more, or larger than a layer, has a texture of its
+own size (`image/frames.rs`), which the next picture of that size is written
+over once this one leaves. A video takes two in turn: a 1080p stream holds
+two of 8 MB, and nothing is made, copied or cut into pieces per frame. By
+calculation; not measured yet.

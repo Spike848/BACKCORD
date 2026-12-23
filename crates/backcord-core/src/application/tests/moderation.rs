@@ -87,11 +87,11 @@ fn moderation_lists_safety_setup_with_manage_server_the_log_with_its_permission_
             SettingsSection::Profile,
             SettingsSection::Engagement,
             SettingsSection::BoostPerks,
-            SettingsSection::Template,
             SettingsSection::Members,
             SettingsSection::Invites,
             SettingsSection::Safety,
-            SettingsSection::AutoMod
+            SettingsSection::AutoMod,
+            SettingsSection::Template
         ]
     );
 }
@@ -175,6 +175,70 @@ fn safety_setup_saves_each_choice_as_its_made_and_puts_it_back_if_refused() {
         !app.dispatch(Action::ServerSettingsSection(SettingsSection::Profile))
             .is_empty()
     );
+}
+
+#[test]
+fn a_community_servers_checklist_counts_automods_rules() {
+    use crate::chat::{AutomodKind, AutomodRule};
+    let mut app = granting(permission::MANAGE_GUILD);
+    open(&mut app, SettingsSection::Safety);
+    let loaded = |section, page| Event::ServerSettingsLoaded {
+        server: SERVER.into(),
+        section,
+        result: Ok(page),
+    };
+    let rules = app.apply(loaded(
+        SettingsSection::Safety,
+        ServerSettingsPage::Guild(GuildSettings {
+            features: vec!["COMMUNITY".into()],
+            ..Default::default()
+        }),
+    ));
+    assert!(matches!(
+        rules.as_slice(),
+        [Effect::Backend(Command::Discord(
+            DiscordCommand::ServerSettings {
+                section: SettingsSection::AutoMod,
+                ..
+            }
+        ))]
+    ));
+    assert_eq!(safety(&app).automod, None);
+    let rule = |id: &str, enabled| AutomodRule {
+        id: id.into(),
+        name: "Words".into(),
+        kind: AutomodKind::Keyword,
+        enabled,
+        keywords: vec![],
+        regex: vec![],
+        allowed: vec![],
+        presets: vec![],
+        mention_limit: 0,
+        raid_protection: false,
+        actions: vec![],
+        exempt_roles: vec![],
+        exempt_channels: vec![],
+    };
+    app.apply(loaded(
+        SettingsSection::AutoMod,
+        ServerSettingsPage::AutoMod(vec![rule("1", true), rule("2", false)]),
+    ));
+    // Two of one kind, and one for each of the four kinds without any.
+    assert_eq!(safety(&app).automod, Some((1, 6)));
+    // A choice saved keeps the count.
+    app.dispatch(Action::ChooseServerSetting(SettingsChoice::Safety(
+        SafetyChoice::Verification(3),
+    )));
+    assert!(settings(&app).saving);
+    app.apply(Event::ServerSettingsSaved {
+        server: SERVER.into(),
+        result: Ok(ServerSettingsPage::Guild(GuildSettings {
+            features: vec!["COMMUNITY".into()],
+            verification_level: 3,
+            ..Default::default()
+        })),
+    });
+    assert_eq!(safety(&app).automod, Some((1, 6)));
 }
 
 #[test]

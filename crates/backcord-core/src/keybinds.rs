@@ -481,6 +481,9 @@ pub enum Reach {
     Asking,
     /// In every app, as BACKCORD hears every key.
     Everywhere,
+    /// In every app but this program, met in front, which runs as
+    /// administrator: Windows keeps its keys from BACKCORD.
+    EverywhereBut(String),
     /// In every app, as the desktop runs them: it may give them other keys,
     /// or none until it's asked to allow them; see [`Status::given`].
     Desktop,
@@ -506,6 +509,7 @@ impl Status {
                 "Asking your desktop to let BACKCORD use the key in every app...".into()
             }
             Reach::Everywhere => "Hold the key in any app to talk.".into(),
+            Reach::EverywhereBut(program) => administrator_note(program),
             Reach::Desktop => match self.given.get(TALK_SHORTCUT) {
                 Some(shortcut) if !shortcut.is_empty() => format!(
                     "Your desktop gave push to talk the shortcut {shortcut}. Hold it in any app to talk; change it in your system's global shortcuts settings."
@@ -525,6 +529,7 @@ impl Status {
                 "Asking your desktop to let BACKCORD use these keybinds in every app...".into()
             }
             Reach::Everywhere => "Keybinds work in any app.".into(),
+            Reach::EverywhereBut(program) => administrator_note(program),
             Reach::Desktop => "Your desktop runs these keybinds in every app: it may ask you to allow each, or give one other keys. Change them in your system's global shortcuts settings.".into(),
             Reach::Focused(why) => {
                 format!("{why}, so keybinds work only while BACKCORD's window is in front.")
@@ -544,6 +549,13 @@ impl Status {
             _ => "Your desktop hasn't allowed it yet.".into(),
         })
     }
+}
+
+/// Why keybinds don't work over `program`, and what helps.
+pub fn administrator_note(program: &str) -> String {
+    format!(
+        "Keybinds don't work while {program} is in front, as it runs as administrator. Run it without, or BACKCORD as administrator too."
+    )
 }
 
 #[cfg(test)]
@@ -761,5 +773,8 @@ mod tests {
             status.page_note(),
             "Your desktop doesn't offer BACKCORD global shortcuts, so keybinds work only while BACKCORD's window is in front."
         );
+        status.reach = Reach::EverywhereBut("game.exe".into());
+        assert!(status.talk_note().contains("while game.exe is in front"));
+        assert_eq!(status.page_note(), status.talk_note());
     }
 }

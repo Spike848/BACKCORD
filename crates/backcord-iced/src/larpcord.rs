@@ -354,6 +354,8 @@ fn streaming(app: &App) -> bool {
 /// Shows what the window's prefs say now, and its rows again.
 pub fn refresh(app: &mut App) -> Task<Message> {
     apply(&app.layout.prefs, streaming(app));
+    app.client
+        .dispatch(backcord_core::application::Action::RenderAgain);
     Task::batch([
         app.changed(crate::ctx::Pref::Rows),
         app.changed(crate::ctx::Pref::Lists),
@@ -674,7 +676,8 @@ pub enum Event {
     RemoveConnection(usize),
     /// The avatar's or the banner's file dialog, and the file chosen.
     Pick(Field),
-    Picked(Field, Option<String>),
+    /// For the account whose profile it opened from.
+    Picked(String, Field, Option<String>),
     Reset,
     Save,
 }
@@ -907,6 +910,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return Task::batch([refresh(app), app.sync()]);
         }
         Event::Pick(field) => {
+            let account = app.larpcord.account.clone();
             return Task::perform(
                 async move {
                     let file = rfd::AsyncFileDialog::new()
@@ -921,13 +925,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                         file.path(),
                     ))
                 },
-                move |picked| message(Event::Picked(field, picked)),
+                move |picked| message(Event::Picked(account, field, picked)),
             );
         }
-        Event::Picked(field, Some(address)) => {
+        Event::Picked(account, field, Some(address)) if account == app.larpcord.account => {
             set_field(&mut app.larpcord, field, address);
         }
-        Event::Picked(_, None) => return Task::none(),
+        // None chosen, or another account's profile is loaded by now.
+        Event::Picked(..) => return Task::none(),
         event => edit(app, event),
     }
     previews(app);
@@ -1380,6 +1385,8 @@ pub fn sync(app: &mut App) {
     }
     take(app, &me, larp, &name, save);
     apply(&app.layout.prefs, streaming(app));
+    app.client
+        .dispatch(backcord_core::application::Action::RenderAgain);
 }
 
 // The panel's view.
@@ -1872,7 +1879,7 @@ fn preview<'a>(ctx: Ctx<'a>, panel: &'a Panel) -> Element<'a, Message> {
     };
     let mut pills = row![pill("Client-side", theme.accent)].spacing(6);
     if !draft.imported_from.is_empty() {
-        pills = pills.push(pill("Imported", theme.live));
+        pills = pills.push(pill("Imported", crate::style::good(theme)));
     }
     let mut card = column![
         banner,

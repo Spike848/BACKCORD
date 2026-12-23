@@ -103,7 +103,7 @@ fn song_words(song: Option<&str>, artist: Option<&str>, app: &str) -> String {
 pub fn cover<'a>(ctx: Ctx<'a>, url: &'a str, words: &'a str, size: f32) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let side = size.round() as u32;
-    let picture: Element<'a, Message> = match ctx.picture(url, side, side, true) {
+    let picture: Element<'a, Message> = match ctx.sharp_picture(url, side, true) {
         Some(picture) => Pic::square(picture, size).radius(3.0).into(),
         None => {
             let ground = theme.raised;

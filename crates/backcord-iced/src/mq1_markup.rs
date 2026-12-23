@@ -1,6 +1,7 @@
-//! Image Markup, in Plugins: a picture waiting to go with the next
-//! message, from Modify Attachment's Crop and Draw: cut it to a part, cover parts with a
-//! mosaic, and draw frames and arrows on it. Save writes the picture as a
+//! Edit Image: a picture waiting to go with the next message, from Modify
+//! Attachment's Crop and Rotate: cut to a part, turned and mirrored, and
+//! with Image Markup, in Plugins, parts covered with a mosaic and frames
+//! and arrows drawn on it. Save writes the picture as a
 //! PNG beside nothing of the original, and it takes the original's place
 //! among the files waiting. The marks are the core's (`mq1.rs` there),
 //! drawn on a small copy as they're made and on the whole picture at Save.
@@ -8,7 +9,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use backcord_core::application::Action;
-use backcord_core::mq1::{Mark, Marked, Sheet};
+use backcord_core::mq1::{Mark, Marked, Sheet, Turn};
 use backcord_iced_kit::i18n::tr;
 use iced::{
     Color, Element, Length, Point, Rectangle, Size, Task, Theme,
@@ -34,6 +35,9 @@ type Renderer = iced::Renderer;
 /// The most room the picture has in the dialog, and the small copy's side.
 const ROOM: Size = Size::new(720.0, 460.0);
 const SMALL: u32 = 1280;
+/// The folder of the system's temporary one the edited pictures wait in,
+/// for their upload.
+pub(crate) const FOLDER: &str = "backcord-markup";
 /// The colours a frame or an arrow is drawn in.
 pub const COLOURS: [[u8; 3]; 6] = [
     [237, 66, 69],
@@ -58,6 +62,8 @@ pub struct Shown {
     /// The small copy with the marks, as drawn, and its size.
     drawn: Option<(Handle, Size)>,
     pub marks: Vec<Marked>,
+    /// How the picture under them is turned; they're placed on it turned.
+    pub turn: Turn,
     pub tool: Mark,
     pub colour: [u8; 3],
     /// Why it can't be marked, or that it's being saved.
@@ -78,6 +84,9 @@ pub enum Event {
     /// A drag over the picture ended: from where to where, as fractions
     /// of its sides.
     Drawn((f32, f32), (f32, f32)),
+    /// A quarter clockwise; mirrored left to right.
+    Rotate,
+    Flip,
     Undo,
     Reset,
     Save,
@@ -104,7 +113,7 @@ impl Shown {
         let Some(small) = &self.small else {
             return;
         };
-        let sheet = small.with(&drawn_marks(&self.marks));
+        let sheet = small.turned(self.turn).with(&drawn_marks(&self.marks));
         let (width, height) = sheet.size();
         self.drawn = Some((
             Handle::from_rgba(width, height, sheet.rgba()),
@@ -146,6 +155,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 small: None,
                 drawn: None,
                 marks: Vec::new(),
+                turn: Turn::default(),
                 tool: Mark::Crop,
                 colour: COLOURS[0],
                 note: None,
@@ -208,6 +218,26 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             Task::none()
         }
+        Event::Rotate => {
+            if let Some(shown) = app.mq1.markup.as_mut().filter(|shown| !shown.saving) {
+                shown.turn = shown.turn.rotated();
+                for marked in &mut shown.marks {
+                    *marked = marked.rotated();
+                }
+                shown.redraw();
+            }
+            Task::none()
+        }
+        Event::Flip => {
+            if let Some(shown) = app.mq1.markup.as_mut().filter(|shown| !shown.saving) {
+                shown.turn = shown.turn.flipped();
+                for marked in &mut shown.marks {
+                    *marked = marked.flipped();
+                }
+                shown.redraw();
+            }
+            Task::none()
+        }
         Event::Undo => {
             if let Some(shown) = app.mq1.markup.as_mut().filter(|shown| !shown.saving) {
                 shown.marks.pop();
@@ -218,6 +248,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Reset => {
             if let Some(shown) = app.mq1.markup.as_mut().filter(|shown| !shown.saving) {
                 shown.marks.clear();
+                shown.turn = Turn::default();
                 shown.redraw();
             }
             Task::none()
@@ -231,19 +262,23 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             else {
                 return Task::none();
             };
-            if shown.marks.is_empty() {
+            if shown.marks.is_empty() && shown.turn == Turn::default() {
                 app.mq1.markup = None;
                 return crate::composer::refocus(app);
             }
             shown.saving = true;
             shown.note = Some("Saving…");
             let (path, name, marks) = (shown.path.clone(), shown.name.clone(), shown.marks.clone());
-            let folder = std::env::temp_dir().join("backcord-markup");
+            let turn = shown.turn;
+            let folder = std::env::temp_dir().join(FOLDER);
             let from = path.clone();
             Task::perform(
                 async move {
                     tokio::task::spawn_blocking(move || {
-                        Sheet::open(&from)?.with(&marks).save(&folder, &name)
+                        Sheet::open(&from)?
+                            .into_turned(turn)
+                            .with(&marks)
+                            .save(&folder, &name)
                     })
                     .await
                     .ok()
@@ -254,6 +289,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Saved(path, written) => {
             let Some(shown) = app.mq1.markup.take_if(|shown| shown.path == path) else {
+                // Closed meanwhile: nothing will send it.
+                if let Some(written) = written {
+                    discard(&written);
+                }
                 return Task::none();
             };
             let Some(written) = written else {
@@ -264,9 +303,35 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 });
                 return Task::none();
             };
-            replace(app, &shown, written);
+            replace(app, &shown, written.clone());
+            let waits = |app: &App, path: &std::path::Path| {
+                let state = app.client.state();
+                state
+                    .staged()
+                    .iter()
+                    .chain(state.aside_staged())
+                    .any(|file| file.path == path)
+            };
+            // The one that doesn't go: the picture just made, or an earlier
+            // one of these it took the place of.
+            if !waits(app, &written) {
+                discard(&written);
+            } else if shown.path.starts_with(std::env::temp_dir().join(FOLDER))
+                && !waits(app, &shown.path)
+            {
+                discard(&shown.path);
+            }
             Task::batch([app.sync(), crate::composer::refocus(app)])
         }
+    }
+}
+
+/// Deletes an edited picture nothing will send, and the folder made for it.
+fn discard(written: &std::path::Path) {
+    std::fs::remove_file(written).ok();
+    // Only an empty one goes.
+    if let Some(folder) = written.parent() {
+        std::fs::remove_dir(folder).ok();
     }
 }
 
@@ -303,10 +368,24 @@ fn replace(app: &mut App, shown: &Shown, written: PathBuf) {
         app.client.dispatch(Action::Unstage(shown.index));
         app.client.dispatch(Action::Stage(vec![written]));
     }
-    // It came last: back to where the original was.
+    // The marked one couldn't go (a PNG can be larger than the room takes):
+    // the original stays, and the notice says why.
     if staged(app) != before {
-        return;
+        let why = app.client.state().notice.clone();
+        let original = vec![shown.path.clone()];
+        app.client.dispatch(if shown.aside {
+            Action::StageAside(original)
+        } else {
+            Action::Stage(original)
+        });
+        if why.is_some() {
+            app.client.app.state.notice = why;
+        }
+        if staged(app) != before {
+            return;
+        }
     }
+    // It came last: back to where the original was.
     for index in (shown.index + 1..before).rev() {
         app.client.dispatch(Action::MoveStaged {
             aside: shown.aside,
@@ -331,10 +410,14 @@ fn replace(app: &mut App, shown: &Shown, written: PathBuf) {
 pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
     let shown = shown?;
     let theme = ctx.look.theme;
-    let mut body = vec![
-        ctx.look
-            .dialog_head(tr("Image Markup"), message(Event::Close)),
-    ];
+    // Image Markup, in Plugins, draws on it too.
+    let draws = crate::mq1::markup(&ctx.layout.prefs);
+    let title = if draws {
+        tr("Image Markup")
+    } else {
+        tr("Edit Image")
+    };
+    let mut body = vec![ctx.look.dialog_head(title, message(Event::Close))];
     let tool = |label: &'static str, mark: Mark| -> Element<'a, Message> {
         action(
             theme,
@@ -349,14 +432,23 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
         .small()
         .into()
     };
-    let mut tools = row![
-        tool("Crop", Mark::Crop),
-        tool("Mosaic", Mark::Blur),
-        tool("Box", Mark::Frame),
-        tool("Arrow", Mark::Arrow),
-    ]
-    .spacing(6)
-    .align_y(iced::Alignment::Center);
+    let turns = !shown.saving && shown.small.is_some();
+    let turn = |icon, label: &'static str, event: Event| {
+        ctx.look
+            .icon_button::<Message>(icon, tr(label), turns.then(|| message(event)))
+            .size(32.0, 20)
+    };
+    let mut tools = row![].spacing(6).align_y(iced::Alignment::Center);
+    if draws {
+        tools = tools
+            .push(tool("Crop", Mark::Crop))
+            .push(tool("Mosaic", Mark::Blur))
+            .push(tool("Box", Mark::Frame))
+            .push(tool("Arrow", Mark::Arrow));
+    }
+    tools = tools
+        .push(turn(crate::pictures::Icon::Rotate, "Rotate", Event::Rotate))
+        .push(turn(crate::pictures::Icon::Flip, "Flip", Event::Flip));
     if matches!(shown.tool, Mark::Frame | Mark::Arrow) {
         for colour in COLOURS {
             let ink = Color::from_rgb8(colour[0], colour[1], colour[2]);
@@ -426,6 +518,7 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
     }
     let idle = !shown.saving;
     let marked = !shown.marks.is_empty() && idle;
+    let changed = marked || (idle && shown.turn != Turn::default());
     body.push(buttons([
         action(
             theme,
@@ -438,7 +531,7 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
             theme,
             tr("Reset"),
             Kind::Plain,
-            marked.then(|| message(Event::Reset)),
+            changed.then(|| message(Event::Reset)),
         )
         .into(),
         action(
@@ -692,6 +785,20 @@ impl Widget<Message, Theme, Renderer> for Area<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_discarded_picture_takes_only_its_own_empty_folder() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let made = folder.path().join("made");
+        std::fs::create_dir(&made).expect("made");
+        let (one, other) = (made.join("a.png"), made.join("b.png"));
+        std::fs::write(&one, b"a").expect("written");
+        std::fs::write(&other, b"b").expect("written");
+        discard(&one);
+        assert!(!one.exists() && other.exists(), "the other stays");
+        discard(&other);
+        assert!(!made.exists());
+    }
 
     #[test]
     fn a_drag_is_told_in_shares_of_the_picture() {

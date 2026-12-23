@@ -11,10 +11,11 @@
 //! See "Secret Guard", "Undo Send" and "Confirm Mass Mentions" in
 //! docs/client/writing.md.
 
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use backcord_core::{
     application::{Action, MassMentions, SendguardAct},
+    chat::Delivery,
     sendguard_secrets::{Found, scan},
 };
 use backcord_iced_kit::i18n::{t, tr};
@@ -36,16 +37,34 @@ use crate::{
 
 /// How often the bar counts down and what's due goes.
 const BEAT: Duration = Duration::from_millis(200);
-/// How long BACKCORD stays after Quit for what was held to leave.
+/// How long BACKCORD stays after Quit, at least, for what was held to leave,
+/// and for a draft put back to be saved.
 const LEAVING: Duration = Duration::from_millis(1500);
+/// The longest it stays while a message is still on its way, as one with
+/// large files.
+const LEAVING_MOST: Duration = Duration::from_secs(30);
 
 /// The question over the window.
 #[derive(Default)]
 pub struct Sendguard {
     pub ask: Option<Ask>,
+    /// BACKCORD is quitting, once what was held has gone.
+    pub leaving: Option<Leaving>,
     /// Send Anyway over a forward or a scheduled message: it goes on
     /// without being asked again.
     bypass: bool,
+}
+
+/// What Quit waits for.
+pub struct Leaving {
+    pub since: Instant,
+    /// The messages that hadn't gone before, by item: they were never held,
+    /// so none of the texts is theirs.
+    before: Vec<String>,
+    /// What was held, each with its room, oldest first.
+    texts: Vec<(String, String)>,
+    /// What didn't go in time is back in its composer, being saved.
+    kept: bool,
 }
 
 /// Where the text asked about is written.
@@ -90,6 +109,8 @@ pub enum What {
 
 pub struct Ask {
     pub target: Target,
+    /// The room it's written in, if in one: Send Anyway sends only there.
+    room: Option<String>,
     passed: Passed,
     pub what: What,
 }
@@ -106,7 +127,7 @@ pub enum Event {
     SendNow(u64),
     /// A beat while something is held.
     Tick,
-    /// What was held as BACKCORD quit has had its time to leave.
+    /// A beat while BACKCORD quits: whether what was held has gone.
     Leave,
 }
 
@@ -183,16 +204,30 @@ pub fn gate(app: &mut App, target: Target, passed: Passed) -> Option<Task<Messag
     };
     app.sendguard.ask = Some(Ask {
         target,
+        room: room_of(app, target),
         passed,
         what,
     });
     Some(operation::focus(NOBODY))
 }
 
+/// The room `target`'s text is written in, as it shows now.
+fn room_of(app: &App, target: Target) -> Option<String> {
+    let state = app.client.state();
+    match target {
+        Target::Draft => state.selected.clone(),
+        Target::Aside => state.aside.as_ref().map(|aside| aside.room.clone()),
+        Target::Edit => state.edit().map(|edit| edit.room.clone()),
+        // Their dialogs hold what they send.
+        Target::Forward | Target::Schedule => None,
+    }
+}
+
 /// Shows a question another guard asks (`mp1.rs`), as [`gate`] shows its own.
 pub fn ask(app: &mut App, target: Target, passed: Passed, what: What) -> Task<Message> {
     app.sendguard.ask = Some(Ask {
         target,
+        room: room_of(app, target),
         passed,
         what,
     });
@@ -282,16 +317,158 @@ fn release(app: &mut App, id: u64) {
     }
 }
 
-/// As BACKCORD quits, what Undo Send holds goes; whether anything did,
-/// which then needs a moment to leave.
+/// A message of this account's that hasn't gone.
+struct Unsent {
+    room: String,
+    item: String,
+    refused: bool,
+    /// It's on its way.
+    going: bool,
+    /// The next start shows it again, and sends it if it only waited.
+    kept: bool,
+}
+
+/// This account's messages that haven't gone: those on screen, the
+/// channel's and the thread's beside, then Discord's in other channels.
+fn unsent(app: &App) -> Vec<Unsent> {
+    let state = app.client.state();
+    let known = |item: &str| state.unsent.iter().find(|unsent| unsent.item == item);
+    let as_it_is = |room: &str, item: &str, delivery: Delivery| Unsent {
+        room: room.to_owned(),
+        item: item.to_owned(),
+        refused: delivery == Delivery::Failed,
+        going: delivery == Delivery::Sending,
+        kept: known(item).is_some_and(|unsent| unsent.kept),
+    };
+    let channel = state
+        .selected
+        .iter()
+        .map(|room| (room.as_str(), &state.messages));
+    let aside = state
+        .aside
+        .iter()
+        .map(|aside| (aside.room.as_str(), &aside.messages));
+    let mut unsent: Vec<Unsent> = channel
+        .chain(aside)
+        .flat_map(|(room, messages)| messages.iter().map(move |message| (room, message)))
+        .filter(|(_, message)| message.delivery != Delivery::Sent)
+        .map(|(room, message)| as_it_is(room, &message.item, message.delivery))
+        .collect();
+    for elsewhere in state.unsent.iter() {
+        if !unsent.iter().any(|listed| listed.item == elsewhere.item) {
+            unsent.push(as_it_is(
+                &elsewhere.room,
+                &elsewhere.item,
+                elsewhere.delivery,
+            ));
+        }
+    }
+    unsent
+}
+
+/// Whether a Discord message is on its way now, which Quit waits for.
+fn sending(app: &App) -> bool {
+    app.client
+        .state()
+        .unsent
+        .iter()
+        .any(|unsent| unsent.delivery == Delivery::Sending)
+}
+
+/// As BACKCORD quits, what Undo Send holds goes, and Quit waits for it, and
+/// for any message on its way, to leave ([`leave`]); none when there's
+/// nothing to wait for. Quit again meanwhile changes nothing.
 pub fn quit(app: &mut App) -> Option<Task<Message>> {
-    if app.client.app.sendguard_held().is_empty() {
+    if app.sendguard.leaving.is_some() {
+        return Some(Task::none());
+    }
+    let texts: Vec<(String, String)> = app
+        .client
+        .app
+        .sendguard_held()
+        .iter()
+        .map(|held| (held.room.clone(), held.text.clone()))
+        .collect();
+    if texts.is_empty() && !sending(app) {
         return None;
     }
+    let before = unsent(app).into_iter().map(|unsent| unsent.item).collect();
     app.client.dispatch(Action::Sendguard(SendguardAct::Flush));
-    Some(Task::perform(tokio::time::sleep(LEAVING), |()| {
-        Message::Sendguard(Event::Leave)
-    }))
+    app.client.app.state.notice = Some(tr("Sending your message before closing…").to_owned());
+    app.sendguard.leaving = Some(Leaving {
+        since: Instant::now(),
+        before,
+        texts,
+        kept: false,
+    });
+    Some(Task::batch([app.sync(), leave_beat()]))
+}
+
+fn leave_beat() -> Task<Message> {
+    crate::after(BEAT, Message::Sendguard(Event::Leave))
+}
+
+/// While BACKCORD quits: it ends once what was held, and what was on its way
+/// already, has gone. What was held and Discord refused, or is still on its
+/// way after [`LEAVING_MOST`], goes back in its room's composer first, its
+/// text saved as the draft, unless the next start shows it anyway: it would
+/// be there twice, and could be sent twice.
+fn leave(app: &mut App) -> Task<Message> {
+    let Some(leaving) = &app.sendguard.leaving else {
+        return iced::exit();
+    };
+    let waited = leaving.since.elapsed();
+    // What was held takes a moment to be handed over; what's on its way
+    // already is known.
+    if waited < LEAVING && !leaving.texts.is_empty() {
+        return leave_beat();
+    }
+    if leaving.kept {
+        return iced::exit();
+    }
+    let mut left = unsent(app);
+    left.retain(|unsent| !leaving.before.contains(&unsent.item));
+    let waits = left
+        .iter()
+        .any(|unsent| unsent.going || !(unsent.refused || unsent.kept));
+    if waited < LEAVING_MOST && (waits || sending(app)) {
+        return leave_beat();
+    }
+    left.retain(|unsent| !unsent.kept);
+    if left.is_empty() {
+        return iced::exit();
+    }
+    // They go in order, so those left are each room's last.
+    let mut back: Vec<(String, String)> = Vec::new();
+    for (room, text) in leaving.texts.iter().rev() {
+        let waiting = left.iter().filter(|unsent| unsent.room == *room).count();
+        let taken = back.iter().filter(|(place, _)| place == room).count();
+        if taken < waiting && !text.trim().is_empty() {
+            back.push((room.clone(), text.clone()));
+        }
+    }
+    for (room, text) in back {
+        // The last first, each before what's there.
+        let written = app.client.state().draft_in(&room);
+        // Back there already, as a send the core couldn't start leaves it.
+        if written
+            .strip_prefix(text.as_str())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('\n'))
+        {
+            continue;
+        }
+        let body = if written.trim().is_empty() {
+            text
+        } else {
+            format!("{text}\n{written}")
+        };
+        app.client.dispatch(Action::KeepDraft { room, body });
+    }
+    if let Some(leaving) = &mut app.sendguard.leaving {
+        leaving.kept = true;
+        leaving.since = Instant::now();
+    }
+    Task::batch([app.sync(), leave_beat()])
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
@@ -300,6 +477,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let Some(ask) = app.sendguard.ask.take() else {
                 return Task::none();
             };
+            // Another room shows by now, as after a notification's click:
+            // its text was never asked about, and stays unsent.
+            if ask.room != room_of(app, ask.target) {
+                return Task::none();
+            }
             let mut passed = ask.passed;
             match ask.what {
                 What::Secrets { blocked: true, .. } => return crate::composer::refocus(app),
@@ -383,7 +565,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             app.sync()
         }
-        Event::Leave => iced::exit(),
+        Event::Leave => leave(app),
     }
 }
 

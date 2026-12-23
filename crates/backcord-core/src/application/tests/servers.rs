@@ -635,13 +635,14 @@ fn an_activity_opens_in_discord_or_says_why_not_and_is_invited_to() {
     assert!(matches!(
         effects.as_slice(),
         [Effect::Backend(Command::Discord(DiscordCommand::CreateActivityInvite {
-            room: made, application, max_age: 604_800, max_uses: 0
+            room: made, application, max_age: 604_800, max_uses: 0, ..
         }))] if made == room && application == "77"
     ));
     let invite = app.state.invite.clone().unwrap();
     assert_eq!(invite.activity.as_deref(), Some("77"));
     app.apply(Event::InviteMade {
         room: room.into(),
+        ask: 1,
         result: Ok("play".into()),
     });
     assert_eq!(
@@ -709,7 +710,7 @@ fn discord_invites_go_to_a_channel_this_account_may_invite_to() {
     let effects = app.dispatch(Action::OpenInvite("discord:10".into()));
     assert!(matches!(
         effects.as_slice(),
-        [Effect::Backend(Command::Discord(DiscordCommand::CreateInvite { room, max_age: 604_800, max_uses: 0, temporary: false, guest: false }))]
+        [Effect::Backend(Command::Discord(DiscordCommand::CreateInvite { room, max_age: 604_800, max_uses: 0, temporary: false, guest: false, .. }))]
             if room == "discord:10:12"
     ));
     let invite = app.state.invite.clone().unwrap();
@@ -730,6 +731,7 @@ fn discord_invites_go_to_a_channel_this_account_may_invite_to() {
     );
     app.apply(Event::InviteMade {
         room: "discord:10:11".into(),
+        ask: 1,
         result: Ok("elsewhere".into()),
     });
     assert!(
@@ -738,6 +740,7 @@ fn discord_invites_go_to_a_channel_this_account_may_invite_to() {
     );
     app.apply(Event::InviteMade {
         room: "discord:10:12".into(),
+        ask: 1,
         result: Ok("abc123".into()),
     });
     let invite = app.state.invite.clone().unwrap();
@@ -773,6 +776,7 @@ fn discord_invites_go_to_a_channel_this_account_may_invite_to() {
     ));
     app.apply(Event::InviteMade {
         room: "discord:10:12".into(),
+        ask: 2,
         result: Err("Could not make an invite: no".into()),
     });
     let invite = app.state.invite.clone().unwrap();
@@ -787,6 +791,16 @@ fn discord_invites_go_to_a_channel_this_account_may_invite_to() {
     );
     app.dispatch(Action::CloseInvite);
     assert!(app.state.invite.is_none());
+    // Opened again, it takes only its own link, not a late earlier one.
+    app.dispatch(Action::OpenInvite("discord:10".into()));
+    for (ask, link) in [(2, None), (3, Some("https://discord.gg/own"))] {
+        app.apply(Event::InviteMade {
+            room: "discord:10:12".into(),
+            ask,
+            result: Ok("own".into()),
+        });
+        assert_eq!(app.state.invite.as_ref().unwrap().link.as_deref(), link);
+    }
 }
 
 #[test]

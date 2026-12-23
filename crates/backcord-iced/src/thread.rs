@@ -81,7 +81,7 @@ pub struct Aside {
 }
 
 impl Aside {
-    fn new(room: String, width: f32) -> Self {
+    fn new(room: String, width: f32, height: f32) -> Self {
         Self {
             room,
             name: String::new(),
@@ -96,7 +96,7 @@ impl Aside {
             found: Found::default(),
             floor: Default::default(),
             from_end: 0.0,
-            height: 400.0,
+            height,
             width,
             reported: None,
             report_due: false,
@@ -107,6 +107,12 @@ impl Aside {
         self.tops.last().copied().unwrap_or(0.0)
     }
 
+    /// Its list's height: as last laid out where that's more than was last
+    /// reported, as a list its rows fit in reports nothing.
+    fn view_height(&self) -> f32 {
+        self.height.max(self.floor.get())
+    }
+
     /// The room above a short thread held down to its list's foot.
     pub fn lead(&self) -> f32 {
         crate::timeline::lead(&self.floor, self.height, self.total_height())
@@ -114,13 +120,76 @@ impl Aside {
 
     /// Where the view's top is among the rows.
     pub fn view_top(&self) -> f32 {
-        (self.total_height() - self.height - self.from_end).max(0.0)
+        (self.total_height() - self.view_height() - self.from_end).max(0.0)
+    }
+
+    /// The row at the view's top while someone reads earlier messages;
+    /// none at the end, which the list follows.
+    fn top_row(&self) -> Option<usize> {
+        if self.from_end <= 2.0 || self.heights.is_empty() {
+            return None;
+        }
+        let top = self.view_top();
+        let index = self.tops[1..].partition_point(|end| *end <= top);
+        Some(index.min(self.heights.len() - 1))
+    }
+
+    /// The history's edge's height, over the first row's message.
+    fn edge_height(&self) -> f32 {
+        if self.ready {
+            crate::timeline::EDGE
+        } else {
+            0.0
+        }
+    }
+
+    /// Where row `index`'s message starts among the rows, under what's
+    /// over it in its row, as `timeline::scroll::message_top`.
+    fn message_top(&self, index: usize) -> f32 {
+        let edge = if index == 0 { self.edge_height() } else { 0.0 };
+        let over = self
+            .looks
+            .get(index)
+            .map_or(0.0, crate::timeline::top_space);
+        self.tops[index] + edge + over
+    }
+
+    /// While someone reads earlier messages, the one at the view's top and
+    /// how far past its top the view starts (`timeline::scroll::reading`).
+    fn reading(&self) -> Option<(String, f32)> {
+        let index = self.top_row()?;
+        let item = self.messages.get(index)?.item.clone();
+        Some((item, self.view_top() - self.message_top(index)))
+    }
+
+    /// Puts the message [`Self::reading`] found back where it was in the
+    /// view, whatever came, went or changed height around it
+    /// (`timeline::scroll::keep_reading`).
+    fn keep_reading(&mut self, reading: Option<(String, f32)>) -> Task<Message> {
+        let Some((item, into)) = reading else {
+            return Task::none();
+        };
+        let Some(index) = self
+            .messages
+            .iter()
+            .position(|message| message.item == item)
+        else {
+            return Task::none();
+        };
+        let top = (self.message_top(index) + into).max(0.0);
+        let from_end = (self.total_height() - self.view_height() - top).max(0.0);
+        let by = from_end - self.from_end;
+        if by.abs() <= 0.5 {
+            return Task::none();
+        }
+        self.from_end = from_end;
+        operation::scroll_by(LIST, scrollable::AbsoluteOffset { x: 0.0, y: by })
     }
 
     /// The rows in view, and `margin` beyond.
     fn in_view(&self, margin: f32) -> (usize, usize) {
         let top = self.view_top();
-        let bottom = top + self.height;
+        let bottom = top + self.view_height();
         let count = self.heights.len();
         let first = self.tops[1..].partition_point(|end| *end <= top - margin);
         let last = self.tops[..count].partition_point(|start| *start < bottom + margin);
@@ -203,16 +272,20 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let Some(aside) = &mut app.aside else {
                 return Task::none();
             };
+            // Where it was read, before its rows wrap to another width.
+            let reading = aside.reading();
             aside.from_end = viewport.absolute_offset().y;
             aside.height = viewport.bounds().height;
             let width = viewport.bounds().width + 1.0;
+            let mut kept = Task::none();
             if (width - aside.width).abs() > 1.0 {
                 aside.width = width;
                 aside.heights.clear();
                 let same = aside.messages.clone();
                 measure_aside(app, &same, true);
+                kept = keep_aside(app, reading);
             }
-            Task::batch([aside_report(app), app.ask()])
+            Task::batch([kept, aside_report(app), app.ask()])
         }
         Event::Report => {
             if let Some(aside) = &mut app.aside {
@@ -221,8 +294,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             aside_report(app)
         }
         Event::Measured(heights) => {
-            aside_found(app, heights);
-            Task::none()
+            let reading = app.aside.as_ref().and_then(|aside| aside.reading());
+            if !aside_found(app, heights) {
+                return Task::none();
+            }
+            Task::batch([keep_aside(app, reading), aside_report(app)])
         }
         Event::Earlier => {
             app.client.dispatch(Action::AsideEarlier);
@@ -353,7 +429,11 @@ pub fn thread_sync(app: &mut App) -> Task<Message> {
         .as_ref()
         .is_none_or(|aside| aside.room != core.room)
     {
-        app.aside = Some(Box::new(Aside::new(core.room.clone(), width)));
+        app.aside = Some(Box::new(Aside::new(
+            core.room.clone(),
+            width,
+            app.window.height,
+        )));
         // Keys typed anywhere go to it from when it opens.
         app.composer.writing_last = Writing::Aside;
         let draft = state.aside_draft().to_owned();
@@ -384,17 +464,29 @@ pub fn thread_sync(app: &mut App) -> Task<Message> {
     };
     let edge_changed =
         (aside.ready, aside.loading, aside.start, aside.failed) != (ready, loading, start, failed);
+    // What someone reads stays put as messages come, go or change around it.
+    let reading = aside.reading();
     aside.name = name;
     aside.ready = ready;
     aside.loading = loading;
     aside.start = start;
     aside.failed = failed;
+    let mut tasks = Vec::new();
     if edge_changed || !Arc::ptr_eq(&aside.messages, &messages) {
+        // A thread short enough to fit reports no scroll: its rows are told
+        // of all the same, for their pictures to load.
+        if !aside.report_due {
+            aside.report_due = true;
+            tasks.push(crate::after(REPORT_EVERY, Message::Thread(Event::Report)));
+        }
         let old = std::mem::replace(&mut aside.messages, messages);
         app.seen_aside = seen;
         measure_aside(app, &old, edge_changed);
+        tasks.push(keep_aside(app, reading));
     }
-    Task::batch([aside_earlier(app), new_thread_sync(app)])
+    tasks.push(aside_earlier(app));
+    tasks.push(new_thread_sync(app));
+    Task::batch(tasks)
 }
 
 /// The New Thread form's first message follows the core's.
@@ -445,11 +537,7 @@ fn measure_aside(app: &mut App, old: &Messages, edge_changed: bool) {
         messages: &aside.messages,
         marks,
         width: aside.width - 1.0,
-        edge: if aside.ready {
-            crate::timeline::EDGE
-        } else {
-            0.0
-        },
+        edge: aside.edge_height(),
         edge_changed,
         foot: 0.0,
     });
@@ -469,10 +557,19 @@ fn measure_aside(app: &mut App, old: &Messages, edge_changed: bool) {
     }
 }
 
-/// Heights the thread's rows found at their last layout.
-fn aside_found(app: &mut App, heights: Vec<(u64, f32)>) {
+/// [`Aside::keep_reading`] in the thread beside.
+fn keep_aside(app: &mut App, reading: Option<(String, f32)>) -> Task<Message> {
+    match &mut app.aside {
+        Some(aside) => aside.keep_reading(reading),
+        None => Task::none(),
+    }
+}
+
+/// Heights the thread's rows found at their last layout; whether any was
+/// another than was known.
+fn aside_found(app: &mut App, heights: Vec<(u64, f32)>) -> bool {
     let Some(aside) = &mut app.aside else {
-        return;
+        return false;
     };
     let (first, last) = aside.in_view(MARGIN);
     let mut changed = false;
@@ -487,6 +584,7 @@ fn aside_found(app: &mut App, heights: Vec<(u64, f32)>) {
     if changed {
         aside.place_rows();
     }
+    changed
 }
 
 /// Heights found since the last message, taken in before the next.
@@ -516,7 +614,7 @@ fn aside_earlier(app: &mut App) -> Task<Message> {
         && !aside.loading
         && !aside.start
         && !aside.failed
-        && aside.view_top() < aside.height;
+        && aside.view_top() < aside.view_height();
     if wants {
         app.client.dispatch(Action::AsideEarlier);
     }
@@ -590,6 +688,10 @@ pub(crate) fn send_aside_gated(app: &mut App, passed: crate::sendguard::Passed) 
         app.client.dispatch(Action::SendAside);
     }
     app.composer.suggest.clear(&mut app.client);
+    // The end is followed from now on, not what was being read.
+    if let Some(aside) = &mut app.aside {
+        aside.from_end = 0.0;
+    }
     let to_end = operation::scroll_to(
         LIST,
         scrollable::AbsoluteOffset {
@@ -702,7 +804,10 @@ impl<'a> SideComposer<'a> {
         .enabled(self.enabled)
         .markdown()
         .spelling(&cx.composer.spelling, theme.danger)
-        .passes(crate::shortcuts::passes)
+        .passes(crate::shortcuts::field_passes(
+            cx.state,
+            cx.layout.prefs.compose_mode.unwrap_or(false) && !draft.is_empty(),
+        ))
         .suggesting(crate::suggest::suggesting(cx, self.which))
         // Compose Mode and Typing Settings, as in the channel's composer.
         .compose_mode(cx.layout.prefs.compose_mode.unwrap_or(false))
@@ -937,10 +1042,13 @@ fn aside_list<'a>(ctx: crate::ctx::Ctx<'a>, aside: &'a Aside) -> Element<'a, Mes
             .into();
     }
     let (first, last) = aside.in_view(MARGIN);
+    // As the timeline's: read earlier, the row at the view's top and those
+    // after it keep their tops as they're measured.
+    let pivot = aside.top_row().map(|index| index.saturating_sub(first));
     let mut rows = Rows::new(aside.total_height()).measured(
         |heights| Message::Thread(Event::Measured(heights)),
         aside.found.clone(),
-        None,
+        pivot,
     );
     for index in first..last {
         rows.push(
@@ -957,6 +1065,17 @@ fn aside_list<'a>(ctx: crate::ctx::Ctx<'a>, aside: &'a Aside) -> Element<'a, Mes
         .width(Length::Fill)
         .height(Length::Fill)
         .style(scrollbar(theme));
+    // As the timeline's: a report builds the view again only when it
+    // matters.
+    let list = crate::widgets::Settle::with(
+        list,
+        |message| match message {
+            Message::Thread(Event::Scrolled(viewport)) => Some(viewport),
+            _ => None,
+        },
+        crate::timeline::view::hovered,
+        0.0,
+    );
     Watch::new(
         list,
         ctx.lanes
@@ -1189,4 +1308,48 @@ pub fn leave_question<'a>(
     )
     .on_press(Message::Nothing)
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use backcord_core::chat::ChatMessage;
+
+    /// A thread of `count` messages 100 px tall each, in a list 200 tall.
+    fn thread(count: usize) -> Aside {
+        let mut aside = Aside::new("plans".into(), 420.0, 200.0);
+        fill(&mut aside, 0..count);
+        aside
+    }
+
+    fn fill(aside: &mut Aside, numbers: std::ops::Range<usize>) {
+        aside.heights = vec![100.0; numbers.len()];
+        aside.messages = Arc::new(
+            numbers
+                .map(|number| {
+                    Arc::new(ChatMessage {
+                        item: format!("m{number}"),
+                        ..ChatMessage::default()
+                    })
+                })
+                .collect(),
+        );
+        aside.place_rows();
+    }
+
+    /// A message coming while someone read earlier ones moved them all up.
+    #[test]
+    fn a_new_message_leaves_the_earlier_ones_read_in_a_thread_where_they_are() {
+        let mut aside = thread(10);
+        aside.from_end = 330.0;
+        let reading = aside.reading();
+        assert_eq!(reading, Some(("m4".to_owned(), 70.0)));
+        fill(&mut aside, 0..11);
+        let _ = aside.keep_reading(reading.clone());
+        assert_eq!(aside.from_end, 430.0);
+        assert_eq!(aside.reading(), reading);
+        // At the end, the list follows it.
+        aside.from_end = 0.0;
+        assert_eq!(aside.reading(), None);
+    }
 }

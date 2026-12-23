@@ -98,6 +98,7 @@ impl Inbound {
             jitter_ms: (self.jitter / CLOCK * 1000.0).round() as u32,
             gap_ms: self.gap.max(self.last_gap).as_millis() as u32,
             kbps: self.rate.kbps(now),
+            privacy_code: None,
         }
     }
 }
@@ -126,6 +127,10 @@ pub struct InboundStats {
     pub jitter_ms: u32,
     pub gap_ms: u32,
     pub kbps: u32,
+    /// A stream's privacy code, 30 digits, while it's end-to-end encrypted:
+    /// a stream has a DAVE group of its own. A camera's is its call's.
+    #[serde(default)]
+    pub privacy_code: Option<String>,
 }
 
 #[cfg(test)]

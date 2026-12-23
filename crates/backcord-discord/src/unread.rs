@@ -380,6 +380,12 @@ impl Unreads {
                 else {
                     return false;
                 };
+                // The echo of an older ack: only Mark Unread moves back.
+                if data["manual"] != true
+                    && self.reads.get(channel).is_some_and(|read| id < read.last)
+                {
+                    return false;
+                }
                 self.quiet.remove(channel);
                 self.pinged.remove(channel);
                 self.reads.insert(
@@ -430,11 +436,21 @@ impl Unreads {
                 // Bot Accounts: a bot has no read states on Discord, so
                 // what a server holds as it arrives counts as read.
                 if crate::botlogin::active() {
-                    for (channel, last) in &self.last_messages {
-                        self.reads.entry(channel.clone()).or_insert(Read {
-                            last: *last,
-                            mentions: 0,
-                        });
+                    // Only this server's: they arrive one by one, and
+                    // going over every channel known each time would grow
+                    // with the square of the servers.
+                    let channels = ["channels", "threads", "channel_updates"]
+                        .into_iter()
+                        .filter_map(|list| data[list].as_array())
+                        .flatten()
+                        .filter_map(|channel| channel["id"].as_str());
+                    for channel in channels {
+                        if let Some(last) = self.last_messages.get(channel) {
+                            self.reads.entry(channel.to_owned()).or_insert(Read {
+                                last: *last,
+                                mentions: 0,
+                            });
+                        }
                     }
                 }
                 true
@@ -1033,6 +1049,15 @@ mod tests {
         unreads.mark_unread("11", 601, 1);
         assert_eq!(state(&unreads, &mut server)[0], (true, 1));
         assert_eq!(read(&unreads, &server)[0], 601);
+        unreads.mark_read("10", "11");
+        // An older ack that comes late changes nothing, unless it's Mark
+        // Unread elsewhere.
+        let mut ack = json!({"channel_id": "11", "message_id": "602"});
+        assert!(!unreads.apply(&Event::MessageAck, &ack, "1", &roles));
+        assert_eq!(read(&unreads, &server)[0], 604);
+        ack["manual"] = json!(true);
+        assert!(unreads.apply(&Event::MessageAck, &ack, "1", &roles));
+        assert_eq!(read(&unreads, &server)[0], 602);
         unreads.mark_read("10", "11");
 
         unreads.apply(

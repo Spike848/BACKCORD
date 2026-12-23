@@ -57,6 +57,8 @@ pub enum Event {
     AnimeCame(Result<Vec<Found>, String>),
     /// Words to the clipboard.
     Copy(String),
+    /// A token or a password to it.
+    CopySecret(String),
     /// Aurora took the state, or didn't; the wait after it didn't is over.
     AuroraSent(Result<(), String>),
     AuroraRetry,
@@ -96,7 +98,10 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
     let token = plugins::text_of(prefs, plugins::MCP_TOKEN)
         .trim()
         .to_owned();
-    if on(prefs, Mq4::Mcp) && token.len() >= 16 && !crate::chatwin::is_child() {
+    if on(prefs, Mq4::Mcp)
+        && crate::settings::tool_plugins::listens_with(&token)
+        && !crate::chatwin::is_child()
+    {
         subscriptions.push(
             Subscription::run_with((mcp_port(prefs), token), |(port, token)| {
                 crate::mq4_mcp::listen(*port, token.clone())
@@ -160,6 +165,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
         Event::Copy(words) => iced::clipboard::write(words),
+        Event::CopySecret(words) => crate::copy_secret(words),
         Event::AuroraSent(sent) => {
             let said = match sent {
                 Ok(()) => "Aurora took it.".to_owned(),
@@ -249,6 +255,19 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Mcp(ask) => {
             if !on(&app.layout.prefs, Mq4::Mcp) {
                 ask.answer(None);
+                return Task::none();
+            }
+            // Told of a failure already, the agent may have asked again: done
+            // now as well, a message would go twice.
+            if !ask.waits() {
+                return Task::none();
+            }
+            // App Lock: an agent reads and does nothing either.
+            if app.lock.locked {
+                let answers = ask.request.get("id").is_some_and(|id| !id.is_null());
+                ask.answer(
+                    answers.then(|| crate::mq4_mcp::refused(&ask.request, "BACKCORD is locked.")),
+                );
                 return Task::none();
             }
             let (mut answer, mut acts) = crate::mq4_mcp::answer(app.client.state(), &ask.request);

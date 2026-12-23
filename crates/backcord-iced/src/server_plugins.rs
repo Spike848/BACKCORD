@@ -130,8 +130,11 @@ pub fn badge_mark<'a>(
 
 /// Dead Members' chip by the name of someone no longer in the server.
 pub fn left_mark<'a>(look: crate::look::Look<'a>, size: f32) -> Element<'a, Message> {
-    let ink = look.theme.danger;
-    let ground = Color { a: 0.16, ..ink };
+    let ink = look.theme.danger_text;
+    let ground = Color {
+        a: 0.16,
+        ..look.theme.danger
+    };
     tooltip(
         container(text(tr("LEFT")).size(size).font(BOLD).color(ink))
             .padding([1.0, size * 0.4])
@@ -585,6 +588,9 @@ mod tests {
             online: None,
             expires: None,
             inviter: Some("Ann".into()),
+            description: None,
+            background: None,
+            verified: false,
         };
         prefs.better_invites = Some(false);
         assert_eq!(invite_note(&prefs, &preview, 0), None, "turned off");
@@ -620,6 +626,8 @@ mod tests {
             dimensions: None,
             preview: None,
             preview_failed: false,
+            placeholder: None,
+            shown_size: None,
             placement: Placement::Message,
             gif: gif.map(|url| Gif {
                 url: url.into(),
@@ -630,6 +638,7 @@ mod tests {
             video: false,
             url: None,
             description: None,
+            ..Default::default()
         };
         let gif = |url: &str| file(Some(url));
         let said = |user: &str, attachments: Vec<Attachment>| {

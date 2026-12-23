@@ -7,10 +7,9 @@
 
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
-    thread::JoinHandle,
     time::Duration,
 };
 
@@ -43,7 +42,6 @@ pub enum Keep {
 /// it away.
 pub struct Recording {
     shared: Arc<Shared>,
-    thread: Option<JoinHandle<Result<Recorded>>>,
 }
 
 #[derive(Default)]
@@ -54,6 +52,60 @@ struct Shared {
     /// The last 20 ms's peak, from 0 to 1, as f32 bits.
     level: AtomicU32,
     failed: AtomicBool,
+    /// The microphone stopped with something recorded, which is kept.
+    cut: AtomicBool,
+    /// What it recorded so far, until [`Recording::stop`] takes it; none
+    /// when it never started.
+    take: Mutex<Option<Take>>,
+}
+
+impl Shared {
+    fn take(&self) -> MutexGuard<'_, Option<Take>> {
+        self.take.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// What a recording has so far. It's kept where stopping can take it at
+/// once: waiting for the thread instead held the window up while the
+/// microphone was still opening, or had stalled.
+struct Take {
+    keep: Keep,
+    ogg: OggOpus,
+    /// Each 20 ms's peak, for the waveform.
+    levels: Vec<f32>,
+    speech: Vec<f32>,
+    /// The 20 ms frames recorded.
+    frames: u64,
+    /// Why it couldn't record.
+    error: Option<anyhow::Error>,
+}
+
+impl Take {
+    fn new(keep: Keep) -> Self {
+        Self {
+            keep,
+            ogg: OggOpus::new(rand::random()),
+            levels: Vec::new(),
+            speech: Vec::new(),
+            frames: 0,
+            error: None,
+        }
+    }
+
+    fn finish(self) -> Result<Recorded> {
+        if let Some(error) = self.error {
+            return Err(error);
+        }
+        Ok(Recorded {
+            duration_ms: self.frames * 20,
+            ogg: match self.keep {
+                Keep::VoiceMessage => self.ogg.finish(),
+                Keep::Speech => Vec::new(),
+            },
+            waveform: waveform(&self.levels),
+            speech: self.speech,
+        })
+    }
 }
 
 /// A recording stopped.
@@ -76,31 +128,27 @@ impl Recording {
         // Hardening's Allow microphone: refused, nothing records.
         if crate::hardening::refusal(crate::hardening::Device::Microphone).is_some() {
             shared.failed.store(true, Ordering::Relaxed);
-            return Self {
-                shared,
-                thread: None,
-            };
+            return Self { shared };
         }
+        *shared.take() = Some(Take::new(keep));
         let microphone = microphone.map(str::to_owned);
         let worker = shared.clone();
         let thread = std::thread::Builder::new()
             .name("backcord-recording".into())
             .spawn(move || {
-                let recorded = record(microphone.as_deref(), keep, &worker);
-                if let Err(error) = &recorded {
+                if let Err(error) = record(microphone.as_deref(), keep, &worker) {
                     tracing::warn!(error = format!("{error:#}"), "could not record");
+                    if let Some(take) = worker.take().as_mut() {
+                        take.error = Some(error);
+                    }
                     worker.failed.store(true, Ordering::Relaxed);
                 }
-                recorded
             });
-        let thread = match thread {
-            Ok(thread) => Some(thread),
-            Err(_) => {
-                shared.failed.store(true, Ordering::Relaxed);
-                None
-            }
-        };
-        Self { shared, thread }
+        if thread.is_err() {
+            *shared.take() = None;
+            shared.failed.store(true, Ordering::Relaxed);
+        }
+        Self { shared }
     }
 
     /// How long it has recorded, in ms.
@@ -118,18 +166,18 @@ impl Recording {
         self.shared.failed.load(Ordering::Relaxed)
     }
 
-    /// It stopped by itself, at [`MAX_MS`].
+    /// It stopped by itself, at [`MAX_MS`] or as the microphone went, with
+    /// what it recorded to take.
     pub fn full(&self) -> bool {
-        self.elapsed_ms() >= MAX_MS
+        self.elapsed_ms() >= MAX_MS || self.shared.cut.load(Ordering::Relaxed)
     }
 
-    /// Stops it and gives what it recorded, waiting for its last 20 ms.
-    pub fn stop(mut self) -> Result<Recorded> {
+    /// Stops it and gives what it recorded, at once: its thread lets go of
+    /// the microphone by itself, after its last read.
+    pub fn stop(self) -> Result<Recorded> {
         self.shared.stop.store(true, Ordering::Relaxed);
-        let thread = self.thread.take().context("the recording didn't start")?;
-        thread
-            .join()
-            .map_err(|_| anyhow::anyhow!("the recording stopped"))?
+        let take = self.shared.take().take();
+        take.context("the recording didn't start")?.finish()
     }
 }
 
@@ -140,7 +188,8 @@ impl Drop for Recording {
     }
 }
 
-fn record(microphone: Option<&str>, keep: Keep, shared: &Shared) -> Result<Recorded> {
+/// Records into `shared`'s take until it's stopped or full.
+fn record(microphone: Option<&str>, keep: Keep, shared: &Shared) -> Result<()> {
     let mut input = Input::<f32>::open(microphone, "Recording", RATE, 1, Duration::from_millis(20))
         .or_else(|_| Input::<f32>::open(None, "Recording", RATE, 1, Duration::from_millis(20)))
         .context("could not open the microphone")?;
@@ -152,46 +201,50 @@ fn record(microphone: Option<&str>, keep: Keep, shared: &Shared) -> Result<Recor
         )?),
         Keep::Speech => None,
     };
-    let mut ogg = OggOpus::new(rand::random());
-    let mut levels = Vec::new();
-    let mut speech = Vec::new();
     let mut frame = vec![0f32; FRAME];
     let mut packet = vec![0u8; 4000];
     let mut frames = 0u64;
     while !shared.stop.load(Ordering::Relaxed) && frames * 20 < MAX_MS {
-        input.read(&mut frame)?;
+        if let Err(error) = input.read(&mut frame) {
+            if frames == 0 {
+                return Err(error);
+            }
+            // What came before the microphone went is kept.
+            tracing::warn!(error = format!("{error:#}"), "the microphone stopped");
+            shared.cut.store(true, Ordering::Relaxed);
+            break;
+        }
         frames += 1;
         let peak = frame
             .iter()
             .fold(0f32, |most, sample| most.max(sample.abs()))
             .min(1.0);
-        shared.level.store(peak.to_bits(), Ordering::Relaxed);
-        shared.elapsed.store(frames * 20, Ordering::Relaxed);
-        match &mut encoder {
-            Some(encoder) => {
-                let length = encoder.encode_float(&frame, &mut packet)?;
-                ogg.push(&packet[..length]);
-                levels.push(peak);
+        let encoded = match &mut encoder {
+            Some(encoder) => Some(encoder.encode_float(&frame, &mut packet)?),
+            None => None,
+        };
+        let mut take = shared.take();
+        // Stopped meanwhile, with what came before.
+        let Some(take) = take.as_mut() else {
+            break;
+        };
+        take.frames = frames;
+        match encoded {
+            Some(length) => {
+                take.ogg.push(&packet[..length]);
+                take.levels.push(peak);
             }
             // 48 kHz to 16 kHz: each three samples' mean.
-            None => speech.extend(
+            None => take.speech.extend(
                 frame
                     .chunks_exact(3)
                     .map(|three| three.iter().sum::<f32>() / 3.0),
             ),
         }
+        shared.level.store(peak.to_bits(), Ordering::Relaxed);
+        shared.elapsed.store(frames * 20, Ordering::Relaxed);
     }
-    let duration_ms = frames * 20;
-    Ok(Recorded {
-        duration_ms,
-        ogg: if encoder.is_some() {
-            ogg.finish()
-        } else {
-            Vec::new()
-        },
-        waveform: waveform(&levels),
-        speech,
-    })
+    Ok(())
 }
 
 /// A sound file of any format BACKCORD plays made a voice message, as a
@@ -432,6 +485,40 @@ mod tests {
             crate::video::Video::open_sound(std::io::Cursor::new(made.ogg)).expect("Ogg Opus");
         assert!(back.sound.is_some());
         assert!(from_file(b"not a sound").is_err());
+    }
+
+    #[test]
+    fn stopping_takes_what_was_recorded_without_its_thread() {
+        // No thread behind it, as one stuck on its microphone.
+        let recording = |take| Recording {
+            shared: Arc::new(Shared {
+                take: Mutex::new(take),
+                ..Shared::default()
+            }),
+        };
+        let mut take = Take::new(Keep::Speech);
+        take.frames = 3;
+        take.speech = vec![0.5; 960];
+        let shared = recording(Some(take));
+        let worker = shared.shared.clone();
+        let recorded = shared.stop().expect("what was recorded");
+        assert_eq!(recorded.duration_ms, 60);
+        assert_eq!(recorded.speech.len(), 960);
+        assert!(recorded.ogg.is_empty());
+        // Its thread, back at last, finds it stopped and nothing to add to.
+        assert!(worker.stop.load(Ordering::Relaxed));
+        assert!(worker.take().is_none());
+
+        let recorded = recording(Some(Take::new(Keep::VoiceMessage)))
+            .stop()
+            .expect("an empty recording");
+        assert_eq!(recorded.duration_ms, 0);
+        assert!(recorded.ogg.starts_with(b"OggS"));
+
+        let mut failed = Take::new(Keep::VoiceMessage);
+        failed.error = Some(anyhow::anyhow!("no microphone"));
+        assert!(recording(Some(failed)).stop().is_err());
+        assert!(recording(None).stop().is_err());
     }
 
     #[test]

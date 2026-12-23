@@ -165,7 +165,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::perform(
                 async move {
                     let bytes = backcord_core::backcord_discord::plugin_fetch::get(url).await?;
-                    std::fs::write(&path, bytes)
+                    backcord_core::saved_files::write(&path, bytes)
                         .map_err(|_| "Could not write the file. Choose another folder.".to_owned())
                 },
                 |saved| Message::Mp6(Event::CoverSaved(saved)),
@@ -347,13 +347,13 @@ pub fn voice_path(prefs: &Prefs, root: &Path) -> PathBuf {
     }
 }
 
-/// Writes `json` whole: beside the file, then in its place, so a reader
+/// Writes `bytes` whole: beside the file, then in its place, so a reader
 /// never finds half of it.
-fn write_whole(path: &Path, json: &str) -> std::io::Result<()> {
+pub(crate) fn write_whole(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
     let mut beside = path.as_os_str().to_owned();
     beside.push(".tmp");
     let beside = PathBuf::from(beside);
-    std::fs::write(&beside, json)?;
+    std::fs::write(&beside, bytes)?;
     std::fs::rename(&beside, path)
 }
 
@@ -366,7 +366,7 @@ pub fn voice_sync(app: &mut App) {
     }
     if !on(&app.layout.prefs, Mp6::VoiceExport) {
         if let Some((path, _)) = app.mp6.voice.take() {
-            write_whole(&path, &voice_json(&Default::default())).ok();
+            write_whole(&path, voice_json(&Default::default())).ok();
         }
         return;
     }
@@ -421,23 +421,8 @@ pub fn cover_640(url: &str) -> Option<String> {
 
 /// A name for a file from `words`: without what a file's name can't hold.
 fn file_safe(words: &str) -> String {
-    let name: String = words
-        .chars()
-        .map(|c| {
-            if c.is_control() || r#"\/:*?"<>|"#.contains(c) {
-                '_'
-            } else {
-                c
-            }
-        })
-        .take(120)
-        .collect();
-    let name = name.trim().trim_matches('.');
-    if name.is_empty() {
-        "cover".to_owned()
-    } else {
-        name.to_owned()
-    }
+    let words: String = words.chars().take(120).collect();
+    backcord_core::saved_files::safe_name(&words, "cover")
 }
 
 /// The song of `activity`'s card, with Copy Spotify Song on and the

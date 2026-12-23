@@ -1,10 +1,7 @@
 //! What Settings shows of the updates the root looks for
 //! (`crate::updates`): the notice under Settings' sections.
 
-use iced::{
-    Element, Length,
-    widget::{container, text},
-};
+use iced::{Element, Length, widget::container};
 
 use super::{Event as SettingsEvent, Page, Section};
 use crate::{app::Message, desktop::UpdateStatus};
@@ -25,14 +22,13 @@ impl<'a> Page<'a> {
         );
         let face = iced::widget::button(
             container(
-                text(backcord_iced_kit::i18n::t(format!(
+                crate::elide::elide(backcord_iced_kit::i18n::t(format!(
                     "Update available · {}",
                     shown.latest
                 )))
                 .size(14)
                 .font(crate::fonts::BOLD)
-                .color(accent)
-                .wrapping(text::Wrapping::None),
+                .color(accent),
             )
             .center_y(Length::Fill),
         )

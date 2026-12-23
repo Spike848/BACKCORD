@@ -392,14 +392,19 @@ fn gif_converter_makes_a_gif_and_attaches_it() {
         Some("photo.gif")
     );
     assert!(std::fs::read(&made).expect("its file").starts_with(b"GIF8"));
-    let _ = app.update(Message::Mq2(Mq2Event::GifMade(Ok(made.clone()))));
+    let room = app.client.state().selected.clone().expect("a room open");
+    let _ = app.update(Message::Mq2(Mq2Event::GifMade(
+        room.clone(),
+        Ok(made.clone()),
+    )));
     let staged = app.client.state().staged();
     assert_eq!(staged.len(), 1);
     assert_eq!(staged[0].name, "photo.gif");
     std::fs::remove_dir_all(made.parent().expect("its folder")).ok();
-    let _ = app.update(Message::Mq2(Mq2Event::GifMade(Err(
-        "This file is neither a picture nor a video BACKCORD can read.".into(),
-    ))));
+    let _ = app.update(Message::Mq2(Mq2Event::GifMade(
+        room,
+        Err("This file is neither a picture nor a video BACKCORD can read.".into()),
+    )));
     assert_eq!(
         app.client.state().notice.as_deref(),
         Some("This file is neither a picture nor a video BACKCORD can read.")

@@ -39,6 +39,12 @@ use crate::{
 const WIDTH: f32 = 420.0;
 const GAP: f32 = 6.0;
 const ROW: f32 = 34.0;
+/// Its list, which the keys scroll: the room between its lines, a
+/// heading's height and the room before another group.
+const LIST: &str = "search-popout-rows";
+const SPACING: f32 = 2.0;
+const HEADING: f32 = 24.0;
+const BREAK: f32 = 6.0;
 /// How many searches a place keeps, how many answers a filter offers, and
 /// how many people or channels the word under the caret may be, of each.
 pub const HISTORY: usize = 5;
@@ -542,6 +548,9 @@ pub enum PopoutEvent {
 /// Up or Down: the next row lit, round to the first or last.
 pub fn step(app: &mut App, by: i32) -> Task<Message> {
     let state = app.client.state();
+    if crate::search::steps_results(&app.searching, state) {
+        return crate::search::step_result(app, by);
+    }
     let count =
         shown(&app.searching, state, history(app, state)).map_or(0, |shown| rows(&shown).len());
     if count == 0 {
@@ -554,11 +563,51 @@ pub fn step(app: &mut App, by: i32) -> Task<Message> {
         None => count - 1,
     };
     app.searching.lit = Some(lit as usize);
-    Task::none()
+    // A short window's popout scrolls: the lit row stays in its middle.
+    let Some(Shown::Rows(groups)) = shown(&app.searching, state, history(app, state)) else {
+        return Task::none();
+    };
+    let spot = app.searching.spot.get();
+    let seen = (app.window.height - spot.y - spot.height - GAP - 8.0).max(ROW) - 16.0;
+    operation::scroll_to(
+        LIST,
+        iced::widget::scrollable::AbsoluteOffset {
+            x: None,
+            y: Some((row_top(&groups, lit as usize) + (ROW - seen) / 2.0).max(0.0)),
+        },
+    )
+}
+
+/// How far down the popout's list the row at `index` starts, as
+/// [`rows_view`] lays them out.
+fn row_top(groups: &[Group], index: usize) -> f32 {
+    let mut top = 0.0;
+    let mut left = index;
+    for (number, group) in groups.iter().enumerate() {
+        if number > 0 {
+            top += BREAK + SPACING;
+        }
+        if group.heading.is_some() {
+            top += HEADING + SPACING;
+        }
+        if left < group.rows.len() {
+            return top + left as f32 * (ROW + SPACING);
+        }
+        left -= group.rows.len();
+        top += group.rows.len() as f32 * (ROW + SPACING);
+    }
+    top
 }
 
 /// Enter: the lit row, else a search of what's typed.
 pub fn choose(app: &mut App) -> Task<Message> {
+    if crate::search::steps_results(&app.searching, app.client.state()) {
+        if let Some(jump) = crate::search::choose_result(app) {
+            return app.update(jump);
+        }
+        let mut cx = crate::ctx::cx!(app);
+        return app.searching.update(Event::Search, &mut cx);
+    }
     match app.searching.lit {
         Some(index) => event(app, PopoutEvent::Pick(index)),
         None => {
@@ -761,8 +810,12 @@ pub fn view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
         .search_place()
         .and_then(|place| ctx.layout.search_history.get(&place))
         .map_or(&[][..], Vec::as_slice);
+    let mut side = 8.0_f32;
     let body = match shown(searching, ctx.state, history)? {
-        Shown::Rows(groups) => rows_view(ctx, &groups, searching.lit),
+        Shown::Rows(groups) => {
+            side = 0.0;
+            rows_view(ctx, &groups, searching.lit)
+        }
         Shown::Calendar { .. } => calendar(
             ctx,
             searching.month.unwrap_or_else(this_month),
@@ -796,7 +849,7 @@ pub fn view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
     let x = (spot.x + spot.width - width).clamp(8.0, (window.width - width - 8.0).max(8.0));
     let top = spot.y + spot.height + GAP;
     let panel = container(body)
-        .padding(8)
+        .padding(Padding::new(8.0).right(side))
         .width(width)
         .max_height((window.height - top - 8.0).max(ROW))
         .style(move |_| crate::style::panel(ground, edge, 8.0));
@@ -807,11 +860,11 @@ pub fn view<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
 
 fn rows_view<'a>(ctx: Ctx<'a>, groups: &[Group], lit: Option<usize>) -> Element<'a, Message> {
     let theme = ctx.look.theme;
-    let mut list = column![].spacing(2);
+    let mut list = column![].spacing(SPACING);
     let mut index = 0;
     for (number, group) in groups.iter().enumerate() {
         if number > 0 {
-            list = list.push(Space::new().height(6));
+            list = list.push(Space::new().height(BREAK));
         }
         if let Some(heading) = group.heading {
             let mut head = row![
@@ -822,7 +875,7 @@ fn rows_view<'a>(ctx: Ctx<'a>, groups: &[Group], lit: Option<usize>) -> Element<
                     .width(Length::Fill)
             ]
             .align_y(Alignment::Center)
-            .height(24)
+            .height(HEADING)
             .padding(Padding::ZERO.left(8).right(4));
             if group.clears {
                 head = head.push(
@@ -843,27 +896,36 @@ fn rows_view<'a>(ctx: Ctx<'a>, groups: &[Group], lit: Option<usize>) -> Element<
             index += 1;
         }
     }
-    crate::widgets::scroll_view(list).into()
+    // The bar runs in the panel's own padding, beside the rows.
+    crate::widgets::scroll_view(list.padding(Padding::ZERO.right(8)))
+        .id(iced::widget::Id::new(LIST))
+        .into()
 }
 
 fn row_view<'a>(ctx: Ctx<'a>, row: &Row, index: usize, lit: bool) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let label = |label: String| {
-        text(label)
+        crate::elide::elide(label)
             .size(14)
             .font(MEDIUM)
             .color(theme.text)
-            .wrapping(text::Wrapping::None)
     };
     let face: Element<'a, Message> = match row {
-        Row::SearchFor(query) => rich_text::<Message, _, _, _>(vec![
-            iced::widget::span(backcord_iced_kit::i18n::tr("Search for ")).color(theme.text),
-            iced::widget::span(query.clone())
-                .font(SEMIBOLD)
-                .color(theme.text),
-        ])
-        .size(14)
-        .wrapping(text::Wrapping::None)
+        Row::SearchFor(query) => crate::piece::Piece::new(
+            vec![
+                iced::widget::span(backcord_iced_kit::i18n::tr("Search for ")).color(theme.text),
+                iced::widget::span(query.clone())
+                    .font(SEMIBOLD)
+                    .color(theme.text),
+            ],
+            usize::MAX,
+            0,
+            Message::Link,
+            Message::Select,
+        )
+        .size(14.0, 18.0)
+        .starts(false)
+        .elided()
         .into(),
         Row::Key {
             key,
@@ -967,21 +1029,19 @@ fn face_view<'a>(ctx: Ctx<'a>, face: &Face, key: Option<&'static str>) -> Elemen
     };
     let mut line = row![
         mark,
-        text(name)
-            .size(14)
-            .font(MEDIUM)
-            .color(theme.text)
-            .wrapping(text::Wrapping::None),
+        // Its name first, and what the row leaves to what follows it.
+        container(
+            crate::elide::elide(name)
+                .size(14)
+                .font(MEDIUM)
+                .color(theme.text),
+        )
+        .width(Length::Shrink),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
     if let Some(detail) = detail {
-        line = line.push(
-            text(detail)
-                .size(14)
-                .color(theme.muted)
-                .wrapping(text::Wrapping::None),
-        );
+        line = line.push(crate::elide::elide(detail).size(14).color(theme.muted));
     }
     line.into()
 }
@@ -1111,6 +1171,19 @@ mod tests {
     fn mode_of(text: &str, caret: usize) -> Mode {
         let state = AppState::default();
         mode(text, caret, &crate::search::parse(text, &state))
+    }
+
+    #[test]
+    fn a_rows_place_counts_the_headings_before_it() {
+        let group = |heading, rows| Group {
+            heading,
+            clears: false,
+            rows: vec![Row::JumpToDate; rows],
+        };
+        let groups = [group(None, 1), group(Some("Filters"), 2)];
+        assert_eq!(row_top(&groups, 0), 0.0);
+        assert_eq!(row_top(&groups, 1), 36.0 + 8.0 + 26.0);
+        assert_eq!(row_top(&groups, 2), 36.0 + 8.0 + 26.0 + 36.0);
     }
 
     #[test]

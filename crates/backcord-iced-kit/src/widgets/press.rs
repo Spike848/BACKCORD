@@ -1,0 +1,509 @@
+//! The keyboard's hold on a control: a button, a switch, a row of choices
+//! or a dropdown wrapped in [`Press`] is one of the places Tab goes among
+//! (an operation's `focusable`), ringed while the keys are on it, and
+//! pressed with Space or Enter; in a row of choices the arrows choose. Only
+//! the keyboard gives it the keys: a press of the mouse anywhere takes
+//! them, so the ring never follows the pointer.
+//!
+//! What it is, an operation meets just before its `focusable` as a
+//! `custom` [`Said`], for the screen reader's words and for the window,
+//! which moves the keys (`app/focus.rs`).
+
+use std::cell::Cell;
+use std::time::{Duration, Instant};
+
+use iced::{
+    Border, Color, Element, Rectangle,
+    advanced::{
+        Shell, mouse, renderer,
+        widget::{Operation, operation},
+    },
+    keyboard::{self, key::Named},
+};
+
+use super::{At, Hooks, Inner, Renderer, Wrap};
+use crate::field;
+
+/// How long after an Escape one of these took the window still leaves it
+/// alone ([`took_escape`]).
+const ESCAPE: Duration = Duration::from_millis(250);
+
+/// What a control is, which says its words and its keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Button,
+    /// On or off.
+    Switch(bool),
+    /// A row of choices as one: which is chosen, from 1, and of how many.
+    Choice {
+        at: usize,
+        of: usize,
+    },
+    /// A dropdown's box.
+    List {
+        open: bool,
+    },
+    /// A row of an open dropdown.
+    Option {
+        chosen: bool,
+    },
+    /// A row of a screen's list of pages.
+    Page {
+        selected: bool,
+    },
+    /// A track the arrows move along.
+    Slider,
+    /// A row of one of the window's own lists, which Tab passes over.
+    Row {
+        list: Listed,
+        selected: bool,
+    },
+}
+
+/// The window's own lists, which F6 goes among.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Listed {
+    Servers,
+    Channels,
+    Members,
+}
+
+impl Role {
+    /// Whether the up and down arrows go to the next one like it, which the
+    /// window does.
+    pub fn arrows(self) -> bool {
+        matches!(
+            self,
+            Role::List { open: true } | Role::Option { .. } | Role::Page { .. }
+        )
+    }
+}
+
+/// A control as an operation meets it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Said {
+    /// Its label, empty for one that has none of its own.
+    pub words: String,
+    pub role: Role,
+    /// When it was last pressed with a key: the greatest is the last one,
+    /// 0 for never or since the mouse was used.
+    pub pressed: u64,
+}
+
+thread_local! {
+    /// The control with the keys: which taking of them it was, and what it
+    /// is.
+    static HELD: Cell<Option<(u64, Role)>> = const { Cell::new(None) };
+    /// The presses made with a key, and whether one was since the window
+    /// asked.
+    static PRESSES: Cell<u64> = const { Cell::new(0) };
+    static PRESSED: Cell<bool> = const { Cell::new(false) };
+    /// The last Escape one took.
+    static ESCAPED: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// What the control with the keys is, none while a field has them or
+/// nothing does.
+pub fn held() -> Option<Role> {
+    HELD.get()
+        .filter(|(taken, _)| field::holds_keys(*taken))
+        .map(|(_, role)| role)
+}
+
+/// Whether a control was pressed with a key since this was last asked.
+pub fn take_pressed() -> bool {
+    PRESSED.replace(false)
+}
+
+/// Whether the Escape just pressed closed a dropdown, and so closes nothing
+/// else.
+pub fn took_escape() -> bool {
+    ESCAPED.take().is_some_and(|at| at.elapsed() < ESCAPE)
+}
+
+/// What the keys do to a control, and how it's ringed; [`Press::wrap`] puts
+/// it round one.
+#[must_use]
+pub struct Press<M> {
+    said: Said,
+    /// What Space and Enter say.
+    press: Option<M>,
+    /// What the arrows say in a row of choices: the one before, the next.
+    before: Option<M>,
+    after: Option<M>,
+    /// What Home and End say on a slider: its first value, its last.
+    first: Option<M>,
+    last: Option<M>,
+    /// What's said once the arrows let go of a slider.
+    release: Option<M>,
+    /// What Escape says while a list is open.
+    close: Option<M>,
+    ring: Color,
+    radius: f32,
+    gap: f32,
+}
+
+/// A control labelled `words`, ringed in `ring`, which Space and Enter
+/// press; without a `message` the keys pass it over.
+pub fn press<M: Clone>(
+    words: impl Into<String>,
+    role: Role,
+    ring: Color,
+    message: Option<M>,
+) -> Press<M> {
+    Press {
+        said: Said {
+            words: words.into(),
+            role,
+            pressed: 0,
+        },
+        press: message,
+        before: None,
+        after: None,
+        first: None,
+        last: None,
+        release: None,
+        close: None,
+        ring,
+        radius: 6.0,
+        gap: 2.0,
+    }
+}
+
+/// A plain button of iced's as one of the places Tab goes, which keys press
+/// as its click does: named `words`, ringed in `ring` just inside its edge
+/// with corners of `radius`.
+pub fn key_button<'a, M: Clone + 'a>(
+    words: impl Into<String>,
+    ring: Color,
+    radius: f32,
+    message: Option<M>,
+    button: impl Into<Element<'a, M>>,
+) -> Element<'a, M> {
+    press(words, Role::Button, ring, message)
+        .round(radius, -1.0)
+        .wrap(button)
+}
+
+impl<M: Clone> Press<M> {
+    /// What's said once the arrow that moved a slider is let go of, as when
+    /// the mouse lets go: by the view made with where it is then, as the
+    /// message may say it.
+    pub fn releases(mut self, release: Option<M>) -> Self {
+        self.release = release;
+        self
+    }
+
+    /// The choices either side of the chosen one, which the arrows choose.
+    pub fn choices(mut self, before: Option<M>, after: Option<M>) -> Self {
+        self.before = before;
+        self.after = after;
+        self
+    }
+
+    /// A slider's first and last values, which Home and End go to.
+    pub fn ends(mut self, first: Option<M>, last: Option<M>) -> Self {
+        self.first = first;
+        self.last = last;
+        self
+    }
+
+    /// What Escape says while its list is open.
+    pub fn closes(mut self, close: Option<M>) -> Self {
+        self.close = close;
+        self
+    }
+
+    /// Its ring's corners, those of what it's round, and how far out of it
+    /// the ring is: less than nothing for inside, where a list cuts off
+    /// what's outside its rows.
+    pub fn round(mut self, radius: f32, gap: f32) -> Self {
+        self.radius = radius;
+        self.gap = gap;
+        self
+    }
+
+    pub fn wrap<'a>(self, control: impl Into<Element<'a, M>>) -> Element<'a, M>
+    where
+        M: 'a,
+    {
+        Wrap::new(control, self).into()
+    }
+
+    fn usable(&self) -> bool {
+        self.press.is_some() || self.before.is_some() || self.after.is_some()
+    }
+
+    /// What `named` does here: nothing it knows, or a key it takes, with
+    /// what it says.
+    fn key(&self, named: Named) -> Option<Option<&M>> {
+        match (named, self.said.role) {
+            (Named::ArrowLeft | Named::ArrowUp, Role::Choice { .. }) => Some(self.before.as_ref()),
+            (Named::ArrowRight | Named::ArrowDown, Role::Choice { .. }) => {
+                Some(self.after.as_ref())
+            }
+            (Named::ArrowLeft | Named::ArrowDown, Role::Slider) => Some(self.before.as_ref()),
+            (Named::ArrowRight | Named::ArrowUp, Role::Slider) => Some(self.after.as_ref()),
+            (Named::Home, Role::Slider) => Some(self.first.as_ref()),
+            (Named::End, Role::Slider) => Some(self.last.as_ref()),
+            (Named::ArrowUp | Named::ArrowDown, Role::List { open: false })
+            | (Named::Space | Named::Enter, _) => self.press.as_ref().map(Some),
+            (Named::Escape, _) => self.close.as_ref().map(Some),
+            _ => None,
+        }
+    }
+}
+
+/// Whether the keys are on it, and what it was then.
+#[derive(Default)]
+pub struct Keyed {
+    taken: Option<u64>,
+    role: Option<Role>,
+    pressed: u64,
+    /// Whether its list was open as the last event came.
+    open: bool,
+    /// An arrow moved the slider, which its release isn't told of yet, and
+    /// whether it was let go of since.
+    moved: bool,
+    let_go: bool,
+}
+
+impl operation::Focusable for Keyed {
+    fn is_focused(&self) -> bool {
+        self.taken.is_some_and(field::holds_keys)
+    }
+
+    fn focus(&mut self) {
+        let taken = field::take_keys();
+        self.taken = Some(taken);
+        HELD.set(self.role.map(|role| (taken, role)));
+    }
+
+    fn unfocus(&mut self) {
+        self.taken = None;
+    }
+}
+
+impl<M: Clone> Hooks<M> for Press<M> {
+    type State = Keyed;
+
+    fn reach(&mut self, state: &mut Keyed, bounds: Rectangle, operation: &mut dyn Operation) {
+        if self.usable() {
+            state.role = Some(self.said.role);
+            self.said.pressed = state.pressed;
+            operation.custom(None, bounds, &mut self.said);
+            operation.focusable(None, bounds, state);
+        }
+    }
+
+    fn update(
+        &mut self,
+        state: &mut Keyed,
+        event: &iced::Event,
+        _at: At,
+        shell: &mut Shell<'_, M>,
+        child: &mut Inner<'_, '_, M>,
+    ) {
+        use operation::Focusable as _;
+        let role = self.said.role;
+        state.role = Some(role);
+        // Its list closed as one of its rows was chosen with a key: the
+        // keys come back to its box.
+        let open = role == Role::List { open: true };
+        if state.open && !open && matches!(held(), Some(Role::Option { .. })) {
+            state.focus();
+            shell.request_redraw();
+        }
+        state.open = open;
+        let focused = state.is_focused();
+        if focused && let Some(taken) = state.taken {
+            HELD.set(Some((taken, role)));
+        }
+        if state.moved {
+            match event {
+                iced::Event::Keyboard(keyboard::Event::KeyReleased { .. })
+                | iced::Event::Mouse(mouse::Event::ButtonPressed(_))
+                | iced::Event::Window(iced::window::Event::Unfocused) => {
+                    state.let_go = true;
+                    shell.request_redraw();
+                }
+                // The next frame's view has where the slider is now.
+                iced::Event::Window(iced::window::Event::RedrawRequested(_)) if state.let_go => {
+                    state.moved = false;
+                    state.let_go = false;
+                    if let Some(release) = &self.release {
+                        shell.publish(release.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        match event {
+            iced::Event::Mouse(mouse::Event::ButtonPressed(_)) => {
+                state.pressed = 0;
+                // Whichever has them lets them go, also one the press never
+                // reaches, as the box under an open list.
+                if held().is_some() {
+                    HELD.set(None);
+                    field::take_keys();
+                    shell.request_redraw();
+                }
+            }
+            iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(named),
+                modifiers,
+                repeat,
+                ..
+            }) if focused
+                && self.usable()
+                && modifiers.is_empty()
+                && !shell.is_event_captured() =>
+            {
+                if let Some(message) = self.key(*named) {
+                    let arrow = matches!(role, Role::Choice { .. } | Role::Slider)
+                        && !matches!(named, Named::Space | Named::Enter);
+                    // Held down, only the arrows go on.
+                    if let Some(message) = message
+                        && (arrow || !repeat)
+                    {
+                        if *named == Named::Escape {
+                            ESCAPED.set(Some(Instant::now()));
+                        } else {
+                            PRESSES.set(PRESSES.get() + 1);
+                            state.pressed = PRESSES.get();
+                            PRESSED.set(true);
+                        }
+                        shell.publish(message.clone());
+                        state.moved = arrow && self.release.is_some();
+                        state.let_go = false;
+                    }
+                    shell.capture_event();
+                    return;
+                }
+            }
+            _ => {}
+        }
+        child.update(shell);
+    }
+
+    fn draw(
+        &self,
+        state: &Keyed,
+        renderer: &mut Renderer,
+        at: At,
+        child: &mut dyn FnMut(&mut Renderer),
+    ) {
+        use iced::advanced::Renderer as _;
+        use operation::Focusable as _;
+        child(renderer);
+        if !self.usable() || !state.is_focused() {
+            return;
+        }
+        let border = crate::mq10_focus::focused(Border {
+            color: self.ring,
+            width: 2.0,
+            radius: (self.radius + self.gap).max(0.0).into(),
+        });
+        // Its line begins past the gap, on the ground round the control,
+        // where it tells apart from a button of its own colour.
+        let out = if self.gap > 0.0 {
+            self.gap + border.width
+        } else {
+            self.gap
+        };
+        renderer.fill_quad(
+            renderer::Quad {
+                bounds: at.bounds.expand(out),
+                border,
+                ..Default::default()
+            },
+            Color::TRANSPARENT,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Clone, Debug, PartialEq)]
+    enum Message {
+        Clicked,
+        Chosen(usize),
+        Closed,
+    }
+
+    fn one() -> Press<Message> {
+        press("Go", Role::Button, Color::WHITE, Some(Message::Clicked))
+    }
+
+    #[test]
+    fn each_kind_knows_its_own_keys() {
+        let button = one();
+        assert_eq!(button.key(Named::Space), Some(Some(&Message::Clicked)));
+        assert_eq!(button.key(Named::Enter), Some(Some(&Message::Clicked)));
+        assert_eq!(button.key(Named::Tab), None, "the window's");
+        assert_eq!(button.key(Named::Escape), None, "the window's");
+        assert_eq!(button.key(Named::ArrowDown), None);
+        let choice = press("Dark", Role::Choice { at: 1, of: 2 }, Color::WHITE, None)
+            .choices(None, Some(Message::Chosen(1)));
+        assert_eq!(
+            choice.key(Named::ArrowRight),
+            Some(Some(&Message::Chosen(1)))
+        );
+        assert_eq!(choice.key(Named::ArrowLeft), Some(None), "taken, for none");
+        assert_eq!(choice.key(Named::Enter), None, "the dialog's");
+        let open = press(
+            "Dark",
+            Role::List { open: true },
+            Color::WHITE,
+            Some(Message::Closed),
+        )
+        .closes(Some(Message::Closed));
+        assert_eq!(open.key(Named::Escape), Some(Some(&Message::Closed)));
+        assert_eq!(open.key(Named::ArrowDown), None, "the window goes in it");
+        let slider = press("Volume, 5%", Role::Slider, Color::WHITE, None)
+            .choices(Some(Message::Chosen(0)), None)
+            .ends(Some(Message::Chosen(0)), None);
+        assert_eq!(slider.key(Named::Home), Some(Some(&Message::Chosen(0))));
+        assert_eq!(slider.key(Named::End), Some(None), "there already");
+        for down in [Named::ArrowLeft, Named::ArrowDown] {
+            assert_eq!(slider.key(down), Some(Some(&Message::Chosen(0))));
+        }
+        assert_eq!(slider.key(Named::ArrowUp), Some(None), "at its end");
+        assert_eq!(slider.key(Named::Enter), None, "the dialog's");
+        let row = press(
+            "general",
+            Role::Row {
+                list: Listed::Channels,
+                selected: true,
+            },
+            Color::WHITE,
+            Some(Message::Clicked),
+        );
+        assert_eq!(row.key(Named::Enter), Some(Some(&Message::Clicked)));
+        assert_eq!(row.key(Named::ArrowDown), None, "the window's");
+    }
+
+    #[test]
+    fn a_field_that_takes_the_keys_leaves_it_without() {
+        use operation::Focusable as _;
+        let mut state = Keyed {
+            role: Some(Role::Button),
+            ..Keyed::default()
+        };
+        state.focus();
+        assert!(state.is_focused());
+        assert_eq!(held(), Some(Role::Button));
+        field::take_keys();
+        assert!(!state.is_focused());
+        assert_eq!(held(), None);
+    }
+
+    #[test]
+    fn an_escape_taken_counts_once() {
+        ESCAPED.set(Some(Instant::now()));
+        assert!(took_escape());
+        assert!(!took_escape());
+    }
+}

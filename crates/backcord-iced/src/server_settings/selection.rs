@@ -1,39 +1,62 @@
-//! Members' filters and selection, as Discord's Server Members has them:
-//! the filters over the list (when members joined the server and Discord,
-//! how, their roles and Discord's signals), the bar acting on the members
-//! selected, and its dialogs: Edit Roles, Timeout, Remove Timeout, Kick
-//! and Ban, and Select Members by List.
+//! Members' order, filters and selection, as Discord's Server Members has
+//! them: Sort's menu, the filters its columns' headings open (when members
+//! joined the server and Discord, how, their roles and Discord's signals),
+//! the bar acting on the members selected, and its dialogs: Edit Roles,
+//! Timeout, Remove Timeout, Kick and Ban, Prune, and Select Members by
+//! List.
 
 use backcord_core::{
     application::{
         BAN_HISTORY, BAN_REASONS, BulkDialog, BulkKind, ListDialog, MEMBER_DATES,
-        MEMBER_JOIN_METHODS, MEMBER_SIGNALS, MemberInput, MembersPage, PRUNE_DAYS, PruneDialog,
-        SELECT_LIMIT, ServerSettings, TIMEOUT_TIMES,
+        MEMBER_JOIN_METHODS, MEMBER_SIGNALS, MEMBER_SORTS, MemberInput, MembersPage, PRUNE_DAYS,
+        PruneDialog, SELECT_LIMIT, ServerSettings, TIMEOUT_TIMES,
     },
-    chat::{Permission, ServerRole},
+    chat::{MemberSignal, Permission, ServerRole},
 };
 use iced::{
     Alignment, Element, Length,
-    widget::{button, column, container, row, text},
+    widget::{Space, button, column, container, row, text, tooltip},
 };
 
 use crate::widgets::scroll_view;
 
-use super::{Drop, Event as Settings, View, message};
+use super::{
+    Drop, Event as Settings, View, message,
+    people::{self, JOIN_COLUMN, role_dot},
+};
 use crate::{
     app::Message,
     controls::{self, Check, Item, Kind, Light, action},
     dialog,
-    fonts::BOLD,
+    elide::elide,
+    fonts::{BOLD, MEDIUM, SEMIBOLD},
     form,
+    look::Look,
     pictures::Icon,
+    popover::{Popover, Side, Width},
+    style::rounded,
+    theme::Theme,
 };
 
-/// The selection's dialogs' width, and the filters' dropdowns' height.
+/// The selection's dialogs' width.
 const DIALOG: f32 = 480.0;
-const FILTER: f32 = 32.0;
+/// The menus Sort and the headings open, and at their tallest.
+const MENU: f32 = 250.0;
+const MENU_HEIGHT: f32 = 320.0;
+/// A menu's row, its radio button and the dot in it, and its role's.
+const PICK: f32 = 32.0;
+const RADIO: f32 = 18.0;
+const RADIO_DOT: f32 = 8.0;
+const ROLE_DOT: f32 = 12.0;
+/// The Roles filter's search.
+const ROLE_SEARCH: &str = "members-role";
 /// Edit Roles' lists' height.
 const ROLE_LIST: f32 = 220.0;
+
+/// The search field of a filter's list, for Roles.
+pub(super) fn filter_search(filter: Drop) -> Option<&'static str> {
+    (filter == Drop::MembersRoles).then_some(ROLE_SEARCH)
+}
 
 fn member(input: MemberInput) -> Message {
     message(Settings::Member(input))
@@ -55,6 +78,123 @@ pub fn tick<'a>(view: View<'a>, ticked: bool, press: Message) -> Element<'a, Mes
         .on_press(press)
         .style(|_, _| button::Style::default())
         .into()
+}
+
+/// A button for what asks for a second thought: the neutral face, its
+/// words in the danger's ink.
+pub(super) fn critical<'a>(
+    theme: &Theme,
+    label: &'a str,
+    small: bool,
+    press: Option<Message>,
+) -> Element<'a, Message> {
+    let (height, side, size) = if small {
+        (28.0, 10.0, 14.0)
+    } else {
+        (36.0, 16.0, 15.0)
+    };
+    button(
+        container(
+            text(label)
+                .size(size)
+                .font(BOLD)
+                .color(theme.danger_text)
+                .wrapping(text::Wrapping::None),
+        )
+        .center_y(Length::Fill),
+    )
+    .padding([0.0, side])
+    .height(height)
+    .on_press_maybe(press)
+    .style(controls::lit_style(
+        Some(theme.button_default),
+        theme.button_default_hover,
+        6.0,
+    ))
+    .into()
+}
+
+/// How a menu's row shows whether it's chosen: one of several, or the one.
+#[derive(Clone, Copy)]
+enum Pick {
+    Box(bool),
+    Radio(bool),
+}
+
+/// A row of a menu to choose from: its mark, its name, and its box or
+/// radio button at the end.
+fn pick_row<'a>(
+    look: Look<'a>,
+    mark: Option<Element<'a, Message>>,
+    label: impl Into<std::borrow::Cow<'a, str>>,
+    pick: Pick,
+    press: Option<Message>,
+) -> Element<'a, Message> {
+    let theme = look.theme;
+    let end: Element<'a, Message> = match pick {
+        Pick::Box(ticked) => look.checkbox(ticked, false),
+        Pick::Radio(on) => {
+            let (accent, ring) = (theme.accent, if on { theme.accent } else { theme.muted });
+            let dot = container(Space::new().width(RADIO_DOT).height(RADIO_DOT)).style(move |_| {
+                rounded(
+                    if on { accent } else { iced::Color::TRANSPARENT },
+                    RADIO_DOT / 2.0,
+                )
+            });
+            container(dot)
+                .center(RADIO)
+                .style(move |_| container::Style {
+                    border: iced::Border {
+                        color: ring,
+                        width: 1.5,
+                        radius: (RADIO / 2.0).into(),
+                    },
+                    ..Default::default()
+                })
+                .into()
+        }
+    };
+    let ink = if press.is_some() {
+        theme.text
+    } else {
+        theme.faint
+    };
+    let mut face = row![].spacing(8).align_y(Alignment::Center);
+    if let Some(mark) = mark {
+        face = face.push(mark);
+    }
+    button(
+        container(
+            face.push(container(elide(label).size(14).font(MEDIUM).color(ink)).width(Length::Fill))
+                .push(end),
+        )
+        .center_y(Length::Fill),
+    )
+    .padding([0, 8])
+    .width(Length::Fill)
+    .height(PICK)
+    .on_press_maybe(press)
+    .style(controls::lit_style(None, theme.wash(0.08), 4.0))
+    .into()
+}
+
+/// A menu's panel round its rows, scrolled past [`MENU_HEIGHT`].
+fn menu<'a>(theme: &Theme, rows: Vec<Element<'a, Message>>) -> Element<'a, Message> {
+    container(scroll_view(column(rows)))
+        .padding(8)
+        .max_height(MENU_HEIGHT)
+        .style(controls::menu_panel(theme))
+        .into()
+}
+
+/// A signal's icon, as Members' rows show it.
+fn signal_icon(signal: MemberSignal) -> Icon {
+    match signal {
+        MemberSignal::UnusualDms => Icon::MessageCircleWarning,
+        MemberSignal::TimedOut => Icon::ClockWarning,
+        MemberSignal::Spammer => Icon::UserWarning,
+        MemberSignal::Quarantined => Icon::MessageCircleX,
+    }
 }
 
 /// A timeout's length in words: "60 seconds", "1 hour", "1 week".
@@ -80,199 +220,412 @@ fn history(seconds: u32) -> String {
     }
 }
 
+/// A column's heading that filters: its name, how much of the row it has,
+/// its size, and whether its filter narrows the list or the list is in its
+/// order.
+struct Heading {
+    label: &'static str,
+    share: u16,
+    size: f32,
+    filtered: bool,
+    sorted: bool,
+}
+
 impl<'a> View<'a> {
-    /// The filters over Members' list: Member Since and Joined Discord,
-    /// one time each, then Join Method, Roles and Signals, several ticked
-    /// at once, and Clear while any is chosen.
-    pub(super) fn member_filters(
+    /// Sort: Discord's orders, one chosen.
+    pub(super) fn member_sort(self, page: &'a MembersPage) -> Element<'a, Message> {
+        let look = self.cx.look;
+        let theme = look.theme;
+        let toggle = message(Settings::Drop(Drop::MembersSort));
+        let list = (self.s.open == Some(Drop::MembersSort)).then(|| {
+            let chosen = usize::from(page.sort.max(1) - 1);
+            menu(
+                theme,
+                MEMBER_SORTS
+                    .iter()
+                    .enumerate()
+                    .map(|(index, name)| {
+                        pick_row(
+                            look,
+                            None,
+                            backcord_iced_kit::i18n::tr(name),
+                            Pick::Radio(index == chosen),
+                            Some(member(MemberInput::Sort(index as u8 + 1))),
+                        )
+                    })
+                    .collect(),
+            )
+        });
+        let face = action(
+            theme,
+            backcord_iced_kit::i18n::tr("Sort"),
+            Kind::Plain,
+            Some(toggle.clone()),
+        )
+        .icon(look.icon(Icon::ArrowsUpDown, 16, crate::theme::rgb(theme.text)))
+        .small();
+        Popover::new(face, list, Side::Below)
+            .width(Width::Own(MENU + 30.0))
+            .gap(4.0)
+            .right()
+            .outside(toggle)
+            .into()
+    }
+
+    /// Members' columns' headings: Member Since, Joined Discord and Join
+    /// Method, with Manage Server, and Roles and Signals each open their
+    /// filter, their glass lit while it's narrowed; the one the list is in
+    /// the order of is in the accent.
+    pub(super) fn member_headings(
         self,
         core: &'a ServerSettings,
         page: &'a MembersPage,
-    ) -> Element<'a, Message> {
-        let open = self.s.open;
+        shares: [u16; 6],
+        roomy: bool,
+    ) -> Vec<Element<'a, Message>> {
         let look = self.cx.look;
+        let theme = look.theme;
         let filters = &page.filters;
-        let dates: Vec<String> = MEMBER_DATES
-            .iter()
-            .map(|(name, _)| backcord_iced_kit::i18n::tr(name).to_owned())
-            .collect();
-        let dated =
-            |label: &'static str, chosen: usize, drop: Drop, pick: fn(usize) -> MemberInput| {
-                let face = format!(
-                    "{}: {}",
-                    backcord_iced_kit::i18n::tr(label),
-                    dates[chosen.min(dates.len() - 1)]
-                );
-                form::dropdown(
-                    dates.clone(),
-                    Some(chosen),
-                    open == Some(drop),
-                    message(Settings::Drop(drop)),
-                    move |index| member(pick(index)),
-                )
-                .face(face)
-                .height(FILTER)
-                .view(look)
-            };
-        let ticked = |label: &'static str, count: usize| {
-            let label = backcord_iced_kit::i18n::tr(label);
-            if count == 0 {
-                label.to_owned()
-            } else {
-                format!("{label} ({count})")
-            }
+        let size = if roomy { 13.0 } else { 12.0 };
+        let manages = self.cx.app.may(&core.server, Permission::ManageServer);
+        let dates = |chosen: usize, pick: fn(usize) -> MemberInput| {
+            MEMBER_DATES
+                .iter()
+                .enumerate()
+                .map(|(index, (name, _))| {
+                    pick_row(
+                        look,
+                        None,
+                        backcord_iced_kit::i18n::tr(name),
+                        Pick::Radio(index == chosen),
+                        Some(member(pick(index))),
+                    )
+                })
+                .collect::<Vec<_>>()
         };
-        let joins = form::dropdown(
-            MEMBER_JOIN_METHODS
-                .iter()
-                .map(|(_, name)| backcord_iced_kit::i18n::tr(name).to_owned())
-                .collect(),
-            None,
-            open == Some(Drop::MembersJoin),
-            message(Settings::Drop(Drop::MembersJoin)),
-            |index| member(MemberInput::FilterJoin(MEMBER_JOIN_METHODS[index].0)),
-        )
-        .ticks(
-            MEMBER_JOIN_METHODS
-                .iter()
-                .map(|(kind, _)| filters.join_methods.contains(kind))
-                .collect(),
-        )
-        .face(ticked("Join Method", filters.join_methods.len()))
-        .height(FILTER)
-        .view(look);
-        let roles: Vec<ServerRole> = self
-            .cx
-            .app
-            .server_roles(&core.server)
-            .into_iter()
-            .filter(|role| role.id != core.server)
-            .collect();
-        let role_ids: Vec<String> = roles.iter().map(|role| role.id.clone()).collect();
-        let role_picks = form::dropdown(
-            roles.iter().map(|role| role.name.clone()).collect(),
-            None,
-            open == Some(Drop::MembersRoles),
-            message(Settings::Drop(Drop::MembersRoles)),
-            move |index| member(MemberInput::FilterRole(role_ids[index].clone())),
-        )
-        .ticks(
-            roles
-                .iter()
-                .map(|role| filters.roles.contains(&role.id))
-                .collect(),
-        )
-        .face(ticked("Roles", filters.roles.len()))
-        .height(FILTER)
-        .view(look);
-        let signals = form::dropdown(
-            MEMBER_SIGNALS
-                .iter()
-                .map(|(_, name)| backcord_iced_kit::i18n::tr(name).to_owned())
-                .collect(),
-            None,
-            open == Some(Drop::MembersSignals),
-            message(Settings::Drop(Drop::MembersSignals)),
-            |index| member(MemberInput::FilterSignal(MEMBER_SIGNALS[index].0)),
-        )
-        .ticks(
-            MEMBER_SIGNALS
-                .iter()
-                .map(|(signal, _)| filters.signals.contains(signal))
-                .collect(),
-        )
-        .face(ticked("Signals", filters.signals.len()))
-        .height(FILTER)
-        .view(look);
-        let mut line = row![
-            dated(
-                "Member Since",
-                filters.joined,
-                Drop::MembersJoined,
-                MemberInput::Joined
-            ),
-            dated(
-                "Joined Discord",
-                filters.account_age,
-                Drop::MembersAge,
-                MemberInput::AccountAge
-            ),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center);
-        if self.cx.app.may(&core.server, Permission::ManageServer) {
-            line = line.push(joins);
+        let head = |label: &'static str, share: u16| Heading {
+            label,
+            share,
+            size,
+            filtered: false,
+            sorted: false,
+        };
+        let since = Heading {
+            filtered: filters.joined != 0,
+            sorted: matches!(page.sort, 1 | 2),
+            ..head("Member Since", shares[1])
+        };
+        let created = Heading {
+            filtered: filters.account_age != 0,
+            sorted: matches!(page.sort, 3 | 4),
+            ..head("Joined Discord", shares[2])
+        };
+        let mut cells = vec![people::heading(
+            backcord_iced_kit::i18n::tr("Name"),
+            size,
+            theme.secondary,
+            shares[0],
+        )];
+        if manages {
+            cells.push(self.filter_heading(since, Drop::MembersJoined, None, || {
+                dates(filters.joined, MemberInput::Joined)
+            }));
+            cells.push(self.filter_heading(created, Drop::MembersAge, None, || {
+                dates(filters.account_age, MemberInput::AccountAge)
+            }));
+            let joins = Heading {
+                filtered: !filters.join_methods.is_empty(),
+                ..head("Join Method", shares[JOIN_COLUMN])
+            };
+            cells.push(self.filter_heading(joins, Drop::MembersJoin, None, || {
+                MEMBER_JOIN_METHODS
+                    .iter()
+                    .map(|(kind, name)| {
+                        pick_row(
+                            look,
+                            None,
+                            backcord_iced_kit::i18n::tr(name),
+                            Pick::Box(filters.join_methods.contains(kind)),
+                            Some(member(MemberInput::FilterJoin(*kind))),
+                        )
+                    })
+                    .collect()
+            }));
+        } else {
+            for plain in [since, created] {
+                let ink = if plain.sorted {
+                    theme.accent
+                } else {
+                    theme.secondary
+                };
+                cells.push(people::heading(
+                    backcord_iced_kit::i18n::tr(plain.label),
+                    size,
+                    ink,
+                    plain.share,
+                ));
+            }
         }
-        line = line.push(role_picks).push(signals);
-        if filters.any() {
-            line = line.push(action(
-                look.theme,
-                backcord_iced_kit::i18n::tr("Clear"),
-                Kind::Ghost,
-                Some(member(MemberInput::ClearFilters)),
-            ));
-        }
-        line.into()
+        let roles = Heading {
+            filtered: !filters.roles.is_empty(),
+            ..head("Roles", shares[4])
+        };
+        cells.push(self.filter_heading(roles, Drop::MembersRoles, None, || {
+            self.role_filter(core, page)
+        }));
+        let signals = Heading {
+            filtered: !filters.signals.is_empty(),
+            ..head("Signals", shares[5])
+        };
+        cells.push(self.filter_heading(
+            signals,
+            Drop::MembersSignals,
+            Some("Filter based on safety info, such as timed out or engaging in unusual DM activity."),
+            || {
+                MEMBER_SIGNALS
+                    .iter()
+                    .map(|(signal, name)| {
+                        pick_row(
+                            look,
+                            Some(look.glyph(signal_icon(*signal), 18, theme.secondary).into()),
+                            backcord_iced_kit::i18n::tr(name),
+                            Pick::Box(filters.signals.contains(signal)),
+                            Some(member(MemberInput::FilterSignal(*signal))),
+                        )
+                    })
+                    .collect()
+            },
+        ));
+        cells
     }
 
-    /// The bar over the list while members are selected: how many, the
-    /// actions this account may take, and letting them all go.
+    /// The Roles filter: a search over the server's roles, each with its
+    /// dot.
+    fn role_filter(self, core: &ServerSettings, page: &MembersPage) -> Vec<Element<'a, Message>> {
+        let look = self.cx.look;
+        let theme = look.theme;
+        let typed: &'a str = &self.s.filter;
+        let wanted = typed.trim().to_lowercase();
+        let field = controls::field(
+            theme,
+            ROLE_SEARCH,
+            backcord_iced_kit::i18n::tr("Select a role"),
+            typed,
+            false,
+            true,
+        )
+        .size(14)
+        .padding([6, 10])
+        .on_input(|typed| message(Settings::Filter(typed)));
+        let mut rows: Vec<Element<'a, Message>> = vec![
+            container(field)
+                .padding(iced::Padding::ZERO.bottom(8))
+                .into(),
+        ];
+        rows.extend(
+            self.cx
+                .app
+                .server_roles(&core.server)
+                .into_iter()
+                .filter(|role| role.id != core.server && role.name.to_lowercase().contains(&wanted))
+                .map(|role| {
+                    pick_row(
+                        look,
+                        Some(role_dot(&role, ROLE_DOT, 1.0)),
+                        role.name,
+                        Pick::Box(page.filters.roles.contains(&role.id)),
+                        Some(member(MemberInput::FilterRole(role.id))),
+                    )
+                }),
+        );
+        rows
+    }
+
+    /// A heading that opens its column's filter, `rows`.
+    fn filter_heading(
+        self,
+        heading: Heading,
+        drop: Drop,
+        tip: Option<&'static str>,
+        rows: impl FnOnce() -> Vec<Element<'a, Message>>,
+    ) -> Element<'a, Message> {
+        let look = self.cx.look;
+        let theme = look.theme;
+        let open = self.s.open == Some(drop);
+        let toggle = message(Settings::Drop(drop));
+        let ink = if heading.sorted {
+            theme.accent
+        } else if heading.filtered || open {
+            theme.text
+        } else {
+            theme.secondary
+        };
+        let mark = if heading.filtered {
+            theme.accent
+        } else {
+            theme.muted
+        };
+        let mut face: Element<'a, Message> = button(
+            row![
+                elide(backcord_iced_kit::i18n::tr(heading.label))
+                    .size(heading.size)
+                    .font(MEDIUM)
+                    .color(ink),
+                look.glyph(Icon::Filter, 14, mark),
+            ]
+            .spacing(3)
+            .align_y(Alignment::Center),
+        )
+        .padding([6, 0])
+        .on_press(toggle.clone())
+        .style(|_, _| button::Style::default())
+        .into();
+        // The tip would lie over the open menu's own.
+        if let Some(tip) = tip.filter(|_| !open) {
+            face = tooltip(
+                face,
+                controls::tip(theme, backcord_iced_kit::i18n::tr(tip)),
+                tooltip::Position::Top,
+            )
+            .gap(2)
+            .into();
+        }
+        container(
+            Popover::new(face, open.then(|| menu(theme, rows())), Side::Below)
+                .width(Width::Own(MENU))
+                .gap(2.0)
+                .outside(toggle),
+        )
+        .width(Length::FillPortion(heading.share))
+        .into()
+    }
+
+    /// The bar under the list while members are selected: how many and
+    /// letting them all go, then what this account may do to them, the
+    /// less usual behind More Options.
     pub(super) fn selection_bar(
         self,
         core: &'a ServerSettings,
         page: &'a MembersPage,
     ) -> Element<'a, Message> {
-        let theme = self.cx.look.theme;
+        let look = self.cx.look;
+        let theme = look.theme;
         let app = &self.cx.app;
         let may = |permission| app.may(&core.server, permission);
-        let mut bar = row![
-            container(
-                text(backcord_iced_kit::i18n::t(format!(
-                    "{} selected",
-                    members(page.selected.len())
-                )))
+        let bulk = |kind: BulkKind| Some(member(MemberInput::Bulk(kind)));
+        let (muted, text_ink) = (theme.secondary, theme.text);
+        let clear = button(
+            text(backcord_iced_kit::i18n::tr("Clear selection"))
                 .size(14)
-                .font(BOLD)
-                .color(theme.text)
-            )
-            .width(Length::Fill),
+                .font(MEDIUM),
+        )
+        .padding(0)
+        .on_press(member(MemberInput::ClearSelection))
+        .style(move |_, status| button::Style {
+            text_color: if controls::lights(status) {
+                text_ink
+            } else {
+                muted
+            },
+            ..Default::default()
+        });
+        let mut bar = row![
+            look.glyph(Icon::User, 24, theme.secondary),
+            text(backcord_iced_kit::i18n::t(format!(
+                "{} selected",
+                members(page.selected.len())
+            )))
+            .size(14)
+            .font(SEMIBOLD)
+            .color(theme.text),
+            clear,
+            Space::new().width(Length::Fill),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
-        let mut push = |label: &'static str, kind: Kind, bulk: BulkKind| {
-            bar = std::mem::replace(&mut bar, row![]).push(action(
-                theme,
-                backcord_iced_kit::i18n::tr(label),
-                kind,
-                Some(member(MemberInput::Bulk(bulk))),
-            ));
-        };
         if may(Permission::ManageRoles) {
-            push("Edit Roles", Kind::Plain, BulkKind::Roles);
-        }
-        if may(Permission::Moderate) {
-            push("Timeout", Kind::Plain, BulkKind::Timeout);
-            push("Remove Timeout", Kind::Plain, BulkKind::RemoveTimeout);
-        }
-        if may(Permission::Kick) {
-            push("Kick", Kind::Danger, BulkKind::Kick);
+            bar = bar.push(
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Edit Roles"),
+                    Kind::Plain,
+                    bulk(BulkKind::Roles),
+                )
+                .small(),
+            );
         }
         if may(Permission::Ban) {
-            push("Ban Members", Kind::Danger, BulkKind::Ban);
+            bar = bar.push(
+                action(
+                    theme,
+                    backcord_iced_kit::i18n::tr("Ban Members"),
+                    Kind::Danger,
+                    bulk(BulkKind::Ban),
+                )
+                .icon(look.icon(Icon::Gavel, 16, crate::theme::rgb(theme.on_danger)))
+                .small(),
+            );
         }
-        let clear = self
-            .cx
-            .look
-            .icon_button(
-                Icon::X,
-                backcord_iced_kit::i18n::tr("Clear selection"),
-                member(MemberInput::ClearSelection),
-            )
-            .size(32.0, 18);
-        let wash = theme.wash(0.06);
-        container(bar.push(clear))
-            .padding([6, 12])
-            .style(move |_| crate::style::rounded(wash, 8))
+        let (times_out, kicks) = (may(Permission::Moderate), may(Permission::Kick));
+        if times_out || kicks {
+            let toggle = message(Settings::Drop(Drop::BulkMore));
+            let list = (self.s.open == Some(Drop::BulkMore)).then(|| {
+                let choice = |label: &'static str, danger: bool, kind: BulkKind| {
+                    look.menu_item(
+                        Item {
+                            picture: None,
+                            label: backcord_iced_kit::i18n::tr(label).into(),
+                            icon: None,
+                            danger,
+                            slot: false,
+                            disabled: false,
+                            subtitle: None,
+                            check: Check::None,
+                        },
+                        Light::Pointer,
+                        member(MemberInput::Bulk(kind)),
+                    )
+                };
+                let now = backcord_core::clock::now_ms();
+                let mut rows = Vec::new();
+                if times_out {
+                    rows.push(choice("Timeout", false, BulkKind::Timeout));
+                    if page
+                        .selected
+                        .iter()
+                        .any(|member| member.timed_out_until > now)
+                    {
+                        rows.push(choice("Remove Timeout", false, BulkKind::RemoveTimeout));
+                    }
+                }
+                if kicks {
+                    rows.push(choice("Kick", true, BulkKind::Kick));
+                }
+                menu(theme, rows)
+            });
+            let more: Element<'a, Message> = look
+                .icon_button(
+                    Icon::Ellipsis,
+                    backcord_iced_kit::i18n::tr("More Options"),
+                    toggle.clone(),
+                )
+                .size(28.0, 18)
+                .fill(theme.button_default)
+                .ink(theme.text)
+                .into();
+            bar = bar.push(
+                Popover::new(more, list, Side::Above)
+                    .width(Width::Own(MENU))
+                    .gap(4.0)
+                    .right()
+                    .outside(toggle),
+            );
+        }
+        let (ground, line) = (theme.menu, theme.menu_line);
+        container(bar)
+            .padding([10, 12])
+            .width(Length::Fill)
+            .style(move |_| crate::style::panel(ground, line, 8.0))
             .into()
     }
 
@@ -315,7 +668,7 @@ impl<'a> View<'a> {
         let mut body = column![
             text(backcord_iced_kit::i18n::t(title))
                 .size(20)
-                .font(BOLD)
+                .font(SEMIBOLD)
                 .color(theme.text)
         ]
         .spacing(14)
@@ -323,7 +676,7 @@ impl<'a> View<'a> {
         let reason_field =
             |label: &'static str, placeholder: &'static str| -> Element<'a, Message> {
                 column![
-                    form::heading(theme, backcord_iced_kit::i18n::tr(label)),
+                    form::label(theme, backcord_iced_kit::i18n::tr(label)),
                     controls::field(
                         theme,
                         "bulk-reason",
@@ -363,10 +716,7 @@ impl<'a> View<'a> {
                 .enabled(ready)
                 .view(look);
                 body = body
-                    .push(form::heading(
-                        theme,
-                        backcord_iced_kit::i18n::tr("DURATION"),
-                    ))
+                    .push(form::label(theme, backcord_iced_kit::i18n::tr("Duration")))
                     .push(times)
                     .push(reason_field("Reason", audit));
             }
@@ -379,7 +729,7 @@ impl<'a> View<'a> {
             }
             BulkKind::Ban => {
                 confirm = "Ban";
-                let mut reasons = column![form::heading(
+                let mut reasons = column![form::label(
                     theme,
                     backcord_iced_kit::i18n::tr("Reason for ban")
                 )]
@@ -425,7 +775,7 @@ impl<'a> View<'a> {
                 .enabled(ready)
                 .view(look);
                 body = body
-                    .push(form::heading(
+                    .push(form::label(
                         theme,
                         backcord_iced_kit::i18n::tr("Delete message history"),
                     ))
@@ -501,20 +851,13 @@ impl<'a> View<'a> {
             .filter(|role| role.id != core.server && app.may_grant(&core.server, &role.id))
             .collect();
         let total = page.selected.len();
-        let item = |label: String, ticked: bool, press: Message| {
-            look.menu_item(
-                Item {
-                    picture: None,
-                    label: label.into(),
-                    icon: None,
-                    danger: false,
-                    slot: false,
-                    disabled: bulk.sending,
-                    subtitle: None,
-                    check: Check::Box(ticked),
-                },
-                Light::Pointer,
-                press,
+        let item = |role: &ServerRole, label: String, ticked: bool, press: Message| {
+            pick_row(
+                look,
+                Some(role_dot(role, ROLE_DOT, 1.0)),
+                label,
+                Pick::Box(ticked),
+                (!bulk.sending).then_some(press),
             )
         };
         let mut add = column![].spacing(2);
@@ -522,6 +865,7 @@ impl<'a> View<'a> {
         let mut removes = 0;
         for role in &roles {
             add = add.push(item(
+                role,
                 role.name.clone(),
                 bulk.add.contains(&role.id),
                 member(MemberInput::BulkRole {
@@ -537,6 +881,7 @@ impl<'a> View<'a> {
             if held > 0 {
                 removes += 1;
                 remove = remove.push(item(
+                    role,
                     format!("{} ({held}/{total})", role.name),
                     bulk.remove.contains(&role.id),
                     member(MemberInput::BulkRole {
@@ -557,7 +902,7 @@ impl<'a> View<'a> {
                 scroll_view(rows).height(Length::Fixed(ROLE_LIST)).into()
             };
             column![
-                form::heading(theme, backcord_iced_kit::i18n::tr(heading)),
+                form::label(theme, backcord_iced_kit::i18n::tr(heading)),
                 shown
             ]
             .spacing(8)
@@ -593,24 +938,20 @@ impl<'a> View<'a> {
         let look = self.cx.look;
         let app = &self.cx.app;
         let ready = !prune.pruning;
-        let days = form::dropdown(
-            PRUNE_DAYS
-                .iter()
-                .map(|days| {
-                    backcord_iced_kit::i18n::t(if *days == 1 {
-                        "1 day".to_owned()
-                    } else {
-                        format!("{days} days")
-                    })
-                })
-                .collect(),
-            PRUNE_DAYS.iter().position(|days| *days == prune.days),
-            self.s.open == Some(Drop::PruneDays),
-            message(Settings::Drop(Drop::PruneDays)),
-            |index| member(MemberInput::PruneDays(PRUNE_DAYS[index])),
-        )
-        .enabled(ready)
-        .view(look);
+        // One of Discord's lengths unseen, as radio buttons.
+        let days = column(PRUNE_DAYS.iter().map(|days| {
+            pick_row(
+                look,
+                None,
+                backcord_iced_kit::i18n::t(if *days == 1 {
+                    "more than 1 day ago".to_owned()
+                } else {
+                    format!("more than {days} days ago")
+                }),
+                Pick::Radio(*days == prune.days),
+                ready.then(|| member(MemberInput::PruneDays(*days))),
+            )
+        }));
         let mut roles = column![].spacing(2);
         for role in app
             .server_roles(&core.server)
@@ -618,43 +959,38 @@ impl<'a> View<'a> {
             .filter(|role| role.id != core.server && app.may_grant(&core.server, &role.id))
         {
             let ticked = prune.roles.contains(&role.id);
-            roles = roles.push(look.menu_item(
-                Item {
-                    picture: None,
-                    label: role.name.into(),
-                    icon: None,
-                    danger: false,
-                    slot: false,
-                    disabled: !ready,
-                    subtitle: None,
-                    check: Check::Box(ticked),
-                },
-                Light::Pointer,
-                member(MemberInput::PruneRole(role.id)),
+            roles = roles.push(pick_row(
+                look,
+                Some(role_dot(&role, ROLE_DOT, 1.0)),
+                role.name,
+                Pick::Box(ticked),
+                ready.then(|| member(MemberInput::PruneRole(role.id))),
             ));
         }
         let count = match prune.count {
-            Some(count) => backcord_iced_kit::i18n::t(if count == 1 {
+            Some(count) => Some(backcord_iced_kit::i18n::t(if count == 1 {
                 "1 member will be kicked.".to_owned()
             } else {
                 format!("{count} members will be kicked.")
-            }),
-            None => backcord_iced_kit::i18n::tr("Loading...").to_owned(),
+            })),
+            // The error under it says why there's no count.
+            None if prune.error.is_some() => None,
+            None => Some(backcord_iced_kit::i18n::tr("Loading...").to_owned()),
         };
         let mut body = column![
             text(backcord_iced_kit::i18n::tr("Prune Members"))
                 .size(20)
-                .font(BOLD)
+                .font(SEMIBOLD)
                 .color(theme.text),
-            form::heading(theme, backcord_iced_kit::i18n::tr("Last Seen")),
+            form::label(theme, backcord_iced_kit::i18n::tr("Last Seen")),
             days,
-            form::heading(
+            form::label(
                 theme,
                 backcord_iced_kit::i18n::tr("Also include members with these roles")
             ),
-            scroll_view(roles).height(Length::Shrink),
-            text(count).size(14).color(theme.secondary),
+            container(scroll_view(roles)).max_height(ROLE_LIST),
         ]
+        .push(count.map(|count| text(count).size(14).color(theme.secondary)))
         .spacing(12)
         .padding(16);
         if let Some(error) = &prune.error {
@@ -694,13 +1030,13 @@ impl<'a> View<'a> {
         let mut body = column![
             text(backcord_iced_kit::i18n::tr("Select Members by List"))
                 .size(20)
-                .font(BOLD)
+                .font(SEMIBOLD)
                 .color(theme.text),
             form::note(
                 theme,
-                backcord_iced_kit::i18n::t(format!("Paste up to {SELECT_LIMIT} user IDs or usernames, separated by commas, spaces, or new lines.")),
+                backcord_iced_kit::i18n::t(format!("Paste up to {SELECT_LIMIT} user IDs or usernames, separated by commas or spaces.")),
             ),
-            form::heading(theme, backcord_iced_kit::i18n::tr("User IDs or usernames")),
+            form::label(theme, backcord_iced_kit::i18n::tr("User IDs or usernames")),
             controls::field(theme, "select-by-list", "", &list.text, false, ready)
                 .size(14)
                 .on_input(|typed| member(MemberInput::ListText(typed)))
@@ -760,7 +1096,8 @@ impl<'a> View<'a> {
         ]));
         dialog::panel(
             theme,
-            body.into(),
+            // Those not matched can be many: the buttons stay in reach.
+            scroll_view(body).into(),
             DIALOG,
             None,
             member(MemberInput::ListCancel),

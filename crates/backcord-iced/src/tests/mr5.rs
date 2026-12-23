@@ -247,6 +247,8 @@ fn developer_portal_lists_opens_and_changes_applications_and_teams() {
     mr5(&mut app, Mr5Event::DevResetToken("501".into()));
     assert!(mr5::waiting());
     assert_eq!(app.client.state().mr5_dev.get(mr5::ACT), Some(&None));
+    // Another change waits its turn: it'd be told the token's answer.
+    mr5(&mut app, Mr5Event::DevSaveApp("501".into()));
     came(
         &mut app,
         mr5::ACT,

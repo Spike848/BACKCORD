@@ -107,12 +107,16 @@ impl Application {
                 {
                     return vec![];
                 }
+                let kept = self
+                    .state
+                    .app_purchase_unsure
+                    .take_if(|(kept, _)| *kept == sku);
                 let mut purchase = AppPurchase {
                     sku: sku.clone(),
                     app,
                     listing: Loaded::default(),
                     source: None,
-                    load_id: checkout_id(),
+                    load_id: kept.map_or_else(checkout_id, |(_, load_id)| load_id),
                     invoice: Loaded::default(),
                     stage: CheckoutStage::Review,
                     confirming: false,
@@ -181,8 +185,10 @@ impl Application {
                     .app_purchase
                     .as_ref()
                     .is_some_and(|purchase| purchase.stage != CheckoutStage::Sending)
+                    && let Some(purchase) = self.state.app_purchase.take()
+                    && matches!(purchase.stage, CheckoutStage::Failed { unsure: true, .. })
                 {
-                    self.state.app_purchase = None;
+                    self.state.app_purchase_unsure = Some((purchase.sku, purchase.load_id));
                 }
                 vec![]
             }

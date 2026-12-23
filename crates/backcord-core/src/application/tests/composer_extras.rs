@@ -25,12 +25,15 @@ fn discord_channel() -> Application {
         dimensions: None,
         preview: None,
         preview_failed: false,
+        placeholder: None,
+        shown_size: None,
         placement: crate::chat::Placement::default(),
         spoiler: false,
         video: false,
         gif: None,
         url: None,
         description: None,
+        ..Default::default()
     }];
     own.own_files = 1;
     app.state.messages = Arc::new(timeline(vec![bobs, own]));
@@ -203,6 +206,11 @@ fn a_scheduled_message_waits_for_its_time_then_goes() {
         body: "good evening".into(),
         result: Ok(()),
     });
+    assert_eq!(app.state.scheduled.list.len(), 1, "Discord hasn't said yet");
+    app.apply(Event::SendEnded {
+        report: options.report.expect("it asks how it ends"),
+        sent: true,
+    });
     assert!(app.state.scheduled.list.is_empty());
     assert_eq!(app.state.draft(), "", "the composer is as it was");
 
@@ -214,6 +222,7 @@ fn a_scheduled_message_waits_for_its_time_then_goes() {
             room: "discord:10:11".into(),
             place: "general".into(),
             text: text.into(),
+            wired: None,
             silent: false,
             due_ms: 1,
         });
@@ -235,6 +244,10 @@ fn a_scheduled_message_waits_for_its_time_then_goes() {
         body: "eight".into(),
         result: Ok(()),
     });
+    app.apply(Event::SendEnded {
+        report: 8,
+        sent: true,
+    });
     assert!(app.state.scheduled.list.is_empty() && app.state.scheduled.missed.is_empty());
 
     // Scheduled to notify, it does with the Silent Message Toggle lit.
@@ -245,6 +258,7 @@ fn a_scheduled_message_waits_for_its_time_then_goes() {
         room: "discord:10:11".into(),
         place: "general".into(),
         text: "nine".into(),
+        wired: None,
         silent: false,
         due_ms: 1,
     });
@@ -258,6 +272,33 @@ fn a_scheduled_message_waits_for_its_time_then_goes() {
 }
 
 #[test]
+fn a_scheduled_message_keeps_whom_it_mentions_from_another_room() {
+    let mut app = discord_channel();
+    app.state.members = Some(Ok(Arc::new(vec![member("2", "Ann")])));
+    app.dispatch(Action::SetDraft("hi @Ann".into()));
+    app.dispatch(Action::Schedule(ScheduleAction::Open));
+    app.dispatch(Action::Schedule(ScheduleAction::In(30)));
+    app.dispatch(Action::Schedule(ScheduleAction::Set));
+    let waiting = app.state.scheduled.list[0].clone();
+    assert_eq!(waiting.text, "hi @Ann", "listed and edited as typed");
+    assert_eq!(waiting.wired.as_deref(), Some("hi <@2>"));
+    // Another room shows as it comes due, and as only its time changes.
+    app.state.busy = false;
+    app.state.selected = None;
+    app.state.members = None;
+    app.dispatch(Action::Schedule(ScheduleAction::Edit(waiting.id)));
+    app.dispatch(Action::Schedule(ScheduleAction::In(60)));
+    app.dispatch(Action::Schedule(ScheduleAction::Set));
+    app.state.scheduled.list[0].due_ms = 0;
+    let effects = app.dispatch(Action::Schedule(ScheduleAction::Due));
+    let sent = effects.iter().find_map(|effect| match effect {
+        Effect::Backend(Command::Send { body, .. }) => Some(body.as_str()),
+        _ => None,
+    });
+    assert_eq!(sent, Some("hi <@2>"));
+}
+
+#[test]
 fn a_scheduled_message_goes_unopened_and_one_refused_waits_among_the_missed() {
     let mut app = discord_channel();
     app.state.busy = false;
@@ -268,6 +309,7 @@ fn a_scheduled_message_goes_unopened_and_one_refused_waits_among_the_missed() {
         room: "discord:10:11".into(),
         place: "general".into(),
         text: "three".into(),
+        wired: None,
         silent: false,
         due_ms: 1,
     });
@@ -305,6 +347,179 @@ fn a_scheduled_message_goes_unopened_and_one_refused_waits_among_the_missed() {
     assert_eq!(app.state.scheduled.list.len(), 1);
     assert_eq!(app.state.scheduled.missed, [3]);
     assert!(app.state.scheduled.asking);
+    // Taken by the backend, then refused by Discord, it isn't lost either.
+    app.dispatch(Action::Schedule(ScheduleAction::SendMissed(None)));
+    app.apply(Event::SendResult {
+        room: "discord:10:11".into(),
+        body: "three".into(),
+        result: Ok(()),
+    });
+    assert!(
+        app.state.sending.is_none(),
+        "the composer is free meanwhile"
+    );
+    assert!(
+        app.dispatch(Action::Schedule(ScheduleAction::Due))
+            .is_empty(),
+        "not twice while Discord answers"
+    );
+    app.apply(Event::SendEnded {
+        report: 3,
+        sent: false,
+    });
+    assert_eq!(app.state.scheduled.list.len(), 1);
+    assert_eq!(app.state.scheduled.missed, [3]);
+}
+
+fn unsent(item: &str, delivery: chat::Delivery, report: Option<u64>) -> Event {
+    Event::Unsent(Arc::new(vec![chat::UnsentMessage {
+        room: "discord:10:11".into(),
+        item: item.into(),
+        body: "three".into(),
+        delivery,
+        kept: false,
+        editable: report.is_none(),
+        report,
+    }]))
+}
+
+/// Cancel of a scheduled message already handed over takes it back there
+/// while it waits, and says so when it's too late.
+#[test]
+fn a_scheduled_message_that_waits_to_go_can_still_be_cancelled() {
+    let mut app = discord_channel();
+    app.state.busy = false;
+    app.state.scheduled.list.push(ScheduledMessage {
+        id: 3,
+        room: "discord:10:11".into(),
+        place: "general".into(),
+        text: "three".into(),
+        wired: None,
+        silent: false,
+        due_ms: 1,
+    });
+    app.dispatch(Action::Schedule(ScheduleAction::Due));
+    app.apply(Event::SendResult {
+        room: "discord:10:11".into(),
+        body: "three".into(),
+        result: Ok(()),
+    });
+    app.apply(unsent("n:1", chat::Delivery::Sending, Some(3)));
+    app.dispatch(Action::Schedule(ScheduleAction::Remove(3)));
+    assert_eq!(app.state.scheduled.list.len(), 1, "it's on its way");
+    assert!(app.state.notice.is_some());
+    app.apply(unsent("n:1", chat::Delivery::Waiting, Some(3)));
+    let effects = app.dispatch(Action::Schedule(ScheduleAction::Remove(3)));
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Cancel { item, .. }) if item == "n:1"
+    )));
+    assert!(app.state.scheduled.list.is_empty());
+}
+
+/// Edit on a message that didn't go puts it back in the composer, before
+/// what's written there, and cancels it.
+#[test]
+fn a_message_that_didnt_go_can_be_taken_back() {
+    let mut app = discord_channel();
+    app.state.busy = false;
+    let mut messages = app.state.messages.to_vec();
+    messages.push(Arc::new(chat::ChatMessage {
+        item: "n:1".into(),
+        body: "a tpyo".into(),
+        delivery: chat::Delivery::Failed,
+        own: true,
+        ..Default::default()
+    }));
+    app.state.messages = Arc::new(messages);
+    app.dispatch(Action::SetDraft("later".into()));
+    app.dispatch(Action::TakeBack("n:1".into()));
+    assert_eq!(app.state.draft(), "later", "nothing says it may");
+    app.apply(unsent("n:1", chat::Delivery::Failed, None));
+    let effects = app.dispatch(Action::TakeBack("n:1".into()));
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Cancel { item, .. }) if item == "n:1"
+    )));
+    assert_eq!(app.state.draft(), "a tpyo\nlater");
+}
+
+/// Message Burst makes a scheduled message an edit of the last one: it
+/// leaves the queue once Discord saved the edit, and waits among those
+/// missed, the edit closed, if it didn't.
+#[test]
+fn a_scheduled_message_burst_joins_leaves_the_queue_once() {
+    for saved in [true, false] {
+        let mut app = discord_channel();
+        let room = "discord:10:11".to_owned();
+        app.state.scheduled.list.push(ScheduledMessage {
+            id: 4,
+            room: room.clone(),
+            place: "general".into(),
+            text: "four".into(),
+            wired: None,
+            silent: false,
+            due_ms: 1,
+        });
+        app.burst_from = Some((room.clone(), std::time::Instant::now()));
+        plus(crate::compose_plus::Config {
+            burst_secs: 60,
+            ..Default::default()
+        });
+        let effects = app.dispatch(Action::Schedule(ScheduleAction::Due));
+        plus(Default::default());
+        assert!(effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Backend(Command::Edit { item, .. }) if item == "d:6"
+        )));
+        app.apply(Event::EditResult {
+            room,
+            item: "d:6".into(),
+            result: if saved { Ok(()) } else { Err("no".into()) },
+        });
+        assert!(app.state.edit().is_none());
+        assert_eq!(app.state.scheduled.list.is_empty(), saved);
+        assert_eq!(app.state.scheduled.missed.is_empty(), saved);
+        assert!(
+            app.dispatch(Action::Schedule(ScheduleAction::Due))
+                .is_empty(),
+            "it doesn't go again by itself"
+        );
+    }
+}
+
+/// Silent Edit on Discord: the old message is the backend's to delete, once
+/// Discord took the new one, and the files added go with it. Its field
+/// closes as the backend takes it, and stays when it doesn't.
+#[test]
+fn a_silent_edit_deletes_the_old_message_only_once_the_new_one_is_there() {
+    let mut app = discord_channel();
+    app.state.messages = Arc::new(timeline(vec![message("d:7", true)]));
+    let folder = tempfile::tempdir().unwrap();
+    let added = folder.path().join("added.txt");
+    std::fs::write(&added, "more").unwrap();
+    app.dispatch(Action::SilentEdit("d:7".into()));
+    app.dispatch(Action::SetEditText("Better words".into()));
+    app.dispatch(Action::AddEditFiles(vec![added]));
+    let save = |app: &mut Application| {
+        let effects = app.dispatch(Action::SaveEdit);
+        let [Effect::Backend(Command::Send { options, files, .. })] = effects.as_slice() else {
+            panic!("a send alone, got {} effects", effects.len());
+        };
+        assert!(options.silent);
+        assert_eq!((options.replaces, files.len()), (Some(7), 1));
+    };
+    save(&mut app);
+    let answer = |result| Event::SendResult {
+        room: "discord:10:11".into(),
+        body: "Better words".into(),
+        result,
+    };
+    app.apply(answer(Err("refused")));
+    assert!(app.state.edit().is_some(), "to try again");
+    save(&mut app);
+    app.apply(answer(Ok(())));
+    assert!(app.state.edit().is_none());
 }
 
 /// Composer plug-ins (`crate::compose_plus`) set for one test.

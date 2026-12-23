@@ -15,6 +15,10 @@ pub struct PackageDm {
     pub people: Vec<String>,
 }
 
+/// The most read of a channel.json, which is a few KB: a zip made to unpack
+/// into gigabytes can't fill the memory.
+const LARGEST: u64 = 4 * 1024 * 1024;
+
 /// The DM and group DM channels in the package at `path`.
 pub fn dm_channels(path: &Path) -> anyhow::Result<Vec<PackageDm>> {
     let file = std::fs::File::open(path)?;
@@ -22,7 +26,7 @@ pub fn dm_channels(path: &Path) -> anyhow::Result<Vec<PackageDm>> {
     let mut found = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for index in 0..archive.len() {
-        let mut entry = archive.by_index(index)?;
+        let entry = archive.by_index(index)?;
         let Ok(name) = entry.name() else {
             continue;
         };
@@ -31,7 +35,7 @@ pub fn dm_channels(path: &Path) -> anyhow::Result<Vec<PackageDm>> {
             continue;
         }
         let mut text = String::new();
-        if entry.read_to_string(&mut text).is_err() {
+        if entry.take(LARGEST).read_to_string(&mut text).is_err() {
             continue;
         }
         if let Some(dm) = dm_channel(&text)
@@ -77,7 +81,8 @@ fn dm_channel(text: &str) -> Option<PackageDm> {
         .flatten()
         .filter_map(|person| person.as_str().map(str::to_owned))
         .collect();
-    id.bytes().all(|b| b.is_ascii_digit()).then(|| PackageDm {
+    let written = !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
+    written.then(|| PackageDm {
         channel: id.to_owned(),
         people,
     })

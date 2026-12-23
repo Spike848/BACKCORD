@@ -10,7 +10,7 @@ use backcord_core::{
         AppState, CalendarSite, EVENT_EXTERNAL, EVENT_STAGE, EVENT_STEPS, EVENT_VOICE, EventField,
         EventForm, EventsAction, EventsDialog, EventsPage, RsvpAsk, SERIES_SHOWN, occurrences,
     },
-    chat::{EventRepeat, ServerEvent},
+    chat::{ChatRoom, EventRepeat, MarkKind, ServerEvent},
 };
 use backcord_iced_kit::{
     i18n::{t, tr},
@@ -26,6 +26,7 @@ use crate::{
     app::Message,
     controls::{self, Kind, action},
     dialog::buttons,
+    field::{Colors, Field},
     fonts::BOLD,
     form,
     style::rounded,
@@ -43,6 +44,19 @@ const COVER_HEIGHT: f32 = COVER_WIDTH / 2.5;
 const AVATAR: f32 = 32.0;
 /// The form's fields' ids.
 const NAME_FIELD: &str = "event-name";
+/// The description's lines: their height, how many show, the room over
+/// and under them.
+const ABOUT_LINE: f32 = 20.0;
+const ABOUT_LINES: f32 = 5.0;
+const ABOUT_PAD: f32 = 8.0;
+
+/// The open form's description, empty without one.
+pub(super) fn form_about(state: &AppState) -> &str {
+    match state.events_dialog.as_ref().map(|dialog| &dialog.page) {
+        Some(EventsPage::Form(form)) => &form.description,
+        _ => "",
+    }
+}
 
 /// The pictures the dialog shows: the covers on its list, and the avatars
 /// of those interested.
@@ -63,12 +77,98 @@ pub(super) fn pictures(state: &AppState) -> Vec<String> {
     }
 }
 
+/// Lays out the descriptions the dialog shows, each again only when it
+/// changed, and lets go of them as it closes.
+pub fn abouts_sync(app: &mut crate::app::App) {
+    let state = app.client.state();
+    let shown: Vec<(String, String)> = match &state.events_dialog {
+        None => Vec::new(),
+        Some(dialog) => match &dialog.page {
+            EventsPage::List => events_of(state, dialog)
+                .iter()
+                .filter_map(|event| Some((event.id.clone(), event.description.clone()?)))
+                .collect(),
+            EventsPage::Form(form) => vec![(String::new(), form.description.clone())],
+            _ => Vec::new(),
+        },
+    };
+    let server = state
+        .events_dialog
+        .as_ref()
+        .map_or_else(String::new, |dialog| dialog.server.clone());
+    let mut old = std::mem::take(&mut app.server_dialogs.abouts);
+    let link = crate::theme::rgb(app.theme.mention);
+    app.server_dialogs.abouts = shown
+        .into_iter()
+        .map(|(id, raw)| {
+            if let Some(at) = old.iter().position(|(of, was, _)| *of == id && *was == raw) {
+                return old.swap_remove(at);
+            }
+            let about = app.client.app.server_text(&server, &raw);
+            let mut body = crate::markdown::parse_among(
+                &about.body,
+                &about.mentions,
+                &about.emoji,
+                link,
+                "event",
+                |_| true,
+            );
+            crate::markdown::with_emoji(&mut body, &about.emoji);
+            (id, raw, body)
+        })
+        .collect();
+}
+
+/// The custom emoji the descriptions laid out show.
+pub fn about_pictures(dialogs: &super::Dialogs) -> impl Iterator<Item = &str> {
+    dialogs
+        .abouts
+        .iter()
+        .flat_map(|(_, _, body)| &body.parts)
+        .flat_map(|part| &part.runs)
+        .filter_map(|run| run.emoji.as_ref().map(|(picture, _)| picture.as_str()))
+}
+
 fn events_of<'a>(state: &'a AppState, dialog: &EventsDialog) -> &'a [ServerEvent] {
     state
         .servers
         .iter()
         .find(|server| server.id == dialog.server)
         .map_or(&[], |server| server.events.as_slice())
+}
+
+/// The server's channels an event of `kind` can be in: Stage channels for a
+/// stage's, the other voice channels for a voice one. Discord refuses one
+/// in a channel of the other kind.
+fn channels_for<'a>(state: &'a AppState, server: &str, kind: u8) -> Vec<&'a ChatRoom> {
+    state
+        .servers
+        .iter()
+        .find(|known| known.id == server)
+        .into_iter()
+        .flat_map(|server| &server.channels)
+        .filter_map(|room| state.rooms.iter().find(|known| &known.id == room))
+        .map(std::sync::Arc::as_ref)
+        .filter(|room| room.voice && (room.mark.kind == MarkKind::Stage) == (kind == EVENT_STAGE))
+        .collect()
+}
+
+/// The channel the event being written moves to as its kind turns to
+/// `kind`: the first of that kind, when the one chosen isn't of it.
+pub(super) fn channel_of_kind(state: &AppState, kind: u8) -> Option<String> {
+    let dialog = state.events_dialog.as_ref()?;
+    let EventsPage::Form(form) = &dialog.page else {
+        return None;
+    };
+    if form.started || kind == EVENT_EXTERNAL {
+        return None;
+    }
+    let chosen = form.room.as_ref()?;
+    let channels = channels_for(state, &dialog.server, kind);
+    if channels.iter().any(|room| room.id == *chosen) {
+        return None;
+    }
+    channels.first().map(|room| room.id.clone())
 }
 
 fn act(action: EventsAction) -> Message {
@@ -138,7 +238,7 @@ impl<'a> View<'a> {
             }
         };
         if let Some(error) = &dialog.error {
-            body.push(form::note_in(t(error), theme.danger));
+            body.push(form::note_in(t(error), theme.danger_text));
         }
         let back = |label: &'static str| -> Element<'a, Message> {
             action(theme, tr(label), Kind::Ghost, Some(act(EventsAction::Back))).into()
@@ -288,6 +388,17 @@ impl<'a> View<'a> {
         body
     }
 
+    /// An event's description, with its Markdown and custom emoji.
+    fn about(self, event: &str) -> Option<Element<'a, Message>> {
+        let (_, _, body) = self.s.abouts.iter().find(|(id, ..)| id == event)?;
+        let look = crate::markdown::Look {
+            size: 14.0,
+            line_height: 18.0,
+            ink: self.cx.look.theme.secondary,
+        };
+        Some(self.cx.body_view(body, usize::MAX, 0, look))
+    }
+
     /// One event's card.
     fn event_card(self, dialog: &'a EventsDialog, event: &'a ServerEvent) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
@@ -325,13 +436,8 @@ impl<'a> View<'a> {
                 .color(theme.text)
                 .width(Length::Fill),
         );
-        if let Some(description) = &event.description {
-            card = card.push(
-                text(description.as_str())
-                    .size(14)
-                    .color(theme.secondary)
-                    .width(Length::Fill),
-            );
+        if let Some(about) = self.about(&event.id) {
+            card = card.push(about);
         }
         let place = match (&event.location, &event.room) {
             (Some(location), _) => location.clone(),
@@ -365,7 +471,7 @@ impl<'a> View<'a> {
             .then(|| occurrences(event, 1).into_iter().next())
             .flatten();
         if shown.as_ref().is_some_and(|shown| shown.canceled) {
-            card = card.push(form::note_in(tr("Canceled"), theme.danger));
+            card = card.push(form::note_in(tr("Canceled"), theme.danger_text));
         }
         let marking = dialog.marking.as_deref() == Some(event.id.as_str());
         let guild = dialog.guild();
@@ -666,7 +772,10 @@ impl<'a> View<'a> {
                 .dialog_head(t(format!("Interested in {name}")), act(EventsAction::Close)),
         ];
         let Some(people) = people else {
-            body.push(form::note(theme, tr("Loading...")));
+            // Once it failed, only why shows.
+            if dialog.error.is_none() {
+                body.push(form::coming(theme, tr("Loading...")));
+            }
             return body;
         };
         if people.is_empty() {
@@ -684,16 +793,22 @@ impl<'a> View<'a> {
                         AVATAR / 2.0,
                         1.0
                     ),
-                    text(person.name.as_str()).size(16).color(theme.text),
+                    crate::elide::elide(person.name.as_str())
+                        .size(16)
+                        .color(theme.text),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
             );
         }
         body.push(
-            container(scroll_view(list).width(Length::Fill))
-                .max_height(LIST_HEIGHT)
-                .into(),
+            container(
+                scroll_view(list.padding(iced::Padding::ZERO.right(12)))
+                    .width(Length::Fill)
+                    .style(backcord_iced_kit::style::scrollbar(theme)),
+            )
+            .max_height(LIST_HEIGHT)
+            .into(),
         );
         body
     }
@@ -759,7 +874,7 @@ impl<'a> View<'a> {
             .spacing(6)
             .align_y(Alignment::Center);
             if occurrence.canceled {
-                line = line.push(text(tr("Canceled")).size(12).color(theme.danger));
+                line = line.push(text(tr("Canceled")).size(12).color(theme.danger_text));
             }
             let (event_id, original) = (event.id.clone(), occurrence.original);
             let under_way = index == 0 && event.active;
@@ -809,9 +924,13 @@ impl<'a> View<'a> {
             list = list.push(line);
         }
         body.push(
-            container(scroll_view(list).width(Length::Fill))
-                .max_height(LIST_HEIGHT)
-                .into(),
+            container(
+                scroll_view(list.padding(iced::Padding::ZERO.right(12)))
+                    .width(Length::Fill)
+                    .style(backcord_iced_kit::style::scrollbar(theme)),
+            )
+            .max_height(LIST_HEIGHT)
+            .into(),
         );
         body
     }
@@ -929,19 +1048,16 @@ impl<'a> View<'a> {
             return body;
         }
         body.push(form::heading(theme, tr("CHANNEL")));
-        let channels: Vec<_> = self
-            .cx
-            .state
-            .servers
-            .iter()
-            .find(|server| server.id == dialog.server)
-            .into_iter()
-            .flat_map(|server| &server.channels)
-            .filter_map(|room| self.cx.state.rooms.iter().find(|known| &known.id == room))
-            .filter(|room| room.voice)
-            .collect();
+        let channels = channels_for(self.cx.state, &dialog.server, form_.kind);
         if channels.is_empty() {
-            body.push(form::note(theme, tr("This server has no voice channels.")));
+            body.push(form::note(
+                theme,
+                if form_.kind == EVENT_STAGE {
+                    tr("This server has no Stage channels.")
+                } else {
+                    tr("This server has no voice channels.")
+                },
+            ));
         }
         let mut picks = row![].spacing(6);
         for room in channels {
@@ -980,15 +1096,7 @@ impl<'a> View<'a> {
         body.extend(self.event_times(form_, true));
         body.extend([
             form::heading(theme, tr("DESCRIPTION")),
-            form::field(
-                theme,
-                "event-description",
-                tr("Tell people a little more about your event."),
-                &form_.description,
-            )
-            .padding([8.0, 10.0])
-            .on_input(field(EventField::Description))
-            .into(),
+            self.about_field(),
             form::heading(theme, tr("COVER IMAGE")),
         ]);
         let cover = match &form_.cover {
@@ -1013,6 +1121,42 @@ impl<'a> View<'a> {
             .into(),
         );
         body
+    }
+
+    /// The description's field, several lines high: Enter breaks the line,
+    /// and past five it scrolls.
+    fn about_field(self) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let (sunken, edge) = (theme.sunken, theme.line);
+        let field = Field::new(
+            &self.s.event_about,
+            iced::widget::Id::new("event-description"),
+            tr("Tell people a little more about your event.").to_owned(),
+            |event| message(Event::About(event)),
+            Colors {
+                ground: sunken,
+                text: theme.text,
+                placeholder: theme.muted,
+                selection: theme.selection,
+            },
+        )
+        .size(14.0)
+        .line_height(ABOUT_LINE)
+        .lines(ABOUT_LINES)
+        .breaks()
+        .passes(crate::app::focus::passes_tab)
+        .padding(iced::Padding::from([ABOUT_PAD, 10.0]))
+        .radius(4.0);
+        container(field)
+            .width(Length::Fill)
+            .height(ABOUT_LINE * ABOUT_LINES + 2.0 * ABOUT_PAD + 2.0)
+            .padding(1)
+            .clip(true)
+            .style(move |_| container::Style {
+                border: crate::style::edge(edge, 4.0),
+                ..rounded(sunken, 4.0)
+            })
+            .into()
     }
 
     /// When it starts, how often (`frequency`, for a whole event) and when
@@ -1111,13 +1255,10 @@ impl<'a> View<'a> {
                 .width(Length::Fill),
         ]
         .spacing(6);
-        if !draft.description.is_empty() {
-            card = card.push(
-                text(draft.description.clone())
-                    .size(14)
-                    .color(theme.secondary)
-                    .width(Length::Fill),
-            );
+        if !draft.description.is_empty()
+            && let Some(about) = self.about("")
+        {
+            card = card.push(about);
         }
         card = card.push(form::note(
             theme,

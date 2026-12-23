@@ -6,6 +6,8 @@
  * caller supplies the file through two functions, so it can arrive while it
  * plays. Pictures show in 4:2:0, 4:2:2 or 4:4:4 at 8 or 10 bits, or in
  * 4:2:0 at 12, as far as libyuv goes. */
+#include <limits.h>
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -15,14 +17,43 @@
 #include "dav1d/dav1d.h"
 #include "libavcodec/avcodec.h"
 #include "libavformat/avformat.h"
+#include "libavutil/display.h"
 #include "libavutil/intreadwrite.h"
+#include "libavutil/mem.h"
 #include "libavutil/pixdesc.h"
 #include "libyuv/convert_argb.h"
+#include "libyuv/rotate_argb.h"
 #include "libyuv/scale.h"
 #include "vpx/vp8dx.h"
 #include "vpx/vpx_decoder.h"
 
-enum { DECODER_AVCODEC, DECODER_VPX, DECODER_DAV1D, DECODER_HEVC };
+enum { DECODER_AVCODEC, DECODER_VPX, DECODER_DAV1D, DECODER_HEVC, DECODER_CARD };
+
+/* decode.rs's CardPlanes and CardFunctions: the graphics card's decoder,
+ * which Rust drives. */
+struct backcord_card_planes {
+  int width;
+  int height;
+  /* The picture's own height, when the card gave it smaller. */
+  int whole_height;
+  int depth;
+  const unsigned char *data[3];
+  int stride[3];
+  /* A MATRIX_ value, or -1 unsaid. */
+  int matrix;
+  int full_range;
+  int64_t pts;
+};
+struct backcord_card_functions {
+  int least_side;
+  void *(*open)(int hevc, const unsigned char *extradata, int size);
+  int (*send)(void *card, const unsigned char *data, size_t size, int64_t pts, int64_t time,
+              int keyframe, int hidden);
+  int (*receive)(void *card, struct backcord_card_planes *planes);
+  void (*shown)(void *card, int width, int height);
+  void (*flush)(void *card);
+  void (*free)(void *card);
+};
 
 #ifdef BACKCORD_HEVC
 /* hevc.c's, built against the other FFmpeg: only plain C types cross. */
@@ -35,7 +66,8 @@ struct backcord_hevc_planes {
   int y_shift;
   const unsigned char *data[3];
   int stride[3];
-  int bt709;
+  int matrix;
+  int transfer;
   int full_range;
   int64_t pts;
 };
@@ -51,6 +83,31 @@ void backcord_hevc_free(struct backcord_hevc *decoder);
 /* The widest or tallest picture BACKCORD decodes. A file can claim any size,
  * and each picture would take that much memory. */
 enum { MAX_SIDE = 8192 };
+
+/* The most FFmpeg takes in one piece, for this whole process: a file of a few
+ * bytes can claim tables of gigabytes. A plane of the largest picture at 16
+ * bits is a quarter of it. */
+#define MOST_AT_ONCE ((size_t)512 << 20)
+/* The most a VP9 decoder's pictures take together: it keeps ten or so. */
+#define MOST_VP9_BYTES ((size_t)2 << 30)
+/* The pictures a VP9 decoder may hold: as many as libvpx's own list. */
+enum { VP9_PICTURES = 16 };
+
+/* The memory a VP9 decoder's pictures are in, kept and used again as libvpx
+ * would its own, so a file can't claim more than MOST_VP9_BYTES. libvpx asks
+ * for all of it here, whichever kind of frame changes the size. */
+struct vp9_pictures {
+  struct {
+    uint8_t *data;
+    size_t size;
+    int used;
+  } picture[VP9_PICTURES];
+  size_t bytes;
+};
+
+/* The highest sample rate BACKCORD plays, past any real file's. A file can
+ * claim any, and the resampler's table grows with it. */
+enum { MAX_SAMPLE_RATE = 768000 };
 
 /* What backcord_video_next returns. */
 enum { END = 0, PICTURE = 1, SOUND = 2, HELD = 3, FAILED = -1, UNSUPPORTED = -2 };
@@ -95,6 +152,21 @@ enum {
  * only, or not at all. */
 enum { LAYOUT_420, LAYOUT_422, LAYOUT_444 };
 
+/* The matrix a picture's YUV was made with; BT.2020's is HDR phones'. */
+enum { MATRIX_601 = 0, MATRIX_709 = 1, MATRIX_2020 = 2 };
+
+/* What an HDR picture's brightness becomes on an ordinary screen: tables
+ * for its curve, `transfer`. White, 203 nits, is 1. */
+struct tone {
+  int transfer;
+  /* A colour's light by its 8-bit value. */
+  float linear[256];
+  /* HLG: how much brighter a screen shows a picture this bright. */
+  float gain[1025];
+  /* sRGB's 8-bit value for a light from 0 to 1. */
+  uint8_t shown[4097];
+};
+
 /* A decoded picture as planes of Y, U and V, and how to read its colours.
  * Deeper than 8 bits, a sample takes two bytes. */
 struct planes {
@@ -105,7 +177,9 @@ struct planes {
   int layout;
   const uint8_t *data[3];
   int stride[3];
-  int bt709;
+  int matrix;
+  /* AVCOL_TRC_SMPTE2084 (PQ) or AVCOL_TRC_ARIB_STD_B67 (HLG) for HDR, or 0. */
+  int transfer;
   int full_range;
   /* How see-through it is, when it says: an 8-bit plane of its own size. */
   const uint8_t *alpha;
@@ -133,6 +207,8 @@ struct backcord_video {
    * first, whose brightness is the picture's alpha. */
   vpx_codec_iface_t *vpx_codec;
   vpx_codec_ctx_t vpx_alpha;
+  struct vp9_pictures vp9_pictures;
+  struct vp9_pictures vp9_alpha_pictures;
   int vpx_alpha_ready;
   vpx_codec_iter_t vpx_alpha_iter;
   int vpx_alpha_fresh;
@@ -143,6 +219,20 @@ struct backcord_video {
 #ifdef BACKCORD_HEVC
   struct backcord_hevc *hevc;
 #endif
+  /* The graphics card's decoder, while it's the one, and its functions,
+   * while it may be. */
+  const struct backcord_card_functions *cards;
+  void *card;
+  /* The threads the file was opened with, for a decoder in the card's place. */
+  unsigned threads;
+  /* How far its pictures turn clockwise to stand upright: 0, 90, 180 or 270.
+   * A phone films on its side and says so. */
+  int turn;
+  /* The picture before it turns. */
+  uint8_t *unturned;
+  size_t unturned_size;
+  /* Made at the first HDR picture. */
+  struct tone *tone;
   /* The picture backcord_video_next gave last. */
   struct planes planes;
   int sound_stream;
@@ -195,6 +285,70 @@ static void drop_held(struct backcord_video *video) {
   video->held_bytes = 0;
 }
 
+/* Lends a VP9 decoder memory for a picture: 0, or -1 when it's too much. */
+static int lend_vp9(void *kept, size_t least, vpx_codec_frame_buffer_t *lent) {
+  struct vp9_pictures *pictures = kept;
+  for (int index = 0; index < VP9_PICTURES; index++) {
+    if (pictures->picture[index].used) continue;
+    if (pictures->picture[index].size < least) {
+      size_t others = pictures->bytes - pictures->picture[index].size;
+      if (least > MOST_VP9_BYTES - others) return -1;
+      free(pictures->picture[index].data);
+      pictures->bytes = others;
+      pictures->picture[index].size = 0;
+      /* Clear, as libvpx asks: a damaged frame may show what it never wrote. */
+      pictures->picture[index].data = calloc(1, least);
+      if (!pictures->picture[index].data) return -1;
+      pictures->picture[index].size = least;
+      pictures->bytes += least;
+    }
+    pictures->picture[index].used = 1;
+    lent->data = pictures->picture[index].data;
+    lent->size = pictures->picture[index].size;
+    lent->priv = &pictures->picture[index].used;
+    return 0;
+  }
+  return -1;
+}
+
+/* A VP9 decoder is done with a picture's memory. */
+static int return_vp9(void *kept, vpx_codec_frame_buffer_t *lent) {
+  (void)kept;
+  if (lent->priv) *(int *)lent->priv = 0;
+  lent->priv = NULL;
+  return 0;
+}
+
+/* After its decoder is gone. */
+static void free_vp9(struct vp9_pictures *pictures) {
+  for (int index = 0; index < VP9_PICTURES; index++) free(pictures->picture[index].data);
+}
+
+/* Starts a VP8 or VP9 decoder whose pictures `pictures` holds: libvpx takes
+ * them for VP9 alone. */
+static int open_vpx(vpx_codec_ctx_t *decoder, vpx_codec_iface_t *codec, unsigned threads,
+                    struct vp9_pictures *pictures) {
+  vpx_codec_dec_cfg_t config = {.threads = threads};
+  if (vpx_codec_dec_init(decoder, codec, &config, 0)) return FAILED;
+  if (codec == vpx_codec_vp9_dx() &&
+      vpx_codec_set_frame_buffer_functions(decoder, lend_vp9, return_vp9, pictures)) {
+    vpx_codec_destroy(decoder);
+    return FAILED;
+  }
+  return 0;
+}
+
+/* Whether a VP8 or VP9 packet's keyframe says it's larger than BACKCORD decodes,
+ * whatever the file said: libvpx allocates for it before a picture comes back
+ * to check. */
+static int vpx_too_large(vpx_codec_iface_t *codec, const uint8_t *data, size_t size) {
+  vpx_codec_stream_info_t info = {.sz = sizeof info};
+  if (size == 0 || size > UINT_MAX) return size != 0;
+  /* What it can't read is left to the decoder, which refuses it too. */
+  vpx_codec_peek_stream_info(codec, data, (unsigned)size, &info);
+  return info.w > MAX_SIDE || info.h > MAX_SIDE;
+}
+
 void backcord_video_free(struct backcord_video *video) {
   if (!video) return;
   drop_held(video);
@@ -206,6 +360,8 @@ void backcord_video_free(struct backcord_video *video) {
   av_frame_free(&video->frame);
   if (video->vpx_ready) vpx_codec_destroy(&video->vpx);
   if (video->vpx_alpha_ready) vpx_codec_destroy(&video->vpx_alpha);
+  free_vp9(&video->vp9_pictures);
+  free_vp9(&video->vp9_alpha_pictures);
   if (video->dav1d) {
     if (video->dav1d_holds) dav1d_picture_unref(&video->dav1d_picture);
     dav1d_data_unref(&video->dav1d_pending);
@@ -214,16 +370,31 @@ void backcord_video_free(struct backcord_video *video) {
 #ifdef BACKCORD_HEVC
   backcord_hevc_free(video->hevc);
 #endif
+  if (video->card) video->cards->free(video->card);
   avcodec_free_context(&video->sound_context);
   av_frame_free(&video->sound_frame);
   free(video->samples);
   free(video->scaled);
   free(video->scaled_alpha);
+  free(video->unturned);
+  free(video->tone);
   free(video);
 }
 
 static int open_decoder(struct backcord_video *video, const AVCodecParameters *parameters,
                         unsigned threads) {
+  /* Four keep up with 1080p; more would only hold more pictures in memory. */
+  if (threads > 4 && (int64_t)parameters->width * parameters->height <= 1920 * 1088) threads = 4;
+  if (video->cards &&
+      (parameters->codec_id == AV_CODEC_ID_H264 || parameters->codec_id == AV_CODEC_ID_HEVC) &&
+      FFMAX(parameters->width, parameters->height) >= video->cards->least_side) {
+    video->card = video->cards->open(parameters->codec_id == AV_CODEC_ID_HEVC,
+                                     parameters->extradata, parameters->extradata_size);
+    if (video->card) {
+      video->decoder = DECODER_CARD;
+      return 0;
+    }
+  }
   switch (parameters->codec_id) {
     case AV_CODEC_ID_H264: {
       const AVCodec *codec = avcodec_find_decoder(parameters->codec_id);
@@ -238,12 +409,11 @@ static int open_decoder(struct backcord_video *video, const AVCodecParameters *p
     }
     case AV_CODEC_ID_VP8:
     case AV_CODEC_ID_VP9: {
-      vpx_codec_dec_cfg_t config = {.threads = threads};
       vpx_codec_iface_t *codec =
           parameters->codec_id == AV_CODEC_ID_VP8 ? vpx_codec_vp8_dx() : vpx_codec_vp9_dx();
       video->decoder = DECODER_VPX;
       video->vpx_codec = codec;
-      if (vpx_codec_dec_init(&video->vpx, codec, &config, 0)) return FAILED;
+      if (open_vpx(&video->vpx, codec, threads, &video->vp9_pictures)) return FAILED;
       video->vpx_ready = 1;
       return 0;
     }
@@ -278,7 +448,7 @@ static void open_sound(struct backcord_video *video) {
   AVFrame *frame = av_frame_alloc();
   if (!context || !frame || avcodec_parameters_to_context(context, parameters) < 0 ||
       avcodec_open2(context, codec, NULL) < 0 || context->sample_rate <= 0 ||
-      context->ch_layout.nb_channels <= 0) {
+      context->sample_rate > MAX_SAMPLE_RATE || context->ch_layout.nb_channels <= 0) {
     avcodec_free_context(&context);
     av_frame_free(&frame);
     return;
@@ -290,6 +460,19 @@ static void open_sound(struct backcord_video *video) {
   video->channels = context->ch_layout.nb_channels;
 }
 
+/* How far the stream's pictures turn clockwise to stand upright, in quarters.
+ * A mirrored picture is only turned. */
+static int turn_of(const AVCodecParameters *parameters) {
+  const AVPacketSideData *said =
+      av_packet_side_data_get(parameters->coded_side_data, parameters->nb_coded_side_data,
+                              AV_PKT_DATA_DISPLAYMATRIX);
+  if (!said || said->size < 9 * sizeof(int32_t)) return 0;
+  double turn = -av_display_rotation_get((const int32_t *)said->data);
+  if (isnan(turn)) return 0;
+  int quarters = (int)lround(turn / 90);
+  return (quarters % 4 + 4) % 4 * 90;
+}
+
 /* What backcord_video_open's `sound` asks for: the video alone, its sound
  * too, or only the sound of a file that may have no pictures, such as an MP3
  * or an Ogg file. */
@@ -297,17 +480,23 @@ enum { PICTURES_ONLY = 0, WITH_SOUND = 1, SOUND_ONLY = 2 };
 
 /* Opens the first video in the file `source`, or returns NULL. With
  * `sound`, its sound comes too, or with SOUND_ONLY, only its sound, which
- * backcord_video_next gives without pictures. What it is goes in `info`. */
+ * backcord_video_next gives without pictures. What it is goes in `info`.
+ * With `cards`, the graphics card decodes the pictures it takes; when it
+ * fails, backcord_video_use_processor puts the processor in its place. */
 struct backcord_video *backcord_video_open(void *source, backcord_read read, backcord_seek seek_to,
-                                   unsigned threads, int sound, struct backcord_video_info *info) {
+                                   unsigned threads, int sound, struct backcord_video_info *info,
+                                   const struct backcord_card_functions *cards) {
   /* FFmpeg writes to the standard error; BACKCORD reports what fails itself. */
   av_log_set_level(AV_LOG_QUIET);
+  av_max_alloc(MOST_AT_ONCE);
   struct backcord_video *video = calloc(1, sizeof *video);
   if (!video) return NULL;
   video->source = source;
   video->read = read;
   video->seek = seek_to;
   video->sound_stream = -1;
+  video->cards = cards;
+  video->threads = threads;
   const int buffer_size = 1 << 16;
   unsigned char *buffer = av_malloc(buffer_size);
   video->io =
@@ -383,8 +572,10 @@ struct backcord_video *backcord_video_open(void *source, backcord_read read, bac
     }
   }
   video->start = video->format->start_time == AV_NOPTS_VALUE ? 0 : video->format->start_time;
-  info->width = parameters->width;
-  info->height = parameters->height;
+  video->turn = turn_of(parameters);
+  int on_side = video->turn == 90 || video->turn == 270;
+  info->width = on_side ? parameters->height : parameters->width;
+  info->height = on_side ? parameters->width : parameters->height;
   if (video->format->duration != AV_NOPTS_VALUE) {
     info->duration_ms = video->format->duration / (AV_TIME_BASE / 1000);
   } else if (stream->duration != AV_NOPTS_VALUE) {
@@ -397,10 +588,29 @@ struct backcord_video *backcord_video_open(void *source, backcord_read read, bac
   return video;
 }
 
-/* Whether colours are BT.709 rather than BT.601, when the file says; HD
- * pictures are, when it doesn't. */
-static int bt709(int said, int height) {
-  return said < 0 ? height >= 720 : said;
+/* The matrix of a picture `height` tall whose decoder says `said`, as FFmpeg
+ * numbers them. When it doesn't say, the file may; HD pictures are BT.709's
+ * when neither does. */
+static int matrix_of(const struct backcord_video *video, int said, int height) {
+  if (said == AVCOL_SPC_UNSPECIFIED) {
+    said = video->format->streams[video->stream]->codecpar->color_space;
+  }
+  switch (said) {
+    case AVCOL_SPC_UNSPECIFIED: return height >= 720 ? MATRIX_709 : MATRIX_601;
+    case AVCOL_SPC_BT709: return MATRIX_709;
+    case AVCOL_SPC_BT2020_NCL:
+    case AVCOL_SPC_BT2020_CL: return MATRIX_2020;
+    default: return MATRIX_601;
+  }
+}
+
+/* The HDR curve of a picture whose decoder says `said`, or else the file, or
+ * 0 when it isn't HDR. */
+static int transfer_of(const struct backcord_video *video, int said) {
+  if (said == AVCOL_TRC_UNSPECIFIED) {
+    said = video->format->streams[video->stream]->codecpar->color_trc;
+  }
+  return said == AVCOL_TRC_SMPTE2084 || said == AVCOL_TRC_ARIB_STD_B67 ? said : 0;
 }
 
 /* A time in `stream`'s units as milliseconds from the start, or -1. Sound
@@ -451,10 +661,8 @@ static int receive_picture(struct backcord_video *video, int64_t *time_ms) {
           .height = frame->height,
           .depth = format->comp[0].depth,
           .layout = layout(format->log2_chroma_w, format->log2_chroma_h),
-          .bt709 = bt709(frame->colorspace == AVCOL_SPC_UNSPECIFIED
-                             ? -1
-                             : frame->colorspace == AVCOL_SPC_BT709,
-                         frame->height),
+          .matrix = matrix_of(video, frame->colorspace, frame->height),
+          .transfer = transfer_of(video, frame->color_trc),
           .full_range = frame->color_range == AVCOL_RANGE_JPEG || jpeg,
       };
       for (int plane = 0; plane < 3; plane++) {
@@ -472,8 +680,13 @@ static int receive_picture(struct backcord_video *video, int64_t *time_ms) {
           .height = (int)image->d_h,
           .depth = image->fmt & VPX_IMG_FMT_HIGHBITDEPTH ? (int)image->bit_depth : 8,
           .layout = layout(image->x_chroma_shift, image->y_chroma_shift),
-          .bt709 = bt709(image->cs == VPX_CS_UNKNOWN ? -1 : image->cs == VPX_CS_BT_709,
-                         (int)image->d_h),
+          .matrix = matrix_of(video,
+                              image->cs == VPX_CS_UNKNOWN   ? AVCOL_SPC_UNSPECIFIED
+                              : image->cs == VPX_CS_BT_709  ? AVCOL_SPC_BT709
+                              : image->cs == VPX_CS_BT_2020 ? AVCOL_SPC_BT2020_NCL
+                                                            : AVCOL_SPC_SMPTE170M,
+                              (int)image->d_h),
+          .transfer = transfer_of(video, AVCOL_TRC_UNSPECIFIED),
           .full_range = image->range == VPX_CR_FULL_RANGE,
       };
       for (int plane = 0; plane < 3; plane++) {
@@ -502,7 +715,8 @@ static int receive_picture(struct backcord_video *video, int64_t *time_ms) {
           .height = hevc.height,
           .depth = hevc.depth,
           .layout = layout((unsigned)hevc.x_shift, (unsigned)hevc.y_shift),
-          .bt709 = bt709(hevc.bt709, hevc.height),
+          .matrix = matrix_of(video, hevc.matrix, hevc.height),
+          .transfer = transfer_of(video, hevc.transfer),
           .full_range = hevc.full_range,
       };
       for (int plane = 0; plane < 3; plane++) {
@@ -513,6 +727,32 @@ static int receive_picture(struct backcord_video *video, int64_t *time_ms) {
       return 1;
     }
 #endif
+    case DECODER_CARD: {
+      if (!video->card) return FAILED;
+      struct backcord_card_planes card;
+      int received = video->cards->receive(video->card, &card);
+      if (received <= 0) return received < 0 ? FAILED : 0;
+      *planes = (struct planes){
+          .width = card.width,
+          .height = card.height,
+          .depth = card.depth,
+          .layout = LAYOUT_420,
+          .matrix = matrix_of(video,
+                              card.matrix == MATRIX_709    ? AVCOL_SPC_BT709
+                              : card.matrix == MATRIX_2020 ? AVCOL_SPC_BT2020_NCL
+                              : card.matrix == MATRIX_601  ? AVCOL_SPC_SMPTE170M
+                                                           : AVCOL_SPC_UNSPECIFIED,
+                              card.whole_height),
+          .transfer = transfer_of(video, AVCOL_TRC_UNSPECIFIED),
+          .full_range = card.full_range,
+      };
+      for (int plane = 0; plane < 3; plane++) {
+        planes->data[plane] = card.data[plane];
+        planes->stride[plane] = card.stride[plane];
+      }
+      *time_ms = milliseconds(video, video->stream, card.pts);
+      return 1;
+    }
     default: {
       if (video->dav1d_holds) {
         dav1d_picture_unref(&video->dav1d_picture);
@@ -536,8 +776,9 @@ static int receive_picture(struct backcord_video *video, int64_t *time_ms) {
                     : picture->p.layout == DAV1D_PIXEL_LAYOUT_I422 ? LAYOUT_422
                     : picture->p.layout == DAV1D_PIXEL_LAYOUT_I444 ? LAYOUT_444
                                                                    : -1,
-          .bt709 = bt709(sequence->mtrx == DAV1D_MC_UNKNOWN ? -1 : sequence->mtrx == DAV1D_MC_BT709,
-                         picture->p.h),
+          /* dav1d numbers them as FFmpeg does, by the standard. */
+          .matrix = matrix_of(video, (int)sequence->mtrx, picture->p.h),
+          .transfer = transfer_of(video, (int)sequence->trc),
           .full_range = sequence->color_range,
       };
       planes->data[0] = picture->data[0];
@@ -582,7 +823,10 @@ static int receive_sound(struct backcord_video *video, int64_t *time_ms) {
   /* Sound that can't be decoded is left out. */
   if (received < 0) return 0;
   int channels = frame->ch_layout.nb_channels;
-  if (channels <= 0 || frame->nb_samples <= 0 || frame->sample_rate <= 0) return 0;
+  if (channels <= 0 || frame->nb_samples <= 0 || frame->sample_rate <= 0 ||
+      frame->sample_rate > MAX_SAMPLE_RATE) {
+    return 0;
+  }
   size_t needed = (size_t)frame->nb_samples * (size_t)channels * sizeof(float);
   if (video->samples_size < needed) {
     float *grown = realloc(video->samples, needed);
@@ -635,10 +879,10 @@ static void feed_alpha(struct backcord_video *video, const AVPacket *packet) {
       av_packet_get_side_data(packet, AV_PKT_DATA_MATROSKA_BLOCKADDITIONAL, &size);
   video->vpx_alpha_fresh = 0;
   if (!data || size <= 8 || AV_RB64(data) != 1) return;
+  if (vpx_too_large(video->vpx_codec, data + 8, size - 8)) return;
   if (!video->vpx_alpha_ready) {
     /* A picture's alpha takes little, and most videos have none. */
-    vpx_codec_dec_cfg_t config = {.threads = 1};
-    if (vpx_codec_dec_init(&video->vpx_alpha, video->vpx_codec, &config, 0)) return;
+    if (open_vpx(&video->vpx_alpha, video->vpx_codec, 1, &video->vp9_alpha_pictures)) return;
     video->vpx_alpha_ready = 1;
   }
   video->vpx_alpha_iter = NULL;
@@ -665,6 +909,10 @@ static int feed(struct backcord_video *video) {
 #ifdef BACKCORD_HEVC
     if (video->decoder == DECODER_HEVC) backcord_hevc_send(video->hevc, NULL, 0, 0);
 #endif
+    if (video->decoder == DECODER_CARD &&
+        video->cards->send(video->card, NULL, 0, 0, 0, 0, 0) < 0) {
+      return FAILED;
+    }
     return 0;
   } else {
     int read = demux(video, packet);
@@ -679,6 +927,10 @@ static int feed(struct backcord_video *video) {
       break;
     }
     case DECODER_VPX:
+      if (vpx_too_large(video->vpx_codec, packet->data, (size_t)packet->size)) {
+        result = FAILED;
+        break;
+      }
       video->vpx_iter = NULL;
       video->vpx_pts = packet->pts;
       vpx_codec_decode(&video->vpx, packet->data, (unsigned)packet->size, NULL, 0);
@@ -692,6 +944,30 @@ static int feed(struct backcord_video *video) {
       }
       break;
 #endif
+    case DECODER_CARD: {
+      if (packet->size <= 0) break;
+      /* Joined clips, each with parameters of its own: the card's decoder has
+       * the first's alone, so the processor takes them. */
+      size_t changed = 0;
+      if (av_packet_get_side_data(packet, AV_PKT_DATA_NEW_EXTRADATA, &changed) && changed > 0) {
+        result = FAILED;
+        break;
+      }
+      int64_t pts = packet->pts != AV_NOPTS_VALUE ? packet->pts : packet->dts;
+      /* The card knows a picture only by its time. */
+      if (pts == AV_NOPTS_VALUE) {
+        result = FAILED;
+        break;
+      }
+      AVRational unit = {1, 10000000};
+      int64_t time = av_rescale_q(pts, video->format->streams[video->stream]->time_base, unit);
+      if (video->cards->send(video->card, packet->data, (size_t)packet->size, pts, time,
+                             (packet->flags & AV_PKT_FLAG_KEY) != 0,
+                             (packet->flags & AV_PKT_FLAG_DISCARD) != 0) < 0) {
+        result = FAILED;
+      }
+      break;
+    }
     default: {
       /* dav1d takes no empty data. */
       if (packet->size <= 0) break;
@@ -835,9 +1111,75 @@ static int apply_alpha(struct backcord_video *video, unsigned char *rgba, int wi
   return 0;
 }
 
-/* Writes the picture backcord_video_next gave last into `rgba`, `width * 4`
- * bytes a row, scaled to `width` by `height`. */
-int backcord_video_picture(struct backcord_video *video, unsigned char *rgba, int width, int height) {
+/* The brightest an HDR picture gets, 1000 nits, with white at 203. */
+#define HDR_PEAK (1000.0 / 203.0)
+
+/* The tables for `transfer`, made once; NULL without memory. */
+static const struct tone *tone_of(struct backcord_video *video, int transfer) {
+  if (video->tone && video->tone->transfer == transfer) return video->tone;
+  if (!video->tone) video->tone = malloc(sizeof *video->tone);
+  struct tone *tone = video->tone;
+  if (!tone) return NULL;
+  tone->transfer = transfer;
+  for (int index = 0; index < 256; index++) {
+    double value = index / 255.0;
+    double light;
+    if (transfer == AVCOL_TRC_SMPTE2084) {
+      /* SMPTE ST 2084: nits by the screen, up to 10000. */
+      double root = pow(value, 1 / 78.84375);
+      double part = FFMAX(root - 0.8359375, 0) / (18.8515625 - 18.6875 * root);
+      light = FFMIN(pow(part, 1 / 0.1593017578125) * 10000 / 203, HDR_PEAK);
+    } else {
+      /* ARIB STD-B67: the scene's light, from 0 to 1. */
+      light = value <= 0.5 ? value * value / 3
+                           : (exp((value - 0.55991073) / 0.17883277) + 0.28466892) / 12;
+    }
+    tone->linear[index] = (float)light;
+  }
+  /* HLG on a screen of 1000 nits, whose gamma is 1.2. */
+  for (int index = 0; index <= 1024; index++) {
+    tone->gain[index] = (float)(pow(index / 1024.0, 0.2) * HDR_PEAK);
+  }
+  for (int index = 0; index <= 4096; index++) {
+    double light = index / 4096.0;
+    double value = light <= 0.0031308 ? light * 12.92 : 1.055 * pow(light, 1 / 2.4) - 0.055;
+    tone->shown[index] = (uint8_t)(value * 255 + 0.5);
+  }
+  return tone;
+}
+
+/* Turns an HDR picture's `count` pixels, BT.2020's colours along its curve,
+ * into an ordinary screen's: light up to half of white stays as it is, and what's
+ * brighter is pressed into the rest, every colour of a pixel alike. */
+static void tone_map(const struct tone *tone, unsigned char *rgba, size_t count) {
+  const float knee = 0.5f;
+  const float most = ((float)HDR_PEAK - knee) / (1 - knee);
+  const int hlg = tone->transfer == AVCOL_TRC_ARIB_STD_B67;
+  for (unsigned char *end = rgba + count * 4; rgba < end; rgba += 4) {
+    float r = tone->linear[rgba[0]], g = tone->linear[rgba[1]], b = tone->linear[rgba[2]];
+    if (hlg) {
+      float bright = 0.2627f * r + 0.678f * g + 0.0593f * b;
+      float gain = tone->gain[FFMIN((int)(bright * 1024 + 0.5f), 1024)];
+      r *= gain, g *= gain, b *= gain;
+    }
+    float red = FFMAX(1.6605f * r - 0.5876f * g - 0.0728f * b, 0.0f);
+    float green = FFMAX(-0.1246f * r + 1.1329f * g - 0.0083f * b, 0.0f);
+    float blue = FFMAX(-0.0182f * r - 0.1006f * g + 1.1187f * b, 0.0f);
+    float peak = FFMAX(red, FFMAX(green, blue));
+    float scale = 4096;
+    if (peak > knee) {
+      float over = (peak - knee) / (1 - knee);
+      scale *= (knee + (1 - knee) * over / (1 + over) * (1 + most) / most) / peak;
+    }
+    rgba[0] = tone->shown[FFMIN((int)(red * scale + 0.5f), 4096)];
+    rgba[1] = tone->shown[FFMIN((int)(green * scale + 0.5f), 4096)];
+    rgba[2] = tone->shown[FFMIN((int)(blue * scale + 0.5f), 4096)];
+  }
+}
+
+/* The picture as it was filmed, before it turns or its HDR is pressed, as
+ * backcord_video_picture writes it. */
+static int draw(struct backcord_video *video, unsigned char *rgba, int width, int height) {
   const struct planes *planes = &video->planes;
   const uint8_t *y = planes->data[0], *u = planes->data[1], *v = planes->data[2];
   int y_stride = planes->stride[0], u_stride = planes->stride[1], v_stride = planes->stride[2];
@@ -872,8 +1214,11 @@ int backcord_video_picture(struct backcord_video *video, unsigned char *rgba, in
     y_stride = width * bytes, u_stride = chroma_width * bytes, v_stride = chroma_width * bytes;
   }
   const struct YuvConstants *matrix =
-      planes->bt709 ? (planes->full_range ? &kYvuF709Constants : &kYvuH709Constants)
-                    : (planes->full_range ? &kYvuJPEGConstants : &kYvuI601Constants);
+      planes->matrix == MATRIX_709    ? (planes->full_range ? &kYvuF709Constants : &kYvuH709Constants)
+      : planes->matrix == MATRIX_2020 ? (planes->full_range ? &kYvuV2020Constants
+                                                            : &kYvu2020Constants)
+                                      : (planes->full_range ? &kYvuJPEGConstants
+                                                            : &kYvuI601Constants);
   /* libyuv's ABGR is R, G, B, A in memory: its ARGB with U and V swapped. */
   if (bytes == 1) {
     if (TO_ARGB_8[layout](y, y_stride, v, v_stride, u, u_stride, rgba, width * 4, matrix, width,
@@ -890,6 +1235,43 @@ int backcord_video_picture(struct backcord_video *video, unsigned char *rgba, in
              : 0;
 }
 
+/* Writes the picture backcord_video_next gave last into `rgba`, `width * 4`
+ * bytes a row, upright, scaled to `width` by `height`. */
+int backcord_video_picture(struct backcord_video *video, unsigned char *rgba, int width, int height) {
+  int on_side = video->turn == 90 || video->turn == 270;
+  int from_width = on_side ? height : width, from_height = on_side ? width : height;
+  size_t pixels = (size_t)width * (size_t)height;
+  unsigned char *into = rgba;
+  if (video->turn) {
+    if (video->unturned_size < pixels * 4) {
+      uint8_t *grown = realloc(video->unturned, pixels * 4);
+      if (!grown) return FAILED;
+      video->unturned = grown;
+      video->unturned_size = pixels * 4;
+    }
+    into = video->unturned;
+  }
+  if (draw(video, into, from_width, from_height) < 0) return FAILED;
+  if (video->planes.transfer) {
+    const struct tone *tone = tone_of(video, video->planes.transfer);
+    if (!tone) return FAILED;
+    tone_map(tone, into, pixels);
+  }
+  if (!video->turn) return 0;
+  return ARGBRotate(into, from_width * 4, rgba, width * 4, from_width, from_height,
+                    (enum RotationMode)video->turn)
+             ? FAILED
+             : 0;
+}
+
+/* Says the size pictures will be asked for at, so the graphics card can hand
+ * them over smaller. They may still be asked for at any other. */
+void backcord_video_shown_at(struct backcord_video *video, int width, int height) {
+  if (!video->card) return;
+  int on_side = video->turn == 90 || video->turn == 270;
+  video->cards->shown(video->card, on_side ? height : width, on_side ? width : height);
+}
+
 /* The sound backcord_video_next gave last: frames of interleaved floats, one
  * a channel, and their rate and channels. */
 const float *backcord_video_sound(const struct backcord_video *video, int *frames, int *rate,
@@ -900,10 +1282,32 @@ const float *backcord_video_sound(const struct backcord_video *video, int *frame
   return video->samples;
 }
 
+/* Has the processor decode the pictures from here on, after the graphics
+ * card's decoder failed: 1 once it does, 0 when the card wasn't decoding, or
+ * FAILED. The caller then seeks to where it was. */
+int backcord_video_use_processor(struct backcord_video *video) {
+  if (!video->card) return 0;
+  video->planes = (struct planes){0};
+  video->cards->free(video->card);
+  video->card = NULL;
+  video->cards = NULL;
+  int opened =
+      open_decoder(video, video->format->streams[video->stream]->codecpar, video->threads);
+  if (opened < 0) {
+    /* No decoder at all: receive_picture fails from here on. */
+    avcodec_free_context(&video->context);
+    video->decoder = DECODER_CARD;
+    return FAILED;
+  }
+  return 1;
+}
+
 /* Moves to the last keyframe at or before `time_ms`; what comes before the
  * time is the caller's to skip. */
 int backcord_video_seek(struct backcord_video *video, int64_t time_ms) {
   int64_t target = video->start + time_ms * (AV_TIME_BASE / 1000);
+  /* A read given up on to move here isn't what the file's end gives later. */
+  video->io->error = 0;
   if (avformat_seek_file(video->format, -1, INT64_MIN, target, target, 0) < 0) return FAILED;
   if (video->context) avcodec_flush_buffers(video->context);
   if (video->sound_context) avcodec_flush_buffers(video->sound_context);
@@ -911,6 +1315,7 @@ int backcord_video_seek(struct backcord_video *video, int64_t time_ms) {
 #ifdef BACKCORD_HEVC
   if (video->hevc) backcord_hevc_flush(video->hevc);
 #endif
+  if (video->card) video->cards->flush(video->card);
   if (video->dav1d) {
     dav1d_data_unref(&video->dav1d_pending);
     if (video->dav1d_holds) {

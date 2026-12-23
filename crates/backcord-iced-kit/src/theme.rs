@@ -157,7 +157,10 @@ impl Theme {
             } else {
                 self.field
             },
-            placeholder: if dark {
+            // Against a see-through field (glass) there's no saying.
+            placeholder: if dark && self.field.a >= 1.0 {
+                legible(mix(self.muted, self.field, 0.66), self.field, self.text)
+            } else if dark {
                 mix(self.muted, self.field, 0.66)
             } else {
                 self.muted
@@ -190,6 +193,76 @@ impl Theme {
     }
 }
 
+/// The contrast small text needs with its ground: WCAG's AA.
+pub const READS: f32 = 4.5;
+
+/// A colour's relative luminance, as WCAG works it out, its alpha aside.
+fn luminance(color: Color) -> f32 {
+    let part = |value: f32| {
+        if value <= 0.040_45 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * part(color.r) + 0.7152 * part(color.g) + 0.0722 * part(color.b)
+}
+
+/// The contrast between two opaque colours, from 1 to 21, as WCAG has it.
+pub fn contrast(one: Color, other: Color) -> f32 {
+    let (one, other) = (luminance(one), luminance(other));
+    (one.max(other) + 0.05) / (one.min(other) + 0.05)
+}
+
+/// `color` a step at a time towards `to`, till it's as far from `from` as
+/// text needs ([`READS`]); its alpha kept. As it was when it already is.
+fn moved(color: Color, to: Color, from: Color) -> Color {
+    const STEPS: u8 = 20;
+    let at = |step: u8| {
+        let t = f32::from(step) / f32::from(STEPS);
+        Color {
+            r: color.r + (to.r - color.r) * t,
+            g: color.g + (to.g - color.g) * t,
+            b: color.b + (to.b - color.b) * t,
+            a: color.a,
+        }
+    };
+    (0..=STEPS)
+        .map(at)
+        .find(|color| contrast(*color, from) >= READS)
+        .unwrap_or(to)
+}
+
+/// `ink` as it reads on `ground`: itself, or that much nearer `text`, the
+/// theme's own.
+pub fn legible(ink: Color, ground: Color, text: Color) -> Color {
+    moved(ink, text, ground)
+}
+
+/// A button's faces in a strong colour its words in `ink` read on: at
+/// `rest`, `lit` under the pointer and pressed. A colour too near the ink
+/// is moved away from it (white words on a bright red deepen it), so each
+/// theme, the person's own too, has buttons that read; a lit face that
+/// would come out as the one at rest goes a step further.
+pub fn faces(rest: Color, lit: Color, ink: Color) -> [Color; 3] {
+    let away = if luminance(ink) > luminance(rest) {
+        Color::BLACK
+    } else {
+        Color::WHITE
+    };
+    let further = |color: Color, by: f32| Color {
+        a: color.a,
+        ..mix(Color { a: 1.0, ..away }, Color { a: 1.0, ..color }, by)
+    };
+    let rest = moved(rest, away, ink);
+    let lit = if contrast(lit, ink) >= READS {
+        lit
+    } else {
+        further(rest, 0.14)
+    };
+    [rest, lit, further(lit, 0.14)]
+}
+
 /// An opaque colour as `0xrrggbb`, for the client's own pictures (icons,
 /// dots), which are drawn once per colour.
 pub fn rgb(color: Color) -> u32 {
@@ -216,5 +289,46 @@ pub fn mix(color: Color, other: Color, factor: f32) -> Color {
         g: lerp(color.g, other.g, channels),
         b: lerp(color.b, other.b, channels),
         a: lerp(color.a, other.a, factor),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::style::hex;
+
+    #[test]
+    fn a_strong_buttons_words_read_at_rest_lit_and_pressed() {
+        for (rest, lit, ink) in [
+            // White on Discord's bright red, on green, on ice blue.
+            (0xf23f43, 0xff5c5f, 0xffffff),
+            (0x45a366, 0x57b376, 0xffffff),
+            (0x25ace8, 0x1d6586, 0xffffff),
+            // Dark words on gold.
+            (0xc99a32, 0xe8bc59, 0x171108),
+            // One that reads as it is.
+            (0x5865f2, 0x4752c4, 0xffffff),
+        ] {
+            let made = faces(hex(rest), hex(lit), hex(ink));
+            for face in made {
+                assert!(contrast(face, hex(ink)) >= READS, "{rest:06x}");
+            }
+            assert_ne!(made[0], made[1], "lit shows: {rest:06x}");
+            assert_ne!(made[1], made[2], "pressed shows: {rest:06x}");
+        }
+        assert_eq!(
+            faces(hex(0x5865f2), hex(0x4752c4), Color::WHITE)[..2],
+            [hex(0x5865f2), hex(0x4752c4)],
+            "as the theme has them"
+        );
+    }
+
+    #[test]
+    fn a_faint_ink_is_lifted_only_as_far_as_it_reads() {
+        let (ground, text) = (hex(0x050505), Color::WHITE);
+        let lifted = legible(hex(0x46474c), ground, text);
+        assert!(contrast(lifted, ground) >= READS);
+        assert!(contrast(lifted, ground) < 6.0, "no further");
+        assert_eq!(legible(text, ground, text), text);
     }
 }

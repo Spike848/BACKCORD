@@ -114,7 +114,7 @@ pub fn embed_url(url: &str, allow: &[String]) -> Result<(), String> {
     };
     let rest = &url[rest.len()..];
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    if authority.is_empty() || authority.contains(['@', ':', '[', ']']) {
+    if authority.is_empty() || authority.contains(['@', ':', '[', ']', '\\']) {
         return Err(host_of(url));
     }
     let host = authority.trim_end_matches('.').to_ascii_lowercase();
@@ -365,7 +365,11 @@ pub fn link_refusal(link: &str, strict: bool) -> Option<&'static str> {
         && scheme
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
-    if !valid || matches!(scheme.as_str(), "file" | "javascript" | "vbscript" | "data") {
+    // One letter is a drive: `C:\x.exe` is a program, not a link.
+    if !valid
+        || scheme.len() == 1
+        || matches!(scheme.as_str(), "file" | "javascript" | "vbscript" | "data")
+    {
         return Some("BACKCORD doesn't open links to files or scripts.");
     }
     let authority = rest
@@ -425,6 +429,8 @@ mod tests {
             Some("evilyoutube.com".into())
         );
         assert_eq!(blocked("http://youtube.com/"), Some("youtube.com".into()));
+        // A browser reads a backslash as a slash: that's evil.com's page.
+        assert!(blocked("https://evil.com\\.youtube.com/").is_some());
         assert_eq!(
             blocked("https://user:pw@youtube.com/"),
             Some("youtube.com".into())
@@ -513,6 +519,7 @@ mod tests {
         // Off, other apps' links open; files and scripts still don't.
         assert_eq!(link_refusal("steam://run/10", false), None);
         assert!(link_refusal("file:///etc/passwd", false).is_some());
+        assert!(link_refusal(r"C:\x.exe", false).is_some());
         assert!(link_refusal("JavaScript:alert(1)", false).is_some());
     }
 }

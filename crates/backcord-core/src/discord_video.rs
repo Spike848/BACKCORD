@@ -558,10 +558,14 @@ fn steady(
 
 /// `quality` and `pixels` kept within a limit of `height` lines (0 for
 /// none): the ladder's highest step no taller, so the sender films no
-/// larger than it.
+/// larger than it. The ladder ends at 720 lines: a limit of as many or more
+/// asks for its own 16:9 pixels instead.
 fn limited(quality: u8, pixels: u32, height: u32) -> (u8, u32) {
     if height == 0 {
         return (quality, pixels);
+    }
+    if height >= 720 {
+        return (quality, pixels.min(height * height * 16 / 9));
     }
     // Each step's pixels are 16:9: its lines are the root of 9/16 of them.
     let lines = |rung: u32| ((f64::from(rung) * 9.0 / 16.0).sqrt()).round() as u32;
@@ -691,9 +695,8 @@ fn decode(
                     keyframes.ask(frame.user);
                     continue;
                 }
-                // One thread each: a tile is small, and every thread
-                // keeps frames of its own.
-                match Decoder::with_threads(frame.codec, 1) {
+                let shown = feed.shown_at().unwrap_or_default();
+                match Decoder::for_camera(frame.codec, decoders.len(), shown) {
                     Ok(decoder) => {
                         let sink = Box::new(feed.coloured_sink());
                         decoders.insert(frame.user, (decoder, feed, sink));
@@ -714,6 +717,10 @@ fn decode(
                 turns: frame.orientation.turns,
                 flip: frame.orientation.flip,
             };
+            // The graphics card's decoder is open, and starts from one.
+            if decoder.wants_keyframe() {
+                keyframes.ask(frame.user);
+            }
             let bytes = frame.data.len();
             let engine = decoder.engine();
             let started = Instant::now();
@@ -770,9 +777,13 @@ fn decode(
                 Err(error) => {
                     count[4] += 1;
                     crate::video_in::camera_failed(&frame.user.to_string());
-                    tracing::debug!(%error, "dropped a camera's decoder");
-                    decoders.remove(&frame.user);
                     keyframes.ask(frame.user);
+                    // One that took over from the graphics card goes on
+                    // from that keyframe.
+                    if !decoder.waits_for_keyframe() {
+                        tracing::debug!(%error, "dropped a camera's decoder");
+                        decoders.remove(&frame.user);
+                    }
                 }
             }
         }
@@ -783,8 +794,8 @@ fn decode(
 const MOST_PACING: Duration = Duration::from_millis(80);
 /// How far back pacing looks at how unevenly a camera's frames came.
 const PACING_WINDOW: Duration = Duration::from_secs(2);
-/// Frames waiting past this many are decoded at once: decoding fell
-/// behind their pace.
+/// A camera's frames waiting past this many are decoded at once: decoding
+/// fell behind their pace.
 const MOST_WAITING: usize = 16;
 
 /// Shows a camera's pictures at the pace they were filmed, as libwebrtc's
@@ -876,14 +887,18 @@ impl Playout {
 }
 
 /// The frame to decode now: the earliest due once its time has come, or
-/// at once while too many wait. Frames due together go in the order they
+/// at once while too many of its camera's wait. Frames due together go in the order they
 /// came.
 fn take_due(waiting: &mut Vec<(Instant, VideoFrame)>, now: Instant) -> Option<VideoFrame> {
-    let (at, (due, _)) = waiting
+    let (at, (due, next)) = waiting
         .iter()
         .enumerate()
         .min_by_key(|(_, (due, _))| *due)?;
-    (*due <= now || waiting.len() > MOST_WAITING).then(|| waiting.remove(at).1)
+    let behind = || {
+        let own = waiting.iter().filter(|(_, frame)| frame.user == next.user);
+        own.count() > MOST_WAITING
+    };
+    (*due <= now || behind()).then(|| waiting.remove(at).1)
 }
 
 /// When a camera's frame of RTP time `timestamp`, whole at `whole`, was
@@ -1156,6 +1171,10 @@ mod tests {
         // 720p and over keep the top step.
         assert_eq!(limited(100, 1280 * 720, 1080), (100, 1280 * 720));
         assert_eq!(limited(100, 1280 * 720, 720), (100, 1280 * 720));
+        // Past the ladder's top, the limit's own size.
+        assert_eq!(limited(100, 1920 * 1080, 1080), (100, 1920 * 1080));
+        assert_eq!(limited(100, 3840 * 2160, 1440), (100, 2560 * 1440));
+        assert_eq!(limited(100, 1920 * 1080, 720), (100, 1280 * 720));
         // 480p: 896x504 is taller, so 672x378.
         assert_eq!(limited(100, 1280 * 720, 480), (80, 672 * 378));
         assert_eq!(limited(100, 1280 * 720, 360), (70, 640 * 360));

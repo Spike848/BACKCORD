@@ -131,13 +131,17 @@ pub fn quick_delete(app: &mut App) -> Task<Message> {
     if !backcord_core::quick_tools::quick_delete() || app.client.state().detached {
         return Task::none();
     }
+    // One still on its way, or that didn't go, is the newest all the same:
+    // the one before it isn't deleted in its place.
     let newest = app.timeline.messages.iter().rev().find(|message| {
         message.own
-            && message.can_delete
             && !message.deleted
-            && message.delivery == Delivery::default()
+            && (message.can_delete || message.delivery != Delivery::default())
     });
-    let Some(item) = newest.map(|message| message.item.clone()) else {
+    let Some(item) = newest
+        .filter(|message| message.can_delete && message.delivery == Delivery::default())
+        .map(|message| message.item.clone())
+    else {
         return Task::none();
     };
     app.client.dispatch(Action::DeleteNow(item));

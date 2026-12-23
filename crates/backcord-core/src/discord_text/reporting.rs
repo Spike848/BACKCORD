@@ -35,7 +35,10 @@ impl ReportAsk {
                 kind,
                 result: Err(why),
             },
-            Self::Submit { .. } => ReportAnswer::Sent(Err(why)),
+            Self::Submit { ask, .. } => ReportAnswer::Sent {
+                ask,
+                result: Err(why),
+            },
         }
     }
 
@@ -50,13 +53,15 @@ impl ReportAsk {
                 postback,
                 kind,
                 body,
-            } => ReportAnswer::Sent(
-                discord
+                ask,
+            } => ReportAnswer::Sent {
+                ask,
+                result: discord
                     .submit_report(&postback, &kind, &body)
                     .await
                     .map(drop)
                     .map_err(words),
-            ),
+            },
         }
     }
 }
@@ -75,10 +80,14 @@ mod tests {
             postback: String::new(),
             kind: "user".into(),
             body: serde_json::Value::Null,
+            ask: 3,
         };
         assert!(matches!(
             submit.failed("no".into()),
-            ReportAnswer::Sent(Err(_))
+            ReportAnswer::Sent {
+                ask: 3,
+                result: Err(_)
+            }
         ));
     }
 }

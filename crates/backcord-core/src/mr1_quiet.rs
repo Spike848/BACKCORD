@@ -18,12 +18,23 @@ pub fn cpu_time() -> Option<Duration> {
     platform::cpu_time()
 }
 
+#[cfg(feature = "discord")]
+pub use crate::audio_io::window_shown;
+
 /// Puts the calling thread at EcoQoS, or gives it back to the system.
 /// Called from the window's thread. Elsewhere than Windows nothing
 /// changes: a thread's lowered priority can't be raised back without
 /// privileges there.
 pub fn quiet_this_thread(quiet: bool) {
     platform::quiet_this_thread(quiet);
+}
+
+/// Puts the calling thread a little above ordinary ones, as browsers do
+/// with theirs that draws: called from the window's thread, so a busy
+/// program in front doesn't keep it from scrolling. Elsewhere than Windows
+/// nothing changes.
+pub fn raise_window_thread() {
+    platform::raise_this_thread();
 }
 
 /// What Quiet Call measured: the time and CPU time while quiet, and in a
@@ -107,6 +118,7 @@ mod platform {
         Foundation::FILETIME,
         System::Threading::{
             GetCurrentProcess, GetCurrentThread, GetProcessTimes, SetThreadInformation,
+            SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
         },
     };
 
@@ -141,6 +153,14 @@ mod platform {
             |time: FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
         // In 100 ns ticks.
         (read != 0).then(|| Duration::from_nanos((ticks(kernel) + ticks(user)) * 100))
+    }
+
+    pub(super) fn raise_this_thread() {
+        // SAFETY: this thread's pseudo handle.
+        let set = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) };
+        if set == 0 {
+            tracing::debug!("Windows kept the window's thread at its priority");
+        }
     }
 
     pub(super) fn quiet_this_thread(quiet: bool) {
@@ -182,6 +202,8 @@ mod platform {
         Some(Duration::from_micros(ticks * 1_000_000 / per_second))
     }
 
+    pub(super) fn raise_this_thread() {}
+
     pub(super) fn quiet_this_thread(_quiet: bool) {}
 }
 
@@ -192,6 +214,8 @@ mod platform {
     pub(super) fn cpu_time() -> Option<Duration> {
         None
     }
+
+    pub(super) fn raise_this_thread() {}
 
     pub(super) fn quiet_this_thread(_quiet: bool) {}
 }

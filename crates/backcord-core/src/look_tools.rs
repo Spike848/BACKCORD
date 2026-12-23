@@ -2,26 +2,19 @@
 //! Scanner's attachments, Living Accent's Spotify cover and Font Loader's
 //! Google Fonts. Plain GETs to the address given, with no account's token
 //! or cookie: Discord's attachments, Spotify's covers and Google's fonts
-//! are public.
-
-use std::time::Duration;
+//! are public. They go through Security's proxy and encrypted DNS, over
+//! HTTPS alone and only to the internet (`backcord_discord::safe_fetch`).
 
 /// The most a download may be: an attachment up to Nitro's size is cut
 /// there, which metadata at the start of a file survives.
 pub const MOST: usize = 32 * 1024 * 1024;
 
-/// The bytes at `url`, at most `limit`, or why not. Only http(s).
+/// The bytes at `url`, at most `limit`, or why not. Only https.
 pub async fn fetch(url: &str, limit: usize) -> Result<Vec<u8>, String> {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
+    if !url.starts_with("https://") {
         return Err("This isn't a web address.".to_owned());
     }
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|error| error.to_string())?;
-    let mut answer = client
-        .get(url)
-        .send()
+    let mut answer = backcord_discord::safe_fetch::ask(url)
         .await
         .map_err(|_| "It couldn't be downloaded.".to_owned())?;
     if !answer.status().is_success() {

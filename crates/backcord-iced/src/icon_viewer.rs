@@ -33,7 +33,7 @@ pub const FORMATS: [&str; 3] = ["png", "webp", "jpg"];
 pub const SIZES: [u32; 4] = [128, 256, 512, 1024];
 /// [`SIZES`] as Extra Features' choice writes them.
 pub const SIZE_NAMES: [&str; 4] = ["128", "256", "512", "1024"];
-/// 2048, as the plugin's default.
+/// 1024, the largest.
 pub const DEFAULT_SIZE: usize = 3;
 
 /// The picture shown: its address as asked for, what it is, and the
@@ -95,7 +95,9 @@ pub enum Event {
     Menu,
     /// Save it: where, asked with the system's dialog.
     Download,
-    Saved(Option<PathBuf>),
+    /// Where Save's dialog said to put the picture at this address: the one
+    /// shown as it was asked, whatever is shown by now.
+    Saved(String, PathBuf),
 }
 
 /// The file's name `url` suggests, as `abc.gif`.
@@ -208,7 +210,8 @@ impl App {
                 let Some(shown) = &self.icon else {
                     return Task::none();
                 };
-                let name = file_name(&shown.url);
+                let url = shown.url.clone();
+                let name = crate::image_viewer::suggested_name(&file_name(&url));
                 Task::perform(
                     async move {
                         rfd::AsyncFileDialog::new()
@@ -218,16 +221,14 @@ impl App {
                             .await
                             .map(|file| file.path().to_owned())
                     },
-                    |path| Message::Icon(Event::Saved(path)),
+                    move |path| match path {
+                        Some(path) => Message::Icon(Event::Saved(url, path)),
+                        None => Message::Nothing,
+                    },
                 )
             }
-            Event::Saved(path) => {
-                if let (Some(path), Some(shown)) = (path, &self.icon) {
-                    self.client.dispatch(Action::SaveUrl {
-                        url: shown.url.clone(),
-                        path,
-                    });
-                }
+            Event::Saved(url, path) => {
+                self.client.dispatch(Action::SaveUrl { url, path });
                 self.sync()
             }
         }
@@ -292,10 +293,21 @@ pub fn view<'a>(shown: &'a Option<Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
     );
     let frame = Size::new(size.width.min(room.width), size.height.min(room.height));
     // A moving one plays, as the profile's banner does.
-    let moving = ctx.moving(shown_url, size, Rectangle::with_size(size), false);
+    let moving = ctx
+        .moving(shown_url, size, Rectangle::with_size(size), false)
+        .map(crate::animated::Animated::forever);
     let content: Element<'a, Message> = match picture {
         Some(_) if moving.is_some() => moving.map(Element::from).unwrap_or_else(|| text("").into()),
-        Some(picture) => Pic::new(crate::pictures::shared(picture), size).into(),
+        // One image each view: one made anew had the renderer take the whole
+        // picture in again on every redraw and step of the wheel.
+        Some(picture) => {
+            let still = ctx
+                .pictures
+                .previews
+                .borrow_mut()
+                .get(picture, crate::pictures::shared);
+            Pic::new(still, size).into()
+        }
         _ => container(
             container(
                 text(backcord_iced_kit::i18n::tr("Loading the full image..."))

@@ -552,6 +552,47 @@ fn the_present_bar_lines_its_words_up_with_its_button() {
     centred_in_button(&app, "Jump to present", true);
 }
 
+/// A reply's quote followed: a pill leads back to the reply, until it's
+/// used, the reply is in view again, or another jump goes elsewhere.
+#[test]
+fn a_followed_reply_offers_the_way_back() {
+    use crate::timeline::Event;
+    let (mut app, _folder) = preview();
+    let items = long_history(&mut app, 80);
+    assert!(!shows(&app, "Back to reply"));
+    let quoted = |app: &mut crate::app::App, from: usize, to: usize| {
+        let _ = app.update(Message::Timeline(Event::JumpQuoted(
+            items[from].as_str().into(),
+            items[to].clone(),
+        )));
+        let _ = app.sync();
+    };
+    quoted(&mut app, 79, 30);
+    assert!(present(&app, "Message number 30"), "the view went to it");
+    assert!(shows(&app, "You followed a reply"));
+    // A reply among those leads on, and each goes back a step.
+    quoted(&mut app, 30, 5);
+    assert_eq!(app.timeline.came_from.len(), 2);
+    interact(&mut app, |ui| {
+        ui.click("Back to reply").expect("the pill's button");
+    });
+    let _ = app.sync();
+    assert!(present(&app, "Message number 30"));
+    interact(&mut app, |ui| {
+        ui.click("Back to reply").expect("the first reply's too");
+    });
+    let _ = app.sync();
+    assert!(present(&app, "Message number 79"), "back at the first");
+    assert!(!shows(&app, "Back to reply"));
+    // A jump of another kind lets it go.
+    quoted(&mut app, 79, 30);
+    app.client
+        .dispatch(backcord_core::application::Action::Jump(items[5].clone()));
+    let _ = app.sync();
+    assert!(!shows(&app, "Back to reply"));
+    assert!(app.timeline.came_from.is_empty());
+}
+
 #[test]
 fn the_unread_bar_jumps_to_the_new_divider_out_of_view() {
     let (mut app, _folder) = preview();
@@ -654,12 +695,15 @@ fn a_link_preview_and_a_file_show_in_their_cards() {
             dimensions: None,
             preview: None,
             preview_failed: false,
+            placeholder: None,
+            shown_size: None,
             placement: backcord_core::chat::Placement::Message,
             spoiler: false,
             video: false,
             gif: None,
             url: None,
             description: None,
+            ..Default::default()
         }];
         let mut messages = (*state.messages).clone();
         messages.push(Arc::new(message));
@@ -695,6 +739,9 @@ fn an_invite_link_shows_its_servers_card_under_the_message() {
         online: Some(7),
         expires: None,
         inviter: None,
+        description: None,
+        background: None,
+        verified: false,
     };
     change(&mut app, |state| {
         let mut message = (**state.messages.last().expect("a message")).clone();
@@ -771,6 +818,133 @@ fn an_invite_link_shows_its_servers_card_under_the_message() {
         join.preview.map(|preview| preview.name),
         Some("Builders".into())
     );
+}
+
+#[test]
+fn an_event_link_shows_the_events_card_under_the_message() {
+    use backcord_core::{application::EventCard, chat::EventPreview, discord::EventLink};
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        let server = Arc::make_mut(&mut state.servers[0]);
+        server.id = backcord_core::discord::server_id("10");
+        server.name = "X".into();
+        let mut message = (**state.messages.last().expect("a message")).clone();
+        message.id = "events".into();
+        message.item = "events".into();
+        message.body = "https://discord.com/events/10/11 https://discord.com/events/10/12 \
+                        https://discord.com/events/10/13"
+            .into();
+        message.reply = None;
+        message.reactions = Vec::new();
+        message.embeds = Vec::new();
+        message.attachments = Vec::new();
+        let mut messages = (*state.messages).clone();
+        messages.push(Arc::new(message));
+        state.messages = Arc::new(messages);
+        state.event_cards.insert(
+            "11".into(),
+            EventCard::Found {
+                preview: Box::new(EventPreview {
+                    event: "11".into(),
+                    guild: "10".into(),
+                    name: "Alien meetup".into(),
+                    description: None,
+                    starts_at: 1_800_000_000,
+                    ends_at: None,
+                    room: None,
+                    location: Some("NV".into()),
+                    creator: None,
+                    interested_count: Some(7),
+                    active: true,
+                    over: false,
+                    interested: false,
+                }),
+                marking: false,
+            },
+        );
+        state
+            .event_cards
+            .insert("12".into(), EventCard::Unavailable);
+    });
+    for words in [
+        "Happening now",
+        "Alien meetup",
+        "X · NV · 7 interested",
+        "Interested",
+        "Event not available",
+        "Looking up the event...",
+    ] {
+        assert!(shows(&app, words), "{words:?} shows");
+    }
+    let row = app
+        .timeline
+        .looks
+        .iter()
+        .find(|look| &*look.item == "events")
+        .expect("the row");
+    assert_eq!(row.body.events.len(), 3);
+    assert_eq!(
+        row.body.events[0],
+        EventLink {
+            guild: "10".into(),
+            event: "11".into()
+        }
+    );
+    // Anywhere else on the card opens the event.
+    interact(&mut app, |ui| {
+        ui.click("Alien meetup").expect("the card");
+    });
+    assert!(app.client.state().scheduled_event.is_some());
+}
+
+#[test]
+fn a_quest_link_shows_the_quests_card_under_the_message() {
+    use backcord_core::{application::QuestCard, quests::Quest};
+    let (mut app, _folder) = preview();
+    let quest = Quest::from_config(&serde_json::json!({
+        "id": "41",
+        "expires_at": "2999-01-01T00:00:00+00:00",
+        "messages": {"quest_name": "Space Quest", "game_title": "Space Game"},
+        "rewards_config": {"rewards": [{"type": 4, "orb_quantity": 700,
+            "messages": {"name": "700 Orbs", "name_with_article": "700 Orbs"}}]}
+    }))
+    .expect("a quest");
+    change(&mut app, |state| {
+        let mut message = (**state.messages.last().expect("a message")).clone();
+        message.id = "quests".into();
+        message.item = "quests".into();
+        message.body = "https://discord.com/quests/41 https://discord.com/quests/42 \
+                        https://discord.com/quests/43"
+            .into();
+        message.reply = None;
+        message.reactions = Vec::new();
+        message.embeds = Vec::new();
+        message.attachments = Vec::new();
+        let mut messages = (*state.messages).clone();
+        messages.push(Arc::new(message));
+        state.messages = Arc::new(messages);
+        state
+            .quest_cards
+            .insert("41".into(), QuestCard::Found(Box::new(quest)));
+        state
+            .quest_cards
+            .insert("42".into(), QuestCard::Unavailable);
+    });
+    for words in [
+        "Space Quest",
+        "Space Game · Reward: 700 Orbs",
+        "Quest not available",
+        "Looking up the Quest...",
+    ] {
+        assert!(shows(&app, words), "{words:?} shows");
+    }
+    // The card opens the Quests page at it.
+    interact(&mut app, |ui| {
+        ui.click("Space Quest").expect("the card");
+    });
+    let page = &app.client.state().quests;
+    assert!(page.open);
+    assert_eq!(page.details.as_deref(), Some("41"));
 }
 
 #[test]
@@ -900,6 +1074,58 @@ fn new_messages_leave_the_earlier_ones_being_read_where_they_are() {
         !shows(&app, "Message number 85"),
         "the newest is out of view"
     );
+}
+
+/// Far above the newest of messages all loaded, the pill leads back to them;
+/// a little way up it stays away.
+#[test]
+fn far_up_in_the_history_a_pill_leads_back_to_the_newest() {
+    let (mut app, _folder) = preview();
+    long_history(&mut app, 200);
+    scroll_up(&mut app, 600.0);
+    assert!(!shows(&app, "Jump to present"));
+    scroll_up(&mut app, 3000.0);
+    assert!(app.timeline.far_up(), "{}", app.timeline.from_end);
+    interact(&mut app, |ui| {
+        ui.click("Jump to present").expect("the pill");
+    });
+    assert!(app.timeline.at_end && app.timeline.from_end == 0.0);
+    assert!(!app.timeline.latest_due, "nothing left to wait for");
+    assert!(!shows(&app, "Jump to present"));
+}
+
+/// Jumped to twice within its two seconds, a message stays tinted for the
+/// second jump's whole time.
+#[test]
+fn an_earlier_jumps_timer_leaves_a_later_ones_tint() {
+    use crate::timeline::Event;
+    let (mut app, _folder) = preview();
+    app.timeline.jumped = Some(("here".into(), 2));
+    app.timeline.jump_lit = Some("here".into());
+    let _ = app.update(Message::Timeline(Event::JumpFaded("here".into(), 1)));
+    assert_eq!(app.timeline.jump_lit.as_deref(), Some("here"));
+    let _ = app.update(Message::Timeline(Event::JumpFaded("here".into(), 2)));
+    assert_eq!(app.timeline.jump_lit, None);
+}
+
+#[test]
+fn a_code_blocks_copy_says_so_a_moment() {
+    use crate::timeline::Event;
+    let (mut app, _folder) = preview();
+    let copy = |app: &mut crate::app::App| {
+        let _ = app.update(Message::Timeline(Event::CopyCode("let a;".into())));
+    };
+    copy(&mut app);
+    let first = app.timeline.copies;
+    copy(&mut app);
+    let _ = app.update(Message::Timeline(Event::CopyShown(first)));
+    assert_eq!(
+        app.timeline.copied_code.as_deref(),
+        Some("let a;"),
+        "copied again meanwhile"
+    );
+    let _ = app.update(Message::Timeline(Event::CopyShown(app.timeline.copies)));
+    assert_eq!(app.timeline.copied_code, None);
 }
 
 #[test]
@@ -1227,6 +1453,38 @@ fn the_typing_dots_hold_still_while_animations_dont_play() {
 }
 
 #[test]
+fn a_custom_typing_indicators_animated_emoji_plays() {
+    use backcord_core::chat::{TypingEmoji, TypingStyle};
+    let (mut app, _folder) = preview();
+    let party = super::animated_emoji();
+    let url = backcord_core::discord::custom_emoji_picture("6", true).expect("Discord built in");
+    change(&mut app, |state| {
+        let room = state.selected.clone().expect("an open room");
+        let emoji = TypingEmoji::Custom {
+            id: "6".into(),
+            animated: true,
+        };
+        let style = TypingStyle {
+            emojis: vec![emoji; 3],
+            ..Default::default()
+        };
+        state.typing.insert(room.clone(), vec!["Sam".into()]);
+        state.typing_styles.insert(room, style);
+        state.pictures.insert(url, party.clone());
+    });
+    let plays = |app: &crate::app::App| {
+        super::redraw(app);
+        let at = Arc::as_ptr(&party) as usize;
+        let keys = app.win.pictures.players.keys();
+        keys.iter().any(|key| key.0 == at)
+    };
+    app.layout.prefs.animate = crate::layout::Animate::Always;
+    assert!(plays(&app));
+    app.layout.prefs.animate = crate::layout::Animate::Never;
+    assert!(!plays(&app));
+}
+
+#[test]
 fn a_right_click_on_a_link_adds_its_address_to_the_messages_menu() {
     let (mut app, _folder) = preview();
     let text = "Yep. I should be free after dinner.";
@@ -1352,6 +1610,51 @@ fn an_activitys_message_shows_its_card_until_it_ends() {
     change(&mut app, playing(false));
     assert!(shows(&app, "This activity has ended"));
     assert!(!shows(&app, "Join Activity"));
+}
+
+/// A message's sounds show as buttons, not as the tags in its text, and
+/// what it mentions after one is still a mention.
+#[test]
+fn a_messages_sounds_show_as_buttons() {
+    use backcord_core::chat::MessageSound;
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        let mut message = (**state.messages.last().expect("a message")).clone();
+        message.id = "sounds".into();
+        message.item = "sounds".into();
+        message.formatted = true;
+        message.body = "listen <sound:0:77>@Bob".into();
+        message.mentions = vec![backcord_core::mention::Mentioned {
+            text: "@Bob".into(),
+            target: backcord_core::mention::Target::User("2".into()),
+            color: None,
+            at: vec![19],
+        }];
+        message.reply = None;
+        message.notice = None;
+        message.sounds = vec![
+            MessageSound {
+                id: "77".into(),
+                name: "quack".into(),
+                volume: 50,
+                emoji: Some("🦆".into()),
+                picture: None,
+            },
+            MessageSound {
+                id: "78".into(),
+                name: String::new(),
+                volume: 100,
+                emoji: None,
+                picture: None,
+            },
+        ];
+        let mut messages = (*state.messages).clone();
+        messages.push(Arc::new(message));
+        state.messages = Arc::new(messages);
+    });
+    assert!(shows(&app, "quack"));
+    assert!(shows(&app, "Sound"), "one known by its id alone");
+    assert!(shows(&app, "listen @Bob"), "no tag shows");
 }
 
 /// A Rich Presence invite shows Discord's card: Game Invitation, the game,
@@ -1769,6 +2072,34 @@ fn the_hover_bar_stays_while_the_menu_it_opened_is_open() {
 }
 
 #[test]
+fn a_screen_reader_is_told_who_wrote_what_but_nothing_covered() {
+    use crate::timeline::keys::read_out;
+    let (mut app, _folder) = preview();
+    let last = app.timeline.messages.len() - 1;
+    let set = |app: &mut crate::app::App, body: &'static str, blocked: bool| {
+        super::change(app, |state| {
+            let messages = Arc::make_mut(&mut state.messages);
+            let message = Arc::make_mut(messages.last_mut().expect("a message"));
+            message.author = "Riley".into();
+            message.body = body.into();
+            message.spoilers = body.contains("||");
+            message.blocked = blocked;
+        });
+        read_out(app, last).expect("a message")
+    };
+    let words = set(&mut app, "the **butler** did it", false);
+    assert!(words.starts_with("Riley, "), "{words}");
+    assert!(words.contains("the butler did it"), "{words}");
+    let words = set(&mut app, "it was ||the butler||", false);
+    assert!(
+        words.contains("it was") && !words.contains("butler"),
+        "{words}"
+    );
+    assert_eq!(set(&mut app, "the butler did it", true), "Blocked message.");
+    assert_eq!(read_out(&app, last + 1), None);
+}
+
+#[test]
 fn the_message_the_keys_are_on_has_a_marigold_edge() {
     let (mut app, _folder) = preview();
     let _ = crate::timeline::keys::step_into_messages(&mut app);
@@ -1837,22 +2168,19 @@ fn a_conversation_still_loading_shows_rows_the_shape_of_messages() {
     });
     assert!(!shows(&app, "Loading conversation..."));
     // Down the middle of the faces, the column of the timeline's left
-    // edge, a face's bone: 40 px of the ground they're drawn in.
+    // edge, a face's bone: 40 px unlike the ground beside them.
     let x = app.ctx().lane_place(0).0.left + 16.0 + 20.0;
     let (width, height, pixels) = drawn(&mut iced_test::Simulator::with_size(
         iced::Settings::default(),
         app.shell.frame,
         app.view(),
     ));
-    let [r, g, b, _] = app.theme.raised.into_rgba8();
     let column = (x * 2.0) as usize;
+    let beside = column - 2 * 28;
     let (mut run, mut longest) = (0, 0);
     for y in 0..height as usize {
-        let at = (y * width as usize + column) * 4;
-        let bone = pixels[at..at + 3]
-            .iter()
-            .zip([r, g, b])
-            .all(|(a, b)| a.abs_diff(b) <= 4);
+        let pixel = |x: usize| &pixels[(y * width as usize + x) * 4..][..3];
+        let bone = pixel(column) != pixel(beside);
         run = if bone { run + 1 } else { 0 };
         longest = longest.max(run);
     }

@@ -52,15 +52,21 @@ pub struct Hearing {
     guarded: Mutex<HashMap<u64, u32>>,
     /// Voice Priority Ducking's gains, while it's on.
     mq6_duck: Mutex<crate::mq6_duck::Ducker>,
+    /// What each voice in the last 20 ms ended at.
+    gains: Mutex<Gains>,
     ended: UnboundedSender<String>,
 }
 
 /// A soundboard sound playing: 48 kHz interleaved stereo, how far it has
-/// played, and its own volume.
+/// played, and its own volume; and when it goes into the call through the
+/// microphone too, its turn there, which ends it here as well.
 struct Playing {
     samples: Vec<i16>,
     at: usize,
     volume: f32,
+    turn: Option<u64>,
+    /// The gain its last 20 ms ended at, none before its first.
+    gain: Option<f32>,
 }
 
 /// Sounds playing at once at most; another stops the oldest.
@@ -79,6 +85,7 @@ impl Hearing {
             room: Mutex::default(),
             guarded: Mutex::default(),
             mq6_duck: Mutex::default(),
+            gains: Mutex::default(),
             ended,
         }
     }
@@ -104,6 +111,17 @@ impl Hearing {
     /// Plays a soundboard sound, 48 kHz interleaved stereo, at its own
     /// `volume` times the speakers'; not while deafened.
     pub fn play(&self, samples: Vec<i16>, volume: f32) {
+        self.start(samples, volume, None);
+    }
+
+    /// As [`Self::play`], a sound that goes into the call through the
+    /// microphone on this `turn` ([`backcord_discord::soundpad`]): it ends
+    /// here as it's stopped or replaced there.
+    pub fn play_turn(&self, samples: Vec<i16>, volume: f32, turn: u64) {
+        self.start(samples, volume, Some(turn));
+    }
+
+    fn start(&self, samples: Vec<i16>, volume: f32, turn: Option<u64>) {
         if self.deafened.load(Ordering::Relaxed) {
             return;
         }
@@ -118,6 +136,8 @@ impl Hearing {
             samples,
             at: 0,
             volume,
+            turn,
+            gain: None,
         });
     }
 
@@ -188,6 +208,19 @@ impl Listener for Hearing {
         let Some(output) = output.as_ref() else {
             return;
         };
+        // Attenuation: someone heard talks, music bots aside.
+        if crate::attenuation::follows(false)
+            && voices.iter().zip(&loud).any(|((user, _), loud)| {
+                *loud
+                    && !backcord_discord::message::known_bot(*user)
+                    && crate::volume::heard(
+                        crate::volume::Kind::Voice,
+                        &crate::volume::IdText::new(*user),
+                    ) > 0.0
+            })
+        {
+            crate::attenuation::spoke(false);
+        }
         // Someone speaking with Priority Speaker, this account or another,
         // turns down the rest, as Discord's clients do.
         let ducking = backcord_discord::priority::transmitting()
@@ -283,6 +316,11 @@ impl Listener for Hearing {
             placed_voices.as_slice()
         };
         let mut frame = spare_frame();
+        let mut gains = self
+            .gains
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        gains.follow(voices.iter().map(|(user, _)| (*user, volume(*user))));
         let mut sounds = self
             .sounds
             .lock()
@@ -297,7 +335,7 @@ impl Listener for Hearing {
         }
         mix(
             voices,
-            volume,
+            |user| gains.ramp(user),
             chosen.any().then_some((chosen, &mut *effects)),
             &mut sounds,
             crate::volume::speakers(),
@@ -311,6 +349,7 @@ impl Listener for Hearing {
             crate::volume::fold_mono(&mut frame);
         }
         drop(room);
+        drop(gains);
         drop(sounds);
         drop(effects);
         drop(pitched);
@@ -337,6 +376,13 @@ impl Listener for Hearing {
     }
 }
 
+impl Drop for Hearing {
+    /// The call is over: other applications play as they did.
+    fn drop(&mut self) {
+        crate::attenuation::end();
+    }
+}
+
 /// What people's voices go through before the mix, as chosen in Voice &
 /// video, in this order: the noise reduction, the high-pass, the gate at its level in dBFS, the
 /// compressor, the de-esser and the limiter's ceiling, a gain of full scale. Bots go
@@ -354,6 +400,8 @@ struct Chosen {
     denoise: bool,
     /// RNNoise rather than DeepFilterNet: 10 ms behind rather than 30.
     denoise_low_latency: bool,
+    /// Everyone about as loud ([`Leveler`]).
+    level: bool,
     limit: Option<f32>,
 }
 
@@ -369,12 +417,13 @@ impl Chosen {
             deess: crate::volume::voice_deesser(),
             denoise: crate::volume::voice_denoise(),
             denoise_low_latency: crate::volume::voice_denoise_low_latency(),
+            level: crate::volume::voice_level(),
             limit: crate::volume::voice_limit(),
         }
     }
 
     fn any(&self) -> bool {
-        self.filters() || self.limit.is_some()
+        self.filters() || self.level || self.limit.is_some()
     }
 
     /// Any of those a bypass skips.
@@ -385,6 +434,93 @@ impl Chosen {
             || self.compress
             || self.deess
             || self.denoise
+    }
+}
+
+/// How a voice's gain goes over 20 ms: from where the last 20 ms left it to
+/// where it's set, so a volume moved, muted or turned down for someone else
+/// makes no step to click on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Ramp {
+    from: f32,
+    to: f32,
+}
+
+/// How many of the 960 stereo frames in 20 ms a ramp takes: 15 ms. The rest
+/// is at the new gain, longer than the limiter's look-ahead, so a voice
+/// turned to 0 leaves nothing in it to cut off.
+const RAMP: usize = FRAME - crate::voice_limiter::LOOK_AHEAD;
+
+impl Ramp {
+    pub(crate) fn steady(gain: f32) -> Self {
+        Self {
+            from: gain,
+            to: gain,
+        }
+    }
+
+    fn silent(self) -> bool {
+        self.from == 0.0 && self.to == 0.0
+    }
+
+    /// The gain at stereo frame `at` of the 20 ms.
+    pub(crate) fn at(self, at: usize) -> f32 {
+        if at + 1 >= RAMP {
+            self.to
+        } else {
+            self.from + (self.to - self.from) * (at + 1) as f32 / RAMP as f32
+        }
+    }
+
+    fn times(self, by: f32) -> Self {
+        Self {
+            from: self.from * by,
+            to: self.to * by,
+        }
+    }
+}
+
+/// Adds `samples`, interleaved stereo, into `sum` at `gain`.
+fn add(samples: &[i16], gain: Ramp, sum: &mut [f32]) {
+    let pairs = sum.chunks_exact_mut(2).zip(samples.chunks(2));
+    for (at, (total, pair)) in pairs.enumerate() {
+        let gain = gain.at(at);
+        for (total, sample) in total.iter_mut().zip(pair) {
+            *total += f32::from(*sample) * gain;
+        }
+    }
+}
+
+/// The gains of the voices in the last 20 ms, by Discord user. Someone who
+/// starts talking starts at their volume: turned to 0 while they were quiet,
+/// not a moment of them is heard.
+#[derive(Default)]
+struct Gains {
+    voices: Vec<(u64, Ramp)>,
+    /// The last frame's, kept for its room.
+    before: Vec<(u64, Ramp)>,
+}
+
+impl Gains {
+    /// The next 20 ms, with who is in it and the gain each is set to.
+    fn follow(&mut self, voices: impl Iterator<Item = (u64, f32)>) {
+        std::mem::swap(&mut self.voices, &mut self.before);
+        self.voices.clear();
+        for (user, to) in voices {
+            let from = self
+                .before
+                .iter()
+                .find(|(before, _)| *before == user)
+                .map_or(to, |(_, ramp)| ramp.to);
+            self.voices.push((user, Ramp { from, to }));
+        }
+    }
+
+    fn ramp(&self, user: u64) -> Ramp {
+        self.voices
+            .iter()
+            .find(|(voice, _)| *voice == user)
+            .map_or(Ramp::steady(0.0), |(_, ramp)| *ramp)
     }
 }
 
@@ -457,6 +593,55 @@ struct VoiceEffects {
     /// voice was last heard, as DeepFilterNet takes about 60 ms to load and
     /// Discord sends nothing while someone is quiet.
     denoisers: HashMap<u64, Denoised>,
+    /// How loud each voice is, while they're evened out: kept as long.
+    levelers: HashMap<u64, Leveler>,
+}
+
+/// Evens a voice out with the others': follows how loud it is while it
+/// talks, over about 10 s, and brings it slowly towards [`Leveler::AIM`],
+/// on top of the volume chosen for the person.
+#[derive(Default)]
+struct Leveler {
+    /// In RMS dBFS, over the frames `heard`.
+    level: f32,
+    heard: u32,
+    /// The highest sample lately, of full scale.
+    peak: f32,
+    /// In dB.
+    gain: f32,
+    idle: u32,
+}
+
+impl Leveler {
+    const AIM: f32 = -24.0;
+    /// The most it changes a voice, in dB, and in one 20 ms frame.
+    const MOST: f32 = 9.0;
+    const STEP: f32 = 0.06;
+    /// Quieter frames are pauses, not a quiet voice.
+    const TALKING: f32 = -50.0;
+    /// Frames of talking before it changes anything, and those it follows.
+    const SOON: u32 = 25;
+    const MEMORY: u32 = 500;
+
+    /// Hears the next 20 ms, and gives the gain to play them at.
+    fn next(&mut self, samples: &[i16]) -> f32 {
+        let level = decibels(samples);
+        if level > Self::TALKING {
+            self.heard = (self.heard + 1).min(Self::MEMORY);
+            self.level += (level - self.level) / self.heard as f32;
+            let highest = samples.iter().map(|sample| sample.unsigned_abs()).max();
+            self.peak = (self.peak * 0.9995).max(f32::from(highest.unwrap_or(0)) / 32768.0);
+        }
+        if self.heard >= Self::SOON {
+            // Louder only as far as its peaks stay whole.
+            let room = (-1.0 - 20.0 * self.peak.max(1e-4).log10()).max(0.0);
+            let wanted = (Self::AIM - self.level)
+                .clamp(-Self::MOST, Self::MOST)
+                .min(room);
+            self.gain += (wanted - self.gain).clamp(-Self::STEP, Self::STEP);
+        }
+        10f32.powf(self.gain / 20.0)
+    }
 }
 
 /// 20 ms frames a voice's noise reduction is kept after it was last heard.
@@ -560,11 +745,11 @@ struct Effects {
 impl VoiceEffects {
     /// Adds `user`'s `samples`, 20 ms of interleaved stereo, at `gain` into
     /// `sum`, through the effects chosen.
-    fn add(&mut self, user: u64, samples: &[i16], gain: f32, chosen: &Chosen, sum: &mut [f32]) {
+    fn add(&mut self, user: u64, samples: &[i16], gain: Ramp, chosen: &Chosen, sum: &mut [f32]) {
         let effects = self.voices.entry(user).or_default();
         effects.idle = 0;
-        let filtered =
-            chosen.filters() && !crate::volume::effects_bypassed(&crate::volume::IdText::new(user));
+        let bypassed = crate::volume::effects_bypassed(&crate::volume::IdText::new(user));
+        let filtered = chosen.filters() && !bypassed;
         let samples = if filtered {
             self.frame.clear();
             self.frame.extend_from_slice(samples);
@@ -610,16 +795,19 @@ impl VoiceEffects {
         } else {
             samples
         };
+        let gain = if chosen.level && !bypassed {
+            let leveler = self.levelers.entry(user).or_default();
+            leveler.idle = 0;
+            gain.times(leveler.next(samples))
+        } else {
+            gain
+        };
         match chosen.limit {
             Some(ceiling) => {
                 let ceiling = crate::voice_limiter::ceiling(ceiling);
-                effects.limiter.add(samples, gain, ceiling, sum);
+                effects.limiter.add(samples, |at| gain.at(at), ceiling, sum);
             }
-            None => {
-                for (total, sample) in sum.iter_mut().zip(samples) {
-                    *total += f32::from(*sample) * gain;
-                }
-            }
+            None => add(samples, gain, sum),
         }
     }
 
@@ -633,12 +821,17 @@ impl VoiceEffects {
             denoised.idle += 1;
             denoised.idle <= DENOISER_FORGET_AFTER
         });
+        self.levelers.retain(|_, leveler| {
+            leveler.idle += 1;
+            leveler.idle <= DENOISER_FORGET_AFTER
+        });
     }
 
     /// Forgets everyone, as the effects are all turned off.
     fn clear(&mut self) {
         self.voices.clear();
         self.denoisers.clear();
+        self.levelers.clear();
     }
 }
 
@@ -670,14 +863,14 @@ fn recycle(frame: Vec<i16>) {
 }
 
 /// Sums everyone's 20 ms of interleaved stereo into `out`, each at the volume
-/// chosen for them, each held under the voice limiter's ceiling, a gain of
+/// chosen for them, reached without a step ([`Ramp`]), each held under the voice limiter's ceiling, a gain of
 /// full scale, by their own limiter while it's on, through the compressor
 /// while it's on ([`VoiceEffects`]), and the next 20 ms of each sound
 /// at its own volume times the `speakers'`, clipping at full scale. Sounds
 /// that ended go.
 fn mix(
     voices: &[(u64, &[i16])],
-    volume: impl Fn(u64) -> f32,
+    volume: impl Fn(u64) -> Ramp,
     mut effects: Option<(Chosen, &mut VoiceEffects)>,
     sounds: &mut Vec<Playing>,
     speakers: f32,
@@ -686,7 +879,7 @@ fn mix(
     let mut sum = [0f32; FRAME_SAMPLES];
     for (user, samples) in voices {
         let gain = volume(*user);
-        if gain == 0.0 {
+        if gain.silent() {
             continue;
         }
         if let Some((chosen, effects)) = &mut effects
@@ -695,19 +888,21 @@ fn mix(
             effects.add(*user, samples, gain, chosen, &mut sum);
             continue;
         }
-        for (total, sample) in sum.iter_mut().zip(samples.iter()) {
-            *total += f32::from(*sample) * gain;
-        }
+        add(samples, gain, &mut sum);
     }
     if let Some((_, effects)) = effects {
         effects.end_frame();
     }
+    sounds.retain(|sound| {
+        sound
+            .turn
+            .is_none_or(|turn| !backcord_discord::soundpad::over(turn))
+    });
     for sound in sounds.iter_mut() {
-        let gain = sound.volume * speakers;
+        let to = sound.volume * speakers;
+        let from = sound.gain.replace(to).unwrap_or(to);
         let next = &sound.samples[sound.at.min(sound.samples.len())..];
-        for (total, sample) in sum.iter_mut().zip(next) {
-            *total += f32::from(*sample) * gain;
-        }
+        add(next, Ramp { from, to }, &mut sum);
         sound.at += FRAME_SAMPLES;
     }
     sounds.retain(|sound| sound.at < sound.samples.len());
@@ -749,6 +944,60 @@ const BEFORE_OPENING: usize = 10;
 /// The suppressor takes a few blocks to learn the noise, which passes
 /// meanwhile, so the gate stays shut for this many after the microphone opens.
 const WARM_UP: u32 = 20;
+
+/// The automatic sensitivity stays this far over the room's noise, and
+/// between these: at the fixed one's default in a quiet room, and no
+/// higher than a quiet voice.
+const OVER_NOISE: f32 = 8.0;
+const AUTOMATIC_LOWEST: f32 = crate::noise::DEFAULT_SENSITIVITY;
+const AUTOMATIC_HIGHEST: f32 = -40.0;
+/// How much of the way to a block's level the noise heard moves in one
+/// 10 ms block: down in about 0.2 s, up in about 2 s, so a cough or a
+/// keystroke hardly raises it.
+const NOISE_DOWN: f32 = 0.05;
+const NOISE_UP: f32 = 0.005;
+/// Blocks after speech before the noise heard goes up: an "s" or a breath
+/// between a quiet talker's vowels isn't the room's.
+const WORD_GAP: u32 = 30;
+/// Quieter than this, a room is as quiet as it gets.
+const NOISE_LOWEST: f32 = -80.0;
+
+/// The room's noise, as what's left of it after the suppressor, for the
+/// gate's automatic sensitivity.
+struct RoomNoise {
+    /// In RMS dBFS.
+    level: f32,
+    /// Blocks since the last one that was speech.
+    since_speech: u32,
+}
+
+impl Default for RoomNoise {
+    fn default() -> Self {
+        Self {
+            level: NOISE_LOWEST,
+            since_speech: 0,
+        }
+    }
+}
+
+impl RoomNoise {
+    /// Takes the next block's level and whether it's speech, which isn't
+    /// noise, and returns the sensitivity for it.
+    fn sensitivity(&mut self, level: f32, speech: bool) -> f32 {
+        if speech {
+            self.since_speech = 0;
+        } else {
+            self.since_speech = self.since_speech.saturating_add(1);
+            let level = level.max(NOISE_LOWEST);
+            if level < self.level {
+                self.level += (level - self.level) * NOISE_DOWN;
+            } else if self.since_speech > WORD_GAP {
+                self.level += (level - self.level) * NOISE_UP;
+            }
+        }
+        (self.level + OVER_NOISE).clamp(AUTOMATIC_LOWEST, AUTOMATIC_HIGHEST)
+    }
+}
 
 /// Sends the microphone only while someone talks, starting a little before.
 struct Gate {
@@ -841,6 +1090,14 @@ pub type Reverse = Arc<Mutex<Receiver<Vec<i16>>>>;
 /// Plays the call through the chosen speakers until dropped.
 pub struct Speakers {
     stop: Arc<AtomicBool>,
+    away: Arc<AtomicBool>,
+}
+
+impl Speakers {
+    /// Whether the speakers chosen went away, the default ones standing in.
+    pub fn away(&self) -> bool {
+        self.away.load(Ordering::Relaxed)
+    }
 }
 
 impl Drop for Speakers {
@@ -857,6 +1114,19 @@ impl Drop for Speakers {
 #[derive(Default)]
 pub struct MicrophoneThread(Mutex<Option<mpsc::Sender<CaptureRequest>>>);
 
+/// Calls start with the microphone on, as the window last said.
+static JOINS_TALKING: AtomicBool = AtomicBool::new(false);
+
+/// Says whether the next call starts with the microphone on, so what it
+/// needs loads while the call connects.
+pub fn set_joins_talking(talking: bool) {
+    JOINS_TALKING.store(talking, Ordering::Relaxed);
+}
+
+pub(crate) fn joins_talking() -> bool {
+    JOINS_TALKING.load(Ordering::Relaxed)
+}
+
 /// What a capture needs, sent to the microphone thread.
 struct CaptureRequest {
     microphone: Option<String>,
@@ -865,6 +1135,7 @@ struct CaptureRequest {
     track: Track,
     stop: Arc<AtomicBool>,
     talking: Arc<AtomicBool>,
+    trouble: Arc<Trouble>,
     opened: mpsc::SyncSender<Result<()>>,
 }
 
@@ -883,6 +1154,31 @@ impl MicrophoneThread {
             },
             None => request,
         };
+        let requests = Self::spawn(false)?;
+        let _ = requests.send(request);
+        *running = Some(requests);
+        Ok(())
+    }
+
+    /// Starts the thread and loads the noise suppressor on it, before a
+    /// microphone opens. No microphone opens for it.
+    pub(crate) fn warm(&self) {
+        let mut running = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if running.is_some() {
+            return;
+        }
+        match Self::spawn(true) {
+            Ok(requests) => *running = Some(requests),
+            Err(error) => tracing::warn!(%error, "could not load the noise suppressor ahead"),
+        }
+    }
+
+    /// The thread, which ends as its sender goes; `warm` loads the
+    /// suppressor at once rather than with the first capture.
+    fn spawn(warm: bool) -> Result<mpsc::Sender<CaptureRequest>> {
         let (requests, waiting) = mpsc::channel::<CaptureRequest>();
         thread::Builder::new()
             .name("backcord-discord-in".into())
@@ -891,15 +1187,36 @@ impl MicrophoneThread {
                 // stream's encoder, it loses audio, and the call sends
                 // gaps: others hear a robotic voice.
                 crate::audio_io::raise_capture_priority();
-                let mut denoiser = None;
+                let mut carried = warm.then(|| {
+                    Carried::new(Denoiser::new(crate::noise::chosen(), crate::noise::limit()))
+                });
                 for request in waiting {
-                    denoiser = request.run(denoiser);
+                    carried = request.run(carried);
                 }
             })
             .context("could not start the Discord microphone")?;
-        let _ = requests.send(request);
-        *running = Some(requests);
-        Ok(())
+        Ok(requests)
+    }
+}
+
+/// What one capture leaves the next, as after unmuting: the suppressor, and
+/// what it found of the microphone, for the same one.
+struct Carried {
+    microphone: Option<String>,
+    denoiser: Denoiser,
+    room_noise: RoomNoise,
+    /// [`Quiet::returns`].
+    returns: u32,
+}
+
+impl Carried {
+    fn new(denoiser: Denoiser) -> Self {
+        Self {
+            microphone: None,
+            denoiser,
+            room_noise: RoomNoise::default(),
+            returns: 0,
+        }
     }
 }
 
@@ -907,13 +1224,103 @@ impl MicrophoneThread {
 pub struct Capture {
     stop: Arc<AtomicBool>,
     talking: Arc<AtomicBool>,
+    trouble: Arc<Trouble>,
     track: Track,
+}
+
+/// What's wrong with a call's microphone, as its thread finds it.
+#[derive(Default)]
+struct Trouble {
+    /// Why it gives nothing: [`Silence`]'s place in [`SILENCES`] plus one,
+    /// 0 while it gives something.
+    silence: AtomicU32,
+    /// DeepFilterNet keeps falling behind.
+    struggling: AtomicBool,
+    /// The one chosen went away: this is the default one meanwhile.
+    away: AtomicBool,
+}
+
+const SILENCES: [Silence; 4] = [
+    Silence::NoInput,
+    Silence::SystemMuted,
+    Silence::SystemZeroVolume,
+    Silence::HardwareMute,
+];
+
+/// 10 ms blocks with nothing at all before a call says so: 5 s where the
+/// system mutes the microphone, 15 s where BACKCORD can only guess, as a
+/// switch may mute it for a moment on purpose.
+const CALL_SYSTEM: u32 = 500;
+const CALL_GUESS: u32 = 1500;
+/// A microphone whose own noise gate gives nothing between words comes back
+/// from as many silences of 0.2 s soon enough, before [`CALL_SYSTEM`]: its
+/// silence says nothing. A switch leaves longer ones.
+const GATED_BLOCKS: u32 = 20;
+const GATED_TIMES: u32 = 1;
+/// Blocks between two questions to the system of why it's silent.
+const ASK_EVERY: u32 = 300;
+
+/// Follows whether a call's microphone gives anything at all.
+#[derive(Default)]
+struct Quiet {
+    /// Blocks in a row with nothing.
+    blocks: u32,
+    heard: bool,
+    /// How many silences it came back from by itself.
+    returns: u32,
+    system: Option<crate::audio_io::SystemMute>,
+}
+
+impl Quiet {
+    /// Takes the next block, `empty` when every sample is zero, and returns
+    /// why the microphone gives nothing once it hasn't for a while.
+    /// `ask` says whether the system mutes it.
+    fn note(
+        &mut self,
+        empty: bool,
+        ask: impl FnOnce() -> Option<crate::audio_io::SystemMute>,
+    ) -> Option<Silence> {
+        if !empty {
+            if self.heard && (GATED_BLOCKS..CALL_SYSTEM).contains(&self.blocks) {
+                self.returns = self.returns.saturating_add(1);
+            }
+            self.heard = true;
+            self.blocks = 0;
+            self.system = None;
+            return None;
+        }
+        self.blocks = self.blocks.saturating_add(1);
+        if self.blocks < CALL_SYSTEM {
+            return None;
+        }
+        if (self.blocks - CALL_SYSTEM).is_multiple_of(ASK_EVERY) {
+            self.system = ask();
+        }
+        let guess = self.blocks >= CALL_GUESS && self.returns < GATED_TIMES;
+        silence(self.system.is_some() || guess, self.system, self.heard)
+    }
 }
 
 impl Capture {
     /// Whether the voice gate is open: the microphone hears speech.
     pub fn talking(&self) -> bool {
         self.talking.load(Ordering::Relaxed)
+    }
+
+    /// Why the microphone has given nothing for a while.
+    pub fn silence(&self) -> Option<Silence> {
+        let at = self.trouble.silence.load(Ordering::Relaxed) as usize;
+        SILENCES.get(at.checked_sub(1)?).copied()
+    }
+
+    /// Whether the microphone chosen went away, the default one standing in.
+    pub fn away(&self) -> bool {
+        self.trouble.away.load(Ordering::Relaxed)
+    }
+
+    /// Whether DeepFilterNet keeps falling behind the microphone.
+    pub fn struggling(&self) -> bool {
+        self.trouble.struggling.load(Ordering::Relaxed)
     }
 }
 
@@ -937,6 +1344,8 @@ struct MeterShared {
     /// RMS dBFS, as f32 bits, held a moment so speech reads steadily.
     level: AtomicU32,
     open: AtomicBool,
+    /// The sensitivity the gate is at, in dBFS, as f32 bits.
+    sensitivity: AtomicU32,
     stop: AtomicBool,
     failed: AtomicBool,
     playback_failed: AtomicBool,
@@ -947,21 +1356,95 @@ struct MeterShared {
     /// Why the system gives nothing, as it last said while the microphone
     /// was silent: 0 for no reason it knows, 1 muted, 2 at zero volume.
     system_mute: std::sync::atomic::AtomicU8,
+    /// What the mic test heard, for [`GateMeter::check`].
+    tested: Mutex<Tested>,
 }
 
-/// Why the mic test hears nothing, as Discord's notices say it.
+/// What the mic test found of the voice it heard, and what puts it right:
+/// the microphone's volume slider at `slider`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Silence {
-    /// Nothing at all from the device, for no reason BACKCORD can tell.
-    NoInput,
-    /// Muted in Windows' sound settings.
-    SystemMuted,
-    /// At zero volume in Windows' sound settings.
-    SystemZeroVolume,
-    /// It gave sound, then nothing at all, as a headset's mute switch
-    /// leaves it, while the system doesn't mute it.
-    HardwareMute,
+pub enum Check {
+    /// It distorts.
+    Loud {
+        slider: u32,
+    },
+    Quiet {
+        slider: u32,
+    },
+    /// The noise behind it is loud, and no suppressor is on.
+    Noisy,
+    Good,
 }
+
+/// The mic test's 10 ms blocks as they'd be sent: how many were speech and
+/// how many not, the sum of their levels in dBFS, and the speech that
+/// reached full scale.
+#[derive(Default)]
+struct Tested {
+    speech: (u32, f64),
+    noise: (u32, f64),
+    clipped: u32,
+}
+
+impl Tested {
+    /// A second of speech, or it says nothing.
+    const ENOUGH: u32 = 100;
+    /// A voice under this is quiet, and is brought to the second.
+    const QUIET: f64 = -36.0;
+    const AIM: f64 = -24.0;
+    /// Noise is heard over this, and less than this under the voice.
+    const NOISE: f64 = -55.0;
+    const MARGIN: f64 = 20.0;
+
+    fn note(&mut self, block: &[i16], speech: bool) {
+        let level = f64::from(decibels(block));
+        let (count, sum) = if speech {
+            self.clipped += u32::from(
+                block
+                    .iter()
+                    .any(|sample| sample.unsigned_abs() >= i16::MAX as u16),
+            );
+            &mut self.speech
+        } else {
+            &mut self.noise
+        };
+        *count += 1;
+        *sum += level;
+    }
+
+    /// With the microphone's `volume`, a gain, and whether noise may be
+    /// taken out that isn't yet.
+    fn check(&self, volume: f32, noise_left: bool) -> Option<Check> {
+        let mean = |(count, sum): (u32, f64)| sum / f64::from(count.max(1));
+        if self.speech.0 < Self::ENOUGH {
+            return None;
+        }
+        let slider = |db: f64| {
+            let gain = volume * 10f64.powf(db / 20.0) as f32;
+            (crate::volume::to_slider(gain).round() as u32).min(crate::volume::MOST)
+        };
+        let (speech, noise) = (mean(self.speech), mean(self.noise));
+        Some(if self.clipped * 50 > self.speech.0 {
+            Check::Loud {
+                slider: slider(-6.0),
+            }
+        } else if speech < Self::QUIET {
+            Check::Quiet {
+                slider: slider(Self::AIM - speech),
+            }
+        } else if noise_left
+            && self.noise.0 >= Self::ENOUGH
+            && noise > Self::NOISE
+            && noise > speech - Self::MARGIN
+        {
+            Check::Noisy
+        } else {
+            Check::Good
+        })
+    }
+}
+
+pub use crate::voice::Silence;
 
 /// Why a microphone gives nothing: none while it gives something
 /// (`no_input` false); the system's mute first, then the hardware's
@@ -990,12 +1473,14 @@ impl GateMeter {
         let shared = Arc::new(MeterShared {
             level: AtomicU32::new(f32::NEG_INFINITY.to_bits()),
             open: AtomicBool::new(false),
+            sensitivity: AtomicU32::new(crate::noise::sensitivity().to_bits()),
             stop: AtomicBool::new(false),
             failed: AtomicBool::new(!AVAILABLE),
             playback_failed: AtomicBool::new(false),
             silent_blocks: AtomicU32::new(0),
             heard: AtomicBool::new(false),
             system_mute: std::sync::atomic::AtomicU8::new(0),
+            tested: Mutex::default(),
         });
         if cfg!(feature = "test-fixtures") {
             return Self { shared };
@@ -1018,7 +1503,9 @@ impl GateMeter {
                         crate::audio_io::raise_thread_priority("mic-test");
                         // In stereo, so the test plays the microphone widened
                         // and panned as a call sends it.
-                        let mut output = crate::audio_io::Output::<i16>::open(
+                        // Speakers that are gone, or go, play on the default
+                        // ones.
+                        let mut output = LastingOutput::<i16>::open(
                             speaker.as_deref(),
                             "BACKCORD microphone test",
                             SAMPLE_RATE,
@@ -1046,7 +1533,7 @@ impl GateMeter {
                                         *out = (sample * 32768.0 * volume).clamp(-32768.0, 32767.0)
                                             as i16;
                                     }
-                                    output.write(&out)?;
+                                    output.write(&out);
                                 }
                                 Err(RecvTimeoutError::Timeout) => continue,
                                 Err(RecvTimeoutError::Disconnected) => break,
@@ -1084,6 +1571,24 @@ impl GateMeter {
         f32::from_bits(self.shared.level.load(Ordering::Relaxed))
     }
 
+    /// The sensitivity the gate is at, in dBFS: the one set, or the one it
+    /// finds from the room's noise.
+    pub fn sensitivity(&self) -> f32 {
+        f32::from_bits(self.shared.sensitivity.load(Ordering::Relaxed))
+    }
+
+    /// What the mic test says of the voice it heard: nothing before a
+    /// second of it.
+    pub fn check(&self) -> Option<Check> {
+        let noise_left =
+            crate::noise::chosen() == crate::noise::Suppressor::Off && !crate::studio::on();
+        self.shared
+            .tested
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .check(crate::volume::microphone(), noise_left)
+    }
+
     /// Whether the gate would be open, sending the microphone.
     pub fn sending(&self) -> bool {
         self.shared.open.load(Ordering::Relaxed)
@@ -1094,8 +1599,8 @@ impl GateMeter {
         self.shared.failed.load(Ordering::Relaxed)
     }
 
-    /// The speakers playing the microphone back couldn't open, or
-    /// stopped.
+    /// The speakers playing the microphone back couldn't open, nor the
+    /// default ones.
     pub fn playback_failed(&self) -> bool {
         self.shared.playback_failed.load(Ordering::Relaxed)
     }
@@ -1170,7 +1675,17 @@ struct Pace {
     times: u32,
     light: u32,
     most: Duration,
+    /// Blocks run lightly lately, halved each minute, and the blocks since
+    /// it was.
+    lately: u32,
+    since: u32,
 }
+
+/// Blocks run lightly in about a minute from which the suppressor is too
+/// much for this computer: 5 s of them.
+const STRUGGLING: u32 = 500;
+/// A minute of blocks.
+const MINUTE: u32 = 6000;
 
 impl Pace {
     /// Takes how long a block's read waited and how long its processing
@@ -1178,6 +1693,11 @@ impl Pace {
     /// found the buffer empty; one that doesn't took what had waited, and
     /// meanwhile the microphone went on.
     fn note(&mut self, read: Duration, took: Duration) -> bool {
+        self.since += 1;
+        if self.since >= MINUTE {
+            self.since = 0;
+            self.lately /= 2;
+        }
         self.waiting = if read >= Duration::from_millis(1) {
             took
         } else {
@@ -1204,8 +1724,14 @@ impl Pace {
         if self.behind {
             self.most = self.most.max(self.waiting);
             self.light += 1;
+            self.lately += 1;
         }
         self.behind
+    }
+
+    /// Whether it has fallen behind for long, lately.
+    fn struggling(&self) -> bool {
+        self.lately >= STRUGGLING
     }
 }
 
@@ -1215,11 +1741,14 @@ pub fn speakers(
     speaker: Option<&str>,
     reverse: SyncSender<Vec<i16>>,
 ) -> Result<(Speakers, SyncSender<Vec<i16>>)> {
+    crate::attenuation::plays_on(speaker);
     let speaker = speaker.map(str::to_owned);
     let (frames, queue) = mpsc::sync_channel::<Vec<i16>>(QUEUE);
     let (opened, result) = mpsc::sync_channel(1);
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = stop.clone();
+    let away = Arc::new(AtomicBool::new(false));
+    let gone = away.clone();
     thread::Builder::new()
         .name("backcord-discord-out".into())
         .spawn(move || {
@@ -1273,6 +1802,7 @@ pub fn speakers(
                     continue;
                 }
                 stream.write(&frame);
+                gone.store(stream.away(), Ordering::Relaxed);
                 if let Err(TrySendError::Full(frame) | TrySendError::Disconnected(frame)) =
                     reverse.try_send(frame)
                 {
@@ -1286,7 +1816,7 @@ pub fn speakers(
         .recv_timeout(Duration::from_secs(5))
         .map_err(|_| anyhow!("The speakers didn't open in time."))?
         .context("Could not open your speakers. Choose another device.")?;
-    Ok((Speakers { stop }, frames))
+    Ok((Speakers { stop, away }, frames))
 }
 
 /// The microphone's processing, block by block: the chosen suppressor
@@ -1303,12 +1833,15 @@ struct Processing {
     denoiser: Denoiser,
     volume: crate::mic_gain::MicGain,
     gate: Gate,
+    room_noise: RoomNoise,
     /// Sends instead of the gate in push-to-talk.
     talk: crate::push_to_talk::Talk,
     /// A local microphone test is audible without a transmit key.
     preview: bool,
     /// The last block's level as the gate heard it, in RMS dBFS.
     level: f32,
+    /// Which of the last pair's blocks the suppressor took for speech.
+    speech: [bool; PAIR],
     samples: [[f32; BLOCK]; PAIR],
     /// The blocks a pair sends, and how many of them each block of the pair
     /// sent.
@@ -1338,9 +1871,11 @@ impl Processing {
                 .unwrap_or_else(|| Denoiser::new(chosen, crate::noise::limit())),
             volume: crate::mic_gain::MicGain::default(),
             gate: Gate::default(),
+            room_noise: RoomNoise::default(),
             talk: crate::push_to_talk::Talk::default(),
             preview: false,
             level: f32::NEG_INFINITY,
+            speech: [false; PAIR],
             samples: [[0.0; BLOCK]; PAIR],
             sent: Vec::with_capacity(BEFORE_OPENING + PAIR),
             sent_by: [0; PAIR],
@@ -1446,6 +1981,7 @@ impl Processing {
         // The suppressor chosen takes out noise and tells the gate when you
         // speak; Off leaves the microphone as it came.
         let speech = self.denoiser.pair(&mut self.samples, sent, lightly);
+        self.speech = speech;
         // Then the echo, on what the suppressor left.
         for (block, samples) in blocks.iter_mut().zip(self.samples) {
             for (sample, value) in block.iter_mut().zip(samples.iter()) {
@@ -1479,6 +2015,9 @@ impl Processing {
                 *value = f32::from(*sample);
             }
         }
+        // Studio mode sends the microphone as it is, music too, which the
+        // room's noise would be taken from.
+        let automatic = crate::noise::automatic_sensitivity() && !crate::studio::on();
         self.gate.sensitivity = crate::noise::sensitivity();
         self.sent.clear();
         for (((block, samples), speech), sent_by) in blocks
@@ -1498,6 +2037,9 @@ impl Processing {
             }
             for value in samples.iter_mut() {
                 *value /= 32768.0;
+            }
+            if automatic {
+                self.gate.sensitivity = self.room_noise.sensitivity(level, speech);
             }
             let sent = match talking {
                 Some(sending) => self.gate.pass(samples, sending),
@@ -1549,6 +2091,13 @@ fn measure(
             for block in &blocks {
                 let _ = playback.try_send(*block);
             }
+            let mut tested = shared
+                .tested
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for (block, speech) in blocks.iter().zip(processing.speech) {
+                tested.note(block, speech);
+            }
         }
         // Why, asked before the silence shows.
         if silent == 0 {
@@ -1569,6 +2118,9 @@ fn measure(
         shown = processing.level.max(shown - 1.8);
         shared.level.store(shown.to_bits(), Ordering::Relaxed);
         shared
+            .sensitivity
+            .store(processing.gate.sensitivity.to_bits(), Ordering::Relaxed);
+        shared
             .open
             .store(processing.gate.is_open(), Ordering::Relaxed);
     }
@@ -1588,6 +2140,7 @@ pub fn capture(
     let (opened, result) = mpsc::sync_channel(1);
     let stop = Arc::new(AtomicBool::new(false));
     let talking = Arc::new(AtomicBool::new(false));
+    let trouble = Arc::new(Trouble::default());
     thread.start(CaptureRequest {
         microphone: microphone.map(str::to_owned),
         reverse,
@@ -1595,38 +2148,56 @@ pub fn capture(
         track: track.clone(),
         stop: stop.clone(),
         talking: talking.clone(),
+        trouble: trouble.clone(),
         opened,
     })?;
     result
         .recv_timeout(Duration::from_secs(5))
-        .map_err(|_| anyhow!("The microphone didn't open in time."))?
+        .map_err(|_| {
+            // It may have opened this very moment, its answer unread:
+            // nothing else would ever stop it.
+            stop.store(true, Ordering::Relaxed);
+            anyhow!("The microphone didn't open in time.")
+        })?
         .context("Could not open your microphone. Check permissions or choose another device.")?;
     Ok(Capture {
         stop,
         talking,
+        trouble,
         track,
     })
 }
 
 impl CaptureRequest {
-    /// Captures until stopped, with `denoiser` if it's the suppressor
-    /// chosen, and returns the one it used, or `denoiser` if the microphone
-    /// didn't open.
-    fn run(self, denoiser: Option<Denoiser>) -> Option<Denoiser> {
+    /// Captures until stopped, with what the capture before `carried`, its
+    /// suppressor if it's still the one chosen, and returns what this one
+    /// leaves, or `carried` if the microphone didn't open.
+    fn run(self, carried: Option<Carried>) -> Option<Carried> {
         let mut stream = match open_microphone(self.microphone.as_deref()) {
             // The caller gave up waiting: nothing would ever stop this capture.
             Ok(stream) if self.opened.send(Ok(())).is_err() => {
                 drop(stream);
-                return denoiser;
+                return carried;
             }
             Ok(stream) => stream,
             Err(error) => {
                 let _ = self.opened.send(Err(error));
-                return denoiser;
+                return carried;
             }
         };
         // The modules aren't Send, so they live on this thread.
+        let (denoiser, room_noise, returns) = match carried {
+            Some(carried) if carried.microphone == self.microphone => {
+                (Some(carried.denoiser), carried.room_noise, carried.returns)
+            }
+            carried => (
+                carried.map(|carried| carried.denoiser),
+                RoomNoise::default(),
+                0,
+            ),
+        };
         let mut processing = Processing::new(denoiser);
+        processing.room_noise = room_noise;
         // A capture that panicked holding the receiver leaves it as it was:
         // the next one takes it on rather than panicking too.
         let reverse = self
@@ -1640,6 +2211,10 @@ impl CaptureRequest {
         let mut blocks = [[0i16; BLOCK]; PAIR];
         let mut pace = Pace::default();
         let mut lightly = false;
+        let mut quiet = Quiet {
+            returns,
+            ..Quiet::default()
+        };
         while !self.stop.load(Ordering::Relaxed) {
             // Each block's read, and the time after it until the next read.
             let mut times = [(Duration::ZERO, Instant::now()); PAIR];
@@ -1652,7 +2227,17 @@ impl CaptureRequest {
                     recycle(played);
                 }
                 *time = (read - reading, read);
+                // Before the processing makes its own quiet.
+                let empty = block.iter().all(|sample| *sample == 0);
+                let why = quiet.note(empty, || {
+                    crate::audio_io::system_mute(self.microphone.as_deref())
+                });
+                let at = why.and_then(|why| SILENCES.iter().position(|one| *one == why));
+                self.trouble
+                    .silence
+                    .store(at.map_or(0, |at| at as u32 + 1), Ordering::Relaxed);
             }
+            self.trouble.away.store(stream.away(), Ordering::Relaxed);
             // What the track and the ring last showed, not the gate's own
             // state: the gate can close in the pair's second block while
             // that pair still sends the first, and going by it would skip
@@ -1670,6 +2255,9 @@ impl CaptureRequest {
             }
             // The gate sends while it's open.
             let open = !sent.is_empty();
+            if open {
+                crate::attenuation::spoke(true);
+            }
             if open != was_open {
                 self.talking.store(open, Ordering::Relaxed);
                 let _ = if open {
@@ -1686,10 +2274,20 @@ impl CaptureRequest {
             let [(first_read, first), (second_read, second)] = times;
             pace.note(first_read, second - first - second_read);
             lightly = pace.note(second_read, second.elapsed());
+            self.trouble.struggling.store(
+                pace.struggling()
+                    && processing.denoiser.suppressor() == crate::noise::Suppressor::DeepFilterNet,
+                Ordering::Relaxed,
+            );
         }
         self.talking.store(false, Ordering::Relaxed);
         let _ = self.track.pause();
-        Some(processing.denoiser)
+        Some(Carried {
+            microphone: self.microphone,
+            denoiser: processing.denoiser,
+            room_noise: processing.room_noise,
+            returns: quiet.returns,
+        })
     }
 }
 
@@ -1860,6 +2458,275 @@ mod tests {
         assert_eq!(silence(true, None, false), Some(Silence::NoInput));
     }
 
+    /// In a call it waits 5 s, asking the system why now and then, and 15 s
+    /// where the system knows nothing; a microphone with a noise gate of its
+    /// own is never taken for a muted one.
+    #[test]
+    fn a_calls_silent_microphone_says_why_after_a_while() {
+        use crate::audio_io::SystemMute;
+        let mut quiet = Quiet::default();
+        let mut asked = 0;
+        for _ in 1..CALL_SYSTEM {
+            assert_eq!(quiet.note(true, || None), None);
+        }
+        for _ in 0..ASK_EVERY {
+            let why = quiet.note(true, || {
+                asked += 1;
+                Some(SystemMute::Muted)
+            });
+            assert_eq!(why, Some(Silence::SystemMuted));
+        }
+        assert_eq!(asked, 1, "not on every block");
+        // Unmuted in Windows, and still nothing.
+        for _ in CALL_SYSTEM + ASK_EVERY..CALL_GUESS {
+            assert_eq!(quiet.note(true, || None), None);
+        }
+        assert_eq!(quiet.note(true, || None), Some(Silence::NoInput));
+        // It speaks, then its switch goes on.
+        assert_eq!(quiet.note(false, || None), None);
+        for _ in 1..CALL_GUESS {
+            assert_eq!(quiet.note(true, || None), None);
+        }
+        assert_eq!(quiet.note(true, || None), Some(Silence::HardwareMute));
+        assert_eq!(quiet.note(false, || None), None);
+        // One that gives nothing between words.
+        for _ in 0..GATED_TIMES {
+            for _ in 0..GATED_BLOCKS {
+                assert_eq!(quiet.note(true, || None), None);
+            }
+            assert_eq!(quiet.note(false, || None), None);
+        }
+        for _ in 0..2 * CALL_GUESS {
+            assert_eq!(quiet.note(true, || None), None);
+        }
+    }
+
+    /// The automatic sensitivity: as low as it goes in a quiet room, over a
+    /// fan's hum in a loud one, unmoved by speech, and back down soon after.
+    #[test]
+    fn the_automatic_sensitivity_follows_the_rooms_noise() {
+        let mut room = RoomNoise::default();
+        for _ in 0..100 {
+            assert_eq!(room.sensitivity(-100.0, false), AUTOMATIC_LOWEST);
+        }
+        for _ in 0..500 {
+            assert_eq!(room.sensitivity(-20.0, true), AUTOMATIC_LOWEST, "speech");
+        }
+        // A keystroke, 50 ms, hardly moves it.
+        for _ in 0..5 {
+            assert_eq!(room.sensitivity(-35.0, false), AUTOMATIC_LOWEST);
+        }
+        let mut found = 0.0;
+        for _ in 0..1000 {
+            found = room.sensitivity(-55.0, false);
+        }
+        assert!((found - (-55.0 + OVER_NOISE)).abs() < 1.0, "{found}");
+        for _ in 0..2000 {
+            found = room.sensitivity(-20.0, false);
+        }
+        assert_eq!(found, AUTOMATIC_HIGHEST, "never over a quiet voice");
+        for _ in 0..100 {
+            found = room.sensitivity(-100.0, false);
+        }
+        assert_eq!(found, AUTOMATIC_LOWEST);
+    }
+
+    /// The mic test's words: nothing before enough speech, then what's
+    /// wrong and the slider that puts it right.
+    #[test]
+    fn the_mic_test_says_whats_wrong_with_a_voice() {
+        // Square waves: their level is their height.
+        let block = |db: f32| [(10f32.powf(db / 20.0) * 32768.0).min(32767.0) as i16; BLOCK];
+        let heard = |speech: f32, noise: f32| {
+            let mut tested = Tested::default();
+            for _ in 0..200 {
+                tested.note(&block(speech), true);
+                tested.note(&block(noise), false);
+            }
+            tested
+        };
+        assert_eq!(Tested::default().check(1.0, true), None);
+        assert_eq!(heard(-24.0, -70.0).check(1.0, true), Some(Check::Good));
+        assert_eq!(heard(-24.0, -35.0).check(1.0, true), Some(Check::Noisy));
+        assert_eq!(heard(-24.0, -35.0).check(1.0, false), Some(Check::Good));
+        let Some(Check::Loud { slider }) = heard(0.0, -70.0).check(1.0, true) else {
+            panic!("it distorts");
+        };
+        assert!(slider < 100);
+        let Some(Check::Quiet { slider }) = heard(-40.0, -70.0).check(1.0, true) else {
+            panic!("it's quiet");
+        };
+        assert!(slider > 200 && slider <= crate::volume::MOST);
+    }
+
+    /// Two people, one quiet and one loud, come closer, slowly and only so
+    /// far; a pause changes neither.
+    #[test]
+    fn voices_are_evened_out_slowly_and_only_so_far() {
+        let frame = |db: f32| vec![(10f32.powf(db / 20.0) * 32768.0) as i16; FRAME_SAMPLES];
+        let (mut quiet, mut loud) = (Leveler::default(), Leveler::default());
+        assert_eq!(quiet.next(&frame(-40.0)), 1.0, "as it comes at first");
+        for _ in 0..50 {
+            quiet.next(&frame(-40.0));
+        }
+        assert!(quiet.gain > 0.0 && quiet.gain < 2.0, "slowly");
+        for _ in 0..500 {
+            quiet.next(&frame(-40.0));
+            loud.next(&frame(-10.0));
+        }
+        assert!((quiet.gain - Leveler::MOST).abs() < 0.1);
+        assert!((loud.gain + Leveler::MOST).abs() < 0.1);
+        let level = quiet.level;
+        for _ in 0..500 {
+            quiet.next(&frame(-80.0));
+        }
+        assert_eq!(quiet.level, level);
+    }
+
+    /// Someone quiet: the "s" and the breaths between their vowels aren't
+    /// taken for the room's noise, which would then cut the vowels.
+    #[test]
+    fn the_automatic_sensitivity_never_rises_over_a_quiet_talker() {
+        let mut room = RoomNoise::default();
+        let mut gate = Gate::default();
+        let block = [0.0; BLOCK];
+        for word in 0..200 {
+            for at in 0..30 {
+                let speech = at < 20;
+                let level = if speech { -50.0 } else { -42.0 };
+                gate.sensitivity = room.sensitivity(level, speech);
+                assert_eq!(gate.sensitivity, AUTOMATIC_LOWEST);
+                gate.block(&block, level, speech);
+            }
+            assert!(word == 0 || gate.is_open(), "word {word}");
+        }
+    }
+
+    /// Music isn't speech: at a sensitivity that stays, as studio mode has
+    /// it, it's sent for as long as it plays, where the room's noise, found
+    /// from it, would shut the gate.
+    #[test]
+    fn music_passes_a_sensitivity_that_stays() {
+        let block = [0.0; BLOCK];
+        let open_after = |automatic: bool| {
+            let (mut room, mut gate) = (RoomNoise::default(), Gate::default());
+            for _ in 0..1000 {
+                if automatic {
+                    gate.sensitivity = room.sensitivity(-25.0, false);
+                }
+                gate.block(&block, -25.0, false);
+            }
+            gate.is_open()
+        };
+        assert!(open_after(false));
+        assert!(!open_after(true));
+    }
+
+    #[test]
+    fn a_suppressor_behind_for_seconds_in_a_minute_is_too_much() {
+        let mut pace = Pace::default();
+        // One hiccup isn't.
+        pace.note(5 * MS, 60 * MS);
+        while pace.note(Duration::ZERO, MS) {}
+        assert!(!pace.struggling());
+        for _ in 0..2 * STRUGGLING {
+            pace.note(Duration::ZERO, 12 * MS);
+        }
+        assert!(pace.struggling());
+        // Caught up, it's forgotten after a few minutes.
+        for _ in 0..3 * MINUTE {
+            pace.note(7 * MS, 3 * MS);
+        }
+        assert!(!pace.struggling());
+    }
+
+    /// [`super::mix`] with everyone's volume where it was.
+    fn mix(
+        voices: &[(u64, &[i16])],
+        volume: impl Fn(u64) -> f32,
+        effects: Option<(Chosen, &mut VoiceEffects)>,
+        sounds: &mut Vec<Playing>,
+        speakers: f32,
+        out: &mut [i16],
+    ) {
+        let steady = |user| Ramp::steady(volume(user));
+        super::mix(voices, steady, effects, sounds, speakers, out);
+    }
+
+    #[test]
+    fn a_volume_moves_without_a_step_and_0_is_silent() {
+        let voice = vec![10_000i16; FRAME_SAMPLES];
+        let mut gains = Gains::default();
+        let mut frame = |volume: f32| {
+            gains.follow([(7, volume)].into_iter());
+            let mut out = vec![1i16; FRAME_SAMPLES];
+            super::mix(
+                &[(7, &voice)],
+                |user| gains.ramp(user),
+                None,
+                &mut Vec::new(),
+                1.0,
+                &mut out,
+            );
+            out
+        };
+        let step = |out: &[i16]| {
+            out.chunks_exact(2)
+                .map(|pair| i32::from(pair[0]))
+                .collect::<Vec<_>>()
+                .windows(2)
+                .map(|two| (two[1] - two[0]).abs())
+                .max()
+                .unwrap_or(0)
+        };
+        assert!(frame(1.0).iter().all(|sample| *sample == 10_000), "100%");
+        let down = frame(0.0);
+        assert!(down[0] > 9_900, "from where it was: {}", down[0]);
+        assert!(down[RAMP * 2..].iter().all(|sample| *sample == 0));
+        assert!(step(&down) < 20, "no click");
+        assert!(frame(0.0).iter().all(|sample| *sample == 0), "silent");
+        let up = frame(2.0);
+        assert!(up[0] < 100 && up[FRAME_SAMPLES - 1] == 20_000, "back");
+        assert!(step(&up) < 40);
+        let most = frame(crate::volume::from_slider(400.0));
+        assert_eq!(most[FRAME_SAMPLES - 1], i16::MAX, "held at full scale");
+        assert!(most.iter().all(|sample| *sample > 0), "never wraps round");
+    }
+
+    #[test]
+    fn someone_turned_to_0_while_quiet_is_silent_from_their_first_word() {
+        let mut gains = Gains::default();
+        gains.follow([(7, 1.0), (8, 1.0)].into_iter());
+        // 7 stops talking, and is turned to 0 meanwhile.
+        gains.follow([(8, 1.0)].into_iter());
+        gains.follow([(7, 0.0), (8, 0.5)].into_iter());
+        assert!(gains.ramp(7).silent());
+        assert_eq!(gains.ramp(8), Ramp { from: 1.0, to: 0.5 });
+        assert!(gains.ramp(9).silent(), "not in the call");
+    }
+
+    #[test]
+    fn a_limited_voice_leaves_nothing_behind_at_0() {
+        let voice = vec![10_000i16; FRAME_SAMPLES];
+        let chosen = Chosen {
+            limit: Some(0.5),
+            ..Chosen::default()
+        };
+        let mut effects = VoiceEffects::default();
+        let mut out = vec![0i16; FRAME_SAMPLES];
+        for ramp in [Ramp::steady(1.0), Ramp { from: 1.0, to: 0.0 }] {
+            super::mix(
+                &[(7, &voice)],
+                |_| ramp,
+                Some((chosen, &mut effects)),
+                &mut Vec::new(),
+                1.0,
+                &mut out,
+            );
+        }
+        assert_eq!(out[FRAME_SAMPLES - 1], 0, "down before the frame ends");
+    }
+
     #[test]
     fn mixing_adds_voices_and_clips() {
         let loud = vec![30_000i16; FRAME * 2];
@@ -1912,6 +2779,8 @@ mod tests {
             samples: vec![30_000; FRAME_SAMPLES],
             at: 0,
             volume: 1.0,
+            turn: None,
+            gain: None,
         }];
         mix(
             &[],
@@ -1939,6 +2808,7 @@ mod tests {
             deess: true,
             denoise: false,
             denoise_low_latency: false,
+            level: false,
             limit: Some(10f32.powf(-20.0 / 20.0)),
         };
         let mut effects = VoiceEffects::default();
@@ -2002,6 +2872,8 @@ mod tests {
             samples: vec![4000; FRAME_SAMPLES * 3 / 2],
             at: 0,
             volume: 0.5,
+            turn: None,
+            gain: None,
         }];
         let quiet = vec![100i16; FRAME_SAMPLES];
         let mut out = vec![0i16; FRAME_SAMPLES];

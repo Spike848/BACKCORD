@@ -17,6 +17,7 @@ use super::{
     Drop, Event as SettingsEvent, Page, Settings,
     theme_parts::{Area, PARTS, part},
     theme_preview::{self, Glimpse},
+    theme_reads,
 };
 use crate::{
     app::Message,
@@ -138,6 +139,9 @@ pub enum Event {
     Colour(usize, String),
     /// A colour's swatch clicked: its palette opens, or, for none, closes.
     Pick(Option<usize>),
+    /// Make it readable: a text's colour moved till it reads on every
+    /// ground it's written on.
+    Readable(usize),
     /// The open palette's pad moved.
     Hsv(Hsv),
     Dark(bool),
@@ -158,13 +162,14 @@ pub enum Event {
     QuickPick(Option<usize>),
     QuickHsv(Hsv),
     QuickCode(String),
+    /// Match Windows' light or dark, turned on or off.
+    MatchSystem(bool),
+    /// Color themes: a tile, or Customize your theme's.
+    Blend(super::colour_themes::Event),
     /// A section's More options opened or closed, by its bit.
     More(u8),
     /// A section's Reset: its settings as they first were.
     Reset(Part),
-    /// Tab or Shift+Tab: the next or the one before of the page's fields
-    /// (the sliders' values, the colours' codes) takes the keys.
-    Focus(bool),
     /// A beat while the preview of what's changed shows: it goes once
     /// nothing has changed for `theme_preview::LINGER`.
     Linger,
@@ -288,12 +293,14 @@ impl Settings {
             Event::Import => return import_theme(),
             Event::Export => return export_theme(cx),
             Event::Imported(text) => return self.imported_theme(text, cx),
+            Event::Blend(event) => self.blend_event(event, cx),
             // A built-in theme looks as it was made: the rest of Themes
             // goes back to how it first was, or to the theme's own look.
             Event::Choose(id) if palette::find(&id).is_some() => {
                 // A colour palette left open belongs to the theme before.
                 self.quick = None;
-                choose(cx, &id);
+                self.neon_hex = None;
+                choose_plain(cx, &id);
                 reset_look(
                     cx,
                     palette::find(&id)
@@ -307,9 +314,17 @@ impl Settings {
                     self.theme_note = note;
                 }
             }
-            Event::Focus(true) => return iced::widget::operation::focus_next(),
-            Event::Focus(false) => return iced::widget::operation::focus_previous(),
-            event => self.theme_change(event, cx),
+            event => {
+                let had = cx.layout.prefs.defaults;
+                let pictured = crate::backdrop::built_in(&cx.layout.prefs);
+                let own = cx.themes.custom.len();
+                self.theme_change(event, cx);
+                // A theme of the person's own made and chosen just now
+                // looks as the one it was made in, which is let go of.
+                if cx.themes.custom.len() > own && cx.layout.prefs.defaults != had {
+                    return keep_look(cx, had, pictured);
+                }
+            }
         }
         iced::Task::none()
     }
@@ -334,7 +349,9 @@ impl Settings {
                 Pref::IslandInk(_) => Glimpse::Island(7),
                 _ => return None,
             },
-            SettingsEvent::Theme(Event::Colour(index, _)) => Glimpse::Colour(*index),
+            SettingsEvent::Theme(Event::Colour(index, _) | Event::Readable(index)) => {
+                Glimpse::Colour(*index)
+            }
             SettingsEvent::Theme(Event::Hsv(_)) => Glimpse::Colour(self.editor.as_ref()?.picking?),
             SettingsEvent::Theme(Event::QuickHsv(_) | Event::QuickCode(_)) => {
                 Glimpse::Colour(self.quick.as_ref()?.0)
@@ -394,7 +411,7 @@ impl Settings {
             cx.themes.custom.push(theme);
         }
         cx.keep("custom_themes", &cx.themes.custom);
-        choose(cx, &last);
+        choose_plain(cx, &last);
         self.theme_note = Some(format!(
             "{} {}",
             backcord_iced_kit::i18n::tr("Theme imported:"),
@@ -414,6 +431,17 @@ impl Settings {
             prefs.neon_glow = Some(percent);
             backcord_iced_kit::style::set_glow(percent);
             cx.keep("neon_glow", percent);
+        }
+        let prefs = &mut cx.layout.prefs;
+        if let Some(on) = look.get("neon_icons").and_then(serde_json::Value::as_bool) {
+            prefs.neon_icons = Some(on);
+            cx.keep("neon_icons", on);
+        }
+        let prefs = &mut cx.layout.prefs;
+        if let Some(value) = number("neon_icons_glow") {
+            let percent = value.min(100) as u8;
+            prefs.neon_icons_glow = Some(percent);
+            cx.keep("neon_icons_glow", percent);
         }
         let prefs = &mut cx.layout.prefs;
         if let Some(value) = number("corners") {
@@ -438,7 +466,7 @@ impl Settings {
             | Event::Imported(_)
             | Event::Export
             | Event::Exported(_)
-            | Event::Focus(_) => {}
+            | Event::Blend(_) => {}
             Event::Linger => {
                 if self
                     .glimpse
@@ -447,11 +475,27 @@ impl Settings {
                     self.glimpse = None;
                 }
             }
+            Event::MatchSystem(on) => {
+                cx.layout.prefs.theme_system = Some(on);
+                // Asked again from the start, so it shows at once.
+                cx.layout.prefs.theme_system_dark = None;
+                cx.keep("theme_system", on);
+                let next = crate::desktop::desktop().dark_apps().and_then(|dark| {
+                    crate::system_theme::turn(&mut cx.layout.prefs, cx.themes, dark)
+                });
+                for (key, value) in crate::system_theme::kept(&cx.layout.prefs) {
+                    cx.keep(key, value);
+                }
+                if let Some(id) = next {
+                    self.quick = None;
+                    choose(cx, &id);
+                }
+            }
             Event::More(bit) => self.more ^= bit,
             Event::Reset(part) => self.reset(part, cx),
             Event::Choose(id) => {
                 self.quick = None;
-                choose(cx, &id);
+                choose_plain(cx, &id);
             }
             Event::New => self.new_theme(cx),
             Event::Edit(id) => {
@@ -500,6 +544,23 @@ impl Settings {
                         editor.hsv = rgb_hsv(colour.rgb_part());
                     }
                     editor.edit(index, text)
+                });
+                if changed {
+                    self.show_edited(cx);
+                }
+            }
+            Event::Readable(index) => {
+                let changed = self.editor.as_mut().is_some_and(|editor| {
+                    let readable = palette::Theme::NAMES
+                        .get(index)
+                        .and_then(|name| theme_reads::readable(&editor.theme, name));
+                    let Some(colour) = readable else {
+                        return false;
+                    };
+                    if editor.picking == Some(index) {
+                        editor.hsv = rgb_hsv(colour.rgb_part());
+                    }
+                    editor.edit(index, palette::hex(colour))
                 });
                 if changed {
                     self.show_edited(cx);
@@ -610,34 +671,17 @@ impl Settings {
                 let prefs = &mut cx.layout.prefs;
                 prefs.neon_glow = look.neon_glow;
                 prefs.phoenix_animations = None;
+                prefs.menu_motion = None;
                 prefs.avatar_glow = None;
-                prefs.flaming_buttons = None;
-                prefs.neon_icons = None;
-                prefs.neon_icons_glow = None;
-                prefs.avatar_neon = None;
-                prefs.avatar_neon_mono = None;
-                prefs.avatar_neon_glow = None;
-                prefs.avatar_neon_colour = None;
-                prefs.neon_icons_mono = None;
-                prefs.neon_icons_colour = None;
                 self.neon_hex = None;
-                backcord_iced_kit::style::set_glow(
-                    look.neon_glow
-                        .unwrap_or(backcord_iced_kit::style::DEFAULT_GLOW),
-                );
+                backcord_iced_kit::style::set_glow(prefs.ring_glow());
                 backcord_iced_kit::widgets::motion::set_phoenix(true);
+                backcord_iced_kit::widgets::motion::set_menus(true);
                 cx.keep("neon_glow", look.neon_glow);
                 cx.keep("phoenix_animations", serde_json::Value::Null);
+                cx.keep("menu_motion", serde_json::Value::Null);
                 cx.keep("avatar_glow", serde_json::Value::Null);
-                cx.keep("flaming_buttons", serde_json::Value::Null);
-                cx.keep("neon_icons", serde_json::Value::Null);
-                cx.keep("neon_icons_glow", serde_json::Value::Null);
-                cx.keep("avatar_neon", serde_json::Value::Null);
-                cx.keep("avatar_neon_mono", serde_json::Value::Null);
-                cx.keep("avatar_neon_glow", serde_json::Value::Null);
-                cx.keep("avatar_neon_colour", serde_json::Value::Null);
-                cx.keep("neon_icons_mono", serde_json::Value::Null);
-                cx.keep("neon_icons_colour", serde_json::Value::Null);
+                reset_lights(cx);
             }
             Part::Window => reset_window(cx),
         }
@@ -726,7 +770,7 @@ impl Settings {
             }
         };
         cx.keep("custom_themes", &cx.themes.custom);
-        choose(cx, &id);
+        choose_plain(cx, &id);
     }
 
     /// Closes the editor and shows the theme from before it opened.
@@ -853,6 +897,13 @@ fn export_theme(cx: &Cx<'_>) -> iced::Task<Message> {
     )
 }
 
+/// [`choose`] for a theme the person picked to look at: in a color theme's
+/// place, which goes.
+fn choose_plain(cx: &mut Cx<'_>, id: &str) {
+    crate::colour_theme::clear(&mut cx.layout.prefs, cx.client.root());
+    choose(cx, id);
+}
+
 /// Chooses the theme `id` and keeps the choice, if there's such a theme:
 /// the window shows it.
 fn choose(cx: &mut Cx<'_>, id: &str) {
@@ -860,7 +911,34 @@ fn choose(cx: &mut Cx<'_>, id: &str) {
         return;
     };
     cx.themes.choose(cx.client.root(), &theme.id);
+    // At once, for what's put back after it.
+    cx.layout.prefs.take_theme(cx.themes.chosen_id());
     cx.request(Request::Changed(Shown::Theme));
+}
+
+/// Keeps what `had`, the look of the theme left, showed for the settings
+/// never set as the person's own, its background (when `pictured`) as a
+/// file of theirs.
+fn keep_look(cx: &mut Cx<'_>, had: palette::Defaults, pictured: bool) -> iced::Task<Message> {
+    let prefs = &mut cx.layout.prefs;
+    prefs.neon_glow = prefs.neon_glow.or(had.neon_glow);
+    prefs.neon_icons = prefs.neon_icons.or(had.neon_icons.then_some(true));
+    prefs.neon_icons_glow = prefs.neon_icons_glow.or(had.neon_icons_glow);
+    prefs.backdrop_opacity = prefs.backdrop_opacity.or(had.backdrop_opacity);
+    backcord_iced_kit::style::set_glow(prefs.ring_glow());
+    let prefs = &cx.layout.prefs;
+    cx.keep("neon_glow", prefs.neon_glow);
+    cx.keep("neon_icons", prefs.neon_icons);
+    cx.keep("neon_icons_glow", prefs.neon_icons_glow);
+    cx.keep("backdrop_opacity", prefs.backdrop_opacity);
+    if pictured {
+        return crate::backdrop::keep_built_in(
+            cx.client.root(),
+            cx.themes.chosen_id(),
+            (prefs.backdrop_x, prefs.backdrop_y),
+        );
+    }
+    iced::Task::none()
 }
 
 /// Themes' sliders and the Dynamic Island's look back to how they first
@@ -870,17 +948,10 @@ fn choose(cx: &mut Cx<'_>, id: &str) {
 fn reset_look(cx: &mut Cx<'_>, look: palette::Look) {
     reset_shapes(cx);
     reset_window(cx);
+    reset_lights(cx);
     cx.layout.prefs.neon_glow = look.neon_glow;
-    match look.neon_glow {
-        Some(percent) => {
-            backcord_iced_kit::style::set_glow(percent);
-            cx.keep("neon_glow", percent);
-        }
-        None => {
-            backcord_iced_kit::style::set_glow(backcord_iced_kit::style::DEFAULT_GLOW);
-            cx.keep("neon_glow", serde_json::Value::Null);
-        }
-    }
+    backcord_iced_kit::style::set_glow(cx.layout.prefs.ring_glow());
+    cx.keep("neon_glow", look.neon_glow);
     let prefs = &mut cx.layout.prefs;
     if let Some(percent) = look.corners {
         prefs.corners = Some(percent);
@@ -892,6 +963,34 @@ fn reset_look(cx: &mut Cx<'_>, look: palette::Look) {
         prefs.round = Some(percent);
         crate::set_rounds(u32::from(percent));
         cx.keep("round", percent);
+    }
+}
+
+/// Flaming buttons, Neon icons and text and Avatar neon as they first
+/// were, or as the theme chosen has them.
+fn reset_lights(cx: &mut Cx<'_>) {
+    let prefs = &mut cx.layout.prefs;
+    prefs.flaming_buttons = None;
+    prefs.neon_icons = None;
+    prefs.neon_icons_glow = None;
+    prefs.neon_icons_mono = None;
+    prefs.neon_icons_colour = None;
+    prefs.avatar_neon = None;
+    prefs.avatar_neon_glow = None;
+    prefs.avatar_neon_mono = None;
+    prefs.avatar_neon_colour = None;
+    for key in [
+        "flaming_buttons",
+        "neon_icons",
+        "neon_icons_glow",
+        "neon_icons_mono",
+        "neon_icons_colour",
+        "avatar_neon",
+        "avatar_neon_glow",
+        "avatar_neon_mono",
+        "avatar_neon_colour",
+    ] {
+        cx.keep(key, serde_json::Value::Null);
     }
 }
 
@@ -978,7 +1077,7 @@ impl<'a> Page<'a> {
         if settings.section() == super::Section::Appearance {
             // The tiles and their buttons: Appearance only, not Performance,
             // which shares the rest of this page.
-            let tiles = self.theme_tiles();
+            let tiles = self.theme_tiles(false);
             let tiles: Element<'a, Message> = match &settings.theme_note {
                 Some(note) => column![
                     tiles,
@@ -1023,6 +1122,18 @@ impl<'a> Page<'a> {
             .spacing(8);
             let tr = backcord_iced_kit::i18n::tr;
             let mut chooser = vec![theme_buttons.into(), tiles];
+            if crate::system_theme::offered() {
+                let on = prefs.theme_system == Some(true);
+                chooser.push(
+                    switch(
+                        tr("Match Windows' light or dark"),
+                        on,
+                        Some(theme_message(Event::MatchSystem(!on))),
+                    )
+                    .description(tr("When Windows turns light or dark, BACKCORD shows the light or the dark theme you last used. Auto Theme Switcher goes before it."))
+                    .view(self.cx.look),
+                );
+            }
             // Black Glass chosen in a window made solid: drawn solid until
             // a restart makes the window see-through (`mq10.rs`).
             // Black Glass's own glass, while it's the theme (or a copy).
@@ -1056,6 +1167,23 @@ impl<'a> Page<'a> {
                     tr("Choose a look. A built-in theme also puts the settings below back as it was made."),
                     None,
                     chooser,
+                    None,
+                ),
+                self.section(
+                    tr("Default Discord themes"),
+                    tr("The looks Discord itself comes with."),
+                    None,
+                    vec![self.theme_tiles(true)],
+                    None,
+                ),
+                self.section(
+                    tr("Color themes"),
+                    tr("A blend of colors under the whole window, over the theme you chose. Only here: Discord isn't told."),
+                    Some((
+                        theme_message(Event::Blend(super::colour_themes::Event::Clear)),
+                        crate::colour_theme::on(prefs),
+                    )),
+                    vec![self.blend_tiles()],
                     None,
                 ),
                 self.quick_colours(),
@@ -1166,7 +1294,7 @@ impl<'a> Page<'a> {
                 ),
                 profile(
                     backcord_iced_kit::i18n::tr("Animate decorations and nameplates"),
-                    backcord_iced_kit::i18n::tr("They play when pointed at, as in Discord. Off, they hold still."),
+                    backcord_iced_kit::i18n::tr("They play for as long as they're in sight. Off, they hold still."),
                     cosmetics.moving,
                     Cosmetic::Moving,
                 ),
@@ -1332,7 +1460,8 @@ impl<'a> Page<'a> {
         .into()
     }
 
-    /// Glow and motion: Phoenix animations, the neon rings' intensity,
+    /// Glow and motion: Phoenix animations, Animate menus and pages, the
+    /// neon rings' intensity,
     /// Speaking lights in profile colours and Flaming buttons.
     fn glow_section(self) -> Element<'a, Message> {
         let prefs = &self.cx.layout.prefs;
@@ -1342,6 +1471,7 @@ impl<'a> Page<'a> {
             .unwrap_or_default();
         let changed = prefs.neon_glow != look.neon_glow
             || prefs.phoenix_animations.is_some()
+            || prefs.menu_motion.is_some()
             || prefs.avatar_glow.is_some()
             || prefs.flaming_buttons.is_some()
             || prefs.neon_icons.is_some()
@@ -1360,6 +1490,7 @@ impl<'a> Page<'a> {
             Some((theme_message(Event::Reset(Part::Glow)), changed)),
             vec![
                 self.phoenix_switch(),
+                self.menu_motion_switch(),
                 self.glimpsed(Glimpse::Neon, self.neon_glow_slider()),
                 self.avatar_glow_switch(),
                 self.flaming_switch(),
@@ -1440,15 +1571,22 @@ impl<'a> Page<'a> {
         )
     }
 
-    /// The themes as tiles, as many 150 px or wider across as fit.
-    fn theme_tiles(self) -> Element<'a, Message> {
+    /// The themes as tiles, as many 150 px or wider across as fit:
+    /// Discord's own, or the others with the person's.
+    fn theme_tiles(self, discords: bool) -> Element<'a, Message> {
         iced::widget::responsive(move |size| {
             let columns = ((size.width + TILE_GAP) / (TILE + TILE_GAP))
                 .floor()
                 .max(1.0) as usize;
             let width = (size.width - (columns - 1) as f32 * TILE_GAP) / columns as f32;
+            let own: &[Custom] = if discords {
+                &[]
+            } else {
+                &self.cx.themes.custom
+            };
             let cards: Vec<Card> = palette::BUILT_IN
                 .iter()
+                .filter(|built_in| palette::DISCORDS.contains(&built_in.id) == discords)
                 .map(|built_in| Card {
                     id: built_in.id.to_owned(),
                     name: built_in.name.to_owned(),
@@ -1457,7 +1595,7 @@ impl<'a> Page<'a> {
                     palette: built_in.theme,
                 })
                 // The person's own after them, each with its pencil.
-                .chain(self.cx.themes.custom.iter().map(|custom| Card {
+                .chain(own.iter().map(|custom| Card {
                     id: custom.id.clone(),
                     name: custom.name.clone(),
                     description: None,
@@ -1495,12 +1633,13 @@ impl<'a> Page<'a> {
         let current = self.cx.themes.chosen_id() == id;
         let preview = preview(palette, width - 16.0);
         let mut label = row![
-            text(name.to_owned())
-                .size(14)
-                .font(if current { BOLD } else { MEDIUM })
-                .color(if current { theme.text } else { theme.secondary })
-                .wrapping(text::Wrapping::None)
-                .width(Length::Fill)
+            container(
+                crate::elide::elide(name.to_owned())
+                    .size(14)
+                    .font(if current { BOLD } else { MEDIUM })
+                    .color(if current { theme.text } else { theme.secondary })
+            )
+            .width(Length::Fill)
         ]
         .spacing(6)
         .align_y(Alignment::Center)
@@ -1676,10 +1815,7 @@ impl<'a> Page<'a> {
     /// from, Dark, each colour's field, and Delete for a saved one.
     fn editor_view(self, editor: &'a Editor, starts_open: bool) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
-        let mut parts = vec![form::title(
-            theme,
-            backcord_iced_kit::i18n::tr("Appearance"),
-        )];
+        let mut parts = vec![form::title(theme, backcord_iced_kit::i18n::tr("Themes"))];
         parts.extend([form::group([
             form::heading(
                 theme,
@@ -1809,10 +1945,42 @@ impl<'a> Page<'a> {
                     theme_message(Event::Pick(None)),
                 );
                 group.push(self.glimpsed(Glimpse::Colour(index), row));
+                group.extend(self.reads(editor, part.name, index));
             }
             parts.push(form::group(group));
         }
         form::page(parts)
+    }
+
+    /// Under a text's colour in the editor, how well it reads where it does
+    /// worst; too faint there, Make it readable.
+    fn reads(self, editor: &Editor, name: &str, index: usize) -> Option<Element<'a, Message>> {
+        let theme = self.cx.look.theme;
+        let (ground, ratio) = theme_reads::worst(&editor.theme, name)?;
+        let ground = part(ground)?.label;
+        // Rounded down, so one that isn't enough never says 4.5.
+        let ratio = (ratio * 10.0).floor() / 10.0;
+        if theme_reads::reads(ratio) {
+            return Some(form::note(
+                theme,
+                backcord_iced_kit::i18n::t(format!("Contrast {ratio:.1}:1 at least.")),
+            ));
+        }
+        Some(form::beside(
+            form::note_in(
+                backcord_iced_kit::i18n::t(format!(
+                    "Hard to read on “{ground}”: contrast {ratio:.1}:1, where 4.5:1 reads well."
+                )),
+                theme.danger_text,
+            ),
+            action(
+                theme,
+                backcord_iced_kit::i18n::tr("Make it readable"),
+                Kind::Plain,
+                Some(theme_message(Event::Readable(index))),
+            )
+            .small(),
+        ))
     }
 }
 
@@ -2084,13 +2252,7 @@ impl<'a> Page<'a> {
     /// the speaking rings and the call's speaking tiles is, 0 for none.
     pub(super) fn neon_glow_slider(self) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
-        let value = u32::from(
-            self.cx
-                .layout
-                .prefs
-                .neon_glow
-                .unwrap_or(backcord_iced_kit::style::DEFAULT_GLOW),
-        );
+        let value = u32::from(self.cx.layout.prefs.ring_glow());
         let pref = |value, done| {
             Message::Settings(SettingsEvent::Pref(super::pages::Pref::NeonGlow(
                 value, done,
@@ -2274,7 +2436,21 @@ impl<'a> Page<'a> {
                 super::pages::Pref::PhoenixAnimations(!on),
             ))),
         )
-        .description(backcord_iced_kit::i18n::tr("Popups, Settings and the server list's pill move with the timings of Discord's Phoenix client. Off, BACKCORD's own. Not shown in the preview."))
+        .description(backcord_iced_kit::i18n::tr("Popups and Settings move with the timings of Discord's Phoenix client, and the server list as its own does. Off, BACKCORD's own. Not shown in the preview."))
+        .view(self.cx.look)
+    }
+
+    /// Glow and motion's "Animate menus and pages", on unless turned off.
+    fn menu_motion_switch(self) -> Element<'a, Message> {
+        let on = self.cx.layout.prefs.menu_motion.unwrap_or(true);
+        switch(
+            backcord_iced_kit::i18n::tr("Animate menus and pages"),
+            on,
+            Some(Message::Settings(SettingsEvent::Pref(
+                super::pages::Pref::MenuMotion(!on),
+            ))),
+        )
+        .description(backcord_iced_kit::i18n::tr("Right-click menus, dropdown lists, tooltips and Settings' pages come in with a move of about a tenth of a second. They can be clicked from the first frame."))
         .view(self.cx.look)
     }
 
@@ -2304,7 +2480,7 @@ impl<'a> Page<'a> {
                 super::pages::Pref::AvatarGlow(!on),
             ))),
         )
-        .description(backcord_iced_kit::i18n::tr("The green ring and edge of those speaking take their profile's gradient or colour, with neon light."))
+        .description(backcord_iced_kit::i18n::tr("The ring and edge of those speaking take their profile's gradient or colour, with neon light."))
         .view(self.cx.look)
     }
 
@@ -2329,7 +2505,7 @@ impl<'a> Page<'a> {
     /// it's on.
     fn neon_icons_switch(self) -> Element<'a, Message> {
         let prefs = &self.cx.layout.prefs;
-        let on = prefs.neon_icons.unwrap_or(false);
+        let on = prefs.neon_icons_on();
         let toggle = switch(
             backcord_iced_kit::i18n::tr("Neon icons and text"),
             on,
@@ -2342,7 +2518,7 @@ impl<'a> Page<'a> {
         if !on {
             return toggle;
         }
-        let value = u32::from(prefs.neon_icons_glow.unwrap_or(crate::pictures::NEON_ICONS));
+        let value = u32::from(prefs.neon_icons_level());
         let pref = |value, done| {
             Message::Settings(SettingsEvent::Pref(super::pages::Pref::NeonIconsGlow(
                 value, done,

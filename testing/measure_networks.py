@@ -11,7 +11,7 @@ Each profile opens #general, warms up, samples BACKCORD's process while idle, th
 samples again while Bob posts a message every 2 s in the open channel. Voice
 isn't measured: the fake Discord has no voice server.
 
-Start the local stack (scripts/test-stack up). Copy target/measure/backcord, built
+Start the local stack (scripts/test-stack up). Copy target/measure/BACKCORD, built
 with each feature set, into --builds (target/networks) as backcord-matrix,
 backcord-discord and backcord-combined; docs/measurements/README.md gives the builds.
 Find the backcord-core test binary with
@@ -41,7 +41,7 @@ import tempfile
 import time
 import urllib.request
 
-from voice_harness import test_binary
+from voice_harness import RAIL, test_binary, use_flat_theme
 
 ROOT = Path(__file__).resolve().parent.parent
 INPUT = runpy.run_path(str(ROOT / 'scripts/framework-input'))
@@ -76,7 +76,9 @@ def provision(executable):
                             cwd=ROOT).stdout
     for line in output.splitlines():
         if '--data-dir' in line and line.rstrip().endswith('/alice'):
-            return ROOT / Path(line.split('--data-dir', 1)[1].strip()).parent
+            fixture = ROOT / Path(line.split('--data-dir', 1)[1].strip()).parent
+            use_flat_theme(fixture / 'alice')
+            return fixture
     raise SystemExit('voice demo did not report its accounts:\n' + output)
 
 
@@ -93,11 +95,11 @@ def capture(name):
 
 
 def locate_rail(picture):
-    # The rail's exact graphite (Theme.rail, #111215) forms the window's long left edge.
+    # The rail's ground forms the window's long left edge; see use_flat_theme in voice_harness.py.
     pixels = subprocess.check_output(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-i', str(picture),
                                       '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], timeout=10)
     output_width, output_height = 1600, 1000
-    target = bytes([17, 18, 21])
+    target = RAIL
     columns = [sum(pixels[(y * output_width + x) * 3:(y * output_width + x) * 3 + 3] == target
                    for y in range(output_height)) for x in range(output_width)]
     best = max(columns)
@@ -198,6 +200,7 @@ def measure(profile, executable, data, discord, load):
     if profile != 'matrix':
         environment['BACKCORD_DISCORD_TEST_SERVER'] = DISCORD
         remember_discord_channel(data)
+        use_flat_theme(data)
     log = (args.output / f'{profile}.log').open('wb')
     process = subprocess.Popen([str(executable), '--renderer', args.renderer, '--data-dir', str(data)],
                                env=environment, stdout=log, stderr=log, start_new_session=True)
@@ -271,7 +274,7 @@ def prewarm(executable, data):
 builds = {name: (args.builds / f'backcord-{name}').resolve() for name in ('matrix', 'discord', 'combined')}
 for name, path in builds.items():
     if not path.exists():
-        raise SystemExit(f'missing {path}; copy each feature build of target/measure/backcord there')
+        raise SystemExit(f'missing {path}; copy each feature build of target/measure/BACKCORD there')
 results = []
 load = discord = None
 executable = str(args.load_executable.resolve()) if args.load_executable else test_binary()

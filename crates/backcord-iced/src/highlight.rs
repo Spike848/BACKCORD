@@ -551,8 +551,26 @@ fn grammar(language: &str) -> Option<Grammar> {
 /// with their tint, in order and covering it all; one plain stretch for a
 /// language it doesn't know, a block too long, or with code's colours off.
 pub fn stretches(language: &str, code: &str) -> Vec<(Range<usize>, Option<Tint>)> {
+    if code.len() > MOST {
+        return vec![(0..code.len(), None)];
+    }
+    whole(language, code)
+}
+
+/// Whether it colours a language by this name.
+#[cfg(test)]
+pub fn knows(language: &str) -> bool {
+    matches!(
+        language,
+        "diff" | "patch" | "html" | "xml" | "svg" | "xhtml" | "vue" | "svelte"
+    ) || grammar(language).is_some()
+}
+
+/// [`stretches`] of code however long, for a view that keeps them rather
+/// than reading the code again each time it's drawn (`file_view.rs`).
+pub fn whole(language: &str, code: &str) -> Vec<(Range<usize>, Option<Tint>)> {
     let plain = || vec![(0..code.len(), None)];
-    if code.len() > MOST || !on() {
+    if !on() {
         return plain();
     }
     let language = language.trim();

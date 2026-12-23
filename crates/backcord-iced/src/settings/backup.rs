@@ -8,15 +8,25 @@
 //! and DM icon pictures (`pictures`) and the sound presets' files
 //! (`sounds`), in base64. What `layout.json` keeps of this device's use
 //! ([`LEFT_OUT`]) stays out, and so does any key named as a secret is
-//! ([`secret`]), at any depth; nothing is read from the data folder's
+//! ([`secret`]), at any depth, or naming a program BACKCORD starts
+//! ([`PROGRAMS`]); nothing is read from the data folder's
 //! other files, where the login, cookies, keys, drafts and caches are. A
 //! key this version doesn't know, or can't read, is left out of both ways.
-//! Restoring sets each setting the file has and puts back to its default
-//! each one it doesn't, keeping the secrets this computer has in them and
-//! a proxy with a login, writes `layout.json` and restarts BACKCORD, which
-//! reads them all as it starts.
+//!
+//! The file may be someone else's: [`rules`] says of every setting whether
+//! it's restored, asks first or stays here. Restoring sets each safe
+//! setting the file has and puts back to its default each one it doesn't;
+//! what asks is listed by itself, whole, with a switch each that starts
+//! off, and stays as it is here until its switch is on ([`Asked`]). It
+//! writes `layout.json` and restarts BACKCORD, which reads them all as it
+//! starts.
 
-use std::path::Path;
+mod rules;
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use backcord_iced_kit::i18n::{t, tr};
 use serde::Deserialize;
@@ -26,6 +36,7 @@ use crate::{
     backdrop,
     layout::{self, Layout},
 };
+use rules::Rule;
 
 /// What the file says it is.
 pub const FORMAT: &str = "backcord-settings";
@@ -49,6 +60,8 @@ pub const LEFT_OUT: &[&str] = &[
     "reactions",
     "sticker_uses",
     "search_history",
+    // Remember Reading Position's rooms and messages.
+    "mq2_places",
     "ignored_devices",
     "stage_welcomed",
     "skipped_update",
@@ -57,6 +70,7 @@ pub const LEFT_OUT: &[&str] = &[
     "auto_bump_last",
     // Turned off by a GPU that failed on this computer.
     "gpu_rendering",
+    "gpu_failures",
     // Paths in the data folder: their pictures go as `pictures`.
     "backdrop",
     "home_icon",
@@ -91,6 +105,24 @@ const SECRET_WORDS: &[&str] = &[
     // No secret, but a program BACKCORD starts: a setup someone shared
     // must not choose it.
     "vless_xray",
+    // Where the model's key is sent: a setup someone shared must not send
+    // this computer's own key to another address.
+    "llm_url",
+    // No secret, but this account's status, which Lyrics in Status gives
+    // back: another's must not be set here.
+    "lyrics_before",
+];
+
+/// Keys, matched whole, of the programs BACKCORD starts, with what they're
+/// started with: Bot Manager's bots, External Editor's command, the browser
+/// links open in, and the libraries Microphone VST Plugins loads. A setup someone shared must not choose them, and
+/// they stay out of a backup too.
+const PROGRAMS: &[&str] = &[
+    "bots",
+    "editor_command",
+    "links_browser",
+    "links_browser_path",
+    "vst_list",
 ];
 
 /// The pictures a backup carries: their key in `layout.json` and their
@@ -100,14 +132,15 @@ const PICTURES: [(&str, &str); 2] = [
     ("home_icon", backdrop::ICON_FILE),
 ];
 
-/// Whether `name` is a secret's key: a backup never holds one.
+/// Whether `name` is the key of a secret, or of a program BACKCORD starts:
+/// a backup never holds one, and one found in a backup is ignored.
 pub fn secret(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     // Secret Guard's own switches and lists hold no secret.
     if name.starts_with("secret_guard") {
         return false;
     }
-    SECRET_WORDS.iter().any(|word| name.contains(word))
+    PROGRAMS.contains(&name.as_str()) || SECRET_WORDS.iter().any(|word| name.contains(word))
 }
 
 /// The secrets of `here` at any depth, put back into `value` where it
@@ -159,18 +192,84 @@ fn without_login(key: &str, value: &Value) -> Value {
             };
             Value::String(format!("{scheme}…@{host}"))
         }
+        (_, Some(words)) if has_login(words) => json!("…"),
         _ => value.clone(),
     }
 }
 
-/// `value` without any key named as a secret's, at any depth.
+/// Whether `words` hold an address with a login in it, as
+/// `socks5://name:password@host`.
+fn has_login(words: &str) -> bool {
+    words.split_whitespace().any(|word| {
+        word.split("://").skip(1).any(|rest| {
+            rest.split(['/', '?', '#'])
+                .next()
+                .is_some_and(|host| host.contains('@'))
+        })
+    })
+}
+
+/// Whether `words` name a place on a computer: a path from its root, a
+/// `file:` link or a share on the network, alone, on a line of theirs,
+/// between `|`s, or after two flags as a list of files has them
+/// (`10 C:\x.dll`).
+pub(crate) fn names_a_place(words: &str) -> bool {
+    words.split(['\n', '|']).map(str::trim).any(|piece| {
+        let piece = match piece.split_once(' ') {
+            Some((flags, rest))
+                if flags.len() == 2 && flags.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                rest.trim()
+            }
+            _ => piece,
+        };
+        let bytes = piece.as_bytes();
+        let drive = bytes.len() > 2
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'\\' | b'/');
+        let link = piece
+            .get(..5)
+            .is_some_and(|start| start.eq_ignore_ascii_case("file:"));
+        drive
+            || link
+            || ["\\\\", "//", "/home/", "/Users/", "/root/", "~/"]
+                .iter()
+                .any(|start| piece.starts_with(start))
+    })
+}
+
+/// The person's own writing, kept as written: a line of it may begin as a
+/// path does, and nothing opens it.
+const WRITING: &[&str] = &["notes_by_room", "calendar_events"];
+
+/// `value` without what names a place on a computer, at any depth; none
+/// when it's one itself.
+fn placeless(value: &Value) -> Option<Value> {
+    match value {
+        Value::String(words) if names_a_place(words) => None,
+        Value::Object(keys) => Some(Value::Object(
+            keys.iter()
+                .filter_map(|(key, value)| Some((key.clone(), placeless(value)?)))
+                .collect(),
+        )),
+        Value::Array(items) => Some(Value::Array(items.iter().filter_map(placeless).collect())),
+        _ => Some(value.clone()),
+    }
+}
+
+/// `value` without any key named as a secret's, or address with a login
+/// in it, at any depth.
 fn scrub(value: &mut Value) {
     match value {
         Value::Object(keys) => {
-            keys.retain(|key, _| !secret(key));
+            keys.retain(|key, value| !secret(key) && !value.as_str().is_some_and(has_login));
             keys.values_mut().for_each(scrub);
         }
-        Value::Array(items) => items.iter_mut().for_each(scrub),
+        Value::Array(items) => {
+            items.retain(|item| !item.as_str().is_some_and(has_login));
+            items.iter_mut().for_each(scrub);
+        }
         _ => {}
     }
 }
@@ -191,15 +290,28 @@ fn reads(key: &str, value: &Value) -> bool {
 
 /// Whether `key` of `layout.json` goes in a backup.
 fn setting(key: &str) -> bool {
-    !LEFT_OUT.contains(&key) && !secret(key) && known(key)
+    !LEFT_OUT.contains(&key)
+        && !secret(key)
+        && (rules::family(key) || rules::rule(key, None) != Rule::Here)
+        && known(key)
 }
 
-/// A setting as a backup holds it, or none for one it can't: a proxy with
-/// a login in it, the clips' folder, a path on this computer.
+/// A setting as a backup holds it, or none for one it can't: an address
+/// with a login in it, the clips' folder, a path on this computer; of a map
+/// of plugins, only what leaves this computer.
 fn cleaned(key: &str, mut value: Value) -> Option<Value> {
-    scrub(&mut value);
+    if !WRITING.contains(&key) {
+        scrub(&mut value);
+    }
+    if rules::family(key) {
+        if let Some(keys) = value.as_object_mut() {
+            keys.retain(|inner, _| rules::rule(key, Some(inner)) != Rule::Here);
+        }
+        return Some(value);
+    }
     match key {
         "proxy" if value.as_str().is_some_and(|proxy| proxy.contains('@')) => None,
+        _ if value.as_str().is_some_and(has_login) => None,
         "clips" => {
             if let Some(clips) = value.as_object_mut() {
                 clips.remove("folder");
@@ -213,8 +325,9 @@ fn cleaned(key: &str, mut value: Value) -> Option<Value> {
 /// `layout.json` as it is now, with the changes waiting written first.
 fn current(root: &Path) -> Map<String, Value> {
     layout::flush(root);
-    std::fs::read(root.join(layout::LAYOUT))
+    layout::bytes_on_disk(root)
         .ok()
+        .flatten()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .and_then(|value| match value {
             Value::Object(keys) => Some(keys),
@@ -295,8 +408,10 @@ pub fn export(root: &Path) -> Value {
 
 /// Writes the backup of `root`'s settings to `path`.
 pub fn export_to(root: &Path, path: &Path) -> std::io::Result<()> {
-    let file = std::io::BufWriter::new(std::fs::File::create(path)?);
-    serde_json::to_writer_pretty(file, &export(root)).map_err(std::io::Error::other)
+    let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
+    serde_json::to_writer_pretty(&mut file, &export(root)).map_err(std::io::Error::other)?;
+    // Dropped instead, a full disk's error on its last part would be lost.
+    std::io::Write::flush(&mut file)
 }
 
 /// A setting a restore changes: its name, as it is and as it would be.
@@ -307,13 +422,36 @@ pub struct Change {
     pub now: String,
 }
 
+/// One of the settings that ask first: its key in `layout.json`, its key in
+/// that when it's a map of plugins, and what the file has for it.
+#[derive(Clone, Debug)]
+struct Part {
+    key: String,
+    inner: Option<String>,
+    value: Value,
+}
+
+/// What the file would turn on or point somewhere, and only does once the
+/// person says so: a plugin with its settings, or a setting with those
+/// named after it.
+#[derive(Clone, Debug)]
+pub struct Asked {
+    /// As Plugins names it.
+    pub name: String,
+    /// Each of its settings that changes, whole.
+    pub changes: Vec<Change>,
+    /// One is too long to show whole, so it can't be taken.
+    pub too_long: bool,
+    parts: Vec<Part>,
+}
+
 /// A picture as a backup carries it: its extension and its bytes.
 type Picture = (String, Vec<u8>);
 
 /// A backup read and checked, with what restoring it changes.
 #[derive(Clone, Debug, Default)]
 pub struct Restore {
-    /// The settings it sets.
+    /// The settings it sets; of a map of plugins, its safe keys alone.
     settings: Map<String, Value>,
     /// The settings set here that it puts back to their defaults.
     unset: Vec<String>,
@@ -324,6 +462,94 @@ pub struct Restore {
     sounds: Vec<(String, Vec<u8>)>,
     /// What changes, by setting.
     pub changes: Vec<Change>,
+    /// What changes only if chosen, by name.
+    pub asked: Vec<Asked>,
+}
+
+/// The values of the map of plugins `key` in `layout` that `rule` holds
+/// for.
+fn inner_of(
+    layout: &Map<String, Value>,
+    key: &str,
+    rule: impl Fn(Rule) -> bool,
+) -> Map<String, Value> {
+    layout
+        .get(key)
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(inner, _)| rule(rules::rule(key, Some(inner))))
+        .map(|(inner, value)| (inner.clone(), value.clone()))
+        .collect()
+}
+
+/// A setting of a map of plugins as the list of changes names it: the
+/// plugin's name, and which of its settings.
+fn inner_name(key: &str, inner: &str) -> String {
+    let Some(plugin) = rules::plugin_name(key, inner) else {
+        return setting_name(inner);
+    };
+    if rules::subject(key, Some(inner)) == inner && !key.contains("_text") {
+        return tr(plugin).to_owned();
+    }
+    format!("{}: {}", tr(plugin), setting_name(inner))
+}
+
+/// Adds to `asked` what the file has for a setting that asks, when it
+/// isn't as it is here.
+fn ask(
+    asked: &mut BTreeMap<(String, String), Asked>,
+    here: &Map<String, Value>,
+    key: &str,
+    inner: Option<&str>,
+    value: Value,
+) {
+    let was = match inner {
+        Some(inner) => here.get(key).and_then(|map| map.get(inner)),
+        None => here.get(key),
+    };
+    let same = match (was, inner) {
+        (None, Some(_)) => value == json!(false) || value == json!(""),
+        (Some(was), None) => {
+            cleaned(key, was.clone()).is_some_and(|was| Some(was) == cleaned(key, value.clone()))
+        }
+        (Some(was), Some(_)) => *was == value,
+        (None, None) => false,
+    };
+    if same {
+        return;
+    }
+    let subject = rules::subject(key, inner);
+    let name = match inner {
+        Some(inner) => rules::plugin_name(key, inner)
+            .map_or_else(|| setting_name(&subject), |name| tr(name).to_owned()),
+        None => setting_name(&subject),
+    };
+    let was = was.map(|was| match inner {
+        Some(inner) => without_login(inner, was),
+        None => cleaned(key, was.clone()).unwrap_or_else(|| without_login(key, was)),
+    });
+    let (was, _) = whole(was.as_ref());
+    let (now, cut) = whole(Some(&value));
+    let asked = asked
+        .entry((name.clone(), subject))
+        .or_insert_with(|| Asked {
+            name,
+            changes: Vec::new(),
+            too_long: false,
+            parts: Vec::new(),
+        });
+    asked.too_long |= cut;
+    asked.changes.push(Change {
+        setting: inner.map_or_else(|| setting_name(key), |inner| inner_name(key, inner)),
+        was,
+        now,
+    });
+    asked.parts.push(Part {
+        key: key.to_owned(),
+        inner: inner.map(str::to_owned),
+        value,
+    });
 }
 
 /// Reads `bytes` as a backup of settings, for the data folder `root`;
@@ -352,8 +578,37 @@ pub fn read(root: &Path, bytes: &[u8]) -> Result<Restore, String> {
     };
     let here = current(root);
     let mut settings = Map::new();
+    let mut asked = BTreeMap::new();
     for (key, value) in given {
-        if !setting(key) || !reads(key, value) {
+        if !setting(key) {
+            continue;
+        }
+        if rules::family(key) {
+            let mut safe = Map::new();
+            let given = cleaned(key, value.clone());
+            for (inner, value) in given.iter().filter_map(Value::as_object).flatten() {
+                let one = Map::from_iter([(inner.clone(), value.clone())]);
+                if !reads(key, &Value::Object(one)) {
+                    continue;
+                }
+                if rules::rule(key, Some(inner)) == Rule::Ask {
+                    ask(&mut asked, &here, key, Some(inner), value.clone());
+                    continue;
+                }
+                let had = here.get(key).and_then(|map| map.get(inner));
+                let value = if had == Some(value) || WRITING.contains(&inner.as_str()) {
+                    Some(value.clone())
+                } else {
+                    placeless(value)
+                };
+                if let Some(value) = value {
+                    safe.insert(inner.clone(), value);
+                }
+            }
+            settings.insert(key.clone(), Value::Object(safe));
+            continue;
+        }
+        if !reads(key, value) {
             continue;
         }
         let Some(mut value) = cleaned(key, value.clone()) else {
@@ -368,18 +623,42 @@ pub fn read(root: &Path, bytes: &[u8]) -> Result<Restore, String> {
         {
             clips.insert("folder".to_owned(), folder.clone());
         }
+        if rules::rule(key, None) == Rule::Ask {
+            ask(&mut asked, &here, key, None, value);
+            continue;
+        }
+        // One as it is here stays so, whatever it names.
+        let had = here.get(key).and_then(|had| cleaned(key, had.clone()));
+        if had.as_ref() != Some(&value) && !WRITING.contains(&key.as_str()) {
+            let Some(clear) = placeless(&value).filter(|value| reads(key, value)) else {
+                continue;
+            };
+            value = clear;
+        }
         settings.insert(key.clone(), value);
     }
-    // A setting a backup can't hold (a proxy with a login) stays as it is.
+    // A map of plugins the file hasn't has none of the safe ones set.
+    for key in here.keys() {
+        if rules::family(key) && !settings.contains_key(key) {
+            settings.insert(key.clone(), json!({}));
+        }
+    }
+    // A setting a backup can't hold (one with a login) stays as it is, and
+    // so does one that asks.
     let unset: Vec<String> = here
         .iter()
         .filter(|(key, value)| {
-            setting(key) && !settings.contains_key(*key) && cleaned(key, (*value).clone()).is_some()
+            setting(key)
+                && !settings.contains_key(*key)
+                && rules::rule(key, None) == Rule::Safe
+                && !given.contains_key(*key)
+                && cleaned(key, (*value).clone()).is_some()
         })
         .map(|(key, _)| key.clone())
         .collect();
     let mut changes: Vec<Change> = settings
         .iter()
+        .filter(|(key, _)| !rules::family(key))
         .map(|(key, value)| (key, here.get(key), Some(value)))
         .chain(unset.iter().map(|key| (key, here.get(key), None)))
         // Both cleaned: the clips' folder here, kept in `now`, isn't a change.
@@ -397,6 +676,22 @@ pub fn read(root: &Path, bytes: &[u8]) -> Result<Restore, String> {
             now: shown(now),
         })
         .collect();
+    for (key, value) in settings.iter().filter(|(key, _)| rules::family(key)) {
+        let was = inner_of(&here, key, |rule| rule == Rule::Safe);
+        let empty = Map::new();
+        let now = value.as_object().unwrap_or(&empty);
+        let names: BTreeSet<&String> = was.keys().chain(now.keys()).collect();
+        for inner in names {
+            let (was, now) = (was.get(inner), now.get(inner));
+            if was != now {
+                changes.push(Change {
+                    setting: inner_name(key, inner),
+                    was: shown(was),
+                    now: shown(now),
+                });
+            }
+        }
+    }
     let mut pictures = Vec::new();
     for (key, name) in PICTURES {
         let given = file
@@ -444,6 +739,7 @@ pub fn read(root: &Path, bytes: &[u8]) -> Result<Restore, String> {
         pictures,
         sounds,
         changes,
+        asked: asked.into_values().collect(),
     })
 }
 
@@ -456,9 +752,10 @@ fn picture(item: &Value) -> Option<Picture> {
     (bytes.len() as u64 <= backdrop::MOST_PICTURE).then_some((extension, bytes))
 }
 
-/// Restores `restore` in the data folder `root`: the files first, then
+/// Restores `restore` in the data folder `root`, with those of its
+/// [`Restore::asked`] whose places are `chosen`: the files first, then
 /// `layout.json`, written at once, keeping the secrets it has now.
-pub fn apply(root: &Path, restore: &Restore) -> Result<(), String> {
+pub fn apply(root: &Path, restore: &Restore, chosen: &BTreeSet<usize>) -> Result<(), String> {
     if !restore.sounds.is_empty() {
         let folder = root.join(backcord_core::sounds::FOLDER);
         std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
@@ -477,19 +774,53 @@ pub fn apply(root: &Path, restore: &Restore) -> Result<(), String> {
         }
     }
     let here = current(root);
-    for (key, value) in &restore.settings {
-        let mut value = value.clone();
-        if let Some(kept) = here.get(key) {
-            kept_secrets(&mut value, kept);
+    let taken: Vec<&Part> = restore
+        .asked
+        .iter()
+        .enumerate()
+        .filter(|(index, asked)| chosen.contains(index) && !asked.too_long)
+        .flat_map(|(_, asked)| &asked.parts)
+        .collect();
+    // In Safe Mode too: the switches it holds are restored as the others.
+    layout::sysplus_unheld(|| {
+        for part in taken.iter().filter(|part| part.inner.is_none()) {
+            let mut value = part.value.clone();
+            if let Some(kept) = here.get(&part.key) {
+                kept_secrets(&mut value, kept);
+            }
+            layout::store(root, &part.key, value);
         }
-        layout::store(root, key, value);
-    }
-    for key in &restore.unset {
-        match here.get(key).and_then(only_secrets) {
-            Some(secrets) if reads(key, &secrets) => layout::store(root, key, secrets),
-            _ => layout::forget(root, key),
+        for (key, value) in &restore.settings {
+            if rules::family(key) {
+                // What asks and what stays here is as it was, but for what
+                // was chosen.
+                let mut map = inner_of(&here, key, |rule| rule != Rule::Safe);
+                map.extend(value.as_object().cloned().unwrap_or_default());
+                for part in taken.iter().filter(|part| part.key == *key) {
+                    if let Some(inner) = &part.inner {
+                        map.insert(inner.clone(), part.value.clone());
+                    }
+                }
+                if map.is_empty() {
+                    layout::forget(root, key);
+                } else {
+                    layout::store(root, key, map);
+                }
+                continue;
+            }
+            let mut value = value.clone();
+            if let Some(kept) = here.get(key) {
+                kept_secrets(&mut value, kept);
+            }
+            layout::store(root, key, value);
         }
-    }
+        for key in &restore.unset {
+            match here.get(key).and_then(only_secrets) {
+                Some(secrets) if reads(key, &secrets) => layout::store(root, key, secrets),
+                _ => layout::forget(root, key),
+            }
+        }
+    });
     layout::flush(root);
     Ok(())
 }
@@ -526,12 +857,40 @@ fn shown(value: Option<&Value>) -> String {
     cut
 }
 
+/// A setting's value as one that asks shows it: whole, each line's end and
+/// each character that could hide or turn words round marked, and whether
+/// it was too long for that.
+fn whole(value: Option<&Value>) -> (String, bool) {
+    const LONGEST: usize = 20_000;
+    let words = match value {
+        Some(Value::String(words)) if words.is_empty() => tr("None").to_owned(),
+        Some(Value::String(words)) => words.clone(),
+        Some(other @ (Value::Array(_) | Value::Object(_) | Value::Number(_))) => other.to_string(),
+        other => return (shown(other), false),
+    };
+    let mark = |letter: char| match letter {
+        '\n' => '⏎',
+        '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' => '\u{fffd}',
+        letter if letter.is_control() => '\u{fffd}',
+        letter => letter,
+    };
+    let mut letters = words.chars();
+    let mut said: String = letters.by_ref().take(LONGEST).map(mark).collect();
+    let cut = letters.next().is_some();
+    if cut {
+        said.push('…');
+    }
+    (said, cut)
+}
+
 /// Settings Backup's state while Settings show: how the last export or
 /// import went, and a backup read, waiting for Apply or Cancel.
 #[derive(Default)]
 pub struct State {
     pub note: Option<String>,
     pub restore: Option<std::sync::Arc<Restore>>,
+    /// The places in [`Restore::asked`] of what was turned on to be taken.
+    pub chosen: BTreeSet<usize>,
 }
 
 /// What's done in Settings Backup.
@@ -543,6 +902,8 @@ pub enum Event {
     /// Import settings: which file, then it read (none: nothing chosen).
     Import,
     Read(Option<Result<std::sync::Arc<Restore>, String>>),
+    /// One of what asks taken, or left again, by its place.
+    Take(usize),
     Apply,
     Cancel,
 }
@@ -569,17 +930,25 @@ impl super::Settings {
             Event::Read(None) => {}
             Event::Read(Some(Ok(restore))) => {
                 self.backup.note = None;
+                // Nothing is chosen for the person, nor kept from another file.
+                self.backup.chosen.clear();
                 self.backup.restore = Some(restore);
             }
             Event::Read(Some(Err(why))) => {
                 self.backup.restore = None;
                 self.backup.note = Some(why);
             }
+            Event::Take(index) => {
+                if !self.backup.chosen.remove(&index) {
+                    self.backup.chosen.insert(index);
+                }
+            }
             Event::Apply => {
                 let Some(restore) = self.backup.restore.take() else {
                     return iced::Task::none();
                 };
-                match apply(&root, &restore) {
+                let chosen = std::mem::take(&mut self.backup.chosen);
+                match apply(&root, &restore, &chosen) {
                     Ok(()) => cx.request(crate::ctx::Request::Restart),
                     Err(error) => {
                         self.backup.note =
@@ -697,24 +1066,14 @@ pub fn view<'a>(
         )
         .small()
         .into();
-        if restore.changes.is_empty() {
+        if restore.changes.is_empty() && restore.asked.is_empty() {
             parts.push(form::note(
                 theme,
                 tr("This backup has the settings you have now: nothing would change."),
             ));
             parts.push(form::buttons([cancel]));
         } else {
-            parts.push(
-                text(t(format!(
-                    "{} settings will change:",
-                    restore.changes.len()
-                )))
-                .size(14)
-                .font(crate::fonts::BOLD)
-                .color(theme.text)
-                .into(),
-            );
-            let rows = restore.changes.iter().map(|change| {
+            let line = |change: &Change| -> iced::Element<'a, crate::app::Message> {
                 text(format!(
                     "{}: {} → {}",
                     change.setting, change.was, change.now
@@ -722,8 +1081,51 @@ pub fn view<'a>(
                 .size(14)
                 .color(theme.text)
                 .into()
-            });
-            parts.push(column(rows).spacing(4).into());
+            };
+            // What acts by itself first, so a long list can't bury it.
+            if !restore.asked.is_empty() {
+                parts.push(
+                    text(tr("This file also has settings to check first:"))
+                        .size(14)
+                        .font(crate::fonts::BOLD)
+                        .color(theme.text)
+                        .into(),
+                );
+                parts.push(form::note(
+                    theme,
+                    tr(
+                        "They can act on their own, open this computer to other programs, lower a protection or use a folder or address. They stay as you have them now unless you turn them on here. If someone else gave you this file, leave them off.",
+                    ),
+                ));
+                for (index, asked) in restore.asked.iter().enumerate() {
+                    let on = state.chosen.contains(&index);
+                    let press = (!asked.too_long).then(|| message(Event::Take(index)));
+                    parts.push(form::beside(
+                        text(asked.name.as_str()).size(16).color(theme.text),
+                        form::toggle(theme, on, press),
+                    ));
+                    parts.push(column(asked.changes.iter().map(line)).spacing(4).into());
+                    if asked.too_long {
+                        parts.push(form::note(
+                            theme,
+                            tr("It's too long to show whole, so it stays as you have it."),
+                        ));
+                    }
+                }
+            }
+            if !restore.changes.is_empty() {
+                parts.push(
+                    text(t(format!(
+                        "{} settings will change:",
+                        restore.changes.len()
+                    )))
+                    .size(14)
+                    .font(crate::fonts::BOLD)
+                    .color(theme.text)
+                    .into(),
+                );
+                parts.push(column(restore.changes.iter().map(line)).spacing(4).into());
+            }
             parts.push(form::note(
                 theme,
                 tr("Apply restarts BACKCORD to use them, leaving any call."),
@@ -766,6 +1168,198 @@ mod tests {
         });
         scrub(&mut value);
         assert_eq!(value, json!({"vless_port": "1080"}));
+    }
+
+    /// The programs BACKCORD starts and the address the model's key goes to
+    /// stay out of a backup, and one made to carry them changes nothing:
+    /// this computer keeps its own.
+    #[test]
+    fn a_shared_setup_chooses_no_program_and_no_address_for_the_models_key() {
+        let from = tempfile::tempdir().expect("a folder");
+        let theirs = json!({
+            "mr5_text": { "bots": "THEIRS-1", "unnamed": "THEIRS-6" },
+            "mr1_text": { "vst_list": "10 THEIRS-7", "relay_server": "THEIRS-8" },
+            "mq2_text": { "gif_fps": "20" },
+            "mp2_text": { "editor_command": "THEIRS-2" },
+            "mq9_text": { "llm_url": "http://THEIRS-3" },
+            "links_browser": "THEIRS-4",
+            "links_browser_path": "THEIRS-5",
+        });
+        layout_in(from.path(), &theirs);
+        let mut backup = export(from.path());
+        assert!(!backup.to_string().contains("THEIRS"), "{backup}");
+        assert_eq!(backup["settings"]["mq2_text"]["gif_fps"], json!("20"));
+
+        backup["settings"] = theirs;
+        let to = tempfile::tempdir().expect("a folder");
+        layout_in(
+            to.path(),
+            &json!({
+                "mr5_text": { "bots": "mine" },
+                "mr1_text": { "vst_list": "10 mine" },
+                "mq9_text": { "llm_url": "http://mine" },
+                "links_browser_path": "mine",
+            }),
+        );
+        let restore = read(to.path(), backup.to_string().as_bytes()).expect("read");
+        apply(to.path(), &restore, &BTreeSet::new()).expect("applied");
+        let kept = std::fs::read_to_string(to.path().join(layout::LAYOUT)).expect("kept");
+        assert!(!kept.contains("THEIRS"), "{kept}");
+        let kept: Value = serde_json::from_str(&kept).expect("JSON");
+        assert_eq!(kept["mr5_text"]["bots"], json!("mine"));
+        assert_eq!(kept["mr1_text"]["vst_list"], json!("10 mine"));
+        assert_eq!(kept["mq2_text"]["gif_fps"], json!("20"));
+        assert_eq!(kept["mq9_text"]["llm_url"], json!("http://mine"));
+        assert_eq!(kept["links_browser_path"], json!("mine"));
+    }
+
+    /// Everything a file could turn on by itself is listed apart, whole and
+    /// under Plugins' names, and stays off until chosen; what's chosen
+    /// comes with its settings, and what isn't stays as it was here.
+    #[test]
+    fn what_acts_by_itself_waits_for_a_choice() {
+        let long = "x".repeat(90);
+        let folder = format!("\\\\their-host\\share\\{long}");
+        let file = json!({
+            "format": FORMAT,
+            "version": 1,
+            "settings": {
+                "compact": true,
+                "mr1_on": { "mic_vst": true },
+                "mr1_text": { "vst_list": "10 \\\\their-host\\a.dll" },
+                "mr4_on": { "folder_mirror": true, "irc_bridge": true },
+                "mr4_text": { "mirror_folder": folder },
+                "risky_on": { "share_permissions": true },
+                "risky_text": { "share_permissions_grants": "1 2 perms:all" },
+                "proxy_on": true,
+                "proxy": "http://their-proxy:8080",
+                "auto_bump": true,
+                "clips": { "enabled": true, "folder": "/theirs" },
+            },
+        });
+        let to = tempfile::tempdir().expect("a folder");
+        layout_in(
+            to.path(),
+            &json!({ "mr4_on": { "headless": true }, "firewall": true }),
+        );
+        let restore = read(to.path(), file.to_string().as_bytes()).expect("read");
+        assert_eq!(restore.changes.len(), 1, "{:?}", restore.changes);
+        let names: Vec<&str> = restore.asked.iter().map(|asked| &*asked.name).collect();
+        assert_eq!(
+            names,
+            [
+                "Auto bump",
+                "Clips",
+                "Folder Mirror",
+                "IRC Bridge",
+                "Microphone VST Plugins",
+                "Proxy",
+                "Share Permissions",
+            ]
+        );
+        let mirror = &restore.asked[2];
+        assert!(!mirror.too_long);
+        assert!(
+            mirror.changes.iter().any(|change| change.now == folder),
+            "shown whole: {:?}",
+            mirror.changes
+        );
+
+        apply(to.path(), &restore, &BTreeSet::new()).expect("applied");
+        let kept = |root: &Path| current(root);
+        let mut wanted = Map::new();
+        wanted.insert("compact".into(), json!(true));
+        wanted.insert("mr4_on".into(), json!({ "headless": true }));
+        wanted.insert("firewall".into(), json!(true));
+        assert_eq!(kept(to.path()), wanted);
+
+        apply(to.path(), &restore, &BTreeSet::from([2])).expect("applied");
+        let now = kept(to.path());
+        assert_eq!(
+            now["mr4_on"],
+            json!({ "headless": true, "folder_mirror": true })
+        );
+        assert_eq!(now["mr4_text"], json!({ "mirror_folder": folder }));
+        assert!(!now.contains_key("mr1_on") && !now.contains_key("risky_on"));
+        // Even with everything chosen, no library comes from a file.
+        apply(to.path(), &restore, &(0..7).collect()).expect("applied");
+        let all = Value::Object(kept(to.path())).to_string();
+        assert!(!all.contains("a.dll") && !all.contains("/theirs"), "{all}");
+    }
+
+    /// An address a secret here goes to stays with its secret, whatever
+    /// the file has for it, and a login in one never leaves.
+    #[test]
+    fn an_address_stays_with_its_secret() {
+        let here = json!({
+            "file_host_url": "https://mine", "file_host_token": "KEY-1",
+            "libretranslate_url": "https://mine", "libretranslate_key": "KEY-2",
+            "presence_text": {
+                "jellyfin_url": "http://mine", "jellyfin_key": "KEY-3",
+                "plex_url": "http://mine", "plex_token": "KEY-4",
+                "navidrome_url": "http://mine", "navidrome_password": "KEY-5",
+                "abs_url": "http://mine", "abs_token": "KEY-6",
+            },
+            "mr1_text": { "relay_server": "socks5://me:KEY-7@mine:1080" },
+            "mp5_text": { "invidious_instance": "https://me:KEY-8@mine" },
+        });
+        let to = tempfile::tempdir().expect("a folder");
+        layout_in(to.path(), &here);
+        assert!(!export(to.path()).to_string().contains("KEY-"));
+        let theirs = here.to_string().replace("mine", "theirs");
+        let theirs: Value = serde_json::from_str(&theirs).expect("JSON");
+        let file = json!({ "format": FORMAT, "version": 1, "settings": theirs });
+        let restore = read(to.path(), file.to_string().as_bytes()).expect("read");
+        assert!(restore.asked.is_empty(), "{:?}", restore.asked);
+        apply(to.path(), &restore, &BTreeSet::new()).expect("applied");
+        assert_eq!(Value::Object(current(to.path())), here);
+    }
+
+    /// A safe setting doesn't bring a place on a computer either: Windows
+    /// would sign in to a share only to look at a picture there.
+    #[test]
+    fn a_safe_setting_names_no_place() {
+        for place in [
+            "C:\\x.dll",
+            "d:/x",
+            "\\\\host\\share",
+            "//host/share",
+            "10 C:\\x.dll",
+            "a\n01 \\\\host\\x.dll",
+            "one | /home/me/x.png",
+            "File://host/x.png",
+        ] {
+            assert!(names_a_place(place), "{place}");
+        }
+        for plain in [
+            "https://example.com/a",
+            "4:3",
+            "10 items",
+            "a/b",
+            "C: drive",
+            "è un file",
+        ] {
+            assert!(!names_a_place(plain), "{plain}");
+        }
+        let to = tempfile::tempdir().expect("a folder");
+        let file = json!({ "format": FORMAT, "version": 1, "settings": {
+            "larpcord_profiles": { "1": { "avatar": "file://host/share/x.png", "bio": "hi" } },
+        } });
+        let restore = read(to.path(), file.to_string().as_bytes()).expect("read");
+        apply(to.path(), &restore, &BTreeSet::new()).expect("applied");
+        assert_eq!(
+            current(to.path())["larpcord_profiles"],
+            json!({ "1": { "bio": "hi" } })
+        );
+    }
+
+    /// What asks is shown whole, with what could hide or turn its words
+    /// round marked; one too long for that can't be taken.
+    #[test]
+    fn what_asks_hides_nothing() {
+        let (said, cut) = whole(Some(&json!("a\nb\u{202e}c")));
+        assert_eq!((said.as_str(), cut), ("a⏎b\u{fffd}c", false));
+        assert!(whole(Some(&json!("x".repeat(20_001)))).1);
     }
 
     fn layout_in(root: &Path, layout: &Value) {
@@ -833,7 +1427,7 @@ mod tests {
         sneaky["settings"]["overlay"]["password"] = json!("SECRET-31");
         let other = tempfile::tempdir().expect("a folder");
         let restore = read(other.path(), sneaky.to_string().as_bytes()).expect("read");
-        apply(other.path(), &restore).expect("applied");
+        apply(other.path(), &restore, &BTreeSet::new()).expect("applied");
         let kept = std::fs::read_to_string(other.path().join(layout::LAYOUT)).expect("kept");
         assert!(!kept.contains("SECRET"), "{kept}");
     }
@@ -882,7 +1476,7 @@ mod tests {
                 change("Volumes", "Default", "{\"42\":0.5}"),
             ]
         );
-        apply(to.path(), &restore).expect("applied");
+        apply(to.path(), &restore, &BTreeSet::new()).expect("applied");
         let kept = Layout::read(to.path());
         assert!(kept.prefs.compact);
         assert!(!kept.prefs.twelve_hour_clock);
@@ -978,7 +1572,7 @@ mod tests {
             restore.changes
         );
         assert!(!format!("{:?}", restore.changes).contains("MINE"));
-        apply(to.path(), &restore).expect("applied");
+        apply(to.path(), &restore, &BTreeSet::new()).expect("applied");
         let kept: Value = serde_json::from_str(
             &std::fs::read_to_string(to.path().join(layout::LAYOUT)).expect("kept"),
         )
@@ -1023,7 +1617,7 @@ mod tests {
                     && change.was == "None"
                     && change.now == "A picture")
         );
-        apply(to.path(), &restore).expect("applied");
+        apply(to.path(), &restore, &BTreeSet::new()).expect("applied");
         let kept = Layout::read(to.path());
         let backdrop = kept.prefs.backdrop.expect("a background");
         assert!(

@@ -323,6 +323,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
 /// Asks where to save a logged file, in Downloads under its name, and
 /// writes it there as it was.
 fn save(name: String, saved: String) -> Task<Message> {
+    let name = crate::image_viewer::suggested_name(&name);
     let folder = backcord_core::chat_export::downloads();
     Task::perform(
         async move {
@@ -337,7 +338,7 @@ fn save(name: String, saved: String) -> Task<Message> {
             };
             let data = message_log::file_data(&saved)
                 .ok_or_else(|| "The file kept could not be read.".to_owned())?;
-            std::fs::write(path.path(), data).map_err(|error| error.to_string())
+            backcord_core::saved_files::write(path.path(), data).map_err(|error| error.to_string())
         },
         |result| message(Event::Saved(result)),
     )
@@ -410,7 +411,7 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
         ));
     }
     if let Some(error) = &shown.error {
-        body.push(form::note_in(t(error), theme.danger));
+        body.push(form::note_in(t(error), theme.danger_text));
     }
     if shown.clearing {
         body.push(form::note_in(
@@ -474,7 +475,7 @@ fn entry_view<'a>(entry: &'a Entry, twelve_hour: bool, ctx: Ctx<'a>) -> Element<
         tags.push(tr("Hidden by an edit"));
     }
     let ink = if entry.kind == Logged::Deleted {
-        theme.danger
+        theme.danger_text
     } else {
         theme.secondary
     };
@@ -495,11 +496,13 @@ fn entry_view<'a>(entry: &'a Entry, twelve_hour: bool, ctx: Ctx<'a>) -> Element<
         text(tags.join(" · ")).size(12).font(BOLD).color(ink),
     ]
     .spacing(6);
+    let written = |raw: &'a str| ctx.app.written(entry.guild.as_deref(), raw);
     match &entry.edited {
         Some(now) => {
+            let now = written(now);
             parts = parts
                 .push(
-                    text(t(format!("Before: {}", entry.content)))
+                    text(t(format!("Before: {}", written(&entry.content))))
                         .size(14)
                         .color(theme.text),
                 )
@@ -510,17 +513,20 @@ fn entry_view<'a>(entry: &'a Entry, twelve_hour: bool, ctx: Ctx<'a>) -> Element<
                 );
         }
         None if !entry.content.is_empty() => {
-            parts = parts.push(text(entry.content.as_str()).size(14).color(theme.text));
+            parts = parts.push(text(written(&entry.content)).size(14).color(theme.text));
         }
         None => {}
     }
     for (index, file) in entry.files.iter().enumerate() {
         let size = file.size.map(size_text).unwrap_or_default();
         let mut line = row![
-            text(format!("{} {size}", file.name))
-                .size(13)
-                .color(theme.secondary)
-                .width(Length::Fill)
+            text(format!(
+                "{} {size}",
+                backcord_core::security::shown_name(&file.name)
+            ))
+            .size(13)
+            .color(theme.secondary)
+            .width(Length::Fill)
         ]
         .spacing(8)
         .align_y(Alignment::Center);

@@ -115,6 +115,31 @@ fn retro_discord_chooses_its_theme_and_gives_the_old_one_back() {
     set(&mut app, Setting::On(Mr3::Retro, false));
 }
 
+/// Retro Discord turned off gives back the color theme it was shown in
+/// place of; with another theme chosen meanwhile that one stays, and the
+/// corners and avatars still go back.
+#[test]
+fn retro_discord_gives_back_the_color_theme_and_the_shapes() {
+    use crate::settings::{ThemeEvent, appearance_event, colour_themes::Event as Blend};
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Appearance);
+    let _ = app.update(appearance_event(ThemeEvent::Blend(Blend::Ready(11))));
+    let blend = app.layout.prefs.colour_theme.clone();
+    assert!(blend.is_some());
+    set(&mut app, Setting::On(Mr3::Retro, true));
+    assert_eq!(app.layout.prefs.colour_theme, None, "its own colours");
+    set(&mut app, Setting::On(Mr3::Retro, false));
+    assert_eq!(app.layout.prefs.colour_theme, blend);
+    assert_eq!(stored(&folder)["colour_theme"]["dark"], true);
+    set(&mut app, Setting::On(Mr3::Retro, true));
+    assert!(app.choose_theme("discord"));
+    set(&mut app, Setting::On(Mr3::Retro, false));
+    assert_eq!(app.themes.chosen_id(), "discord", "chosen since");
+    assert_eq!(app.layout.prefs.colour_theme, None);
+    assert_eq!(app.layout.prefs.corners, None);
+    assert_eq!(app.layout.prefs.round, None);
+}
+
 /// Idle Games' panel opens only while it's on, plants and fishes, and
 /// keeps its progress in its file.
 #[test]
@@ -180,6 +205,32 @@ fn the_playground_runs_a_plugin_against_the_fake_app() {
     );
 }
 
+/// Messenger Skin's buddies are rows of the channels' list, which F6 goes to.
+#[test]
+fn f6_reaches_the_messenger_skins_buddies() {
+    use crate::widgets::press::{Listed, Role};
+    let (mut app, _folder) = preview();
+    set(&mut app, Setting::On(Mr3::Messenger, true));
+    app.client
+        .dispatch(backcord_core::application::Action::Navigate(
+            backcord_core::application::Navigation::DirectMessages,
+        ));
+    let _ = app.sync();
+    assert!(crate::mr3_msn::shows(&app.layout.prefs, app.client.state()));
+    let sections = crate::mr3_msn::sections(app.client.state(), &app.layout.friends_list.groups);
+    let first = &sections[0].buddies[0].name;
+    assert!(super::keyed(&app).iter().any(|(words, role, _)| {
+        words == first
+            && matches!(
+                role,
+                Role::Row {
+                    list: Listed::Channels,
+                    ..
+                }
+            )
+    }));
+}
+
 /// Messenger Skin lists the DMs as buddies in Direct Messages, and goes
 /// back to the classic list when asked.
 #[test]
@@ -193,6 +244,10 @@ fn the_messenger_skin_lists_buddies_in_place_of_the_dms() {
         assert!(shows(&app, "Messenger"));
         assert!(shows(&app, "Classic List"));
     }
+    // A section folds shut, kept.
+    mr3(&mut app, Mr3Event::Fold(sections[0].key(), true));
+    let folds = mr3_plugins::text_of(&app.layout.prefs, mr3_plugins::MSN_FOLDS);
+    assert!(crate::mr3_msn::folded(folds, &sections[0]));
     mr3(&mut app, Mr3Event::Classic(true));
     assert!(!crate::mr3_msn::shows(
         &app.layout.prefs,

@@ -7,7 +7,8 @@
 //!   lately; and the unread state with the versions the next IDENTIFY tells
 //!   Discord, saved with the servers whose versions go with it (see
 //!   [`crate::service::ClientState`]). Calls and who is in voice are left out, since they're over by
-//!   then. Written at most every [`SAVE_DELAY`] while connected.
+//!   then. Compressed, and written at most every [`SAVE_DELAY`] while
+//!   connected, less often when it's large.
 //! - `discord-messages/`: each channel shown lately, its newest
 //!   [`CHANNEL_MESSAGES`] messages, for the [`CHANNELS`] used last.
 //! - `discord-profiles/`: each profile shown lately, outside servers or in
@@ -18,12 +19,16 @@
 //!   for the sizes it serves, in a small and a large tier with budgets of
 //!   their own; see [`media`]. Settings › Advanced shows what they take,
 //!   sets how much they may and clears them.
-//! - `discord-videos/`: the video playing, while it does; see [`videos`].
+//! - `discord-videos/`: the videos and sounds played lately, until BACKCORD
+//!   closes; see [`videos`].
 //! - `discord-build-number`: the web client's build number as its page last
 //!   gave it, so a start connects with it at once; see
 //!   [`crate::api::Api::learn_build_number`].
 //! - `discord-desktop-version`: the desktop app's version as Discord's
 //!   update server last gave it, which BACKCORD says it is.
+//! - `discord-waiting.json`: the messages waiting to be sent, each at most an
+//!   hour, by the BACKCORD that holds `discord-waiting.lock`: of several on one
+//!   folder only it sends them; see `backcord_core`'s `discord_text/waiting.rs`.
 //! - `discord-auto-delete.json`: the messages Auto Delete has yet to
 //!   delete, by channel and message id, with when each goes; see
 //!   `service/auto_delete.rs`.
@@ -68,14 +73,18 @@
 //! GIFs of the login switched away from go aside, to
 //! `discord-logins/<login>/`, and come back when it's switched back to (see
 //! [`load`]), so it shows at once, as at a start; the pictures, every login's,
-//! stay.
+//! stay. While another BACKCORD on this folder has another account's files in
+//! place, each reads, writes and deletes its own login's alone, where they
+//! were set aside.
 //! They're readable only by the user. The account, messages, profiles,
 //! favourite GIFs, message log and previews are encrypted, with a key kept beside the
 //! token in the OS credential store (see [`sealed`]), so a backup or a disk
 //! read without it shows none of them. The pictures, public on Discord's
-//! CDN, aren't, nor the video playing, gone once it stops.
+//! CDN, aren't, nor the videos and sounds played lately, gone once BACKCORD
+//! closes.
 
 mod media;
+mod packed;
 mod sealed;
 
 pub use media::{
@@ -83,6 +92,7 @@ pub use media::{
 };
 
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     io::{Read, Seek, Write},
     path::{Path, PathBuf},
@@ -101,14 +111,25 @@ use crate::{
     service::{ClientState, Snapshot, Status},
 };
 
-/// Changes within this long go to disk together.
+/// Changes within this long go to disk together, and for each MiB the
+/// account takes there, up to [`LONGEST_SAVE_DELAY`]: something changes all
+/// the time, so a large one would be written over and over.
 const SAVE_DELAY: Duration = Duration::from_secs(20);
+const LONGEST_SAVE_DELAY: Duration = Duration::from_secs(120);
+
+/// How long changes to an account of `size` bytes on disk wait to be saved.
+fn save_delay(size: u64) -> Duration {
+    SAVE_DELAY
+        .saturating_mul(u32::try_from(size >> 20).unwrap_or(u32::MAX))
+        .clamp(SAVE_DELAY, LONGEST_SAVE_DELAY)
+}
 /// Where on Discord's CDN the pictures BACKCORD keeps live.
-const PICTURE_PATHS: [&str; 15] = [
+const PICTURE_PATHS: [&str; 16] = [
     "/assets/",
     "/app-assets/",
     "/app-icons/",
     "/avatars/",
+    "/avatar-decoration-presets/",
     "/banners/",
     "/channel-icons/",
     "/clan-badges/",
@@ -127,6 +148,9 @@ const PICTURE_PATHS: [&str; 15] = [
 const GIFS_SIZE: u64 = 200 * 1024 * 1024;
 /// Downloads larger than this aren't kept, such as a file being saved.
 const LARGEST_PICTURE: usize = 16 * 1024 * 1024;
+/// The most bytes of still pictures shown while their files are written; past
+/// it one waits for its file, so a slow disk doesn't fill the memory.
+const MOST_WRITING: usize = 8 * 1024 * 1024;
 /// The most channels whose messages are kept; the least lately used go.
 const CHANNELS: usize = 300;
 /// Of each channel, the newest messages kept.
@@ -140,18 +164,30 @@ pub(crate) use sealed::{new_key, read_key, write_key};
 static FILE: Mutex<Option<PathBuf>> = Mutex::new(None);
 /// The pictures kept, once [`keep_in`] says where.
 static MEDIA: Mutex<Option<Arc<media::Media>>> = Mutex::new(None);
+/// The still pictures whose files are being written, by their addresses
+/// without a signature: until each is on disk, it's read from here.
+static WRITING: Mutex<BTreeMap<String, Arc<Vec<u8>>>> = Mutex::new(BTreeMap::new());
 /// The login whose files are read and written: a hash of its token.
 static LOGIN: Mutex<Option<String>> = Mutex::new(None);
 /// The key they're encrypted with, while the credential store gives one.
 static KEY: Mutex<Option<Key>> = Mutex::new(None);
 /// The member lists to save with the account, as the service last kept them.
 static LISTS: Mutex<Vec<MemberList>> = Mutex::new(Vec::new());
-/// Held while a login's files come in ([`load`]), and while an account is
-/// saved, so a save of the login switched away from, ending after the next
-/// one started, goes aside with its files, not in the new one's place.
+/// Held while a login's files come in ([`load`]) or go, and for the moment a
+/// file takes its place ([`commit`]), so one of the login switched away from,
+/// ending after the next one started, goes aside with its files, not in the
+/// new one's place. Not while one is written, but for what [`take_back`]
+/// joins.
 static SWAPPING: Mutex<()> = Mutex::new(());
+/// Kept files the system wouldn't read when they were wanted: what they hold
+/// was taken for nothing, so nothing is written over them until they read
+/// again, or another login's come in their place.
+static UNREAD: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 /// Counts the logins loaded: a session saves in place while it's the last.
 static SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The first session whose files aren't forgotten: one before it, ending
+/// late, saves nothing.
+static FORGOTTEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[derive(Deserialize)]
 struct Saved {
@@ -176,17 +212,14 @@ struct Saving<'a> {
     state: Option<&'a ClientState>,
 }
 
-/// The names, read only while they're written, so learning names waits
-/// for them alone rather than the whole account.
+/// The names, read only while they're written and each list of them on its
+/// own, so learning names, and the window as it draws them, waits for one
+/// list alone rather than the whole account.
 struct LockedNames<'a>(&'a RwLock<Names>);
 
 impl Serialize for LockedNames<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let names = self
-            .0
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        names.saving().serialize(serializer)
+        Names::saving_shared(self.0).serialize(serializer)
     }
 }
 
@@ -220,7 +253,16 @@ pub fn keep_in(file: PathBuf) {
         (gifs(), messages_directory(), profiles_directory(), videos())
     {
         let text = [self::file(), favorite_gifs_file()];
+        let written = [
+            self::file().and_then(|file| Some(file.parent()?.to_owned())),
+            Some(messages.clone()),
+            Some(profiles.clone()),
+            message_log_folder(),
+        ];
         std::thread::spawn(move || {
+            for folder in written.into_iter().flatten() {
+                delete_partials(&folder, PARTIAL_AGE);
+            }
             unsealed(text.into_iter().flatten(), [&messages, &profiles]);
             media.scan();
             // Downloads BACKCORD didn't finish before it last closed.
@@ -236,6 +278,35 @@ pub fn keep_in(file: PathBuf) {
             prune(&videos, 0, 0);
         });
     }
+}
+
+/// A write this old that didn't finish never will: BACKCORD was closed, or
+/// killed, in the middle of it.
+const PARTIAL_AGE: Duration = Duration::from_secs(60 * 60);
+
+/// Deletes the files in `folder` that [`write_with`] began at least `age` ago
+/// and didn't finish. Another BACKCORD may be writing the later ones.
+fn delete_partials(folder: &Path, age: Duration) {
+    for_each_file(folder, |file| {
+        if is_partial(file)
+            && std::fs::metadata(file)
+                .and_then(|metadata| metadata.modified())
+                .is_ok_and(|at| at.elapsed().is_ok_and(|since| since >= age))
+        {
+            let _ = std::fs::remove_file(file);
+        }
+    });
+}
+
+/// Whether `file` is named as [`write_with`] names what it's writing:
+/// `….partial-<process>-<write>`.
+fn is_partial(file: &Path) -> bool {
+    let number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    file.extension()
+        .and_then(|extension| extension.to_str())
+        .and_then(|extension| extension.strip_prefix("partial-"))
+        .and_then(|numbers| numbers.split_once('-'))
+        .is_some_and(|(process, write)| number(process) && number(write))
 }
 
 /// Deletes `files`, and those in `directories`, that BACKCORD kept before it
@@ -436,16 +507,28 @@ pub(crate) fn auto_deletes() -> Vec<crate::service::AutoDeleteWaiting> {
 
 /// Keeps the messages Auto Delete has yet to delete, as [`auto_deletes`]
 /// reads them; none deletes the file.
-pub(crate) fn keep_auto_deletes(waiting: &[crate::service::AutoDeleteWaiting]) {
+///
+/// They're `owner`'s: once another account is switched to, they go with the
+/// files set aside for it rather than into the next one's.
+pub(crate) fn keep_auto_deletes(waiting: &[crate::service::AutoDeleteWaiting], owner: &Owner) {
     let Some(file) = auto_delete_file() else {
         return;
     };
+    if !owner.here() {
+        let Some(key) = current_key() else {
+            return;
+        };
+        let kept = seal_beside(&file, &waiting, &key, &owner.login)
+            .and_then(|written| commit(&written, &file, owner));
+        if let Err(error) = kept {
+            tracing::warn!(%error, "could not keep the messages to delete");
+        }
+        return;
+    }
     if waiting.is_empty() {
         // Only a login whose files are read: without its key nothing was
         // read, and "none" would delete what it kept.
-        if keeps_files() {
-            let _ = std::fs::remove_file(&file);
-        }
+        let _ = delete_mine(&file);
         return;
     }
     if let Err(error) = write_sealed(&file, &waiting) {
@@ -475,14 +558,54 @@ pub fn keep_drafts(drafts: &std::collections::HashMap<String, String>) {
     if drafts.is_empty() {
         // Only a login whose files are read: without its key nothing was
         // read, and "none" would delete what it kept.
-        if keeps_files() {
-            let _ = std::fs::remove_file(&file);
-        }
+        let _ = delete_mine(&file);
         return;
     }
     if let Err(error) = write_sealed(&file, drafts) {
         tracing::warn!(%error, "could not keep the drafts");
     }
+}
+
+fn waiting_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-waiting.json"))
+}
+
+/// Takes the messages waiting to be sent for this process, until the file
+/// it returns is dropped: of several BACKCORDs on one folder, one keeps and
+/// sends them. None while another has them.
+pub fn hold_waiting() -> Option<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let lock = open_in_folder(&options, &waiting_file()?.with_extension("lock")).ok()?;
+    lock.try_lock().ok()?;
+    Some(lock)
+}
+
+/// The messages waiting to be sent for this login, as [`keep_waiting`] kept
+/// them. It reads the disk, so the async side calls it off its threads.
+pub fn waiting<T: DeserializeOwned>() -> Vec<T> {
+    waiting_file()
+        .and_then(|file| read_sealed(&file, "the messages waiting to be sent"))
+        .unwrap_or_default()
+}
+
+/// Keeps the messages waiting to be sent for this login, encrypted; none
+/// deletes the file. Whether what's on disk is now these.
+pub fn keep_waiting(messages: &[impl Serialize]) -> bool {
+    let Some(file) = waiting_file().filter(|file| keeps_files() && !unread(file)) else {
+        return false;
+    };
+    let kept: anyhow::Result<()> = if messages.is_empty() {
+        delete_mine(&file).map_err(Into::into)
+    } else {
+        write_sealed(&file, &messages)
+    };
+    if let Err(error) = &kept {
+        tracing::warn!(%error, "could not keep the messages waiting to be sent");
+    }
+    kept.is_ok()
 }
 
 /// A message bookmarked on this computer only, with Private Bookmarks: what
@@ -522,9 +645,7 @@ pub fn keep_private_bookmarks(bookmarks: &[PrivateBookmark]) {
     if bookmarks.is_empty() {
         // Only a login whose files are read: without its key nothing was
         // read, and "none" would delete what it kept.
-        if keeps_files() {
-            let _ = std::fs::remove_file(&file);
-        }
+        let _ = delete_mine(&file);
         return;
     }
     if let Err(error) = write_sealed(&file, &bookmarks) {
@@ -537,11 +658,27 @@ fn secret_chats_file() -> Option<PathBuf> {
 }
 
 /// Encrypted Messages' passwords, by channel id, for this login, as
-/// [`keep_secret_chats`] kept them.
-pub fn secret_chats() -> std::collections::HashMap<String, crate::secret::Chat> {
-    secret_chats_file()
-        .and_then(|file| read_sealed(&file, "the encrypted chats"))
-        .unwrap_or_default()
+/// [`keep_secret_chats`] kept them. None when there are some the system
+/// wouldn't read now: taken for no password, their chats would send in the
+/// clear.
+pub fn secret_chats() -> Option<std::collections::HashMap<String, crate::secret::Chat>> {
+    let Some(file) = secret_chats_file() else {
+        return Some(std::collections::HashMap::new());
+    };
+    let read = read_sealed(&file, "the encrypted chats");
+    if read.is_none() && unread(&mine(&file)) {
+        return None;
+    }
+    Some(read.unwrap_or_default())
+}
+
+/// Whether this login kept Encrypted Messages' passwords and they can't be
+/// read, as the key they're encrypted with isn't there.
+pub fn secret_chats_locked() -> bool {
+    let (Some(file), Some(login)) = (secret_chats_file(), current_login()) else {
+        return false;
+    };
+    current_key().is_none() && sealed::owner(&mine(&file)).is_ok_and(|owner| owner == login)
 }
 
 /// Keeps Encrypted Messages' passwords for this login, encrypted; none
@@ -553,9 +690,7 @@ pub fn keep_secret_chats(chats: &std::collections::HashMap<String, crate::secret
     if chats.is_empty() {
         // Only a login whose files are read: without its key nothing was
         // read, and "none" would delete what it kept.
-        if keeps_files() {
-            let _ = std::fs::remove_file(&file);
-        }
+        let _ = delete_mine(&file);
         return;
     }
     if let Err(error) = write_sealed(&file, chats) {
@@ -598,9 +733,7 @@ pub fn keep_message_log(log: Option<&impl Serialize>) {
     let Some(log) = log else {
         // Only a login whose files are read: without its key nothing was
         // read, and "none" would delete what it kept.
-        if keeps_files() {
-            let _ = std::fs::remove_file(&file);
-        }
+        let _ = delete_mine(&file);
         return;
     };
     if let Err(error) = write_sealed(&file, log) {
@@ -627,9 +760,7 @@ pub fn keep_send_trail(trail: Option<&impl Serialize>) {
     let Some(trail) = trail else {
         // Only a login whose files are read: without its key nothing was
         // read, and "none" would delete what it kept.
-        if keeps_files() {
-            let _ = std::fs::remove_file(&file);
-        }
+        let _ = delete_mine(&file);
         return;
     };
     if let Err(error) = write_sealed(&file, trail) {
@@ -655,9 +786,7 @@ pub fn keep_presence_lab(lab: Option<&impl Serialize>) {
     let Some(lab) = lab else {
         // Only a login whose files are read: without its key nothing was
         // read, and "none" would delete what it kept.
-        if keeps_files() {
-            let _ = std::fs::remove_file(&file);
-        }
+        let _ = delete_mine(&file);
         return;
     };
     if let Err(error) = write_sealed(&file, lab) {
@@ -704,9 +833,7 @@ pub fn keep_mutual_scanner(kept: Option<&impl Serialize>) {
     let Some(kept) = kept else {
         // Only a login whose files are read: without its key nothing was
         // read, and "none" would delete what it kept.
-        if keeps_files() {
-            let _ = std::fs::remove_file(&file);
-        }
+        let _ = delete_mine(&file);
         return;
     };
     if let Err(error) = write_sealed(&file, kept) {
@@ -733,13 +860,47 @@ pub fn keep_scheduled_messages(queue: Option<&impl Serialize>) {
     let Some(queue) = queue else {
         // Only a login whose files are read: without its key nothing was
         // read, and "none" would delete what it kept.
-        if keeps_files() {
-            let _ = std::fs::remove_file(&file);
-        }
+        let _ = delete_mine(&file);
         return;
     };
     if let Err(error) = write_sealed(&file, queue) {
         tracing::warn!(%error, "could not keep the scheduled messages");
+    }
+}
+
+/// Who has the scheduled messages of an account ([`hold_scheduled`]).
+#[derive(Debug)]
+pub enum ScheduledHold {
+    /// This process, until the file is dropped; none where the system
+    /// can't say, and then nobody is known to have them.
+    Here(Option<std::fs::File>),
+    /// Another BACKCORD on this folder.
+    Elsewhere,
+}
+
+/// Takes the scheduled messages of the account `user` for this process: of
+/// several BACKCORDs on one folder, one keeps and sends them.
+pub fn hold_scheduled(user: &str) -> ScheduledHold {
+    // The account's own, as two windows may be on two accounts.
+    let Some(file) = file()
+        .map(|file| file.with_file_name(format!("discord-scheduled-{}.lock", &hash(user)[..16])))
+    else {
+        return ScheduledHold::Here(None);
+    };
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let Ok(lock) = open_in_folder(&options, &file) else {
+        return ScheduledHold::Here(None);
+    };
+    match lock.try_lock() {
+        Ok(()) => ScheduledHold::Here(Some(lock)),
+        Err(std::fs::TryLockError::WouldBlock) => ScheduledHold::Elsewhere,
+        Err(std::fs::TryLockError::Error(error)) => {
+            tracing::warn!(%error, "could not tell who has the scheduled messages");
+            ScheduledHold::Here(None)
+        }
     }
 }
 
@@ -749,7 +910,7 @@ pub fn keep_logged_file(name: &str, data: &[u8]) -> bool {
     let Some(folder) = message_log_folder().filter(|_| logged_name(name)) else {
         return false;
     };
-    let kept = write_sealed_with(&folder.join(name), |sealing| {
+    let kept = write_sealed_with(&folder.join(name), false, |sealing| {
         sealing.write_all(data)?;
         Ok(())
     });
@@ -781,12 +942,10 @@ fn logged_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || byte == b'-')
 }
 
-/// Whether `file` is sealed as another login's than the one linked.
-fn another_login(file: &Path) -> bool {
-    let (Some(key), Some(login)) = (current_key(), current_login()) else {
-        return false;
-    };
-    sealed::open(file, &key).is_ok_and(|(owner, _)| owner != login)
+/// Whether `file` is sealed as the linked login's. One that can't be read
+/// now isn't known to be.
+fn this_logins(file: &Path) -> bool {
+    current_login().is_some_and(|login| sealed::owner(file).is_ok_and(|owner| owner == login))
 }
 
 /// Deletes this login's logged files not named in `kept`, then the oldest
@@ -803,8 +962,9 @@ pub fn retain_logged_files(kept: &std::collections::HashSet<String>, size: u64) 
             let entry = entry.ok()?;
             let name = entry.file_name().to_str()?.to_owned();
             let path = entry.path();
-            // Another account's, kept with its log until it's switched back to.
-            if another_login(&path) {
+            // Another account's, kept with its log until it's switched back
+            // to, or one that can't be read now, which may be.
+            if !this_logins(&path) {
                 return None;
             }
             if !kept.contains(&name) {
@@ -828,12 +988,31 @@ pub fn retain_logged_files(kept: &std::collections::HashSet<String>, size: u64) 
     left.into_iter().map(|(_, _, name, _)| name).collect()
 }
 
-/// Deletes Message Logger's log and its files.
-pub fn forget_message_log() {
-    keep_message_log(None::<&()>);
-    if let Some(folder) = message_log_folder() {
-        let _ = std::fs::remove_dir_all(folder);
+/// Deletes Message Logger's log for this login, what waits to go back into it
+/// ([`take_back`]) too, and its files: the person emptied it.
+pub fn clear_message_log() {
+    let Some(file) = message_log_file().filter(|_| keeps_files()) else {
+        return;
+    };
+    {
+        let _swapping = lock(&SWAPPING);
+        for kept in beside(&file).into_iter().chain([mine(&file)]) {
+            if this_logins(&kept) {
+                delete_kept(&kept);
+                lock(&UNREAD).remove(&kept);
+            }
+        }
     }
+    retain_logged_files(&std::collections::HashSet::new(), 0);
+}
+
+/// Whether Message Logger's log for this login is all there as it's read:
+/// not while its file won't read, nor while part of it waits beside to go
+/// back in. Until it is, the log doesn't name every file it kept.
+pub fn message_log_whole() -> bool {
+    message_log_file().is_none_or(|file| {
+        !unread(&mine(&file)) && !beside(&file).iter().any(|waiting| this_logins(waiting))
+    })
 }
 
 fn favorite_gifs_file() -> Option<PathBuf> {
@@ -1354,8 +1533,10 @@ fn profiles_directory() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-profiles"))
 }
 
-/// Where a video downloads while it plays, on disk rather than in memory,
-/// as the temporary directory may be. The file goes when playing stops.
+/// Where a video or sound downloads while it plays, on disk rather than in
+/// memory, as the temporary directory may be. The files stay to play again,
+/// within a bound, until BACKCORD closes; those of a BACKCORD that didn't close as
+/// it should go at the next start.
 pub fn videos() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-videos"))
 }
@@ -1374,12 +1555,13 @@ fn set_aside_folder(login: &str) -> Option<PathBuf> {
 /// The files that are one login's alone, beside the account's. Switch
 /// Accounts sets them aside, a refreshed login relabels them and unlinking
 /// deletes them, so a file left out of here is lost.
-fn login_files() -> [Option<PathBuf>; 12] {
+fn login_files() -> [Option<PathBuf>; 13] {
     [
         file(),
         favorite_gifs_file(),
         auto_delete_file(),
         drafts_file(),
+        waiting_file(),
         message_log_file(),
         send_trail_file(),
         presence_lab_file(),
@@ -1407,23 +1589,39 @@ fn swap_in(login: &str, key: &Key) {
             .map(|folder| folder.join(name))
             .filter(|kept| kept.is_file());
         // Whose it is: the header names it, whatever key it reads with.
-        let owner = sealed::open(&file, key).ok().map(|(owner, _)| owner);
+        let owner = match sealed::open(&file, key) {
+            Ok((owner, _)) => Some(owner),
+            // Nobody knows whose it is: it stays, and nothing goes over it.
+            Err(error) if passing(&error) => {
+                tracing::warn!(%error, "could not tell whose a Discord login's file is");
+                lock(&UNREAD).insert(file);
+                continue;
+            }
+            Err(_) => None,
+        };
         match owner {
-            // This login's already: what waited aside is older.
+            // This login's already. What waited aside is older, unless it
+            // couldn't come back the last time: [`take_back`] puts what
+            // only it has back in.
             Some(owner) if owner == login => {
                 if let Some(kept) = kept {
-                    let _ = std::fs::remove_file(kept);
+                    put_beside(&kept, &file);
                 }
                 continue;
             }
-            Some(owner) => {
-                if let Some(aside) = set_aside_folder(&owner) {
-                    move_file(&file, &aside.join(name));
-                }
+            // One that can't move stays, and nothing goes over it: it may
+            // hold the only copy of that login's drafts.
+            Some(owner) if !move_aside(&file, &owner) => {
+                lock(&UNREAD).insert(file);
+                continue;
             }
-            None => {}
+            Some(_) | None => {}
         }
-        if let Some(kept) = kept {
+        // One that can't come back now is read where it is ([`place_of`]).
+        if let Some(kept) = kept
+            && !move_file(&kept, &file)
+        {
+            std::thread::sleep(Duration::from_millis(100));
             move_file(&kept, &file);
         }
     }
@@ -1433,17 +1631,85 @@ fn swap_in(login: &str, key: &Key) {
     }
 }
 
-/// Moves `from` to `to`, making its folder first.
-fn move_file(from: &Path, to: &Path) {
+/// Moves `file`, which is `owner`'s, to the folder its files are set aside
+/// to; whether it did. What's there already goes beside first, to go back in
+/// ([`take_back`]) rather than be written over.
+fn move_aside(file: &Path, owner: &str) -> bool {
+    let Some(aside) = aside_of(file, owner) else {
+        return false;
+    };
+    if aside.is_file() && put_beside(&aside, file).is_none() {
+        return false;
+    }
+    move_file(file, &aside)
+}
+
+/// Where `login`'s `file` goes while another login's is in its place; none
+/// for a file that isn't one of [`login_files`].
+fn aside_of(file: &Path, login: &str) -> Option<PathBuf> {
+    if file.parent() != self::file()?.parent() {
+        return None;
+    }
+    Some(set_aside_folder(login)?.join(file.file_name()?))
+}
+
+/// Where `login`'s `file` is read and written: in its place, unless another
+/// login's is there. Another BACKCORD on this folder, a chat window or a
+/// second window, may go on with one account while this one switches to
+/// another: each then keeps to its own files, and neither writes over the
+/// other's, nor deletes them.
+fn place_of(file: &Path, login: &str) -> PathBuf {
+    let Some(aside) = aside_of(file, login) else {
+        return file.to_owned();
+    };
+    match sealed::owner(file) {
+        Ok(owner) if owner != login => aside,
+        // It couldn't come back, or went aside under this one.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && aside.is_file() => aside,
+        _ => file.to_owned(),
+    }
+}
+
+/// [`place_of`] for the login linked here.
+fn mine(file: &Path) -> PathBuf {
+    current_login().map_or_else(|| file.to_owned(), |login| place_of(file, &login))
+}
+
+/// Deletes what this login kept as `file`, if it's this login's: there may be
+/// another's in its place, or one that couldn't be read when it was wanted,
+/// and neither goes for having nothing to keep. Without the login's key
+/// nothing was read, so nothing is deleted.
+fn delete_mine(file: &Path) -> std::io::Result<()> {
+    let _swapping = lock(&SWAPPING);
+    let Some(login) = current_login().filter(|_| keeps_files()) else {
+        return Ok(());
+    };
+    let kept = place_of(file, &login);
+    if unread(&kept) {
+        return Err(std::io::Error::other(
+            "the one kept couldn't be read, so it stays",
+        ));
+    }
+    match sealed::owner(&kept) {
+        Ok(owner) if owner == login => std::fs::remove_file(&kept),
+        Err(error) if passing(&error) => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Moves `from` to `to`, making its folder first; whether it did.
+fn move_file(from: &Path, to: &Path) -> bool {
     if let Some(folder) = to.parent()
         && let Err(error) = std::fs::create_dir_all(folder)
     {
         tracing::warn!(%error, "could not set a Discord login's files aside");
-        return;
+        return false;
     }
     if let Err(error) = std::fs::rename(from, to) {
         tracing::warn!(%error, "could not set a Discord login's files aside");
+        return false;
     }
+    true
 }
 
 fn hash(text: &str) -> String {
@@ -1467,6 +1733,48 @@ pub fn current_session() -> u64 {
     SESSION.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The session and login something is kept for, noted as it begins: it's
+/// theirs however late it's written.
+#[derive(Clone, Debug)]
+pub(crate) struct Owner {
+    session: u64,
+    login: String,
+}
+
+impl Owner {
+    /// The session and login now, if one is linked.
+    pub(crate) fn now() -> Option<Self> {
+        let _swapping = lock(&SWAPPING);
+        Self::held()
+    }
+
+    /// [`Owner::now`] with [`SWAPPING`] held.
+    fn held() -> Option<Self> {
+        Some(Self {
+            session: current_session(),
+            login: current_login()?,
+        })
+    }
+
+    /// Whether its session is still the one whose files are in place.
+    pub(crate) fn here(&self) -> bool {
+        self.session == current_session()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn of(session: u64, login: &str) -> Self {
+        Self {
+            session,
+            login: login.to_owned(),
+        }
+    }
+
+    /// Whether `other` is of the same login.
+    pub(crate) fn same_login(&self, other: &Self) -> bool {
+        self.login == other.login
+    }
+}
+
 /// What was saved for this login, to show while connecting. From now on
 /// the files are this login's, encrypted with `key`; without one, nothing is
 /// read or kept. Another login's go aside, and this one's, set aside when
@@ -1479,11 +1787,18 @@ pub(crate) fn load(token: &str, key: Option<Key>) -> Loaded {
     {
         let _swapping = lock(&SWAPPING);
         SESSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if lock(&LOGIN).as_ref() != Some(&login) {
+            lock(&UNREAD).clear();
+        }
         if let Some(key) = &key {
             swap_in(&login, key);
         }
-        *lock(&LOGIN) = Some(login);
+        let reads = key.is_some();
+        *lock(&LOGIN) = Some(login.clone());
         *lock(&KEY) = key;
+        if reads {
+            take_back(&login);
+        }
     }
     // The Encrypted Messages passwords read so far were the login before's.
     crate::secret::forget();
@@ -1508,8 +1823,8 @@ pub(crate) fn load(token: &str, key: Option<Key>) -> Loaded {
 /// Discord refreshed the login to `token`: the files the one before kept
 /// are this one's from now on. Only the login's hash at the start of each
 /// is written, in place, since the new one is as long. It writes to disk,
-/// so the async side calls it off its threads.
-pub(crate) fn relogin(old: &str, token: &str) {
+/// so the async side calls it off its threads. Whether all of them are.
+pub(crate) fn relogin(old: &str, token: &str) -> bool {
     let login = hash(token);
     // Only while the files are still the replaced login's: switched to
     // another account meanwhile (its files loaded in their place), its
@@ -1519,13 +1834,14 @@ pub(crate) fn relogin(old: &str, token: &str) {
         let mut current = lock(&LOGIN);
         if current.as_deref() != Some(hash(old).as_str()) {
             tracing::info!("the login refreshed is no longer the one whose files are kept");
-            return;
+            return false;
         }
         current.replace(login.clone())
     };
     let Some(earlier) = earlier else {
-        return;
+        return false;
     };
+    let mut all = true;
     let previews = media()
         .map(|media| {
             media.rename_login(&login);
@@ -1543,35 +1859,93 @@ pub(crate) fn relogin(old: &str, token: &str) {
     .filter_map(|directory| std::fs::read_dir(directory).ok())
     .flatten()
     .filter_map(|entry| Some(entry.ok()?.path()));
-    for file in login_files().into_iter().flatten().chain(kept) {
+    let own = login_files().into_iter().flatten().flat_map(|file| {
+        let mut all = beside(&file);
+        all.push(file);
+        all
+    });
+    // Those it has aside while another BACKCORD here is on another account
+    // go to the new login's own folder, where they're looked for now.
+    let aside: Vec<PathBuf> = login_files()
+        .into_iter()
+        .flatten()
+        .filter_map(|file| {
+            let from = aside_of(&file, &earlier).filter(|from| from.is_file())?;
+            let to = aside_of(&file, &login)?;
+            if move_file(&from, &to) {
+                Some(to)
+            } else {
+                all = false;
+                None
+            }
+        })
+        .collect();
+    for file in aside.into_iter().chain(own).chain(kept) {
         if let Err(error) = sealed::relabel(&file, &earlier, &login)
             && error.kind() != std::io::ErrorKind::NotFound
         {
             tracing::warn!(%error, "could not keep a Discord file for the refreshed login");
+            all = false;
         }
     }
+    all
 }
 
 /// What `file` holds for this login, as it reads: none when it's missing,
-/// another login's, or doesn't read with this key.
+/// another login's, or doesn't read with this key. When the system won't
+/// read it (an antivirus or a backup holding it), it's asked again for a
+/// moment; after that it's none too, and [`write_sealed`] leaves the file
+/// alone, since what it holds is still good.
 fn read_sealed<T: DeserializeOwned>(file: &Path, what: &str) -> Option<T> {
-    let opening = match open_sealed(file) {
-        Ok(opening) => opening,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(error) => {
-            if error.kind() != std::io::ErrorKind::PermissionDenied {
-                tracing::warn!(%error, "could not read {what}");
+    let file = &mine(file);
+    let mut waits = [50, 150].into_iter().map(Duration::from_millis);
+    loop {
+        // An error of the system's own comes out of serde_json as it was.
+        let read = open_sealed(file)
+            .and_then(|opening| {
+                let length = opening.length();
+                packed::read(opening, length)
+            })
+            // Whole in memory while it reads, which takes a fraction of the
+            // time of reading it a byte at a time.
+            .and_then(|json| serde_json::from_slice(&json).map_err(std::io::Error::from));
+        let error = match read {
+            Ok(value) => {
+                lock(&UNREAD).remove(file);
+                return Some(value);
             }
+            Err(error) => error,
+        };
+        if passing(&error) {
+            if let Some(wait) = waits.next() {
+                std::thread::sleep(wait);
+                continue;
+            }
+            tracing::warn!(%error, "could not read {what}; its file stays as it is");
+            lock(&UNREAD).insert(file.to_owned());
             return None;
         }
-    };
-    match serde_json::from_reader(opening) {
-        Ok(value) => Some(value),
-        Err(error) => {
-            tracing::warn!(%error, "could not read {what}");
-            None
+        match error.kind() {
+            // Another login's: whether it's to be left alone is as it was.
+            std::io::ErrorKind::PermissionDenied => return None,
+            std::io::ErrorKind::NotFound => {}
+            _ => tracing::warn!(%error, "could not read {what}"),
         }
+        lock(&UNREAD).remove(file);
+        return None;
     }
+}
+
+/// Whether `error` is the system's, which may pass, rather than what a file
+/// holds or that there's none.
+fn passing(error: &std::io::Error) -> bool {
+    error.raw_os_error().is_some() && error.kind() != std::io::ErrorKind::NotFound
+}
+
+/// Whether `file` couldn't be read when it was wanted ([`UNREAD`]), so it's
+/// neither written nor deleted.
+fn unread(file: &Path) -> bool {
+    lock(&UNREAD).contains(file)
 }
 
 /// Opens `file`, encrypted for this login. Another login's, or any without
@@ -1590,28 +1964,130 @@ fn open_sealed(file: &Path) -> std::io::Result<sealed::Opening<std::fs::File>> {
 }
 
 /// Writes `value` to `file` for this login, encrypted, as it goes. Without
-/// a key it isn't kept.
+/// a key it isn't kept. A file that couldn't be read when it was wanted
+/// ([`read_sealed`]) goes beside it first, to go back in at the next start
+/// ([`take_back`]); while it still can't be, nothing is written over it.
+/// Switched to another account while it's written, it goes with the files of
+/// the one it's of ([`commit`]).
 fn write_sealed(file: &Path, value: &impl Serialize) -> anyhow::Result<()> {
-    write_sealed_with(file, |sealing| Ok(serde_json::to_writer(sealing, value)?))
-}
-
-/// Writes `value` to `file` for `login`, encrypted, as [`write_sealed`] does
-/// for the login linked now.
-fn write_sealed_for(file: &Path, login: &str, value: &impl Serialize) -> anyhow::Result<()> {
-    let Some(key) = current_key() else {
+    let (Some(key), Some(owner)) = (current_key(), Owner::now()) else {
         return Ok(());
     };
-    write_with(file, |writer| {
-        let mut sealing = sealed::seal(writer, &key, login)?;
+    let written = seal_beside(file, value, &key, &owner.login)?;
+    commit(&written, file, &owner)
+}
+
+/// [`write_sealed`] with [`SWAPPING`] held.
+fn write_sealed_held(file: &Path, value: &impl Serialize) -> anyhow::Result<()> {
+    let (Some(key), Some(owner)) = (current_key(), Owner::held()) else {
+        return Ok(());
+    };
+    let written = seal_beside(file, value, &key, &owner.login)?;
+    commit_held(&written, file, &owner)
+}
+
+/// Writes `value` beside `file`, encrypted for `login`, for [`commit`] to put
+/// in its place. On disk for good first: Discord has no copy of most of these.
+fn seal_beside(
+    file: &Path,
+    value: &impl Serialize,
+    key: &Key,
+    login: &str,
+) -> anyhow::Result<Partial> {
+    write_partial(file, true, |writer| {
+        let mut sealing = sealed::seal(writer, key, login)?;
         serde_json::to_writer(&mut sealing, value)?;
         sealing.finish()?;
         Ok(())
     })
 }
 
-/// Writes what `fill` puts in the writer to `file` as [`write_sealed`] does.
+/// Puts what `owner` wrote for `file` where it belongs by now: in its place;
+/// with the files set aside for its login, once another is switched to;
+/// nowhere, once it's logged out of. Files are only swapped between one
+/// commit and the next, and a commit is a rename: what's slow, writing it,
+/// is over, so nobody waits long for another's.
+fn commit(written: &Partial, file: &Path, owner: &Owner) -> anyhow::Result<()> {
+    let _swapping = lock(&SWAPPING);
+    commit_held(written, file, owner)
+}
+
+/// [`commit`] with [`SWAPPING`] held.
+fn commit_held(written: &Partial, file: &Path, owner: &Owner) -> anyhow::Result<()> {
+    if owner.session < FORGOTTEN.load(std::sync::atomic::Ordering::Relaxed) {
+        return Ok(());
+    }
+    let current = current_login();
+    // The login may have been refreshed while it was written.
+    let login = match &current {
+        Some(current) if owner.here() => current,
+        _ => &owner.login,
+    };
+    if *login != owner.login {
+        sealed::relabel(&written.0, &owner.login, login)?;
+    }
+    let to = if current.as_ref() == Some(login) {
+        place_of(file, login)
+    } else {
+        aside_of(file, login).unwrap_or_else(|| file.to_owned())
+    };
+    if unread(&to) {
+        clear_unread(&to, file)?;
+    }
+    if let Some(folder) = to.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    std::fs::rename(&written.0, &to)?;
+    Ok(())
+}
+
+/// Makes way for `kept`, where this login's `file` is, which couldn't be read
+/// when it was wanted.
+fn clear_unread(kept: &Path, file: &Path) -> anyhow::Result<()> {
+    let cleared = match sealed::owner(kept) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+        Err(error) if passing(&error) => false,
+        _ => put_beside(kept, file).is_some(),
+    };
+    if !cleared {
+        anyhow::bail!("the one kept couldn't be read, so it stays");
+    }
+    lock(&UNREAD).remove(kept);
+    Ok(())
+}
+
+/// Writes the account to `writer`, encrypted for `login` and compressed first:
+/// it's tens of megabytes on one that learned many people.
+fn pack(writer: impl Write, key: &Key, login: &str, value: &impl Serialize) -> anyhow::Result<()> {
+    let mut packing = packed::Packing::new(sealed::seal(writer, key, login)?)?;
+    serde_json::to_writer(UntilGivenUp(&mut packing), value)?;
+    packing.finish()?.finish()?;
+    Ok(())
+}
+
+/// Passes writes on until [`finish_saving`] has waited long enough: the save
+/// fails then, which leaves the file as the last one wrote it.
+struct UntilGivenUp<W>(W);
+
+impl<W: Write> Write for UntilGivenUp<W> {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        if GIVEN_UP.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(std::io::Error::other("BACKCORD closes"));
+        }
+        self.0.write(data)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+/// Writes what `fill` puts in the writer to `file`, encrypted for this login:
+/// one of many in a folder of theirs, each some login's, rather than one of
+/// [`login_files`].
 fn write_sealed_with(
     file: &Path,
+    lasting: bool,
     fill: impl FnOnce(
         &mut sealed::Sealing<&mut std::io::BufWriter<std::fs::File>>,
     ) -> anyhow::Result<()>,
@@ -1619,7 +2095,7 @@ fn write_sealed_with(
     let (Some(key), Some(login)) = (current_key(), current_login()) else {
         return Ok(());
     };
-    write_with(file, |writer| {
+    write_lasting(file, lasting, |writer| {
         let mut sealing = sealed::seal(writer, &key, &login)?;
         fill(&mut sealing)?;
         sealing.finish()?;
@@ -1635,37 +2111,115 @@ pub(crate) fn keep_lists(lists: Vec<MemberList>) {
 /// How long saving waits for the session's [`ClientState`].
 const STATE_WAIT: Duration = Duration::from_secs(5);
 
-/// Saves the account while connected, a while after it changes, until the
-/// service ends. Each save asks the session through `asks` for its
-/// [`ClientState`], a copy made only to be written and dropped after;
-/// without an answer the account is saved without one, which only makes the
-/// next READY whole.
+/// The same as BACKCORD closes, which waits for the save.
+const LAST_STATE_WAIT: Duration = Duration::from_millis(300);
+
+/// BACKCORD closes: each [`keep`] saves now and ends.
+static CLOSING: std::sync::LazyLock<watch::Sender<bool>> =
+    std::sync::LazyLock::new(|| watch::Sender::new(false));
+/// How many [`keep`] go on, and what tells when one ends.
+static KEEPING: Mutex<usize> = Mutex::new(0);
+static KEPT: std::sync::Condvar = std::sync::Condvar::new();
+/// BACKCORD waited long enough for the last save, which stops.
+static GIVEN_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Counts one [`keep`] for as long as it goes on.
+struct Keeping;
+
+impl Keeping {
+    fn begin() -> Self {
+        *lock(&KEEPING) += 1;
+        Self
+    }
+}
+
+impl Drop for Keeping {
+    fn drop(&mut self) {
+        *lock(&KEEPING) -= 1;
+        KEPT.notify_all();
+    }
+}
+
+/// As BACKCORD closes, once its window is gone: has the account saved, with
+/// what changed since the last save, and waits for that at most `within`. A
+/// save that takes longer stops, and the file stays as it was.
+pub fn finish_saving(within: Duration) {
+    CLOSING.send_replace(true);
+    let (keeping, _) = KEPT
+        .wait_timeout_while(lock(&KEEPING), within, |keeping| *keeping > 0)
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if *keeping > 0 {
+        GIVEN_UP.store(true, std::sync::atomic::Ordering::Relaxed);
+        tracing::warn!("the Discord account took too long to save as BACKCORD closed");
+    }
+}
+
+/// Waits until BACKCORD closes.
+async fn closes(closing: &mut watch::Receiver<bool>) {
+    closing.wait_for(|closing| *closing).await.ok();
+}
+
+/// Saves the account while connected, a while after it changes, and once
+/// more as the service ends or BACKCORD closes. Each save asks the session
+/// through `asks` for its [`ClientState`], a copy made only to be written and
+/// dropped after; a session that ends leaves it in `last` instead. Without
+/// one the account is saved without it, which only makes the next READY
+/// whole.
 pub(crate) async fn keep(
     mut snapshots: watch::Receiver<Arc<Snapshot>>,
     names: Arc<RwLock<Names>>,
     asks: tokio::sync::mpsc::UnboundedSender<tokio::sync::oneshot::Sender<ClientState>>,
+    mut last: tokio::sync::oneshot::Receiver<ClientState>,
 ) {
+    let _keeping = Keeping::begin();
+    let mut closing = CLOSING.subscribe();
     // The session it saves for, and its login, even once another is linked.
     let session = current_session();
     let Some(mut login) = current_login() else {
         return;
     };
     let mut ended = false;
+    let mut delay = SAVE_DELAY;
     while !ended {
-        ended = snapshots.changed().await.is_err();
+        // What the session left, once it ended.
+        let mut left = None;
+        tokio::select! {
+            biased;
+            state = &mut last => {
+                ended = true;
+                left = state.ok();
+            }
+            () = closes(&mut closing) => ended = true,
+            changed = snapshots.changed() => ended = changed.is_err(),
+        }
         if !ended {
-            tokio::time::sleep(SAVE_DELAY).await;
+            tokio::select! {
+                biased;
+                state = &mut last => {
+                    ended = true;
+                    left = state.ok();
+                }
+                () = closes(&mut closing) => ended = true,
+                () = tokio::time::sleep(delay) => {}
+            }
         }
         let snapshot = snapshots.borrow_and_update().clone();
         if snapshot.status != Status::Online {
             continue;
         }
         let (reply, answer) = tokio::sync::oneshot::channel();
-        let state = if asks.send(reply).is_ok() {
-            tokio::time::timeout(STATE_WAIT, answer)
+        let state = if left.is_some() {
+            left
+        } else if asks.send(reply).is_ok() {
+            let wait = if ended { LAST_STATE_WAIT } else { STATE_WAIT };
+            tokio::time::timeout(wait, answer)
                 .await
                 .ok()
                 .and_then(Result::ok)
+                // It ended as it was asked.
+                .or_else(|| if ended { last.try_recv().ok() } else { None })
+        } else if ended {
+            last.try_recv().ok()
         } else {
             None
         };
@@ -1677,11 +2231,18 @@ pub(crate) async fn keep(
         }
         let (names, lists, login) = (names.clone(), lock(&LISTS).clone(), login.clone());
         let written = tokio::task::spawn_blocking(move || {
-            save_for(session, &login, &snapshot, &names, &lists, state.as_ref())
+            let saved = save_for(session, &login, &snapshot, &names, &lists, state.as_ref());
+            let size = file()
+                .and_then(|file| std::fs::metadata(file).ok())
+                .map_or(0, |kept| kept.len());
+            (saved, size)
         })
         .await;
-        if let Ok(Err(error)) = written {
-            tracing::warn!(%error, "could not save the Discord account");
+        if let Ok((saved, size)) = written {
+            delay = save_delay(size);
+            if let Err(error) = saved {
+                tracing::warn!(%error, "could not save the Discord account");
+            }
         }
     }
 }
@@ -1814,9 +2375,15 @@ fn find(url: &str) -> Option<(Arc<media::Media>, media::Found)> {
 }
 
 /// Whether the picture at `url` is kept on disk, without reading it: what a
-/// prefetch checks before asking for one again.
+/// prefetch checks before asking for one again. One whose file is being
+/// written counts.
 pub fn picture_is_kept(url: &str) -> bool {
-    find(url).is_some()
+    being_written(url).is_some() || find(url).is_some()
+}
+
+/// The picture at `url`, while its file is written.
+fn being_written(url: &str) -> Option<Arc<Vec<u8>>> {
+    lock(&WRITING).get(&unsigned(url)).cloned()
 }
 
 /// A picture kept on disk: plain, or encrypted.
@@ -1867,7 +2434,9 @@ impl KeptPicture {
     fn write(&self, data: &[u8]) -> anyhow::Result<()> {
         match self {
             Self::Plain(file) => write_bytes(file, data),
-            Self::Sealed(file) => write_sealed_with(file, |sealing| Ok(sealing.write_all(data)?)),
+            Self::Sealed(file) => {
+                write_sealed_with(file, false, |sealing| Ok(sealing.write_all(data)?))
+            }
         }
     }
 }
@@ -1928,6 +2497,10 @@ fn unsigned(url: &str) -> String {
 
 /// The picture at `url`, if it was kept.
 pub(crate) async fn picture(url: &str) -> Option<Vec<u8>> {
+    // Looked for before the disk: it leaves here only once it's there.
+    if let Some(data) = being_written(url) {
+        return Some(Vec::clone(&data));
+    }
     let (media, found) = find(url).or_else(|| find(&as_png(url)?))?;
     tokio::task::spawn_blocking(move || {
         let data = KeptPicture::from(&found).read().ok()?;
@@ -1974,8 +2547,81 @@ fn as_png(url: &str) -> Option<String> {
         .then(|| format!("{path}.png?{query}"))
 }
 
+/// Whether `data` is surely a picture that doesn't move: a JPEG, or a WebP or
+/// PNG that says so. Anything else may play from its file once it's kept.
+fn is_still(data: &[u8]) -> bool {
+    if data.starts_with(&[0xff, 0xd8, 0xff]) {
+        return true;
+    }
+    if data.starts_with(b"RIFF") && data.get(8..12) == Some(&b"WEBP"[..]) {
+        return match data.get(12..16) {
+            Some(b"VP8 " | b"VP8L") => true,
+            // Its flags, with one for an animation.
+            Some(b"VP8X") => data.get(20).is_some_and(|flags| flags & 2 == 0),
+            _ => false,
+        };
+    }
+    let Some(mut chunks) = data.strip_prefix(b"\x89PNG\r\n\x1a\n") else {
+        return false;
+    };
+    // An animated PNG says so before its first picture.
+    while let Some((length, rest)) = chunks.split_first_chunk::<4>() {
+        match rest.get(..4) {
+            Some(b"IDAT") => return true,
+            Some(b"acTL") | None => return false,
+            Some(_) => {}
+        }
+        // Past its name, what it holds and its checksum.
+        let Some(next) = (u32::from_be_bytes(*length) as usize)
+            .checked_add(8)
+            .and_then(|end| rest.get(end..))
+        else {
+            return false;
+        };
+        chunks = next;
+    }
+    false
+}
+
+/// A still picture's place in [`WRITING`], which it leaves when dropped:
+/// written, failed, or never begun as BACKCORD closes.
+struct Writing(String);
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        lock(&WRITING).remove(&self.0);
+    }
+}
+
+/// Writes `data` as the picture at `address`, and has the index know it.
+fn write_picture(
+    media: &Arc<media::Media>,
+    address: media::Address,
+    data: &[u8],
+) -> anyhow::Result<()> {
+    let bytes = data.len() as u64;
+    // An encrypted one, before there's a login or without a key: it
+    // can't be written, so the index mustn't take it for kept.
+    let Some(file) = media
+        .place(address, bytes)
+        .filter(|_| !address.sealed() || current_key().is_some())
+    else {
+        return Ok(());
+    };
+    let kept = if address.sealed() {
+        KeptPicture::Sealed(file)
+    } else {
+        KeptPicture::Plain(file)
+    };
+    kept.write(data)?;
+    media.kept(address, bytes);
+    Ok(())
+}
+
 /// Keeps the picture downloaded from `url`, if it's one BACKCORD keeps, and
-/// gives it back; none only when keeping it panicked.
+/// gives it back; none only when keeping it panicked. A still picture comes
+/// back at once, its file written meanwhile; one that may move waits for the
+/// file, which its frames are read from.
 pub(crate) async fn keep_picture(url: &str, data: Vec<u8>) -> Option<Vec<u8>> {
     let address = picture_address(url)
         .filter(|_| data.len() <= LARGEST_PICTURE)
@@ -1983,25 +2629,34 @@ pub(crate) async fn keep_picture(url: &str, data: Vec<u8>) -> Option<Vec<u8>> {
     let (Some(address), Some(media)) = (address, media()) else {
         return Some(data);
     };
-    let (data, written) = tokio::task::spawn_blocking(move || {
-        let bytes = data.len() as u64;
-        // An encrypted one, before there's a login or without a key: it
-        // can't be written, so the index mustn't take it for kept.
-        let Some(file) = media
-            .place(address, bytes)
-            .filter(|_| !address.sealed() || current_key().is_some())
-        else {
-            return (data, Ok(()));
+    if is_still(&data) {
+        let name = unsigned(url);
+        let begun = {
+            let mut writing = lock(&WRITING);
+            // Downloaded twice at once: the first is being written.
+            if writing.contains_key(&name) {
+                return Some(data);
+            }
+            let held: usize = writing.values().map(|data| data.len()).sum();
+            (held + data.len() <= MOST_WRITING).then(|| {
+                let copy = Arc::new(data.clone());
+                writing.insert(name.clone(), copy.clone());
+                (Writing(name), copy)
+            })
         };
-        let kept = if address.sealed() {
-            KeptPicture::Sealed(file)
-        } else {
-            KeptPicture::Plain(file)
-        };
-        let written = kept.write(&data);
-        if written.is_ok() {
-            media.kept(address, bytes);
+        if let Some((place, copy)) = begun {
+            tokio::task::spawn_blocking(move || {
+                // Leaves once the index has the file, not before.
+                let _place = place;
+                if let Err(error) = write_picture(&media, address, &copy) {
+                    tracing::warn!(%error, "could not keep a Discord picture");
+                }
+            });
+            return Some(data);
         }
+    }
+    let (data, written) = tokio::task::spawn_blocking(move || {
+        let written = write_picture(&media, address, &data);
         (data, written)
     })
     .await
@@ -2049,20 +2704,45 @@ fn prune(directory: &Path, size: u64, count: usize) {
     }
 }
 
-/// Deletes everything kept, as when unlinking.
-pub fn forget() {
-    let shared = [
+/// Deletes what's kept for the login linked now, and for `token`'s, as when
+/// logging out, with the pictures and the rest every login shares. What
+/// other accounts left stays: their drafts, bookmarks and scheduled
+/// messages are nowhere else.
+pub fn forget(token: Option<&str>) {
+    // A save going on takes its place before this or not at all, or it would
+    // put the account back.
+    let _swapping = lock(&SWAPPING);
+    let ours: Vec<String> = current_login().into_iter().chain(token.map(hash)).collect();
+    for file in login_files().into_iter().flatten() {
+        match sealed::owner(&file) {
+            // Another account's, which couldn't be moved as it was switched
+            // away from: it goes where it should have.
+            Ok(owner) if !ours.contains(&owner) => {
+                move_aside(&file, &owner);
+                continue;
+            }
+            // It may be another's.
+            Err(error) if passing(&error) => {
+                tracing::warn!(%error, "could not tell whose a Discord file is; it stays");
+                continue;
+            }
+            _ => {}
+        }
+        delete_kept(&file);
+    }
+    for login in &ours {
+        delete_aside(login);
+    }
+    for file in [
         gif_home_answer_file(),
         sticker_packs_file(),
         profile_frames_file(),
         profile_effects_file(),
-    ];
-    for file in login_files().into_iter().chain(shared).flatten() {
-        match std::fs::remove_file(&file) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => tracing::warn!(%error, "could not delete the saved Discord account"),
-        }
+    ]
+    .into_iter()
+    .flatten()
+    {
+        delete_kept(&file);
     }
     if let Some(media) = media() {
         media.forget_all();
@@ -2074,9 +2754,7 @@ pub fn forget() {
         gif_home(),
         messages_directory(),
         profiles_directory(),
-        message_log_folder(),
         videos(),
-        logins_folder(),
     ]
     .into_iter()
     .flatten()
@@ -2087,8 +2765,312 @@ pub fn forget() {
             Err(error) => tracing::warn!(%error, "could not delete kept Discord files"),
         }
     }
+    unlinked();
+}
+
+/// The login's files are no longer read nor written, nor by its session's
+/// last save, which may still come.
+fn unlinked() {
+    FORGOTTEN.store(current_session() + 1, std::sync::atomic::Ordering::Relaxed);
     lock(&LISTS).clear();
     *lock(&KEY) = None;
+    *lock(&LOGIN) = None;
+}
+
+fn delete_kept(file: &Path) {
+    match std::fs::remove_file(file) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => tracing::warn!(%error, "could not delete a kept Discord file"),
+    }
+}
+
+/// Deletes what `login` left while another is linked: its folder, what
+/// waits beside the files to go back into them, and its Message Logger
+/// files.
+fn delete_aside(login: &str) {
+    if let Some(folder) = set_aside_folder(login) {
+        match std::fs::remove_dir_all(&folder) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => tracing::warn!(%error, "could not delete an account's files"),
+        }
+        // Gone with the last.
+        if let Some(logins) = folder.parent() {
+            let _ = std::fs::remove_dir(logins);
+        }
+    }
+    let owned = |file: &Path| sealed::owner(file).is_ok_and(|owner| owner == login);
+    for waiting in login_files()
+        .into_iter()
+        .flatten()
+        .flat_map(|file| beside(&file))
+    {
+        if owned(&waiting) {
+            delete_kept(&waiting);
+        }
+    }
+    if let Some(folder) = message_log_folder() {
+        for_each_file(&folder, |file| {
+            if owned(file) {
+                delete_kept(file);
+            }
+        });
+        // Gone once it's empty.
+        let _ = std::fs::remove_dir(folder);
+    }
+}
+
+/// Forgets what the account whose login's hash is `login` left here, as its
+/// saved login goes; the one linked now keeps its files.
+pub(crate) fn forget_aside(login: &str) {
+    let _swapping = lock(&SWAPPING);
+    if current_login().as_deref() != Some(login) {
+        delete_aside(login);
+    }
+}
+
+/// What tells the files of `token`'s login from others': its hash.
+pub(crate) fn login_of(token: &str) -> String {
+    hash(token)
+}
+
+/// The login whose files are read and written now.
+pub(crate) fn linked_login() -> Option<String> {
+    current_login()
+}
+
+/// Puts the linked login's files aside rather than deleting them: Discord
+/// signed the account out, or its data is to stay on this computer.
+/// [`adopt`] gives them to its next login.
+pub(crate) fn set_aside() {
+    let _swapping = lock(&SWAPPING);
+    for file in login_files().into_iter().flatten() {
+        if let Ok(owner) = sealed::owner(&file) {
+            // One that can't move stays, still the login's.
+            move_aside(&file, &owner);
+        }
+    }
+    unlinked();
+}
+
+/// Each account file here, in its place or set aside, and the hash of the
+/// login it's of.
+pub(crate) fn account_files() -> Vec<(PathBuf, String)> {
+    let Some(file) = file() else {
+        return Vec::new();
+    };
+    let name = file.file_name().unwrap_or_default().to_owned();
+    let aside = std::fs::read_dir(file.with_file_name("discord-logins"))
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some(entry.ok()?.path().join(&name)));
+    std::iter::once(file)
+        .chain(aside)
+        .filter_map(|file| {
+            let owner = sealed::owner(&file).ok()?;
+            Some((file, owner))
+        })
+        .collect()
+}
+
+/// The id of the account an account file holds.
+pub(crate) fn account_in(file: &Path, key: &Key) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Holds {
+        snapshot: Whose,
+    }
+    #[derive(serde::Deserialize)]
+    struct Whose {
+        user_id: Option<String>,
+    }
+    let (_, opening) = sealed::open(file, key).ok()?;
+    let length = opening.length();
+    let json = packed::read(opening, length).ok()?;
+    serde_json::from_slice::<Holds>(&json)
+        .ok()?
+        .snapshot
+        .user_id
+}
+
+/// Gives what the login whose hash is `earlier` kept to `token`, the same
+/// account's new one: it's in place once [`load`] reads it. Whether all of
+/// it is; what isn't stays as it was, to try again.
+pub(crate) fn adopt(earlier: &str, token: &str) -> bool {
+    let login = hash(token);
+    if login == earlier {
+        return true;
+    }
+    let _swapping = lock(&SWAPPING);
+    let Some(aside) = set_aside_folder(earlier) else {
+        return false;
+    };
+    let mut all = true;
+    for file in login_files().into_iter().flatten() {
+        let Some(name) = file.file_name() else {
+            continue;
+        };
+        let mut found = beside(&file);
+        let waiting = found.len();
+        found.extend([aside.join(name), file.clone()]);
+        for (at, from) in found.into_iter().enumerate() {
+            match sealed::owner(&from) {
+                Ok(owner) if owner == earlier => {}
+                Err(error) if passing(&error) => {
+                    all = false;
+                    continue;
+                }
+                _ => continue,
+            }
+            // Moved first: one moved and not labelled is found here again.
+            let moved = if at < waiting {
+                Some(from)
+            } else {
+                put_beside(&from, &file)
+            };
+            all &= moved.is_some_and(|moved| sealed::relabel(&moved, earlier, &login).is_ok());
+        }
+    }
+    for folder in [
+        messages_directory(),
+        profiles_directory(),
+        message_log_folder(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for_each_file(&folder, |file| {
+            if let Err(error) = sealed::relabel(file, earlier, &login) {
+                tracing::warn!(%error, "could not give a file to the account's new login");
+                all = false;
+            }
+        });
+    }
+    // Gone once it's empty.
+    let _ = std::fs::remove_dir(aside);
+    all
+}
+
+/// What waits beside `file` to go back into it ([`take_back`]), the oldest
+/// first.
+fn beside(file: &Path) -> Vec<PathBuf> {
+    let (Some(folder), Some(name)) = (
+        file.parent(),
+        file.file_name().and_then(|name| name.to_str()),
+    ) else {
+        return Vec::new();
+    };
+    let start = format!("{name}.unread-");
+    let mut found: Vec<PathBuf> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(&start))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// Moves `from` beside `file`, under a name of its own; where it is now.
+fn put_beside(from: &Path, file: &Path) -> Option<PathBuf> {
+    static MOVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut name = file.file_name()?.to_owned();
+    let count = MOVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    name.push(format!(".unread-{}-{}-{count}", now(), std::process::id()));
+    let to = file.with_file_name(name);
+    move_file(from, &to).then_some(to)
+}
+
+/// Puts what waits beside `login`'s files back into them: those another
+/// login of the account left, and those the system wouldn't read when they
+/// were wanted, written anew since. Each goes only once the file has it.
+fn take_back(login: &str) {
+    for file in login_files().into_iter().flatten() {
+        for waiting in beside(&file) {
+            if !sealed::owner(&waiting).is_ok_and(|owner| owner == login) {
+                continue;
+            }
+            // Not come back itself: it's read where it is until it has.
+            if place_of(&file, login) != file {
+                continue;
+            }
+            match sealed::owner(&file) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    move_file(&waiting, &file);
+                    continue;
+                }
+                Ok(owner) if owner == login && !unread(&file) => {}
+                _ => continue,
+            }
+            if self::file().as_ref() == Some(&file) {
+                // Discord has it all: the one in place is newer.
+                delete_kept(&waiting);
+                continue;
+            }
+            let what = "what an account left";
+            let (Some(older), Some(newer)) = (
+                read_sealed::<serde_json::Value>(&waiting, what),
+                read_sealed::<serde_json::Value>(&file, what),
+            ) else {
+                continue;
+            };
+            match write_sealed_held(&file, &merged(older, newer)) {
+                Ok(()) => delete_kept(&waiting),
+                Err(error) => tracing::warn!(%error, "could not put back what an account left"),
+            }
+        }
+    }
+}
+
+/// `newer` with what only `older` has: the entries of its lists, and of a
+/// map those `newer` doesn't name.
+fn merged(older: serde_json::Value, newer: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match (older, newer) {
+        (Value::Array(older), Value::Array(newer)) => {
+            let known: BTreeSet<String> = newer.iter().map(Value::to_string).collect();
+            let number = |entry: &Value| entry["id"].as_u64();
+            let taken: BTreeSet<u64> = newer.iter().filter_map(number).collect();
+            let mut next = older
+                .iter()
+                .chain(&newer)
+                .filter_map(number)
+                .max()
+                .unwrap_or_default();
+            let mut all: Vec<Value> = older
+                .into_iter()
+                .filter(|entry| !known.contains(&entry.to_string()))
+                .collect();
+            // Scheduled messages are counted: two can't have one number.
+            for entry in &mut all {
+                if number(entry).is_some_and(|id| taken.contains(&id)) {
+                    next = next.saturating_add(1);
+                    entry["id"] = next.into();
+                }
+            }
+            all.extend(newer);
+            Value::Array(all)
+        }
+        (Value::Object(older), Value::Object(mut newer)) => {
+            for (key, value) in older {
+                match newer.get_mut(&key) {
+                    None => {
+                        newer.insert(key, value);
+                    }
+                    Some(held) if value.is_array() && held.is_array() => {
+                        *held = merged(value, held.take());
+                    }
+                    Some(_) => {}
+                }
+            }
+            Value::Object(newer)
+        }
+        (_, newer) => newer,
+    }
 }
 
 /// Saves the account of `session`, whose login is `login`: in place while
@@ -2105,17 +3087,25 @@ fn save_for(
     lists: &[MemberList],
     state: Option<&ClientState>,
 ) -> anyhow::Result<()> {
-    let _swapping = lock(&SWAPPING);
-    let (file, login) = if current_session() == session {
-        (file(), current_login().unwrap_or_else(|| login.to_owned()))
-    } else {
-        let aside = set_aside_folder(login)
-            .zip(file())
-            .and_then(|(folder, file)| Some(folder.join(file.file_name()?)));
-        (aside, login.to_owned())
-    };
-    let Some(file) = file else {
+    let (Some(file), Some(key)) = (file(), current_key()) else {
         return Ok(());
+    };
+    let owner = {
+        let _swapping = lock(&SWAPPING);
+        // Logged out of since: it isn't put back.
+        if session < FORGOTTEN.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(());
+        }
+        let current = current_login();
+        let login = if current_session() == session {
+            current.unwrap_or_else(|| login.to_owned())
+        } else if current.as_deref() == Some(login) {
+            // Its login goes on in a later session, which saves newer.
+            return Ok(());
+        } else {
+            login.to_owned()
+        };
+        Owner { session, login }
     };
     // Servers as Discord has them: Local Edits stay local, else the next
     // start read the edited names as Discord's.
@@ -2136,7 +3126,12 @@ fn save_for(
         lists,
         state,
     };
-    write_sealed_for(&file, &login, &saving)
+    // Files are swapped only as it takes its place, not all the while: that
+    // held up every other file kept, on the window's thread too.
+    let written = write_partial(&file, false, |writer| {
+        pack(writer, &key, &owner.login, &saving)
+    })?;
+    commit(&written, &file, &owner)
 }
 
 /// `snapshot` with each server Local Edits lie over as Discord has it,
@@ -2161,11 +3156,96 @@ pub(crate) fn write_bytes(file: &Path, data: &[u8]) -> anyhow::Result<()> {
     write_with(file, |writer| Ok(writer.write_all(data)?))
 }
 
+/// The files [`read_own`] couldn't read, which [`write_own`] leaves alone.
+static UNREAD_OWN: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// What `file` holds: one of the person's own beside the cache (notes,
+/// nicknames, edits), the same for every login. None without it. One the
+/// system won't read, as while an antivirus holds it, is tried twice more;
+/// if it still won't, [`write_own`] writes nothing over it until it reads.
+/// One that isn't JSON, as each of them is, is kept under another name
+/// rather than written over.
+pub(crate) fn read_own(file: &Path) -> Option<Vec<u8>> {
+    let mut waits = [50, 150].into_iter().map(Duration::from_millis);
+    loop {
+        match std::fs::read(file) {
+            Ok(data) => {
+                if serde_json::from_slice::<serde::de::IgnoredAny>(&data).is_err() {
+                    let mut name = file.file_name()?.to_owned();
+                    name.push(format!(".unreadable-{}", now()));
+                    tracing::warn!(file = %file.display(), "a kept file is damaged; it's set aside");
+                    if !move_file(file, &file.with_file_name(name)) {
+                        lock(&UNREAD_OWN).insert(file.to_owned());
+                        return None;
+                    }
+                    lock(&UNREAD_OWN).remove(file);
+                    return None;
+                }
+                lock(&UNREAD_OWN).remove(file);
+                return Some(data);
+            }
+            Err(error) if passing(&error) => {
+                if let Some(wait) = waits.next() {
+                    std::thread::sleep(wait);
+                    continue;
+                }
+                let name = file.display();
+                tracing::warn!(%error, file = %name, "a kept file won't read; it stays as it is");
+                lock(&UNREAD_OWN).insert(file.to_owned());
+                return None;
+            }
+            Err(_) => {
+                lock(&UNREAD_OWN).remove(file);
+                return None;
+            }
+        }
+    }
+}
+
+/// Writes `file` as [`write_bytes`] does, but not over one [`read_own`]
+/// couldn't read: what it holds would be lost.
+pub(crate) fn write_own(file: &Path, data: &[u8]) -> anyhow::Result<()> {
+    if lock(&UNREAD_OWN).contains(file) {
+        anyhow::bail!("the one kept couldn't be read, so it stays");
+    }
+    write_lasting(file, true, |writer| Ok(writer.write_all(data)?))
+}
+
 /// Writes what `fill` puts in the writer as [`write_bytes`] does.
 fn write_with(
     file: &Path,
     fill: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
+    write_lasting(file, false, fill)
+}
+
+/// [`write_with`]; a `lasting` one waits for the disk to have it before it
+/// takes the last one's place, which a power cut otherwise leaves empty.
+fn write_lasting(
+    file: &Path,
+    lasting: bool,
+    fill: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let written = write_partial(file, lasting, fill)?;
+    Ok(std::fs::rename(&written.0, file)?)
+}
+
+/// What's written of a file, beside it. Dropped before it takes the file's
+/// place, it's deleted: its name is its write's alone, so nothing else would.
+struct Partial(PathBuf);
+
+impl Drop for Partial {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Writes what `fill` puts in the writer beside `file`, for [`write_lasting`].
+fn write_partial(
+    file: &Path,
+    lasting: bool,
+    fill: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> anyhow::Result<()>,
+) -> anyhow::Result<Partial> {
     // Each write its own: two saves at once (the account's, by the service
     // ending and the one starting after Switch Accounts) took each other's.
     static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -2176,11 +3256,17 @@ fn write_with(
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut writer = std::io::BufWriter::new(open_in_folder(&options, &partial)?);
-    fill(&mut writer)?;
-    writer.flush()?;
+    let partial = Partial(partial);
+    let filled = fill(&mut writer).and_then(|()| {
+        writer.flush()?;
+        if lasting {
+            writer.get_ref().sync_all()?;
+        }
+        Ok(())
+    });
+    // Closed first: Windows neither renames nor deletes an open file.
     drop(writer);
-    std::fs::rename(&partial, file)?;
-    Ok(())
+    filled.map(|()| partial)
 }
 
 /// Opens `file` with `options`, making its folder first if it's gone: one
@@ -2208,6 +3294,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_large_account_is_saved_less_often() {
+        assert_eq!(save_delay(0), SAVE_DELAY);
+        assert_eq!(save_delay(1 << 20), SAVE_DELAY);
+        assert_eq!(save_delay(3 << 20), SAVE_DELAY * 3);
+        assert_eq!(save_delay(500 << 20), LONGEST_SAVE_DELAY);
+    }
+
+    #[test]
     fn webp_pictures_fall_back_to_the_png_kept_before() {
         let cdn = crate::ready::cdn();
         assert_eq!(
@@ -2229,6 +3323,10 @@ mod tests {
     const KEY: Key = [1; 32];
 
     // One test, since the files' place and the login are the process's.
+    fn write_sealed_for(file: &Path, login: &str, value: &impl Serialize) -> anyhow::Result<()> {
+        write_with(file, |writer| pack(writer, &KEY, login, value))
+    }
+
     #[test]
     fn keeps_the_account_messages_and_pictures_for_their_login() {
         let directory =
@@ -2394,6 +3492,17 @@ mod tests {
         keep_drafts(&std::collections::HashMap::new());
         assert!(!drafts_file().unwrap().exists());
 
+        // The messages waiting to be sent, which one BACKCORD at a time has.
+        let hold = hold_waiting().expect("nobody has them");
+        assert!(hold_waiting().is_none());
+        drop(hold);
+        assert!(keep_waiting(&["Secret plan"]));
+        assert_eq!(waiting::<String>(), ["Secret plan"]);
+        let sealed = std::fs::read(waiting_file().unwrap()).unwrap();
+        assert!(!sealed.windows(6).any(|window| window == b"Secret"));
+        assert!(keep_waiting(&[""; 0]) && keep_waiting(&[""; 0]));
+        assert!(!waiting_file().unwrap().exists());
+
         // Message Logger's log and a deleted message's files, encrypted;
         // those no entry names go, then the oldest past the space.
         assert_eq!(message_log::<Vec<String>>(), None);
@@ -2468,6 +3577,20 @@ mod tests {
             let mut rest = String::new();
             opened.read_to_string(&mut rest).unwrap();
             assert_eq!(rest, "view");
+            // A still picture is there while its file is written, and after.
+            let still = "https://cdn.discordapp.com/avatars/1/def.webp?size=128";
+            let jpeg = b"\xff\xd8\xff still".to_vec();
+            assert_eq!(keep_picture(still, jpeg.clone()).await, Some(jpeg.clone()));
+            assert!(picture_is_kept(still));
+            assert_eq!(picture(still).await, Some(jpeg.clone()));
+            for _ in 0..1000 {
+                if being_written(still).is_none() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(being_written(still).is_none());
+            assert_eq!(kept_picture(still).unwrap().read().unwrap(), jpeg);
         });
 
         // Switch Accounts: the account switched to starts with none of this
@@ -2550,6 +3673,32 @@ mod tests {
             Some(vec!["later".to_owned()])
         );
         assert_eq!(badge_farm::<Vec<String>>(), Some(vec!["ledger".to_owned()]));
+
+        // A file the system wouldn't read for a while, here a folder in its
+        // place, is neither written over nor deleted until it reads again.
+        let kept = private_bookmarks_file().unwrap();
+        let aside = kept.with_extension("aside");
+        std::fs::rename(&kept, &aside).unwrap();
+        std::fs::create_dir(&kept).unwrap();
+        assert!(private_bookmarks().is_empty());
+        std::fs::remove_dir(&kept).unwrap();
+        std::fs::rename(&aside, &kept).unwrap();
+        keep_private_bookmarks(&[]);
+        keep_private_bookmarks(&[PrivateBookmark {
+            text: "new".into(),
+            ..Default::default()
+        }]);
+        let texts = || -> Vec<String> {
+            let kept = private_bookmarks();
+            kept.into_iter().map(|bookmark| bookmark.text).collect()
+        };
+        // What's written meanwhile is kept, and the next start has both.
+        assert_eq!(texts(), ["new"]);
+        load("refreshed", Some(KEY));
+        assert_eq!(texts(), ["", "new"]);
+        assert!(beside(&kept).is_empty());
+        keep_private_bookmarks(&[]);
+        assert!(!kept.exists());
         assert!(load("token", Some(KEY)).snapshot.servers.is_empty());
 
         // Another login sees none of it.
@@ -2571,17 +3720,262 @@ mod tests {
         assert!(sticker_packs().is_some());
         std::fs::create_dir_all(gif_home().unwrap()).unwrap();
         keep_badge_farm(&vec!["ledger".to_owned()]);
-        forget();
+        // Another account left its drafts, and a file of its message log.
+        let secret = |room: &str, text: &str| {
+            std::collections::HashMap::from([(room.to_owned(), text.to_owned())])
+        };
+        load("ann", Some(KEY));
+        keep_drafts(&secret("1", "ann's"));
+        assert!(keep_logged_file("9-0", b"ann's"));
+        load("token", Some(KEY));
+        keep_drafts(&secret("1", "mine"));
+        assert!(keep_logged_file("10-0", b"mine"));
+        let late = current_session();
+        forget(Some("token"));
         assert!(!badge_farm_file().unwrap().exists(), "unlinking deletes it");
+        // A save that ends after the account was forgotten doesn't put it back.
+        load("ann", Some(KEY));
+        save("token", late, &snapshot, Names::default());
+        assert!(!set_aside_folder(&hash("token")).unwrap().exists());
+        assert_eq!(
+            drafts(),
+            secret("1", "ann's"),
+            "logging out of one keeps the other's"
+        );
+        assert_eq!(logged_file("9-0").as_deref(), Some(&b"ann's"[..]));
+        assert!(!message_log_folder().unwrap().join("10-0").exists());
+
+        // Discord signs the account out: what it kept waits for its next
+        // login, whoever uses BACKCORD in between.
+        keep_scheduled_messages(Some(&json!([{"id": 1, "text": "ann's"}])));
+        set_aside();
+        assert!(!keeps_files() && !drafts_file().unwrap().exists());
+        load("bob", Some(KEY));
+        assert!(drafts().is_empty());
+        keep_drafts(&secret("2", "bob's"));
+        // It had already written something of its own.
+        load("ann again", Some(KEY));
+        keep_scheduled_messages(Some(&json!([{"id": 1, "text": "since"}])));
+        load("bob", Some(KEY));
+        assert!(adopt(&hash("ann"), "ann again"));
+        assert_eq!(drafts(), secret("2", "bob's"));
+        load("ann again", Some(KEY));
+        assert_eq!(drafts(), secret("1", "ann's"));
+        assert_eq!(
+            scheduled_messages::<serde_json::Value>(),
+            Some(json!([{"id": 2, "text": "ann's"}, {"id": 1, "text": "since"}]))
+        );
+        assert_eq!(logged_file("9-0").as_deref(), Some(&b"ann's"[..]));
+        assert!(!set_aside_folder(&hash("ann")).unwrap().exists());
+
+        // Another window on this folder goes on with one account while this
+        // one switches to another: each keeps to its own files.
+        let window = |name: &str| {
+            SESSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            *lock(&LOGIN) = Some(hash(name));
+            lock(&UNREAD).clear();
+        };
+        let queue = |text: &str| keep_scheduled_messages(Some(&vec![text.to_owned()]));
+        let queued = || scheduled_messages::<Vec<String>>().unwrap_or_default();
+        let none = std::collections::HashMap::new();
+        load("one", Some(KEY));
+        keep_drafts(&secret("1", "one's"));
+        queue("one's");
+        assert!(keep_waiting(&["one's"]));
+        load("two", Some(KEY));
+        keep_drafts(&secret("2", "two's"));
+        queue("two's");
+        window("one");
+        assert_eq!(drafts(), secret("1", "one's"));
+        assert_eq!(queued(), ["one's"]);
+        keep_drafts(&secret("1", "one's, later"));
+        keep_scheduled_messages(None::<&Vec<String>>);
+        assert!(queued().is_empty());
+        window("two");
+        assert_eq!(drafts(), secret("2", "two's"));
+        assert_eq!(queued(), ["two's"], "one's having none left it");
+        assert!(keep_waiting(&[""; 0]), "nor does it delete one's");
+        keep_drafts(&none);
+        window("one");
+        assert_eq!(drafts(), secret("1", "one's, later"));
+        assert_eq!(waiting::<String>(), ["one's"]);
+        load("one", Some(KEY));
+        assert_eq!(drafts(), secret("1", "one's, later"));
+        assert_eq!(waiting::<String>(), ["one's"]);
+        assert!(queued().is_empty());
+
+        // Written for a login switched away from meanwhile, it goes with its
+        // files; for one refreshed meanwhile, it's the new one's.
+        let kept = drafts_file().unwrap();
+        let write = |text: &str, owner: &Owner| {
+            seal_beside(&kept, &secret("1", text), &KEY, &owner.login).unwrap()
+        };
+        let left = Owner::now().unwrap();
+        let written = write("late", &left);
+        load("two", Some(KEY));
+        commit(&written, &kept, &left).unwrap();
+        assert!(drafts().is_empty());
+        load("one", Some(KEY));
+        assert_eq!(drafts(), secret("1", "late"));
+        let before = Owner::now().unwrap();
+        let written = write("refreshed", &before);
+        assert!(relogin("one", "one again"));
+        commit(&written, &kept, &before).unwrap();
+        assert_eq!(drafts(), secret("1", "refreshed"));
+        assert_eq!(waiting::<String>(), ["one's"]);
+
+        // One that can't come back is where it was, and comes back later.
+        load("two", Some(KEY));
+        std::fs::create_dir(&kept).unwrap();
+        load("one again", Some(KEY));
+        assert!(drafts().is_empty());
+        keep_drafts(&none);
+        keep_drafts(&secret("3", "over it"));
+        std::fs::remove_dir(&kept).unwrap();
+        assert_eq!(drafts(), secret("1", "refreshed"));
+        load("one again", Some(KEY));
+        assert_eq!(drafts(), secret("1", "refreshed"));
+        assert!(kept.is_file());
+
+        // Encrypted Messages' passwords the system won't read, or without
+        // their key, aren't none: their chats would send in the clear.
+        {
+            let none = std::collections::HashMap::new();
+            // Another test's, kept while this one's files are in use.
+            keep_secret_chats(&none);
+            assert_eq!(secret_chats(), Some(none.clone()));
+            let chat = crate::secret::Chat {
+                password: "pw".into(),
+                send: true,
+            };
+            let chats = std::collections::HashMap::from([("1".to_owned(), chat)]);
+            keep_secret_chats(&chats);
+            assert_eq!(secret_chats().as_ref(), Some(&chats));
+            let kept = secret_chats_file().unwrap();
+            let away = kept.with_extension("away");
+            std::fs::rename(&kept, &away).unwrap();
+            std::fs::create_dir(&kept).unwrap();
+            assert_eq!(secret_chats(), None);
+            std::fs::remove_dir(&kept).unwrap();
+            std::fs::rename(&away, &kept).unwrap();
+            assert_eq!(secret_chats().as_ref(), Some(&chats));
+            assert!(!secret_chats_locked());
+            let key = lock(&super::KEY).take();
+            assert!(secret_chats_locked());
+            *lock(&super::KEY) = key;
+            keep_secret_chats(&none);
+            assert!(!kept.exists());
+        }
+
+        // Closed in the middle of a switch, with one file still in place:
+        // it stays, and the login switched to has its own.
+        queue("one's");
+        load("two", Some(KEY));
+        let queues = scheduled_messages_file().unwrap();
+        assert!(move_aside(&queues, &hash("two")));
+        let ones = aside_of(&queues, &hash("one again")).unwrap();
+        assert!(move_file(&ones, &queues));
+        window("two");
+        assert_eq!(queued(), ["two's"]);
+        queue("two's, later");
+        load("one again", Some(KEY));
+        assert_eq!(queued(), ["one's"]);
+        load("two", Some(KEY));
+        assert_eq!(queued(), ["two's, later"]);
+
+        // Closed in the middle of a refresh, with some files labelled: the
+        // account's new login takes the others.
+        load("one again", Some(KEY));
+        sealed::relabel(&queues, &hash("one again"), &hash("one more")).unwrap();
+        load("one more", Some(KEY));
+        assert!(drafts().is_empty());
+        for _ in 0..2 {
+            assert!(adopt(&hash("one again"), "one more"));
+        }
+        load("one more", Some(KEY));
+        assert_eq!(drafts(), secret("1", "refreshed"));
+        assert_eq!(queued(), ["one's"]);
+        save("one more", current_session(), &snapshot, Names::default());
+        let ours = account_files()
+            .into_iter()
+            .find(|(_, owner)| *owner == hash("one more"));
+        let (path, _) = ours.expect("its account file");
+        assert_eq!(account_in(&path, &KEY).as_deref(), Some("1"));
+
+        // `token::claim`: files a login nobody noted left go to the account's
+        // next one, told by the account file with them; another account's
+        // stay, and those of a login still saved.
+        let key = crate::token::cache_key().unwrap();
+        let theirs = Snapshot {
+            user_id: Some("2".into()),
+            ..Default::default()
+        };
+        let left = |login: &str, room: &str, snapshot: &Snapshot| {
+            load(login, Some(key));
+            keep_drafts(&secret(room, login));
+            save(login, current_session(), snapshot, Names::default());
+        };
+        let login = |id: &str| crate::token::Saved {
+            id: id.into(),
+            name: "alice".into(),
+            avatar: None,
+        };
+        left("ended", "1", &snapshot);
+        left("saved", "3", &snapshot);
+        crate::token::keep_saved(&login("3"), "saved").unwrap();
+        left("friend", "2", &theirs);
+        crate::token::claim(Some("1"), "signed in");
+        load("signed in", Some(key));
+        assert_eq!(drafts(), secret("1", "ended"));
+        for (login, room) in [("saved", "3"), ("friend", "2")] {
+            load(login, Some(key));
+            assert_eq!(drafts(), secret(room, login));
+        }
+        // One noted with the account too, whatever its files hold.
+        load("noted", Some(key));
+        keep_drafts(&secret("4", "noted"));
+        crate::token::keep_saved(&login("1"), "noted").unwrap();
+        crate::token::claim(Some("1"), "signed in again");
+        load("signed in again", Some(key));
+        let mut both = secret("1", "ended");
+        both.extend(secret("4", "noted"));
+        assert_eq!(drafts(), both);
+
+        // The scheduled messages of an account are one window's.
+        let ScheduledHold::Here(Some(hold)) = hold_scheduled("1") else {
+            panic!("nobody has them");
+        };
+        assert!(matches!(hold_scheduled("1"), ScheduledHold::Elsewhere));
+        assert!(matches!(hold_scheduled("2"), ScheduledHold::Here(Some(_))));
+        drop(hold);
+        assert!(matches!(hold_scheduled("1"), ScheduledHold::Here(Some(_))));
+
+        // The place of an account's file another left there.
+        load("token", Some(KEY));
+        let account = super::file().unwrap();
+        write_sealed_for(&account, &hash("bob"), &"bob's").unwrap();
+        save("token", current_session(), &snapshot, Names::default());
+        assert_eq!(sealed::owner(&account).unwrap(), hash("bob"), "it stays");
+        let back = load("token", Some(KEY));
+        assert_eq!(back.snapshot.account.unwrap().name, "Alice");
+        let bobs = set_aside_folder(&hash("bob")).unwrap();
+        assert!(bobs.join("discord-account.json").exists());
+
+        // Forgetting a saved account takes what it left.
+        forget_aside(&hash("bob"));
+        assert!(!bobs.exists());
+        forget(None);
         assert!(load("token", Some(KEY)).snapshot.servers.is_empty());
         assert!(messages("40").is_empty());
         assert_eq!(favorite_gifs(), None);
         assert_eq!(message_log::<Vec<String>>(), None);
-        assert!(!message_log_folder().unwrap().exists());
         assert!(!pictures().unwrap().exists() && !previews().unwrap().exists());
         assert_eq!(media_usage(), MediaUsage::default());
         assert!(!directory.join("discord-media").join("small").exists());
-        assert!(!directory.join("discord-logins").exists());
+        assert!(
+            set_aside_folder(&hash("ann again")).unwrap().exists(),
+            "another account's stay"
+        );
         assert!(!profiles_directory().unwrap().exists());
         assert_eq!(kept_gif(gif), None);
         assert!(!gif_home().unwrap().exists());
@@ -2591,6 +3985,29 @@ mod tests {
             "unlinking deletes the sticker packs"
         );
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn only_pictures_that_surely_hold_still_skip_waiting_for_their_file() {
+        let webp = |kind: &[u8], flags: u8| {
+            [&b"RIFF\0\0\0\0WEBP"[..], kind, &[10, 0, 0, 0, flags]].concat()
+        };
+        let png = |chunks: &[&[u8]]| {
+            let mut file = b"\x89PNG\r\n\x1a\n".to_vec();
+            for kind in chunks {
+                file.extend([0, 0, 0, 2]);
+                file.extend(*kind);
+                file.extend([0; 6]);
+            }
+            file
+        };
+        assert!(is_still(b"\xff\xd8\xff\xe0"));
+        assert!(is_still(&webp(b"VP8 ", 0)) && is_still(&webp(b"VP8L", 0)));
+        assert!(is_still(&webp(b"VP8X", 0x10)) && !is_still(&webp(b"VP8X", 0x12)));
+        assert!(is_still(&png(&[b"IHDR", b"IDAT"])));
+        assert!(!is_still(&png(&[b"IHDR", b"acTL", b"IDAT"])));
+        assert!(!is_still(&png(&[b"IHDR"])));
+        assert!(!is_still(b"GIF89a") && !is_still(b"") && !is_still(b"{}"));
     }
 
     #[test]
@@ -2668,6 +4085,61 @@ mod tests {
         write_bytes(&file, b"two").unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"two");
         std::fs::remove_dir_all(&data).unwrap();
+    }
+
+    #[test]
+    fn a_kept_file_that_wont_read_isnt_written_over() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("notes.json");
+        assert_eq!(read_own(&file), None);
+        write_own(&file, b"[1]").unwrap();
+        assert_eq!(read_own(&file).as_deref(), Some(&b"[1]"[..]));
+        // A folder in its place is an error of the system's, not no file.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert_eq!(read_own(&file), None);
+        std::fs::remove_dir(&file).unwrap();
+        assert!(write_own(&file, b"two").is_err());
+        assert!(!file.exists());
+        // Once it's seen again, it's written again.
+        assert_eq!(read_own(&file), None);
+        write_own(&file, b"[2]").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"[2]");
+        // A damaged one, as after a power cut, is kept under another name.
+        std::fs::write(&file, [0; 8]).unwrap();
+        assert_eq!(read_own(&file), None);
+        write_own(&file, b"[3]").unwrap();
+        let kept = std::fs::read_dir(folder.path()).unwrap().flatten();
+        let damaged = kept
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".unreadable-"))
+            .count();
+        assert_eq!(damaged, 1);
+    }
+
+    #[test]
+    fn a_failed_write_leaves_nothing_and_an_unfinished_one_goes_later() {
+        let folder = tempfile::tempdir().unwrap();
+        let left = || std::fs::read_dir(folder.path()).unwrap().count();
+        let file = folder.path().join("kept.json");
+        write_bytes(&file, b"good").unwrap();
+        assert!(write_with(&file, |_| Err(anyhow::anyhow!("no room"))).is_err());
+        assert_eq!(
+            (left(), std::fs::read(&file).unwrap()),
+            (1, b"good".to_vec())
+        );
+        // Nor one that can't take its place.
+        let taken = folder.path().join("taken");
+        std::fs::create_dir_all(taken.join("inside")).unwrap();
+        assert!(write_bytes(&taken, b"new").is_err());
+        assert_eq!(left(), 2);
+
+        let partial = folder.path().join("kept.partial-12-3");
+        std::fs::write(&partial, b"half").unwrap();
+        delete_partials(folder.path(), PARTIAL_AGE);
+        assert!(partial.exists(), "it may still be being written");
+        delete_partials(folder.path(), Duration::ZERO);
+        assert!(!partial.exists() && file.exists() && taken.exists());
+        assert!(!is_partial(Path::new("a.partial")) && !is_partial(Path::new("a.partial-1-x")));
     }
 
     #[test]

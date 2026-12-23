@@ -3,6 +3,10 @@ pub(crate) use cache::Cache;
 
 mod atlas;
 
+// BACKCORD port: large pictures' own textures.
+#[cfg(feature = "image")]
+mod frames;
+
 #[cfg(feature = "image")]
 mod raster;
 

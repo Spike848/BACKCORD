@@ -2,8 +2,8 @@
 //! it: a key, a click or the wheel in the window counts, a passing pointer
 //! doesn't. Once nobody has for [`QUIET`], Discord hears since when
 //! (`Action::Inactive`), and goes AFK, so the phone gets notifications,
-//! without showing the account idle; moving pictures hold still until someone is back
-//! ([`pictures::plays`]).
+//! without showing the account idle. Moving pictures play on: only the
+//! window's focus and the settings stop them (`pictures::plays`).
 //!
 //! Input while someone is using it costs no message: the event filter
 //! notes the time in [`LAST_USE`], and one timer, due [`QUIET`] after the

@@ -43,7 +43,7 @@ impl Themes {
     /// The theme to show.
     pub fn shown(&self) -> Theme {
         let (id, found) = palette::chosen(self.chosen.as_deref().or(Some(DEFAULT)), &self.custom);
-        theme(id, &found)
+        crate::access::theme(theme(id, &found))
     }
 
     /// The chosen theme's id, as Appearance marks it.
@@ -92,6 +92,54 @@ pub fn color(colour: Colour) -> Color {
 mod tests {
     use super::*;
     use crate::layout::LAYOUT;
+
+    /// What's well never looks like what's wrong: in a theme whose rings
+    /// are red, Discord's green stands for it, and orange in Backdoor.
+    #[test]
+    fn the_green_of_whats_well_is_no_red() {
+        for built_in in &palette::BUILT_IN {
+            let theme = theme(built_in.id, &built_in.theme);
+            let good = crate::style::good(&theme);
+            // Backdoor's owner wants its rings' own orange there.
+            assert!(
+                built_in.id == "backdoor" || good.r <= 0.6 || good.g >= 0.35,
+                "{}: {good:?} reads as red",
+                built_in.id
+            );
+        }
+        let backdoor = theme("backdoor", &palette::BACKDOOR);
+        assert_eq!(
+            crate::style::good(&backdoor),
+            backdoor.live,
+            "the connection matches the rings"
+        );
+        let inferno = theme("inferno-red", &palette::INFERNO_RED);
+        assert_eq!(crate::style::good(&inferno), crate::style::hex(0x23a55a));
+        let discord = theme("discord", &palette::DISCORD);
+        assert_eq!(crate::style::good(&discord), discord.live);
+    }
+
+    /// Accessibility's saturation leaves Backdoor its orange: its softened
+    /// rings are still its own.
+    #[test]
+    fn a_less_saturated_backdoor_turns_no_green() {
+        use backcord_iced_kit::access::{set_saturation, soften};
+        for percent in [90, 50, 10] {
+            set_saturation(percent);
+            let mut backdoor = theme("backdoor", &palette::BACKDOOR);
+            backdoor.live = soften(backdoor.live);
+            let good = crate::style::good(&backdoor);
+            set_saturation(100);
+            assert!(good.r > good.g && good.g > good.b, "{percent}: {good:?}");
+        }
+        let backdoor = theme("backdoor", &palette::BACKDOOR);
+        assert_eq!(crate::style::green(&backdoor, 0x5eb479), backdoor.live);
+        let discord = theme("discord", &palette::DISCORD);
+        assert_eq!(
+            crate::style::green(&discord, 0x5eb479),
+            crate::style::hex(0x5eb479)
+        );
+    }
 
     #[test]
     fn a_layout_without_a_theme_or_with_an_unknown_one_shows_backdoor() {

@@ -277,7 +277,7 @@ fn the_mcp_server_answers_tools_over_what_the_window_has() {
     assert_eq!(crate::mq4::mcp_port(&app.layout.prefs), 7272);
     set(&mut app, Setting::On(Mq4::Mcp, true));
     let token = mq4_plugins::text_of(&app.layout.prefs, mq4_plugins::MCP_TOKEN).to_owned();
-    assert_eq!(token.len(), 48);
+    assert_eq!(token.len(), 32);
     assert_eq!(stored(&folder)["mq4_text"]["mcp_token"], token.as_str());
     dialog(&mut app, Mq4::Mcp);
     assert!(shows(&app, "Copy Token"));

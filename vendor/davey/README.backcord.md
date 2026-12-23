@@ -16,5 +16,12 @@ Changes, marked `BACKCORD:` in the source:
 - `DaveSession::set_channel_id` changes the group id and keeps the signing key
   and stored key packages. A pending group starts again under the new id; a
   joined group is left as it is.
+- `process_commit` and `process_welcome` refuse a group in which a user is
+  there more than once or a member has no user id (`check_members`,
+  `InvalidMembers`), as DAVE's Client Commit Validity asks. The group a commit
+  leaves is checked, not each proposal: one commit may remove someone's old
+  leaf and add them with a new key package. `process_commit` also refuses a
+  proposal written in the commit itself, and `process_proposals` one that
+  neither adds nor removes. The caller answers with op 31 and starts over.
 - `read_leb128` stops at ten bytes rather than shifting past a `u64`, which
   panics in a debug build when a received frame's nonce runs that long.

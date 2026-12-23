@@ -38,7 +38,7 @@ pub(super) fn game_invite_card<'a>(
     let picture = (!invite.listen)
         .then(|| backcord_core::chat::application_icon(&invite.application))
         .flatten()
-        .and_then(|icon| ctx.picture(&icon, ICON as u32, ICON as u32, false));
+        .and_then(|icon| ctx.sharp_picture(&icon, ICON as u32, false));
     let icon: Element<'a, Message> = match picture {
         Some(handle) => iced::widget::image(handle)
             .width(Length::Fixed(ICON))

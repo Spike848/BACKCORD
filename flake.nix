@@ -2,7 +2,7 @@
   description = "BACKCORD, a native Discord client";
 
   # Development happens in nix/flake.nix's shells; this flake only builds the
-  # app, so `nix profile add github:backcord/backcord` needs no checkout.
+  # app, so `nix profile add github:Spike848/BACKCORD` needs no checkout.
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
     rust-overlay = {

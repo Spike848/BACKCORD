@@ -64,9 +64,7 @@ pub fn odd_image(name: &str, bytes: &[u8]) -> Option<Picture> {
         OddImage::Tiff => image::ImageFormat::Tiff,
     };
     let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(512 * 1024 * 1024);
-    reader.limits(limits);
+    reader.limits(crate::decode_limits::sent());
     let decoded = reader.decode().ok()?;
     let small = if decoded.width() > ODD_IMAGE_SIDE || decoded.height() > ODD_IMAGE_SIDE {
         decoded.thumbnail(ODD_IMAGE_SIDE, ODD_IMAGE_SIDE)
@@ -85,14 +83,7 @@ pub fn odd_image(name: &str, bytes: &[u8]) -> Option<Picture> {
 fn odd_svg(bytes: &[u8]) -> Option<Picture> {
     use resvg::usvg;
     // A picture it links to isn't loaded, from the disk or anywhere.
-    let options = usvg::Options {
-        image_href_resolver: usvg::ImageHrefResolver {
-            resolve_data: Box::new(|_, _, _| None),
-            resolve_string: Box::new(|_, _| None),
-        },
-        ..usvg::Options::default()
-    };
-    let tree = usvg::Tree::from_data(bytes, &options).ok()?;
+    let tree = usvg::Tree::from_data(bytes, &crate::decode_limits::svg()).ok()?;
     let size = tree.size();
     if size.width() <= 0.0 || size.height() <= 0.0 {
         return None;
@@ -591,9 +582,10 @@ pub fn with_fakes(
         }
         // Those that follow a message no longer here, or none, close it.
         for (known, anchor, fake) in &fakes.messages {
-            let placed = anchor
-                .as_deref()
-                .is_some_and(|anchor| messages.iter().any(|message| message.item == anchor));
+            let placed = anchor.as_deref().is_some_and(|anchor| {
+                // One that follows another fake closes it too.
+                !is_fake(anchor) && messages.iter().any(|message| message.item == anchor)
+            });
             if known == room && !placed {
                 shown.push(fake.clone());
             }
@@ -811,13 +803,18 @@ pub fn marked(mut picture: image::RgbaImage, marks: &[Marked]) -> image::RgbaIma
 /// The picture in a file, to draw on; none when it isn't one BACKCORD
 /// reads.
 pub fn open_picture(path: &std::path::Path) -> Option<image::RgbaImage> {
+    use crate::decode_limits;
     use image::ImageDecoder as _;
     let bytes = std::fs::read(path).ok()?;
-    let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes))
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
-        .ok()?
-        .into_decoder()
         .ok()?;
+    reader.limits(decode_limits::own());
+    let mut decoder = reader.into_decoder().ok()?;
+    // The decoder's limits don't count the picture made from it below.
+    if decoder.total_bytes() > decode_limits::OWN_BYTES {
+        return None;
+    }
     // Saved without its EXIF, a phone's photo has to be turned here.
     let orientation = decoder.orientation().ok();
     let mut picture = image::DynamicImage::from_decoder(decoder).ok()?;
@@ -825,6 +822,54 @@ pub fn open_picture(path: &std::path::Path) -> Option<image::RgbaImage> {
         picture.apply_orientation(orientation);
     }
     Some(picture.to_rgba8())
+}
+
+/// How a picture is turned before it's drawn on: mirrored left to right,
+/// if it is, then turned clockwise by so many quarters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Turn {
+    pub flipped: bool,
+    pub quarters: u8,
+}
+
+impl Turn {
+    /// A quarter further clockwise.
+    pub fn rotated(self) -> Self {
+        Self {
+            quarters: (self.quarters + 1) % 4,
+            ..self
+        }
+    }
+
+    /// Mirrored left to right as it shows now.
+    pub fn flipped(self) -> Self {
+        Self {
+            flipped: !self.flipped,
+            quarters: (4 - self.quarters) % 4,
+        }
+    }
+}
+
+impl Marked {
+    /// Where it is once the picture under it is turned a quarter clockwise.
+    pub fn rotated(self) -> Self {
+        let turn = |(x, y): (f32, f32)| (1.0 - y, x);
+        Self {
+            from: turn(self.from),
+            to: turn(self.to),
+            ..self
+        }
+    }
+
+    /// Where it is once the picture under it is mirrored left to right.
+    pub fn flipped(self) -> Self {
+        let turn = |(x, y): (f32, f32)| (1.0 - x, y);
+        Self {
+            from: turn(self.from),
+            to: turn(self.to),
+            ..self
+        }
+    }
 }
 
 /// A picture open in Image Markup.
@@ -866,9 +911,29 @@ impl Sheet {
         ))
     }
 
-    /// A copy with the marks drawn, and cut to the last Crop.
-    pub fn with(&self, marks: &[Marked]) -> Self {
-        Self(marked(self.0.clone(), marks))
+    /// A copy turned.
+    pub fn turned(&self, turn: Turn) -> Self {
+        Self(self.0.clone()).into_turned(turn)
+    }
+
+    /// It turned, with no copy made of a large one that isn't.
+    pub fn into_turned(self, turn: Turn) -> Self {
+        use image::imageops;
+        let mut picture = self.0;
+        if turn.flipped {
+            imageops::flip_horizontal_in_place(&mut picture);
+        }
+        Self(match turn.quarters % 4 {
+            1 => imageops::rotate90(&picture),
+            2 => imageops::rotate180(&picture),
+            3 => imageops::rotate270(&picture),
+            _ => picture,
+        })
+    }
+
+    /// It with the marks drawn, and cut to the last Crop.
+    pub fn with(self, marks: &[Marked]) -> Self {
+        Self(marked(self.0, marks))
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -924,6 +989,46 @@ pub fn write_marked(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_larger_than_the_drawing_tool_takes_isnt_opened() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("wide.png");
+        let most = crate::decode_limits::OWN_SIDE;
+        image::GrayImage::new(most, 1).save(&path).unwrap();
+        assert_eq!(open_picture(&path).unwrap().dimensions(), (most, 1));
+        image::GrayImage::new(most + 1, 1).save(&path).unwrap();
+        assert!(open_picture(&path).is_none());
+    }
+
+    /// A picture turned with its marks shows as the marked picture turned.
+    #[test]
+    fn marks_turn_with_the_picture_under_them() {
+        let mut picture = image::RgbaImage::from_pixel(40, 20, image::Rgba([255; 4]));
+        picture.put_pixel(0, 0, image::Rgba([1, 2, 3, 255]));
+        let sheet = Sheet(picture);
+        let crop = Marked {
+            mark: Mark::Crop,
+            from: (0.0, 0.0),
+            to: (0.25, 0.5),
+            colour: [0; 3],
+        };
+        let corner = |sheet: &Sheet, x, y| sheet.0.get_pixel(x, y).0[0];
+        let turned = sheet
+            .turned(Turn::default().rotated())
+            .with(&[crop.rotated()]);
+        assert_eq!(turned.size(), (10, 10));
+        assert_eq!(corner(&turned, 9, 0), 1, "the top left goes top right");
+        let flipped = sheet
+            .turned(Turn::default().rotated().flipped())
+            .with(&[crop.rotated().flipped()]);
+        assert_eq!(flipped.size(), (10, 10));
+        assert_eq!(corner(&flipped, 0, 0), 1, "mirrored as it showed");
+        // Four quarters, or two mirrors, are none.
+        let round = (0..4).fold(Turn::default(), |turn, _| turn.rotated());
+        assert_eq!(round, Turn::default());
+        assert_eq!(round.rotated().flipped().flipped(), round.rotated());
+    }
 
     #[test]
     fn odd_images_are_told_by_their_names() {

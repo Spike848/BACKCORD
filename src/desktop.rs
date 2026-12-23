@@ -41,6 +41,8 @@ pub struct Shell {
 struct Updating {
     /// The releases GitHub listed, or why it couldn't.
     found: Option<Result<Vec<Release>, String>>,
+    /// Why the last look failed, while `found` keeps an earlier one's list.
+    look_error: String,
     checking: bool,
     /// The last look's task and the last update's: dropping one stops it,
     /// and a finished one is replaced by the next.
@@ -57,6 +59,18 @@ struct Installing {
     progress: Arc<Progress>,
     /// The half-downloaded file, removed when the update is cancelled.
     part: PathBuf,
+}
+
+impl Updating {
+    /// Takes what a look found. One that failed leaves the releases an
+    /// earlier one listed, so an update offered then is still offered.
+    fn looked(&mut self, found: Result<Vec<Release>, String>) {
+        self.look_error.clear();
+        match found {
+            Err(why) if matches!(self.found, Some(Ok(_))) => self.look_error = why,
+            found => self.found = Some(found),
+        }
+    }
 }
 
 impl Shell {
@@ -127,12 +141,20 @@ impl backcord_iced::Tray for Tray {
 struct Notifier(crate::notify::Notifier);
 
 impl backcord_iced::Notifier for Notifier {
-    fn show(&self, alert: Alert, text: bool) {
-        self.0.show(alert, crate::notify::Style { text });
+    fn show(&self, alert: Alert, text: bool, long: bool) {
+        self.0.show(alert, crate::notify::Style { text, long });
     }
 
     fn read(&self, room: &str) {
         self.0.read(room);
+    }
+
+    fn rung(&self, room: &str) {
+        self.0.rung(room);
+    }
+
+    fn clear(&self) {
+        self.0.clear();
     }
 }
 
@@ -143,6 +165,8 @@ impl backcord_iced::Desktop for Shell {
 
     fn start(&self, tell: Tell) {
         let _ = self.tell.set(tell.clone());
+        #[cfg(windows)]
+        crate::session_end::tell(tell.clone());
         self.instance
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -165,6 +189,7 @@ impl backcord_iced::Desktop for Shell {
                 crate::tray::Choice::Deafen => TrayChoice::Deafen,
                 crate::tray::Choice::Sounds => TrayChoice::Sounds,
                 crate::tray::Choice::Settings => TrayChoice::Settings,
+                crate::tray::Choice::Updates => TrayChoice::Updates,
                 crate::tray::Choice::Status(status) => TrayChoice::Status(status),
             }));
         }))?;
@@ -183,12 +208,43 @@ impl backcord_iced::Desktop for Shell {
         crate::mq7_thumbar::show(shown);
     }
 
+    #[cfg(windows)]
+    fn notifications_off(&self) -> bool {
+        crate::notify::turned_off()
+    }
+
+    #[cfg(windows)]
+    fn jump_list(&self, list: backcord_iced::JumpList) {
+        // The sample conversations are no places to go back to.
+        if !self.preview {
+            crate::jump_list::show(list);
+        }
+    }
+
+    #[cfg(windows)]
+    fn reader_listens(&self) -> bool {
+        crate::screen_reader::listens()
+    }
+
+    #[cfg(windows)]
+    fn tell_reader(&self, words: &str, latest: bool) {
+        crate::screen_reader::say(words, latest);
+    }
+
     fn keep_awake(&self, wanted: Option<bool>) {
         crate::sysplus_awake::set(wanted);
     }
 
     fn display_rate(&self) -> Option<u32> {
         display_rate()
+    }
+
+    fn access(&self) -> backcord_iced::SystemAccess {
+        system_access()
+    }
+
+    fn dark_apps(&self) -> Option<bool> {
+        dark_apps()
     }
 
     fn notifier(&self, root: &Path, tell: Tell) -> Option<Box<dyn backcord_iced::Notifier>> {
@@ -238,6 +294,14 @@ impl backcord_iced::Desktop for Shell {
                 handle.hwnd.get() as _,
                 Arc::new(move |button| heard(Heard::Thumbar(button))),
             );
+            crate::screen_reader::attach(handle.hwnd.get());
+            let heard = tell.clone();
+            crate::system_settings::attach(
+                handle.hwnd.get() as _,
+                Arc::new(move || heard(Heard::System)),
+            );
+            // What changed while no window was there to hear it.
+            tell(Heard::System);
         }
         #[cfg(target_os = "linux")]
         watch_wayland_drops(window, tell);
@@ -343,6 +407,8 @@ impl backcord_iced::Desktop for Shell {
             // this; it only says whether captures show the window, as
             // Electron's setContentProtection does.
             let _ = unsafe { SetWindowDisplayAffinity(window, affinity) };
+            // The web player over it is a window of its own.
+            crate::web_video::follow_capture(window);
         }
         #[cfg(not(windows))]
         let _ = (window, hidden);
@@ -416,6 +482,10 @@ impl backcord_iced::Desktop for Shell {
 
     fn copy_picture(&self, bytes: Vec<u8>) {
         crate::copy::picture(bytes);
+    }
+
+    fn copy_secret(&self, text: &str) -> bool {
+        crate::copy::secret(text)
     }
 
     fn release_memory(&self) {
@@ -559,6 +629,89 @@ fn display_rate() -> Option<u32> {
     None
 }
 
+/// Windows' "Animation effects" off, a contrast theme on, and its text's
+/// size.
+#[cfg(windows)]
+fn system_access() -> backcord_iced::SystemAccess {
+    use windows_sys::Win32::UI::{
+        Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
+        WindowsAndMessaging::{
+            SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SystemParametersInfoW,
+        },
+    };
+    let mut animated: i32 = 1;
+    // SAFETY: a zeroed HIGHCONTRASTW, its size set, is what the call fills.
+    let mut contrast: HIGHCONTRASTW = unsafe { std::mem::zeroed() };
+    contrast.cbSize = std::mem::size_of::<HIGHCONTRASTW>() as u32;
+    // SAFETY: each call writes only the value handed to it, of the size
+    // that parameter has, and both live through it.
+    let (motion_read, contrast_read) = unsafe {
+        (
+            SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut animated).cast(), 0),
+            SystemParametersInfoW(
+                SPI_GETHIGHCONTRAST,
+                contrast.cbSize,
+                (&raw mut contrast).cast(),
+                0,
+            ),
+        )
+    };
+    backcord_iced::SystemAccess {
+        still: motion_read != 0 && animated == 0,
+        contrast: contrast_read != 0 && contrast.dwFlags & HCF_HIGHCONTRASTON != 0,
+        text: user_number(r"Software\Microsoft\Accessibility", "TextScaleFactor").unwrap_or(0),
+    }
+}
+
+#[cfg(not(windows))]
+fn system_access() -> backcord_iced::SystemAccess {
+    backcord_iced::SystemAccess::default()
+}
+
+/// Windows' "Choose your mode" for apps: none before Windows 10 had one,
+/// or where nobody ever set it.
+#[cfg(windows)]
+fn dark_apps() -> Option<bool> {
+    user_number(
+        r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        "AppsUseLightTheme",
+    )
+    .map(|light| light == 0)
+}
+
+/// A number Windows keeps among this person's settings in the registry.
+#[cfg(windows)]
+fn user_number(key: &str, name: &str) -> Option<u32> {
+    use windows_sys::Win32::{
+        Foundation::ERROR_SUCCESS,
+        System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
+    };
+    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
+    let key = wide(key);
+    let name = wide(name);
+    let mut number = 0u32;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    // SAFETY: the key and name are NUL-terminated UTF-16 that live through
+    // the call, which writes at most the `size` bytes `number` has.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&raw mut number).cast(),
+            &mut size,
+        )
+    };
+    (status == ERROR_SUCCESS).then_some(number)
+}
+
+#[cfg(not(windows))]
+fn dark_apps() -> Option<bool> {
+    None
+}
+
 /// The window's Win32 handle.
 #[cfg(windows)]
 fn win32(window: &dyn backcord_iced::Window) -> Option<windows_sys::Win32::Foundation::HWND> {
@@ -676,7 +829,7 @@ impl backcord_iced::Updates for Shell {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             updating.checking = false;
-            updating.found = Some(found);
+            updating.looked(found);
             drop(updating);
             if let Some(tell) = tell {
                 tell(Heard::Updates);
@@ -707,6 +860,10 @@ impl backcord_iced::Updates for Shell {
                 UpdateStatus::Failed
             }
             Some(Ok(found)) => match outcome(choices, found) {
+                None | Some(Outcome::UpToDate) if !updating.look_error.is_empty() => {
+                    shown.error.clone_from(&updating.look_error);
+                    UpdateStatus::Failed
+                }
                 None | Some(Outcome::UpToDate) => UpdateStatus::Current,
                 Some(Outcome::FromSource) => UpdateStatus::Source,
                 Some(Outcome::Available(release)) => {
@@ -737,7 +894,11 @@ impl backcord_iced::Updates for Shell {
             };
             shown.can_cancel = matches!(stage, Stage::Starting | Stage::Downloading);
         } else if updating.prepared.is_some() {
-            (shown.install_text, shown.install_progress) = ("Restarting…".to_owned(), 1.0);
+            // At once, or as the call going on ends.
+            (shown.install_text, shown.install_progress) = (
+                "The update is ready. BACKCORD restarts to finish it.".to_owned(),
+                1.0,
+            );
         }
         shown
     }
@@ -856,6 +1017,10 @@ impl backcord_iced::PointerAt for crate::drop::Pointer {
             _ => None,
         }
     }
+
+    fn shift(&self) -> Option<bool> {
+        crate::drop::Pointer::shift(self)
+    }
 }
 
 /// What a paste attaches: files copied in a file manager, or a picture
@@ -885,5 +1050,24 @@ fn pasted_files(pasted: &Mutex<Option<tempfile::TempDir>>) -> Option<Vec<PathBuf
             Some(vec![path])
         }
         paste::Clipboard::Other => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_look_keeps_the_releases_an_earlier_one_found() {
+        let mut updating = Updating::default();
+        updating.looked(Err("no network".into()));
+        assert!(matches!(updating.found, Some(Err(_))), "nothing to keep");
+        updating.looked(Ok(Vec::new()));
+        assert!(matches!(updating.found, Some(Ok(_))));
+        updating.looked(Err("no network".into()));
+        assert!(matches!(updating.found, Some(Ok(_))), "still offered");
+        assert_eq!(updating.look_error, "no network");
+        updating.looked(Ok(Vec::new()));
+        assert_eq!(updating.look_error, "");
     }
 }

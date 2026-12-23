@@ -34,13 +34,16 @@ pub enum ForumViewChange {
     Sort(ForumSort),
     /// As a gallery of tiles, or with false a list.
     Gallery(bool),
+    /// Whether a post needs all of the tags chosen to show, rather than any.
+    MatchAll(bool),
     /// Shows only posts with this tag, by id, or any other chosen; chosen
     /// again, no longer.
     Tag(String),
     ClearTags,
 }
 
-/// What Edit Tags was given, for the forum on screen.
+/// What Edit Tags was given: in the channel settings while they're open,
+/// else for the forum on screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ForumTagsInput {
     Open,
@@ -48,6 +51,8 @@ pub enum ForumTagsInput {
     /// whether only moderators give it, by its place in the list.
     Name(usize, String),
     Emoji(usize, String),
+    /// A tag's emoji as the emoji picker gives it, a custom one too.
+    Pick(usize, String),
     Moderated(usize, bool),
     Add,
     Remove(usize),
@@ -62,6 +67,15 @@ pub struct ForumTagsEditor {
     /// Discord is taking them.
     pub saving: bool,
     pub error: Option<String>,
+}
+
+impl ForumTagsEditor {
+    /// No answer can come any more: it can save again.
+    pub(super) fn stopped(&mut self) {
+        if std::mem::take(&mut self.saving) {
+            self.error = Some(STOPPED.into());
+        }
+    }
 }
 
 /// How many cards want their first messages at first, and how many more
@@ -93,6 +107,9 @@ pub struct ForumView {
     pub sort: Option<ForumSort>,
     pub gallery: Option<bool>,
     pub tags: Vec<String>,
+    /// Whether a post needs every tag chosen, rather than any, where
+    /// chosen, else as the forum says.
+    pub match_all: Option<bool>,
     /// Edit Tags, while it's open.
     pub editor: Option<ForumTagsEditor>,
 }
@@ -111,8 +128,9 @@ pub struct ForumPosts {
     /// They're sorted by when they were made, and show as a gallery.
     pub by_creation: bool,
     pub gallery: bool,
-    /// Only posts with the tags chosen show.
+    /// Only posts with the tags chosen show, with all of them or any.
     pub filtered: bool,
+    pub match_all: bool,
 }
 
 /// A post as its card shows it.
@@ -139,6 +157,35 @@ pub struct ForumInfo {
     pub reaction: Option<chat::ShownEmoji>,
     /// Its posts show as a gallery by default.
     pub gallery: bool,
+    /// Several tags chosen show the posts with all of them by default.
+    pub match_all: bool,
+}
+
+/// What the emoji picker gives (`name:id` for a custom one, or a Unicode
+/// one), as a forum's tag or default reaction takes it, `known` the custom
+/// ones this account has.
+fn picked(key: &str, known: &[chat::CustomEmoji]) -> chat::PickedEmoji {
+    match key.split_once(':') {
+        Some((name, id)) if !name.is_empty() && !id.is_empty() => chat::PickedEmoji {
+            id: Some(id.to_owned()),
+            name: name.to_owned(),
+            shown: ShownEmoji {
+                text: format!(":{name}:"),
+                picture: known
+                    .iter()
+                    .find(|emoji| emoji.id == id)
+                    .map(|emoji| emoji.picture.clone()),
+            },
+        },
+        _ => chat::PickedEmoji {
+            id: None,
+            name: key.to_owned(),
+            shown: ShownEmoji {
+                text: key.to_owned(),
+                picture: None,
+            },
+        },
+    }
 }
 
 impl ForumView {
@@ -147,10 +194,23 @@ impl ForumView {
         self.list.loading || !self.asking.is_empty()
     }
 
+    /// No answer can come any more: what was on its way is asked for again
+    /// as the list scrolls, and Edit Tags can save again.
+    pub(super) fn stopped(&mut self) {
+        self.list.stopped();
+        if !self.asking.is_empty() {
+            self.asking.clear();
+            self.stalled = true;
+        }
+        if let Some(editor) = &mut self.editor {
+            editor.stopped();
+        }
+    }
+
     /// Scrolling further wants more: of `cards`, some beyond those that
     /// have asked for their first messages, or older posts still to load.
     pub fn wants_more(&self, cards: usize) -> bool {
-        self.list.search.is_none() && (self.list.more || cards > self.shown)
+        self.list.search.is_none() && (self.list.wants_more() || cards > self.shown)
     }
 }
 
@@ -160,6 +220,24 @@ impl AppState {
         self.forum
             .as_ref()
             .filter(|forum| self.selected.as_ref() == Some(&forum.list.room))
+    }
+
+    /// Edit Tags while it's open: in the channel settings, which cover the
+    /// rest, or in the forum on screen.
+    pub fn forum_tags_editor(&self) -> Option<&ForumTagsEditor> {
+        match &self.channel_settings {
+            Some(screen) => screen.tags.as_ref(),
+            None => self.forum()?.editor.as_ref(),
+        }
+    }
+
+    /// Where Edit Tags is kept, open or not, as
+    /// [`AppState::forum_tags_editor`] finds it.
+    fn forum_tags_place(&mut self) -> Option<&mut Option<ForumTagsEditor>> {
+        match &mut self.channel_settings {
+            Some(screen) => Some(&mut screen.tags),
+            None => self.forum.as_mut().map(|forum| &mut forum.editor),
+        }
     }
 }
 
@@ -323,9 +401,16 @@ impl Application {
         let by_creation = forum
             .sort
             .map_or(info.by_creation, |sort| sort == ForumSort::Creation);
-        // Only those with a tag chosen, as Discord's tag filter matches some.
+        // Only those with a tag chosen, or with all of them.
+        let match_all = forum.match_all.unwrap_or(info.match_all);
         let tagged = |thread: &&ListedThread| {
-            forum.tags.is_empty() || thread.tags.iter().any(|tag| forum.tags.contains(tag))
+            let mut chosen = forum.tags.iter();
+            forum.tags.is_empty()
+                || if match_all {
+                    chosen.all(|tag| thread.tags.contains(tag))
+                } else {
+                    chosen.any(|tag| thread.tags.contains(tag))
+                }
         };
         let mut active: Vec<_> = sections
             .joined
@@ -357,7 +442,14 @@ impl Application {
             by_creation,
             gallery: forum.gallery.unwrap_or(info.gallery),
             filtered: !forum.tags.is_empty(),
+            match_all,
         })
+    }
+
+    /// An emoji picked for a forum, by the picker's key.
+    pub(super) fn picked_emoji(&self, key: &str) -> chat::PickedEmoji {
+        let ids = key.split_once(':').map(|(_, id)| id).into_iter().collect();
+        picked(key, &self.emoji_by_id(&ids))
     }
 
     /// What the forum, by room id, says of its posts.
@@ -375,6 +467,7 @@ impl Application {
                 require_tag: forum.require_tag,
                 reaction: forum.reaction.as_ref().map(discord::shown_emoji),
                 gallery: forum.gallery,
+                match_all: forum.match_all,
             });
         }
         let _ = room;
@@ -395,6 +488,7 @@ impl Application {
         match change {
             ForumViewChange::Sort(sort) => forum.sort = Some(sort),
             ForumViewChange::Gallery(gallery) => forum.gallery = Some(gallery),
+            ForumViewChange::MatchAll(all) => forum.match_all = Some(all),
             ForumViewChange::Tag(tag) => {
                 if let Some(at) = forum.tags.iter().position(|chosen| *chosen == tag) {
                     forum.tags.remove(at);
@@ -415,10 +509,19 @@ impl Application {
             && self.may(room, chat::Permission::ManageChannels)
     }
 
-    /// Edit Tags for the forum on screen: opened with its tags as Discord
-    /// has them, changed, then saved whole, as Discord's client saves them.
+    /// Edit Tags for the forum whose settings are open, else for the one on
+    /// screen: opened with its tags as Discord has them, changed, then saved
+    /// whole, as Discord's client saves them.
     pub(super) fn forum_tags_input(&mut self, input: ForumTagsInput) -> Vec<Effect> {
-        let Some(room) = self.state.forum().map(|forum| forum.list.room.clone()) else {
+        let room = match &self.state.channel_settings {
+            Some(screen) => screen
+                .overview
+                .as_ref()
+                .is_some_and(|(original, _)| original.forum.is_some())
+                .then(|| screen.room.clone()),
+            None => self.state.forum().map(|forum| forum.list.room.clone()),
+        };
+        let Some(room) = room else {
             return vec![];
         };
         if input == ForumTagsInput::Open {
@@ -426,22 +529,26 @@ impl Application {
                 return vec![];
             }
             let tags = self.forum_tag_edits(&room);
-            if let Some(forum) = self.state.forum.as_mut() {
-                forum.editor = Some(ForumTagsEditor {
+            if let Some(place) = self.state.forum_tags_place() {
+                *place = Some(ForumTagsEditor {
                     tags,
                     ..ForumTagsEditor::default()
                 });
             }
             return vec![];
         }
-        let Some(forum) = self.state.forum.as_mut() else {
+        let chosen = match &input {
+            ForumTagsInput::Pick(_, key) => Some(self.picked_emoji(key)),
+            _ => None,
+        };
+        let Some(place) = self.state.forum_tags_place() else {
             return vec![];
         };
         if input == ForumTagsInput::Close {
-            forum.editor = None;
+            *place = None;
             return vec![];
         }
-        let Some(editor) = forum.editor.as_mut().filter(|editor| !editor.saving) else {
+        let Some(editor) = place.as_mut().filter(|editor| !editor.saving) else {
             return vec![];
         };
         match input {
@@ -459,6 +566,13 @@ impl Application {
                         text,
                         picture: None,
                     });
+                }
+            }
+            ForumTagsInput::Pick(at, _) => {
+                if let Some((tag, emoji)) = editor.tags.get_mut(at).zip(chosen) {
+                    tag.emoji_id = emoji.id;
+                    tag.emoji_name = Some(emoji.name);
+                    tag.shown = Some(emoji.shown);
                 }
             }
             ForumTagsInput::Moderated(at, moderated) => {
@@ -502,18 +616,30 @@ impl Application {
 
     /// Discord took the forum's tags, which close Edit Tags, or says why not.
     pub(super) fn forum_tags_saved(&mut self, room: &str, result: Result<(), String>) {
-        let Some(forum) = self
+        let settings = self
+            .state
+            .channel_settings
+            .as_mut()
+            .filter(|screen| screen.room == room)
+            .map(|screen| &mut screen.tags);
+        let forum = self
             .state
             .forum
             .as_mut()
             .filter(|forum| forum.list.room == room)
+            .map(|forum| &mut forum.editor);
+        // Closed while they saved and opened again, Edit Tags stays.
+        let Some(place) = [settings, forum]
+            .into_iter()
+            .flatten()
+            .find(|place| matches!(place, Some(editor) if editor.saving))
         else {
             return;
         };
         match result {
-            Ok(()) => forum.editor = None,
+            Ok(()) => *place = None,
             Err(error) => {
-                if let Some(editor) = forum.editor.as_mut() {
+                if let Some(editor) = place {
                     editor.saving = false;
                     editor.error = Some(error);
                 }
@@ -536,7 +662,9 @@ impl Application {
                 .iter()
                 .map(|tag| {
                     let (emoji_id, emoji_name) = match &tag.emoji {
-                        Some(Emoji::Custom { id, name }) => (Some(id.clone()), Some(name.clone())),
+                        Some(Emoji::Custom { id, name, .. }) => {
+                            (Some(id.clone()), Some(name.clone()))
+                        }
                         Some(Emoji::Unicode(name)) => (None, Some(name.clone())),
                         None => (None, None),
                     };

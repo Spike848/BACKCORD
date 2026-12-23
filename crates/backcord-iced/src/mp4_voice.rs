@@ -280,7 +280,8 @@ fn tick(app: &mut App) -> Task<Message> {
         && active
         && voice.muted
         && !voice.deafened
-        && crate::call::voice_ready(voice);
+        && crate::call::voice_ready(voice)
+        && backcord_core::hardening::mic_refusal(active).is_none();
     let heard = {
         let mut ear = lock(&EAR);
         if listens {

@@ -19,7 +19,7 @@ use backcord_core::{
 };
 use iced::{
     Alignment, Border, Color, Element, Length, Padding, Size, Task,
-    widget::{button, column, container, row, stack, text},
+    widget::{Space, button, column, container, row, stack, text},
 };
 
 use crate::{
@@ -80,9 +80,10 @@ pub enum Event {
     Left,
     /// The refusal's Got It, or a click on it.
     Understood,
-    /// Split Large Files cut the files chosen: all of them, parts in place
-    /// of the large ones, or why it couldn't.
-    Split(Result<Vec<PathBuf>, String>),
+    /// Compress or Split Large Files made ready the files chosen in this
+    /// room: all of them, parts in place of the large ones, or why it
+    /// couldn't.
+    Split(String, Result<Vec<PathBuf>, String>),
 }
 
 /// The platform's pointer over the window, while files hover over it.
@@ -124,6 +125,8 @@ pub struct Drop {
     asked: bool,
     /// They're over the thread beside the channel, and go to it.
     pub aside: bool,
+    /// Shift is held: they're sent as they're let go.
+    pub direct: bool,
     pub gathered: Vec<PathBuf>,
     pub refusal: Option<(String, String)>,
 }
@@ -150,8 +153,12 @@ pub fn pick_files(
 }
 
 /// The drop's mark follows the pointer: over the thread beside, or
-/// the channel.
+/// the channel; and Shift, which sends it at once.
 fn follow_drop(app: &mut App) {
+    let shift = app.uploads.drop.pointer.as_ref();
+    app.uploads.drop.direct = shift
+        .and_then(|pointer| pointer.shift())
+        .unwrap_or_else(|| app.modifiers.shift());
     if let Some((x, y)) = app
         .uploads
         .drop
@@ -177,11 +184,13 @@ fn split_first(app: &mut App, files: &[std::path::PathBuf]) -> Option<Task<Messa
         return None;
     }
     let state = app.client.state();
+    // They go where they were chosen, though another room shows by then.
+    let room = state.selected.clone()?;
     let limit = state
-        .selected
-        .as_ref()
-        .and_then(|id| state.rooms.iter().find(|room| &room.id == id))
-        .map(|room| room.upload_limit)?;
+        .rooms
+        .iter()
+        .find(|listed| listed.id == room)
+        .map(|listed| listed.upload_limit)?;
     let large = move |path: &std::path::PathBuf| {
         std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() > limit)
     };
@@ -204,6 +213,8 @@ fn split_first(app: &mut App, files: &[std::path::PathBuf]) -> Option<Task<Messa
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
+                    tidy(&folder);
+                    tidy(&smaller);
                     let mut out = Vec::new();
                     for path in files {
                         if !large(&path) {
@@ -224,17 +235,60 @@ fn split_first(app: &mut App, files: &[std::path::PathBuf]) -> Option<Task<Messa
                 .await
                 .unwrap_or_else(|_| Err("BACKCORD couldn't split the file.".into()))
             },
-            |split| Message::Write(Write::Uploads(Event::Split(split))),
+            move |split| Message::Write(Write::Uploads(Event::Split(room, split))),
         ),
     ]))
 }
 
+/// How long the copies made to upload stay in the temporary folder.
+const COPIES_KEPT: std::time::Duration = std::time::Duration::from_secs(2 * 24 * 60 * 60);
+
+/// Takes away the old copies made to upload, whatever made them, as BACKCORD
+/// starts, off the window's thread.
+pub(crate) fn tidy_all() {
+    std::thread::spawn(|| {
+        for folder in [
+            "backcord-split",
+            "backcord-compressed",
+            "backcord-gif-converter",
+            crate::mq1_markup::FOLDER,
+        ] {
+            tidy(&std::env::temp_dir().join(folder));
+        }
+    });
+}
+
+/// Takes away what's in `folder`, one of those of the copies made to
+/// upload, since longer than [`COPIES_KEPT`].
+pub(crate) fn tidy(folder: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|at| at.elapsed().is_ok_and(|since| since > COPIES_KEPT));
+        if old {
+            std::fs::remove_dir_all(entry.path()).ok();
+        }
+    }
+}
+
+/// The largest file Compress Large Files reads: 2 GB.
+const MOST_COMPRESSED: u64 = 2 * 1024 * 1024 * 1024;
+
 /// Compress Large Files: a picture or a video made smaller than `limit`,
 /// written in a folder of its own under `folder` by the same name (a
-/// picture as .jpg, a video as .mp4); none for another file, or one that
-/// can't be made to fit.
+/// picture as .jpg, a video as .mp4); none for another file, one over
+/// [`MOST_COMPRESSED`], or one that can't be made to fit.
 fn shrunk(path: &std::path::Path, limit: u64, folder: &std::path::Path) -> Option<PathBuf> {
     use backcord_core::clips::shrink;
+    // It's read whole: a recording of many gigabytes would take all the
+    // memory there is.
+    if std::fs::metadata(path).ok()?.len() > MOST_COMPRESSED {
+        return None;
+    }
     let name = path.file_name()?.to_string_lossy().into_owned();
     let (made, extension) = if shrink::is_picture(&name) {
         (shrink::picture(&std::fs::read(path).ok()?, limit), "jpg")
@@ -261,12 +315,16 @@ fn shrunk(path: &std::path::Path, limit: u64, folder: &std::path::Path) -> Optio
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Attach => attach(app),
-        Event::Split(Ok(files)) => {
+        Event::Split(room, Ok(files)) => {
             app.client.app.state.notice = None;
-            app.client.dispatch(Action::Stage(files));
+            let here = app.client.state().selected.as_deref() == Some(room.as_str());
+            app.client.dispatch(Action::StageIn { room, paths: files });
+            if !here {
+                return app.sync();
+            }
             Task::batch([app.sync(), crate::composer::refocus(app)])
         }
-        Event::Split(Err(why)) => {
+        Event::Split(_, Err(why)) => {
             app.client.app.state.notice = Some(backcord_iced_kit::i18n::t(why));
             app.sync()
         }
@@ -335,6 +393,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Moved(at) => {
             app.uploads.drop.aside = over_aside(app, at);
+            app.uploads.drop.direct = app.modifiers.shift();
             Task::none()
         }
         Event::Pointer(Following(pointer)) => {
@@ -350,8 +409,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
         Event::Dropped(path) => {
-            // Where it was let go.
-            follow_drop(app);
+            // Where the first was let go, and whether with Shift.
+            if app.uploads.drop.gathered.is_empty() {
+                follow_drop(app);
+            }
             app.uploads.drop.dragging = false;
             app.uploads.drop.pointer = None;
             app.uploads.drop.asked = false;
@@ -375,8 +436,20 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     }
 }
 
+/// Whether files dropped with Shift are sent at once: with nothing written
+/// or waiting there, which would go with them half done, nor a command being
+/// filled in, which Enter would run.
+fn goes_at_once(state: &backcord_core::application::AppState, aside: bool) -> bool {
+    let (draft, staged) = if aside {
+        (state.aside_draft(), state.aside_staged())
+    } else {
+        (state.draft(), state.staged())
+    };
+    (aside || state.command_draft().is_none()) && draft.trim().is_empty() && staged.is_empty()
+}
+
 /// The files of a drop go with the next message, all of them, or none
-/// and why, as in Discord's client.
+/// and why, as in Discord's client; with Shift, that message goes at once.
 fn dropped(app: &mut App) -> Task<Message> {
     let paths = std::mem::take(&mut app.uploads.drop.gathered);
     if paths.is_empty() {
@@ -407,13 +480,24 @@ fn dropped(app: &mut App) -> Task<Message> {
         app.uploads.drop.refusal = Some((refusal.title().to_owned(), refusal.help()));
         return Task::none();
     }
+    let at_once = app.uploads.drop.direct && goes_at_once(app.client.state(), aside);
     app.client.dispatch(stage(paths));
+    // As Enter would send them, past the same questions and slowmode.
+    let sent = if !at_once {
+        Task::none()
+    } else if aside && !app.client.state().aside_staged().is_empty() {
+        crate::thread::send_aside_gated(app, crate::sendguard::Passed::default())
+    } else if !aside && !app.client.state().staged().is_empty() {
+        composer::send(app)
+    } else {
+        Task::none()
+    };
     let focus = if aside {
         iced::widget::operation::focus(crate::thread::COMPOSER)
     } else {
         crate::composer::refocus(app)
     };
-    Task::batch([app.sync(), focus])
+    Task::batch([sent, app.sync(), focus])
 }
 
 /// Whether a point of the window is over the thread beside the
@@ -630,18 +714,21 @@ fn staged_tile<'a>(
         .height(TILE.height)
         .style(move |_| rounded(ground, 8));
     let mut buttons = row![].spacing(4);
-    // Earlier and later: the files go in the order they show.
+    // Earlier and later, at the picture's lower corners: the files go in the
+    // order they show. A tile has no room for them beside the others.
+    let mut order = row![].width(Length::Fill);
     if count > 1 {
         if index > 0 {
-            buttons = buttons.push(disc_button(
+            order = order.push(disc_button(
                 ctx,
                 Icon::ChevronLeft,
                 backcord_iced_kit::i18n::tr("Move Earlier").to_owned(),
                 Message::Write(Write::Uploads(Event::Move(aside, index, false))),
             ));
         }
+        order = order.push(Space::new().width(Length::Fill));
         if index + 1 < count {
-            buttons = buttons.push(disc_button(
+            order = order.push(disc_button(
                 ctx,
                 Icon::ChevronRight,
                 backcord_iced_kit::i18n::tr("Move Later").to_owned(),
@@ -691,7 +778,13 @@ fn staged_tile<'a>(
         container(buttons)
             .width(TILE.width)
             .padding(4)
-            .align_x(Alignment::End)
+            .align_x(Alignment::End),
+        container(order).width(TILE.width).padding(Padding {
+            top: 6.0 + TILE_PICTURE - TILE_BUTTON - 4.0,
+            right: 8.0,
+            bottom: 0.0,
+            left: 8.0,
+        })
     ]
     .into()
 }
@@ -769,7 +862,13 @@ pub fn drop_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
             )
             .push(
                 text(backcord_iced_kit::i18n::tr(
-                    "You can add comments before uploading.",
+                    if !goes_at_once(state, aside) {
+                        "You can add comments before uploading."
+                    } else if ctx.uploads.drop.direct {
+                        "Let go to send right away."
+                    } else {
+                        "You can add comments before uploading. Hold Shift to send right away."
+                    },
                 ))
                 .size(16)
                 .color(ink)

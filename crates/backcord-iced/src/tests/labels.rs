@@ -94,3 +94,140 @@ fn a_label_reads_as_rust_does() {
         ["Hi \"you\"", "a\u{2014}b"]
     );
 }
+
+/// The templates of `t(format!("..."))` in `text`, as the table writes them: each
+/// value a `{}`.
+fn templates(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("format!(") {
+        let before = rest[..at].trim_end();
+        rest = &rest[at + "format!(".len()..];
+        // `t(` alone, not the end of another name (`text(`, `print(`).
+        let translated = before
+            .strip_suffix("t(")
+            .is_some_and(|name| !name.ends_with(|c: char| c.is_alphanumeric() || c == '_'));
+        let Some(literal) = rest.trim_start().strip_prefix('"') else {
+            continue;
+        };
+        if translated && let Some(template) = template(literal) {
+            found.push(template);
+        }
+    }
+    found
+}
+
+/// The template that begins after a literal's opening quote, up to its
+/// closing one.
+fn template(literal: &str) -> Option<String> {
+    let mut made = String::new();
+    let mut chars = literal.chars().peekable();
+    loop {
+        match chars.next()? {
+            '"' => return Some(made),
+            '\\' => match chars.next()? {
+                'n' => made.push('\n'),
+                'u' => {
+                    let code: String = chars.by_ref().skip(1).take_while(|c| *c != '}').collect();
+                    made.extend(u32::from_str_radix(&code, 16).ok().and_then(char::from_u32));
+                }
+                // A line that goes on, without the next one's indent.
+                '\n' | '\r' => while chars.next_if(|c| c.is_whitespace()).is_some() {},
+                other => made.push(other),
+            },
+            '{' if chars.next_if_eq(&'{').is_none() => {
+                chars.by_ref().find(|c| *c == '}')?;
+                made.push_str("{}");
+            }
+            '}' => {
+                chars.next();
+                made.push('}');
+            }
+            c => made.push(c),
+        }
+    }
+}
+
+/// Templates with no line of their own: joined from parts that have theirs,
+/// or whose words are only known as they're made (a plural's "s", a kind of
+/// place), which other lines of the table cover whole.
+const JOINED: [&str; 30] = [
+    "{} {}",
+    "{} {}{}",
+    "{} user{}",
+    "{} ({})",
+    "{}% · {}",
+    "{} in {}",
+    "{} here. {}",
+    "{} Volume",
+    "{} Device",
+    "{} calling",
+    "{} calling you.",
+    "{} in the call.",
+    "You're already in {}. Leave it and join {} to watch {}'s stream?{}",
+    "You're already in {}. Leave it and join {}?{}",
+    "Loading {} messages...",
+    "Couldn't load {} messages. Retry",
+    "TIME FORMATS FOR <t:{}",
+    "{} is {}...",
+    "is {}...",
+    "Expires in {}{}",
+    "Are you sure you want to leave {}? You won't be able to rejoin this {} unless you are re-invited.",
+    "Leave {}",
+    "{} of {} {} available",
+    "{} {} of {} available",
+    "Level {} - {} {} of {} available",
+    "({} word{})",
+    "({} word{}, 1 regex)",
+    "({} word{}, {} regexes)",
+    "{} {} ago",
+    "Showing {} {}",
+];
+
+fn walk_templates(folder: &Path, missing: &mut Vec<String>) {
+    for entry in std::fs::read_dir(folder).expect("the sources").flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if path.file_name().is_some_and(|name| name != "tests") {
+                walk_templates(&path, missing);
+            }
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            let text = std::fs::read_to_string(&path).expect("a source");
+            for template in templates(&text) {
+                if !JOINED.contains(&template.as_str())
+                    && !backcord_iced_kit::i18n::known(&template)
+                {
+                    missing.push(format!("{}: {template:?}", path.display()));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn every_template_has_its_italian() {
+    let mut missing = Vec::new();
+    for crate_dir in [".", "../backcord-iced-kit"] {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(crate_dir)
+            .join("src");
+        walk_templates(&src, &mut missing);
+    }
+    assert!(
+        missing.is_empty(),
+        "no Italian for:\n{}",
+        missing.join("\n")
+    );
+}
+
+#[test]
+fn a_template_reads_as_the_table_writes_it() {
+    assert_eq!(
+        templates(
+            r#"t(format!("{name}, button")) text(format!("{x}")) t(format!(
+                "{} of {{all}} \"{n:.1}\""
+            )) t(format!("a\u{2014}{}", b))"#
+        ),
+        ["{}, button", "{} of {all} \"{}\"", "a\u{2014}{}"]
+    );
+}

@@ -337,7 +337,11 @@ impl Application {
         if !farm.blank_live {
             return false;
         }
-        let still = call.phase == voice::Phase::Connected
+        let there = matches!(
+            call.phase,
+            voice::Phase::Connected | voice::Phase::Reconnecting
+        );
+        let still = there
             && match (&call.sharing, &farm.blank) {
                 // Seen live the first time since it was asked for: that's it.
                 (Some(sharing), None) => {

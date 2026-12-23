@@ -5,6 +5,8 @@
 use backcord_core::voice::{self, Participant, SharePhase};
 use iced::{Point, Rectangle, Size};
 
+use crate::tile;
+
 /// Between tiles, as Phoenix's; none full screen.
 pub(super) const GAP: f32 = 8.0;
 
@@ -348,7 +350,6 @@ pub fn tiles(
     let placed = if focusing { others } else { count };
     let rows = placed.div_ceil(columns.max(1));
     let grid_height = rows as f32 * tile_height + (rows as f32 - 1.0).max(0.0) * gap;
-    let grid_width = columns as f32 * tile_width + (columns as f32 - 1.0).max(0.0) * gap;
     let first_row = if focusing {
         focus_top + focus_height + gap
     } else {
@@ -387,13 +388,29 @@ pub fn tiles(
             } else {
                 slot
             };
-            let x =
-                (width - grid_width) / 2.0 + (place % columns.max(1)) as f32 * (tile_width + gap);
-            let y = first_row + (place / columns.max(1)) as f32 * (tile_height + gap);
+            // The last row, when it isn't full, is centred under the others.
+            let (row, column) = (place / columns.max(1), place % columns.max(1));
+            let in_row = (placed - row * columns.max(1)).min(columns.max(1));
+            let row_width = in_row as f32 * (tile_width + gap) - gap;
+            let x = (width - row_width) / 2.0 + column as f32 * (tile_width + gap);
+            let y = first_row + row as f32 * (tile_height + gap);
             whole(x, y, tile_width, tile_height)
         })
         .collect();
     (rects, content)
+}
+
+/// How wide the avatar of a tile `tall` high is, and how far over the
+/// tile's middle it's kept, twice: in the middle as Phoenix's, 44% of the
+/// tile's height up to 160 px, clear of the name at its foot; on a small
+/// tile, where it wouldn't be, smaller and a little higher.
+pub(super) fn face(tall: f32) -> (f32, f32) {
+    let (side, lift) = if tall < tile::SMALL {
+        ((tall * 0.45).min(tall - 60.0), 10.0)
+    } else {
+        ((tall * 0.44).min(160.0), 0.0)
+    };
+    (side.max(16.0).round(), lift)
 }
 
 /// The pixels a tile of `bounds` shows at in a window of `scale` pixels
@@ -484,6 +501,42 @@ mod tests {
     }
 
     #[test]
+    fn a_last_row_that_isnt_full_is_centred() {
+        let stage = Size::new(880.0, 640.0);
+        let centred = |row: &[Rectangle]| {
+            let (first, last) = (row[0], row[row.len() - 1]);
+            assert!(row.iter().all(|tile| tile.y == first.y), "one row: {row:?}");
+            (first.x - (stage.width - last.x - last.width)).abs() <= 1.0
+        };
+        let (grid, _) = tiles(8, None, stage, false);
+        assert!(centred(&grid[..3]) && centred(&grid[3..6]) && centred(&grid[6..]));
+        assert!(grid[6].x > grid[0].x + 1.0, "in from the full rows' edge");
+        // Under a large tile, the rest's last row too.
+        let (strip, _) = tiles(7, Some(0), stage, false);
+        let last: Vec<Rectangle> = strip
+            .iter()
+            .copied()
+            .filter(|tile| tile.y == strip[6].y)
+            .collect();
+        assert!(centred(&last));
+    }
+
+    #[test]
+    fn an_avatar_is_in_its_tiles_middle_clear_of_the_name() {
+        // As measured on Phoenix's: 80 px in a tile 181 high.
+        assert_eq!(face(181.0), (80.0, 0.0));
+        assert_eq!(face(900.0), (160.0, 0.0));
+        for tall in 160..900 {
+            let tall = tall as f32;
+            let (side, lift) = face(tall);
+            let foot = (tall - lift + side) / 2.0;
+            assert!(foot <= tile::chip_top(tall), "{side} in {tall}");
+        }
+        let (side, _) = face(90.0);
+        assert_eq!(side, 30.0, "the smallest tile's");
+    }
+
+    #[test]
     fn many_tiles_scroll_and_only_those_in_sight_are_made() {
         let stage = Size::new(600.0, 300.0);
         let (grid, content) = tiles(12, None, stage, false);
@@ -524,6 +577,7 @@ mod tests {
             streaming,
             video: filming.then(backcord_core::picture::Feed::new),
             avatar: None,
+            decoration: None,
             audience: false,
             requested_to_speak: None,
         }

@@ -27,6 +27,7 @@ fn a_linked_discord_profile_loads_for_someone_not_listed() {
     assert_eq!(view.profile.name, "4242", "the id stands in while it loads");
 
     app.apply(Event::Profile {
+        room: None,
         user: "4242".into(),
         result: Ok(Profile {
             id: "4242".into(),
@@ -110,8 +111,15 @@ fn decorations_and_nameplates_reach_profiles_and_the_account() {
         service::{Account, Conversation, Snapshot, Status},
     };
     let mut app = Application::default();
+    let mut names = backcord_discord::message::Names::default();
+    names.learn_user(&serde_json::json!({
+        "id": "9", "username": "me",
+        "display_name_styles": {"font_id": 11, "effect_id": 2, "colors": [255, 65280]},
+    }));
     app.apply(discord_event(Snapshot {
         status: Status::Online,
+        user_id: Some("9".into()),
+        names: backcord_discord::service::SharedNames::new(Arc::new(std::sync::RwLock::new(names))),
         conversations: vec![Arc::new(Conversation {
             id: "30".into(),
             name: "Ann".into(),
@@ -165,6 +173,9 @@ fn decorations_and_nameplates_reach_profiles_and_the_account() {
             (&*plate.picture, plate.colors),
             ("plate.png", Some([0x730bc8, 0x972fed]))
         );
+        let style = app.state.account_style.expect("its name's style");
+        assert_eq!((style.font, style.effect), (11, 2));
+        assert_eq!(style.colors(), [0x00_00_ff, 0x00_ff_00]);
     }
 }
 
@@ -295,6 +306,7 @@ fn discord_profiles_load_the_rest_from_discord() {
     assert_eq!(view.profile.avatar.as_deref(), Some("ann.png"));
 
     app.apply(Event::Profile {
+        room: None,
         user: "8".into(),
         result: Err("gone".into()),
     });
@@ -303,6 +315,7 @@ fn discord_profiles_load_the_rest_from_discord() {
         "another person's answer is stale"
     );
     let effects = app.apply(Event::Profile {
+        room: None,
         user: "7".into(),
         result: Ok(Profile {
             id: "7".into(),
@@ -329,6 +342,7 @@ fn discord_profiles_load_the_rest_from_discord() {
 
     app.dispatch(Action::ShowDmProfile("discord:@me:30".into()));
     app.apply(Event::Profile {
+        room: None,
         user: "7".into(),
         result: Err("Missing Access".into()),
     });
@@ -368,6 +382,7 @@ fn discord_profiles_show_the_kept_one_until_discord_answers() {
     assert!(view.loading && view.kept);
     assert_eq!(view.profile.bio, "Old");
     app.apply(Event::Profile {
+        room: None,
         user: "7".into(),
         result: Ok(ann("New")),
     });
@@ -382,6 +397,7 @@ fn discord_profiles_show_the_kept_one_until_discord_answers() {
         profile: ann("Old"),
     });
     app.apply(Event::Profile {
+        room: None,
         user: "7".into(),
         result: Err("offline".into()),
     });
@@ -539,6 +555,7 @@ fn a_one_to_one_dm_shows_its_persons_profile_beside_it() {
     let view = app.state.panel_profile.as_ref().unwrap();
     assert!(view.loading && view.profile.name == "DM 30");
     app.apply(Event::Profile {
+        room: None,
         user: "7".into(),
         result: Ok(Profile {
             id: "7".into(),
@@ -560,6 +577,7 @@ fn a_one_to_one_dm_shows_its_persons_profile_beside_it() {
     );
     // A mutual friend opens full size, fetched as their DM shows them.
     app.apply(Event::Profile {
+        room: None,
         user: "8".into(),
         result: Ok(Profile {
             id: "8".into(),
@@ -629,6 +647,7 @@ fn the_dm_panel_asks_for_the_frame_and_wears_it() {
         "the panel's profile asks for its frame, as the card's does"
     );
     app.apply(Event::Profile {
+        room: None,
         user: "7".into(),
         result: Ok(Profile {
             id: "7".into(),
@@ -771,9 +790,13 @@ fn a_server_tags_card_asks_for_its_servers_profile_and_keeps_the_answer() {
     app.apply(answer("discord:10", Err("Discord is out of reach".into())));
     assert_eq!(app.state.tag_server, kept);
     // Only the last server's answer is kept: a private one, then one that
-    // failed, which opening its card again forgets while it asks anew.
+    // failed, which opening its card again forgets while it asks anew. An
+    // earlier card's, late, is left.
+    app.dispatch(Action::OpenServerTag("discord:11".into()));
     app.apply(answer("discord:11", Ok(None)));
+    app.apply(answer("discord:10", Ok(None)));
     assert_eq!(app.state.tag_server, Some(("discord:11".into(), Ok(None))));
+    app.dispatch(Action::OpenServerTag("discord:12".into()));
     app.apply(answer("discord:12", Err("Discord is out of reach".into())));
     assert_eq!(
         asked(&app.dispatch(Action::OpenServerTag("discord:12".into()))),
@@ -822,6 +845,7 @@ fn the_account_card_keeps_the_main_profile_not_a_servers() {
         ..Default::default()
     };
     app.apply(Event::Profile {
+        room: None,
         user: "1".into(),
         result: Ok(main.clone()),
     });
@@ -835,6 +859,7 @@ fn the_account_card_keeps_the_main_profile_not_a_servers() {
         },
     });
     app.apply(Event::Profile {
+        room: None,
         user: "1".into(),
         result: Ok(Profile {
             bio: "server".into(),
@@ -868,10 +893,7 @@ fn the_wishlist_is_asked_for_only_when_its_tab_opens() {
     );
 
     // Another's answer changes nothing, and this one's stays.
-    let items = chat::Wishlist::Loaded(vec![chat::WishlistItem {
-        name: "Nitro".into(),
-        picture: None,
-    }]);
+    let items = chat::Wishlist::Loaded(crate::application::shop::preview_wishlist());
     app.apply(Event::Wishlist {
         id: "91".into(),
         wishlist: items.clone(),
@@ -932,6 +954,36 @@ fn a_wishlist_opened_early_waits_for_the_profile() {
         result: Err("no".into()),
     });
     assert_eq!(wishlist(&app), chat::Wishlist::Failed);
+}
+
+/// A profile asked for in one server doesn't fill the card opened since in
+/// another.
+#[test]
+fn a_late_profile_of_another_server_is_left() {
+    let mut app = Application::default();
+    app.state.profile = Some(Arc::new(ProfileView {
+        profile: Profile {
+            id: "7".into(),
+            ..Default::default()
+        },
+        room: Some("discord:11:1".into()),
+        loading: true,
+        ..Default::default()
+    }));
+    for (room, loading) in [("discord:10:1", true), ("discord:11:1", false)] {
+        app.apply(Event::Profile {
+            room: Some(room.into()),
+            user: "7".into(),
+            result: Ok(Profile {
+                id: "7".into(),
+                bio: room.into(),
+                ..Default::default()
+            }),
+        });
+        let view = app.state.profile.as_ref().unwrap();
+        assert_eq!(view.loading, loading);
+        assert_eq!(view.profile.bio == room, !loading);
+    }
 }
 
 #[cfg(feature = "discord")]
@@ -1045,6 +1097,7 @@ fn a_profile_coming_after_a_tab_opened_keeps_what_it_asked_and_asks_what_it_didn
         ..Default::default()
     };
     let asked = app.apply(Event::Profile {
+        room: None,
         user: "2".into(),
         result: Ok(fresh),
     });
@@ -1079,6 +1132,23 @@ fn recent_activity_is_asked_for_once_when_the_activity_tab_opens() {
         card.dispatch(Action::OpenProfileTab(ProfileTab::Activity))
             .is_empty()
     );
+}
+
+/// The backend stopped with a tab's answer owed: it used to show as on its
+/// way for good, and was never asked for again.
+#[cfg(feature = "discord")]
+#[test]
+fn a_tab_waiting_as_the_backend_stops_is_asked_for_again() {
+    let mut app = full_profile_with_tabs(true);
+    let asked = app.dispatch(Action::OpenProfileTab(ProfileTab::Wishlist));
+    assert_eq!(wishlist_asked(&asked), Some("90"));
+    app.dispatch(Action::OpenProfileTab(ProfileTab::Activity));
+    app.stopped();
+    let profile = &app.state.profile.as_ref().unwrap().profile;
+    assert_eq!(profile.wishlist, chat::Wishlist::Failed);
+    assert!(!profile.recent_asked);
+    let asked = app.dispatch(Action::OpenProfileTab(ProfileTab::Wishlist));
+    assert_eq!(asked.len(), 2, "both are asked for again");
 }
 
 #[cfg(feature = "discord")]
@@ -1176,6 +1246,7 @@ fn a_fetched_profiles_theme_is_kept_for_call_tiles() {
         ..Default::default()
     };
     app.apply(Event::Profile {
+        room: None,
         user: "7".into(),
         result: Ok(themed.clone()),
     });
@@ -1184,6 +1255,7 @@ fn a_fetched_profiles_theme_is_kept_for_call_tiles() {
         Some(&[0x44_10_07, 0x06_01_00])
     );
     app.apply(Event::Profile {
+        room: None,
         user: "7".into(),
         result: Ok(Profile {
             theme: None,

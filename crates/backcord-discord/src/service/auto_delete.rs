@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::Notify;
 
-use crate::api::Api;
+use crate::{api::Api, cache::Owner};
 
 /// How old a message gets before it goes, in ms; 0 while off.
 static AFTER: AtomicU64 = AtomicU64::new(0);
@@ -85,9 +85,10 @@ pub fn set_auto_delete(after_ms: u64) {
     AFTER.store(after_ms, Ordering::Relaxed);
     if after_ms == 0 {
         let mut queue = queue();
-        if queue.loaded && queue.waiting.iter().any(|waiting| !waiting.timed) {
+        if queue.loaded && queue.all().iter().any(|waiting| !waiting.timed) {
             // Timed Messages' own still go.
             queue.waiting.retain(|waiting| waiting.timed);
+            queue.going.retain(|waiting| waiting.timed);
             queue.changed = true;
         }
     }
@@ -114,6 +115,14 @@ struct Queue {
     loaded: bool,
     /// Changed since it was last written.
     changed: bool,
+    /// Those being deleted, kept on disk until they are.
+    going: Vec<Waiting>,
+    /// Whose they are: the login's session, and the account when its login
+    /// tells.
+    owner: Option<Owner>,
+    account: Option<String>,
+    /// Which [`run`] deletes them: the last to start.
+    run: u64,
 }
 
 impl Queue {
@@ -122,7 +131,47 @@ impl Queue {
             waiting: Vec::new(),
             loaded: false,
             changed: false,
+            going: Vec::new(),
+            owner: None,
+            account: None,
+            run: 0,
         }
+    }
+
+    /// All that waits, those being deleted too.
+    fn all(&self) -> Vec<Waiting> {
+        self.going.iter().chain(&self.waiting).cloned().collect()
+    }
+
+    /// Starts a [`run`] for `owner`, of `account`. The same account's
+    /// messages stay; another's leave, never to be deleted as this one, and
+    /// come back to be written when what's on disk isn't them.
+    fn begin(
+        &mut self,
+        owner: Option<Owner>,
+        account: Option<String>,
+    ) -> Option<(Vec<Waiting>, Owner)> {
+        let same = match (&self.owner, &owner) {
+            (Some(before), Some(now)) => {
+                before.same_login(now) || (account.is_some() && self.account == account)
+            }
+            (before, now) => before.is_none() && now.is_none(),
+        };
+        self.run += 1;
+        self.waiting = self.all();
+        self.going.clear();
+        let mut left = None;
+        if !same {
+            let waiting = std::mem::take(&mut self.waiting);
+            if self.loaded && self.changed {
+                left = self.owner.take().map(|before| (waiting, before));
+            }
+            self.loaded = false;
+            self.changed = false;
+        }
+        self.owner = owner;
+        self.account = account;
+        left
     }
 }
 
@@ -157,6 +206,14 @@ pub(super) fn waiting_for(data: &Value, me: &str, after_ms: u64, now: u64) -> Op
 
 /// Takes in a MESSAGE_CREATE, as the session sees it.
 pub(super) fn note(data: &Value, me: &str) {
+    // Another account's session than the queue's, ending late.
+    if queue()
+        .account
+        .as_deref()
+        .is_some_and(|account| account != me)
+    {
+        return;
+    }
     let now = super::now_ms();
     let timed = take_armed(data, me, now);
     let after = timed.unwrap_or_else(|| AFTER.load(Ordering::Relaxed));
@@ -187,13 +244,38 @@ pub(super) fn take_due(waiting: &mut Vec<Waiting>, now: u64) -> Vec<Waiting> {
 }
 
 /// Deletes the messages waiting as they fall due, for as long as the
-/// service runs; one at a time, as Discord's limits on deleting allow.
+/// service runs; one at a time, as Discord's limits on deleting allow. Those
+/// of the account before, switched away from, go back to its own files: they
+/// wait for it, rather than being asked of Discord as this one's.
 pub(super) async fn run(api: Arc<Api>) {
+    let owner = Owner::now();
+    let account = crate::token::account_id(&api.login());
+    let (run, left, switched) = {
+        let mut queue = queue();
+        let before = queue.account.clone();
+        let left = queue.begin(owner, account);
+        (queue.run, left, before != queue.account)
+    };
+    if switched {
+        ARMED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+    }
+    if let Some((waiting, owner)) = left {
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::cache::keep_auto_deletes(&waiting, &owner);
+        })
+        .await;
+    }
     let kept = tokio::task::spawn_blocking(crate::cache::auto_deletes)
         .await
         .unwrap_or_default();
     {
         let mut queue = queue();
+        if queue.run != run {
+            return;
+        }
         let on = AFTER.load(Ordering::Relaxed) != 0;
         {
             // With Auto Delete off, only Timed Messages' own still go.
@@ -207,14 +289,40 @@ pub(super) async fn run(api: Arc<Api>) {
                 }
             }
             if !on {
+                queue.waiting.retain(|waiting| waiting.timed);
                 queue.changed = true;
             }
         }
         queue.loaded = true;
     }
     loop {
-        let due = take_due(&mut queue().waiting, super::now_ms());
+        let due = {
+            let mut queue = queue();
+            if queue.run != run {
+                // The one that goes on may have waited for this wake.
+                WAKE.notify_one();
+                return;
+            }
+            let due = take_due(&mut queue.waiting, super::now_ms());
+            queue.going.clone_from(&due);
+            due
+        };
         for mut waiting in due {
+            {
+                let queue = queue();
+                if queue.run != run {
+                    WAKE.notify_one();
+                    return;
+                }
+                // Turned off since they fell due: the rest stay.
+                if !queue
+                    .going
+                    .iter()
+                    .any(|going| going.message == waiting.message)
+                {
+                    continue;
+                }
+            }
             if EDIT_FIRST.load(Ordering::Relaxed) && waiting.tries == 0 {
                 // A message that can't be edited still goes.
                 if let Err(error) = api
@@ -226,17 +334,24 @@ pub(super) async fn run(api: Arc<Api>) {
                     tokio::time::sleep(std::time::Duration::from_millis(EDIT_LEAD_MS)).await;
                 }
             }
-            if let Err(error) = api.delete(&waiting.channel, &waiting.message).await {
+            let deleted = api.delete(&waiting.channel, &waiting.message).await;
+            let mut queue = queue();
+            if queue.run != run {
+                WAKE.notify_one();
+                return;
+            }
+            queue.going.retain(|going| going.message != waiting.message);
+            if let Err(error) = deleted {
                 waiting.tries += 1;
                 if waiting.tries < TRIES && (AFTER.load(Ordering::Relaxed) != 0 || waiting.timed) {
                     tracing::warn!(%error, "Auto Delete: could not delete a message; trying again later");
                     waiting.due = super::now_ms() + RETRY_MS;
-                    queue().waiting.push(waiting);
+                    queue.waiting.push(waiting);
                 } else {
                     tracing::warn!(%error, "Auto Delete: could not delete a message; giving up");
                 }
             }
-            queue().changed = true;
+            queue.changed = true;
         }
         save().await;
         let next = queue().waiting.iter().map(|known| known.due).min();
@@ -255,15 +370,18 @@ pub(super) async fn run(api: Arc<Api>) {
 
 /// Writes the queue to disk when it changed.
 async fn save() {
-    let waiting = {
+    let (waiting, owner) = {
         let mut queue = queue();
-        if !queue.changed {
+        let Some(owner) = queue.owner.clone().filter(|_| queue.changed) else {
             return;
-        }
+        };
         queue.changed = false;
-        queue.waiting.clone()
+        (queue.all(), owner)
     };
-    let _ = tokio::task::spawn_blocking(move || crate::cache::keep_auto_deletes(&waiting)).await;
+    let _ = tokio::task::spawn_blocking(move || {
+        crate::cache::keep_auto_deletes(&waiting, &owner);
+    })
+    .await;
 }
 
 #[cfg(test)]
@@ -301,6 +419,40 @@ mod tests {
             waiting_for(&message("1", 0, 64), "1", 30_000, 0).is_none(),
             "ephemeral"
         );
+    }
+
+    #[test]
+    fn a_queue_never_goes_on_with_another_account() {
+        let waiting = |message: &str| Waiting {
+            channel: "5".into(),
+            message: message.into(),
+            due: 10,
+            tries: 0,
+            timed: false,
+        };
+        let one = |session| Some(Owner::of(session, "one"));
+        let mut queue = Queue::new();
+        assert!(queue.begin(one(1), None).is_none());
+        queue.loaded = true;
+        queue.changed = true;
+        queue.waiting = vec![waiting("b")];
+        queue.going = vec![waiting("a")];
+        // The same login connects again: what was being deleted waits again.
+        assert!(queue.begin(one(2), None).is_none());
+        assert_eq!(queue.waiting, [waiting("a"), waiting("b")]);
+        assert!(queue.going.is_empty() && queue.loaded);
+        let (left, owner) = queue
+            .begin(Some(Owner::of(3, "two")), Some("2".into()))
+            .expect("what wasn't written");
+        assert_eq!(left, [waiting("a"), waiting("b")]);
+        assert!(owner.same_login(&Owner::of(9, "one")));
+        assert!(queue.waiting.is_empty() && !queue.loaded && !queue.changed);
+        // Its login refreshed, it's the same account.
+        queue.waiting = vec![waiting("c")];
+        let refreshed = Some(Owner::of(4, "two again"));
+        assert!(queue.begin(refreshed, Some("2".into())).is_none());
+        assert_eq!(queue.waiting, [waiting("c")]);
+        assert_eq!(queue.run, 4);
     }
 
     #[test]

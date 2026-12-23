@@ -103,37 +103,22 @@ pub fn refresh_preview(app: &mut App) {
     {
         return;
     }
-    // Custom emoji go in as `:name:` with their pictures, as a sent
-    // message's do, so they show and play.
-    let found = backcord_core::backcord_discord::message::custom_emoji(draft);
-    let mut text = draft.clone();
-    let emoji: Vec<backcord_core::chat::CustomEmoji> = found
-        .into_iter()
-        .map(|emoji| {
-            let named = format!(":{}:", emoji.name);
-            for written in [
-                format!("<a:{}:{}>", emoji.name, emoji.id),
-                format!("<:{}:{}>", emoji.name, emoji.id),
-            ] {
-                text = text.replace(&written, &named);
-            }
-            backcord_core::chat::CustomEmoji {
-                text: named,
-                picture: backcord_core::backcord_discord::ready::custom_emoji(
-                    &emoji.id,
-                    emoji.animated,
-                    backcord_core::chat::EMOJI_PICTURE_SIZE,
-                ),
-                id: emoji.id,
-                animated: emoji.animated,
-                usable: true,
-            }
-        })
-        .collect();
+    // As the message will come back: what sending changes changed, and
+    // whom it mentions, its times and its emoji shown as a message's are.
+    let state = app.client.state();
+    let room = state.selected.as_deref().unwrap_or_default();
+    let shown = app.client.app.preview_text(room, draft);
     let link = crate::theme::rgb(app.theme.mention);
-    let mut body = crate::markdown::parse(&text, &[], link, "preview", |_| true);
-    crate::markdown::with_emoji(&mut body, &emoji);
-    crate::markdown::link_emoji(&mut body, &emoji, crate::picker::drawn);
+    let mut body = crate::markdown::parse_among(
+        &shown.body,
+        &shown.mentions,
+        &shown.emoji,
+        link,
+        "preview",
+        |_| true,
+    );
+    crate::markdown::with_emoji(&mut body, &shown.emoji);
+    crate::markdown::link_emoji(&mut body, &shown.emoji, crate::picker::drawn);
     app.composer.preview = Some((draft.clone(), body));
 }
 
@@ -280,6 +265,10 @@ pub enum Event {
     /// answer only this account sees, dismissed.
     Retry(String),
     CancelSend(String),
+    /// One's text back in the composer, in place of sending it.
+    TakeBack(String),
+    /// Those of other conversations, over the composer.
+    Unsent(crate::unsent::Event),
     Dismiss(String),
     /// Files to go with the message.
     Uploads(crate::uploads::Event),
@@ -321,7 +310,9 @@ pub struct Look {
     pub disabled: backcord_core::application::Disabled,
     /// The + opens a menu (threads or polls can start here).
     pub plus: bool,
-    /// The draft's characters against Discord's limit, near it or past it.
+    /// The draft's characters against Discord's limit, where it has one. None
+    /// written keeps the counter's place, so the box doesn't move up with the
+    /// first letter.
     pub count: Option<Count>,
     /// The channel's slowmode, where this account waits it out: the
     /// seconds between messages, and how long until it may send again.
@@ -341,8 +332,8 @@ impl Look {
     }
 }
 
-/// The composer's character counter, as Discord's: shown from
-/// [`COUNT_FROM`] characters before the limit.
+/// The composer's character counter: Discord's characters left from
+/// [`COUNT_FROM`] before the limit, the length out of it before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Count {
     pub length: usize,
@@ -393,7 +384,26 @@ pub fn reply_bar_info(compose: Option<&Compose>) -> Option<ReplyBar<'_>> {
     })
 }
 
-/// The composer box's top in the window, where what opens over it sits.
+/// `[words](address)` for an address pasted over selected `words`, with
+/// `before` the text up to them. None where that wouldn't link them: more
+/// than an address pasted, words with brackets or on several lines or an
+/// address themselves, or in code.
+pub fn linked_words(before: &str, words: &str, address: &str) -> Option<String> {
+    let address = address.trim();
+    let web = address.starts_with("https://") || address.starts_with("http://");
+    let whole = |text: &str| backcord_core::links::address_at(text) == Some(text.len());
+    if !web
+        || !whole(address)
+        || words.trim().is_empty()
+        || words.contains(['[', ']', '\n', '`'])
+        || whole(words.trim())
+        || before.matches('`').count() % 2 == 1
+    {
+        return None;
+    }
+    Some(format!("[{words}]({address})"))
+}
+
 /// The top of the composer's buttons, which stay on its last line:
 /// the expression picker opens 8 px over them.
 pub fn composer_buttons_top(app: &App) -> f32 {
@@ -409,6 +419,7 @@ fn composer_foot(app: &App) -> f32 {
     }
 }
 
+/// The composer box's top in the window, where what opens over it sits.
 pub fn composer_top(app: &App) -> f32 {
     let foot = composer_foot(app);
     let tray = if app.client.state().staged().is_empty() {
@@ -451,7 +462,22 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 } else {
                     let (text, caret) = (draft.text(), draft.caret());
                     let before = text.get(..caret).unwrap_or(&text);
-                    crate::mq2::pasted(&app.layout.prefs, before, pasted)
+                    // An address over selected words links them, as in
+                    // Discord's composer; not in a command's option.
+                    let words = draft
+                        .selected()
+                        .filter(|_| {
+                            which != Writing::Draft || app.client.state().command_draft().is_none()
+                        })
+                        .and_then(|range| text.get(range));
+                    let link = words
+                        .zip(pasted.as_deref())
+                        .and_then(|(words, address)| linked_words(before, words, address));
+                    if link.is_some() {
+                        link
+                    } else {
+                        crate::mq2::pasted(&app.layout.prefs, before, pasted)
+                    }
                 };
                 draft.act(MenuEdit::Paste, pasted);
                 let (text, caret) = (draft.text(), draft.caret());
@@ -537,6 +563,12 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.client.dispatch(Action::CancelSend(item));
             app.sync()
         }
+        Event::TakeBack(item) => {
+            app.client.dispatch(Action::TakeBack(item));
+            let focus = refocus(app);
+            Task::batch([app.sync(), focus])
+        }
+        Event::Unsent(event) => crate::unsent::update(app, event),
         Event::Dismiss(item) => {
             app.client.dispatch(Action::DismissEphemeral(item));
             app.sync()
@@ -547,6 +579,17 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::CommandFile(index) => crate::commands::command_file(index),
         Event::CommandFileChosen(index, value) => {
+            // Another command may be written by now: its text option at that
+            // place doesn't take the file's path.
+            let takes = app
+                .client
+                .state()
+                .command_draft()
+                .and_then(|command| command.options.get(index))
+                .is_some_and(|option| option.is_attachment());
+            if !takes {
+                return Task::none();
+            }
             app.client
                 .dispatch(Action::SetCommandOption { index, value });
             app.sync()
@@ -610,15 +653,28 @@ fn stage_text(app: &mut App, text: &str, empties: bool) -> Task<Message> {
     Task::batch([app.sync(), refocus(app)])
 }
 
+/// How long a long message's file is kept, for its upload.
+const TEXT_FILE_KEPT: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
 /// Writes `text` to [`TEXT_FILE`] in a new folder of the system's
-/// temporary folder.
+/// temporary folder, and deletes those older than [`TEXT_FILE_KEPT`].
 fn text_file(text: &str) -> std::io::Result<std::path::PathBuf> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
-    let folder = std::env::temp_dir()
-        .join("backcord-text-files")
-        .join(stamp.to_string());
+    let all = std::env::temp_dir().join("backcord-text-files");
+    for old in std::fs::read_dir(&all).into_iter().flatten().flatten() {
+        // Each folder is named after the time it was made.
+        if old
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<u128>().ok())
+            .is_some_and(|made| stamp.saturating_sub(made) > TEXT_FILE_KEPT.as_nanos())
+        {
+            std::fs::remove_dir_all(old.path()).ok();
+        }
+    }
+    let folder = all.join(stamp.to_string());
     std::fs::create_dir_all(&folder)?;
     let path = folder.join(TEXT_FILE);
     std::fs::write(&path, text)?;
@@ -626,21 +682,22 @@ fn text_file(text: &str) -> std::io::Result<std::path::PathBuf> {
 }
 
 /// The keys go back to the field being written in: the edit while one
-/// is open, else the composer; not while a server's or a channel's
-/// settings cover it, as after a member's profile from Members.
+/// is open, else the composer; not while a screen or a dialog covers it,
+/// which keeps the keys, as after a member's profile from Members or an
+/// answer given over Settings.
 pub fn refocus(app: &App) -> Task<Message> {
-    // A screen or dialog over the window keeps the keys itself.
-    if app.server_screen.is_open()
-        || app.channel_screen.is_open()
-        || crate::server_dialogs::is_open(app.client.state())
-        || crate::link_dialogs::is_open(app.client.state())
-    {
+    // A server's or a channel's settings keep them, over the viewer too.
+    if app.server_screen.is_open() || app.channel_screen.is_open() {
         return Task::none();
     }
     // The picture viewer and a video full screen keep them from the
     // fields under them.
     if app.client.state().viewer.is_some() || app.playback.clip_full {
         return operation::focus(crate::app::NOBODY);
+    }
+    // Any other screen or dialog over the window keeps the keys itself.
+    if app.dialog_holds_keys() {
+        return Task::none();
     }
     // A popover's field, while it's open.
     if app.client.state().thread_list().is_some() {
@@ -1155,6 +1212,17 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
             // Translate before sending: its translation shows first.
             return waits;
         }
+        // A slowmode still counting down holds the message as written: what
+        // follows would leave its signature in the draft.
+        let held = app
+            .client
+            .state()
+            .selected_room()
+            .filter(|room| room.slowmode > 0)
+            .is_some_and(|room| app.composer.cooling(&room.id).is_some());
+        if held && !backcord_core::extras::send_queue() {
+            return Task::none();
+        }
         // Sent From My Uname's signature, under what goes.
         if discord {
             crate::fun::sign(app, &mut text);
@@ -1371,13 +1439,15 @@ pub fn replace_text(app: &mut App, which: Writing, text: String, caret: usize) {
     keep_text(app, which, text);
 }
 
-/// An emoji's text goes in at the field's caret.
+/// An emoji's text goes in at the field's caret, or in place of what's
+/// selected, as typing it would.
 pub fn insert(app: &mut App, which: Writing, inserted: &str) {
     let draft = writing(app.ctx(), which);
     let text = draft.text();
     let at = draft.caret().min(text.len());
-    let text = format!("{}{inserted}{}", &text[..at], &text[at..]);
-    let caret = at + inserted.len();
+    let taken = draft.selected().unwrap_or(at..at);
+    let text = format!("{}{inserted}{}", &text[..taken.start], &text[taken.end..]);
+    let caret = taken.start + inserted.len();
     replace_text(app, which, text.clone(), caret);
     crate::suggest::caret_moved(app, which, &text, caret);
 }
@@ -1496,10 +1566,12 @@ pub fn composer_look(ctx: crate::ctx::Ctx<'_>) -> Look {
         .as_deref()
         .filter(|_| enabled && !locked && request.is_none() && state.command_draft().is_none())
         .and_then(|room| ctx.app.message_limit(room))
-        .and_then(|limit| {
+        .map(|limit| {
             let draft = state.draft();
-            let length = draft.chars().count();
-            (length > 0).then_some(Count { length, limit })
+            Count {
+                length: draft.chars().count(),
+                limit,
+            }
         });
     let slow = room
         .filter(|room| enabled && room.slowmode > 0)
@@ -1565,10 +1637,16 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             compose = compose.push(thread_suggestion(ctx, item, replies));
         }
         if let Some(reply) = reply_bar_info(ctx.state.compose()) {
-            compose = compose.push(reply_bar(ctx, reply));
+            compose = compose.push(crate::widgets::come::appear(
+                reply_bar(ctx, reply),
+                crate::widgets::come::How::Rise(6.0),
+            ));
         }
         if let Some(translation) = crate::translate::bar(ctx) {
             compose = compose.push(translation);
+        }
+        if let Some(unsent) = crate::unsent::bar(ctx) {
+            compose = compose.push(unsent);
         }
         if let Some(room) = ctx.state.selected.as_deref()
             && let Some(held) = crate::sendguard::bar(ctx, room)
@@ -1625,7 +1703,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                 .width(Length::Fill)
                 .clip(true),
         );
-        if let Some(count) = look.count {
+        if let Some(count) = look.count.filter(|count| count.length > 0) {
             line = line.push(counter(ctx, count));
         }
         if let Some((count, until)) = look.queued {
@@ -1665,7 +1743,7 @@ fn counter<'a>(ctx: crate::ctx::Ctx<'a>, count: Count) -> Element<'a, Message> {
         )
     } else {
         (
-            theme.danger,
+            theme.danger_text,
             backcord_iced_kit::i18n::tr("Message is too long").to_owned(),
         )
     };
@@ -1854,6 +1932,9 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
     } else {
         placeholder
     };
+    // Ctrl+Enter answers a ringing call, unless it's what sends the draft.
+    let sends = ctx.layout.prefs.compose_mode.unwrap_or(false) && !ctx.composer.draft.is_empty();
+    let passes = crate::shortcuts::field_passes(ctx.state, sends);
     let field = Field::new(
         &ctx.composer.draft,
         Id::new(COMPOSER),
@@ -1876,7 +1957,7 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
     .enabled(look.enabled)
     .markdown()
     .spelling(&ctx.composer.spelling, theme.danger)
-    .passes(crate::shortcuts::passes)
+    .passes(passes)
     .emoji(field_emoji(ctx, &ctx.composer.draft))
     .pastes()
     .tabs(commanding)
@@ -2480,7 +2561,7 @@ pub fn field_emoji(
         .into_iter()
         .filter_map(|(c, emoji)| {
             let url = field_emoji_url(&emoji);
-            Some((c, ctx.picture(&url, FIELD_EMOJI, FIELD_EMOJI, false)?))
+            Some((c, ctx.sharp_picture(&url, FIELD_EMOJI, false)?))
         })
         .collect()
 }

@@ -100,6 +100,18 @@ pub fn encoder(engine: &str) -> String {
     }
 }
 
+/// Where a camera or stream coming in is decoded, by its decoder's name:
+/// "Media Foundation H264" is the graphics card's, through Windows; the
+/// others run on the CPU.
+pub fn decoder(engine: &str) -> String {
+    let place = if engine.starts_with("Media Foundation") {
+        "GPU"
+    } else {
+        "CPU"
+    };
+    format!("{engine} on the {place}")
+}
+
 /// A bitrate as people read it: "3.8 Mbit/s", or "800 kbit/s" below one.
 pub fn rate(kbps: u32) -> String {
     if kbps >= 1000 {
@@ -134,7 +146,7 @@ pub fn incoming_lines(video: &crate::voice::IncomingVideo) -> Vec<Line> {
     if let Some(decoded) = &video.decoded
         && !decoded.decoder.is_empty()
     {
-        lines.push(("Decoder:", format!("{} on the CPU", decoded.decoder)));
+        lines.push(("Decoder:", decoder(&decoded.decoder)));
     }
     lines.push(("Resolution:", format!("{}×{}", video.width, video.height)));
     lines.push(("Decoded:", format!("{} fps", video.fps)));
@@ -455,6 +467,13 @@ pub fn sections(
     )];
     if dave.version != 0 {
         lines.push(("Group ready:", yes(dave.ready)));
+        if dave.holding {
+            lines.push(("Waiting for a new group:", yes(true)));
+        }
+        if !dave.strangers.is_empty() {
+            let strangers: Vec<String> = dave.strangers.iter().map(u64::to_string).collect();
+            lines.push(("In the group, not in the call:", strangers.join(", ")));
+        }
         if let Some(epoch) = dave.epoch {
             lines.push(("Epoch:", epoch.to_string()));
         }
@@ -710,6 +729,11 @@ mod tests {
             "VA-API on the GPU (radeonsi)"
         );
         assert_eq!(encoder("x264"), "x264 on the CPU");
+        assert_eq!(decoder("dav1d"), "dav1d on the CPU");
+        assert_eq!(
+            decoder("Media Foundation H264"),
+            "Media Foundation H264 on the GPU"
+        );
         assert_eq!(rate(3812), "3.8 Mbit/s");
         assert_eq!(rate(800), "800 kbit/s");
     }
@@ -739,6 +763,7 @@ mod tests {
                     round_trip_ms: Some(48),
                     lowest_ms: Some(40),
                 }),
+                privacy_code: None,
             }),
             incoming: vec![crate::voice::IncomingVideo {
                 user: "8".into(),
@@ -885,6 +910,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "discord")]
     fn sections_say_only_what_was_measured() {
         use backcord_discord::call_stats::{CameraOutStats, DaveStats, Stats, TransportStats};
         let mut read = Stats {

@@ -20,6 +20,8 @@ pub enum Event {
 pub struct StreamProof {
     pub active: bool,
     streaming: bool,
+    /// Auto Stream Proof turned it on: only then does it turn it off.
+    by_itself: bool,
 }
 
 /// Where its button is, as Extra Features' choice lists them. The title
@@ -58,6 +60,7 @@ impl App {
         match event {
             Event::Toggle => {
                 let on = !self.stream_proof.active;
+                self.stream_proof.by_itself = false;
                 self.set_stream_proof(on)
             }
         }
@@ -92,23 +95,53 @@ impl App {
         if !prefs.stream_proof.unwrap_or(true) && self.stream_proof.active {
             return self.set_stream_proof(false);
         }
-        let hidden = self.stream_proof.active && prefs.stream_proof_blackout.unwrap_or(false);
+        let hidden = self.capture_hidden();
         // LarpCord shows the real profiles while it's on, but for the
         // email and phone.
         let larpcord = crate::larpcord::refresh(self);
         self.measure(&crate::app::Messages::default(), true);
         self.dirty = true;
-        let capture = match self.shell.window {
-            Some(id) => iced::window::run(id, move |window| {
+        // Every window that shows what BACKCORD does; the game overlay's is
+        // always left out.
+        let windows = [
+            self.shell.window,
+            self.playback.pip.as_ref().map(|pip| pip.id),
+        ];
+        let popouts = self.call.popouts.iter().map(|popout| popout.id);
+        let capture = Task::batch(windows.into_iter().flatten().chain(popouts).map(|id| {
+            iced::window::run(id, move |window| {
                 crate::desktop::desktop().hide_from_capture(window, hidden);
             })
-            .discard(),
-            None => Task::none(),
-        };
+            .discard()
+        }));
         Task::batch([capture, larpcord, self.ask()])
     }
 
-    /// Auto Stream Proof: on as this account goes live, off as it stops.
+    /// Whether captures leave BACKCORD's windows out now: it's on, and
+    /// Blackout Stream with it.
+    pub(crate) fn capture_hidden(&self) -> bool {
+        let prefs = &self.layout.prefs;
+        self.stream_proof.active
+            && prefs.stream_proof.unwrap_or(true)
+            && prefs.stream_proof_blackout.unwrap_or(false)
+    }
+
+    /// What `opened`, a window just asked for beside the main one, needs
+    /// once it's there: out of captures while the others are.
+    pub(crate) fn hide_opened(&self, opened: Task<iced::window::Id>) -> Task<Message> {
+        if !self.capture_hidden() {
+            return opened.discard();
+        }
+        opened.then(|id| {
+            iced::window::run(id, |window| {
+                crate::desktop::desktop().hide_from_capture(window, true);
+            })
+            .discard()
+        })
+    }
+
+    /// Auto Stream Proof: on as this account goes live, off as it stops
+    /// unless it was turned on by hand.
     pub fn follow_stream(&mut self) -> Task<Message> {
         let streaming = self.client.state().voice.sharing.is_some();
         if streaming == self.stream_proof.streaming {
@@ -117,6 +150,11 @@ impl App {
         self.stream_proof.streaming = streaming;
         let prefs = &self.layout.prefs;
         if !prefs.stream_proof.unwrap_or(true) || !prefs.stream_proof_auto.unwrap_or(true) {
+            return Task::none();
+        }
+        if streaming {
+            self.stream_proof.by_itself = !self.stream_proof.active;
+        } else if !std::mem::take(&mut self.stream_proof.by_itself) {
             return Task::none();
         }
         self.set_stream_proof(streaming)

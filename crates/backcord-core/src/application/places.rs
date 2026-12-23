@@ -4,7 +4,7 @@
 //! choices as its menu in the rail, in the order Discord's dropdown has.
 
 use super::*;
-use crate::chat::{ChannelKind, ChannelSettings, Permission};
+use crate::chat::{ChannelKind, ChannelOverwrite, ChannelSettings, Permission, RoleMember};
 
 /// A Discord thread's state, as its menu and composer show it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -58,6 +58,9 @@ pub struct LeaveDialog {
     /// telling its other members.
     pub group: bool,
     pub silent: bool,
+    /// How many of a group's people this account blocked: leaving is one
+    /// way not to share it with them.
+    pub blocked: usize,
     pub leaving: bool,
     pub error: Option<String>,
 }
@@ -90,7 +93,19 @@ pub const SLOWMODES: [u32; 14] = [
 ];
 /// The longest name and topic Discord's channel settings take.
 pub(super) const CHANNEL_NAME_LIMIT: usize = 100;
-pub(super) const CHANNEL_TOPIC_LIMIT: usize = 1024;
+pub const CHANNEL_TOPIC_LIMIT: usize = 1024;
+/// The longest a forum's or media channel's Post Guidelines, its topic, may
+/// be, as Discord's documentation has it.
+pub const GUIDELINES_LIMIT: usize = 4096;
+
+/// How long a channel's topic may be: a `forum`'s is its Post Guidelines.
+pub fn topic_limit(forum: bool) -> usize {
+    if forum {
+        GUIDELINES_LIMIT
+    } else {
+        CHANNEL_TOPIC_LIMIT
+    }
+}
 
 /// A dialog that makes, changes or deletes a Discord channel or category.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,6 +125,36 @@ pub struct ChannelDialog {
     pub error: Option<String>,
     /// A group's new icon, as the file chosen for it.
     pub icon: Option<String>,
+    /// Who sees one being made.
+    pub access: ChannelAccess,
+}
+
+/// Who sees a channel or category being made: everyone, or, for a private
+/// one, the roles and members its dialog's second step picks.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChannelAccess {
+    pub private: bool,
+    /// The dialog is at that step.
+    pub picking: bool,
+    /// What's typed in its search, and the members Discord found for it.
+    pub query: String,
+    pub found: Vec<RoleMember>,
+    /// The roles picked, by id, and the members.
+    pub roles: Vec<String>,
+    pub members: Vec<RoleMember>,
+}
+
+/// What the dialog that makes a channel sets of its [`ChannelAccess`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AccessInput {
+    Private(bool),
+    /// Back from picking to the name.
+    Back,
+    /// Search the server's members, with what's typed.
+    Find(String),
+    /// Pick this role, by its id, or this member, or no longer.
+    Role(String),
+    Member(RoleMember),
 }
 
 /// What a [`ChannelDialog`] does, with the room id of the channel or
@@ -369,6 +414,7 @@ impl Application {
             name,
             group: false,
             silent: false,
+            blocked: 0,
             leaving: false,
             error: None,
         });
@@ -397,6 +443,9 @@ impl Application {
     }
 
     pub(super) fn left(&mut self, place: String, result: Result<(), String>) {
+        if result.is_err() {
+            self.forget_own_removal(&place);
+        }
         let Some(dialog) = self
             .state
             .leave
@@ -1115,6 +1164,8 @@ impl Application {
         invite.guest = guest && invite.voice;
         invite.making = true;
         invite.error = None;
+        self.invite_asks += 1;
+        let ask = self.invite_asks;
         if let Some(application) = invite.activity.clone() {
             invite.temporary = false;
             invite.guest = false;
@@ -1124,6 +1175,7 @@ impl Application {
                     application,
                     max_age,
                     max_uses,
+                    ask,
                 },
             ))];
         }
@@ -1134,11 +1186,17 @@ impl Application {
                 max_uses,
                 temporary,
                 guest: invite.guest,
+                ask,
             },
         ))]
     }
 
-    pub(super) fn invite_made(&mut self, room: String, result: Result<String, String>) {
+    /// The link the invite dialog asked for last, or why there's none: one
+    /// asked for before the dialog closed and opened again isn't it.
+    pub(super) fn invite_made(&mut self, room: &str, ask: u64, result: Result<String, String>) {
+        if ask != self.invite_asks {
+            return;
+        }
         let Some(invite) = self
             .state
             .invite
@@ -1161,7 +1219,8 @@ impl Application {
 
     /// The Discord servers someone's Invite to server submenu lists, in the
     /// rail's order, as Discord's client lists them: those where this
-    /// account may create invites, and has a channel to invite to, but not
+    /// account may create invites, and has a channel to invite to, or that
+    /// have a Custom Invite Link, but not
     /// the server whose member they're shown as. Discord doesn't leave out
     /// other servers they're in. None for oneself, a bot, or someone
     /// blocked or ignored. Built when their menu opens.
@@ -1194,8 +1253,11 @@ impl Application {
                 .map(Arc::as_ref)
                 .filter(|server| server.discord && !server.unavailable)
                 .filter(|server| discord::parse_server(&server.id) != shown_in)
-                .filter(|server| self.may(&server.id, chat::Permission::CreateInvite))
-                .filter(|server| self.person_invite_channel(&server.id).is_some())
+                .filter(|server| {
+                    self.may(&server.id, chat::Permission::CreateInvite)
+                        && self.person_invite_channel(&server.id).is_some()
+                        || self.vanity(&server.id).is_some()
+                })
                 .collect()
         }
         #[cfg(not(feature = "discord"))]
@@ -1516,16 +1578,39 @@ impl Application {
         first(&server.text_channels).or_else(|| first(&server.voice_channels))
     }
 
-    /// Sends someone an invite to a server their menu's submenu lists.
+    /// The code of a server's Custom Invite Link, when it has one.
+    #[cfg(feature = "discord")]
+    fn vanity<'a>(&'a self, server: &'a str) -> Option<&'a str> {
+        self.discord_place(server)?.0.server.vanity.as_deref()
+    }
+
+    /// Sends someone an invite to a server their menu's submenu lists: one
+    /// made for them, or the server's Custom Invite Link where this account
+    /// may not make one.
     pub(super) fn invite_to_server(&self, user: String, server: String) -> Vec<Effect> {
         #[cfg(feature = "discord")]
         if self
             .invite_servers(&user)
             .iter()
             .any(|listed| listed.id == server)
-            && let Some(channel) = self.person_invite_channel(&server)
             && let Some(guild) = discord::parse_server(&server)
         {
+            let channel = self
+                .person_invite_channel(&server)
+                .filter(|_| self.may(&server, chat::Permission::CreateInvite));
+            let Some(channel) = channel else {
+                return self
+                    .vanity(&server)
+                    .map(|code| {
+                        Effect::Backend(Command::Discord(DiscordCommand::SendInviteLink {
+                            link: format!("https://discord.gg/{code}"),
+                            room: server.clone(),
+                            user,
+                        }))
+                    })
+                    .into_iter()
+                    .collect();
+            };
             let room = discord::room_id(guild, &channel.id);
             return vec![Effect::Backend(Command::Discord(
                 DiscordCommand::SendInvite {
@@ -1765,6 +1850,15 @@ impl Application {
         kind: ChannelKind,
         settings: Option<ChannelSettings>,
     ) {
+        // One saving stays until Discord answers it.
+        if self
+            .state
+            .channel_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.saving)
+        {
+            return;
+        }
         let server = self.server_of(place).unwrap_or_else(|| place.to_owned());
         let server_name = self
             .state
@@ -1783,7 +1877,162 @@ impl Application {
             saving: false,
             error: None,
             icon: None,
+            access: ChannelAccess::default(),
         });
+    }
+
+    /// The roles that see a private category, by its room id, by theirs;
+    /// none for one @everyone sees.
+    pub fn private_category(&self, category: &str) -> Option<Vec<String>> {
+        use backcord_discord::ready::permission::VIEW_CHANNEL;
+        let (guild, _) = discord::parse_room(category)?;
+        let overwrites = self.snapshot_overwrites(category)?;
+        let everyone = |known: &ChannelOverwrite| !known.member && known.id == guild;
+        if !overwrites
+            .iter()
+            .any(|known| everyone(known) && known.deny & VIEW_CHANNEL != 0)
+        {
+            return None;
+        }
+        let roles = self.server_roles(&discord::server_id(guild));
+        Some(
+            overwrites
+                .into_iter()
+                .filter(|known| !known.member && !everyone(known))
+                .filter(|known| known.allow & VIEW_CHANNEL != 0)
+                .filter(|known| roles.iter().any(|role| role.id == known.id))
+                .map(|known| known.id)
+                .collect(),
+        )
+    }
+
+    /// Takes who sees the channel being made, as its dialog sets it. A
+    /// private one in a private category starts with the category's roles.
+    pub(super) fn channel_access(&mut self, input: AccessInput) -> Vec<Effect> {
+        let parent = match self.state.channel_dialog.as_ref().map(|dialog| &dialog.ask) {
+            Some(ChannelAsk::Create { parent }) if input == AccessInput::Private(true) => {
+                parent.as_deref()
+            }
+            _ => None,
+        };
+        let theirs = parent.and_then(|parent| self.private_category(parent));
+        let Some(dialog) = self
+            .state
+            .channel_dialog
+            .as_mut()
+            .filter(|dialog| !dialog.saving && matches!(dialog.ask, ChannelAsk::Create { .. }))
+        else {
+            return vec![];
+        };
+        dialog.error = None;
+        let access = &mut dialog.access;
+        match input {
+            AccessInput::Private(on) => {
+                access.private = on;
+                if let Some(roles) = theirs
+                    && access.roles.is_empty()
+                    && access.members.is_empty()
+                {
+                    access.roles = roles;
+                }
+            }
+            AccessInput::Back => access.picking = false,
+            AccessInput::Find(query) => {
+                access.query.clone_from(&query);
+                access.found.clear();
+                if !query.trim().is_empty() {
+                    return vec![Effect::Backend(Command::Discord(
+                        DiscordCommand::RoleAction {
+                            server: dialog.server.clone(),
+                            action: crate::chat::RoleAction::FindMembers(query),
+                        },
+                    ))];
+                }
+            }
+            AccessInput::Role(role) => {
+                let picked = access.roles.len();
+                access.roles.retain(|known| *known != role);
+                if access.roles.len() == picked {
+                    access.roles.push(role);
+                }
+            }
+            AccessInput::Member(member) => {
+                let picked = access.members.len();
+                access.members.retain(|known| known.id != member.id);
+                if access.members.len() == picked {
+                    access.members.push(member);
+                }
+            }
+        }
+        vec![]
+    }
+
+    /// Takes members found for a private channel being made, if its dialog
+    /// is still asking for them. Whether it was.
+    pub(super) fn access_candidates(
+        &mut self,
+        server: &str,
+        query: &str,
+        members: &[RoleMember],
+    ) -> bool {
+        let Some(dialog) = self.state.channel_dialog.as_mut().filter(|dialog| {
+            dialog.server == server && dialog.access.picking && dialog.access.query == query
+        }) else {
+            return false;
+        };
+        dialog.access.found = members.to_vec();
+        true
+    }
+
+    /// The overwrites the channel being made starts with: none, or for a
+    /// private one, those that keep everyone out of it but the roles and
+    /// members picked and this account, which an administrator needs none
+    /// for. None at all while the server isn't known, as a private channel
+    /// would be made public.
+    fn new_overwrites(&self, kind: ChannelKind) -> Option<Vec<ChannelOverwrite>> {
+        let dialog = self.state.channel_dialog.as_ref()?;
+        if !dialog.access.private {
+            return Some(vec![]);
+        }
+        #[cfg(feature = "discord")]
+        if let Some((server, _, me)) = self.discord_place(&dialog.server) {
+            use backcord_discord::ready::permission;
+            // What reaches it: a voice channel or stage is joined too.
+            let joined = dialog.kind != ChannelKind::Category
+                && matches!(kind, ChannelKind::Voice | ChannelKind::Stage);
+            let access = if joined {
+                permission::VIEW_CHANNEL | permission::CONNECT
+            } else {
+                permission::VIEW_CHANNEL
+            };
+            let allowed = |id: &str, member| ChannelOverwrite {
+                id: id.to_owned(),
+                member,
+                allow: access,
+                deny: 0,
+            };
+            let mut overwrites = vec![ChannelOverwrite {
+                id: server.id.clone(),
+                member: false,
+                allow: 0,
+                deny: access,
+            }];
+            if server.server_permissions(me, &server.marks.roles) != permission::ALL {
+                overwrites.push(allowed(me, true));
+            }
+            overwrites.extend(dialog.access.roles.iter().map(|role| allowed(role, false)));
+            overwrites.extend(
+                dialog
+                    .access
+                    .members
+                    .iter()
+                    .filter(|member| member.id != me)
+                    .map(|member| allowed(&member.id, true)),
+            );
+            return Some(overwrites);
+        }
+        let _ = kind;
+        None
     }
 
     /// Asks Discord for the inbox's messages: those that mention this
@@ -1866,13 +2115,19 @@ impl Application {
         vec![]
     }
 
-    /// Carries out the channel dialog with what it was given: of `kind`, text
-    /// or voice, for a channel it makes.
+    /// Carries out the channel dialog with what it was given: of `kind` for
+    /// a channel it makes. A private one goes on to who sees it first.
     pub(super) fn save_channel(
         &mut self,
         kind: ChannelKind,
         settings: ChannelSettings,
     ) -> Vec<Effect> {
+        let overwrites = self.new_overwrites(kind);
+        let community = self
+            .state
+            .channel_dialog
+            .as_ref()
+            .is_some_and(|dialog| self.community_server(&dialog.server));
         let Some(dialog) = self
             .state
             .channel_dialog
@@ -1882,8 +2137,8 @@ impl Application {
             return vec![];
         };
         let kind = match dialog.ask {
-            // Making a channel chooses text or voice; a category stays one,
-            // and a channel stays what it was.
+            // Making a channel chooses its kind; a category stays one, and
+            // a channel stays what it was.
             ChannelAsk::Create { .. } if dialog.kind != ChannelKind::Category => {
                 if kind == ChannelKind::Category {
                     ChannelKind::Text
@@ -1919,8 +2174,13 @@ impl Application {
                 },
             ))];
         }
-        // Discord's text channel names are lower case, with dashes for spaces.
-        if kind == ChannelKind::Text {
+        // Discord's text channel names are lower case, with dashes for
+        // spaces, a forum's and an announcement channel's too.
+        let text = matches!(
+            kind,
+            ChannelKind::Text | ChannelKind::Forum | ChannelKind::Announcement
+        );
+        if text {
             settings.name = settings
                 .name
                 .to_lowercase()
@@ -1941,12 +2201,15 @@ impl Application {
             Some(format!(
                 "Names can be up to {CHANNEL_NAME_LIMIT} characters."
             ))
-        } else if settings.topic.chars().count() > CHANNEL_TOPIC_LIMIT {
+        } else if settings.topic.chars().count() > topic_limit(kind == ChannelKind::Forum) {
             Some(format!(
-                "Topics can be up to {CHANNEL_TOPIC_LIMIT} characters."
+                "Topics can be up to {} characters.",
+                topic_limit(kind == ChannelKind::Forum)
             ))
         } else if !SLOWMODES.contains(&settings.slowmode) {
             Some("Pick one of the slowmodes.".to_owned())
+        } else if matches!(kind, ChannelKind::Announcement | ChannelKind::Stage) && !community {
+            Some("Only Community servers have channels of this type.".to_owned())
         } else {
             None
         };
@@ -1954,8 +2217,18 @@ impl Application {
             dialog.error = Some(problem);
             return vec![];
         }
-        dialog.saving = true;
         dialog.error = None;
+        let creating = matches!(dialog.ask, ChannelAsk::Create { .. });
+        if creating && dialog.access.private && !dialog.access.picking {
+            dialog.kind = kind;
+            dialog.access.picking = true;
+            return vec![];
+        }
+        let Some(overwrites) = overwrites else {
+            dialog.error = Some("Sorry, something went wrong.".to_owned());
+            return vec![];
+        };
+        dialog.saving = true;
         let command = match dialog.ask.clone() {
             ChannelAsk::Create { parent } => DiscordCommand::CreateChannel {
                 server: dialog.server.clone(),
@@ -1963,6 +2236,7 @@ impl Application {
                 parent,
                 copy_of: None,
                 settings: Box::new(settings),
+                overwrites,
             },
             ChannelAsk::Duplicate(room) => DiscordCommand::CreateChannel {
                 server: dialog.server.clone(),
@@ -1970,6 +2244,7 @@ impl Application {
                 parent: None,
                 copy_of: Some(room),
                 settings: Box::new(settings),
+                overwrites: vec![],
             },
             ChannelAsk::Delete(room) => DiscordCommand::DeleteChannel { room },
             ChannelAsk::Status(room) => DiscordCommand::SetVoiceStatus {
@@ -1995,7 +2270,10 @@ impl Application {
         };
         match result {
             Ok(made) => {
-                if dialog.kind == ChannelKind::Text {
+                if matches!(
+                    dialog.kind,
+                    ChannelKind::Text | ChannelKind::Forum | ChannelKind::Announcement
+                ) {
                     self.pending_open = made;
                 }
                 self.state.channel_dialog = None;

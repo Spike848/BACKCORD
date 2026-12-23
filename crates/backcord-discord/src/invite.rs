@@ -88,6 +88,11 @@ pub struct Preview {
     /// that does, and the name of who made it, when Discord says.
     pub expires: Option<u64>,
     pub inviter: Option<String>,
+    /// What the server says of itself, the address of its invite
+    /// background, or else its banner, and whether Discord verified it.
+    pub description: Option<String>,
+    pub background: Option<String>,
+    pub verified: bool,
 }
 
 impl Preview {
@@ -114,6 +119,18 @@ impl Preview {
                 .as_str()
                 .and_then(crate::message::iso_ms),
             inviter: ready::display_name(&invite["inviter"]).map(str::to_owned),
+            description: guild["description"]
+                .as_str()
+                .map(str::trim)
+                .filter(|words| !words.is_empty())
+                .map(str::to_owned),
+            background: guild["splash"]
+                .as_str()
+                .map(|hash| ready::splash(id, hash))
+                .or_else(|| guild["banner"].as_str().map(|hash| ready::banner(id, hash))),
+            verified: guild["features"]
+                .as_array()
+                .is_some_and(|features| features.iter().any(|feature| feature == "VERIFIED")),
         })
     }
 
@@ -243,8 +260,30 @@ mod tests {
         );
         assert_eq!((preview.members, preview.online), (Some(42), Some(7)));
         assert!(!preview.voice());
+        assert_eq!((preview.description, preview.background), (None, None));
+        assert!(!preview.verified);
         // A friend invite has no server.
         assert_eq!(Preview::of(&json!({"code": "f", "type": 2})), None);
+    }
+
+    #[test]
+    fn an_invite_says_what_the_server_is() {
+        let invite = |guild: Value| {
+            Preview::of(&json!({
+                "code": "abc", "guild": guild, "channel": {"id": "11", "type": 0},
+            }))
+            .unwrap()
+        };
+        let full = invite(json!({
+            "id": "10", "name": "Builders", "description": " We build. ",
+            "splash": "back", "banner": "top", "features": ["COMMUNITY", "VERIFIED"],
+        }));
+        assert_eq!(full.description.as_deref(), Some("We build."));
+        assert!(full.background.unwrap().contains("/splashes/10/back.webp"));
+        assert!(full.verified);
+        let banner = invite(json!({"id": "10", "description": "", "banner": "top"}));
+        assert_eq!(banner.description, None);
+        assert!(banner.background.unwrap().contains("/banners/10/top.webp"));
     }
 
     #[test]

@@ -63,7 +63,7 @@ start_fake() {
 
 if command -v cargo-nextest >/dev/null; then
   cargo nextest run --locked --cargo-profile fast -p backcord-discord --test fake_server \
-    --test fake_interactions --test fake_commands --run-ignored only --no-fail-fast "$@"
+    --test fake_interactions --test fake_commands --run-ignored only --no-fail-fast --no-tests=pass "$@"
 else
   cargo test --locked --profile fast -p backcord-discord --test fake_server -- --ignored "$@"
   cargo test --locked --profile fast -p backcord-discord --test fake_interactions -- --ignored "$@"
@@ -102,12 +102,13 @@ else
   fi
 fi
 # Switch Accounts unlinks and links again the login the others' sessions
-# share, so it runs alone, and only when no FILTER leaves it out.
+# share, so it runs apart from them, with the pickers' test, and only when no
+# FILTER leaves it out.
 if (($# == 0)); then
   BACKCORD_DISCORD_TEST_SERVER=$server \
-    cargo test --locked --profile fast -p backcord-core -- --ignored application::tests::discord_account
+    cargo test --locked --profile fast -p backcord-core -- --ignored application::tests::discord_account application::tests::pickers
 else
-  mapfile -t picked < <(core_tests '^application::tests::discord_account' "$@")
+  mapfile -t picked < <(core_tests '^application::tests::(discord_account|pickers)' "$@")
   if ((${#picked[@]})); then
     BACKCORD_DISCORD_TEST_SERVER=$server \
       cargo test --locked --profile fast -p backcord-core --lib -- --ignored --exact "${picked[@]}"

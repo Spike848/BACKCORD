@@ -155,6 +155,19 @@ impl GifPicker {
     fn searched(&self) -> Option<&str> {
         self.results_for.as_ref()?.as_deref()
     }
+
+    /// No answer can come any more: what was asked for may be asked again,
+    /// as the picker opens or its tiles show.
+    pub(super) fn stopped(&mut self) {
+        self.home_loading = false;
+        self.favorites_asked = false;
+        if self.loading {
+            self.loading = false;
+            self.error = Some(STOPPED.into());
+        }
+        self.pictures
+            .retain(|_, asked| !matches!(asked.picture, GifPicture::Loading));
+    }
 }
 
 impl AppState {
@@ -368,8 +381,8 @@ impl Application {
         )))]
     }
 
-    /// The pictures of the GIFs on screen or about to be, each with the size
-    /// to decode it at; the rest are let go. `near_end` says the list is
+    /// The pictures of the GIFs on screen, then of those about to be, each
+    /// with the size to decode it at; the rest are let go. `near_end` says the list is
     /// scrolled near its end, where a search suggests other terms.
     pub(super) fn gifs_shown(
         &mut self,
@@ -383,13 +396,22 @@ impl Application {
         picker
             .pictures
             .retain(|url, _| shown.iter().any(|(shown, _, _)| shown == url));
+        // The worker takes what was asked last first: with some asked for now,
+        // those still coming are asked for again, which only moves them up
+        // beside these, or a scroll's next tiles would go before those in sight.
+        let more = shown
+            .iter()
+            .any(|(url, _, _)| !url.is_empty() && !picker.pictures.contains_key(url));
         let mut effects = vec![];
-        for (url, width, height) in shown {
+        for (url, mut width, mut height) in shown {
             if url.is_empty() {
                 continue;
             }
             match picker.pictures.get_mut(&url) {
                 Some(asked) if asked.outgrown(width, height) => asked.size = (width, height),
+                Some(asked) if more && matches!(asked.picture, GifPicture::Loading) => {
+                    (width, height) = asked.size;
+                }
                 Some(_) => continue,
                 None => {
                     let asked = AskedPicture {

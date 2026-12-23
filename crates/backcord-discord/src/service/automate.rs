@@ -371,6 +371,8 @@ async fn tell_webhook(webhook: &str, line: &str) {
         .send()
         .await;
     if let Err(error) = sent {
+        // Without the webhook's address, which lets anyone post to it.
+        let error = error.without_url();
         tracing::warn!(%error, "Gift Auto Redeem: the webhook didn't answer");
     }
 }
@@ -420,7 +422,7 @@ pub struct ShareBan {
 
 /// A Share Permissions grant: whom, in which server (and channel, if one),
 /// until when in Unix ms, how many times each command (0 for no limit),
-/// and which commands (empty or `all` for every one).
+/// and which commands (`all` for every one, and none without any).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Share {
     pub user: String,
@@ -431,49 +433,126 @@ pub struct Share {
     pub perms: Vec<String>,
 }
 
-/// Share Permissions' grants, one a line: `USER SERVER`, then any of
-/// `channel:ID`, `until:YYYY-MM-DD` (through that day, UTC), `uses:N`
-/// and `perms:kick,ban,...`.
+/// What `perms:` may name.
+const SHARE_PERMS: [&str; 9] = [
+    "all",
+    "timeout",
+    "kick",
+    "ban",
+    "rename",
+    "addrole",
+    "mute",
+    "disconnect",
+    "move",
+];
+
+/// Share Permissions' grants, one a line: `USER SERVER`, then
+/// `perms:kick,ban,...` and, if wished, `channel:ID`, `until:YYYY-MM-DD`
+/// (through that day, UTC) and `uses:N`. One that doesn't say what it
+/// allows, or whose limit can't be read, grants nothing ([`idle_shares`]).
 pub fn parse_shares(text: &str) -> Vec<Share> {
     text.lines()
-        .filter_map(|line| {
-            let mut words = line.split_whitespace();
-            let user = words.next().and_then(written_id)?;
-            let guild = words.next().and_then(written_id)?;
-            let mut share = Share {
-                user,
-                guild,
-                channel: None,
-                until_ms: None,
-                uses: 0,
-                perms: Vec::new(),
-            };
-            for word in words {
-                let Some((name, value)) = word.split_once(':') else {
-                    continue;
-                };
-                match name.to_lowercase().as_str() {
-                    "channel" => share.channel = written_id(value),
-                    "until" => {
-                        share.until_ms = chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
-                            .ok()
-                            .and_then(|day| day.and_hms_opt(23, 59, 59))
-                            .map(|end| end.and_utc().timestamp_millis().max(0) as u64);
-                    }
-                    "uses" => share.uses = value.parse().unwrap_or(0),
-                    "perms" => {
-                        share.perms = value
-                            .split(',')
-                            .map(|perm| perm.trim().to_lowercase())
-                            .filter(|perm| !perm.is_empty())
-                            .collect();
-                    }
-                    _ => {}
-                }
-            }
-            Some(share)
-        })
+        .filter_map(|line| parse_share(line)?.ok())
         .collect()
+}
+
+/// The lines meant as a grant that grant nothing: no command in `perms:`,
+/// or a `channel:`, `until:` or `uses:` that can't be read.
+pub fn idle_shares(text: &str) -> Vec<&str> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| matches!(parse_share(line), Some(Err(()))))
+        .collect()
+}
+
+/// The grant `line` writes; none when it isn't one, an error when it grants
+/// nothing: a mistyped limit must not be no limit.
+fn parse_share(line: &str) -> Option<Result<Share, ()>> {
+    let mut words = line.split_whitespace();
+    let user = words.next().and_then(written_id)?;
+    let guild = words.next().and_then(written_id)?;
+    let mut share = Share {
+        user,
+        guild,
+        channel: None,
+        until_ms: None,
+        uses: 0,
+        perms: Vec::new(),
+    };
+    let mut read = true;
+    for word in words {
+        let Some((name, value)) = word.split_once(':') else {
+            continue;
+        };
+        match name.to_lowercase().as_str() {
+            "channel" => {
+                share.channel = written_id(value);
+                read &= share.channel.is_some();
+            }
+            "until" => {
+                share.until_ms = chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
+                    .ok()
+                    .and_then(|day| day.and_hms_opt(23, 59, 59))
+                    .map(|end| end.and_utc().timestamp_millis().max(0) as u64);
+                read &= share.until_ms.is_some();
+            }
+            "uses" => match value.parse() {
+                Ok(uses) => share.uses = uses,
+                Err(_) => read = false,
+            },
+            "perms" => {
+                share.perms = value
+                    .split(',')
+                    .map(|perm| perm.trim().to_lowercase())
+                    .filter(|perm| SHARE_PERMS.contains(&perm.as_str()))
+                    .collect();
+            }
+            _ => {}
+        }
+    }
+    Some(if read && !share.perms.is_empty() {
+        Ok(share)
+    } else {
+        Err(())
+    })
+}
+
+/// Where the uses of the grants with a limit are kept, so that a restart
+/// doesn't give them all back.
+static SHARE_FILE: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+/// Keeps the uses of Share Permissions' grants in `file`, and takes up those
+/// it has.
+pub fn keep_share_uses(file: std::path::PathBuf) {
+    let done = std::fs::read(&file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    *SHARE_FILE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(file);
+    STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .share_uses = done;
+}
+
+/// Writes the uses done, if they're kept.
+fn write_share_uses(done: &HashMap<String, u32>) {
+    let file = SHARE_FILE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(file) = &*file else {
+        return;
+    };
+    let beside = file.with_extension("new");
+    let written = serde_json::to_vec(done)
+        .map_err(std::io::Error::other)
+        .and_then(|bytes| std::fs::write(&beside, bytes))
+        .and_then(|()| std::fs::rename(&beside, file));
+    if let Err(error) = written {
+        tracing::warn!(%error, "Share Permissions: could not keep the uses done");
+    }
 }
 
 /// What Share Permissions did last, newest last, for its settings to show.
@@ -804,6 +883,33 @@ pub(crate) enum Moderation {
 }
 
 impl Act {
+    /// What it is, for the log: never what it carries, a webhook's address
+    /// or a gift's code among it.
+    fn kind(&self) -> &'static str {
+        match self {
+            Act::React { .. } => "react",
+            Act::Reply { .. } => "reply",
+            Act::Block { .. } => "block",
+            Act::Ban { .. } => "ban",
+            Act::Disconnect { .. } => "disconnect",
+            Act::ShutOut { .. } => "shut out",
+            Act::RemoveMember { .. } => "remove member",
+            Act::LeaveGroup { .. } => "leave group",
+            Act::Open(_) => "open page",
+            Act::Profile(_) => "profile",
+            Act::Name(_) => "name",
+            Act::Nick { .. } => "nickname",
+            Act::Avatar(_) => "avatar",
+            Act::Redeem { .. } => "redeem gift",
+            Act::Unfriend { .. } => "unfriend",
+            Act::LeaveServer { .. } => "leave server",
+            Act::KickAll { .. } => "kick all",
+            Act::Purge { .. } => "purge",
+            Act::Delete { .. } => "delete",
+            Act::Moderate { .. } => "moderate",
+        }
+    }
+
     /// Whether it goes at once rather than through the spaced queue.
     fn direct(&self) -> bool {
         !matches!(
@@ -886,8 +992,8 @@ pub(crate) struct State {
     mine: Option<(String, String, bool)>,
     /// Share Ban Permission's asks: who, whom, when.
     share_bans: Vec<(String, String, u64)>,
-    /// Share Permissions' commands done, by person and command.
-    share_uses: HashMap<(String, String), u32>,
+    /// Share Permissions' commands done, by grant and command.
+    share_uses: HashMap<String, u32>,
 }
 
 impl State {
@@ -1550,8 +1656,7 @@ fn share_command(
             && share.until_ms.is_none_or(|until| now <= until)
             && guild.is_none_or(|guild| guild == share.guild)
             && share.channel.as_deref().is_none_or(|only| only == channel)
-            && (share.perms.is_empty()
-                || share.perms.iter().any(|held| held == "all" || held == perm))
+            && share.perms.iter().any(|held| held == "all" || held == perm)
     })?;
     let target = written_id(words.next()?)?;
     if target == world.me() {
@@ -1567,6 +1672,9 @@ fn share_command(
         "ban" => Moderation::Ban,
         "unban" => Moderation::Unban,
         "rename" => Moderation::Nick(words.collect::<Vec<_>>().join(" ")),
+        // Never to oneself: a role with more permissions would be more than
+        // was granted.
+        "addrole" if target == author => return None,
         "addrole" => Moderation::AddRole(written_id(words.next()?)?),
         "mute" => Moderation::Mute(true),
         "unmute" => Moderation::Mute(false),
@@ -1581,14 +1689,22 @@ fn share_command(
         } else {
             command
         };
-        let used = state
-            .share_uses
-            .entry((author.to_owned(), counted))
-            .or_default();
+        // By the grant whole: one written anew, with another day or limit,
+        // counts from none.
+        let grant = format!(
+            "{author} {} {} {} {} {} {counted}",
+            share.guild,
+            share.channel.as_deref().unwrap_or("-"),
+            share.until_ms.unwrap_or(0),
+            share.uses,
+            share.perms.join(","),
+        );
+        let used = state.share_uses.entry(grant).or_default();
         if *used >= share.uses {
             return None;
         }
         *used += 1;
+        write_share_uses(&state.share_uses);
     }
     Some(Act::Moderate {
         guild: share.guild.clone(),
@@ -1705,9 +1821,13 @@ fn forget_waiting() {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clear();
     }
-    *STATE
+    let mut state = STATE
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = State::new();
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // The grants stay in the settings, so what was used of them does too.
+    let share_uses = std::mem::take(&mut state.share_uses);
+    *state = State::new();
+    state.share_uses = share_uses;
 }
 
 async fn acts(api: Arc<Api>) {
@@ -1724,7 +1844,7 @@ async fn acts(api: Arc<Api>) {
             continue;
         }
         if let Err(error) = perform(&api, &act).await {
-            tracing::warn!(%error, ?act, "risky automations: Discord refused");
+            tracing::warn!(%error, act = act.kind(), "risky automations: Discord refused");
         }
         tokio::time::sleep(std::time::Duration::from_millis(GAP_MS)).await;
     }
@@ -1743,7 +1863,7 @@ async fn perform(api: &Api, act: &Act) -> anyhow::Result<()> {
             message,
             content,
         } => {
-            let nonce = crate::message::snowflake_at(super::now_ms()).to_string();
+            let nonce = crate::message::nonce();
             let options = Sending {
                 nonce: &nonce,
                 reply: message.as_deref(),
@@ -2026,7 +2146,7 @@ async fn direct(api: Arc<Api>) {
                 continue;
             }
             if let Err(error) = perform(&api, &act).await {
-                tracing::warn!(%error, ?act, "automations: Discord refused");
+                tracing::warn!(%error, act = act.kind(), "automations: Discord refused");
             }
             continue;
         }
@@ -2859,7 +2979,7 @@ mod tests {
     #[test]
     fn share_permissions_do_what_was_granted_where_and_as_often() {
         let shares = parse_shares(&format!(
-            "{PAL} {GUILD} uses:1 perms:kick,timeout\nnot a grant\n{BAD} {GUILD} until:2026-12-31 channel:{OWNER}"
+            "{PAL} {GUILD} uses:1 perms:kick,timeout\nnot a grant\n{BAD} {GUILD} until:2026-12-31 channel:{OWNER} perms:kick"
         ));
         assert_eq!(shares.len(), 2);
         assert_eq!(shares[0].perms, ["kick", "timeout"]);
@@ -2916,6 +3036,36 @@ mod tests {
             message: "m1".into(),
         };
         assert!(!ban.direct(), "spaced as the other automations");
+    }
+
+    /// A grant that doesn't say what it allows, or with a limit that can't
+    /// be read, grants nothing and is told of.
+    #[test]
+    fn a_share_grants_only_what_it_says() {
+        let idle = [
+            format!("{PAL} {GUILD}"),
+            format!("{PAL} {GUILD} uses:2 perms:"),
+            format!("{PAL} {GUILD} perms:everything"),
+            format!("{PAL} {GUILD} perms:kick until:31-12-2026"),
+            format!("{PAL} {GUILD} perms:kick uses:two"),
+            format!("{PAL} {GUILD} perms:kick channel:here"),
+        ];
+        let text = format!("{}\nnot a grant\n{PAL} {GUILD} perms:ALL", idle.join("\n"));
+        assert_eq!(idle_shares(&text), idle);
+        let config = Config {
+            shares: parse_shares(&text),
+            ..Config::default()
+        };
+        assert_eq!(config.shares.len(), 1);
+        let mut state = State::new();
+        let event = &Event::MessageCreate;
+        let own = message(PAL, Some(GUILD), &format!("+addrole {PAL} {OWNER}"));
+        assert!(
+            on(&config, &mut state, event, &own, 0).is_empty(),
+            "oneself"
+        );
+        let other = message(PAL, Some(GUILD), &format!("+addrole {BAD} {OWNER}"));
+        assert_eq!(on(&config, &mut state, event, &other, 0).len(), 1);
     }
 
     #[test]

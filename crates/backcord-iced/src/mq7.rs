@@ -668,6 +668,12 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     let count = sounds.len();
                     let written = tokio::task::spawn_blocking(move || {
                         let text = pack(&sounds)?;
+                        if text.len() as u64 > PACK_LARGEST {
+                            return Err(tr(
+                                "These sounds are too large for one pack: take some away first.",
+                            )
+                            .to_owned());
+                        }
                         std::fs::write(&path, text).map_err(|error| error.to_string())
                     })
                     .await

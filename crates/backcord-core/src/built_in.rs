@@ -29,8 +29,8 @@ pub const ALL: [BuiltIn; 7] = [
 ];
 
 /// The faces the three add after the message, as Discord's client writes
-/// them: the shrug's backslash doubled, so Markdown shows it.
-const SHRUG: &str = r"¯\\_(ツ)_/¯";
+/// them: its Markdown shows the shrug whole, backslash and all.
+const SHRUG: &str = r"¯\_(ツ)_/¯";
 const TABLE_FLIP: &str = "(╯°□°)╯︵ ┻━┻";
 const UNFLIP: &str = "┬─┬ノ( º _ ºノ)";
 
@@ -129,8 +129,8 @@ mod tests {
     #[test]
     fn each_sends_what_discord_sends() {
         let sent = |command: BuiltIn, text| command.message(text).unwrap();
-        assert_eq!(sent(BuiltIn::Shrug, ""), r"¯\\_(ツ)_/¯");
-        assert_eq!(sent(BuiltIn::Shrug, "ok"), r"ok ¯\\_(ツ)_/¯");
+        assert_eq!(sent(BuiltIn::Shrug, ""), r"¯\_(ツ)_/¯");
+        assert_eq!(sent(BuiltIn::Shrug, "ok"), r"ok ¯\_(ツ)_/¯");
         assert_eq!(sent(BuiltIn::TableFlip, "no"), "no (╯°□°)╯︵ ┻━┻");
         assert_eq!(sent(BuiltIn::Unflip, ""), "┬─┬ノ( º _ ºノ)");
         assert_eq!(sent(BuiltIn::Me, "waves"), "_waves_");

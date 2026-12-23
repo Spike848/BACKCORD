@@ -80,7 +80,7 @@ impl Switch {
 
     /// Its card's name and what it does, in English for the window to
     /// translate.
-    fn card(self) -> (&'static str, &'static str) {
+    pub(crate) fn card(self) -> (&'static str, &'static str) {
         match self {
             Switch::UserPfp => (
                 "User PFP",
@@ -184,6 +184,8 @@ pub fn change(Setting(switch, on): Setting, cx: &mut Cx<'_>) {
         Switch::Streaks | Switch::UserPfp | Switch::EditUsers | Switch::Disguise
     ) {
         cx.request(Request::Changed(Shown::Lists));
+        // The names and pictures the messages shown hold.
+        cx.dispatch(backcord_core::application::Action::RenderAgain);
     }
 }
 

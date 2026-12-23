@@ -592,7 +592,7 @@ pub fn page<'a>(lab: &'a Lab, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
                 tr("Session load"),
                 sum.week as f32 / CEILING as f32,
                 tr("Against a 4 h weekly ceiling"),
-                theme.live,
+                crate::style::good(theme),
             ),
         ],
         3,

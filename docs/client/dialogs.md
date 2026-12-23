@@ -4,7 +4,9 @@ Over the dimmed window, in the frame `dialog::dialog` draws; Escape or a
 click outside closes
 each, and what each lists or makes is the core's. The frame stays 24 px
 inside the window each way, and a dialog built of parts (`Look::framed`)
-scrolls them when the window is shorter than they are.
+scrolls them when the window is shorter than they are. Tab and Shift+Tab go
+among its fields and its controls, never to one behind it; Space and Enter
+press the control they're on.
 
 - The account's popover (`status.rs`), from the account card's picture
   or name: the account
@@ -19,8 +21,8 @@ scrolls them when the window is shorter than they are.
   or with the day; Idle, Do Not Disturb and Invisible each have a chevron
   that shows Discord's For 15 Minutes, For 1 Hour, For 8 Hours, For 24
   Hours, For 3 Days and Forever under it), Set or Change custom status,
-  Copy User ID and User Settings. Taller than the window leaves it, the
-  popover scrolls by the wheel, a thin scrollbar over its right edge.
+  Copy User ID and User Settings. Tab goes among its rows. Taller than the
+  window leaves it, the popover scrolls by the wheel, a thin scrollbar over its right edge.
 - Set a custom status (`status.rs`): an emoji from the picker (opened over
   the dialog, beside its button; its badge takes it off), the words, and
   Clear After; it starts from the status set, and Save, Clear status and
@@ -68,7 +70,11 @@ scrolls them when the window is shorter than they are.
   The commands are made once as it opens, and again when the accounts
   saved come; the core asks Discord for no people for a `>` search.
 - New message, from the DM list's pencil: the people the core finds for
-  what's typed, each with Message, and what the search came to.
+  what's typed, each with Message, and what the search came to. Enter
+  starts with the first of them, or with the user id typed. A friend also has
+  a box to tick, up to nine: those ticked stay in the list whatever is
+  searched, Enter ticks the first found, and the button under the list makes
+  a group DM of them (Message, for one alone), which opens once it's listed.
 - Create a Poll, from the composer's + menu: the question with its count,
   the answers each with an emoji from the picker and a bin, Add another
   answer, the duration, Allow Multiple Answers, what's too long, and Post.
@@ -83,7 +89,9 @@ scrolls them when the window is shorter than they are.
   the member's name, then Account, Signals, their roles as chips with an
   X and Add Role (whose menu opens over it), Mod Permissions with All
   (Permissions Viewer, over it), and Server Activity's newest messages,
-  each jumping to itself, in a scrolled list, with the moderation their
+  each jumping to itself, then the Moderator Action Log with Show All in
+  Audit Log, which opens that page on them alone, and Try Again on top when
+  something didn't come, in a scrolled list, with the moderation their
   menu offers as buttons along its foot, whose dialogs open over it. Its
   X, Escape or a click outside close it, and so do Message, a message and
   the search's buttons ([server settings](../discord/server-settings.md#mod-view)).
@@ -138,15 +146,16 @@ Escape closes it.
   with Upload for the icon (the system's file dialog) and the name; its
   "Join a Server" opens the dialog below.
 - A server's Events dialog, from its "N Events" row
-  (`server_dialogs/events.rs`): a card per event, its cover the only
-  picture, with Interested, "N interested" (Who's interested, with
+  (`server_dialogs/events.rs`): a card per event, its cover, its
+  description with its Markdown and custom emoji (`abouts_sync`), with Interested, "N interested" (Who's interested, with
   avatars), Share, Invite, Add to Calendar (its choices under the card;
   Download ICS file asks where to save with the system's dialog), Events
   in series, developer mode's Copy Event ID and Copy Recurrence ID, and
   Edit, Start or End, Cancel and Delete for those who may (Edit this
   Event, Cancel this Event and Restore Event for one occurrence); Create
   Event's form in Discord's three steps, Location, Event Info and Review
-  (a preview of the card), every field the core's, Event Frequency a
+  (a preview of the card), every field the core's, the description
+  several lines high (Enter breaks the line), Event Frequency a
   dropdown worded by the core, Upload Image for the cover; and questions
   before deleting, cancelling, ending one somewhere else and saving a
   whole series. Escape closes it.
@@ -156,26 +165,39 @@ Escape closes it.
   reward, what to do, the end date and the progress bar, Accept Quest,
   Watch video (the video on the card, at 640 by 360, with Play or Pause,
   Resume where you left off and Stop, and no skipping or speed), Claim
-  Reward, Open the captcha, Details, Hide This; "Quest Accepted" and "Your
-  Reward Code!" with Copy over the list. Escape closes it, and stops and
+  Reward, Open the captcha, Details (with "Why am I seeing this Quest?"),
+  Hide This; "Quest Accepted" and "Your
+  Reward Code!" with Copy over the list. A quest's link opens it with that
+  quest first and its details open (`QuestInput::Show`). Escape closes it, and stops and
   reports the video.
 - Join a Server, from Create Your Server or a clicked invite link: the
   field (Join's alone; Enter finds the invite), the server once found
-  with its icon and who is online, how joining goes (looking up, joining,
+  with its background, icon, who is online, when it was made, its badge if
+  it's verified and what it says of itself, how joining goes (looking up, joining,
   already in it, a captcha or a form to finish in the browser), and Find
-  Invite, Join Server or Open Server; Open the captcha again and Open in
+  Invite, Join Server or Open Server. Another link typed after one is
+  found is looked up, not joined; Open the captcha again and Open in
   browser go through the core to `browser.rs`. With other accounts kept
   to switch to, a found invite shows Phoenix's "Joining as" with this
   account chosen and the others beside it: picking one switches to it
   (`server_dialogs::join_as`) and keeps the invite as a pending link,
   which opens again, for that account, once it's online.
-- Create channel (Text or Voice) and Create category, in the server or
-  the category the menu was for, Duplicate channel with its name to change,
+- Create channel (Text, Voice or Forum, and in a Community server
+  Announcement or Stage, each with its icon and what it's for) and Create
+  category, in the server or the category the menu was for, each with a
+  Private switch: on, Next goes to Add members or roles, the server's
+  roles and the members a search finds, each ticked or not, and Skip makes
+  it with none (Enter in the search makes nothing). Duplicate channel with its name to change,
   and Delete channel or category in red, which Delete Channel in the
   channel's settings opens too; Enter does what the button does, and the
   core says while it saves and why it couldn't.
 - Leave a server or group, in red: a group's offers to leave without
-  notifying its other members; Enter leaves.
+  notifying its other members, and says how many of them this account
+  blocked; Enter leaves.
+- Select Friends, from a DM: when the people chosen are those of a group
+  there already is, a line names it, with Open.
+- The Board tab's windows, in the profile editor: adding games, and Edit
+  Tags for a favorite game or one in rotation.
 
 A clicked event, gift or authorization link opens its dialog
 (`link_dialogs.rs`), saying what the core's `event_prompt`, `gift_prompt`

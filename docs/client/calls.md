@@ -2,9 +2,11 @@
 
 The call's views and what they do are in `call/`.
 
-- A voice channel this account isn't in shows its name, who is there and
-  Join voice (Switch voice channel while in another call), or why it can't
-  be joined. A click on the channel in the sidebar joins it without
+- A voice channel this account isn't in shows its name, who is there (as
+  many faces as fit, up to eight, the rest counted: `dm::faces`, which a
+  DM's call uses too), whether it's full, and Join voice (Switch voice channel while in another call), or why it can't
+  be joined; with Call Timer on, how long its call has gone on too
+  (`dock::call_clock`). A click on the channel in the sidebar joins it without
   showing it, as Discord's client does; a second click, or the dock's
   channel line, shows the call.
 - The stage (`call/stage/`; `layout.rs` places the tiles with no window
@@ -13,13 +15,20 @@ The call's views and what they do are in `call/`.
   stream's too, the same 16:9 size, 8 px apart and 24 px in from the
   stage's edge (`style::GLOW_REACH`, room for a speaking tile's glow to
   fade out before it), in the columns that make
-  them largest within the stage's width and height, centred; or one large
-  with the rest in rows under it. A click on a tile makes it large, and a
+  them largest within the stage's width and height, centred, a last row
+  that isn't full too; or one large with the rest in rows under it. A click on a tile makes it large, and a
   click beside it the grid again. Watch Stream shows its stream large
   once it's watched (`Call::watch_large`); one watched with the eye stays
   in its tile until it's clicked. The tiles scroll when they'd be under 160 px wide, in as
-  many columns as fit. An avatar's tile shows it in its middle, half the
-  tile's height (at most 160 px). Each tile is a
+  many columns as fit. An avatar's tile shows it in its middle, 44% of the
+  tile's height (at most 160 px; `stage::layout::face`), a moving one playing,
+  wearing their decoration (`Participant::decoration`, the one set for the
+  call's server first), 1.2 times as large and playing for as long as the
+  call shows (`stage::decorations` asks for it; Reduce motion shows its
+  still). One player serves everyone who wears the same: the avatars of
+  tiles beside each other are one size. From 10 tiles on, they play
+  thriftily (`Players::thrifty`), at most 30 frames a second and from
+  their kept frames. Full Avatar Tiles' avatars wear none. Each tile is a
   `tile::Tile`: a camera, a stream or the avatar (a camera keeps its last
   frame if frames stop; like a stream it shows whole, black bars beside it
   where its shape isn't the tile's, upright or wide alike, and only the
@@ -54,7 +63,8 @@ The call's views and what they do are in `call/`.
   tile only (the tile draws it within, round its corners:
   `Tile::glow_within`), so it fades out over the tiles beside it. The tile keeps
   the theme's corners. At its foot, as Phoenix's, the name sits in a pill
-  of dark glass as wide as it (`tile::chip`), on every tile, camera and
+  of dark glass as wide as it (`tile::chip`: 32 px high, its words 16 px, 12 px in
+  from the tile's edges, 8 px on one under 160 px tall), on every tile, camera and
   stream too: first the marks, muted and deafened in light grey (red when
   a server's moderator chose them, which wins when both did, each named in
   its tooltip as the voice channel's list's are: `stage::person_marks`,
@@ -85,7 +95,8 @@ The call's views and what they do are in `call/`.
   Phoenix's notices sit in its top left corner: "{name} minimised the
   app" while STREAM_UPDATE's `paused` says its streamer paused it, and
   "Reduced quality" on it, or on someone's camera, while the picture comes
-  a quarter shorter than the tallest it has had since watched (the
+  a quarter smaller, by its shorter side, than the largest it has had
+  since watched or since the received quality limit changed (the
   details' incoming video, `call::details::incoming_info`). This
   account's live screen says "Your network is reducing the stream's
   quality" while the uplink's estimate is under 80% of the bitrate aimed
@@ -106,7 +117,7 @@ The call's views and what they do are in `call/`.
   placeholder in the theme's raised ground with two accent cubes going
   round its middle, a turn every 1.2 s, redrawn only while it shows; its
   first frame fades in over it in 155 ms, eased out (`Video::fade_from`,
-  each image's own alpha, as the renderers draw no see-through layers).
+  each image's own alpha).
   The fade and the wheel's zoom are kept by the video's source
   (`video::Shared`), not by its tile's widget: a tile moved when someone
   comes or goes, a grid that starts or stops scrolling, or a tile made
@@ -119,7 +130,7 @@ The call's views and what they do are in `call/`.
   are at once. Filming, the dock says Video connected.
 - A video's corners are cut by drawing what's behind the tile over them
   (`video::Video::corners`), as round as the tile's own and its speaking
-  ring at Appearance's corner roundness, and no rounder than half its
+  ring at Themes' corner roundness, and no rounder than half its
   short side. They go on a layer of their own after the picture's: a
   covering camera or a zoomed picture is drawn on a layer, and what's
   drawn after a layer ends goes under it.
@@ -147,13 +158,14 @@ The call's views and what they do are in `call/`.
   Toggle Camera keybind) first asks Discord's "Ready to video chat?"
   (`call/camera_preview.rs`, the layer `CameraPreview`): the camera
   filming in a 16:9 preview (`camera:call-preview` among the window's
-  video sources, at the preview's size; or why it couldn't start), the
+  video sources, at the preview's size, opened off the window's thread;
+  or why it couldn't start), the
   camera to use once the cameras are listed (asked for as it opens; a
   choice is the call's camera too), Always preview video, and Cancel and
   Turn On Camera. Enter turns it on, Escape or a click outside cancels;
   the preview's camera is let go before the call's opens, and the call
   ending closes it. Always preview video off (`camera_preview` in
-  `layout.json`, also in Settings › Voice & video under the camera),
+  `layout.json`, also in Settings › Voice & Video under the camera),
   the camera goes on at once. Turning it off never asks.
 - On a Discord stage (`call/stage_channel.rs`) a bar over the tiles holds
   its topic, or that nobody started it, and what this account may do there,
@@ -182,6 +194,10 @@ The call's views and what they do are in `call/`.
   Over the call full screen (the theatre and the large tile alike) the
   same blur button, leave and exit sit at the bottom right, and the
   Dynamic Island hides, so nothing covers the stream's top.
+  The controls rise in as the pointer moves and go three seconds after it
+  stops, the pointer and the tile's own buttons with them
+  (`call/awake.rs`, `stage::controls_away`); the large tile's buttons stay
+  away under the controls, which offer the same.
   At their right, in a voice channel or a DM, Full screen call (`Event::Theatre`)
   puts the call over the whole screen (`theatre_view`, a layer of
   `call_layers`): its tiles alone, no rail, sidebar, header or controls,
@@ -201,8 +217,12 @@ The call's views and what they do are in `call/`.
   noise suppression kind. For a Discord account, the microphone's has
   Fake Mute and the speaker's Fake Deafen (`Event::Fake`), each ticked
   while on: see [voice](../discord/voice.md#fake-mute-and-fake-deafen).
-- Go Live's menu lists the screens with a picture of each (from a stream
-  worker started for them and gone once they're in), the windows, the
+- Go Live's menu lists the screens and the windows with a live picture of
+  each in the tab shown (from a stream worker that goes with the tab or the
+  menu, `share::glance_tab`: each looked at again every second and a half
+  at the most, less often when many or slow, and sent only when it
+  changed; before Windows 11, which frames in yellow what's captured, once
+  alone), the
   system's own dialog where the portal picks, and the cameras, then the
   stream's mode and its gear, whose compact quality picker
   (`call/popups/quality.rs`, the camera menu's too) shows the resolutions,
@@ -213,7 +233,8 @@ The call's views and what they do are in `call/`.
   or leaving the call cancels it, and a listing cancelled opens nothing. While live, the same menu
   switches what's shared; where the system's dialog is its only choice
   (the portal picks and no camera is connected), Switch screen or window
-  opens the dialog with no menu.
+  opens the dialog with no menu. A stream that ended while it was open goes
+  live anew.
 - Show cursor, in the gear, in the live menu and in Settings › Voice &
   video › Screen share, draws the pointer into what's shared, or leaves it
   out; it's on until turned off and remembered with the stream's quality
@@ -266,7 +287,8 @@ The call's views and what they do are in `call/`.
   for this account, muting their soundboard, and on Discord the server's
   mute and deafen; one's own has mute and deafen. Move to opens the voice
   channels they may be moved to (this account moves by joining). Volumes
-  play while dragged and are kept when let go, as are those muted.
+  play while dragged and are kept when let go, or as the menu or BACKCORD
+  closes meanwhile, as are those muted.
 - The dock (`call/dock.rs`), the top of the account's card at the
   sidebar's foot, laid out as Discord Phoenix's: the signal on a 32 px
   tile of its own, the connection's state in green over the channel and
@@ -304,6 +326,10 @@ The call's views and what they do are in `call/`.
   the speakers: the device in use, which opens its device menu as the
   account card's arrows do, and its volume's slider, the device menus' own
   (`popups::device::volume_slider`, kept as the drag lets go).
+- The dock says why the call's microphone gives nothing, or that noise
+  suppression is too much for the computer (`call/microphone_notice.rs`, see
+  [Voice](../voice.md#microphone-test)). Unmuting while a server mutes or
+  deafens this account says so in the window's notice.
 - A new audio device (`call/new_device.rs`): over the dock, at the top
   of the account's card, Discord Phoenix's suggestion as a headset or a
   microphone is plugged in while BACKCORD runs: "Switch audio to
@@ -328,22 +354,35 @@ The call's views and what they do are in `call/`.
   minutes of pings with its top and middle marked, the average and last
   ping and the packets lost; Privacy, while the call is end-to-end
   encrypted with someone else in it, the voice privacy code in groups of
-  five with Copy, then Verify People: each other person's verification
+  five with Copy, then the Stream Privacy Code of this account's stream
+  and of each one watched, then Verify People: each other person's verification
   code (45 digits) with Mark as Verified, which `layout.json`'s
   `dave_verified` keeps by their user id with their key, then Verified
   and Unverify, or Key changed and a warning when their key isn't the
   one verified (the person's call menu's Verify End-to-End Encryption
-  opens it there); Stream, while this account's screen is live, its
+  opens it there), and anyone in the encryption's group who isn't shown in
+  the call, or shown and still waited for in a new group; Stream, while this account's screen is live, its
   encoder, codec, size, bitrate sent and aimed for, keyframes asked for and
   packets resent; and how the call is secured. What they show is copied
   out of the call only while they or the tooltip show, again each second.
   Their words and graph are the core's `call_details`.
+- While the connection comes back the dock and the line over the stage say
+  "Reconnecting voice..." and everyone stays on the stage
+  ([Discord's voice](../discord/voice.md)).
+- The dock's warning also says when the call's end-to-end encryption stopped,
+  is starting again, or has someone in it the call doesn't show
+  ([Discord's voice](../discord/voice.md)).
 - A DM's call (`call/dm.rs`) shows above its messages, taking more room
   while a tile is large: the stage and controls while in it, else who is
-  in it with Join the call, or Accept and Decline while it rings. A call
-  ringing in a DM that isn't open shows a card at the window's top, its
+  in it, their avatars and the decorations round them playing, with Join the
+  call, or Decline, Accept and Video, which answers with the camera on, while it
+  rings. A call
+  ringing in a DM that isn't open, or is under Settings, a server's or a
+  channel's settings or a tile full screen, shows a card at the window's
+  top, over all of them, its
   ring round the caller pulsing once a second (`call::dm::Pulse`, drawn
-  anew 30 times a second only while it rings), and
+  anew 30 times a second only while it rings, and standing still where
+  moving pictures do), and
   switching calls asks first (Escape cancels, Enter confirms). The DM's
   header starts a call or a video call, its buttons greyed while the call
   can't be joined (Discord offline, another call joining or leaving).
@@ -359,14 +398,16 @@ The call's views and what they do are in `call/`.
   camera shows) put that video in a window of its own
   (`call/popout.rs`), as Discord's: a second window of the desktop's,
   first 640 by 360 and at least 256 by 144, moved and resized as any, its
-  video fitted on black and made at its size (`place_videos`). Under the
+  video fitted on black and made at its size, in the pixels of the display
+  it's on (`place_videos`, `App::scale_in`). Under the
   pointer it shows the name, Stay on Top, which floats it above other apps'
   windows (`window::set_level`, AlwaysOnTop) and then reads Remove From
   Top, and Return to BACKCORD. Its close button, Return, the stream ending
   or no longer watched, the camera going off or the call ending close it
-  and the video is the call's tile alone again. One at a time: popping out
-  another puts the first back. While one is out the corner picture shows
-  nothing, and it stays open with the main window closed to the tray.
+  and the video is the call's tile alone again. As many can be out as there
+  are videos, each in its own window; popping out one already out brings its
+  window to the front. While any is out the corner picture shows
+  nothing, and they stay open with the main window closed to the tray.
 - Sounds play as the core says (joining, leaving, muting, someone
   streaming), and a DM's call rings while it's incoming.
 - Push to talk and the other keybinds (the root `src/keybinds.rs`,
@@ -394,7 +435,7 @@ someone's voice menu while their camera or stream shows (Upscale Camera,
 Upscale Stream), is kept by the video's key (`Call::upscaled`, with
 which Upscale it is, `upscale::Kind`) for that one viewing of that video
 only, wherever it shows: its tile on the stage, full screen, the call's
-corner and its Pop Out window all draw through `stage::frame_with`.
+corner and its Pop Out window all draw through `stage::frame_in`.
 
 Upscale, AI Upscale and AI Smoothness are chosen once per stream or
 camera, so none is left on for videos no one picked it for
@@ -645,7 +686,7 @@ window's own lines (`backcord_iced`, `backcord_iced_kit`) reach the log
 too, Upscale's and AI Smoothness's among them; the log used to keep only
 the core's and Discord's, so none of theirs was ever written.
 
-The frames go up to the GPU once each, five kept by source, each as it's
+The frames go up to the GPU once each, fifteen kept by source, each as it's
 drawn whether or not the picture shown changed (`Smoother::hold`): one
 that came while the same picture showed used to stay off the GPU, and the
 picture between it and the frame before showed the newest frame instead,
@@ -810,15 +851,20 @@ An Activity going on in a Discord voice channel shows under the channel in
 the sidebar, by its icon and name once Discord has given them (An Activity
 until then), how many are in it and the faces of the first four of them
 BACKCORD knows (from who is in the channel, else the open conversation's
-member list), with Join Activity, which opens the channel in Discord in
-the browser, where it runs. Over the faces, as Discord's popout,
+member list), with Join Activity, which joins the channel and opens the
+Activity in a window of its own where the desktop has a web view (Windows),
+and elsewhere opens the channel in Discord in the browser. Over the faces, as Discord's popout,
 "Participants - N", their names and "Up to N participants" where Discord
 gave the application's limit (`activities.rs`). Where this account may
 invite, the invite button beside it opens the invite dialog as "Invite
 friends to" the Activity (see [dialogs](dialogs.md)). Where it can't use
-the Activity, Join says why in the notice instead, in Discord's words. BACKCORD can't run an
-Activity itself: an Activity is a web page in Discord's frame, and iced has
-no web view. See [Discord's voice](../discord/voice.md#activities).
+the Activity, Join says why in the notice instead, in Discord's words.
+
+Where the desktop has a web view, a Discord call's dock has an Activities
+button (`call/activities.rs`): those Discord offers in the channel, with a
+search, a click starting one there or joining the one going on. Its page
+runs in the root crate's `activity_window.rs`, one at a time, and speaks
+with BACKCORD through `backcord_core::activity_host`. See [Discord's voice](../discord/voice.md#activities).
 
 A message that tells of an Activity started in its conversation shows its
 card (`message/activity.rs`), as Discord's: the Activity's icon and name,
@@ -828,7 +874,7 @@ activity has ended".
 
 ## Keep Awake in Calls
 
-A plugin card under Voice and calls, off unless turned on
+A plugin card under Voice and calls, on unless turned off
 (`sysplus_awake.rs`). While the account is in a voice call, where it also
 watches and sends streams, the desktop is asked to keep the system from
 sleeping while idle and, unless its gear's "Also keep the display on" is
@@ -888,6 +934,6 @@ the core their switches at the start and after each change.
   to an Invidious instance, else opens the video's page in the browser.
 - Page Preview: `mr2.rs` puts a Preview Page button under a message's web
   links and HTML files; the page is fetched with `plugin_fetch` (HTTPS, no
-  cookies, 1 MB at most) and read by `backcord_core::mr2_page` as text
+  cookies, only from the internet, 1 MB at most) and read by `backcord_core::mr2_page` as text
   alone: title, site, description, first paragraphs and the picture,
   never running anything of it.

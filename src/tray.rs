@@ -2,8 +2,8 @@
 //! closed: a StatusNotifierItem on Linux, on the session bus BACKCORD is given,
 //! and a notification-area icon on Windows. Clicking it opens the window; its
 //! menu, as Discord's, opens BACKCORD, sets the status, toggles Mute and
-//! Deafen, and Disable All Notification Sounds, opens Settings, leaves a
-//! call and quits.
+//! Deafen, and Disable All Notification Sounds, opens Settings, checks for
+//! updates, leaves a call and quits.
 
 use std::cell::Cell;
 
@@ -41,6 +41,7 @@ pub enum Choice {
     Deafen,
     Sounds,
     Settings,
+    Updates,
     Status(Status),
 }
 
@@ -72,6 +73,9 @@ fn menu(shown: Shown) -> Vec<Option<(&'static str, Choice, bool)>> {
         rows.push(Some((tr("Disconnect"), Choice::Disconnect, false)));
     }
     rows.push(Some((tr("Settings"), Choice::Settings, false)));
+    if shown.updates {
+        rows.push(Some((tr("Check for updates"), Choice::Updates, false)));
+    }
     rows.push(None);
     rows.push(Some((tr("Quit"), Choice::Quit, false)));
     rows
@@ -152,9 +156,9 @@ impl Badge {
     fn description(self) -> &'static str {
         match self {
             Self::None => "",
-            Self::Unread => "Unread messages",
-            Self::Muted => "Muted",
-            Self::Deafened => "Deafened",
+            Self::Unread => backcord_iced::tr("Unread messages"),
+            Self::Muted => backcord_iced::tr("Muted"),
+            Self::Deafened => backcord_iced::tr("Deafened"),
         }
     }
 }
@@ -582,8 +586,16 @@ mod windows {
                 icon.data.hIcon = icon.icons[super::Badge::of(shown).index()];
                 Some(icon.data)
             });
-            if let Some(data) = data {
-                notify(NIM_MODIFY, &data);
+            let Some(data) = data else { return };
+            // Added now if it couldn't be before, as while Explorer was busy
+            // at sign-in.
+            let added = notify(NIM_MODIFY, &data) || notify(NIM_ADD, &data);
+            let came = ICON.with_borrow_mut(|icon| {
+                icon.as_mut()
+                    .is_some_and(|icon| !std::mem::replace(&mut icon.added, added) && added)
+            });
+            if came {
+                choose(Choice::Available);
             }
         }
     }
@@ -745,6 +757,7 @@ mod tests {
             call: true,
             muted: true,
             sounds_off: true,
+            updates: true,
             status: Some(Status::Idle),
             ..Shown::default()
         });
@@ -759,6 +772,7 @@ mod tests {
             [Choice::Status(Status::Idle), Choice::Mute, Choice::Sounds]
         );
         assert!(rows.iter().flatten().any(|row| row.1 == Choice::Disconnect));
+        assert!(rows.iter().flatten().any(|row| row.1 == Choice::Updates));
     }
 
     #[test]

@@ -18,6 +18,10 @@ pub use enabled::set_enabled;
 // BACKCORD port: Appearance's corner roundness.
 mod corners;
 pub use corners::{set_corner_scale, set_round_scale};
+mod fade;
+pub use fade::set_fade;
+// BACKCORD port: what was drawn, drawn again once it's gone.
+pub mod ghost;
 
 #[cfg(feature = "image")]
 mod raster;
@@ -269,18 +273,22 @@ fn within_corners(region: Rectangle, bounds: Rectangle, radii: [f32; 4]) -> bool
 
 impl core::Renderer for Renderer {
     fn start_layer(&mut self, bounds: Rectangle) {
+        ghost::note(|| ghost::Command::StartLayer(bounds));
         self.layers.push_clip(bounds);
     }
 
     fn end_layer(&mut self) {
+        ghost::note(|| ghost::Command::EndLayer);
         self.layers.pop_clip();
     }
 
     fn start_transformation(&mut self, transformation: Transformation) {
+        ghost::note(|| ghost::Command::StartTransformation(transformation));
         self.layers.push_transformation(transformation);
     }
 
     fn end_transformation(&mut self) {
+        ghost::note(|| ghost::Command::EndTransformation);
         self.layers.pop_transformation();
     }
 
@@ -289,11 +297,14 @@ impl core::Renderer for Renderer {
         quad: renderer::Quad,
         background: impl Into<Background>,
     ) {
+        let background = background.into();
+        // As asked for: playing it back rounds its corners again.
+        ghost::note(|| ghost::Command::Quad(quad, background));
         // BACKCORD port: Appearance's corner roundness.
         let mut quad = quad;
         quad.border.radius = corners::corners(quad.border.radius, quad.bounds);
         let (layer, transformation) = self.layers.current_mut();
-        layer.draw_quad(quad, background.into(), transformation);
+        layer.draw_quad(quad, background, transformation);
     }
 
     fn reset(&mut self, new_bounds: Rectangle) {
@@ -346,6 +357,14 @@ impl core::text::Renderer for Renderer {
         color: Color,
         clip_bounds: Rectangle,
     ) {
+        ghost::note(|| {
+            ghost::Command::Paragraph(
+                ghost::Held::new(text),
+                position,
+                color,
+                clip_bounds,
+            )
+        });
         let (layer, transformation) = self.layers.current_mut();
 
         layer.draw_paragraph(
@@ -375,6 +394,9 @@ impl core::text::Renderer for Renderer {
         color: Color,
         clip_bounds: Rectangle,
     ) {
+        ghost::note(|| {
+            ghost::Command::Text(text.clone(), position, color, clip_bounds)
+        });
         let (layer, transformation) = self.layers.current_mut();
         layer.draw_text(text, position, color, clip_bounds, transformation);
     }
@@ -473,6 +495,9 @@ impl core::image::Renderer for Renderer {
         bounds: Rectangle,
         clip_bounds: Rectangle,
     ) {
+        ghost::note(|| {
+            ghost::Command::Image(image.clone(), bounds, clip_bounds)
+        });
         let (layer, transformation) = self.layers.current_mut();
         layer.draw_raster(image, bounds, clip_bounds, transformation);
     }

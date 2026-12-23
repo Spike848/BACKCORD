@@ -1,36 +1,39 @@
 //! The roles in their order: @everyone's card, each role's row with its
-//! handle, mark and member count, and its More menu.
+//! handle, mark and member count, and its More menu; and the roles beside
+//! the editor.
 
 use backcord_core::{
     application::{RoleInput, RoleLock, RoleRules, RolesPage, ServerSettings},
-    chat::{RoleDetail, RoleManager},
+    chat::RoleDetail,
 };
+use backcord_iced_kit::i18n::{t, tr};
 use iced::{
-    Alignment, Color, Element, Length, Padding,
+    Alignment, Element, Length, Padding,
     widget::{Space, button, column, container, row, text, tooltip},
 };
 
 use super::{
-    BUTTON, CARD, CARD_ICON, DISABLED, DOT, Event, GLYPH, HANDLE, HANDLE_DOT, MARK, MEMBERS, MORE,
-    ROW, SEARCH, input, local, lock_text, search,
+    BUTTON, CARD, CARD_ICON, Event, GLYPH, HANDLE, HANDLE_DOT, MARK, MEMBERS, MORE, ROW, SEARCH,
+    SIDE, SIDE_DOT, SIDE_ROW, Spot, empty, input, local, lock_text, role_colour, role_fill, search,
 };
 use crate::server_settings::Screen;
 use crate::server_settings::View;
 use crate::{
     app::Message,
     controls::{self, Check, Item, Kind, Light, action},
-    fonts::{BOLD, SEMIBOLD},
+    elide::elide,
+    fonts::{MEDIUM, SEMIBOLD},
     form,
     pictures::Icon,
     popover::{Popover, Side, Width},
     reorder::Reorder,
-    style::{faded, rounded},
-    widgets::{Hover, Pic},
+    style::rounded,
+    widgets::{Hover, Pic, RightPress, press::key_button, scroll_view},
 };
 
 impl<'a> View<'a> {
     /// The list: @everyone's card, the search and Create Role, and the
-    /// roles in their order.
+    /// roles in their order; or, without any, what roles are for.
     pub(super) fn roles_list(
         self,
         core: &'a ServerSettings,
@@ -40,32 +43,55 @@ impl<'a> View<'a> {
     ) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let ready = !core.saving;
+        let create = || {
+            action(
+                theme,
+                tr("Create Role"),
+                Kind::Primary,
+                ready.then(|| input(RoleInput::Create)),
+            )
+        };
+        if page.order.is_empty() {
+            return form::page([
+                empty(
+                    self.cx.look,
+                    Icon::ShieldUser,
+                    [Icon::Users, Icon::Crown],
+                    tr("Organize your members"),
+                    tr("Use roles to group your server members and assign permissions."),
+                    Some(create().into()),
+                ),
+                self.everyone_card(page.everyone()),
+            ]);
+        }
         let listed = page.listed();
         let may_drag = page.search.is_empty() && ready;
         let first_movable = listed
             .iter()
             .take_while(|role| rules.lock(&role.id, role.position).is_some())
             .count();
+        let name = |words: String| text(words).size(14).font(SEMIBOLD).color(theme.text);
         let header = row![
-            Space::new().width(HANDLE),
-            container(form::heading(
-                theme,
-                backcord_iced_kit::i18n::t(format!("ROLES – {}", listed.len()))
-            ))
-            .width(Length::Fill),
-            container(form::heading(theme, backcord_iced_kit::i18n::tr("MEMBERS")))
-                .width(MEMBERS + 2.0 * BUTTON + HANDLE),
+            container(name(t(format!("Roles – {}", listed.len())))).width(Length::Fill),
+            container(name(tr("Members").to_owned())).width(MEMBERS + 2.0 * BUTTON + HANDLE),
         ]
         .spacing(10)
         .padding(Padding {
-            left: 4.0,
+            left: 4.0 + HANDLE + 10.0,
             right: 8.0,
-            bottom: 6.0,
+            bottom: 8.0,
             top: 0.0,
         });
         let mut list = column![header, form::rule(theme)];
         if listed.is_empty() {
-            list = list.push(form::note(theme, backcord_iced_kit::i18n::tr("No roles")));
+            list = list.push(empty(
+                self.cx.look,
+                Icon::Search,
+                [Icon::ShieldUser, Icon::Users],
+                tr("No roles"),
+                "",
+                None,
+            ));
         }
         let count = listed.len();
         let mut rows = Vec::with_capacity(count);
@@ -79,7 +105,7 @@ impl<'a> View<'a> {
                 lock,
                 (index, count, first_movable),
                 can_move,
-                screen.roles.more.as_deref() == Some(role.id.as_str()),
+                screen.roles.more_at(&role.id, Spot::Row),
             ));
         }
         list = list.push(
@@ -88,74 +114,71 @@ impl<'a> View<'a> {
             })
             .lifted(theme.raised, 6.0),
         );
-        form::page([
-            form::title(theme, backcord_iced_kit::i18n::tr("Roles")),
-            form::note(
-                theme,
-                backcord_iced_kit::i18n::tr(
-                    "Use roles to group your server members and assign permissions.",
-                ),
-            ),
-            self.everyone_card(page.everyone()),
+        let find = column![
             row![
                 search(
-                    theme,
+                    self.cx.look,
                     SEARCH,
-                    backcord_iced_kit::i18n::tr("Search Roles"),
+                    tr("Search Roles"),
                     &page.search,
                     RoleInput::Search
                 ),
-                action(
-                    theme,
-                    backcord_iced_kit::i18n::tr("Create Role"),
-                    Kind::Primary,
-                    ready.then(|| input(RoleInput::Create)),
-                )
+                create().height(40.0),
             ]
-            .spacing(12)
-            .align_y(Alignment::Center)
-            .into(),
+            .spacing(form::TIGHT)
+            .align_y(Alignment::Center),
             form::note(
                 theme,
-                backcord_iced_kit::i18n::tr(
+                tr(
                     "Members use the color of the highest role they have on this list. Drag roles to reorder them.",
                 ),
             ),
-            list.into(),
-        ])
+        ]
+        .spacing(form::TIGHT);
+        column![
+            column![
+                form::headline(theme, tr("Roles")),
+                form::note(
+                    theme,
+                    tr("Use roles to group your server members and assign permissions."),
+                ),
+            ]
+            .spacing(form::TIGHT),
+            self.everyone_card(page.everyone()),
+            find,
+            list,
+        ]
+        .spacing(24)
+        .width(Length::Fill)
+        .into()
     }
 
     /// @everyone's card, which opens its permissions.
     pub(super) fn everyone_card(self, everyone: Option<&'a RoleDetail>) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let name = everyone.map_or("@everyone", |role| role.name.as_str());
-        let field = theme.field;
-        let (raised, lit) = (
-            theme.raised,
-            crate::theme::mix(theme.raised, theme.overlay, 0.9),
-        );
+        let ground = theme.raised;
         let face = row![
             container(self.cx.look.glyph(Icon::Users, 20, theme.secondary))
                 .center(CARD_ICON)
-                .style(move |_| rounded(field, CARD_ICON / 2.0)),
+                .style(move |_| rounded(ground, CARD_ICON / 2.0)),
             column![
-                text(backcord_iced_kit::i18n::tr("Default Permissions"))
+                text(tr("Default Permissions"))
                     .size(16)
-                    .font(SEMIBOLD)
+                    .font(MEDIUM)
                     .color(theme.text),
-                text(backcord_iced_kit::i18n::t(format!(
-                    "{name} • applies to all server members"
-                )))
-                .size(14)
-                .color(theme.secondary)
+                text(t(format!("{name} • applies to all server members")))
+                    .size(12)
+                    .color(theme.secondary)
             ]
             .spacing(2)
             .width(Length::Fill),
-            self.cx.look.glyph(Icon::ChevronRight, 18, theme.secondary),
+            self.cx.look.glyph(Icon::ChevronRight, 20, theme.secondary),
         ]
-        .spacing(12)
+        .spacing(form::GAP)
         .align_y(Alignment::Center);
-        button(
+        let open = everyone.map(|role| input(RoleInput::Open(Some(role.id.clone()))));
+        let face = button(
             container(face)
                 .height(Length::Fill)
                 .align_y(Alignment::Center),
@@ -163,14 +186,21 @@ impl<'a> View<'a> {
         .padding([0, 16])
         .width(Length::Fill)
         .height(CARD)
-        .on_press_maybe(everyone.map(|role| input(RoleInput::Open(Some(role.id.clone())))))
-        .style(controls::lit_style(Some(raised), lit, 8.0))
-        .into()
+        .on_press_maybe(open.clone())
+        .style(controls::outlined_lit_style(
+            theme.sunken,
+            theme.hover,
+            theme.line,
+            theme.line,
+            8.0,
+        ));
+        key_button("@everyone", theme.accent, 8.0, open, face)
     }
 
-    /// A role in the list: its handle, mark, lock, name and badge, how many
-    /// hold it, and Edit (or View) and More. `place` is its place, how many
-    /// there are, and the first that may move.
+    /// A role in the list: its handle under the pointer, mark, name and
+    /// lock, how many hold it, which opens them, and Edit (or View) and
+    /// More; a right click opens More's menu too. `place` is its place, how
+    /// many there are, and the first that may move.
     pub(super) fn role_row(
         self,
         role: &'a RoleDetail,
@@ -180,107 +210,63 @@ impl<'a> View<'a> {
         more_open: bool,
     ) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
-        let mut line = row![self.handle(movable), self.role_mark(role)]
-            .spacing(10)
-            .align_y(Alignment::Center);
-        if lock.is_some() {
-            line = line.push(tooltip(
-                self.cx.look.glyph(Icon::Lock, 14, theme.muted),
-                controls::tip(theme, lock_text(lock)),
-                tooltip::Position::Top,
-            ));
-        }
-        let mut name = row![
-            text(role.name.as_str())
-                .size(16)
-                .font(SEMIBOLD)
-                .color(theme.text)
-                .wrapping(text::Wrapping::None)
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center);
-        let badge = match role.managed {
-            Some(RoleManager::Bot) => Some("BOT"),
-            Some(RoleManager::Booster) => Some(backcord_iced_kit::i18n::tr("BOOSTER")),
-            Some(RoleManager::Integration) => Some(backcord_iced_kit::i18n::tr("INTEGRATION")),
-            None => None,
-        };
-        if let Some(badge) = badge {
-            let accent = theme.accent;
-            name = name.push(
-                container(text(badge).size(10).font(BOLD).color(theme.on_accent))
-                    .padding([0, 4])
-                    .height(16)
-                    .align_y(Alignment::Center)
-                    .style(move |_| rounded(accent, 3)),
-            );
-        }
-        let may_copy = lock.is_none() && role.managed.is_none();
         let open = input(RoleInput::Open(Some(role.id.clone())));
-        let edit = self
-            .cx
-            .look
-            .icon_button(
-                if lock.is_some() {
-                    Icon::Eye
-                } else {
-                    Icon::Pencil
-                },
-                if lock.is_some() {
-                    backcord_iced_kit::i18n::tr("View")
-                } else {
-                    backcord_iced_kit::i18n::tr("Edit")
-                },
-                Some(open.clone()),
-            )
-            .size(BUTTON, GLYPH)
-            .fill(theme.raised)
-            .radius(BUTTON / 2.0);
-        let more = self
-            .cx
-            .look
-            .icon_button(
-                Icon::Ellipsis, // Its tip would cover the menu it opens.
-                if more_open {
-                    ""
-                } else {
-                    backcord_iced_kit::i18n::tr("More")
-                },
-                may_copy.then(|| local(Event::More(Some(role.id.clone())))),
-            )
-            .size(BUTTON, GLYPH)
-            .fill(
-                // Greyed while it can't be used.
-                if may_copy {
-                    theme.raised
-                } else {
-                    faded(theme.raised, DISABLED)
-                },
-            )
-            .radius(BUTTON / 2.0);
-        let menu = more_open.then(|| self.role_menu(role, place, movable));
-        let more = Popover::new(more, menu, Side::Below)
-            .width(Width::Own(MORE))
-            .right()
-            .gap(4.0)
-            .outside(local(Event::More(None)));
-        line = line.push(container(name).width(Length::Fill).clip(true));
-        line = line.push(
-            container(
+        let mut name = row![
+            elide(role.name.as_str())
+                .size(16)
+                .font(MEDIUM)
+                .color(theme.text)
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
+        if lock.is_some() {
+            name = name.push(self.role_lock(lock));
+        }
+        let holders = tooltip(
+            button(
                 row![
-                    text(role.members.to_string())
-                        .size(14)
-                        .color(theme.secondary),
-                    self.cx.look.glyph(Icon::User, 16, theme.secondary)
+                    text(role.members.to_string()).size(16),
+                    self.cx.look.glyph(Icon::User, 20, theme.secondary)
                 ]
                 .spacing(4)
                 .align_y(Alignment::Center),
             )
-            .width(MEMBERS),
+            .padding(0)
+            .on_press(local(Event::Members(role.id.clone())))
+            .style(controls::ink_style(theme.secondary, theme.text)),
+            controls::tip(theme, tr("View members")),
+            tooltip::Position::Top,
         );
-        line = line.push(edit).push(more);
-        let hover = theme.wash(0.05);
-        button(
+        let (icon, does) = if lock.is_some() {
+            (Icon::Eye, tr("View"))
+        } else {
+            (Icon::Pencil, tr("Edit"))
+        };
+        let edit = self
+            .cx
+            .look
+            .icon_button(icon, does, Some(open.clone()))
+            .size(BUTTON, GLYPH)
+            .fill(theme.raised)
+            .radius(BUTTON / 2.0);
+        let line = row![
+            Space::new().width(HANDLE),
+            self.role_mark(role),
+            container(name).width(Length::Fill).clip(true),
+            container(holders).width(MEMBERS),
+            edit,
+            self.more_button(
+                role,
+                lock,
+                Some((place, movable)),
+                more_open,
+                Spot::Row,
+                theme.raised
+            ),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        let face = button(
             container(line)
                 .height(Length::Fill)
                 .align_y(Alignment::Center),
@@ -291,40 +277,200 @@ impl<'a> View<'a> {
             ..Padding::ZERO
         })
         .width(Length::Fill)
-        .height(ROW)
-        .on_press(open)
-        .style(controls::lit_style(None, hover, 6.0))
+        .height(ROW - 1.0)
+        .on_press(open.clone())
+        .style(controls::lit_style(None, theme.wash(0.05), 4.0));
+        let face = key_button(role.name.as_str(), theme.accent, 4.0, Some(open), face);
+        let face: Element<'a, Message> = if movable {
+            Hover::new(face, self.handle()).into()
+        } else {
+            face
+        };
+        let menu = local(Event::More(Some((role.id.clone(), Spot::Row))));
+        column![
+            RightPress::new(face, move |_| menu.clone()),
+            form::rule(theme)
+        ]
         .into()
     }
 
-    /// A row's handle to drag it by: two columns of three dots, brighter
-    /// under the pointer; nothing for a role that can't move.
-    pub(super) fn handle(self, movable: bool) -> Element<'a, Message> {
-        if !movable {
-            return Space::new().width(HANDLE).into();
-        }
-        let dots = |ink: Color| {
-            let dot = move || {
-                container(Space::new())
-                    .width(HANDLE_DOT)
-                    .height(HANDLE_DOT)
-                    .style(move |_| rounded(ink, HANDLE_DOT / 2.0))
-            };
-            let three = || column![dot(), dot(), dot()].spacing(HANDLE_DOT);
-            container(row![three(), three()].spacing(HANDLE_DOT))
-                .padding(Padding {
-                    left: 2.0 * HANDLE_DOT,
-                    ..Padding::ZERO
-                })
-                .width(HANDLE)
-                .height(ROW)
-                .align_y(Alignment::Center)
-        };
-        let muted = self.cx.look.theme.muted;
-        Hover::new(dots(faded(muted, 0.5)), dots(muted)).into()
+    /// A role's lock, with why in its tooltip.
+    fn role_lock(self, lock: Option<RoleLock>) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        tooltip(
+            self.cx.look.glyph(Icon::Lock, 16, theme.muted),
+            controls::tip(theme, lock_text(lock)),
+            tooltip::Position::Top,
+        )
+        .into()
     }
 
-    /// A role's mark: its icon, its emoji, or its colour's dot.
+    /// A role's More button on `ground`, with its menu under it while it's
+    /// open; `moves` as [`View::role_menu`] has it.
+    pub(super) fn more_button(
+        self,
+        role: &'a RoleDetail,
+        lock: Option<RoleLock>,
+        moves: Option<((usize, usize, usize), bool)>,
+        open: bool,
+        spot: Spot,
+        ground: iced::Color,
+    ) -> Element<'a, Message> {
+        let button = self
+            .cx
+            .look
+            .icon_button(
+                Icon::Ellipsis,
+                // Its tip would cover the menu it opens.
+                if open { "" } else { tr("More") },
+                Some(local(Event::More(Some((role.id.clone(), spot))))),
+            )
+            .size(BUTTON, GLYPH)
+            .fill(ground)
+            .radius(BUTTON / 2.0);
+        let menu = open.then(|| self.role_menu(role, lock, moves));
+        Popover::new(button, menu, Side::Below)
+            .width(Width::Own(MORE))
+            .right()
+            .gap(4.0)
+            .outside(local(Event::More(None)))
+            .into()
+    }
+
+    /// The roles beside the editor, @everyone last, the open one lit: Back
+    /// and Create Role over them, each with its colour's dot and its lock,
+    /// and More's menu on a right click.
+    pub(super) fn role_side(
+        self,
+        page: &'a RolesPage,
+        open: &RoleDetail,
+        rules: &RoleRules,
+        ready: bool,
+        screen: &'a Screen,
+    ) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let (rest, ink) = (theme.secondary, theme.text);
+        let back = button(
+            row![
+                self.cx.look.glyph(Icon::ArrowLeft, 20, rest),
+                text(tr("Back")).size(16).font(SEMIBOLD)
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding(0)
+        .on_press(input(RoleInput::Open(None)))
+        .style(controls::ink_style(rest, ink));
+        let back = key_button(
+            tr("Back"),
+            theme.accent,
+            4.0,
+            Some(input(RoleInput::Open(None))),
+            back,
+        );
+        let create = self
+            .cx
+            .look
+            .icon_button(
+                Icon::Plus,
+                tr("Create Role"),
+                ready.then(|| input(RoleInput::Create)),
+            )
+            .size(28.0, 20)
+            .ink(ink);
+        let roles = page
+            .order
+            .iter()
+            .filter_map(|id| page.role(id))
+            .chain(page.everyone());
+        let list = column(roles.map(|role| {
+            let fill = role_fill(role.color, role.secondary_color, role.tertiary_color);
+            let mut line = row![
+                container(Space::new())
+                    .width(SIDE_DOT)
+                    .height(SIDE_DOT)
+                    .style(move |_| container::Style {
+                        background: Some(fill),
+                        border: crate::style::round(SIDE_DOT / 2.0),
+                        ..Default::default()
+                    })
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center);
+            let lock = rules.lock(&role.id, role.position);
+            if lock.is_some() {
+                line = line.push(self.role_lock(lock));
+            }
+            line = line.push(
+                elide(role.name.as_str())
+                    .size(14)
+                    .font(MEDIUM)
+                    .color(theme.text),
+            );
+            let lit = role.id == open.id;
+            let pick = (!lit).then(|| input(RoleInput::Open(Some(role.id.clone()))));
+            let face = button(line.height(Length::Fill))
+                .padding([0, 8])
+                .width(Length::Fill)
+                .height(SIDE_ROW)
+                .on_press_maybe(pick.clone())
+                .style(controls::lit_style(
+                    lit.then_some(theme.active),
+                    if lit { theme.active } else { theme.hover },
+                    6.0,
+                ));
+            let face = key_button(role.name.as_str(), theme.accent, 6.0, pick, face);
+            if page.is_everyone(&role.id) {
+                return face;
+            }
+            let menu = screen
+                .roles
+                .more_at(&role.id, Spot::Side)
+                .then(|| self.role_menu(role, lock, None));
+            let press = local(Event::More(Some((role.id.clone(), Spot::Side))));
+            Popover::new(
+                RightPress::new(face, move |_| press.clone()),
+                menu,
+                Side::Below,
+            )
+            .width(Width::Own(MORE))
+            .gap(4.0)
+            .outside(local(Event::More(None)))
+            .into()
+        }));
+        column![
+            row![back, Space::new().width(Length::Fill), create].align_y(Alignment::Center),
+            scroll_view(list).height(Length::Fill),
+        ]
+        .spacing(12)
+        .width(SIDE)
+        .height(Length::Fill)
+        .into()
+    }
+
+    /// A row's handle to drag it by, at its start: two columns of three
+    /// dots.
+    fn handle(self) -> Element<'a, Message> {
+        let ink = self.cx.look.theme.muted;
+        let dot = move || {
+            container(Space::new())
+                .width(HANDLE_DOT)
+                .height(HANDLE_DOT)
+                .style(move |_| rounded(ink, HANDLE_DOT / 2.0))
+        };
+        let three = || column![dot(), dot(), dot()].spacing(HANDLE_DOT);
+        container(row![three(), three()].spacing(HANDLE_DOT))
+            .padding(Padding {
+                left: 4.0 + 2.0 * HANDLE_DOT,
+                ..Padding::ZERO
+            })
+            .width(HANDLE + 4.0)
+            .height(ROW - 1.0)
+            .align_y(Alignment::Center)
+            .into()
+    }
+
+    /// A role's mark: its icon, its emoji, or Discord's shield in its colour.
     pub(super) fn role_mark(self, role: &RoleDetail) -> Element<'a, Message> {
         if let Some(handle) = role
             .icon
@@ -334,87 +480,106 @@ impl<'a> View<'a> {
             return Pic::square(handle, MARK).into();
         }
         if let Some(emoji) = &role.unicode_emoji {
-            return container(text(emoji.clone()).size(16)).center(MARK).into();
+            return container(text(emoji.clone()).size(20)).center(MARK).into();
         }
-        let fill = super::role_fill(role.color, role.secondary_color, role.tertiary_color);
-        container(
-            container(Space::new())
-                .width(DOT)
-                .height(DOT)
-                .style(move |_| container::Style {
-                    background: Some(fill),
-                    border: crate::style::round(DOT / 2.0),
-                    ..Default::default()
-                }),
-        )
-        .center(MARK)
-        .into()
+        self.cx
+            .look
+            .glyph(Icon::ShieldUser, MARK as u32, role_colour(role.color))
+            .into()
     }
 
-    /// A role's More menu: Move Up, Move Down, Duplicate Role, View Server
-    /// As Role, Delete.
+    /// A role's More menu: Duplicate Role, View Server As Role, Copy Role
+    /// ID, Move Up and Move Down where `moves` has its place in the list and
+    /// whether it may move, and Delete. What a locked or a managed role
+    /// can't do isn't offered.
     pub(super) fn role_menu(
         self,
         role: &'a RoleDetail,
-        (index, count, first_movable): (usize, usize, usize),
-        movable: bool,
+        lock: Option<RoleLock>,
+        moves: Option<((usize, usize, usize), bool)>,
     ) -> Element<'a, Message> {
-        let item = |label: &'static str, danger: bool, enabled: bool| Item {
-            picture: None,
-            label: label.into(),
-            icon: None,
-            danger,
-            slot: false,
-            disabled: !enabled,
-            subtitle: None,
-            check: Check::None,
-        };
+        let look = self.cx.look;
+        let theme = look.theme;
+        let item =
+            |label: &'static str, icon: Icon, danger: bool, enabled: bool, press: Message| {
+                look.menu_item(
+                    Item {
+                        picture: None,
+                        label: label.into(),
+                        icon: Some(icon),
+                        danger,
+                        slot: true,
+                        disabled: !enabled,
+                        subtitle: None,
+                        check: Check::None,
+                    },
+                    Light::Pointer,
+                    press,
+                )
+            };
         let id = || role.id.clone();
-        let rows = column![
-            self.cx.look.menu_item(
-                item(
-                    backcord_iced_kit::i18n::tr("Move Up"),
-                    false,
-                    movable && index > first_movable
-                ),
-                Light::Pointer,
-                local(Event::Moved(index, index.saturating_sub(1))),
-            ),
-            self.cx.look.menu_item(
-                item(
-                    backcord_iced_kit::i18n::tr("Move Down"),
-                    false,
-                    movable && index + 1 < count
-                ),
-                Light::Pointer,
-                local(Event::Moved(index, index + 1)),
-            ),
-            self.cx.look.menu_item(
-                item(backcord_iced_kit::i18n::tr("Duplicate Role"), false, true),
-                Light::Pointer,
+        let own = lock.is_none() && role.managed.is_none();
+        let mut rows = column![].spacing(2);
+        if own {
+            rows = rows.push(item(
+                tr("Duplicate Role"),
+                Icon::Copy,
+                false,
+                true,
                 input(RoleInput::Duplicate(id())),
-            ),
-            self.cx.look.menu_item(
-                item(
-                    backcord_iced_kit::i18n::tr("View Server As Role"),
-                    false,
-                    true
-                ),
-                Light::Pointer,
+            ));
+        }
+        rows = rows
+            .push(item(
+                tr("View Server As Role"),
+                Icon::Eye,
+                false,
+                true,
                 input(RoleInput::ViewAs(id())),
-            ),
-            self.cx.look.menu_item(
-                item(backcord_iced_kit::i18n::tr("Delete"), true, true),
-                Light::Pointer,
+            ))
+            .push(item(
+                if self.s.copied.as_deref() == Some(role.id.as_str()) {
+                    tr("Copied!")
+                } else {
+                    tr("Copy Role ID")
+                },
+                Icon::Id,
+                false,
+                true,
+                local(Event::CopyId(id())),
+            ));
+        if let Some(((index, count, first_movable), true)) = moves {
+            rows = rows
+                .push(controls::menu_separator(theme))
+                .push(item(
+                    tr("Move Up"),
+                    Icon::ChevronUp,
+                    false,
+                    index > first_movable,
+                    local(Event::Moved(index, index.saturating_sub(1))),
+                ))
+                .push(item(
+                    tr("Move Down"),
+                    Icon::ChevronDown,
+                    false,
+                    index + 1 < count,
+                    local(Event::Moved(index, index + 1)),
+                ));
+        }
+        if own {
+            rows = rows.push(controls::menu_separator(theme)).push(item(
+                tr("Delete"),
+                Icon::Trash,
+                true,
+                true,
                 input(RoleInput::Delete(id())),
-            ),
-        ]
-        .spacing(2);
+            ));
+        }
         iced::widget::opaque(
             container(rows)
                 .padding(6)
                 .width(MORE)
-                .style(controls::menu_panel(self.cx.look.theme)),
+                .style(controls::menu_panel(theme)),
         )
     }
 }

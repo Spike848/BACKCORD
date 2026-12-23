@@ -274,7 +274,8 @@ pub fn preset(id: u32) -> Option<&'static Preset> {
 
 /// Nitro Client Themes' preset, while it's on.
 pub fn nitro(prefs: &Prefs) -> Option<&'static Preset> {
-    if !is_on(prefs, Mq10::NitroThemes) {
+    // A color theme has its place.
+    if !is_on(prefs, Mq10::NitroThemes) || crate::colour_theme::on(prefs) {
         return None;
     }
     let chosen = match text_of(prefs, plugins::NITRO_PRESET) {
@@ -314,6 +315,8 @@ pub enum Event {
     /// The desktop's wallpaper and its time, looked up off the window's
     /// thread.
     WallFound(Option<(PathBuf, Option<SystemTime>)>),
+    /// The picture written or chosen, and when it last changed.
+    WallLooked(PathBuf, Option<SystemTime>),
     /// Controller Navigation: buttons just pressed, as XInput's bits.
     Pad(u16),
 }
@@ -339,6 +342,9 @@ fn keep_wall(colour: Option<u32>) {
 
 /// Whether one that changes the window's colours is on.
 fn tints(prefs: &Prefs) -> bool {
+    if crate::colour_theme::on(prefs) {
+        return false;
+    }
     [
         Mq10::NitroThemes,
         Mq10::WallpaperColours,
@@ -599,7 +605,7 @@ pub fn tonal(theme: Theme, seed: u32) -> Theme {
 /// Window Material's grounds, how solid, while it's on and the window was
 /// made see-through (else nothing would show through them).
 fn material_solid(prefs: &Prefs) -> Option<f32> {
-    if !is_on(prefs, Mq10::WindowMaterial) || !made_clear() {
+    if !is_on(prefs, Mq10::WindowMaterial) || !made_clear() || crate::colour_theme::on(prefs) {
         return None;
     }
     let percent: f32 = text_of(prefs, plugins::MATERIAL_SOLID)
@@ -953,12 +959,13 @@ pub fn glass_theme(themes: &Themes, id: &str) -> bool {
 
 /// Black Glass's grounds are glass now: the theme `id` is it, the window
 /// was made see-through, Window Material is off (its own grounds win),
-/// and no picture of Appearance's covers the window.
+/// and no picture or color theme of Appearance's covers the window.
 pub fn glass_shown(app: &App, id: &str) -> bool {
     let prefs = &app.layout.prefs;
     made_clear()
         && material(prefs).is_none()
         && !picture_shown(prefs)
+        && !crate::colour_theme::on(prefs)
         && glass_theme(&app.themes, id)
 }
 
@@ -1269,8 +1276,18 @@ fn wall_look(app: &mut App, again: bool) -> Task<Message> {
     }
     app.mq10.wall_key = Some(key);
     if let Some(source) = wall_written(prefs) {
-        let modified = modified(&source);
-        return wall_ask(app, source, modified);
+        // Off the window's thread: it may be on a slow network share.
+        return Task::perform(
+            async move {
+                let path = source.clone();
+                let modified = tokio::task::spawn_blocking(move || modified(&path))
+                    .await
+                    .ok()
+                    .flatten();
+                (source, modified)
+            },
+            |(source, modified)| Message::Mq10(Event::WallLooked(source, modified)),
+        );
     }
     // The desktop's: gsettings runs off the window's thread.
     Task::perform(
@@ -1357,6 +1374,15 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 _ => Task::none(),
             }
         }
+        Event::WallLooked(source, modified) => {
+            let prefs = &app.layout.prefs;
+            if is_on(prefs, Mq10::WallpaperColours) && wall_written(prefs).as_ref() == Some(&source)
+            {
+                wall_ask(app, source, modified)
+            } else {
+                Task::none()
+            }
+        }
         Event::WallCame(source, colour) => {
             let current = app.mq10.wall_asked.as_ref().map(|(path, _)| path);
             if current == Some(&source)
@@ -1384,6 +1410,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
 /// What a controller's button does.
 fn pad_act(app: &mut App, act: crate::mq10_pad::Act) -> Task<Message> {
     use crate::mq10_pad::Act;
+    // App Lock leaves the call's own buttons.
+    if app.lock.locked && !matches!(act, Act::Mute | Act::Deafen | Act::Leave) {
+        return Task::none();
+    }
     match act {
         Act::Channel(down) => app.shortcut(Shortcut::Channel(down)),
         Act::Unread(down) => app.shortcut(Shortcut::Unread(down)),

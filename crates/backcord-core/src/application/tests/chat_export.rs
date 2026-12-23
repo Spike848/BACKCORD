@@ -133,6 +133,18 @@ fn export_chat_asks_how_then_counts_and_stops() {
 }
 
 #[test]
+fn an_export_stops_as_its_account_goes() {
+    let mut app = discord_server();
+    app.dispatch(Action::AskExportChat(GENERAL.into()));
+    assert!(started(&app.dispatch(Action::StartExportChat("x.txt".into()))).is_some());
+    assert!(app.stop_every_deletion().iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::StopExport { room })) if room == GENERAL
+    )));
+    assert!(app.state.exporting.is_none());
+}
+
+#[test]
 fn the_preview_exports_nothing() {
     let mut app = Application::default();
     app.dispatch(Action::Preview);

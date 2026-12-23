@@ -63,7 +63,9 @@ pub(super) fn open_popup(app: &mut App, popup: Popup) -> Task<Message> {
                 .dispatch(backcord_core::application::Action::Voice(Command::Devices));
             if popup == Popup::Input {
                 let microphone = app.client.state().voice.microphone.clone();
-                app.call.meter = Some(InputMeter::start(microphone.as_deref()));
+                app.call.meter = crate::hardening::mic_refused(app)
+                    .is_none()
+                    .then(|| InputMeter::start(microphone.as_deref()));
             }
             app.call.popup = Some(popup);
         }
@@ -147,10 +149,19 @@ pub fn close_popup(app: &mut App) {
     app.call.share_listing = None;
     app.call.board_menu = None;
     app.call.board_volume_open = false;
-    app.call.board_volume = None;
+    // Volumes still moving as it closes stay where they were heard last.
+    if let Some(value) = app.call.board_volume.take() {
+        app.client
+            .dispatch(backcord_core::application::Action::SoundboardVolume(
+                value as f32,
+            ));
+    }
+    device::keep_left_volume(app);
     app.call.hench_menu = None;
     app.call.listing = false;
     app.call.meter = None;
+    // A face held on Room mode's square is let go where it is.
+    room::room_event(app, room::RoomEvent::Drop);
     stop_mic_test(app);
 }
 
@@ -160,7 +171,8 @@ pub fn stop_mic_test(app: &mut App) {
     if app.call.mic_test.take().is_none() {
         return;
     }
-    if std::mem::take(&mut app.call.mic_test_deafened) && app.client.state().voice.deafened {
+    // Whether or not the backend has said the call is deafened yet.
+    if std::mem::take(&mut app.call.mic_test_deafened) && app.client.state().voice.active() {
         app.client
             .dispatch(backcord_core::application::Action::Voice(
                 backcord_core::voice::Command::Deafen(false),

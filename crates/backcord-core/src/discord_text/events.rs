@@ -270,7 +270,10 @@ fn event_form(draft: &EventDraft) -> Result<EventForm, String> {
         end: draft.end.map(iso),
         image: cover.and_then(|cover| cover.as_str().map(str::to_owned)),
         repeat: draft.repeat.into(),
-        day: {
+        // Without a day, the rule is left out.
+        day: if draft.keep_repeat {
+            None
+        } else {
             use chrono::TimeZone;
             chrono::Local
                 .timestamp_opt(draft.start, 0)
@@ -359,6 +362,13 @@ mod tests {
         assert_eq!(form.start, "2030-03-17T17:46:40Z");
         assert_eq!(form.end.as_deref(), Some("2030-03-17T18:46:40Z"));
         assert!(form.image.is_none());
+        assert!(form.day.is_some());
+        let kept = event_form(&EventDraft {
+            keep_repeat: true,
+            ..EventDraft::default()
+        })
+        .unwrap();
+        assert!(kept.body().get("recurrence_rule").is_none());
         let missing = event_form(&EventDraft {
             cover: Some("/nowhere/cover.png".into()),
             ..EventDraft::default()

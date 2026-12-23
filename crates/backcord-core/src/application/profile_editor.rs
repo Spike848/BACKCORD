@@ -63,6 +63,8 @@ pub struct Sent {
     pub name_style: Option<crate::chat::NameStyle>,
     pub typing_style: Option<TypingStyle>,
     pub tag: Option<Option<String>>,
+    /// The main profile's board as it was sent, when it changed.
+    pub board: Option<Vec<crate::chat::ProfileWidget>>,
     /// [`ProfileEditor::picture_edits`] then.
     pub picture_edits: u32,
 }
@@ -96,6 +98,16 @@ pub struct ProfileEditor {
     pub arranging: bool,
     /// How the last arranging went: none before one.
     pub arranged: Option<Result<(), String>>,
+    /// The last avatars, asked for when the avatar's menu opens, and the one
+    /// chosen to wear again, which stands before [`Self::avatar`].
+    pub recent_avatars: crate::chat::RecentAvatars,
+    pub recent_avatar: Option<crate::chat::RecentAvatar>,
+    /// The last avatar being taken off the list, by its id.
+    pub deleting_avatar: Option<String>,
+    /// The main profile's board as changed here: none while it's Discord's.
+    pub board: Option<Vec<crate::chat::ProfileWidget>>,
+    /// The games offered for the board, while its window is open.
+    pub board_games: BoardGames,
     /// A collectible chosen and not yet worn, which the preview wears: its
     /// kind, and its SKU or none to take that kind off.
     pub chosen: Option<(CollectibleKind, Option<String>)>,
@@ -180,6 +192,42 @@ impl ProfileEditor {
         ))]
     }
 
+    /// No answer can come any more: what it waited for ends, and what's
+    /// written stays, to save again.
+    fn stopped(&mut self) {
+        if self.loading()
+            || self.saving
+            || self.arranging
+            || self.reading.is_some()
+            || self.wearing.is_some()
+        {
+            self.error = Some(STOPPED.into());
+        }
+        self.saving = false;
+        self.arranging = false;
+        self.reading = None;
+        self.wearing = None;
+        self.refreshing = false;
+        self.rereading = false;
+        self.sent = None;
+        if self.wishlist == Wishlist::Loading {
+            self.wishlist = Wishlist::Failed;
+        }
+        if matches!(self.wardrobe, Wardrobe::Loading) {
+            self.wardrobe = Wardrobe::Failed(STOPPED.into());
+        }
+        if matches!(self.badges, crate::chat::OwnBadges::Loading) {
+            self.badges = crate::chat::OwnBadges::Failed(STOPPED.into());
+        }
+        if matches!(self.recent_avatars, crate::chat::RecentAvatars::Loading) {
+            self.recent_avatars = crate::chat::RecentAvatars::Failed(STOPPED.into());
+        }
+        self.deleting_avatar = None;
+        if self.board_games.waiting() {
+            self.board_games.found = Some(Err(STOPPED.into()));
+        }
+    }
+
     /// It edits the main profile, not one server's.
     pub fn main(&self) -> bool {
         self.server.is_none()
@@ -231,6 +279,9 @@ impl ProfileEditor {
     /// The avatar or banner as it would be saved: its address, a new one's
     /// preview, or neither when the fallback's shows.
     pub fn picture(&self, kind: ProfilePicture) -> (Option<&str>, Option<&Arc<Picture>>) {
+        if let (ProfilePicture::Avatar, Some(recent)) = (kind, &self.recent_avatar) {
+            return (Some(recent.picture.as_str()), None);
+        }
         let (edit, kept) = match kind {
             ProfilePicture::Avatar => (
                 &self.avatar,
@@ -392,6 +443,12 @@ impl ProfileEditor {
             // sends none.
             typing_style: (self.main() && self.typing_style != self.kept_typing)
                 .then(|| self.typing_style.clone()),
+            recent_avatar: self
+                .recent_avatar
+                .as_ref()
+                .filter(|_| self.main())
+                .map(|recent| recent.id.clone()),
+            board: self.board_changes(),
         };
         let some = change.name.is_some()
             || change.pronouns.is_some()
@@ -402,7 +459,9 @@ impl ProfileEditor {
             || change.theme.is_some()
             || change.primary_server.is_some()
             || change.name_style.is_some()
-            || change.typing_style.is_some();
+            || change.typing_style.is_some()
+            || change.recent_avatar.is_some()
+            || !change.board.is_empty();
         some.then_some(change)
     }
 }
@@ -499,6 +558,13 @@ impl Application {
                 server: Some(server),
             },
         ))]
+    }
+
+    /// The profile being edited waits for no answer any more.
+    pub(super) fn profile_editor_stopped(&mut self) {
+        if let Some(editor) = self.state.edited_profile() {
+            editor.stopped();
+        }
     }
 
     /// This account's Nitro, as `premium_type` gives it: 0 for none.
@@ -660,19 +726,18 @@ impl Application {
         editor.wear_error = None;
         self.state.profile_editor_changed();
         match chosen {
-            Some((CollectibleKind::Effect, Some(sku)))
-                if !self
-                    .state
-                    .profile_effects
-                    .iter()
-                    .any(|effect| effect.sku == sku) =>
-            {
-                vec![Effect::Backend(Command::Discord(
-                    DiscordCommand::ProfileEffect { sku },
-                ))]
+            Some((CollectibleKind::Effect, Some(sku))) => {
+                self.ask_profile_effect(sku).into_iter().collect()
             }
             _ => vec![],
         }
+    }
+
+    /// Asks for a profile effect's pictures, unless they're known.
+    fn ask_profile_effect(&self, sku: String) -> Option<Effect> {
+        let known = &self.state.profile_effects;
+        (!known.iter().any(|effect| effect.sku == sku))
+            .then(|| Effect::Backend(Command::Discord(DiscordCommand::ProfileEffect { sku })))
     }
 
     /// Wears a collectible this account owns, or takes its kind off, one at
@@ -771,6 +836,11 @@ impl Application {
         };
         let kept = sent.as_ref().filter(|sent| sent.saved);
         if kept.is_some_and(|sent| sent.picture_edits == editor.picture_edits) {
+            // The list has the new one once it's asked for again.
+            if editor.recent_avatar.is_some() || !matches!(editor.avatar, PictureEdit::Keep) {
+                editor.recent_avatars = crate::chat::RecentAvatars::Unasked;
+            }
+            editor.recent_avatar = None;
             editor.avatar = PictureEdit::Keep;
             editor.banner = PictureEdit::Keep;
         }
@@ -862,6 +932,19 @@ impl Application {
         if !refreshed && !reread && editor.wishlist == Wishlist::Loading {
             effects.extend(editor.ask_wishlist());
         }
+        // The effect worn comes by its SKU alone: its tile and the preview
+        // draw it.
+        let worn = self
+            .state
+            .profile_editor
+            .as_ref()
+            .filter(|editor| editor.main())
+            .and_then(|editor| editor.profile.as_ref())
+            .and_then(|profile| {
+                let effect = profile.fallback.effect.as_deref();
+                self.state.cosmetics.effect(effect).map(str::to_owned)
+            });
+        effects.extend(worn.and_then(|sku| self.ask_profile_effect(sku)));
         // Fast PFP: the picture downloaded for it goes in now.
         if let Some((kind, path, true)) = self.fast_picture.take() {
             effects.extend(self.pick_profile_picture(kind, path));
@@ -996,7 +1079,10 @@ impl Application {
             Ok(picked) => {
                 editor.picture_edits += 1;
                 match kind {
-                    ProfilePicture::Avatar => editor.avatar = PictureEdit::New(picked),
+                    ProfilePicture::Avatar => {
+                        editor.recent_avatar = None;
+                        editor.avatar = PictureEdit::New(picked);
+                    }
                     ProfilePicture::Banner => editor.banner = PictureEdit::New(picked),
                 }
             }
@@ -1025,7 +1111,10 @@ impl Application {
         };
         editor.picture_edits += 1;
         match kind {
-            ProfilePicture::Avatar => editor.avatar = edit,
+            ProfilePicture::Avatar => {
+                editor.recent_avatar = None;
+                editor.avatar = edit;
+            }
             ProfilePicture::Banner => editor.banner = edit,
         }
     }
@@ -1045,6 +1134,8 @@ impl Application {
         editor.reset_look();
         editor.typing_style.clone_from(&editor.kept_typing);
         editor.chosen_tag = None;
+        editor.recent_avatar = None;
+        editor.board = None;
         editor.avatar = PictureEdit::Keep;
         editor.banner = PictureEdit::Keep;
         editor.picture_edits += 1;
@@ -1096,6 +1187,7 @@ impl Application {
             name_style: editor.name_style(),
             typing_style: editor.typing_style.clone(),
             tag: editor.chosen_tag.clone(),
+            board: editor.board.clone(),
             picture_edits: editor.picture_edits,
         });
         vec![Effect::Backend(Command::Discord(
@@ -1116,7 +1208,11 @@ impl Application {
             .edited_profile()
             .filter(|editor| editor.saving && editor.server == server)
         else {
-            return vec![];
+            // A server's tag put on from its settings, with no editor open.
+            return match server {
+                None => self.server_tag_adopted(result),
+                Some(_) => vec![],
+            };
         };
         editor.saving = false;
         editor.refreshing = true;
@@ -1140,6 +1236,16 @@ impl Application {
                     sent.pronouns.trim().clone_into(&mut profile.pronouns);
                     sent.bio.trim().clone_into(&mut profile.bio);
                     profile.accent = parse_colour(&sent.colour).ok().flatten();
+                    // Its games have their names and pictures already.
+                    if let Some(board) = &sent.board {
+                        profile.fallback.widgets.clone_from(board);
+                        profile.fallback.board_asked = true;
+                        profile.fallback.board_named = true;
+                    }
+                }
+                // One changed since stays a change.
+                if editor.board == sent.board {
+                    editor.board = None;
                 }
             }
             // A save is up to three requests, and those before the one that
@@ -1168,6 +1274,10 @@ impl Application {
 
 /// A bio's custom emoji with the address of its picture, which says whether
 /// it moves: Discord serves an animated emoji as a GIF, a still one as a PNG.
+#[cfg_attr(
+    not(feature = "discord"),
+    allow(unused_mut, reason = "only Discord fills it in")
+)]
 fn pictured(mut emoji: crate::chat::CustomEmoji) -> crate::chat::CustomEmoji {
     #[cfg(feature = "discord")]
     if emoji.picture.is_empty() {

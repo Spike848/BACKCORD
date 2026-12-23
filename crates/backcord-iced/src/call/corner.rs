@@ -302,11 +302,10 @@ pub fn corner_view(app: &App) -> Option<Element<'_, Message>> {
                 ..Default::default()
             }),
         pin(container(
-            text(title)
+            crate::elide::elide(title)
                 .size(14)
                 .font(BOLD)
                 .color(Color::WHITE)
-                .wrapping(text::Wrapping::None)
         )
         .width(width - 72.0)
         .height(24)
@@ -419,7 +418,9 @@ pub fn stage_full_view(app: &App) -> Option<Element<'_, Message>> {
         theme,
         Some(Message::Call(Event::Full(false))),
     );
-    Some(iced::widget::stack![viewer, crate::call::stage::full_screen_controls(app, exit),].into())
+    let screen = iced::widget::stack![viewer, crate::call::stage::full_screen_controls(app, exit)];
+    let away = crate::call::stage::controls_away(app);
+    Some(crate::call::awake::Rest::new(screen, away).into())
 }
 
 /// A message's video full screen: its name, Save and Exit full screen

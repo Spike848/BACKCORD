@@ -300,13 +300,18 @@ impl<M> Widget<M, Theme, Renderer> for Frost<'_, M> {
         if self.kind == Kind::Area {
             AREA.set(Some(layout.bounds()));
         }
+        // A layer's clip replaces the one around it, so both keep to what
+        // shows of a panel in a list that scrolls (a long menu).
+        let within = layout.bounds().intersection(viewport);
         let mut veil = None;
-        iced::advanced::Renderer::with_layer(renderer, layout.bounds(), |renderer| {
-            veil = self.draw_glass(tree, renderer, layout);
-        });
+        if let Some(within) = within {
+            iced::advanced::Renderer::with_layer(renderer, within, |renderer| {
+                veil = self.draw_glass(tree, renderer, layout);
+            });
+        }
         // The veil over the glass, in a layer of its own for the same reason.
-        if let Some(veil) = veil.filter(|veil| veil.a > 0.0) {
-            iced::advanced::Renderer::with_layer(renderer, layout.bounds(), |renderer| {
+        if let (Some(within), Some(veil)) = (within, veil.filter(|veil| veil.a > 0.0)) {
+            iced::advanced::Renderer::with_layer(renderer, within, |renderer| {
                 iced::advanced::Renderer::fill_quad(
                     renderer,
                     renderer::Quad {

@@ -75,6 +75,8 @@ pub struct Shell {
     /// The window, while open.
     pub window: Option<window::Id>,
     pub focused: bool,
+    /// Whether the system was told the window shows ([`App::follow_shown`]).
+    pub told_shown: bool,
     /// The window is minimized: open, but nothing of it shows, so what
     /// only redraws it (clocks, moving icons) waits. Windows says so with a
     /// size of nothing.
@@ -103,6 +105,8 @@ pub struct Shell {
     /// The conversations whose messages notified, and whether they've been
     /// seen unread since: once read, their notifications go.
     pub notified: Vec<(String, bool)>,
+    /// The calls whose notification shows, which goes as they stop ringing.
+    pub rung: Vec<String>,
     /// Hands the desktop's words to the window's event loop.
     pub tell: Option<Tell>,
     /// A Discord link handed to this start or a later one, kept until
@@ -127,10 +131,26 @@ pub struct Shell {
     pub own_title_bar: bool,
     /// That the GPU failed to start, until the banner is dismissed.
     pub gpu_notice: bool,
+    /// What became of a `layout.json` that didn't read, until the banner is
+    /// dismissed.
+    pub settings_notice: Option<crate::layout::Recovered>,
+    /// When the GPU was lost lately ([`crate::app::App::gpu_lost`]).
+    pub gpu_losses: Vec<std::time::Instant>,
+    /// The windows closed as the GPU was lost, until a graphics card is
+    /// there to open them again on.
+    pub lost: Option<Lost>,
+    /// How the window being made again after that was, till it's open.
+    pub back: Option<Back>,
     /// The last start's crash report, while its banner shows.
     pub crash_report: Option<std::path::PathBuf>,
-    /// The in-app notifications' cards showing.
+    /// The in-app notifications' cards showing, and when one was last read
+    /// aloud.
     pub notices: crate::notices::Notices,
+    pub spoke: Option<std::time::Instant>,
+    /// What the taskbar's menu was last made from (`jump_list.rs`).
+    pub jump: Option<crate::jump_list::Made>,
+    /// The conversation a screen reader was last told of.
+    pub told_place: Option<String>,
     /// Since when this account has been alone in its call, by the count
     /// of the times it was, while Voice's "Leave when alone" is on.
     pub alone: Option<u64>,
@@ -170,6 +190,8 @@ pub enum Event {
     MonitorScaled(window::Id, Option<f32>),
     /// The banner that the GPU failed to start, dismissed.
     DismissGpuNotice,
+    /// The banner that the settings didn't read, dismissed.
+    DismissSettingsNotice,
     /// The banner that BACKCORD closed unexpectedly last time: its folder
     /// opened, its report copied, or it dismissed.
     CrashReport(CrashReport),
@@ -182,11 +204,173 @@ pub enum Event {
     Zoom(keyboard::Key, key::Physical),
     /// Ctrl and the wheel.
     ZoomStep(zoom::Step),
+    /// Accessibility's Automatic: the zoom follows the system's text size
+    /// again.
+    ZoomAutomatic,
+    /// Settings' test notification, and Windows' settings for them.
+    TestNotification,
+    NotificationSettings,
     /// Ctrl+R: BACKCORD starts again, as Discord's client reloads.
     Restart,
+    /// The windows close, a moment after the GPU was lost ([`App::gpu_lost`]),
+    /// and once they have, these open again.
+    CloseLost,
+    OpenLost,
+    /// The window was minimized a while ago, as it took its size of this
+    /// count: if it still is, its renderer gives back its pictures.
+    LongMinimized(u32),
+}
+
+/// The windows that were open as the GPU was lost.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Lost {
+    pub main: bool,
+    pub minimized: bool,
+    pub focused: bool,
+    pub pip: bool,
+    /// The videos popped out of the call, which stay on top, and their
+    /// windows' sizes.
+    pub popouts: Vec<(String, bool, Size)>,
+}
+
+/// How a window made again was: it comes back the same, and never over what
+/// the person does meanwhile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Back {
+    pub minimized: bool,
+    pub focused: bool,
+}
+
+/// How long the graphics card is waited for once the windows closed: a
+/// driver being updated is gone for some seconds. After that BACKCORD
+/// starts again on the CPU, as the GPU failed to start.
+const CARD_BACK: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How long the window is minimized before its renderer gives back its
+/// pictures: one brought back sooner shows at once.
+const LONG_MINIMIZED: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How long after the GPU was lost the windows close: a driver that only
+/// reset is back by then.
+const DRIVER_BACK: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Losing the GPU this many times within this long, BACKCORD starts again
+/// on the CPU.
+const LOSSES: usize = 3;
+const LOSSES_WITHIN: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// Ends once a graphics card is there to draw on, or [`CARD_BACK`] has
+/// passed. On a thread of its own, which quitting doesn't wait for.
+fn wait_for_card() -> Task<Message> {
+    let (sender, back) = tokio::sync::oneshot::channel();
+    let looking = std::thread::Builder::new()
+        .name("backcord-gpu-back".to_owned())
+        .spawn(move || {
+            let there = iced_wgpu::wait_for_card(CARD_BACK);
+            if !there {
+                tracing::error!("no graphics card came back after the GPU was lost");
+            }
+            sender.send(there).ok();
+        });
+    if let Err(error) = looking {
+        tracing::warn!(%error, "could not wait for the graphics card");
+    }
+    // The thread not started, its sender is gone, and this ends at once.
+    Task::perform(back, |_| ()).discard()
 }
 
 impl App {
+    /// The graphics card's driver reset or was updated, and what the
+    /// windows draw with is gone. They're made again once the card is back,
+    /// on a new one, in the same process: a call goes on, and drafts and
+    /// Settings stay. Lost again and again, BACKCORD starts again on the
+    /// CPU.
+    fn gpu_lost(&mut self) -> Task<Message> {
+        let now = std::time::Instant::now();
+        let losses = &mut self.shell.gpu_losses;
+        losses.retain(|lost| now.duration_since(*lost) < LOSSES_WITHIN);
+        losses.push(now);
+        if losses.len() >= LOSSES {
+            tracing::error!("the GPU was lost again and again; starting again on the CPU");
+            crate::exit_for(crate::Exit::UseSoftware(
+                "the graphics card's driver kept resetting".to_owned(),
+            ));
+            return self.quit();
+        }
+        tracing::warn!("the GPU was lost; making the windows again");
+        after(DRIVER_BACK, Message::Shell(Event::CloseLost))
+    }
+
+    /// Closes every window, as iced lets go of the GPU only once none is
+    /// open and Direct3D 12 makes no other while it's held, then waits for
+    /// the card and opens the same again. What the core does goes on.
+    fn close_lost(&mut self) -> Task<Message> {
+        let lost = Lost {
+            main: self.shell.window.is_some(),
+            minimized: self.shell.minimized,
+            focused: self.shell.focused,
+            pip: self.playback.pip.is_some(),
+            popouts: self
+                .call
+                .popouts
+                .iter()
+                .map(|popout| (popout.key.clone(), popout.on_top, popout.size))
+                .collect(),
+        };
+        let any = lost.main || lost.pip || !lost.popouts.is_empty() || self.overlay.id.is_some();
+        let minimized = lost.minimized;
+        self.shell.lost = Some(lost);
+        let mut closing: Vec<Task<Message>> = std::mem::take(&mut self.call.popouts)
+            .into_iter()
+            .map(|popout| popout.id)
+            .chain(self.playback.pip.take().map(|pip| pip.id))
+            .chain(self.overlay.id.take())
+            .map(window::close)
+            .collect();
+        self.overlay = self.overlay.fresh();
+        // Minimized, its frame is nothing: the size it had stays.
+        let size = self.shell.size;
+        closing.push(self.drop_window_keeping(crate::app::Keep { settings: true }));
+        if minimized {
+            self.shell.size = size;
+        }
+        let card = if any { wait_for_card() } else { Task::none() };
+        Task::batch(closing)
+            .chain(card)
+            .chain(Task::done(Message::Shell(Event::OpenLost)))
+    }
+
+    /// Opens the windows [`App::close_lost`] closed.
+    fn open_lost(&mut self) -> Task<Message> {
+        let Some(lost) = self.shell.lost.take() else {
+            return Task::none();
+        };
+        let mut opening = Vec::new();
+        if lost.main {
+            self.shell.back = Some(Back {
+                minimized: lost.minimized,
+                focused: lost.focused,
+            });
+            opening.push(self.open_window());
+        }
+        for (key, on_top, size) in lost.popouts {
+            let open = crate::call::popout::pop_out_at(self, key, size);
+            let id = self.call.popouts.last().map(|popout| popout.id);
+            // Once it's there: iced drops what's asked of a window it
+            // hasn't made yet.
+            opening.push(match id.filter(|_| on_top) {
+                Some(id) => open.chain(crate::call::popout::stay_on_top(self, id, true)),
+                None => open,
+            });
+        }
+        if lost.pip {
+            opening.push(crate::pip::open(self));
+        }
+        // The overlay comes back with it, as it's wanted.
+        opening.push(self.sync());
+        Task::batch(opening)
+    }
+
     /// Whether the window shows: open (not in the tray) and not minimized.
     /// What only redraws it ticks only then.
     pub fn window_shows(&self) -> bool {
@@ -207,14 +391,22 @@ impl App {
             self.shell.tray = desktop.tray(tell.clone());
             self.shell.notifier = desktop.notifier(self.client.root(), tell.clone());
         }
+        let lost = tell.clone();
+        iced_wgpu::on_device_lost(move || lost(Heard::GpuLost));
         self.shell.tell = Some(tell);
-        self.shell.pending_link = start.link;
+        // The taskbar's menu asked a BACKCORD that wasn't running: it only
+        // opens.
+        self.shell.pending_link = start
+            .link
+            .filter(|link| !link.starts_with(desktop::JUMP_LINK));
         let mq11_action = crate::mq11::take_start_action(self);
         self.shell.gpu_notice = start.gpu_failed;
+        self.shell.settings_notice = crate::layout::take_recovered(self.client.root());
         self.shell.crash_report = start.crash_report;
         self.shell.fixed_size = start.fixed_size;
         self.place_as_kept();
         let chat_window = crate::chatwin::start_child(self);
+        crate::uploads::tidy_all();
         self.show_tray();
         // Once at start with the check on.
         if self.layout.prefs.checks_updates() {
@@ -255,7 +447,7 @@ impl App {
             Event::Opened(id) => self.opened(id),
             Event::CloseRequested(id) if self.shell.window == Some(id) => self.close_requested(),
             Event::CloseRequested(id) if crate::call::popout::is_popout(self, id) => {
-                crate::call::popout::pop_in(self)
+                crate::call::popout::pop_in(self, id)
             }
             Event::CloseRequested(id) if crate::pip::is_pip(self, id) => crate::pip::close(self),
             Event::CloseRequested(id) if crate::overlay::is_overlay(self, id) => {
@@ -283,7 +475,11 @@ impl App {
                     Task::none()
                 };
                 if focused {
-                    return Task::batch([level, window::request_user_attention(id, None)]);
+                    return Task::batch([
+                        level,
+                        self.system_changed(),
+                        window::request_user_attention(id, None),
+                    ]);
                 }
                 level
             }
@@ -307,6 +503,10 @@ impl App {
             }
             Event::DismissGpuNotice => {
                 self.shell.gpu_notice = false;
+                Task::none()
+            }
+            Event::DismissSettingsNotice => {
+                self.shell.settings_notice = None;
                 Task::none()
             }
             Event::CrashReport(act) => crate::banners::crash_report(self, act),
@@ -342,7 +542,13 @@ impl App {
                 Task::none()
             }
             Event::Scaled(id, scale) => {
-                if self.shell.window == Some(id) && self.shell.display_scale != Some(scale) {
+                if self.shell.window != Some(id) {
+                    if crate::pip::is_pip(self, id) {
+                        crate::pip::rescaled(self, scale);
+                    } else {
+                        crate::call::popout::rescaled(self, id, scale);
+                    }
+                } else if self.shell.display_scale != Some(scale) {
                     self.shell.display_scale = Some(scale);
                     // Frames are made at the window's pixels.
                     crate::call::stage::place_videos(self);
@@ -376,7 +582,7 @@ impl App {
                 Task::none()
             }
             Event::ResizedIn(id, size) if crate::call::popout::is_popout(self, id) => {
-                crate::call::popout::resized(self, size);
+                crate::call::popout::resized(self, id, size);
                 Task::none()
             }
             Event::ResizedIn(id, size) if crate::pip::is_pip(self, id) => {
@@ -384,13 +590,30 @@ impl App {
                 Task::none()
             }
             Event::ResizedIn(id, _) if crate::overlay::is_overlay(self, id) => Task::none(),
+            // Another window's, closed by now.
+            Event::ResizedIn(id, _) if self.shell.window.is_some_and(|main| main != id) => {
+                Task::none()
+            }
             Event::ResizedIn(_, size) => self.shell_event(Event::Resized(size)),
             Event::Resized(size) => {
-                self.shell.minimized = size.width < 1.0 || size.height < 1.0;
+                let minimized = size.width < 1.0 || size.height < 1.0;
+                let newly = minimized && !self.shell.minimized;
+                if newly {
+                    // Minimized a while, it hands back what it freed.
+                    backcord_core::memory::free_unused(std::time::Duration::from_secs(5));
+                }
+                self.shell.minimized = minimized;
                 self.shell.frame = size;
                 self.shell.sized = self.shell.sized.wrapping_add(1);
                 self.fit_zoom();
+                let long = if newly && crate::renderer::gpu() {
+                    let sized = self.shell.sized;
+                    after(LONG_MINIMIZED, Message::Shell(Event::LongMinimized(sized)))
+                } else {
+                    Task::none()
+                };
                 Task::batch([
+                    long,
                     crate::window_bar::read_window_state(self),
                     self.refit(),
                     crate::mq10::after_resize(self),
@@ -398,11 +621,34 @@ impl App {
             }
             Event::Zoom(key, physical) => self.zoom_key(&key, physical).unwrap_or_else(Task::none),
             Event::ZoomStep(step) => self.zoom_step(step),
+            Event::ZoomAutomatic => self.zoom_automatic(),
+            Event::TestNotification => {
+                self.test_notification();
+                Task::none()
+            }
+            Event::NotificationSettings => {
+                crate::browser::open_notification_settings();
+                Task::none()
+            }
             Event::Restart => {
                 crate::exit_for(crate::Exit::Restart);
                 self.quit()
             }
+            Event::CloseLost => self.close_lost(),
+            Event::OpenLost => self.open_lost(),
+            Event::LongMinimized(sized) => match self.shell.window {
+                // Its picture asked for while it has no pixels, which the
+                // vendored renderer takes for giving back what it holds.
+                Some(id) if self.long_minimized(sized) => window::screenshot(id).discard(),
+                _ => Task::none(),
+            },
         }
+    }
+
+    /// Whether the window has stayed minimized since it took its size of
+    /// this count.
+    pub(crate) fn long_minimized(&self, sized: u32) -> bool {
+        self.shell.minimized && self.shell.sized == sized
     }
 
     /// The window took the focus or lost it, or there's no window to have
@@ -423,11 +669,25 @@ impl App {
         }
     }
 
+    /// Keeps Windows from slowing BACKCORD down while its window shows, in
+    /// front or not, and lets it once nobody sees it.
+    pub(crate) fn follow_shown(&mut self) {
+        let shown = self.window_shows();
+        if std::mem::replace(&mut self.shell.told_shown, shown) != shown {
+            backcord_core::mr1_quiet::window_shown(shown);
+            if shown {
+                crate::mr1::window_back(self);
+            }
+        }
+        // Told each time, as a start to the tray shows no window first.
+        backcord_core::backcord_discord::service::set_window_hidden(!shown);
+    }
+
     /// Whether someone reads the open conversation: its newest message is in
     /// view and the window is in front. A message that comes while this is
     /// false stays unread.
     pub(crate) fn reads(&self) -> bool {
-        self.timeline.at_end && self.shell.focused
+        self.timeline.at_end && self.shell.focused && !self.lock.locked
     }
 
     /// The first window opens as the last one was left: at its size and
@@ -513,14 +773,77 @@ impl App {
         )
     }
 
+    /// A window's pixels to the app's units, as [`App::device_scale`], for
+    /// one on a display of scale `own`: a video popped out, or Picture in
+    /// Picture. Until it's told, the main window's.
+    pub(crate) fn scale_in(&self, own: Option<f32>) -> f32 {
+        own.map_or_else(|| self.device_scale(), |own| own * self.window_factor())
+    }
+
+    /// Asks for the scale factor of the display window `id` is on.
+    pub(crate) fn read_scale(id: window::Id) -> Task<Message> {
+        window::scale_factor(id).map(move |scale| Message::Shell(Event::Scaled(id, scale)))
+    }
+
     /// The window's pixels to the app's units: the display's scale times
     /// the zoom, which iced draws at.
     pub fn device_scale(&self) -> f32 {
         self.base_scale() * self.shell.zoom
     }
 
+    /// The system's settings may be others now: its light or dark apps,
+    /// animations, contrast theme and text size are asked for again, and
+    /// followed where the person chose nothing here.
+    fn system_changed(&mut self) -> Task<Message> {
+        crate::system_theme::follow(self);
+        if !crate::access::reread() {
+            return Task::none();
+        }
+        crate::access::apply(&self.layout.prefs);
+        let zoomed = if self.layout.zoom.is_none() {
+            self.zoom_to(crate::access::system_zoom())
+        } else {
+            Task::none()
+        };
+        Task::batch([zoomed, self.changed(crate::ctx::Pref::Theme)])
+    }
+
+    /// Tells a screen reader which conversation opened, as the window's
+    /// controls can't tell it themselves.
+    fn tell_place(&mut self) {
+        let state = self.client.state();
+        if self.shell.told_place == state.selected {
+            return;
+        }
+        self.shell.told_place.clone_from(&state.selected);
+        let desktop = desktop::desktop();
+        if !self.shell.focused || self.lock.locked || !desktop.reader_listens() {
+            return;
+        }
+        let place = state
+            .selected
+            .as_deref()
+            .and_then(|id| crate::jump_list::place(state, id));
+        match place {
+            Some((name, Some(server))) => desktop.tell_reader(&format!("{name}, {server}"), true),
+            Some((name, None)) => desktop.tell_reader(&name, true),
+            None => {}
+        }
+    }
+
     fn heard(&mut self, heard: Heard) -> Task<Message> {
+        let heard = if self.lock.locked {
+            match crate::app_lock::heard(heard) {
+                Some(heard) => heard,
+                None => return Task::none(),
+            }
+        } else {
+            heard
+        };
         match heard {
+            Heard::System => self.system_changed(),
+            Heard::Left => crate::app_lock::left(self),
+            Heard::GpuLost => self.gpu_lost(),
             Heard::Tray(TrayChoice::Open) => {
                 self.shell.token = desktop::desktop().tray_token();
                 self.open_window()
@@ -556,6 +879,13 @@ impl App {
                     self.update(Message::Settings(crate::settings::Event::Reopen)),
                 ])
             }
+            Heard::Tray(TrayChoice::Updates) => {
+                self.shell.token = desktop::desktop().tray_token();
+                let open = self.open_window();
+                let about = crate::updates::open_about(self);
+                crate::updates::look_for_updates(self, false);
+                Task::batch([open, about])
+            }
             Heard::Tray(TrayChoice::Available) => {
                 let available = self
                     .shell
@@ -577,7 +907,7 @@ impl App {
                 }
                 // A relationship alert about no conversation only shows
                 // the window.
-                if room.is_empty() {
+                if room.is_empty() || room == crate::app_lock::ROOM {
                     return open;
                 }
                 let closed = self.close_settings();
@@ -631,6 +961,15 @@ impl App {
             }
             Heard::Launched {
                 link: Some(link), ..
+            } if link.starts_with(desktop::JUMP_LINK) => {
+                // The taskbar's menu, as the tray's.
+                match desktop::jump_choice(&link[desktop::JUMP_LINK.len()..]) {
+                    Some(choice) => self.heard(Heard::Tray(choice)),
+                    None => Task::none(),
+                }
+            }
+            Heard::Launched {
+                link: Some(link), ..
             } if crate::mq11::is_action(&link) => {
                 // Command-Line Actions: a command, not a window to show.
                 crate::mq11::update(self, crate::mq11::Event::Run(link))
@@ -673,6 +1012,13 @@ impl App {
                 window::gain_focus(id),
                 self.activate(id, token),
             ]);
+        }
+        // The graphics card is waited for: opened now, it would find none.
+        if let Some(lost) = &mut self.shell.lost {
+            lost.main = true;
+            lost.minimized = false;
+            lost.focused = true;
+            return Task::none();
         }
         let (id, opened) = window::open(self.window_settings());
         self.shell.window = Some(id);
@@ -720,12 +1066,25 @@ impl App {
             return Task::none();
         }
         backcord_core::backcord_discord::startup::window_opened();
-        self.focus_changed(true);
+        crate::graphics::worked(self.client.root(), &mut self.layout.prefs);
+        // Made again as it was: minimized, or behind another app, it isn't
+        // what the person looks at.
+        let back = self.shell.back.take().unwrap_or(Back {
+            minimized: false,
+            focused: true,
+        });
+        self.focus_changed(back.focused && !back.minimized);
         // Made see-through for Black Glass: its grounds glass from now.
         crate::mq10::reshow_glass(self);
         crate::mq10::glass_log(self);
         let tell = self.shell.tell.clone();
+        // A window made again starts out in captures: Blackout Stream, still
+        // on, leaves it out again.
+        let hidden = self.capture_hidden();
         let decorate = window::run(id, move |window| {
+            if hidden {
+                desktop::desktop().hide_from_capture(window, true);
+            }
             if let Some(tell) = tell {
                 desktop::desktop().decorate(window, tell);
             }
@@ -734,7 +1093,11 @@ impl App {
         let token = self.shell.token.take();
         let mut tasks = vec![
             decorate,
-            self.activate(id, token),
+            if back.minimized {
+                Task::none()
+            } else {
+                self.activate(id, token)
+            },
             self.open_pending_link(),
             crate::window_bar::read_window_state(self),
             // Rounded as Appearance says; unset, left as the desktop draws it.
@@ -743,12 +1106,12 @@ impl App {
             } else {
                 Task::none()
             },
-            window::scale_factor(id).map(move |scale| Message::Shell(Event::Scaled(id, scale))),
+            Self::read_scale(id),
             crate::mq10::material_task(self),
             Self::read_monitor_scale(id),
         ];
         let maximize = self.shell.maximized.then(|| window::maximize(id, true));
-        tasks.push(match self.shell.position {
+        let placed = match self.shell.position {
             // Made hidden: put where the last one was, maximized on the
             // monitor that's on, and only then shown.
             Some(at) => window::run(id, move |window| {
@@ -759,8 +1122,16 @@ impl App {
             .chain(window::set_mode(id, window::Mode::Windowed))
             .chain(Self::read_place(id)),
             None => Task::batch([maximize.unwrap_or_else(Task::none), Self::read_place(id)]),
+        };
+        // Last, as maximizing or showing it brings it back.
+        tasks.push(if back.minimized {
+            placed.chain(window::minimize(id, true))
+        } else {
+            placed
         });
-        if crate::signin::workspace(self) && self.client.state().shows_text() {
+        if self.lock.locked {
+            tasks.push(iced::widget::operation::focus(crate::app_lock::FIELD));
+        } else if crate::signin::workspace(self) && self.client.state().shows_text() {
             tasks.push(iced::widget::operation::focus(crate::composer::COMPOSER));
         }
         // The call's videos show again.
@@ -832,6 +1203,7 @@ impl App {
         let Some(id) = self.shell.window.take() else {
             return Task::none();
         };
+        self.shell.back = None;
         // Maximized, the next takes the size this one would go back to.
         if !self.shell.maximized && !self.shell.full_screen {
             self.shell.size = Some(self.shell.frame);
@@ -851,6 +1223,7 @@ impl App {
     fn forget_window(&mut self, keep: crate::app::Keep) -> Task<Message> {
         use crate::slot::Why;
         self.focus_changed(false);
+        crate::widgets::ghost::forget();
         // Its web view is a window inside this one.
         crate::web_video::close(self);
         crate::playback::hide(self);
@@ -899,6 +1272,16 @@ impl App {
     /// looks at it.
     pub fn quit(&mut self) -> Task<Message> {
         self.shell.tray = None;
+        // A ringing call's notification would stay up with nothing to answer.
+        if let Some(notifier) = &self.shell.notifier {
+            for room in self.shell.rung.drain(..) {
+                notifier.rung(&room);
+            }
+        }
+        // A volume held as it quits stays where it was heard last.
+        self.win.menu = None;
+        crate::call::popups::person::keep_left_volume(self);
+        crate::call::popups::close_popup(self);
         // Undo Send: what it holds goes first, and has a moment to leave.
         if let Some(leaving) = crate::sendguard::quit(self) {
             return leaving;
@@ -920,13 +1303,12 @@ impl App {
         tray.show(desktop::TrayShown {
             // Enable Unread Message Badge off takes the tray's dot away too.
             unread: self.layout.prefs.unread_badge.unwrap_or(true)
-                && state.rooms.iter().any(|room| {
-                    room.mentions > 0 || (room.direct && !room.muted && room.unread > 0)
-                }),
+                && self.lists_seen.totals(state).marked,
             call: state.voice.active(),
             muted: self.account.shown_muted(join),
             deafened: self.account.shown_deafened(join),
             sounds_off: self.layout.prefs.disable_all_sounds,
+            updates: desktop::desktop().updates().is_some(),
             status: (state.discord_online && !state.preview && !cfg!(feature = "matrix"))
                 .then_some(match state.discord_presence.as_deref() {
                     Some("idle") => desktop::TrayStatus::Idle,
@@ -954,18 +1336,7 @@ impl App {
         if !self.layout.prefs.unread_badge.unwrap_or(true) {
             return 0;
         }
-        self.client
-            .state()
-            .rooms
-            .iter()
-            .map(|room| {
-                if room.direct && !room.muted {
-                    room.mentions.max(room.unread)
-                } else {
-                    room.mentions
-                }
-            })
-            .sum()
+        self.lists_seen.totals(self.client.state()).badge
     }
 
     /// Tells the desktop the taskbar's number when it changes.
@@ -985,6 +1356,8 @@ impl App {
     pub fn shell_sync(&mut self) -> Task<Message> {
         self.show_tray();
         self.show_badge();
+        crate::jump_list::sync(self);
+        self.tell_place();
         crate::sysplus_awake::sync(self);
         crate::mp6::voice_sync(self);
         crate::mq1::uploads_sync(self);
@@ -1001,8 +1374,12 @@ impl App {
             crate::mr3::sync(self),
         ];
         for alert in self.client.take_alerts() {
-            // App Lock: while shut, only that something came.
+            // App Lock: while shut, only that something came, unless its
+            // conversation's own window is in front and tells of it.
             let alert = if self.lock.locked {
+                if crate::chatwin::hushes(&alert) {
+                    continue;
+                }
                 crate::app_lock::hidden(alert)
             } else {
                 alert
@@ -1018,8 +1395,13 @@ impl App {
             tasks.push(self.alert(alert));
         }
         self.clear_read_notifications();
+        tasks.push(self.clear_seen_notices());
+        self.clear_answered_calls();
         if let Some(bytes) = self.client.take_copied_picture() {
             desktop::desktop().copy_picture(bytes);
+        }
+        if let Some((link, to)) = self.client.take_renewed_link() {
+            tasks.push(crate::links::apply_link(&link, to));
         }
         // An RPC program's ask: discord.com's "Open in app", or an
         // authorization to see.
@@ -1041,8 +1423,7 @@ impl App {
     fn follow_alone(&mut self) -> Task<Message> {
         let minutes = self.layout.prefs.leave_alone_after;
         let voice = &self.client.state().voice;
-        let alone =
-            minutes > 0 && voice.phase == voice::Phase::Connected && voice.participants.len() <= 1;
+        let alone = minutes > 0 && crate::call::voice_ready(voice) && voice.participants.len() <= 1;
         if !alone {
             self.shell.alone = None;
             return Task::none();
@@ -1193,6 +1574,32 @@ impl App {
             && self.shell.window.is_some()
         {
             task = self.shell.notices.show(&alert);
+            // The desktop's own the reader says itself.
+            let desktop = desktop::desktop();
+            if desktop.reader_listens() {
+                desktop.tell_reader(&crate::notices::spoken(&alert), false);
+            }
+        }
+        // Read notifications aloud: as a message's sound plays, by Voice
+        // Narrator's voice, quieter in a call.
+        let now = std::time::Instant::now();
+        if self.layout.prefs.speak_notifications
+            && !alert.call
+            && !reading
+            && !quiet
+            && !hushed
+            && !self.layout.prefs.disable_all_sounds
+            && !self.lock.locked
+            && self
+                .shell
+                .spoke
+                .is_none_or(|last| now.duration_since(last) >= crate::notices::SPEAKS_AGAIN)
+        {
+            self.shell.spoke = Some(now);
+            backcord_core::narrator::say(
+                crate::notices::spoken(&alert),
+                self.client.state().voice.active(),
+            );
         }
         let prefs = &self.layout.prefs;
         if !focused
@@ -1229,7 +1636,11 @@ impl App {
                 }
                 self.shell.notified.push((alert.room.clone(), false));
             }
-            notifier.show(alert, true);
+            if alert.call && alert.room != crate::app_lock::ROOM {
+                self.shell.rung.push(alert.room.clone());
+            }
+            // Four and six seconds are Windows' own time for one.
+            notifier.show(alert, true, crate::access::notice_choice(prefs) > 1);
         }
         Task::batch([overlaid, task])
     }
@@ -1263,9 +1674,42 @@ impl App {
         });
     }
 
+    /// Lets go of the in-app card of the conversation in front, however it
+    /// was opened: it has been read.
+    fn clear_seen_notices(&mut self) -> Task<Message> {
+        if !self.shell.focused {
+            return Task::none();
+        }
+        let Some(front) = self.client.state().selected.as_deref() else {
+            return Task::none();
+        };
+        self.shell.notices.seen(front)
+    }
+
+    /// Takes away the notifications of calls that stopped ringing here:
+    /// answered, declined, or given up.
+    fn clear_answered_calls(&mut self) {
+        if self.shell.rung.is_empty() {
+            return;
+        }
+        let state = self.client.state();
+        let notifier = self.shell.notifier.as_deref();
+        self.shell.rung.retain(|room| {
+            let rings = crate::call::ringing(state).any(|ringing| ringing.id == *room);
+            if !rings && let Some(notifier) = notifier {
+                notifier.rung(room);
+            }
+            rings
+        });
+    }
+
     /// Opens a Discord link a start handed over, once Discord is online and
     /// nothing is open over the window that would hide where it goes.
     fn open_pending_link(&mut self) -> Task<Message> {
+        // Under App Lock it waits.
+        if self.lock.locked {
+            return Task::none();
+        }
         // A link from one of Discord's emails, such as a password reset's,
         // opens on the sign-in's recovery screens; with an account linked,
         // on Discord's page in the browser.
@@ -1321,8 +1765,12 @@ impl App {
 
     /// Each window's view: BACKCORD's, and a video popped out of the call.
     pub fn view_of(&self, id: window::Id) -> iced::Element<'_, Message> {
+        // App Lock: the main window has the lock, the others nothing.
+        if self.lock.locked && self.shell.window != Some(id) {
+            return iced::widget::Space::new().into();
+        }
         if crate::call::popout::is_popout(self, id) {
-            return crate::call::popout::popout_view(self);
+            return crate::call::popout::popout_view(self, id);
         }
         if crate::overlay::is_overlay(self, id) {
             return crate::overlay::view(self);
@@ -1343,8 +1791,12 @@ impl App {
     /// The window's title, counting the mentions waiting, as a browser
     /// tab's does; every message in a DM counts as one.
     pub fn title(&self, id: window::Id) -> String {
+        // App Lock: no conversation's name, nor how many wait.
+        if self.lock.locked {
+            return backcord_iced_kit::i18n::tr("BACKCORD").to_owned();
+        }
         if crate::call::popout::is_popout(self, id) {
-            return crate::call::popout::title(self);
+            return crate::call::popout::title(self, id);
         }
         if crate::overlay::is_overlay(self, id) {
             return backcord_iced_kit::i18n::tr("BACKCORD Overlay").to_owned();
@@ -1355,13 +1807,7 @@ impl App {
         if let Some(title) = crate::chatwin::title(self) {
             return title;
         }
-        let waiting: u64 = self
-            .client
-            .state()
-            .rooms
-            .iter()
-            .map(|room| room.mentions)
-            .sum();
+        let waiting = self.lists_seen.totals(self.client.state()).mentions;
         // Window Title: the person's own words in place of the name.
         let name = backcord_core::tweaks::Tweak::WindowTitle
             .text_if_on()
@@ -1383,6 +1829,9 @@ impl App {
         // iced hands a touchpad's moves on in the window's pixels; asked
         // for as each view is laid out, so this follows both scales.
         crate::widgets::set_pixel_scale(self.device_scale());
+        if !cfg!(test) {
+            backcord_core::chat::set_preview_scale(self.device_scale());
+        }
         self.window_factor()
     }
 
@@ -1433,14 +1882,66 @@ impl App {
             refitted = self.refit();
             crate::call::stage::place_videos(self);
             crate::layout::store(self.client.root(), "zoom", next);
+            // Chosen by hand: the system's text size no longer decides it.
+            self.layout.zoom = Some(next);
             crate::mp3::zoomed(self, next);
         }
+        Task::batch([refitted, self.note_zoom()])
+    }
+
+    /// Shows the zoom's level a moment.
+    fn note_zoom(&mut self) -> Task<Message> {
         let count = self.shell.zoom_note.map_or(0, |count| count + 1);
         self.shell.zoom_note = Some(count);
-        Task::batch([
-            refitted,
-            after(ZOOM_NOTE, Message::Shell(Event::ZoomNoted(count))),
-        ])
+        after(ZOOM_NOTE, Message::Shell(Event::ZoomNoted(count)))
+    }
+
+    /// Lets go of the level chosen by hand: the zoom is what the system's
+    /// text size asks for, now and as it changes.
+    fn zoom_automatic(&mut self) -> Task<Message> {
+        crate::layout::forget(self.client.root(), "zoom");
+        self.layout.zoom = None;
+        let zoomed = self.zoom_to(crate::access::system_zoom());
+        let level = self.shell.zoom;
+        crate::mp3::zoomed(self, level);
+        Task::batch([zoomed, self.note_zoom()])
+    }
+
+    /// Shows a notification as a message's would, whatever the settings
+    /// here say, and has Settings say how it went.
+    fn test_notification(&mut self) {
+        use crate::settings::NoticeTest;
+        let went = match &self.shell.notifier {
+            None => NoticeTest::Missing,
+            Some(notifier) => {
+                notifier.show(
+                    backcord_core::chat::Alert {
+                        room: String::new(),
+                        title: "BACKCORD".into(),
+                        body: backcord_iced_kit::i18n::tr("Notifications from BACKCORD show here.")
+                            .into(),
+                        picture: None,
+                        call: false,
+                        mention: false,
+                        relationship: false,
+                        friend: None,
+                        event: false,
+                        notice: None,
+                        english_body: false,
+                    },
+                    true,
+                    crate::access::notice_choice(&self.layout.prefs) > 1,
+                );
+                if desktop::desktop().notifications_off() {
+                    NoticeTest::Off
+                } else {
+                    NoticeTest::Sent
+                }
+            }
+        };
+        if let Some(settings) = self.win.settings.get_mut() {
+            settings.notice_test = Some(went);
+        }
     }
 
     /// Zooms to `level`, as far as the window's room allows, without
@@ -1463,11 +1964,12 @@ impl App {
     fn refit(&mut self) -> Task<Message> {
         let fitted = crate::active_now::active_now_fits(self.ctx());
         crate::window_bar::fit_window(self);
+        let file = crate::file_view::refit(self);
         if crate::active_now::active_now_fits(self.ctx()) == fitted {
-            return Task::none();
+            return file;
         }
         crate::active_now::active_now_sync(self);
-        self.ask()
+        Task::batch([file, self.ask()])
     }
 
     /// The first window's size is known: a level kept from a larger

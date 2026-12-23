@@ -996,7 +996,13 @@ impl Application {
             suggested: Vec::new(),
             choices_dismissed: false,
         };
-        self.state.slash.command = Some(draft);
+        // One being written in another room goes with its text there, which
+        // is an option's: left as that room's draft, Enter would post it.
+        if let Some(old) = self.state.slash.command.replace(draft)
+            && old.room != room
+        {
+            self.state.drafts.insert(old.room, String::new());
+        }
         self.state.slash.query = None;
         self.state.slash.dismissed = false;
         self.state.drafts.insert(room.clone(), String::new());

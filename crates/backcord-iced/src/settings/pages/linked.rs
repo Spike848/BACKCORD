@@ -90,7 +90,7 @@ impl<'a> Page<'a> {
                 action(theme, tr("Retry"), Kind::Plain, Some(linked(retry))),
             ));
         }
-        loading.then(|| form::note(theme, tr("Loading...")))
+        loading.then(|| form::coming(theme, tr("Loading...")))
     }
 
     pub(in crate::settings) fn connections_page(self) -> Element<'a, Message> {
@@ -177,20 +177,31 @@ impl<'a> Page<'a> {
         let tr = backcord_iced_kit::i18n::tr;
         let t = backcord_iced_kit::i18n::t;
         let service = service_name(&found.kind);
-        let mut name = row![crate::mp5_private::veil(
-            theme,
-            crate::mp5_private::covered(self.cx),
-            &found.name,
-            text(found.name.as_str())
-                .size(16)
-                .font(BOLD)
-                .color(theme.text)
-                .wrapping(text::Wrapping::None),
-            16.0,
-            theme.text,
-        )]
-        .spacing(4)
-        .align_y(Alignment::Center);
+        let shown: Element<'a, Message> = if crate::mp5_private::covered(self.cx) {
+            crate::mp5_private::veil(
+                theme,
+                true,
+                &found.name,
+                text(found.name.as_str())
+                    .size(16)
+                    .font(BOLD)
+                    .color(theme.text),
+                16.0,
+                theme.text,
+            )
+        } else {
+            // The tick after it keeps its room.
+            container(
+                crate::elide::elide(found.name.as_str())
+                    .size(16)
+                    .font(BOLD)
+                    .color(theme.text)
+                    .reserve(if found.verified { 18.0 } else { 0.0 }),
+            )
+            .width(Length::Shrink)
+            .into()
+        };
+        let mut name = row![shown].spacing(4).align_y(Alignment::Center);
         if found.verified {
             name = name.push(look.glyph(Icon::Verified, 14, theme.muted));
         }
@@ -315,11 +326,10 @@ impl<'a> Page<'a> {
         let tr = backcord_iced_kit::i18n::tr;
         let t = backcord_iced_kit::i18n::t;
         let mut words = column![
-            text(app.name.as_str())
+            crate::elide::elide(app.name.as_str())
                 .size(16)
                 .font(BOLD)
                 .color(theme.text)
-                .wrapping(text::Wrapping::None)
         ]
         .spacing(2);
         if let Some(at) = app.authorized {
@@ -368,7 +378,9 @@ impl<'a> Page<'a> {
                     };
                 card = card.push(
                     row![
-                        self.cx.look.glyph(Icon::Check, 14, theme.live),
+                        self.cx
+                            .look
+                            .glyph(Icon::Check, 14, crate::style::good(theme)),
                         text(words).size(14).color(theme.text)
                     ]
                     .spacing(8)

@@ -78,7 +78,7 @@ impl Cache {
     pub fn trim(
         &mut self,
         atlas: &mut Atlas,
-        on_drop: impl Fn(Arc<wgpu::BindGroup>),
+        mut on_drop: impl FnMut(image::Id, Arc<wgpu::BindGroup>),
     ) {
         // Only trim if new entries have landed in the `Cache`
         if !self.should_trim {
@@ -107,7 +107,7 @@ impl Cache {
                 } = memory
                 {
                     if let Some(bind_group) = bind_group.take() {
-                        on_drop(bind_group);
+                        on_drop(*id, bind_group);
                     } else {
                         atlas.remove(entry);
                     }

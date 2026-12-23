@@ -7,9 +7,9 @@
 //! needs an OAuth2 token the person authorized (`session.rs`).
 
 use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-    time::Duration,
+    collections::{HashMap, HashSet, VecDeque},
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
 };
 #[cfg(unix)]
 use std::{
@@ -19,7 +19,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
 #[cfg(unix)]
 use tokio::net::{UnixListener, UnixStream};
@@ -44,6 +44,9 @@ const MAX_PACKET: usize = 64 * 1024;
 /// shows a new cover with each song.
 const KEPT_IMAGES: usize = 32;
 const MAX_CLIENTS: usize = 16;
+/// Of those, the most on the WebSocket: any page can open one, and games on
+/// the socket keep the rest.
+const MAX_WEB: usize = 8;
 const WAIT: Duration = Duration::from_secs(15);
 
 pub(crate) fn start(
@@ -288,6 +291,58 @@ struct Shared {
     bridge: Arc<RpcBridge>,
     /// Each client's activity, as it sets it: none clears it.
     updates: mpsc::Sender<(u64, Option<Arc<Value>>)>,
+    lookups: Arc<Mutex<Lookups>>,
+}
+
+/// The applications looked up, so pages connecting again and again don't
+/// make this account ask Discord each time.
+#[derive(Default)]
+struct Lookups {
+    /// Each application by its id, none for one Discord gave no answer for,
+    /// and when; the oldest first.
+    kept: VecDeque<(String, Option<Arc<Value>>, Instant)>,
+    /// When pages made BACKCORD ask Discord lately.
+    pages: VecDeque<Instant>,
+}
+
+impl Lookups {
+    /// How long an application found is kept, and one that wasn't.
+    const FOUND: Duration = Duration::from_secs(10 * 60);
+    const MISSED: Duration = Duration::from_secs(60);
+    const KEPT: usize = 64;
+    /// The most lookups pages make a minute.
+    const PAGES: usize = 10;
+
+    /// What's known of `id`: the application, none that it wasn't found, or
+    /// nothing.
+    fn known(&self, id: &str, now: Instant) -> Option<Option<Arc<Value>>> {
+        let (_, found, at) = self.kept.iter().find(|(kept, ..)| kept == id)?;
+        let lasts = if found.is_some() {
+            Self::FOUND
+        } else {
+            Self::MISSED
+        };
+        (now.saturating_duration_since(*at) < lasts).then(|| found.clone())
+    }
+
+    fn keep(&mut self, id: &str, found: Option<Arc<Value>>, now: Instant) {
+        self.kept.retain(|(kept, ..)| kept != id);
+        if self.kept.len() >= Self::KEPT {
+            self.kept.pop_front();
+        }
+        self.kept.push_back((id.to_owned(), found, now));
+    }
+
+    /// Counts a page's lookup; false when pages made too many.
+    fn page_may_ask(&mut self, now: Instant) -> bool {
+        self.pages
+            .retain(|at| now.saturating_duration_since(*at) < Duration::from_secs(60));
+        let may = self.pages.len() < Self::PAGES;
+        if may {
+            self.pages.push_back(now);
+        }
+        may
+    }
 }
 
 /// Takes the next client of a listener, waiting forever without one.
@@ -312,9 +367,11 @@ async fn serve<L: Listener>(
         snapshots,
         bridge,
         updates,
+        lookups: Arc::default(),
     };
     let mut clients = JoinSet::new();
     let mut connected = HashSet::new();
+    let mut pages = HashSet::new();
     let mut next = 0_u64;
     let mut active = Vec::<(u64, Arc<Value>)>::new();
     loop {
@@ -334,10 +391,13 @@ async fn serve<L: Listener>(
                 });
                 continue;
             }
-            (stream, port) = web::accept(&mut web), if clients.len() < MAX_CLIENTS => {
+            (stream, port) = web::accept(&mut web),
+                if clients.len() < MAX_CLIENTS && pages.len() < MAX_WEB =>
+            {
                 next += 1;
                 let id = next;
                 connected.insert(id);
+                pages.insert(id);
                 let context = context.clone();
                 clients.spawn(async move {
                     if let Err(error) = web::connection(stream, port, context, id).await {
@@ -363,6 +423,7 @@ async fn serve<L: Listener>(
         };
         if let Some(id) = removed {
             connected.remove(&id);
+            pages.remove(&id);
             active.retain(|(other, _)| *other != id);
         }
         activity.send_if_modified(|shown| {
@@ -445,19 +506,44 @@ impl<W: AsyncWrite + Unpin + Send> Transport for Ipc<W> {
     }
 }
 
-/// The application a client names, by its name, once Discord is online.
-async fn application(context: &Shared, client: &str) -> Result<Value> {
+/// The application a client names, by its name, once Discord is online: as
+/// lately looked up, else asked. A `page` also hears what lately wasn't
+/// found, and makes only so many lookups a minute.
+async fn application(context: &Shared, client: &str, page: bool) -> Result<Arc<Value>> {
     // A game that retries while Discord is offline must not cost an API call each time.
     ensure!(
         context.snapshots.borrow().status == Status::Online,
         "Discord is not connected"
     );
-    let application = tokio::time::timeout(WAIT, context.api.rpc_application(client)).await??;
-    ensure!(
-        application["name"].is_string(),
-        "RPC application has no name"
-    );
-    Ok(application)
+    {
+        let now = Instant::now();
+        let mut lookups = context
+            .lookups
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match lookups.known(client, now) {
+            Some(Some(found)) => return Ok(found),
+            Some(None) if page => bail!("the application wasn't found"),
+            _ => {}
+        }
+        ensure!(
+            !page || lookups.page_may_ask(now),
+            "pages ask for too many applications"
+        );
+    }
+    let asked = tokio::time::timeout(WAIT, context.api.rpc_application(client)).await;
+    let found = match asked {
+        Ok(Ok(application)) if application["name"].is_string() => Ok(Arc::new(application)),
+        Ok(Ok(_)) => Err(anyhow!("RPC application has no name")),
+        Ok(Err(error)) => Err(error),
+        Err(late) => Err(late.into()),
+    };
+    context
+        .lookups
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .keep(client, found.as_ref().ok().cloned(), Instant::now());
+    found
 }
 
 async fn connection(
@@ -482,7 +568,7 @@ async fn connection(
     // A connected, idle game must not retain its handshake JSON/packet buffer.
     drop(handshake);
     drop(payload);
-    let name = application(&context, &client).await?["name"]
+    let name = application(&context, &client, false).await?["name"]
         .as_str()
         .unwrap_or_default()
         .to_owned();
@@ -502,7 +588,7 @@ async fn connection(
         frames: received,
         writer,
     };
-    session::Session::new(context, id, session::Access::App, Some(client), name)
+    session::Session::new(context, id, session::Access::App, Some(client), name, None)
         .run(transport)
         .await
 }
@@ -741,6 +827,28 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn an_application_is_asked_about_once_and_pages_ask_little() {
+        let (mut lookups, now) = (Lookups::default(), Instant::now());
+        assert!(lookups.known("1", now).is_none());
+        lookups.keep("1", Some(Arc::new(json!({"name": "Game"}))), now);
+        lookups.keep("2", None, now);
+        assert!(lookups.known("1", now).is_some_and(|found| found.is_some()));
+        assert!(lookups.known("2", now).is_some_and(|found| found.is_none()));
+        assert!(lookups.known("2", now + Lookups::MISSED).is_none());
+        assert!(lookups.known("1", now + Lookups::MISSED).is_some());
+        assert!(lookups.known("1", now + Lookups::FOUND).is_none());
+        for id in 0..Lookups::KEPT {
+            lookups.keep(&format!("other-{id}"), None, now);
+        }
+        assert_eq!(lookups.kept.len(), Lookups::KEPT);
+        for _ in 0..Lookups::PAGES {
+            assert!(lookups.page_may_ask(now));
+        }
+        assert!(!lookups.page_may_ask(now));
+        assert!(lookups.page_may_ask(now + Duration::from_secs(60)));
     }
 
     #[test]

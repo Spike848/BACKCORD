@@ -29,7 +29,10 @@ impl Layer {
         transformation: Transformation,
     ) {
         quad.bounds = quad.bounds * transformation;
-        self.quads.push((quad, background));
+        // BACKCORD port: the group fade.
+        quad.border.color = crate::fade::color(quad.border.color);
+        quad.shadow.color = crate::fade::color(quad.shadow.color);
+        self.quads.push((quad, crate::fade::background(background)));
     }
 
     pub fn draw_paragraph(
@@ -43,7 +46,8 @@ impl Layer {
         let paragraph = Text::Paragraph {
             paragraph: paragraph.downgrade(),
             position,
-            color,
+            // BACKCORD port: the group fade.
+            color: crate::fade::color(color),
             clip_bounds,
             transformation,
         };
@@ -62,7 +66,8 @@ impl Layer {
         let editor = Text::Editor {
             editor: editor.downgrade(),
             position,
-            color,
+            // BACKCORD port: the group fade.
+            color: crate::fade::color(color),
             clip_bounds,
             transformation,
         };
@@ -81,7 +86,7 @@ impl Layer {
         let text = Text::Cached {
             content: text.content,
             bounds: Rectangle::new(position, text.bounds) * transformation,
-            color,
+            color: crate::fade::color(color),
             size: text.size * transformation.scale_factor(),
             line_height: text.line_height.to_absolute(text.size)
                 * transformation.scale_factor(),
@@ -97,9 +102,10 @@ impl Layer {
 
     pub fn draw_text_raw(
         &mut self,
-        raw: graphics::text::Raw,
+        mut raw: graphics::text::Raw,
         transformation: Transformation,
     ) {
+        raw.color = crate::fade::color(raw.color);
         let raw = Text::Raw {
             raw,
             transformation,
@@ -161,6 +167,7 @@ impl Layer {
                     image.border_radius,
                     bounds,
                 ) * transformation.scale_factor(),
+                opacity: image.opacity * crate::fade::fade(),
                 ..image
             },
             bounds: bounds * transformation,
@@ -172,11 +179,12 @@ impl Layer {
 
     pub fn draw_svg(
         &mut self,
-        svg: Svg,
+        mut svg: Svg,
         bounds: Rectangle,
         clip_bounds: Rectangle,
         transformation: Transformation,
     ) {
+        svg.opacity *= crate::fade::fade();
         let svg = Image::Vector {
             svg,
             bounds: bounds * transformation,

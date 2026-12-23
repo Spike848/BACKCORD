@@ -26,7 +26,7 @@ use crate::{
     widgets::{Drags, RightPress},
 };
 
-use super::{DM_FOLDER, DM_ROW, Event, ROW_RADIUS, SideRow};
+use super::{DM_FOLDER, Event, ROW_RADIUS, SideRow, dm_tall};
 
 /// The field a folder is renamed in.
 pub const RENAME: &str = "dm-folder-name";
@@ -93,17 +93,9 @@ impl<'a> super::View<'a> {
                 elide(shown).size(14).font(SEMIBOLD).color(ink).into()
             }
         };
-        let mut face = row![self.cx.look.glyph(
-            if collapsed {
-                Icon::ChevronRight
-            } else {
-                Icon::ChevronDown
-            },
-            12,
-            ink
-        )]
-        .spacing(6)
-        .align_y(Alignment::Center);
+        let mut face = row![self.cx.look.chevron::<Message>(!collapsed, 12, ink)]
+            .spacing(6)
+            .align_y(Alignment::Center);
         if !favorite {
             face = face.push(self.cx.look.glyph(Icon::Folder, 16, ink));
         }
@@ -153,7 +145,7 @@ impl<'a> super::View<'a> {
                 let id = room.id.clone();
                 let drags = Drags::new(inset)
                     .click(Message::Side(Event::Select(room.id.clone())))
-                    .head(DM_ROW)
+                    .head(dm_tall())
                     .dropped(Message::Arrange(crate::arrange::Event::Drop))
                     .tracking(dragging, onto(DmTarget::Room(room.id.clone())));
                 // With Ctrl held a press starts the list's selection box.

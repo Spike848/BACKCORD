@@ -31,7 +31,7 @@ For the ZIP:
 The package needs no Rust or Visual Studio installation. It includes the native
 media code and both renderers. Opened from Explorer, BACKCORD shows only its
 window and writes its diagnostics to `backcord.log` in its data folder,
-`%LOCALAPPDATA%\BACKCORD\BACKCORD\data`, or the `--data-dir` folder. The log
+`%LOCALAPPDATA%\Spike848\BACKCORD\data`, or the `--data-dir` folder. The log
 grows across starts and starts over past 4 MiB. Started from a console, as
 `run-backcord.cmd` does, BACKCORD writes there instead. If it closes immediately,
 run `run-backcord.cmd` to keep the error visible. `run-backcord.cmd --renderer
@@ -57,7 +57,10 @@ says so in the window and turns the setting off
 The program's manifest (`packaging/windows/backcord.manifest`, built in by
 `backcord.rc`) gives it the segment heap, on Windows 10 2004 and later: with
 a real account it keeps about 25–30 MB less private memory than the default
-heap did, at the same processor time.
+heap did, at the same processor time. What the heap keeps free for later goes
+back to Windows 15 s after each connection to Discord and once the window has
+been minimized for 5 s (`backcord_core::memory::free_unused`); nothing in use
+is paged out.
 
 ## First two-machine check
 
@@ -148,6 +151,11 @@ BACKCORD's plays, and logs why, as it does on Linux without a PulseAudio server.
 A loopback stream that ends by itself (the Windows Audio service restarted,
 the device gone) is opened again 2 s later, twice as long after each time up
 to a minute; it used to stay silent for the rest of the stream.
+
+Streams you watch, calls with several cameras and large videos in messages can
+be decoded by the graphics card when they're in H264 or H265, with
+"Decode streams with the GPU", which turns on by itself once the card has passed
+a check ([Go Live](discord/go-live.md)).
 
 The stream's H264 goes to NVIDIA's NVENC, then AMD's AMF, through FFmpeg in
 `crates/backcord-core/native/hwenc.c`, while "Encode streams with the GPU" is
@@ -244,7 +252,7 @@ nix develop path:./nix#windows --command scripts/build-windows        # Discord 
 nix develop path:./nix#windows --command scripts/build-windows full   # full preview
 ```
 
-Both flavours build to the same `backcord.exe`, so each run packages straight
+Both flavours build to the same `BACKCORD.exe`, so each run packages straight
 away; the packaging script tells them apart by the Matrix SDK's source paths
 and refuses the wrong one. This installs the pinned Rust toolchain's Windows
 target, cross-compiles with cargo-xwin and Clang, then packages the executable.
@@ -297,7 +305,7 @@ nix develop path:./nix#windows --command bash -c '
 ```
 
 Add `--features matrix` for the full build. The executable is
-`target/x86_64-pc-windows-msvc/fast/backcord.exe`. `backcord.exe --help` and
+`target/x86_64-pc-windows-msvc/fast/BACKCORD.exe`. `BACKCORD.exe --help` and
 `--smoke-test` run under Wine without a display; `--audio-devices` lists the
 microphones, speakers and cameras Wine sees.
 
@@ -362,7 +370,7 @@ nix develop path:./nix#windows --command env TMPDIR=/tmp \
 There are two ways to show the window, and each misses something:
 
 - Wine's Wayland driver, on the session's Weston: the script unsets `DISPLAY`
-  and runs plain `wine backcord.exe "$@"`. This is enough for most UI checks.
+  and runs plain `wine BACKCORD.exe "$@"`. This is enough for most UI checks.
   `wine explorer /desktop=…` fails here with "xdg_surface geometry … is
   larger than the configured fullscreen state", since the desktop's frame
   doesn't fit the kiosk window. Screen capture gets no frames, the preview of
@@ -378,7 +386,7 @@ There are two ways to show the window, and each misses something:
   starts `Xwayland :58 -geometry 1120x760` (the session's size; not
   `-fullscreen`, which gives 640×480 stretched), then, with `DISPLAY=:58`
   and `WAYLAND_DISPLAY` unset, runs `wine explorer
-  /desktop=backcord,1120x760 backcord.exe "$@"`. GDI then captures the real
+  /desktop=backcord,1120x760 BACKCORD.exe "$@"`. GDI then captures the real
   screen, and the window can be moved, resized and maximized. Stop the extra
   Xwayland by its PID after `scripts/ui-session stop`.
 

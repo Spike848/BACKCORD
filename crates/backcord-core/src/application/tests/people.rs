@@ -45,6 +45,8 @@ fn member(id: u64, joined: u64) -> ListedMember {
         unusual_dms: false,
         spammer: false,
         quarantined: false,
+        pending: false,
+        bypassed: false,
         joined_by: JoinMethod::Invite("abc".into()),
         bot: false,
     }
@@ -412,12 +414,25 @@ fn invites_list_by_inviter_and_revoke_at_once() {
     });
     assert_eq!(codes(&app), ["aaa"]);
 
+    // One revoked doesn't hide that another wasn't.
+    for (code, result) in [("aaa", Err("no".to_owned())), ("bbb", Ok(()))] {
+        app.apply(Event::InviteRevoked {
+            server: SERVER.into(),
+            code: code.into(),
+            result,
+        });
+    }
+    let error = app.state.server_settings.as_ref().unwrap().error.clone();
+    assert_eq!(error.as_deref(), Some("no"));
+    assert_eq!(codes(&app), ["aaa"]);
+
     // Create Invite Link opens the invite dialog; the invite it makes is
     // listed.
     app.dispatch(Action::Invites(InviteInput::Create));
     let room = app.state.invite.as_ref().unwrap().room.clone();
     let made = app.apply(Event::InviteMade {
         room,
+        ask: 1,
         result: Ok("new".into()),
     });
     assert_eq!(asked(&made), Some(&InvitesAction::Reload));
@@ -453,7 +468,9 @@ fn security_actions_pause_invites_and_dms_for_some_hours() {
         Some(&InvitesAction::Pause {
             invites: true,
             dms: true,
-            hours: 6
+            hours: 6,
+            // A time was picked: both take it.
+            kept: (None, None),
         })
     );
     // A refusal keeps the dialog to try again.
@@ -469,6 +486,60 @@ fn security_actions_pause_invites_and_dms_for_some_hours() {
         result: Ok((Some(now + 6 * 3600), Some(now + 6 * 3600))),
     });
     assert!(invites(&app).security.is_none() && invites(&app).paused(now));
+}
+
+/// A pause with no end opens as Forever, so saving another choice keeps it.
+#[test]
+fn security_actions_keep_an_endless_pause() {
+    crate::extras::set_pause_forever(true);
+    let mut app = invites_open(GuildSettings {
+        features: vec!["INVITES_DISABLED".into()],
+        ..GuildSettings::default()
+    });
+    app.dispatch(Action::Invites(InviteInput::Security));
+    crate::extras::set_pause_forever(false);
+    app.dispatch(Action::Invites(InviteInput::PauseDms));
+    let save = app.dispatch(Action::Invites(InviteInput::SaveSecurity));
+    assert_eq!(
+        asked(&save),
+        Some(&InvitesAction::Pause {
+            invites: true,
+            dms: true,
+            hours: 0,
+            kept: (Some(u64::MAX), None),
+        })
+    );
+}
+
+/// Pausing DMs too leaves a pause on invites its own end, until a time is
+/// picked.
+#[test]
+fn security_actions_keep_the_end_of_a_pause_left_on() {
+    let now = crate::clock::now_ms() / 1000;
+    let end = now + 20 * 3600;
+    let mut app = invites_open(GuildSettings {
+        invites_paused_until: Some(end),
+        ..GuildSettings::default()
+    });
+    app.dispatch(Action::Invites(InviteInput::Security));
+    app.dispatch(Action::Invites(InviteInput::PauseDms));
+    let draft = invites(&app).security.clone().unwrap();
+    assert_eq!(draft.kept(), (Some(end), None));
+    // Picking the time shown restarts both.
+    app.dispatch(Action::Invites(InviteInput::Hours(2)));
+    let draft = invites(&app).security.clone().unwrap();
+    assert!(draft.changed());
+    assert_eq!(draft.kept(), (None, None));
+    let save = app.dispatch(Action::Invites(InviteInput::SaveSecurity));
+    assert_eq!(
+        asked(&save),
+        Some(&InvitesAction::Pause {
+            invites: true,
+            dms: true,
+            hours: 2,
+            kept: (None, None),
+        })
+    );
 }
 
 /// Members' filters search again from the start, and the members selected
@@ -512,11 +583,14 @@ fn members_filters_and_acts_on_those_selected() {
         server: SERVER.into(),
         action,
         succeeded: 1,
-        failed: 1,
+        failed: vec!["1002".into()],
+        why: Some("Missing Permissions".into()),
     });
     let page = members(&app);
-    assert!(page.bulk.is_none() && page.selected.is_empty());
+    // The one Discord refused stays selected, to try again.
+    assert!(page.bulk.is_none() && page.selected.len() == 1 && page.is_selected("1002"));
     assert_eq!(page.notice.as_deref(), Some("Kicked 1 member, 1 failed"));
+    assert_eq!(page.notice_why.as_deref(), Some("Missing Permissions"));
     assert!(searched(&again).is_some());
 
     // A ban asks for a reason first.
@@ -546,13 +620,23 @@ fn members_filters_and_acts_on_those_selected() {
         [Effect::Backend(Command::Discord(DiscordCommand::MembersByList { entries, .. }))]
             if entries == &["bob", "1400000000000000901"]
     ));
-    app.apply(Event::MembersListed {
+    // Cancel stops waiting, and what that search finds isn't another's.
+    app.dispatch(Action::Members(MemberInput::ListCancel));
+    assert!(members(&app).list.is_none());
+    app.dispatch(Action::Members(MemberInput::ListOpen));
+    app.dispatch(Action::Members(MemberInput::ListText("carol".into())));
+    app.dispatch(Action::Members(MemberInput::ListFind));
+    let listed = |entries: &[&str]| Event::MembersListed {
         server: SERVER.into(),
+        entries: entries.iter().map(|&entry| entry.into()).collect(),
         result: Ok(crate::chat::MemberLookup {
             found: vec![member(1400000000000000901, 5)],
-            unmatched: vec!["bob (no member found)".into()],
+            unmatched: vec![],
         }),
-    });
+    };
+    app.apply(listed(&["bob", "1400000000000000901"]));
+    assert!(members(&app).list.as_ref().unwrap().finding);
+    app.apply(listed(&["carol"]));
     app.dispatch(Action::Members(MemberInput::ListSelect));
     let page = members(&app);
     assert!(page.list.is_none() && page.is_selected("1400000000000000901"));
@@ -678,6 +762,15 @@ fn mod_view_opens_for_moderators_and_shows_what_discord_found() {
     assert_eq!(shown.messages, Fetched::Failed("no".into()));
     // Their timeout, which only the search told of, counts.
     assert!(app.timed_out_until(SERVER, "500").is_some());
+
+    // Try Again asks anew; with the connection gone, nothing waits on.
+    assert!(shown.failed());
+    assert_eq!(app.dispatch(Action::RetryModView).len(), 1);
+    assert!(app.dispatch(Action::RetryModView).is_empty(), "on its way");
+    let shown = app.state.mod_view.as_mut().unwrap();
+    shown.stopped();
+    assert_eq!(shown.member, Fetched::Failed(STOPPED.into()));
+    assert_eq!(shown.messages, Fetched::Failed(STOPPED.into()));
 
     app.dispatch(Action::CloseModView);
     assert!(app.state.mod_view.is_none());

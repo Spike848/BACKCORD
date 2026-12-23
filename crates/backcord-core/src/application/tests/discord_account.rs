@@ -2,6 +2,45 @@
 
 use super::*;
 
+/// The account's avatar, asked for while no Discord was there to fetch it,
+/// is asked for again once the account is in.
+#[test]
+#[cfg(feature = "discord")]
+fn an_avatar_lost_in_a_switch_is_asked_for_again() {
+    use backcord_discord::service::{Snapshot, Status};
+    const FACE: &str = "https://cdn.discordapp.com/avatars/2/face.png?size=80";
+    let asks = |effects: Vec<Effect>| {
+        effects.iter().any(|effect| {
+            matches!(effect, Effect::Backend(Command::Discord(DiscordCommand::Pictures(urls)))
+                if urls.iter().any(|url| url == FACE))
+        })
+    };
+    let mut app = connected();
+    app.apply(Event::AccountSwitched {
+        restart: false,
+        failed: None,
+    });
+    let saved = crate::chat::SavedAccount {
+        id: "2".into(),
+        name: "bob".into(),
+        avatar: Some(FACE.into()),
+    };
+    assert!(asks(app.apply(Event::SavedAccounts(vec![saved]))));
+    let linked = || {
+        discord_event(Snapshot {
+            status: Status::Online,
+            user_id: Some("2".into()),
+            ..Default::default()
+        })
+    };
+    assert!(asks(app.apply(linked())), "the one before was lost");
+    assert!(!asks(app.apply(linked())), "once an account");
+    // Nor does one the backend couldn't take stay asked for.
+    let lost = Command::Discord(DiscordCommand::Pictures(vec![FACE.into()]));
+    app.backend_failed(&lost);
+    assert!(asks(app.apply(linked())));
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn switching_accounts_keeps_the_login_and_connects_the_other() {
@@ -73,6 +112,76 @@ fn switching_accounts_keeps_the_login_and_connects_the_other() {
         .is_empty()
     );
     assert!(app.state.account.is_none());
+}
+
+/// Switching back to an account shows the conversation it was left on, with
+/// the messages that showed, as it lists its conversations again.
+#[test]
+#[cfg(feature = "discord")]
+fn an_account_switched_back_to_shows_where_it_was_left() {
+    use backcord_discord::service::{Conversation, Snapshot, Status};
+    let snapshot = |user: &str, dms: &[&str]| Snapshot {
+        status: Status::Online,
+        user_id: Some(user.into()),
+        conversations: dms
+            .iter()
+            .map(|id| {
+                Arc::new(Conversation {
+                    id: (*id).into(),
+                    name: format!("DM {id}"),
+                    people: 2,
+                    ..Default::default()
+                })
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let switch = |app: &mut Application, to: &str| {
+        app.state.busy = false;
+        assert!(
+            !app.dispatch(Action::SwitchAccount(Some(to.into())))
+                .is_empty()
+        );
+        app.apply(Event::AccountSwitched {
+            restart: true,
+            failed: None,
+        });
+        assert!(app.state.selected.is_none());
+    };
+    let mut app = Application::default();
+    app.apply(discord_event(snapshot("1", &["30", "31"])));
+    app.dispatch(Action::Open("discord:@me:31".into()));
+    app.apply(Event::Timeline {
+        room: "discord:@me:31".into(),
+        messages: timeline(vec![message("a", false)]),
+    });
+    // The other has its own conversations, and none of the first's.
+    switch(&mut app, "2");
+    app.apply(discord_event(snapshot("2", &["40"])));
+    assert_eq!(app.state.selected.as_deref(), Some("discord:@me:40"));
+    assert!(app.state.messages.is_empty());
+    // Nothing shows until the account lists its conversations.
+    switch(&mut app, "1");
+    app.apply(discord_event(snapshot("1", &[])));
+    assert!(app.state.selected.is_none());
+    app.apply(discord_event(snapshot("1", &["30", "31"])));
+    assert_eq!(app.state.selected.as_deref(), Some("discord:@me:31"));
+    assert_eq!(app.state.messages.len(), 1);
+    // A screen of the DM list comes back too.
+    app.dispatch(Action::OpenDmScreen(DmScreen::Friends));
+    switch(&mut app, "2");
+    app.apply(discord_event(snapshot("2", &["40"])));
+    switch(&mut app, "1");
+    app.apply(discord_event(snapshot("1", &["30", "31"])));
+    assert_eq!(app.state.dm_screen, Some(DmScreen::Friends));
+    // One forgotten meanwhile begins afresh.
+    app.dispatch(Action::Open("discord:@me:31".into()));
+    switch(&mut app, "2");
+    app.dispatch(Action::ForgetAccount("1".into()));
+    app.apply(discord_event(snapshot("2", &["40"])));
+    switch(&mut app, "1");
+    app.apply(discord_event(snapshot("1", &["30", "31"])));
+    assert_eq!(app.state.selected.as_deref(), Some("discord:@me:30"));
 }
 
 #[test]
@@ -454,8 +563,17 @@ fn shares_the_game_as_the_account_settings_say() {
         )))]
     ));
     assert!(!app.state.discord_show_game, "the switch moves at once");
-    app.apply(Event::ShowGameSet(Err("Discord said no.".into())));
+    let refused = || Event::ShowGameSet {
+        shown: false,
+        result: Err("Discord said no.".into()),
+    };
+    app.apply(refused());
     assert!(app.state.discord_show_game, "and back when Discord refuses");
+    // Turned back on before the refusal came, it stays on.
+    app.dispatch(Action::ShowGame(false));
+    app.dispatch(Action::ShowGame(true));
+    app.apply(refused());
+    assert!(app.state.discord_show_game);
     assert!(app.state.notice.is_some());
     app.apply(discord_event(snapshot(false, None)));
     assert!(!app.state.discord_show_game);
@@ -522,6 +640,47 @@ fn the_status_chosen_while_playing_and_the_one_from_before_after() {
     app.apply(snapshot("idle", true));
     app.dispatch(Action::StatusWhilePlaying(Some("dnd".into())));
     assert_eq!(set(&app.apply(snapshot("idle", false))), ["online"]);
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn a_timed_status_keeps_its_end_after_a_game() {
+    use backcord_discord::service::{Snapshot, Status};
+    let snapshot = |presence: &str, until: Option<u64>, game_running: bool| {
+        discord_event(Snapshot {
+            status: Status::Online,
+            user_id: Some("1".into()),
+            presence: presence.into(),
+            status_until: until,
+            game_running,
+            ..Default::default()
+        })
+    };
+    let set = |effects: Vec<Effect>| {
+        effects.into_iter().find_map(|effect| match effect {
+            Effect::Backend(Command::Discord(DiscordCommand::SetStatus(status, until))) => {
+                Some((status, until))
+            }
+            _ => None,
+        })
+    };
+    let later = crate::clock::now_ms() + 3_600_000;
+    // One still to last goes back with its end; one whose time ran out
+    // during the game is Online, as when Discord's ends.
+    for (until, after) in [
+        (later, ("idle".to_owned(), Some(later))),
+        (1, ("online".to_owned(), None)),
+    ] {
+        let mut app = Application::default();
+        app.dispatch(Action::StatusWhilePlaying(Some("dnd".into())));
+        app.apply(snapshot("idle", Some(until), false));
+        assert_eq!(
+            set(app.apply(snapshot("idle", Some(until), true))),
+            Some(("dnd".to_owned(), None))
+        );
+        app.apply(snapshot("dnd", None, true));
+        assert_eq!(set(app.apply(snapshot("dnd", None, false))), Some(after));
+    }
 }
 
 #[test]

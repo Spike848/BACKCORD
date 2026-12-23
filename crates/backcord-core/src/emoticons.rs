@@ -174,46 +174,27 @@ fn emoji(word: &str) -> Option<&'static str> {
 pub fn convert(text: &str) -> std::borrow::Cow<'_, str> {
     let mut out = String::new();
     let mut copied = 0;
-    let mut code: Option<&str> = None;
     let mut at = 0;
-    let bytes = text.as_bytes();
-    while at < text.len() {
-        // Code spans and blocks, by their run of backticks.
-        if bytes[at] == b'`' {
-            let run = text[at..].bytes().take_while(|byte| *byte == b'`').count();
-            let fence = &text[at..at + run];
-            match code {
-                Some(open) if open == fence => code = None,
-                None => code = Some(fence),
-                _ => {}
-            }
-            at += run;
+    while let Some(next) = text[at..].chars().next() {
+        if next == '`' {
+            at = crate::blocks::past_code(text, at);
             continue;
         }
-        if code.is_some() || bytes[at].is_ascii_whitespace() {
-            at += text[at..].chars().next().map_or(1, char::len_utf8);
+        // Only where a word starts.
+        if next.is_whitespace() || text[..at].ends_with(|c: char| !c.is_whitespace()) {
+            at += next.len_utf8();
             continue;
         }
-        // A word: up to the next whitespace.
         let end = text[at..]
-            .find(|c: char| c.is_whitespace())
+            .find(char::is_whitespace)
             .map_or(text.len(), |space| at + space);
-        let word = &text[at..end];
-        if !word.contains('`')
-            && let Some(emoji) = emoji(word)
-        {
+        if let Some(emoji) = emoji(&text[at..end]) {
             out.push_str(&text[copied..at]);
             out.push_str(emoji);
             copied = end;
             at = end;
-            continue;
-        }
-        // A word holding a backtick is walked a letter at a time, so its
-        // code opens.
-        if word.contains('`') {
-            at += word.find('`').unwrap_or(word.len());
         } else {
-            at = end;
+            at += next.len_utf8();
         }
     }
     if copied == 0 {
@@ -239,6 +220,8 @@ mod tests {
         assert_eq!(convert("see https://x.com/:)"), "see https://x.com/:)");
         assert_eq!(convert("a:)b"), "a:)b");
         assert_eq!(convert("`:)` and :)"), "`:)` and 🙂");
+        assert_eq!(convert("`a`:)"), "`a`:)");
+        assert_eq!(convert("it`s :)"), "it`s 🙂");
         assert_eq!(convert("```\n:)\n``` :)"), "```\n:)\n``` 🙂");
         assert!(matches!(
             convert("nothing here"),

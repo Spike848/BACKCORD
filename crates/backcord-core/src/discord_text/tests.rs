@@ -1,4 +1,4 @@
-use super::{open_channel::*, render::*, *};
+use super::{open_channel::*, render::*, waiting::Sends, *};
 use crate::chat::{self, ForwardFailure};
 use backcord_discord::ready::Deletes;
 
@@ -11,6 +11,24 @@ fn message(id: &str, nonce: Option<&str>) -> Message {
         content: id.into(),
         ..Default::default()
     }
+}
+
+/// A notification of a message without text says what it carries in words
+/// the window translates.
+#[test]
+fn a_message_without_text_says_what_it_carries() {
+    let file = |image: bool, shown: Shown| Message {
+        attachments: vec![backcord_discord::message::Attachment {
+            image,
+            shown,
+            ..Default::default()
+        }],
+        ..message("5", None)
+    };
+    assert_eq!(carried(&message("5", None)), None);
+    assert_eq!(carried(&file(false, Shown::Message)), Some("Sent a file"));
+    assert_eq!(carried(&file(true, Shown::Message)), Some("Sent a picture"));
+    assert_eq!(carried(&file(true, Shown::Sticker)), Some("Sent a sticker"));
 }
 
 #[test]
@@ -143,9 +161,11 @@ fn live_events_echoes_and_failed_sends() {
             files: vec![],
             failed: false,
             queued: None,
+            offline: false,
             stop: Arc::default(),
             refused: None,
             upload: None,
+            ticket: 0,
         });
     }
     assert!(!open.cancel("n:100"), "still sending");
@@ -192,9 +212,11 @@ fn send_queue_waits_as_discord_asks_and_a_queued_send_can_be_cancelled() {
         files: vec![],
         failed: false,
         queued: None,
+        offline: false,
         stop: Arc::default(),
         refused: None,
         upload: None,
+        ticket: 0,
     });
     assert!(!open.cancel("n:200"), "still sending");
     let until = SystemTime::now() + secs(30);
@@ -215,6 +237,41 @@ fn send_queue_waits_as_discord_asks_and_a_queued_send_can_be_cancelled() {
         None,
         "a cancelled send tells of no failure"
     );
+}
+
+#[test]
+fn a_message_whose_files_are_going_can_be_cancelled() {
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.sent.insert("400".into());
+    open.pending.push(super::open_channel::Pending {
+        nonce: "400".into(),
+        body: String::new(),
+        reply: None,
+        options: Default::default(),
+        files: vec![super::open_channel::PendingFile {
+            path: "clip.mp4".into(),
+            name: "clip.mp4".into(),
+            size: 9,
+            spoiler: false,
+            description: None,
+            voice: None,
+        }],
+        failed: false,
+        queued: None,
+        offline: false,
+        stop: Arc::default(),
+        refused: None,
+        upload: Some(crate::chat::UploadStage::Uploading { percent: 40 }),
+        ticket: 0,
+    });
+    let stop = open.pending[0].stop.clone();
+    assert!(open.cancel("n:400"));
+    assert!(open.pending.is_empty());
+    assert!(
+        futures_util::FutureExt::now_or_never(stop.notified()).is_some(),
+        "the upload is told to stop"
+    );
+    assert_eq!(open.sent("400", Err("Cancelled.".into())), None);
 }
 
 fn ids(open: &OpenChannel) -> Vec<u64> {
@@ -329,12 +386,15 @@ fn closed_channels_keep_metadata_without_pinning_previews() {
             preview_url: Some(format!("preview/{id}")),
             view_url: None,
             still_url: None,
+            placeholder: None,
+            shown_size: None,
             video_url: None,
             shown: Shown::Message,
             link_url: None,
             animated: false,
             spoiler: false,
             description: None,
+            ..Default::default()
         }],
         ..message(&id.to_string(), None)
     };
@@ -379,12 +439,15 @@ fn changes_render_again_only_the_messages_they_change() {
             preview_url: Some("preview/9".into()),
             view_url: None,
             still_url: None,
+            placeholder: None,
+            shown_size: None,
             video_url: None,
             shown: Shown::Message,
             link_url: None,
             animated: false,
             spoiler: false,
             description: None,
+            ..Default::default()
         }],
         ..message("9", None)
     };
@@ -595,6 +658,7 @@ fn messages_render_again_once_what_they_show_changes() {
         publishes: Publishes::None,
         scams: 0,
         secrets: 0,
+        role_colors: false,
     };
     let shown = rendering(1, server("general", false));
     assert!(
@@ -638,6 +702,13 @@ fn messages_render_again_once_what_they_show_changes() {
         }),
         "may delete others' messages"
     );
+    assert!(
+        !shown.alike(&Rendering {
+            role_colors: true,
+            ..rendering(1, server("general", false))
+        }),
+        "Role Colors Everywhere"
+    );
 }
 
 fn attachment(url: &str, shown: Shown) -> backcord_discord::message::Attachment {
@@ -650,12 +721,15 @@ fn attachment(url: &str, shown: Shown) -> backcord_discord::message::Attachment 
         preview_url: Some(url.into()),
         view_url: None,
         still_url: None,
+        placeholder: None,
+        shown_size: None,
         video_url: None,
         shown,
         link_url: None,
         animated: false,
         spoiler: false,
         description: None,
+        ..Default::default()
     }
 }
 
@@ -696,12 +770,15 @@ fn found_messages_preview_the_pictures_fake_nitro_left() {
             dimensions: None,
             preview: None,
             preview_failed: false,
+            placeholder: None,
+            shown_size: None,
             placement: chat::Placement::Message,
             spoiler: false,
             video: false,
             gif: None,
             url: None,
             description: None,
+            ..Default::default()
         }],
         ..Default::default()
     };
@@ -859,6 +936,241 @@ fn a_busy_closed_channel_keeps_only_its_newest_messages() {
     let busy = channels.reopen("discord:10:11").unwrap();
     assert_eq!(ids(&busy), (51..=total).collect::<Vec<_>>());
     assert!(!busy.shown.complete, "the oldest went, so they load again");
+}
+
+/// Going through channels keeps all of the last few's messages, and of the
+/// others as many as the disk does, live events or not.
+#[test]
+fn channels_closed_long_ago_keep_fewer_messages() {
+    let mut channels = Channels::default();
+    let total = KEPT_MESSAGES as u64;
+    for channel in 11..=11 + FULL_CHANNELS as u64 {
+        let mut open = OpenChannel::new(&format!("discord:10:{channel}")).unwrap();
+        open.loaded(Load::Latest, shown(page(1..=total)));
+        channels.open = Some(open);
+        channels.close();
+    }
+    let kept = |channels: &Channels| {
+        channels
+            .recent
+            .iter()
+            .map(|channel| channel.shown.messages.len())
+            .collect::<Vec<_>>()
+    };
+    let mut expected = vec![KEPT_MESSAGES; FULL_CHANNELS + 1];
+    expected[0] = AGED_MESSAGES;
+    assert_eq!(kept(&channels), expected);
+    // `message` writes in channel 11, the one closed first.
+    channels.follow(&Live::Created(message(&(total + 1).to_string(), None)));
+    assert_eq!(kept(&channels), expected);
+    let aged = channels.reopen("discord:10:11").unwrap();
+    assert_eq!(ids(&aged).last(), Some(&(total + 1)));
+    assert!(!aged.shown.complete, "the older ones load again");
+}
+
+/// The save's timer runs only while there's something to save.
+#[test]
+fn nothing_waits_to_be_saved_once_it_was() {
+    let mut channels = Channels::default();
+    assert!(!channels.unsaved());
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.loaded(Load::Latest, shown(page(1..=3)));
+    channels.open = Some(open);
+    assert!(channels.unsaved());
+    for channel in channels.every_mut() {
+        channel.take_changes();
+    }
+    assert!(!channels.unsaved());
+    // The open one takes its messages itself; `follow` is for the others.
+    channels.close();
+    channels.follow(&Live::Created(message("4", None)));
+    assert!(channels.unsaved(), "a live message is");
+}
+
+#[test]
+fn closing_drops_an_earlier_page_that_would_leave_a_gap() {
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    let start = 1000;
+    let end = start + KEPT_MESSAGES as u64 + 50;
+    open.loaded(Load::Latest, shown(page(start..end)));
+    open.loading_earlier = true;
+    let asked = open.generation;
+    open.shelve();
+    assert_eq!(ids(&open).first(), Some(&(start + 50)), "the oldest went");
+    assert_ne!(open.generation, asked, "the page before them is dropped");
+    assert!(!open.loading_earlier, "it's asked for anew from here");
+
+    // As when the latest page starts after everything kept.
+    open.loading_earlier = true;
+    let asked = open.generation;
+    open.loaded(Load::Latest, shown(page(5000..5050)));
+    assert_eq!(ids(&open).first(), Some(&5000));
+    assert_ne!(open.generation, asked);
+    assert!(!open.loading_earlier);
+}
+
+#[test]
+fn a_channel_with_a_message_not_sent_isnt_let_go() {
+    let mut channels = Channels::default();
+    let mut failed = OpenChannel::new("discord:10:11").unwrap();
+    let nonce = failed.new_nonce();
+    failed.pending.push(super::open_channel::Pending {
+        nonce,
+        body: "hello".into(),
+        reply: None,
+        options: Default::default(),
+        files: Vec::new(),
+        failed: true,
+        queued: None,
+        offline: false,
+        stop: Arc::default(),
+        refused: None,
+        upload: None,
+        ticket: 0,
+    });
+    channels.open = Some(failed);
+    channels.close();
+    for channel in 100..=100 + KEPT_CHANNELS as u64 {
+        channels.open = OpenChannel::new(&format!("discord:10:{channel}"));
+        channels.close();
+    }
+    assert_eq!(channels.recent.len(), KEPT_CHANNELS);
+    assert!(channels.get_mut("discord:10:11").is_some());
+}
+
+#[test]
+fn messages_with_no_connection_wait_in_order_and_can_be_cancelled() {
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    for nonce in ["300", "301", "302"] {
+        open.sent.insert(nonce.into());
+        open.pending.push(super::open_channel::Pending {
+            nonce: nonce.into(),
+            body: "hi".into(),
+            reply: None,
+            options: Default::default(),
+            files: Vec::new(),
+            failed: false,
+            queued: None,
+            offline: false,
+            stop: Arc::default(),
+            refused: None,
+            upload: None,
+            ticket: 0,
+        });
+    }
+    assert!(open.offline("301", true));
+    assert!(!open.offline("301", true), "nothing changed");
+    assert!(!open.cancel("n:300"), "before it, still sending");
+    let behind = open.pending[2].stop.clone();
+    assert!(open.cancel("n:302"), "behind it, waiting for its turn");
+    // Its send finds that it was cancelled once its turn comes.
+    assert!(futures_util::FutureExt::now_or_never(behind.notified()).is_some());
+    assert!(open.cancel("n:301"));
+    assert!(!open.offline("301", false), "gone");
+    assert_eq!(open.pending.len(), 1);
+}
+
+/// A text written while files go, or while Send Queue holds one back, may
+/// wait long for its turn: it can be cancelled. Only one whose turn comes
+/// first holds it.
+#[test]
+fn a_text_behind_files_can_be_cancelled() {
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    for (nonce, ticket) in [("500", 1), ("501", 2), ("502", 0)] {
+        open.pending.push(super::open_channel::Pending {
+            nonce: nonce.into(),
+            body: "hi".into(),
+            reply: None,
+            options: Default::default(),
+            files: Vec::new(),
+            failed: false,
+            queued: None,
+            offline: false,
+            stop: Arc::default(),
+            refused: None,
+            upload: None,
+            ticket,
+        });
+    }
+    assert!(!open.cancel("n:501"), "nothing holds it");
+    open.pending[0]
+        .files
+        .push(super::open_channel::PendingFile {
+            path: "clip.mp4".into(),
+            name: "clip.mp4".into(),
+            size: 9,
+            spoiler: false,
+            description: None,
+            voice: None,
+        });
+    assert!(!open.cancel("n:502"), "its turn came before");
+    assert!(open.cancel("n:501"));
+    assert_eq!(open.pending.len(), 2);
+}
+
+/// Send Queue's waits don't count as time without a connection, unless
+/// Discord may have the message already.
+#[tokio::test]
+async fn a_queued_wait_adds_to_the_hour_and_lost_files_go_again_a_few_times() {
+    use backcord_discord::api::Lost;
+    let hour = Duration::from_secs(60 * 60);
+    let now = tokio::time::Instant::now();
+    let (_states, seen) = watch::channel(Arc::new(Snapshot::default()));
+    let mut offline = Offline::new(seen.clone(), Sends::default(), None);
+    assert!(offline.held(hour));
+    assert!(offline.left() > hour);
+    offline.lost(Lost::Unsure, now);
+    assert!(!offline.held(hour), "it could post it twice");
+    assert!(offline.held(Duration::from_secs(5)));
+    let mut offline = Offline::new(seen, Sends::default(), None);
+    for _ in 0..5 {
+        offline.lost(Lost::Upload, now);
+    }
+    assert!(!offline.left().is_zero());
+    offline.lost(Lost::Upload, now);
+    assert_eq!(offline.wait().await, After::TooLate);
+}
+
+#[tokio::test]
+async fn a_message_goes_again_once_the_connection_is_back_and_not_after_the_account_left() {
+    use backcord_discord::api::Lost;
+    assert_eq!(offline_pause(0), Duration::from_secs(1));
+    assert_eq!(offline_pause(1), Duration::from_secs(2));
+    assert_eq!(offline_pause(40), Duration::from_secs(30));
+    let now = tokio::time::Instant::now();
+    let (states, seen) = watch::channel(Arc::new(Snapshot::default()));
+    let sends = Sends::default();
+    let mut offline = Offline::new(seen.clone(), sends.clone(), None);
+    offline.lost(Lost::Unreached, now);
+    let (back, ()) = tokio::join!(offline.wait(), async {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        states.send_replace(Arc::new(Snapshot {
+            status: Status::Online,
+            ..Snapshot::default()
+        }));
+    });
+    assert_eq!(back, After::Again);
+    // One Discord may have taken goes again only while its nonce counts.
+    if let Some(long_ago) = now.checked_sub(Duration::from_secs(180)) {
+        let mut offline = Offline::new(seen.clone(), sends.clone(), None);
+        offline.lost(Lost::Unsure, long_ago);
+        assert_eq!(offline.wait().await, After::TooLate);
+    }
+    // Once the account left, the next start sends it.
+    let keeper = super::waiting::Keeper::default();
+    let mut offline = Offline::new(seen.clone(), keeper.sends(), None);
+    drop(keeper);
+    assert_eq!(offline.wait().await, After::Left);
+    drop(states);
+    let mut offline = Offline::new(seen, sends, None);
+    assert_eq!(offline.wait().await, After::TooLate);
+}
+
+#[test]
+fn messages_queued_at_once_have_nonces_of_their_own() {
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    let nonces: HashSet<String> = (0..500).map(|_| open.new_nonce()).collect();
+    assert_eq!(nonces.len(), 500);
 }
 
 #[test]
@@ -1141,6 +1453,7 @@ async fn a_dm_panels_profile_brings_its_frame() {
                 Event::Profile {
                     user,
                     result: Ok(profile),
+                    ..
                 } if user == DAVE && !profile.frame.is_empty() => break profile.frame,
                 Event::ProfileFrame { user, frame } if user == DAVE => break frame,
                 Event::Profile {
@@ -1221,7 +1534,9 @@ async fn delete_all_dms_skips_a_chat_it_cant_reach() {
     .await
     .expect("it ends");
     assert_eq!((end.done, end.deleted), (2, 0));
-    assert_eq!(end.missed, gone);
+    // The two are tried side by side: either may fail first.
+    assert_eq!(end.missed.len(), gone.len());
+    assert!(gone.iter().all(|chat| end.missed.contains(chat)));
     assert_eq!(end.error, None);
 }
 
@@ -2065,12 +2380,15 @@ fn changing_the_view_drops_old_previews_and_ignores_late_downloads() {
                     preview_url: Some("preview".into()),
                     view_url: None,
                     still_url: None,
+                    placeholder: None,
+                    shown_size: None,
                     video_url: None,
                     shown: Shown::Message,
                     link_url: None,
                     animated: false,
                     spoiler: false,
                     description: None,
+                    ..Default::default()
                 }],
                 ..message("1", None)
             },
@@ -2115,6 +2433,72 @@ fn changing_the_view_drops_old_previews_and_ignores_late_downloads() {
     assert_eq!(weak.strong_count(), 1);
 }
 
+/// A preview an outage failed is asked for again once the connection is
+/// back; those that came stay.
+#[test]
+fn failed_previews_are_asked_for_again() {
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    for (url, picture) in [("failed", None), ("came", Some(Arc::default()))] {
+        open.requested.insert(url.into());
+        open.picture(url.into(), picture);
+    }
+    assert!(open.retry_failed());
+    assert!(!open.pictures.contains_key("failed") && !open.requested.contains("failed"));
+    assert!(open.pictures["came"].is_some() && open.requested.contains("came"));
+    assert!(!open.retry_failed(), "nothing failed since");
+}
+
+/// A preview scrolled past, or of a channel closed, stops downloading, so it
+/// holds no turn those on screen wait for.
+#[tokio::test]
+async fn previews_out_of_view_are_called_off() {
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.loaded(Load::Latest, shown(page(1..3)));
+    let ways: [fn(&mut OpenChannel); 2] = [OpenChannel::shelve, |open| {
+        open.visible(vec!["d:2".into()]);
+    }];
+    for gone in ways {
+        let task = open.tasks.spawn(std::future::pending());
+        open.requested.insert("preview".into());
+        let fetch = super::open_channel::Fetch {
+            task,
+            most_in: Arc::default(),
+            frame: None,
+        };
+        open.fetching.insert("preview".into(), fetch);
+        gone(&mut open);
+        assert!(open.fetching.is_empty() && open.requested.is_empty());
+        let ended = open.tasks.join_next().await.unwrap();
+        assert!(ended.unwrap_err().is_cancelled());
+    }
+}
+
+/// Large previews nearly in go on downloading out of view, two at most, and
+/// stop with the channel.
+#[tokio::test]
+async fn a_few_large_previews_nearly_in_finish_out_of_view() {
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.loaded(Load::Latest, shown(page(1..3)));
+    for url in ["a", "b", "c"] {
+        let task = open.tasks.spawn(std::future::pending());
+        let fetch = super::open_channel::Fetch {
+            task,
+            most_in: Arc::new(true.into()),
+            frame: None,
+        };
+        open.requested.insert(url.into());
+        open.fetching.insert(url.into(), fetch);
+    }
+    open.visible(vec!["d:2".into()]);
+    assert_eq!(open.fetching.len(), 2);
+    assert!(open.requested.is_empty());
+    open.shelve();
+    assert!(open.fetching.is_empty());
+    while let Some(ended) = open.tasks.join_next().await {
+        assert!(ended.unwrap_err().is_cancelled());
+    }
+}
+
 /// A GIF that plays from a video shows its still while the video comes, as
 /// Discord's poster does, then the video.
 #[tokio::test(flavor = "multi_thread")]
@@ -2135,12 +2519,15 @@ async fn a_gifs_still_shows_while_its_video_comes() {
                 preview_url: Some("video".into()),
                 view_url: Some("video".into()),
                 still_url: Some("still".into()),
+                placeholder: None,
+                shown_size: None,
                 video_url: None,
                 shown: Shown::Message,
                 link_url: Some("https://tenor.com/view/cat".into()),
                 animated: true,
                 spoiler: false,
                 description: None,
+                ..Default::default()
             }],
             ..message("1", None)
         }]),
@@ -2166,6 +2553,66 @@ async fn a_gifs_still_shows_while_its_video_comes() {
     assert_eq!(row.preview.as_ref().map(|video| video.width), Some(3));
 }
 
+/// A moving preview's first frame shows while the rest of its file comes,
+/// then gives way to the whole; one that comes late, or whose row left the
+/// view, changes nothing.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_previews_first_frame_shows_until_the_whole_comes() {
+    let discord = fake_discord().await;
+    let (done, _finished) = tokio::sync::mpsc::unbounded_channel();
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    let mut with_gif = message("1", None);
+    with_gif
+        .attachments
+        .push(backcord_discord::message::Attachment {
+            name: "cat.gif".into(),
+            size: None,
+            url: "gif".into(),
+            image: true,
+            dimensions: Some((498, 280)),
+            preview_url: Some("gif".into()),
+            view_url: None,
+            still_url: None,
+            placeholder: None,
+            shown_size: None,
+            video_url: None,
+            shown: Shown::Message,
+            link_url: None,
+            animated: true,
+            spoiler: false,
+            description: None,
+            ..Default::default()
+        });
+    open.loaded(Load::Latest, shown(vec![with_gif]));
+    open.visible(vec!["d:1".into()]);
+    assert!(
+        open.publish(&discord, &done)[0].attachments[0]
+            .preview
+            .is_none()
+    );
+    let picture = |width| {
+        Arc::new(Picture {
+            width,
+            height: 1,
+            rgba: crate::chat::Pixels::new(width, 1, vec![0; width as usize * 4]),
+            ..Default::default()
+        })
+    };
+    let width = |open: &mut OpenChannel| {
+        let row = &open.publish(&discord, &done)[0].attachments[0];
+        row.preview.as_ref().map(|preview| preview.width)
+    };
+    assert!(open.first_frame("gif".into(), picture(2)));
+    assert_eq!(width(&mut open), Some(2), "its first frame");
+    assert!(open.requested.contains("gif"), "the rest is still coming");
+    open.picture("gif".into(), Some(picture(3)));
+    assert_eq!(width(&mut open), Some(3), "the whole");
+    assert!(!open.first_frame("gif".into(), picture(2)), "too late");
+    open.visible(vec![]);
+    assert!(!open.first_frame("gif".into(), picture(2)), "out of view");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
 async fn previews_follow_the_view_and_share_cache_across_channels() {
@@ -2185,12 +2632,15 @@ async fn previews_follow_the_view_and_share_cache_across_channels() {
             )),
             view_url: None,
             still_url: None,
+            placeholder: None,
+            shown_size: None,
             video_url: None,
             shown: Shown::Message,
             link_url: None,
             animated: false,
             spoiler: false,
             description: None,
+            ..Default::default()
         }],
         ..message(id, None)
     };
@@ -2536,7 +2986,7 @@ async fn a_server_channels_pins_and_search_show_its_members() {
 #[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
 async fn a_message_to_a_channel_not_open_goes_straight_to_discord() {
     let discord = fake_discord().await;
-    let (done, _finished) = tokio::sync::mpsc::unbounded_channel();
+    let (done, mut finished_work) = tokio::sync::mpsc::unbounded_channel();
     let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
     let mut channels = Channels::default();
     let mut live = discord.live();
@@ -2574,29 +3024,41 @@ async fn a_message_to_a_channel_not_open_goes_straight_to_discord() {
     .expect("Discord has it");
     // A channel Discord doesn't know refuses it.
     let nowhere = discord::room_id(FAKE_GUILD, "1400000000000009999");
-    command(
-        send(&nowhere, "lost"),
-        Ok(&discord),
-        &mut channels,
-        &done,
-        &events,
-    );
+    let mut lost = send(&nowhere, "lost");
+    if let Command::Send { options, .. } = &mut lost {
+        options.report = Some(5);
+    }
+    command(lost, Ok(&discord), &mut channels, &done, &events);
     let mut answers = Vec::new();
     tokio::time::timeout(Duration::from_secs(10), async {
-        while answers.len() < 3 {
-            answers.push(received.recv().await.expect("events go on"));
+        while answers.len() < 4 {
+            tokio::select! {
+                answer = received.recv() => answers.push(answer.expect("events go on")),
+                Some(work) = finished_work.recv() => {
+                    finished(work, Some(&discord), &mut channels, &done, &events);
+                }
+            }
         }
     })
     .await
     .expect("Discord answers");
+    // It stays there, to be sent again or not.
+    assert_eq!(channels.unsent(&discord).len(), 1);
     assert!(matches!(
         &answers[0],
         Event::SendResult { result: Ok(()), .. }
     ));
+    assert!(matches!(
+        &answers[1],
+        Event::SendEnded {
+            report: 5,
+            sent: false
+        }
+    ));
     assert!(
-        matches!(&answers[1], Event::SendFailed { room, body } if *room == nowhere && body == "lost")
+        matches!(&answers[2], Event::SendFailed { room, body } if *room == nowhere && body == "lost")
     );
-    assert!(matches!(&answers[2], Event::RoomError { room, .. } if *room == nowhere));
+    assert!(matches!(&answers[3], Event::RoomError { room, .. } if *room == nowhere));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3103,4 +3565,20 @@ fn a_super_reactions_colours_read_with_or_without_alpha() {
     assert_eq!(burst_color("#F0CA59FF"), Some(0xF0_CA_59));
     assert_eq!(burst_color("#fff"), None);
     assert_eq!(burst_color("nothing"), None);
+}
+
+#[test]
+fn a_servers_lottie_sticker_has_its_picture_as_the_others_do() {
+    use backcord_discord::{ready, server_settings::GuildSticker};
+    let picture = |format| {
+        super::expressions::server_sticker(GuildSticker {
+            id: "9".into(),
+            format,
+            ..GuildSticker::default()
+        })
+        .picture
+        .expect("an address")
+    };
+    assert!(ready::lottie_sticker(&picture(3)), "drawn as Lottie");
+    assert!(!ready::lottie_sticker(&picture(1)));
 }

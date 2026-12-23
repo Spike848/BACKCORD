@@ -68,10 +68,27 @@ sketches: a comic shout balloon with typing dots cut out of it.
 
 - Drawn for BACKCORD: circle-info-filled, ellipsis-vertical (three dots), message-circle-plus
   (a message-circle with a plus in a cut-out corner) and user-check.
+- Drawn for BACKCORD: message-circle-warning, clock-warning and user-warning
+  (each with a warning sign in a cut-out corner) and message-circle-x, a
+  member's signals in Server settings' Members; circle-check-filled and
+  circle-x-filled, approving and rejecting an application to join.
 - Drawn for BACKCORD: caption-min, caption-max, caption-restore and caption-close,
   the title bar's window buttons, 1 px strokes in a 10 px square.
 - Drawn for BACKCORD: eyedropper, for the name style window's own colour.
-- Drawn for BACKCORD: moon and sun, for the name style preview light and dark switch.
+- Drawn for BACKCORD: flip and rotate, for Emoji Studio; image-plus, where a
+  file is still to be chosen; sticker-slot (a sticker in a dashed frame), a
+  sticker's empty slot in Server settings.
+- Drawn for BACKCORD: moon and sun, for the name style preview light and dark switch
+  and Customize your theme's; dice, for its Surprise Me!.
+- Drawn for BACKCORD: shield-user (a person cut out of a shield), a role's
+  mark in Server settings' Roles, and Safety Setup's.
+- Drawn for BACKCORD: puzzle, clipboard-list, list-numbered and server-grid,
+  for Integrations, Audit Log, Onboarding and Server Template in Server
+  settings' column; tag and user-new, for its Server Tag and Welcome Screen.
+- Drawn for BACKCORD: list-search, for Channels & Roles and Browse channels.
+- Drawn for BACKCORD: arrow-down, envelope, list-plus, lines, robot, circle-x,
+  circle-check, clock-alert, message-x and webhook, for Safety Setup, AutoMod
+  and Audit Log in Server settings.
 - Drawn for BACKCORD: shop, for the profile editor.
 - Drawn for BACKCORD: pen, for the profile editor name field.
 - Drawn for BACKCORD: brush and chevrons-right, for the profile editor's Show

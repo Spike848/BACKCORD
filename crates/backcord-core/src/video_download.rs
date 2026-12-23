@@ -3,8 +3,10 @@
 
 use std::path::PathBuf;
 
-/// Where yt-dlp is: beside BACKCORD's own program, else by name on the PATH.
-fn program() -> PathBuf {
+/// Where yt-dlp is: beside BACKCORD's own program, else in the PATH's first
+/// folder with it. Never by its bare name: Windows would look for that in
+/// the folder BACKCORD was started from too, where a download may be.
+fn program() -> Option<PathBuf> {
     let name = if cfg!(windows) {
         "yt-dlp.exe"
     } else {
@@ -14,19 +16,29 @@ fn program() -> PathBuf {
         .ok()
         .and_then(|exe| exe.parent().map(|folder| folder.join(name)))
         .filter(|beside| beside.is_file())
-        .unwrap_or_else(|| PathBuf::from(name))
+        .or_else(|| on_path(name, &std::env::var_os("PATH")?))
 }
+
+/// `name` in the first of the PATH's folders with it; one that isn't whole
+/// depends on where BACKCORD was started, so it's passed over.
+fn on_path(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
+    std::env::split_paths(path)
+        .filter(|folder| folder.is_absolute())
+        .map(|folder| folder.join(name))
+        .find(|file| file.is_file())
+}
+
+/// What to say without yt-dlp.
+const MISSING: &str = "yt-dlp isn't installed: put yt-dlp.exe beside BACKCORD.exe";
+
+/// The longest a download goes on: a live stream's would never end.
+const LONGEST: std::time::Duration = std::time::Duration::from_secs(2 * 60 * 60);
 
 /// Saves the video at `url` into Downloads: the file's name, or why not.
+/// yt-dlp ends with BACKCORD, or after [`LONGEST`].
 pub async fn download(url: String) -> Result<String, String> {
-    tokio::task::spawn_blocking(move || run(&url))
-        .await
-        .map_err(|error| error.to_string())?
-}
-
-fn run(url: &str) -> Result<String, String> {
     let folder = crate::chat_export::downloads().ok_or("there's no Downloads folder")?;
-    let mut command = std::process::Command::new(program());
+    let mut command = tokio::process::Command::new(program().ok_or(MISSING)?);
     command
         .arg("--no-playlist")
         .arg("--restrict-filenames")
@@ -37,12 +49,17 @@ fn run(url: &str) -> Result<String, String> {
         .arg("--print")
         .arg("after_move:filename")
         .arg("--")
-        .arg(url);
+        .arg(&url)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
-    let output = command.output().map_err(|error| {
+    command.creation_flags(0x0800_0000);
+    let output = tokio::time::timeout(LONGEST, command.output())
+        .await
+        .map_err(|_| "it took too long".to_owned())?;
+    let output = output.map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
-            "yt-dlp isn't installed: put yt-dlp.exe beside BACKCORD.exe".to_owned()
+            MISSING.to_owned()
         } else {
             error.to_string()
         }
@@ -62,8 +79,34 @@ fn run(url: &str) -> Result<String, String> {
         .rev()
         .find(|line| !line.trim().is_empty())
         .unwrap_or_default();
-    Ok(std::path::Path::new(path.trim()).file_name().map_or_else(
-        || path.trim().to_owned(),
+    let path = path.trim();
+    let name = std::path::Path::new(path).file_name().map_or_else(
+        || path.to_owned(),
         |name| name.to_string_lossy().into_owned(),
-    ))
+    );
+    let saved = folder.join(&name);
+    if saved.is_file() {
+        crate::saved_files::mark(&saved);
+    }
+    Ok(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn yt_dlp_is_only_taken_from_whole_folders_of_the_path() {
+        let folder = tempfile::tempdir().expect("a folder");
+        std::fs::write(folder.path().join("yt-dlp"), "").expect("written");
+        let path = std::env::join_paths([
+            PathBuf::from("."),
+            PathBuf::from("bin"),
+            folder.path().to_owned(),
+        ])
+        .expect("a PATH");
+        assert_eq!(on_path("yt-dlp", &path), Some(folder.path().join("yt-dlp")));
+        assert_eq!(on_path("missing", &path), None);
+        assert_eq!(on_path("yt-dlp", std::ffi::OsStr::new(".")), None);
+    }
 }

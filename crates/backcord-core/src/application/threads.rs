@@ -140,10 +140,16 @@ impl ThreadList {
         }))]
     }
 
-    /// Loads the next page of archived threads, unless one is on its way,
-    /// there are no more, or a search shows.
+    /// There are archived threads still to load, or a page that failed, the
+    /// first one too, to ask for again.
+    pub fn wants_more(&self) -> bool {
+        self.more || self.error.is_some()
+    }
+
+    /// Loads the next page of archived threads, or the one that failed,
+    /// unless one is on its way, there are no more, or a search shows.
     pub(super) fn more(&mut self) -> Vec<Effect> {
-        if !self.more || self.loading || self.search.is_some() {
+        if !self.wants_more() || self.loading || self.search.is_some() {
             return vec![];
         }
         self.loading = true;
@@ -153,6 +159,17 @@ impl ThreadList {
             query: None,
             offset: self.next,
         }))]
+    }
+
+    /// No answer can come any more: a page or a search under way fails, to
+    /// be asked for again.
+    pub(super) fn stopped(&mut self) {
+        if std::mem::take(&mut self.loading) {
+            self.error = Some(STOPPED.into());
+        }
+        if let Some(search) = self.search.as_mut().filter(|search| search.found.is_none()) {
+            search.found = Some(Err(STOPPED.into()));
+        }
     }
 
     /// Takes a page, if it's the one asked for.

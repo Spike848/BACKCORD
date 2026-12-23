@@ -63,6 +63,11 @@ pub fn minutes(written: &str) -> Option<u32> {
 pub struct AutoPurgeChat {
     /// The chat's room id: a Discord channel, thread, DM or group.
     pub room: String,
+    /// The Discord account that asked for it, by its id: it runs with that
+    /// one's login alone. None for a chat kept from before accounts were
+    /// told apart, which waits until it's started again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
     /// Its name as it was asked for, for the notices.
     #[serde(default)]
     pub name: String,
@@ -88,6 +93,11 @@ impl AutoPurgeChat {
     /// How often it runs, in milliseconds.
     pub fn every_ms(&self) -> u64 {
         u64::from(self.every_min.clamp(1, MOST_MINUTES)) * 60_000
+    }
+
+    /// Whether it runs while `user` is the account connected.
+    pub fn runs_for(&self, user: Option<&str>) -> bool {
+        self.user.is_some() && self.user.as_deref() == user
     }
 
     /// Whether a run is due at `now`.
@@ -168,6 +178,7 @@ mod tests {
     fn a_chat_is_due_at_once_then_every_so_often() {
         let mut chat = AutoPurgeChat {
             room: "discord:1:2".into(),
+            user: None,
             name: String::new(),
             mode: PurgeMode::MediaOnly,
             every_min: 5,
@@ -177,6 +188,9 @@ mod tests {
             deleted: 0,
         };
         assert!(chat.due(1));
+        assert!(!chat.runs_for(None) && !chat.runs_for(Some("1")));
+        chat.user = Some("1".into());
+        assert!(chat.runs_for(Some("1")) && !chat.runs_for(Some("2")));
         chat.running = true;
         assert!(!chat.due(1));
         chat.running = false;
@@ -189,6 +203,7 @@ mod tests {
     fn what_is_kept_on_disk_leaves_the_run_out() {
         let chat = AutoPurgeChat {
             room: "discord:1:2".into(),
+            user: Some("7".into()),
             name: "general".into(),
             mode: PurgeMode::TextOnly,
             every_min: 60,
@@ -200,7 +215,7 @@ mod tests {
         let kept = serde_json::to_string(&chat).unwrap();
         assert_eq!(
             kept,
-            r#"{"room":"discord:1:2","name":"general","mode":"text_only","every_min":60,"newest":"9"}"#
+            r#"{"room":"discord:1:2","user":"7","name":"general","mode":"text_only","every_min":60,"newest":"9"}"#
         );
         let read: AutoPurgeChat = serde_json::from_str(&kept).unwrap();
         assert_eq!(read.next_ms, 0);

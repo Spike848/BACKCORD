@@ -27,6 +27,8 @@ pub(crate) type Socket = WebSocketStream<MaybeTlsStream<Stream>>;
 pub(crate) async fn connect(
     request: impl IntoClientRequest + Unpin,
 ) -> tungstenite::Result<(Socket, Response)> {
+    // A proxy or tunnel that is on and can't be used: never straight.
+    net::open_network().map_err(tungstenite::Error::Io)?;
     let config = config().map_err(TlsError::Rustls)?;
     let request = request.into_client_request()?;
     // The request firewall's exact lists name `ws` and `wss` addresses too.

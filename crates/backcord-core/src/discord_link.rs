@@ -10,6 +10,7 @@ use backcord_discord::{
         Reset, ResetMfa as Answer, Suspended,
     },
     captcha, mfa,
+    network::{self, Reach},
     recovery::{self, Kind},
     remote_auth::{self, Step, Stopped},
     token, webauthn,
@@ -131,7 +132,7 @@ pub fn start_saved(
     let task = runtime.spawn(async move {
         match token::saved_login(&id) {
             Ok(login) => checked_login(login, SAVED_LOGGED_OUT, false, report).await,
-            Err(error) => report(Progress::Failed(error.to_string())),
+            Err(error) => report(Progress::Failed(words(&error))),
         }
     });
     (task, progress)
@@ -153,6 +154,7 @@ pub fn signed_out_accounts() -> Vec<crate::chat::SignedOutAccount> {
             name: account.name,
             avatar: account.avatar,
             sign_in_name: account.sign_in_name,
+            before: account.before,
         })
         .collect()
 }
@@ -222,7 +224,7 @@ async fn with_register(account: crate::application::NewAccount, progress: impl F
     use backcord_discord::api::{NewAccount, RegisterRefused};
     let api = match Api::anonymous() {
         Ok(api) => api,
-        Err(error) => return progress(Progress::Failed(error.to_string())),
+        Err(error) => return progress(Progress::Failed(words(&error))),
     };
     let Some(date_of_birth) = account.date_of_birth() else {
         return progress(Progress::Refused(vec![(
@@ -267,7 +269,7 @@ async fn with_register(account: crate::application::NewAccount, progress: impl F
                 error = format!("{error:#}"),
                 "could not make a Discord account"
             );
-            progress(Progress::Failed(error.to_string()));
+            progress(Progress::Failed(words(&error)));
         }
     }
 }
@@ -340,7 +342,8 @@ pub fn start_mfa_sms(
         report(
             MfaStep {
                 sms: true,
-                texted,
+                // The code texted before still works.
+                texted: texted.or(step.texted),
                 ..step
             }
             .again(error),
@@ -390,7 +393,7 @@ async fn sign_in_password(
 ) {
     let api = match Api::anonymous() {
         Ok(api) => api,
-        Err(error) => return progress(Progress::Failed(error.to_string())),
+        Err(error) => return progress(Progress::Failed(words(&error))),
     };
     let (api_ref, login_ref, password_ref) = (&api, &login, &password);
     let sent = captcha::solving(
@@ -519,7 +522,7 @@ async fn with_mfa(step: MfaStep, code: Option<String>, progress: impl Fn(Progres
         }
         // A texted code refused leaves the step on the texted code, so
         // another try goes the same way.
-        Err(error) => progress(step.again(Some(error.to_string()))),
+        Err(error) => progress(step.again(Some(words(&error)))),
     }
 }
 
@@ -537,7 +540,7 @@ pub const SESSION_EXPIRED: &str = "Your login session expired. Log in again.";
 async fn with_passkey(progress: impl Fn(Progress)) {
     let api = match Api::anonymous() {
         Ok(api) => api,
-        Err(error) => return progress(Progress::Failed(error.to_string())),
+        Err(error) => return progress(Progress::Failed(words(&error))),
     };
     let api_ref = &api;
     let started = captcha::solving(
@@ -623,14 +626,55 @@ fn words(error: &anyhow::Error) -> String {
     if let Some(wait) = backcord_discord::api::slow_down(error) {
         return slowed(wait);
     }
+    said(error, network::reach())
+}
+
+/// [`words`] of an error that isn't a wait, on a network that goes as far
+/// as `reach`: what went wrong and what to do about it, never the step of
+/// BACKCORD's that failed, which is in the log.
+fn said(error: &anyhow::Error, reach: Reach) -> String {
     let words = error.to_string();
     if error.downcast_ref::<captcha::Captcha>().is_none()
         && words.starts_with("Discord asked for a captcha")
     {
         return CAPTCHA_UNSHOWN.to_owned();
     }
+    if words.starts_with("Can't reach Discord") {
+        return match reach {
+            Reach::None => OFFLINE.to_owned(),
+            Reach::Local => NO_INTERNET.to_owned(),
+            Reach::SignIn => NETWORK_SIGN_IN.to_owned(),
+            Reach::Unsure => words,
+        };
+    }
+    if error
+        .downcast_ref::<Refused>()
+        .is_some_and(|Refused(status)| status.is_server_error())
+    {
+        return DISCORD_DOWN.to_owned();
+    }
+    if words.contains("Discord's login service") || words.contains("key to link with") {
+        return QR_FAILED.to_owned();
+    }
+    if words.contains("OS credential store") {
+        return STORE_FAILED.to_owned();
+    }
     words
 }
+
+/// What a sign-in without any network says.
+const OFFLINE: &str = "You're offline. Connect to the internet, then try again.";
+/// What it says on a network that doesn't reach the internet.
+const NO_INTERNET: &str = "This network has no internet right now. Try again once it does.";
+/// What it says on a network with a sign-in page of its own.
+const NETWORK_SIGN_IN: &str =
+    "This network asks you to sign in first. Do that in your browser, then try again.";
+/// What a sign-in Discord's servers failed (a 5xx) says.
+const DISCORD_DOWN: &str = "Discord is having problems right now. Try again in a few minutes.";
+/// What a QR code whose exchange with Discord broke says.
+const QR_FAILED: &str = "Something went wrong with the QR code. Try again to get a new one.";
+/// What a login the system wouldn't keep, or give back, says.
+const STORE_FAILED: &str = "Your system's password store didn't answer, so BACKCORD can't use this login. Unlock it, then try again.";
 
 /// What a sign-in Discord holds back for `wait` says.
 pub fn slowed(wait: std::time::Duration) -> String {
@@ -698,7 +742,7 @@ async fn suspended(error: &anyhow::Error, progress: &impl Fn(Progress)) {
     };
     match Api::anonymous() {
         Ok(api) => show_suspension(&api, token, None, None, progress).await,
-        Err(error) => progress(Progress::Failed(error.to_string())),
+        Err(error) => progress(Progress::Failed(words(&error))),
     }
 }
 
@@ -718,7 +762,7 @@ pub fn start_step(
 async fn with_step(step: LinkStep, progress: impl Fn(Progress)) {
     let api = match Api::anonymous() {
         Ok(api) => api,
-        Err(error) => return progress(Progress::Failed(error.to_string())),
+        Err(error) => return progress(Progress::Failed(words(&error))),
     };
     match step {
         LinkStep::Location {
@@ -1152,7 +1196,7 @@ pub const SAVED_LOGGED_OUT: &str =
 async fn checked_login(token: String, refused: &str, issued: bool, progress: impl Fn(Progress)) {
     let token = match token::clean(&token) {
         Ok(token) => token,
-        Err(error) => return progress(Progress::Failed(error.to_string())),
+        Err(error) => return progress(Progress::Failed(words(&error))),
     };
     tracing::info!(
         login = %backcord_discord::token::fingerprint(&token),
@@ -1166,8 +1210,9 @@ async fn checked_login(token: String, refused: &str, issued: bool, progress: imp
         {
             tracing::warn!("Discord's page didn't answer in time; going on without it");
         }
+        let mut account = None;
         match api.me().await {
-            Ok(_) => {}
+            Ok(user) => account = Some(user.id),
             Err(error) if issued && !refused_login(&error) => tracing::warn!(
                 error = format!("{error:#}"),
                 "couldn't check the login Discord just gave; linking it anyway"
@@ -1178,10 +1223,13 @@ async fn checked_login(token: String, refused: &str, issued: bool, progress: imp
             if !token::store_signed_in(&token)? {
                 tracing::warn!("signed in for this run only: the next start asks again");
             }
-            Ok(())
         } else {
-            token::store(&token)
+            token::store(&token)?;
         }
+        // Discord may have ended its last login: what that kept here, such
+        // as drafts and scheduled messages, is this one's.
+        token::claim(account.as_deref(), &token);
+        Ok(())
     };
     progress(match checked.await {
         Ok(()) => {
@@ -1198,7 +1246,7 @@ async fn checked_login(token: String, refused: &str, issued: bool, progress: imp
                     error = format!("{error:#}"),
                     "could not link Discord by token"
                 );
-                Progress::Failed(format!("BACKCORD couldn't link Discord: {error}"))
+                Progress::Failed(words(&error))
             }
         },
     });
@@ -1251,7 +1299,7 @@ async fn run(progress: impl Fn(Progress)) {
             }
             None => {
                 tracing::warn!(error = format!("{error:#}"), "could not link Discord");
-                Progress::Failed(format!("BACKCORD couldn't link Discord: {error}"))
+                Progress::Failed(words(&error))
             }
         },
     });
@@ -1307,9 +1355,32 @@ mod tests {
         })
         .context("Discord asked for a captcha.");
         assert_eq!(words(&shown), "Discord asked for a captcha.");
+    }
+
+    /// A failure says what to do about it: the network's own trouble,
+    /// Discord's, and no step of BACKCORD's.
+    #[test]
+    fn a_failed_sign_in_says_what_to_do() {
+        let unreached = anyhow::anyhow!("error sending request").context("Can't reach Discord.");
+        assert_eq!(said(&unreached, Reach::Unsure), "Can't reach Discord.");
+        assert_eq!(said(&unreached, Reach::None), OFFLINE);
+        assert_eq!(said(&unreached, Reach::Local), NO_INTERNET);
+        assert_eq!(said(&unreached, Reach::SignIn), NETWORK_SIGN_IN);
+        let service = anyhow::anyhow!("Can't reach Discord's login service.");
+        assert_eq!(said(&service, Reach::None), OFFLINE);
+        for technical in [
+            "could not read what Discord's login service sent",
+            "could not make a key to link with",
+        ] {
+            assert_eq!(said(&anyhow::anyhow!(technical), Reach::Unsure), QR_FAILED);
+        }
+        let store = anyhow::anyhow!("could not save the token in the OS credential store");
+        assert_eq!(said(&store, Reach::Unsure), STORE_FAILED);
+        // What Discord itself says stays as it is.
+        let refused = anyhow::anyhow!("Discord refused: Unknown Account");
         assert_eq!(
-            words(&anyhow::anyhow!("Can't reach Discord.")),
-            "Can't reach Discord."
+            said(&refused, Reach::None),
+            "Discord refused: Unknown Account"
         );
     }
 

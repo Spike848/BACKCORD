@@ -306,13 +306,30 @@ fn the_editors_text_comes_back_to_the_composer_of_its_chat() {
     turn_on(&mut app, Mp2::ExternalEditor);
     let room = app.client.state().selected.clone().expect("a room");
     let _ = app.update(Message::Mp2(mp2_actions::Event::Edited(
-        room,
+        room.clone(),
+        String::new(),
         Ok("written outside\nin two lines".into()),
     )));
     assert_eq!(app.composer.draft.text(), "written outside\nin two lines");
+    // Typed on meanwhile: neither is lost.
+    let _ = app.update(Message::Mp2(mp2_actions::Event::Edited(
+        room.clone(),
+        "as it was given".into(),
+        Ok("more".into()),
+    )));
+    assert_eq!(
+        app.composer.draft.text(),
+        "written outside\nin two lines\nmore"
+    );
+    let _ = app.update(Message::Mp2(mp2_actions::Event::Edited(
+        room,
+        "written outside\nin two lines\nmore".into(),
+        Ok("written outside\nin two lines".into()),
+    )));
     // Another chat's draft is left alone.
     let _ = app.update(Message::Mp2(mp2_actions::Event::Edited(
         "elsewhere".into(),
+        String::new(),
         Ok("lost".into()),
     )));
     assert_eq!(app.composer.draft.text(), "written outside\nin two lines");

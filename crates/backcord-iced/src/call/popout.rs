@@ -2,8 +2,8 @@
 //! window of its own, as Discord's Pop Out Stream and Pop Out User: the
 //! desktop's own window, moved and resized as any, which can float above
 //! other apps (Stay on Top), its video fitted in it. Closing it, or Return
-//! to BACKCORD, gives the tile back to the call alone. One at a time: a
-//! second pops the first back in.
+//! to BACKCORD, gives the tile back to the call alone. As many at once as
+//! are watched, each in its own window.
 
 use iced::{
     Alignment, Background, Color, Element, Length, Size, Task, gradient,
@@ -24,7 +24,7 @@ use crate::{
 const FIRST: Size = Size::new(640.0, 360.0);
 const LEAST: Size = Size::new(256.0, 144.0);
 
-/// The window popped out, while it's open.
+/// A window popped out, while it's open.
 pub struct Popout {
     pub id: window::Id,
     /// The video it shows: `stream:` and the streamer's id, or a
@@ -34,65 +34,85 @@ pub struct Popout {
     pub on_top: bool,
     /// Its size in the app's units, as last told.
     pub size: Size,
+    /// Its display's scale factor, once told: it may be on another display
+    /// than BACKCORD's window.
+    pub scale: Option<f32>,
 }
 
 /// Pops `key`'s video out into its own window; one already out comes to the
-/// front, and another popped out goes back in first.
+/// front.
 pub fn pop_out(app: &mut App, key: String) -> Task<Message> {
-    let mut tasks = Vec::new();
-    if let Some(popout) = &app.call.popout {
-        if popout.key == key {
-            return window::gain_focus(popout.id);
-        }
-        tasks.push(pop_in(app));
+    pop_out_at(app, key, FIRST)
+}
+
+/// [`pop_out`], its window of `size`: the one it had, made again.
+pub(crate) fn pop_out_at(app: &mut App, key: String, size: Size) -> Task<Message> {
+    // Minimized, a window has no size.
+    let size = if size.width < 1.0 || size.height < 1.0 {
+        FIRST
+    } else {
+        size
+    };
+    if let Some(popout) = app.call.popouts.iter().find(|popout| popout.key == key) {
+        return window::gain_focus(popout.id);
     }
     let mut settings = app.window_settings();
-    settings.size = FIRST;
+    settings.size = size;
     settings.min_size = Some(LEAST);
     settings.visible = true;
     settings.decorations = true;
-    settings.position = window::Position::Centered;
+    // Another beside it goes where the desktop puts a new window, rather
+    // than right over it.
+    settings.position = if app.call.popouts.is_empty() {
+        window::Position::Centered
+    } else {
+        window::Position::Default
+    };
     let (id, opened) = window::open(settings);
     tracing::info!(key, "a video popped out");
-    app.call.popout = Some(Popout {
+    app.call.popouts.push(Popout {
         id,
         key,
         on_top: false,
-        size: FIRST,
+        size,
+        scale: None,
     });
     crate::call::stage::place_videos(app);
-    tasks.push(opened.discard());
-    Task::batch(tasks)
+    app.hide_opened(opened).chain(App::read_scale(id))
 }
 
-/// The popped out window closes and its video is back in the call alone.
-pub fn pop_in(app: &mut App) -> Task<Message> {
-    let Some(popout) = app.call.popout.take() else {
+/// The popped out window `id` closes and its video is back in the call
+/// alone.
+pub fn pop_in(app: &mut App, id: window::Id) -> Task<Message> {
+    if !is_popout(app, id) {
         return Task::none();
-    };
-    crate::call::stage::place_videos(app);
-    window::close(popout.id)
+    }
+    closed(app, id);
+    window::close(id)
 }
 
-/// Whether `id` is the popped out window.
+/// The popped out window `id`.
+fn found(app: &App, id: window::Id) -> Option<&Popout> {
+    app.call.popouts.iter().find(|popout| popout.id == id)
+}
+
+/// Whether `id` is a popped out window.
 pub fn is_popout(app: &App, id: window::Id) -> bool {
-    app.call
-        .popout
-        .as_ref()
-        .is_some_and(|popout| popout.id == id)
+    found(app, id).is_some()
 }
 
 /// The desktop closed it: nothing to close.
 pub fn closed(app: &mut App, id: window::Id) {
     if is_popout(app, id) {
-        app.call.popout = None;
+        app.call.popouts.retain(|popout| popout.id != id);
         crate::call::stage::place_videos(app);
     }
 }
 
 /// It took another size.
-pub fn resized(app: &mut App, size: Size) {
-    if let Some(popout) = &mut app.call.popout
+pub fn resized(app: &mut App, id: window::Id, size: Size) {
+    let popout = app.call.popouts.iter_mut().find(|popout| popout.id == id);
+    if let Some(popout) = popout
         && popout.size != size
     {
         popout.size = size;
@@ -100,15 +120,27 @@ pub fn resized(app: &mut App, size: Size) {
     }
 }
 
+/// It opened on a display of this scale factor, or moved to one.
+pub fn rescaled(app: &mut App, id: window::Id, scale: f32) {
+    let popout = app.call.popouts.iter_mut().find(|popout| popout.id == id);
+    if let Some(popout) = popout
+        && popout.scale != Some(scale)
+    {
+        popout.scale = Some(scale);
+        crate::call::stage::place_videos(app);
+    }
+}
+
 /// Stay on Top, or Remove From Top: it floats above other apps' windows, or
 /// takes its turn among them.
-pub fn stay_on_top(app: &mut App, on: bool) -> Task<Message> {
-    let Some(popout) = &mut app.call.popout else {
+pub fn stay_on_top(app: &mut App, id: window::Id, on: bool) -> Task<Message> {
+    let popout = app.call.popouts.iter_mut().find(|popout| popout.id == id);
+    let Some(popout) = popout else {
         return Task::none();
     };
     popout.on_top = on;
     window::set_level(
-        popout.id,
+        id,
         if on {
             window::Level::AlwaysOnTop
         } else {
@@ -120,13 +152,14 @@ pub fn stay_on_top(app: &mut App, on: bool) -> Task<Message> {
 /// After the call changed: a video gone (the stream ended or is no longer
 /// watched, its camera off, the call over) takes its window with it.
 pub fn popout_sync(app: &mut App) -> Task<Message> {
-    let Some(popout) = &app.call.popout else {
-        return Task::none();
-    };
-    if source(app, &popout.key).is_none() {
-        return pop_in(app);
-    }
-    Task::none()
+    let gone: Vec<window::Id> = app
+        .call
+        .popouts
+        .iter()
+        .filter(|popout| source(app, &popout.key).is_none())
+        .map(|popout| popout.id)
+        .collect();
+    Task::batch(gone.into_iter().map(|id| pop_in(app, id)))
 }
 
 /// What `key` shows, by whose it is: the window's title, while it's there
@@ -146,43 +179,50 @@ fn source(app: &App, key: &str) -> Option<String> {
             .participants
             .iter()
             .find(|person| person.id == key && person.video.is_some())
+            // Turned off here (Disable Video), it isn't made.
+            .filter(|person| {
+                person.local || !crate::call::popups::person::video_hidden(app, &person.person)
+            })
             .map(|person| person.user.clone()),
     }
 }
 
-/// Its size in the window's pixels, for the video made for it.
-pub fn pixels(app: &App) -> Option<(String, (u32, u32))> {
-    let popout = app.call.popout.as_ref()?;
-    let scale = app.device_scale();
+/// The size in pixels of the window `key`'s video is popped out into, for
+/// the video made for it.
+pub fn pixels(app: &App, key: &str) -> Option<(u32, u32)> {
+    let popout = app.call.popouts.iter().find(|popout| popout.key == key)?;
+    let scale = app.scale_in(popout.scale);
     Some((
-        popout.key.clone(),
-        (
-            (popout.size.width * scale).round() as u32,
-            (popout.size.height * scale).round() as u32,
-        ),
+        (popout.size.width * scale).round() as u32,
+        (popout.size.height * scale).round() as u32,
     ))
 }
 
-/// The popped out window's title.
-pub fn title(app: &App) -> String {
-    let name = app
-        .call
-        .popout
-        .as_ref()
+/// The popped out window `id`'s title.
+pub fn title(app: &App, id: window::Id) -> String {
+    let name = found(app, id)
         .and_then(|popout| source(app, &popout.key))
         .unwrap_or_default();
     format!("{name} - BACKCORD")
 }
 
-/// The popped out window: its video fitted in black, and under the pointer
+/// The popped out window `id`: its video fitted in black, and under the pointer
 /// its name over a shade, Stay on Top (or Remove From Top) and Return to
 /// BACKCORD.
-pub fn popout_view(app: &App) -> Element<'_, Message> {
-    let Some(popout) = &app.call.popout else {
+pub fn popout_view(app: &App, id: window::Id) -> Element<'_, Message> {
+    let Some(popout) = found(app, id) else {
         return Space::new().into();
     };
     let name = source(app, &popout.key).unwrap_or_default();
-    let content = crate::call::stage::frame(app, &popout.key, None, false).unwrap_or_else(|| {
+    let content = crate::call::stage::frame_in(
+        app,
+        &popout.key,
+        None,
+        false,
+        true,
+        app.scale_in(popout.scale),
+    )
+    .unwrap_or_else(|| {
         container(
             text(backcord_iced_kit::i18n::tr("Loading..."))
                 .size(14)
@@ -214,11 +254,10 @@ pub fn popout_view(app: &App) -> Element<'_, Message> {
     let bar = container(
         row![
             container(
-                text(name)
+                crate::elide::elide(name)
                     .size(14)
                     .font(BOLD)
                     .color(Color::WHITE)
-                    .wrapping(text::Wrapping::None)
             )
             .width(Length::Fill)
             .clip(true),
@@ -226,13 +265,13 @@ pub fn popout_view(app: &App) -> Element<'_, Message> {
                 app.look(),
                 top_icon,
                 top_label,
-                Message::Call(Event::PopoutOnTop(top)),
+                Message::Call(Event::PopoutOnTop(id, top)),
             ),
             tile::glass_button(
                 app.look(),
                 Icon::X,
                 backcord_iced_kit::i18n::tr("Return to BACKCORD"),
-                Message::Call(Event::PopIn),
+                Message::Call(Event::PopIn(id)),
             ),
         ]
         .spacing(8)

@@ -18,7 +18,7 @@ static CURRENT: Mutex<Option<(String, String, Instant)>> = Mutex::new(None);
 
 /// What the file keeps: seconds by day (`YYYY-MM-DD`) and room, and each
 /// room's last name.
-#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Kept {
     #[serde(default)]
     pub days: BTreeMap<String, BTreeMap<String, u64>>,
@@ -85,7 +85,9 @@ pub fn with_people(now: &[(String, String)]) {
         .cloned()
         .collect();
     if !gone.is_empty() {
-        let mut kept = read();
+        let found = read();
+        let readable = found.is_some();
+        let mut kept = found.unwrap_or_default();
         let mut changed = false;
         for id in gone {
             if let Some((name, since)) = with.remove(&id) {
@@ -96,7 +98,7 @@ pub fn with_people(now: &[(String, String)]) {
                 }
             }
         }
-        if changed {
+        if changed && readable {
             write(&kept);
         }
     }
@@ -115,20 +117,53 @@ pub fn keep_in(path: PathBuf) {
     let _ = PATH.set(path);
 }
 
-fn read() -> Kept {
+/// What the file keeps, nothing before there's one; none when it's there
+/// but couldn't be read, which must not be written over.
+fn read() -> Option<Kept> {
     let Some(path) = PATH.get() else {
-        return Kept::default();
+        return Some(Kept::default());
     };
-    let Ok(bytes) = std::fs::read(path) else {
-        return Kept::default();
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Some(Kept::default());
+        }
+        Err(error) => {
+            tracing::warn!(%error, "Voice Stats' file couldn't be read");
+            return None;
+        }
     };
-    serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+    Some(serde_json::from_slice(&bytes).unwrap_or_else(|error| {
         // One that can't be read is kept aside, not written over: the
         // history in it isn't lost to the next call's save.
         tracing::warn!(%error, "Voice Stats' file can't be read; kept as voice-stats.json.broken");
         let _ = std::fs::rename(path, path.with_extension("json.broken"));
         Kept::default()
-    })
+    }))
+}
+
+/// The file's times and size as [`summary`] last read it, and what it kept.
+type Seen = (Option<std::time::SystemTime>, u64, Kept);
+
+/// What the file keeps, read again only once it changed: Settings' page
+/// asks at each draw.
+fn read_again() -> Kept {
+    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+    let Some(file) = PATH.get().and_then(|path| std::fs::metadata(path).ok()) else {
+        return Kept::default();
+    };
+    let (modified, size) = (file.modified().ok(), file.len());
+    let mut seen = SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((at, long, kept)) = &*seen
+        && (*at, *long) == (modified, size)
+    {
+        return kept.clone();
+    }
+    let Some(kept) = read() else {
+        return Kept::default();
+    };
+    *seen = Some((modified, size, kept.clone()));
+    kept
 }
 
 /// Off, with no call or person counted: nothing to tell it of a call.
@@ -216,8 +251,10 @@ pub fn in_call(now: Option<(&str, &str)>) {
     }
     if let Some((room, name, since)) = current.take() {
         let seconds = since.elapsed().as_secs();
-        if seconds > 0 && PATH.get().is_some() {
-            let mut kept = read();
+        if seconds > 0
+            && PATH.get().is_some()
+            && let Some(mut kept) = read()
+        {
             add_call(&mut kept, &room, &name, seconds);
             write(&kept);
         }
@@ -234,7 +271,7 @@ pub fn finish() {
 
 /// What's kept, with the call going on counted in.
 pub fn summary() -> Summary {
-    let mut kept = read();
+    let mut kept = read_again();
     if let Some((room, name, since)) = CURRENT
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

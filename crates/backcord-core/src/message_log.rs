@@ -236,6 +236,9 @@ struct Store {
     log: Log,
     owner: Option<String>,
     session: u64,
+    /// All that was kept was read: until it is, there are files on disk whose
+    /// entries aren't here.
+    whole: bool,
 }
 
 impl Store {
@@ -251,6 +254,7 @@ static STORE: Mutex<Store> = Mutex::new(Store {
     },
     owner: None,
     session: 0,
+    whole: false,
 });
 /// Counts the log's changes, so the window reads it again only then.
 static VERSION: AtomicU64 = AtomicU64::new(0);
@@ -263,6 +267,11 @@ thread_local! {
     /// A test's own settings, so it doesn't change the others'.
     static TEST_SETTINGS: std::cell::RefCell<Settings> = const { std::cell::RefCell::new(Settings::START) };
 }
+
+/// Held while a deleted message's file is written and named in its entry,
+/// and while files no entry names are deleted, so one just written doesn't
+/// go before its entry names it: a purge deletes many messages at once.
+static FILES: Mutex<()> = Mutex::new(());
 
 fn store() -> std::sync::MutexGuard<'static, Store> {
     STORE.lock().unwrap_or_else(PoisonError::into_inner)
@@ -343,9 +352,10 @@ pub fn load(me: &str) {
     }
     let session = cache::current_session();
     {
-        // The same account's, linked again.
+        // The same account's, linked again. What couldn't be read the last
+        // time may be now.
         let mut store = store();
-        if store.owner.as_deref() == Some(me) {
+        if store.owner.as_deref() == Some(me) && store.whole {
             store.session = session;
             return;
         }
@@ -356,17 +366,22 @@ pub fn load(me: &str) {
         cache::keep_message_log(None::<&()>);
         vec![]
     };
+    let whole = cache::message_log_whole();
     {
         let mut store = store();
-        if store.owner.as_deref() == Some(me) {
+        let ours = store.owner.as_deref() == Some(me);
+        if ours && store.session == session {
             return;
         }
         let caught = std::mem::replace(&mut store.log.entries, kept);
-        if store.owner.is_none() {
+        if store.owner.is_none() || ours {
             for entry in caught {
+                // One here is newer than the same as it was kept.
+                store.log.remove(&entry.id, entry.at);
                 store.log.add(entry);
             }
         }
+        store.whole = whole;
         store.owner = Some(me.to_owned());
         store.session = session;
     }
@@ -380,9 +395,11 @@ pub fn record(entry: Entry) {
     changed();
 }
 
-/// Notes a deleted message's file kept on disk.
-pub fn saved(id: &str, at: u64, index: usize, name: String) {
-    if store().log.saved(id, at, index, name) {
+/// Keeps a deleted message's file on disk as `name`, and notes it in the
+/// message's entry.
+pub fn keep_file(id: &str, at: u64, index: usize, name: String, data: &[u8]) {
+    let _one = FILES.lock().unwrap_or_else(PoisonError::into_inner);
+    if cache::keep_logged_file(&name, data) && store().log.saved(id, at, index, name) {
         changed();
     }
 }
@@ -402,10 +419,7 @@ pub fn clear() {
     store().log.entries.clear();
     VERSION.fetch_add(1, Ordering::Relaxed);
     if cache::keeps_files() {
-        std::thread::spawn(|| {
-            cache::keep_message_log(None::<&()>);
-            cache::retain_logged_files(&HashSet::new(), 0);
-        });
+        std::thread::spawn(cache::clear_message_log);
     }
 }
 
@@ -417,11 +431,12 @@ pub fn file_data(name: &str) -> Option<Vec<u8>> {
 /// Deletes the files no entry names, then the oldest past the space
 /// Settings give them, all of them while they aren't kept; the entries
 /// forget those that went. Not before the log was read, when it names none
-/// of them.
+/// of them, nor while some of it couldn't be, when it doesn't name them all.
 pub fn tidy_files() {
+    let _one = FILES.lock().unwrap_or_else(PoisonError::into_inner);
     let names = {
         let store = store();
-        if !store.on_disk() {
+        if !store.on_disk() || !store.whole {
             return;
         }
         store.log.file_names()
@@ -452,6 +467,13 @@ fn changed() {
             SAVING.store(false, Ordering::Release);
             write();
         });
+    }
+}
+
+/// Writes the changes still waiting to be, as BACKCORD closes.
+pub fn flush() {
+    if SAVING.swap(false, Ordering::AcqRel) {
+        write();
     }
 }
 

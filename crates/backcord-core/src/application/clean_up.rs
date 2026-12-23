@@ -215,7 +215,7 @@ impl Application {
                 })
                 .collect();
         }
-        let _ = now;
+        let _ = (now, everyone);
         Vec::new()
     }
 }

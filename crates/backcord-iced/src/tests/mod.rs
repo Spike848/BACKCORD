@@ -18,6 +18,7 @@ use crate::{
     app::{App, Message},
     client::Client,
     fonts,
+    widgets::press,
 };
 
 /// The preview at the window's own size, its data in a folder of its own.
@@ -41,10 +42,24 @@ fn start(folder: &tempfile::TempDir, preview: bool) -> App {
     app.layout.prefs.flaming_buttons = Some(false);
     app.layout.prefs.neon_icons = Some(false);
     app.layout.prefs.avatar_neon = Some(false);
+    // BACKDOOR's own background and its stronger rings too.
+    app.layout.prefs.backdrop_off = Some(true);
+    backcord_iced_kit::style::set_glow(backcord_iced_kit::style::DEFAULT_GLOW);
+    // Nothing on its way in: the tests look at one frame, as it is at rest.
+    backcord_iced_kit::widgets::come::set_arrivals(false);
+    backcord_iced_kit::widgets::motion::set_menus(false);
     // As the window opens, in front.
     app.shell.window = Some(iced::window::Id::unique());
     app.shell.focused = true;
     app
+}
+
+/// Shows BACKDOOR with green rings, for the tests that look for them by
+/// their green: its own are orange, near a badge's red.
+fn green_rings(app: &mut App) {
+    let mut theme = backcord_core::theme::BACKDOOR;
+    theme.live = backcord_core::theme::Colour::rgb(0x23a55a);
+    app.show_theme(crate::themes::theme("backdoor", &theme));
 }
 
 /// Held by the tests that set Appearance's Corner roundness, which every
@@ -200,6 +215,72 @@ fn present(app: &App, text: &str) -> bool {
     ui.find(text).is_ok()
 }
 
+/// The controls the window's keys meet, in its order: each one's words and
+/// role, and whether it's in what's topmost, where Tab goes.
+fn keyed(app: &App) -> Vec<(String, press::Role, bool)> {
+    use iced::advanced::widget::Operation;
+    use iced_runtime::user_interface::{Cache, UserInterface};
+
+    #[derive(Default)]
+    struct Met {
+        scoped: bool,
+        controls: Vec<(String, press::Role, bool)>,
+    }
+
+    impl Operation for Met {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+
+        fn container(&mut self, id: Option<&Id>, _: iced::Rectangle) {
+            let Some(id) = id else {
+                return;
+            };
+            let begins = [
+                crate::controls::DIMMED,
+                backcord_iced_kit::popover::POPUP,
+                crate::app::focus::START,
+            ];
+            if begins.iter().any(|begin| *id == Id::new(begin)) {
+                // Over what came before it.
+                for (_, _, topmost) in &mut self.controls {
+                    *topmost = false;
+                }
+                self.scoped = true;
+            } else if *id == Id::new(crate::app::focus::END) {
+                self.scoped = false;
+            }
+        }
+
+        fn custom(&mut self, _: Option<&Id>, _: iced::Rectangle, state: &mut dyn std::any::Any) {
+            if let Some(said) = state.downcast_ref::<press::Said>() {
+                let tab = self.scoped && !matches!(said.role, press::Role::Row { .. });
+                self.controls.push((said.words.clone(), said.role, tab));
+            }
+        }
+    }
+
+    let mut renderer = iced::futures::executor::block_on(
+        <iced::Renderer as iced::advanced::renderer::Headless>::new(
+            iced::Font::with_name("Fira Sans"),
+            iced::Pixels(16.0),
+            None,
+        ),
+    )
+    .expect("a renderer");
+    let mut ui = UserInterface::build(app.view(), app.shell.frame, Cache::default(), &mut renderer);
+    let mut met = Met::default();
+    ui.operate(&renderer, &mut met);
+    met.controls
+}
+
+/// Whether Tab reaches a control in what's topmost whose words hold `words`.
+fn tabs_to(app: &App, words: &str) -> bool {
+    keyed(app)
+        .iter()
+        .any(|(said, _, tab)| *tab && said.contains(words))
+}
+
 /// The middle of the last text in view that reads `text`.
 fn last(ui: &mut Simulator<'_, Message>, text: &str) -> Point {
     let mut found = None;
@@ -340,7 +421,7 @@ fn right_click(ui: &mut Simulator<'_, Message>, text: &str) {
 fn change(app: &mut App, change: impl FnOnce(&mut backcord_core::application::AppState)) {
     change(&mut app.client.app.state);
     app.client.app.state.list_changes += 1;
-    app.client.app.state.people_changes += 1;
+    app.client.app.state.people_changed();
     let _ = app.sync();
 }
 
@@ -366,12 +447,15 @@ fn a_picture_shown(app: &mut App) -> Arc<backcord_core::chat::Picture> {
                 dimensions: Some((800, 600)),
                 preview: Some(shown),
                 preview_failed: false,
+                placeholder: None,
+                shown_size: None,
                 placement: Placement::Message,
                 gif: None,
                 spoiler: false,
                 video: false,
                 url: None,
                 description: None,
+                ..Default::default()
             }],
             ..Default::default()
         })]);
@@ -579,10 +663,12 @@ fn redraw(app: &App) {
     ))]);
 }
 
+mod account_left;
 mod arrange;
 mod auto_purge;
 mod backy;
 mod badges;
+mod billing;
 mod botlogin;
 mod calls;
 mod cards;
@@ -600,6 +686,7 @@ mod frame_cost;
 mod hardening;
 mod header;
 mod hench_identity;
+mod idle;
 mod labels;
 mod larpcord;
 mod link_dialogs;
@@ -660,6 +747,7 @@ mod tts_panel;
 mod upscale;
 mod vc_tools;
 mod widgets;
+mod wishlist;
 mod writing;
 
 /// The time now, in Unix milliseconds.

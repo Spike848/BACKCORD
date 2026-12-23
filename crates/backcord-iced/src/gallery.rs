@@ -68,7 +68,10 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
     let mut shown = Vec::new();
     for message in state.messages.iter().rev() {
         for (index, attachment) in message.attachments.iter().enumerate() {
-            if (attachment.image || attachment.video) && !attachment.spoiler {
+            if (attachment.image || attachment.video)
+                && !attachment.spoiler
+                && !crate::message::attachments::covered(ctx, message, index)
+            {
                 shown.push((message.item.clone(), index, attachment.preview.as_ref()));
             }
         }

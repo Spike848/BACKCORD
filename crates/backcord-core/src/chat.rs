@@ -17,17 +17,23 @@ pub const MAX_MESSAGE_BYTES: usize = 16_000;
 pub(crate) const MAX_PREVIEW_DOWNLOAD_BYTES: usize = 20 * 1024 * 1024;
 pub const PREVIEW_WIDTH: u32 = 550;
 pub const PREVIEW_HEIGHT: u32 = 400;
+
+/// Tells the previews asked for from now on how many of the display's pixels
+/// a unit of the window is, so they come as sharp as they show.
+#[cfg(feature = "discord")]
+pub fn set_preview_scale(scale: f32) {
+    backcord_discord::message::set_picture_scale(scale);
+}
+
 /// The pictures a pinned message's or a search result's card shows at
 /// most; it names the rest.
 pub const FOUND_PICTURES: usize = 4;
-/// The image viewer shows pictures up to this size, so a full-size photo
-/// costs at most about 9 MiB while it's open.
+/// The image viewer shows pictures up to this size, a still with as many of
+/// the display's pixels for each as previews have, so a full-size photo
+/// costs at most about 9 MiB, or 35 MiB at twice the scale, while it's open.
 pub const VIEW_WIDTH: u32 = 1920;
 pub const VIEW_HEIGHT: u32 = 1200;
 
-/// What someone is doing on Discord: a game, music, a stream or a Hang
-/// status, shared as the gateway parsed it.
-#[cfg(feature = "discord")]
 /// A custom typing indicator (Discord's Nitro perk), the Discord crate's
 /// type; a build without Discord has the same type of its own, so the
 /// typing line and the profile editor read the same everywhere.
@@ -36,6 +42,8 @@ pub use backcord_discord::typing_style::{self, TypingAnimation, TypingEmoji, Typ
 #[cfg(not(feature = "discord"))]
 #[path = "../../backcord-discord/src/typing_style.rs"]
 pub mod typing_style;
+/// What someone is doing on Discord: a game, music, a stream or a Hang
+/// status, shared as the gateway parsed it.
 pub use backcord_discord::activity::{Activities, Activity, Kind as ActivityKind};
 pub use backcord_discord::activity::{
     VoiceActivity, application_icon, application_limit, application_name,
@@ -43,8 +51,12 @@ pub use backcord_discord::activity::{
 #[cfg(not(feature = "discord"))]
 pub use typing_style::{TypingAnimation, TypingEmoji, TypingStyle};
 
+mod billing;
+pub use billing::*;
 mod community;
 pub use community::*;
+mod family;
+pub use family::*;
 mod shop;
 pub use shop::*;
 
@@ -128,16 +140,17 @@ pub enum DirectoryAnswer {
     },
 }
 
-/// Only Discord says what people are doing.
-#[cfg(not(feature = "discord"))]
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum Activity {}
-#[cfg(not(feature = "discord"))]
-pub type Activities = Arc<[Activity]>;
-
 /// The Discord account's privacy and safety settings, and a change to them.
 #[cfg(feature = "discord")]
-pub use backcord_discord::privacy::{self, Change as PrivacyChange, Privacy};
+pub use backcord_discord::{
+    message::Sensitive,
+    privacy::{self, Change as PrivacyChange, Privacy},
+};
+
+/// Only Discord marks media as sensitive.
+#[cfg(not(feature = "discord"))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Sensitive;
 
 /// Only Discord has privacy settings.
 #[cfg(not(feature = "discord"))]
@@ -339,6 +352,8 @@ pub struct ChannelMark {
     pub private: bool,
     /// Age-restricted, which a warning sign on the icon shows.
     pub age_restricted: bool,
+    /// Marked as a spoiler, which asks before it's shown.
+    pub spoiler: bool,
 }
 
 /// The kinds of Discord channel with an icon of their own.
@@ -356,10 +371,13 @@ pub enum MarkKind {
 
 /// A Discord message request's latest message, as the requests list shows
 /// it; with Message Peek on, any DM's.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct RequestPreview {
-    /// Plain text on one line, or what files it carries.
+    /// Plain text on one line, its custom emoji as text, and those emoji.
     pub text: String,
+    pub emoji: Vec<CustomEmoji>,
+    /// How many files it carries, said when it has no text.
+    pub files: usize,
     /// When it came, in Unix milliseconds.
     pub at: u64,
     /// This account wrote it: Message Peek's "You: ".
@@ -377,6 +395,8 @@ pub struct CustomStatus {
     pub emoji: Option<String>,
     /// A custom emoji's id.
     pub emoji_id: Option<String>,
+    /// The custom emoji moves.
+    pub emoji_animated: bool,
     /// Unix milliseconds when it clears itself; none when it stays.
     pub expires_at_ms: Option<u64>,
 }
@@ -692,6 +712,8 @@ pub struct VoicePerson {
     pub name: String,
     /// The address of their avatar; see [`DiscordCommand::Pictures`].
     pub avatar: Option<String>,
+    /// The address of the decoration they wear around it, on Discord.
+    pub decoration: Option<Arc<str>>,
     /// Muted or deafened, by themselves or by a Discord server.
     pub muted: bool,
     pub deafened: bool,
@@ -1057,13 +1079,19 @@ pub enum NotificationChange {
     MobilePush(bool),
 }
 
-/// What a Discord channel is: a text or voice channel, or a category.
+/// What a Discord channel is: a text or voice channel, or a category. One
+/// being made may be a forum, an announcement channel or a stage too;
+/// once made, a forum and an announcement channel count as text and a
+/// stage as voice.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ChannelKind {
     #[default]
     Text,
     Voice,
     Category,
+    Forum,
+    Announcement,
+    Stage,
 }
 
 /// What a Discord channel's dialog sets: its name, and for a text channel
@@ -1088,6 +1116,36 @@ pub struct ChannelSettings {
     pub region: Option<String>,
     pub video_quality: u8,
     pub archive_after: u32,
+    /// Discord's channel flags, all of them, one marking it a spoiler, one
+    /// asking a forum's posts for a tag.
+    pub flags: u64,
+    /// What a forum chooses for its posts; none for another channel.
+    pub forum: Option<ForumDefaults>,
+}
+
+/// What a forum's settings choose for its posts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ForumDefaults {
+    /// A media channel, always a gallery.
+    pub media: bool,
+    /// The emoji a post without reactions offers to react with.
+    pub reaction: Option<PickedEmoji>,
+    /// Its posts sort by when they were made, rather than by their latest
+    /// message, and show as a gallery, until the person looking chooses.
+    pub by_creation: bool,
+    pub gallery: bool,
+    /// How many seconds each member waits between messages in a new post;
+    /// the channel's own slowmode is between posts.
+    pub post_slowmode: u32,
+}
+
+/// An emoji picked for a forum: a custom one's id and its name, or a
+/// Unicode one as its name; and as it shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PickedEmoji {
+    pub id: Option<String>,
+    pub name: String,
+    pub shown: ShownEmoji,
 }
 
 /// A voice region a Discord voice channel may be set to: its id and name.
@@ -1133,8 +1191,12 @@ pub struct InboxMessage {
     pub avatar: Option<String>,
     /// When it was sent, in Unix milliseconds.
     pub at: u64,
-    /// Its text, with mentions written out as names.
+    /// Its text, with its mentions, times and emoji written out as names.
     pub text: String,
+    /// Whom and what the text mentions.
+    pub mentions: Vec<crate::mention::Mentioned>,
+    /// What it is, when it's no text or file: a sticker or a poll.
+    pub kind: Option<&'static str>,
     /// Its first picture, and that picture's width and height.
     pub picture: Option<(String, u32, u32)>,
     /// How many files it has besides.
@@ -1503,6 +1565,149 @@ pub struct ProfileGame {
     pub cover: Option<String>,
     /// What they said about it.
     pub comment: Option<String>,
+    /// How they play it or feel about it, by Discord's names for the tags
+    /// ([`BOARD_TAGS`]).
+    pub tags: Vec<String>,
+}
+
+/// The tags a game on a board may have, Discord's name for each and its
+/// words. A game has one at most of the first [`SKILL_TAGS`], which say how
+/// well they play.
+pub const BOARD_TAGS: [(&str, &str); 20] = [
+    ("noob", "Noob"),
+    ("learning_the_ropes", "Learning The Ropes"),
+    ("casual", "Casual"),
+    ("getting_good", "Getting Good"),
+    ("intermediate", "Intermediate"),
+    ("expert", "Expert"),
+    ("better_than_you", "Better Than You"),
+    ("obsessed", "Obsessed"),
+    ("love_it", "Love It"),
+    ("kind_of_love_it", "Kind of Love it"),
+    ("kind_of_hate_it", "Kind of Hate it"),
+    ("rage_quitting", "Rage Quitting"),
+    ("like_it", "Like It"),
+    ("frustrated", "Frustrated"),
+    ("too_easy", "Too Easy"),
+    ("looking_for_group", "Looking For Group"),
+    ("open_to_play", "Open To Play"),
+    ("looking_for_tips", "Looking For Tips"),
+    ("open_to_teach", "Open To Teach"),
+    ("looking_to_discuss", "Looking To Discuss"),
+];
+pub const SKILL_TAGS: usize = 7;
+
+/// A list of games on a Discord board, in the order Discord's client
+/// offers them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BoardList {
+    Favorite,
+    Current,
+    Played,
+    WantToPlay,
+}
+
+impl BoardList {
+    pub const ALL: [Self; 4] = [
+        Self::Favorite,
+        Self::Current,
+        Self::Played,
+        Self::WantToPlay,
+    ];
+
+    /// Discord's name for it, as the board's body has it.
+    pub fn kind(self) -> &'static str {
+        match self {
+            Self::Favorite => "favorite_games",
+            Self::Current => "current_games",
+            Self::Played => "played_games",
+            Self::WantToPlay => "want_to_play_games",
+        }
+    }
+
+    /// The title its widget shows, a [`ProfileWidget::title`].
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Favorite => "Favorite Game",
+            Self::Current => "Games in Rotation",
+            Self::Played => "Games I Like",
+            Self::WantToPlay => "Want to Play",
+        }
+    }
+
+    /// The most games Discord takes in it.
+    pub fn most(self) -> usize {
+        match self {
+            Self::Favorite => 1,
+            Self::Current => 5,
+            Self::Played | Self::WantToPlay => 20,
+        }
+    }
+
+    /// Whether what's said of a game shows with it, as Discord's detailed
+    /// lists do.
+    pub fn detailed(self) -> bool {
+        matches!(self, Self::Favorite | Self::Current)
+    }
+
+    /// The list `widget` is; none for one that isn't a list of games.
+    pub fn of(widget: &ProfileWidget) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|list| widget.lists_games && widget.title == list.title())
+    }
+}
+
+/// What a list of games on this account's board is to hold.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoardChange {
+    pub list: BoardList,
+    pub games: Vec<ListedGame>,
+}
+
+/// A game on such a list: its id, what's said of it and its tags.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ListedGame {
+    pub id: String,
+    pub comment: Option<String>,
+    pub tags: Vec<String>,
+}
+
+/// One of this account's last avatars.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecentAvatar {
+    pub id: String,
+    /// The address of its picture.
+    pub picture: String,
+    /// It moves, which takes Nitro to wear.
+    pub animated: bool,
+    /// Its file and when it was added, as Discord's client noted them.
+    pub description: String,
+}
+
+/// This account's last avatars, as far as BACKCORD has asked for them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum RecentAvatars {
+    #[default]
+    Unasked,
+    Loading,
+    Loaded(Vec<RecentAvatar>),
+    Failed(String),
+}
+
+/// Someone Discord suggests as a friend.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FriendSuggestion {
+    /// Their Discord user id.
+    pub id: String,
+    pub name: String,
+    pub username: String,
+    /// The address of their avatar.
+    pub avatar: String,
+    /// How many friends this account shares with them, when Discord says.
+    pub mutual_friends: u64,
+    /// The name they go by where Discord found them, such as a contact's.
+    pub known_as: Option<String>,
 }
 
 /// Where a Discord wishlist is.
@@ -1514,11 +1719,12 @@ pub struct WishlistPlace {
 }
 
 /// An item on a Discord wishlist.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WishlistItem {
-    pub name: String,
-    /// The address of its picture, for those that have one.
-    pub picture: Option<String>,
+    /// What it is, as the Shop previews it; its price is the catalog's.
+    pub product: ShopProduct,
+    /// The list says it's owned already.
+    pub owned: bool,
 }
 
 /// What a Discord collectible is.
@@ -1653,6 +1859,8 @@ pub struct Membership {
     pub questions: Vec<MemberQuestion>,
     /// The choices this account picked before.
     pub chosen: Vec<String>,
+    /// The channels every new member follows, by Discord id.
+    pub defaults: Vec<String>,
 }
 
 /// A Discord server DISBOARD lists, for Explore servers.
@@ -1922,6 +2130,10 @@ pub struct RoomIndex {
     pub servers: Vec<ChatServer>,
 }
 
+/// Why a message that was on its way as BACKCORD closed shows as failed:
+/// nobody knows whether Discord took it.
+pub const UNANSWERED: &str = "BACKCORD closed before Discord answered. It may have been sent.";
+
 /// Where a message is in the SDK's persistent send queue.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Delivery {
@@ -1935,6 +2147,28 @@ pub enum Delivery {
     /// Discord asked to wait (a 429); Send Queue sends it again by itself
     /// then, unless it's cancelled.
     Queued(std::time::SystemTime),
+    /// One written before it in its channel is still on its way, with its
+    /// files or held back: it goes after it.
+    Behind,
+}
+
+/// A message this account wrote that Discord doesn't have yet, whether or
+/// not its channel shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnsentMessage {
+    pub room: String,
+    pub item: String,
+    /// What it says as a line of text, or its first file's name; empty when
+    /// it's encrypted.
+    pub body: String,
+    pub delivery: Delivery,
+    /// It's still there after BACKCORD closes: the next start shows it, and
+    /// sends one that waited.
+    pub kept: bool,
+    /// Its text can go back in the composer.
+    pub editable: bool,
+    /// The number its sender gave it ([`SendOptions::report`]).
+    pub report: Option<u64>,
 }
 
 /// Where a message's files are while they go, as Discord's client shows
@@ -2037,14 +2271,18 @@ pub struct ListedThread {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct PostStarter {
     pub author: ThreadPerson,
-    /// Its text on one line, mentions and custom emoji as text.
+    /// Its text on one line, mentions and custom emoji as text, and those
+    /// emoji.
     pub text: String,
+    pub emoji: Vec<CustomEmoji>,
     /// The reaction most given, and how many gave it.
     pub reaction: Option<(ShownEmoji, u64)>,
     /// The address of its first picture, as a thumbnail, and whether it's a
     /// spoiler.
     pub picture: Option<String>,
     pub spoiler: bool,
+    /// What Discord marked that picture as showing.
+    pub sensitive: Sensitive,
 }
 
 /// Forum posts' first messages, by room id; none where it was deleted.
@@ -2094,12 +2332,14 @@ pub struct ThreadPerson {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct RecentMessage {
     pub author: ThreadPerson,
-    /// Its text on one line, mentions and custom emoji as text.
+    /// Its text on one line, mentions and custom emoji as text, and those
+    /// emoji.
     pub text: String,
+    pub emoji: Vec<CustomEmoji>,
 }
 
 /// A Discord custom emoji, which shows as `text` until its picture arrives.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CustomEmoji {
     /// Its name between colons, such as `:pog:`, as message bodies and
     /// reaction keys show it.
@@ -2163,6 +2403,9 @@ pub struct Topic {
 /// The size custom emoji pictures are downloaded at: enough for text's emoji on
 /// a doubled display, and for a message of nothing but emoji.
 pub const EMOJI_PICTURE_SIZE: u32 = 64;
+/// The size one is asked for at where a message shows it large on a sharp
+/// display.
+pub const LARGE_EMOJI_PICTURE_SIZE: u32 = 128;
 
 /// A server's custom emoji that this account may use where it's writing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2175,37 +2418,15 @@ pub struct EmojiSet {
     pub emoji: Vec<CustomEmoji>,
 }
 
-/// `text` with each `:name:` of a usable custom emoji, outside code, in Discord's
-/// form, `<:name:id>`. The first emoji of a name wins.
+/// `text` with each `:name:` of a usable custom emoji, outside code and links,
+/// in Discord's form, `<:name:id>`. The first emoji of a name wins.
 pub fn wire_emoji(text: &str, usable: &[CustomEmoji]) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut code = false;
-    let mut rest = text;
-    while let Some(next) = rest.chars().next() {
-        if next == '`' {
-            code = !code;
-        }
-        if !code
-            && next == ':'
-            && !out.ends_with('<')
-            && !out.ends_with("<a")
-            && let Some(end) = rest[1..].find(':')
-            && let name = &rest[1..1 + end]
-            && name.len() >= 2
-            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            && let Some(emoji) = usable
-                .iter()
-                .find(|emoji| emoji.text[1..emoji.text.len() - 1] == *name)
-        {
-            let animated = if emoji.animated { "a" } else { "" };
-            let _ = write!(out, "<{animated}:{name}:{}>", emoji.id);
-            rest = &rest[end + 2..];
-            continue;
-        }
-        out.push(next);
-        rest = &rest[next.len_utf8()..];
-    }
-    out
+    crate::emoji::replaced(text, |name| {
+        let emoji = usable
+            .iter()
+            .find(|emoji| emoji.text[1..emoji.text.len() - 1] == *name)?;
+        (name.len() >= 2).then(|| crate::emoji::tag(emoji))
+    })
 }
 
 /// `text` with each custom emoji in Discord's form, `<:name:id>` or
@@ -2265,6 +2486,21 @@ pub struct Reaction {
     pub burst_mine: bool,
     /// The colours that glow, as `0xRRGGBB`; empty for Discord's default.
     pub burst_colors: Vec<u32>,
+}
+
+/// What stands before a reaction's key where its super reactions are meant
+/// (the people listed, a tooltip): no emoji starts with it.
+const SUPER: &str = "super\0";
+
+/// The key of the super reactions with `key`, as [`Command::Reactors`]
+/// and the Reactions window tell them from the ordinary ones.
+pub fn super_key(key: &str) -> String {
+    format!("{SUPER}{key}")
+}
+
+/// The reaction whose super reactions `key` means, if it does.
+pub fn super_of(key: &str) -> Option<&str> {
+    key.strip_prefix(SUPER)
 }
 
 /// Someone who reacted to a message, as a list of them shows them.
@@ -2385,9 +2621,11 @@ pub struct Animation {
 enum AnimationFile {
     Memory(Arc<[u8]>),
     Disk(PathBuf),
-    /// As Discord's cache keeps it, perhaps encrypted.
+    /// As Discord's cache keeps it, perhaps encrypted, and the address it's
+    /// kept for: a larger one of the same picture kept since takes its
+    /// place there, and serves as well.
     #[cfg(feature = "discord")]
-    Kept(backcord_discord::cache::KeptPicture),
+    Kept(backcord_discord::cache::KeptPicture, Box<str>),
 }
 
 impl AnimationFile {
@@ -2407,11 +2645,27 @@ impl AnimationFile {
                 .ok()
                 .map(|file| AnimationReader::Disk(std::io::BufReader::new(file))),
             #[cfg(feature = "discord")]
-            Self::Kept(kept) => kept
+            Self::Kept(kept, url) => kept
                 .open()
+                .or_else(|error| {
+                    backcord_discord::cache::kept_picture(url)
+                        .ok_or(error)
+                        .and_then(|kept| kept.open())
+                })
                 .inspect_err(|error| tracing::debug!(%error, "could not read an animation"))
                 .ok()
                 .map(|file| AnimationReader::Kept(std::io::BufReader::new(file))),
+        }
+    }
+
+    /// Whether its file went from Discord's cache since, cleared say.
+    fn gone(&self) -> bool {
+        match self {
+            Self::Memory(_) | Self::Disk(_) => false,
+            #[cfg(feature = "discord")]
+            Self::Kept(kept, url) => {
+                kept.length().is_none() && backcord_discord::cache::kept_picture(url).is_none()
+            }
         }
     }
 }
@@ -2524,11 +2778,20 @@ impl Picture {
         Box::new(frames.take(animation.delays.len()))
     }
 
+    /// Whether it can no longer play, as its file went: downloaded again,
+    /// it does.
+    pub fn stuck(&self) -> bool {
+        self.animation
+            .as_ref()
+            .is_some_and(|animation| animation.file.gone())
+    }
+
     /// Reads an animation's frames from `kept` from now on, rather than
-    /// keeping its bytes in memory: `kept` is the picture it was decoded
-    /// from, kept on disk. One of another size isn't, and is left alone.
+    /// keeping its bytes in memory: `kept` is the picture at `url` it was
+    /// decoded from, kept on disk. One of another size isn't, and is left
+    /// alone.
     #[cfg(feature = "discord")]
-    pub fn read_from(&mut self, kept: backcord_discord::cache::KeptPicture) {
+    pub fn read_from(&mut self, kept: backcord_discord::cache::KeptPicture, url: &str) {
         let Some(animation) = &mut self.animation else {
             return;
         };
@@ -2536,12 +2799,12 @@ impl Picture {
             return;
         };
         if kept.length() == Some(data.len() as u64) {
-            animation.file = AnimationFile::Kept(kept);
+            animation.file = AnimationFile::Kept(kept, url.into());
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Attachment {
     pub name: String,
     pub size: Option<u64>,
@@ -2551,9 +2814,19 @@ pub struct Attachment {
     pub preview: Option<Arc<Picture>>,
     /// The preview could not be downloaded or decoded; the file can still be saved.
     pub preview_failed: bool,
+    /// A tiny blurred copy of the picture ([`crate::thumbhash`]), to show
+    /// while the preview comes, and a still's copy is made; none when none
+    /// was sent, or it isn't in view.
+    pub placeholder: Option<Arc<Picture>>,
+    /// The size its preview shows at, when the sender's sizes say: the
+    /// preview itself may have more pixels.
+    pub shown_size: Option<(u32, u32)>,
     pub placement: Placement,
     /// Marked as a spoiler: its picture is covered until clicked.
     pub spoiler: bool,
+    /// What Discord marked it as showing, which the account's content
+    /// filters cover; see `AppState::redaction`.
+    pub sensitive: Sensitive,
     /// A video that plays in place of its picture, which is its poster:
     /// [`Command::PlayVideo`].
     pub video: bool,
@@ -2654,7 +2927,7 @@ pub struct VoiceMessage {
 /// The largest text file whose card previews it: up to this many bytes
 /// are downloaded, and the preview keeps the first [`FILE_PREVIEW_KEPT`].
 pub const FILE_PREVIEW_LIMIT: u64 = 512 * 1024;
-pub const FILE_PREVIEW_KEPT: usize = 32 * 1024;
+pub const FILE_PREVIEW_KEPT: usize = FILE_PREVIEW_LIMIT as usize;
 
 /// Split Large Files: `path` cut in parts of at most `part` bytes, named
 /// as 7-Zip joins them (`name.001`, `name.002`…), written in a fresh
@@ -2985,10 +3258,15 @@ pub struct Embed {
     pub color: Option<u32>,
     /// The site, such as "YouTube".
     pub provider: String,
+    /// Where the site's and the author's names lead, when anywhere.
+    pub provider_url: String,
     pub author: String,
+    pub author_url: String,
     /// The address of the picture beside the author's name.
     pub author_icon: Option<String>,
     pub title: String,
+    /// The channels and times `title` names, as `description_mentions`.
+    pub title_mentions: Vec<crate::mention::Mentioned>,
     /// Where the title leads.
     pub url: String,
     /// Markdown.
@@ -2998,6 +3276,8 @@ pub struct Embed {
     pub description_mentions: Vec<crate::mention::Mentioned>,
     pub fields: Vec<EmbedField>,
     pub footer: String,
+    /// When it says it is from, in Unix seconds, shown after the footer.
+    pub timestamp: Option<u64>,
     /// The address of the picture before the footer.
     pub footer_icon: Option<String>,
     /// Its large picture is a video's poster, which opens `url`.
@@ -3010,6 +3290,8 @@ pub struct Embed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EmbedField {
     pub name: String,
+    /// The channels and times `name` names.
+    pub name_mentions: Vec<crate::mention::Mentioned>,
     /// Markdown.
     pub value: String,
     /// What `value` mentions.
@@ -3026,13 +3308,17 @@ pub struct Card {
     /// The RGB colour of a container's accent bar.
     pub color: Option<u32>,
     pub rows: Vec<CardRow>,
+    /// All of it hides under one cover until clicked.
+    pub spoiler: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CardRow {
-    /// Markdown, and what a section shows beside it.
+    /// Markdown with what it mentions, as a message's `mentions`, and what
+    /// a section shows beside it.
     Text {
         text: String,
+        mentions: Vec<crate::mention::Mentioned>,
         beside: Option<Beside>,
     },
     /// The attachments placed [`Placement::Component`] with this slot: a
@@ -3184,6 +3470,8 @@ pub struct ChatMessage {
     pub gradient: Option<(u32, Option<u32>)>,
     /// The author is a Discord bot or webhook.
     pub bot: bool,
+    /// An app Discord verified, whose tag has a tick.
+    pub verified_bot: bool,
     /// The server tag the author wears by their name, on Discord.
     pub tag: Option<ServerTag>,
     /// Forwarded on Discord: its body, files and embeds are the original's.
@@ -3265,6 +3553,22 @@ pub struct ChatMessage {
     pub activity: Option<String>,
     /// The Discord Rich Presence invite it carries, which its card shows.
     pub game_invite: Option<Arc<GameInvite>>,
+    /// The Discord soundboard sounds it carries, each a button that plays
+    /// it; their tags stay in `body`, for an edit to keep.
+    pub sounds: Vec<MessageSound>,
+}
+
+/// A soundboard sound in a message.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MessageSound {
+    pub id: String,
+    /// Empty when the message says no more than its id.
+    pub name: String,
+    /// How loud it plays, from 0 to 100, as whoever added it chose.
+    pub volume: u8,
+    /// Its Unicode emoji, or its custom emoji's picture.
+    pub emoji: Option<String>,
+    pub picture: Option<String>,
 }
 
 /// How joining a Rich Presence invite's game went.
@@ -3447,6 +3751,52 @@ impl ChatMessage {
         self.mentions_me || (self.replies_to_me && new)
     }
 
+    /// Its text without what its spoilers hide, for a quote of it.
+    pub fn quoted(&self) -> std::borrow::Cow<'_, str> {
+        let body = self.naming_sounds(&self.body);
+        if self.spoilers {
+            crate::spoiler::hide(&body).into()
+        } else {
+            body
+        }
+    }
+
+    /// Its text to copy or to show as it is: its sounds, the channels it
+    /// links and its times by what they read as, with no tag and no
+    /// backslash of BACKCORD's own.
+    pub fn as_text(&self) -> String {
+        let body = crate::mention::plain(&self.body, &self.mentions);
+        self.naming_sounds(&body).into_owned()
+    }
+
+    /// Its text `body` with its sounds' names in place of their tags.
+    #[cfg(feature = "discord")]
+    fn naming_sounds<'a>(&self, body: &'a str) -> std::borrow::Cow<'a, str> {
+        if self.sounds.is_empty() {
+            return body.into();
+        }
+        backcord_discord::message::naming_sounds(body, |id| {
+            let sound = self.sounds.iter().find(|sound| sound.id == id)?;
+            Some(sound.name.clone())
+        })
+    }
+
+    /// Only Discord's messages carry sounds.
+    #[cfg(not(feature = "discord"))]
+    #[allow(
+        clippy::unused_self,
+        reason = "only Discord's build reads the message's sounds"
+    )]
+    fn naming_sounds<'a>(&self, body: &'a str) -> std::borrow::Cow<'a, str> {
+        body.into()
+    }
+
+    /// Its first line as plain text ([`plain_snippet`]), its spoilers
+    /// hidden: what a dialog about it quotes.
+    pub fn snippet(&self) -> String {
+        plain_snippet(&self.quoted())
+    }
+
     /// Custom emoji shown by this message's body, reactions and reply quote.
     pub fn all_emoji(&self) -> impl Iterator<Item = &CustomEmoji> {
         self.emoji
@@ -3527,6 +3877,13 @@ pub struct SendOptions {
     /// Held back until then, with Send Queue: written during a slowmode,
     /// it goes when the slowmode ends.
     pub not_before: Option<std::time::SystemTime>,
+    /// Discord's alone: how it ended is told, under this number, as
+    /// [`Event::SendEnded`]. [`Event::SendResult`] comes before Discord
+    /// answers.
+    pub report: Option<u64>,
+    /// Discord's alone: this account's message it takes the place of, by
+    /// its id, deleted once Discord took this one.
+    pub replaces: Option<u64>,
 }
 
 /// What the UI asks of the networks and voice. [`Command::route`] decides
@@ -3705,8 +4062,9 @@ pub enum Command {
         height: u32,
         speakers: Option<String>,
     },
-    /// Ready an attachment's video the pointer is on, so it plays at once
-    /// if pressed: a worker waits for it and its file's connection opens.
+    /// Ready a video, voice message or sound file the pointer is on, so it
+    /// plays at once if pressed: its first bytes download, and a worker waits
+    /// for a video.
     WarmVideo {
         room: String,
         item: String,
@@ -3931,6 +4289,11 @@ pub struct InvitePreview {
     /// that does, and the name of who made it, when Discord says.
     pub expires: Option<u64>,
     pub inviter: Option<String>,
+    /// What the server says of itself, the address of its invite
+    /// background (or its banner), and whether Discord verified it.
+    pub description: Option<String>,
+    pub background: Option<String>,
+    pub verified: bool,
 }
 
 /// What the card of a Discord server's emoji shows of it beyond the name and
@@ -4001,6 +4364,23 @@ pub struct EventPreview {
     pub over: bool,
     /// This account is interested in the event.
     pub interested: bool,
+}
+
+impl EventPreview {
+    /// Marks this account interested or not, and counts it.
+    pub fn set_interested(&mut self, interested: bool) {
+        if self.interested == interested {
+            return;
+        }
+        self.interested = interested;
+        if let Some(count) = self.interested_count.as_mut() {
+            *count = if interested {
+                count.saturating_add(1)
+            } else {
+                count.saturating_sub(1)
+            };
+        }
+    }
 }
 
 /// What a server's Events dialog asks of Discord.
@@ -4088,6 +4468,8 @@ pub struct EventDraft {
     pub cover: Option<String>,
     /// How it repeats, from its start's day on this computer's calendar.
     pub repeat: EventRepeat,
+    /// An edit leaves the repeat rule Discord has as it is.
+    pub keep_repeat: bool,
 }
 
 /// What Discord answered an [`EventsCommand`].
@@ -4316,6 +4698,8 @@ pub struct SignedOutAccount {
     pub avatar: Option<String>,
     /// Its email address or phone number, when Discord gave it.
     pub sign_in_name: Option<String>,
+    /// How many accounts to switch to the saved list has before it.
+    pub before: usize,
 }
 
 /// Game Mentions, in Plugins: what's asked of Discord's games.
@@ -4340,6 +4724,18 @@ pub struct GameInfo {
     pub released: Option<String>,
     /// Its pages on the web.
     pub links: Vec<String>,
+}
+
+/// What an attachment's link is wanted for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkUse {
+    /// Opened in the browser.
+    Open,
+    /// Copied.
+    Copy,
+    /// Its picture searched for, with the window's search engine at this
+    /// place in its list.
+    Search(u8),
 }
 
 /// Commands only the linked Discord account carries out.
@@ -4419,11 +4815,19 @@ pub enum DiscordCommand {
         room: String,
         item: String,
     },
+    /// Signs an attachment's link that ran out anew, to use as asked:
+    /// [`Event::AttachmentLink`] follows, with the old one when Discord
+    /// gives none.
+    AttachmentLink(String, LinkUse),
     /// Takes every deleted message Message Logger kept out of `room`'s
     /// chat: only here, with no request, for good.
     DismissDeleted {
         room: String,
     },
+    /// What the messages shown are drawn with changed here (a plugin's
+    /// switch, someone marked or renamed on this computer): those open are
+    /// made again, with no request; nothing when they'd be the same.
+    RenderAgain,
     /// Encrypted Messages: sets `room`'s chat password and whether what's
     /// sent there goes encrypted, or with no password forgets them.
     SecretChat {
@@ -4623,6 +5027,12 @@ pub enum DiscordCommand {
     PeekServer {
         server: String,
     },
+    /// The member list beside a server's channel is scrolled to its row
+    /// `first`: hear of the rows about it.
+    ScrollMembers {
+        room: String,
+        first: usize,
+    },
     /// A Discord server channel that opens no messages shows, by its room
     /// id: a voice channel's call, or a channel this account may not read.
     /// Its server is on screen all the same, so the voice channels made and
@@ -4781,6 +5191,8 @@ pub enum DiscordCommand {
         /// are kicked when they disconnect unless given a role.
         temporary: bool,
         guest: bool,
+        /// The ask's number, which its answer has.
+        ask: u64,
     },
     /// Make an invite to an Activity, by its application id, in a Discord
     /// server's voice channel, by its room id, lasting `max_age` seconds
@@ -4791,6 +5203,8 @@ pub enum DiscordCommand {
         application: String,
         max_age: u32,
         max_uses: u32,
+        /// As [`DiscordCommand::CreateInvite`]'s.
+        ask: u64,
     },
     /// Send a Discord user an invite link already made, such as an
     /// Activity's, by the room id it invites to, in a message to their DM;
@@ -4869,14 +5283,17 @@ pub enum DiscordCommand {
         guild: Option<String>,
     },
     /// Answer the RPC program whose authorization [`RpcAsk::Authorize`]
-    /// asked with `id`: the code Discord gave, or why there's none.
+    /// asked with `id`: the code Discord gave, or why there's none; or an
+    /// application [`RpcAsk::Invites`] asked about: any answer but an error
+    /// lets it.
     RpcAnswer {
         id: u64,
         answer: Result<String, String>,
     },
     /// Make a channel or category in a Discord server, by its server id,
     /// inside the category `parent` names by its room id, or a copy of
-    /// `copy_of`'s channel, by its room id, with these settings;
+    /// `copy_of`'s channel, by its room id, with these settings, and for
+    /// a private one the overwrites that make it so;
     /// [`Event::ChannelSaved`] follows with the new one's room id.
     CreateChannel {
         server: String,
@@ -4884,6 +5301,7 @@ pub enum DiscordCommand {
         parent: Option<String>,
         copy_of: Option<String>,
         settings: Box<ChannelSettings>,
+        overwrites: Vec<ChannelOverwrite>,
     },
     /// A Discord channel's or category's settings, by its room id, for its
     /// dialog; [`Event::ChannelLoaded`] follows.
@@ -5188,7 +5606,8 @@ pub enum DiscordCommand {
     /// Forget the linked Discord account on this device, ending its session
     /// on Discord; [`Event::DiscordUnlinked`] follows.
     Unlink,
-    /// The accounts kept to switch to; [`Event::SavedAccounts`] answers.
+    /// The accounts kept to switch to; [`Event::SavedAccounts`] answers, and
+    /// [`Event::SignedOutAccounts`].
     Accounts,
     /// Keeps the connected account's login to switch back to, its name and
     /// avatar as they are; [`Event::SavedAccounts`] follows.
@@ -5258,6 +5677,28 @@ pub enum DiscordCommand {
     Wardrobe,
     /// This account's badges; [`Event::OwnBadges`] follows.
     OwnBadges,
+    /// This account's last avatars; [`Event::RecentAvatars`] follows.
+    RecentAvatars,
+    /// Take one of the last avatars off the list;
+    /// [`Event::RecentAvatarDeleted`] follows.
+    DeleteRecentAvatar {
+        id: String,
+    },
+    /// The games to offer for this account's board: those named like
+    /// `query`, or Discord's suggestions with none; [`Event::BoardGames`]
+    /// follows.
+    BoardGames {
+        query: String,
+    },
+    /// The people Discord suggests as friends; [`Event::FriendSuggestions`]
+    /// follows.
+    FriendSuggestions,
+    /// Send someone suggested a friend request, or take them off the
+    /// suggestions; [`Event::SuggestionAnswered`] follows.
+    AnswerSuggestion {
+        user: String,
+        add: bool,
+    },
     /// The badges the directory shows of someone, by user id, or of this
     /// account with none: [`Event::Badges`] follows.
     Badges {
@@ -5293,10 +5734,13 @@ pub enum DiscordCommand {
         answers: Vec<MemberAnswer>,
     },
     /// Send this account's choices to a server's onboarding questions;
-    /// [`Event::OnboardingAnswered`] follows.
+    /// [`Event::OnboardingAnswered`] follows. Once sent, `follow` puts the
+    /// channels they give in the channel list: the server's own flags and
+    /// each channel's, as [`Self::ShowAllChannels`] takes them.
     AnswerOnboarding {
         server: String,
         chosen: Vec<String>,
+        follow: Option<(u64, Vec<(String, u64)>)>,
     },
     /// Take back this account's application to a server;
     /// [`Event::ApplicationWithdrawn`] follows.
@@ -5307,6 +5751,12 @@ pub enum DiscordCommand {
     /// [`Event::ServerGuide`] follows.
     ServerGuide {
         server: String,
+    },
+    /// Mark one of a Server Guide's tasks done, by its channel's Discord
+    /// id; nothing follows.
+    GuideTaskDone {
+        server: String,
+        channel: String,
     },
     /// A profile effect by its SKU, to preview it; [`Event::ProfileEffect`]
     /// follows.
@@ -5396,9 +5846,14 @@ pub enum DiscordCommand {
     /// Something on Connections or Authorized Apps; [`Event::Linked`]
     /// follows.
     Linked(LinkedAsk),
+    /// Something on Family Center; [`Event::Family`] follows.
+    Family(FamilyAsk),
     /// Something on Server Boost or Gift Inventory; [`Event::Inventory`]
     /// follows.
     Inventory(InventoryAsk),
+    /// Something on Nitro, Subscriptions or Billing; [`Event::Billing`]
+    /// follows.
+    Billing(BillingAsk),
     /// Something of Discord's Shop; [`Event::Shop`] follows.
     Shop(ShopAsk),
     /// Something of the App Directory; [`Event::AppDirectory`] follows.
@@ -5704,11 +6159,14 @@ pub enum InvitesAction {
     /// The list again, as after making one.
     Reload,
     Revoke(String),
-    /// Pause invites, DMs or both for some hours, or resume both.
+    /// Pause invites, DMs or both for some hours, or resume both. A pause
+    /// on already keeps its end, in Unix seconds, when `kept` has it:
+    /// invites', then DMs'.
     Pause {
         invites: bool,
         dms: bool,
         hours: u8,
+        kept: (Option<u64>, Option<u64>),
     },
 }
 
@@ -5748,8 +6206,8 @@ pub enum AutomodDid {
     Deleted(String),
 }
 
-/// What Roles does at once: each but [`RoleAction::Members`] and
-/// [`RoleAction::FindMembers`] is followed by [`Event::ServerSettingsSaved`]
+/// What Roles does at once: each but [`RoleAction::Members`] and the
+/// searches is followed by [`Event::ServerSettingsSaved`]
 /// with the roles as they then stand.
 #[derive(Clone, Debug)]
 pub enum RoleAction {
@@ -5765,8 +6223,14 @@ pub enum RoleAction {
     /// The members holding a role; [`Event::RoleHolders`] follows.
     Members(String),
     /// Members whose names start with a text, for Add Members;
-    /// [`Event::RoleCandidates`] follows.
+    /// [`Event::RoleCandidates`] follows, or [`Event::RoleFindFailed`].
     FindMembers(String),
+    /// Those holding a role that a text finds, past the ones
+    /// [`RoleAction::Members`] lists; [`Event::RoleSearched`] follows.
+    FindHolders {
+        role: String,
+        query: String,
+    },
     AddMembers {
         role: String,
         members: Vec<String>,
@@ -6148,6 +6612,8 @@ pub enum ReportAsk {
         postback: String,
         kind: String,
         body: serde_json::Value,
+        /// The report's number, which its answer has.
+        ask: u64,
     },
 }
 
@@ -6159,8 +6625,11 @@ pub enum ReportAnswer {
         kind: String,
         result: Result<serde_json::Value, String>,
     },
-    /// Whether Discord took the report.
-    Sent(Result<(), String>),
+    /// Whether Discord took the report of this number.
+    Sent {
+        ask: u64,
+        result: Result<(), String>,
+    },
 }
 
 /// What Discord answered a [`DataAsk`] with.
@@ -6387,7 +6856,8 @@ pub enum AccountChange {
     /// Have Discord send the link that verifies the email again.
     ResendVerification,
     /// Agree again to Discord's Terms of Service and Privacy Policy, as the
-    /// `AGREEMENTS` required action asks.
+    /// `AGREEMENTS` required action asks; [`Event::AgreementsAccepted`]
+    /// follows.
     AcceptAgreements,
     /// Have Discord text a code to a phone number, to add it.
     SendPhoneCode(String),
@@ -6583,6 +7053,8 @@ pub enum ServerPicture {
     Splash,
     /// The icon of the role open on Roles.
     RoleIcon,
+    /// The avatar of the webhook open on Integrations.
+    Webhook,
     /// A new emoji's or sticker's.
     Emoji,
     Sticker,
@@ -6685,12 +7157,13 @@ pub struct AuditUser {
 }
 
 /// Which audit log entries to fetch: before an entry's id, by a user, of
-/// an action.
+/// an action, or done to someone or something, as Mod View asks.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AuditQuery {
     pub before: Option<String>,
     pub user: Option<String>,
     pub action: Option<u16>,
+    pub target: Option<String>,
 }
 
 /// Someone banned from a Discord server, as Bans lists them: their name,
@@ -6843,6 +7316,42 @@ pub struct RoleDetail {
     pub members: u64,
 }
 
+/// What moving roles sends: those whose position changes, as `(id,
+/// position)`, highest first. `before` is each role but @everyone with its
+/// position, highest first, and `order` the ids as they should stand.
+///
+/// Only the span that moved is placed anew, on the positions it held:
+/// deleting a role leaves a gap, and numbering them all again would move
+/// roles above this account's too, which Discord refuses. Roles that share
+/// a position are told apart, going past the span only where there's no
+/// room left.
+pub(crate) fn role_moves(before: &[(&str, i64)], order: &[&str]) -> Vec<(String, i64)> {
+    let moved = |index: &usize| before[*index].0 != order[*index];
+    let count = before.len().min(order.len());
+    let (Some(first), Some(last)) = ((0..count).find(moved), (0..count).rev().find(moved)) else {
+        return vec![];
+    };
+    let mut below = before.get(last + 1).map_or(0, |(_, position)| *position);
+    let mut moves = Vec::new();
+    for index in (0..=last).rev() {
+        let slot = before[index].1;
+        if index < first && slot > below {
+            break;
+        }
+        let position = slot.max(below + 1);
+        below = position;
+        let id = order[index];
+        if before
+            .iter()
+            .any(|(known, was)| *known == id && *was != position)
+        {
+            moves.push((id.to_owned(), position));
+        }
+    }
+    moves.reverse();
+    moves
+}
+
 /// What gives a role, when people don't.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RoleManager {
@@ -6905,6 +7414,10 @@ pub struct ListedMember {
     pub unusual_dms: bool,
     pub spammer: bool,
     pub quarantined: bool,
+    /// They haven't agreed to the server's rules yet (`pending`), or a
+    /// moderator let them past its verification (`BYPASSES_VERIFICATION`).
+    pub pending: bool,
+    pub bypassed: bool,
     pub joined_by: JoinMethod,
     /// A bot, which can't be given the server.
     pub bot: bool,
@@ -6975,7 +7488,7 @@ pub struct ServerSticker {
     /// Who uploaded it, by id, and as a user when Discord says.
     pub user_id: Option<String>,
     pub user: Option<RoleMember>,
-    /// Its picture's address; none for Lottie, which isn't drawn.
+    /// Its picture's address, when known.
     pub picture: Option<String>,
 }
 
@@ -6991,6 +7504,8 @@ pub struct Webhook {
     pub kind: u8,
     /// The link that posts with it, for an incoming one.
     pub url: Option<String>,
+    /// Its avatar's address, or the default one Discord gives it.
+    pub avatar: String,
     /// Who made it.
     pub creator: Option<String>,
     /// When it was made, in Unix milliseconds.
@@ -7026,11 +7541,29 @@ pub struct JoinRequest {
     pub id: String,
     pub user_id: String,
     pub user: String,
+    pub username: String,
+    /// Their avatar's address.
+    pub avatar: String,
     /// When they applied, in Unix milliseconds.
     pub created_ms: u64,
     /// Each of the server's questions and their answer.
     pub answers: Vec<(String, String)>,
     pub rejection_reason: Option<String>,
+    /// When it was approved or rejected, in Unix milliseconds, 0 while it
+    /// waits, and by whom.
+    pub reviewed_ms: u64,
+    pub reviewed_by: Option<String>,
+}
+
+impl JoinRequest {
+    /// The date it's listed with: when it was reviewed, or made.
+    pub fn dated(&self) -> u64 {
+        if self.reviewed_ms > 0 {
+            self.reviewed_ms
+        } else {
+            self.created_ms
+        }
+    }
 }
 
 /// A tab of Review Applications: those waiting, approved or rejected.
@@ -7053,6 +7586,14 @@ impl ApplicationStatus {
             Self::Rejected => "REJECTED",
         }
     }
+
+    /// The tab for Discord's `application_status`; none for one still
+    /// being filled in.
+    pub fn of(status: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|known| known.discord() == status)
+    }
 }
 
 /// What Review Applications asks of Discord.
@@ -7073,9 +7614,11 @@ pub struct ServerSound {
     pub volume: u8,
     /// Its emoji: a Unicode one, or a custom one's name.
     pub emoji: Option<String>,
-    /// Who added it: their Discord id, and their name.
+    /// A custom emoji's id.
+    pub emoji_id: Option<String>,
+    /// Who added it: their Discord id, and as a user when Discord says.
     pub user_id: Option<String>,
-    pub user: Option<String>,
+    pub user: Option<RoleMember>,
 }
 
 /// What Soundboard asks of Discord.
@@ -7086,11 +7629,17 @@ pub enum SoundsAction {
         id: Option<String>,
         name: String,
         volume: u8,
+        /// A Unicode emoji.
         emoji: Option<String>,
+        /// Or a custom one, by id.
+        emoji_id: Option<String>,
         file: Option<String>,
     },
     Delete(String),
 }
+
+/// A picture to send: its type and its bytes.
+pub type TypedBytes = (&'static str, Arc<[u8]>);
 
 /// What Webhooks asks of Discord.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -7102,8 +7651,13 @@ pub enum WebhooksAction {
     },
     Edit {
         id: String,
-        name: String,
-        channel: String,
+        /// Its new name, and the channel it moves to, by Discord id; none
+        /// for what stays.
+        name: Option<String>,
+        channel: Option<String>,
+        /// A new avatar, as its type and bytes, or its own removed; none
+        /// while it stays.
+        avatar: Option<Option<TypedBytes>>,
     },
     Delete(String),
     /// Lists the apps added to the server, as Bots and Apps does;
@@ -7230,6 +7784,8 @@ pub struct GuildSettings {
     pub rules_channel: Option<String>,
     pub updates_channel: Option<String>,
     pub locale: String,
+    /// What its invites' embeds say of it.
+    pub description: String,
     /// The widget, as Engagement fetches it beside the rest; none
     /// elsewhere, or when Discord didn't send it.
     pub widget: Option<ServerWidget>,
@@ -7257,6 +7813,28 @@ pub struct ServerProfile {
     /// The address of its icon, when it has one; see
     /// [`DiscordCommand::Pictures`].
     pub icon: Option<String>,
+    /// Its banner's colour, `#rrggbb`; none for its icon's.
+    pub banner: Option<String>,
+    pub traits: Vec<ServerTrait>,
+    /// Who sees the profile: 1 anyone, 2 only members, 3 anyone, with
+    /// recruiting on; none when Discord didn't say.
+    pub visibility: Option<u8>,
+    /// Listed in Server Discovery, which keeps the profile public.
+    pub discoverable: bool,
+    pub members: Option<u64>,
+    pub online: Option<u64>,
+    /// When the server was made, in Unix milliseconds.
+    pub created_ms: u64,
+}
+
+/// A trait of a server's profile: an emoji, a custom one by id or a Unicode
+/// one by its shortcode's name, and its words.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerTrait {
+    pub emoji_id: Option<String>,
+    pub emoji: Option<String>,
+    pub animated: bool,
+    pub label: String,
 }
 
 /// A Discord server's tag, as its settings' Server Tag shows it.
@@ -7275,6 +7853,8 @@ pub struct TagSettings {
     /// The badge packs its boosts unlock: its features that start
     /// `GUILD_TAGS_BADGE_PACK_`, from the guild object.
     pub packs: Vec<String>,
+    /// The server's profile is private: the tag's card doesn't show it.
+    pub private: bool,
 }
 
 /// What saving a page of a Discord server's settings changes: each field
@@ -7286,6 +7866,11 @@ pub enum ServerSettingsChange {
         description: Option<String>,
         /// A new icon, or `None` to remove it.
         icon: Option<Option<PickedPicture>>,
+        /// The banner's colour, or `None` for its icon's.
+        banner: Option<Option<String>>,
+        /// Every trait, in order.
+        traits: Option<Vec<ServerTrait>>,
+        visibility: Option<u8>,
     },
     /// Engagement's and Boost Perks', saved with `PATCH /guilds/{id}`.
     Guild {
@@ -7326,10 +7911,11 @@ pub enum ServerSettingsChange {
     /// Whether moderators need two-factor authentication, 1, or not, 0,
     /// saved with `POST /guilds/{id}/mfa`.
     MfaLevel(u8),
-    /// Safety Setup's Activity Alerts, saved with `PATCH /guilds/{id}`:
-    /// the server's features with `RAID_ALERTS_DISABLED` taken off or put
-    /// on, and the channel they go to, each when it changes.
-    ActivityAlerts {
+    /// What Safety Setup keeps in the server's features (whether Activity
+    /// Alerts are on, whether only administrators prune), saved with `PATCH
+    /// /guilds/{id}` as the whole list, and the channel the alerts go to,
+    /// each when it changes.
+    SafetyFeatures {
         features: Option<Vec<String>>,
         channel: Option<String>,
     },
@@ -7346,9 +7932,9 @@ pub enum ServerSettingsChange {
 pub struct TagChange {
     pub tag: String,
     pub badge: u8,
-    /// `#rrggbb`.
-    pub primary: String,
-    pub secondary: String,
+    /// `#rrggbb`, or none for the badge's own colours.
+    pub primary: Option<String>,
+    pub secondary: Option<String>,
 }
 
 /// This account's profile as its editor shows it, in a Discord server or
@@ -7410,6 +7996,10 @@ pub struct ProfileChange {
     pub primary_server: Option<Option<String>>,
     /// The custom typing indicator (Nitro), `None` for Discord's own line.
     pub typing_style: Option<Option<TypingStyle>>,
+    /// One of the last avatars to wear again, by its id: the main profile's.
+    pub recent_avatar: Option<String>,
+    /// The lists of games that change on the main profile's board.
+    pub board: Vec<BoardChange>,
 }
 
 /// A change to how the Discord account stands with someone.
@@ -7608,6 +8198,13 @@ pub enum RpcAsk {
         id: u64,
         query: String,
     },
+    /// Whether an application, by its id and name, may send game invites
+    /// from the account; [`DiscordCommand::RpcAnswer`] answers with `id`.
+    Invites {
+        id: u64,
+        application: String,
+        name: String,
+    },
     /// Join the voice channel of this room, or leave the call.
     JoinVoice(String),
     LeaveVoice,
@@ -7706,8 +8303,11 @@ pub enum Event {
         result: Result<(), String>,
     },
     Voice(voice::State),
-    /// A profile [`DiscordCommand::Profile`] asked for, or why Discord didn't give it.
+    /// A profile [`DiscordCommand::Profile`] asked for, or why Discord didn't
+    /// give it; with the room it was asked for in, whose server's profile it
+    /// is. None for this account's main one, which its editor read.
     Profile {
+        room: Option<String>,
         user: String,
         result: Result<Profile, String>,
     },
@@ -7782,6 +8382,30 @@ pub enum Event {
     Wardrobe(Wardrobe),
     /// What [`DiscordCommand::OwnBadges`] found.
     OwnBadges(OwnBadges),
+    /// What [`DiscordCommand::RecentAvatars`] found.
+    RecentAvatars(RecentAvatars),
+    /// How [`DiscordCommand::DeleteRecentAvatar`] went.
+    RecentAvatarDeleted {
+        id: String,
+        result: Result<(), String>,
+    },
+    /// What [`DiscordCommand::BoardGames`] found for `query`.
+    BoardGames {
+        query: String,
+        games: Result<Vec<ProfileGame>, String>,
+    },
+    /// What [`DiscordCommand::FriendSuggestions`] found.
+    FriendSuggestions(Result<Vec<FriendSuggestion>, String>),
+    /// FRIEND_SUGGESTION_CREATE: Discord suggests someone else as a friend.
+    FriendSuggested(FriendSuggestion),
+    /// FRIEND_SUGGESTION_DELETE: it no longer suggests them, by user id.
+    FriendSuggestionGone(String),
+    /// How [`DiscordCommand::AnswerSuggestion`] went.
+    SuggestionAnswered {
+        user: String,
+        add: bool,
+        result: Result<(), String>,
+    },
     /// What [`DiscordCommand::Badges`] found.
     Badges {
         user: Option<String>,
@@ -7880,10 +8504,26 @@ pub enum Event {
     },
     /// A new message to notify the person of.
     Notify(Notification),
+    /// The author's picture of the [`Event::Notify`] that comes next, which
+    /// it waits for; and the end of that wait.
+    NotifyPicture(String),
+    NotifyDue(String),
+    /// Every message of this account's that Discord doesn't have yet, as
+    /// that changes.
+    Unsent(Arc<Vec<UnsentMessage>>),
     /// A message this account sent in `room` failed to send: what it said.
     SendFailed {
         room: String,
         body: String,
+    },
+    /// The attachment's link [`DiscordCommand::AttachmentLink`] asked for,
+    /// and what for.
+    AttachmentLink(String, LinkUse),
+    /// A message sent with [`SendOptions::report`] reached Discord, or
+    /// didn't.
+    SendEnded {
+        report: u64,
+        sent: bool,
     },
     /// A role's name, colour and the members known to have it.
     RoleMembers {
@@ -7946,7 +8586,11 @@ pub enum Event {
     /// Whether [`DiscordCommand::SetStatus`] changed it, or why not.
     StatusSet(Result<(), String>),
     /// Whether [`DiscordCommand::ShowGame`] changed it, or why not.
-    ShowGameSet(Result<(), String>),
+    ShowGameSet {
+        /// What it was to change to.
+        shown: bool,
+        result: Result<(), String>,
+    },
     /// Whether [`DiscordCommand::Privacy`] changed them, or why not.
     PrivacySet(Result<(), String>),
     /// Whether [`DiscordCommand::SoundboardVolume`] changed it, or why not.
@@ -8129,6 +8773,9 @@ pub enum Event {
     },
     /// What Discord answered [`DiscordCommand::ChangeAccount`] with.
     AccountChanged(Result<AccountAnswer, String>),
+    /// What Discord answered [`AccountChange::AcceptAgreements`] with, which
+    /// no dialog of My Account sent.
+    AgreementsAccepted(Result<(), String>),
     /// The account as [`DiscordCommand::AccountInfo`] read it.
     AccountInfo(Result<AccountInfo, String>),
     /// The account's standing, as [`DiscordCommand::Standing`] read it.
@@ -8139,8 +8786,13 @@ pub enum Event {
     Report(ReportAnswer),
     /// What Discord answered a [`DiscordCommand::Linked`] with.
     Linked(LinkedAnswer),
+    /// What Discord answered a [`DiscordCommand::Family`] with, or that a
+    /// link of Family Center's may have changed.
+    Family(FamilyAnswer),
     /// What Discord answered a [`DiscordCommand::Inventory`] with.
     Inventory(InventoryAnswer),
+    /// What Discord answered a [`DiscordCommand::Billing`] with.
+    Billing(BillingAnswer),
     /// What Discord answered a [`DiscordCommand::Shop`] with.
     Shop(ShopAnswer),
     /// What Discord answered a [`DiscordCommand::AppDirectory`] with.
@@ -8230,12 +8882,13 @@ pub enum Event {
         messages: Result<ModViewMessages, String>,
     },
     /// How many of [`DiscordCommand::MembersBulk`]'s members Discord took
-    /// it for, and how many it refused.
+    /// it for, those it refused, by id, and why, for the first of them.
     MembersBulkDone {
         server: String,
         action: BulkAction,
         succeeded: usize,
-        failed: usize,
+        failed: Vec<String>,
+        why: Option<String>,
     },
     /// How many [`DiscordCommand::Prune`] counted, or kicked, or why not.
     Pruned {
@@ -8245,9 +8898,11 @@ pub enum Event {
         prune: bool,
         result: Result<Option<u64>, String>,
     },
-    /// What [`DiscordCommand::MembersByList`] found, or why not.
+    /// What [`DiscordCommand::MembersByList`] found for its entries, or why
+    /// not.
     MembersListed {
         server: String,
+        entries: Vec<String>,
         result: Result<MemberLookup, String>,
     },
     /// A server's webhooks after a change, or why it failed.
@@ -8367,6 +9022,18 @@ pub enum Event {
         server: String,
         user: String,
     },
+    /// An application to join a server was made, reviewed or taken back
+    /// anywhere, as GUILD_JOIN_REQUEST_* say, for an open Member
+    /// Applications to follow: the tab it's on now, none once it's gone,
+    /// and itself when Discord gave it.
+    ApplicationChanged {
+        server: String,
+        id: String,
+        status: Option<ApplicationStatus>,
+        request: Option<Box<JoinRequest>>,
+        /// It was just made.
+        created: bool,
+    },
     /// Someone was banned elsewhere, or unbanned, as GUILD_BAN_ADD and
     /// GUILD_BAN_REMOVE say, for an open Bans to follow.
     ServerBan {
@@ -8395,6 +9062,26 @@ pub enum Event {
         server: String,
         query: String,
         members: Vec<RoleMember>,
+    },
+    /// Why [`RoleAction::FindMembers`] found nobody: it wasn't answered.
+    RoleFindFailed {
+        server: String,
+        query: String,
+        why: String,
+    },
+    /// The members [`RoleAction::FindHolders`] found holding a role, or why
+    /// not.
+    RoleSearched {
+        server: String,
+        role: String,
+        query: String,
+        result: Result<Vec<RoleMember>, String>,
+    },
+    /// Whether Discord unfriended or blocked someone or took a friend request
+    /// off, by their user id, or closed a DM, by its room id, or why not.
+    Removed {
+        place: String,
+        result: Result<(), String>,
     },
     /// Whether this account left a Discord server or group DM, by its
     /// server or room id, or why not.
@@ -8502,9 +9189,11 @@ pub enum Event {
         result: Result<(), String>,
     },
     /// The code of the invite [`DiscordCommand::CreateInvite`] made to a
-    /// channel, by its room id, or why Discord made none.
+    /// channel, by its room id, or why Discord made none; with the number of
+    /// what asked.
     InviteMade {
         room: String,
+        ask: u64,
         result: Result<String, String>,
     },
     /// Whether [`DiscordCommand::SendInvite`] sent a Discord user an
@@ -8814,11 +9503,7 @@ fn decode_kept_picture(
     {
         return Some(animation);
     }
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
-    limits.max_alloc = Some(256 * 1024 * 1024);
-    reader.limits(limits);
+    reader.limits(crate::decode_limits::sent());
     let decoded = reader.decode().ok()?;
     let picture = if decoded.width() > width || decoded.height() > height {
         shrunk(decoded, width, height)
@@ -8877,7 +9562,8 @@ fn unpremultiply(rgba: &mut [u8]) {
 /// own assets: [`decode_picture`] leaves SVGs out, as anyone can upload a file.
 pub fn decode_svg(data: &[u8], width: u32, height: u32) -> Option<Picture> {
     use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_data(data, &usvg::Options::default()).ok()?;
+    // Nothing it links to is loaded, though the asset is Discord's own.
+    let tree = usvg::Tree::from_data(data, &crate::decode_limits::svg()).ok()?;
     let size = tree.size();
     let scale = (width as f32 / size.width()).min(height as f32 / size.height());
     let (w, h) = (
@@ -8959,13 +9645,127 @@ fn frame_delays(data: &[u8], format: AnimationFormat) -> Option<Vec<u32>> {
         #[cfg(feature = "discord")]
         AnimationFormat::Video | AnimationFormat::Lottie => return None,
     };
-    // Browsers show frames meant for under 20 ms for 100 ms.
-    Some(
-        delays
-            .into_iter()
-            .map(|delay| if delay < 20 { 100 } else { delay })
-            .collect(),
-    )
+    Some(delays.into_iter().map(shown_for).collect())
+}
+
+/// How long a frame its file gives `delay` ms shows: browsers take 10 ms or
+/// less as no delay meant, and show such a frame for 100 ms. Any other is
+/// kept, so what was made at 60 frames a second plays at 60.
+fn shown_for(delay: u32) -> u32 {
+    if delay <= 10 { 100 } else { delay }
+}
+
+/// Whether `data`, the start of a file still downloading, holds the whole
+/// first frame of a moving GIF, PNG or WebP, which [`first_frame`] then
+/// decodes.
+#[cfg(any(feature = "discord", test))]
+pub(crate) fn has_first_frame(data: &[u8]) -> bool {
+    first_frame_format(data).is_some()
+}
+
+/// The first frame of a moving picture whose file is still downloading, at
+/// the size [`decode_picture`] gives the whole file's: `data` is what came
+/// so far. None until the frame is all there, and for a still picture.
+#[cfg(any(feature = "discord", test))]
+pub(crate) fn first_frame(data: &[u8], width: u32, height: u32) -> Option<Picture> {
+    let format = first_frame_format(data)?;
+    let ((full_width, full_height), mut frames) = image_frames(std::io::Cursor::new(data), format)?;
+    let (width, height) = fit(
+        full_width,
+        full_height,
+        width.min(MAX_PICTURE_SIDE),
+        height.min(MAX_PICTURE_SIDE),
+    );
+    let first = shrink(frames.next()?.ok()?.into_buffer(), width, height);
+    Some(Picture {
+        width,
+        height,
+        rgba: Pixels::new(width, height, first),
+        animation: None,
+    })
+}
+
+/// The format of a moving picture whose first frame is all in `data`. Read
+/// from the file's blocks: a frame cut short must never show half drawn.
+#[cfg(any(feature = "discord", test))]
+fn first_frame_format(data: &[u8]) -> Option<AnimationFormat> {
+    if data.starts_with(b"GIF8") {
+        gif_first_frame_ends(data).map(|_| AnimationFormat::Gif)
+    } else if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        apng_first_frame_ends(data).map(|_| AnimationFormat::Png)
+    } else if data.starts_with(b"RIFF") {
+        webp_first_frame_ends(data).map(|_| AnimationFormat::WebP)
+    } else {
+        None
+    }
+}
+
+/// Where a GIF's first frame ends, once `data` reaches there.
+#[cfg(any(feature = "discord", test))]
+fn gif_first_frame_ends(data: &[u8]) -> Option<usize> {
+    // A colour table's bytes, by the flags that announce it.
+    let table = |flags: u8| {
+        if flags & 0x80 == 0 {
+            0
+        } else {
+            3usize << ((flags & 7) + 1)
+        }
+    };
+    // Past a run of blocks, each its length first, to an empty one.
+    let past = |mut at: usize| {
+        loop {
+            let length = usize::from(*data.get(at)?);
+            at += 1 + length;
+            if length == 0 {
+                return Some(at);
+            }
+        }
+    };
+    let mut at = 13 + table(*data.get(10)?);
+    loop {
+        match *data.get(at)? {
+            // An extension: its kind, then its blocks.
+            0x21 => at = past(at + 2)?,
+            // The frame: its place and flags, its colours, the size its
+            // codes start at, then its blocks.
+            0x2c => return past(at + 10 + table(*data.get(at + 9)?) + 1),
+            _ => return None,
+        }
+    }
+}
+
+/// Where an animated PNG's first frame has surely ended, once `data`
+/// reaches there: at its second frame's control chunk, whether or not its
+/// default picture is one of its frames.
+#[cfg(any(feature = "discord", test))]
+fn apng_first_frame_ends(data: &[u8]) -> Option<usize> {
+    let (mut at, mut controls) = (8usize, 0);
+    loop {
+        let header = data.get(at..at + 8)?;
+        let size = u32::from_be_bytes(header[..4].try_into().ok()?) as usize;
+        at = at.checked_add(size)?.checked_add(12)?;
+        if &header[4..] == b"fcTL" && data.len() >= at {
+            controls += 1;
+            if controls == 2 {
+                return Some(at);
+            }
+        }
+    }
+}
+
+/// Where an animated WebP's first frame ends, once `data` reaches there.
+#[cfg(any(feature = "discord", test))]
+fn webp_first_frame_ends(data: &[u8]) -> Option<usize> {
+    (data.get(8..12)? == b"WEBP").then_some(())?;
+    let mut at = 12usize;
+    loop {
+        let header = data.get(at..at + 8)?;
+        let size = u32::from_le_bytes(header[4..].try_into().ok()?) as usize;
+        at = at.checked_add(size)?.checked_add(8 + size % 2)?;
+        if &header[..4] == b"ANMF" {
+            return (data.len() >= at).then_some(at);
+        }
+    }
 }
 
 /// A GIF's frames' delays, which it gives in hundredths of a second, up to
@@ -8985,12 +9785,15 @@ fn gif_delays(data: &[u8]) -> Vec<u32> {
 }
 
 /// An animated PNG's frames' delays, from their `fcTL` chunks, as fractions
-/// of a second; as many as its `acTL` says it has.
+/// of a second; as many as its `acTL` says it has. Rounding one to whole
+/// milliseconds carries what's left into the next, so a sixtieth of a
+/// second plays as 17, 16 and 17 ms, and the whole keeps its length.
 fn apng_delays(data: &[u8]) -> Option<Vec<u32>> {
     (data.get(..8)? == b"\x89PNG\r\n\x1a\n").then_some(())?;
     let number = |bytes: &[u8]| u16::from_be_bytes([bytes[0], bytes[1]]);
     let mut count = None;
     let mut delays = Vec::new();
+    let mut left = 0.0;
     let mut at = 8usize;
     while let Some(header) = data.get(at..at + 8) {
         let size = u32::from_be_bytes(header[..4].try_into().ok()?) as usize;
@@ -9004,7 +9807,10 @@ fn apng_delays(data: &[u8]) -> Option<Vec<u32>> {
                     0 => 100,
                     denominator => u32::from(denominator),
                 };
-                delays.push(numerator * 1000 / denominator);
+                left += f64::from(numerator) * 1000.0 / f64::from(denominator);
+                let whole = left.round();
+                left -= whole;
+                delays.push(whole as u32);
             }
             b"IEND" => break,
             _ => {}
@@ -9100,16 +9906,12 @@ fn image_frames<'a>(
     // Every frame is drawn on a canvas of the full size, and a tiny file
     // can claim a huge one: these keep a sent animation from taking
     // gigabytes.
-    const MAX_SIDE: u32 = 8192;
+    use crate::decode_limits::SIDE;
     const MAX_PIXELS: u64 = 4096 * 4096;
     let fits = |(w, h): (u32, u32)| {
-        (w <= MAX_SIDE && h <= MAX_SIDE && u64::from(w) * u64::from(h) <= MAX_PIXELS)
-            .then_some((w, h))
+        (w <= SIDE && h <= SIDE && u64::from(w) * u64::from(h) <= MAX_PIXELS).then_some((w, h))
     };
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(MAX_SIDE);
-    limits.max_image_height = Some(MAX_SIDE);
-    limits.max_alloc = Some(256 * 1024 * 1024);
+    let limits = crate::decode_limits::sent();
     match format {
         AnimationFormat::Gif => {
             let mut decoder = codecs::gif::GifDecoder::new(cursor).ok()?;
@@ -9176,11 +9978,108 @@ impl Animation {
     }
 }
 
+/// A Markdown body's pieces, for its plain text: `~~struck~~` loses its
+/// marks as bold does, while a lone `~` is text in Discord, and a line of
+/// subtext loses its `-# `. What Discord has no rule for shows as typed:
+/// HTML's tags and entities, a rule's line (both whole lines come as
+/// `Html`), and the shrug keeps its arm.
+fn plain_pieces(markdown: &str) -> impl Iterator<Item = pulldown_cmark::Event<'_>> {
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+    let mut line_starts = true;
+    Parser::new_ext(markdown, Options::ENABLE_STRIKETHROUGH)
+        .into_offset_iter()
+        .map(move |(event, at)| {
+            let starts = line_starts;
+            line_starts = matches!(
+                event,
+                Event::Start(Tag::Paragraph) | Event::SoftBreak | Event::HardBreak
+            );
+            match event {
+                Event::Start(Tag::Strikethrough) | Event::End(TagEnd::Strikethrough)
+                    if !markdown[at.start..].starts_with("~~") =>
+                {
+                    Event::Text("~".into())
+                }
+                Event::InlineHtml(part) => Event::Text(part),
+                Event::Rule => Event::Html(markdown[at].trim_end().into()),
+                // An entity's text is what it stands for: as typed instead.
+                Event::Text(_)
+                    if markdown[at.start..].starts_with('&')
+                        && markdown[..at.end].ends_with(';') =>
+                {
+                    Event::Text(markdown[at].into())
+                }
+                Event::Text(part)
+                    if markdown[..at.start].ends_with("¯\\")
+                        && markdown[at.start..].starts_with("_(ツ)_/¯") =>
+                {
+                    Event::Text(format!("\\{part}").into())
+                }
+                Event::Text(part) if starts => match part.strip_prefix("-# ") {
+                    Some(small) => Event::Text(small.to_owned().into()),
+                    None => Event::Text(part),
+                },
+                event => event,
+            }
+        })
+}
+
+/// What stands for the underscores of a custom emoji's name while its
+/// Markdown is read: a character no text has.
+const HELD: char = '\u{fdd0}';
+
+/// `markdown` with the underscores of each `:_name_:` held, which
+/// CommonMark would read as italics and take away, the emoji's picture with
+/// them. [`let_go`] gives them back.
+fn held_names(markdown: &str) -> std::borrow::Cow<'_, str> {
+    let mut held = String::new();
+    // Where the text not copied yet starts.
+    let mut from = 0;
+    let mut at = 0;
+    while let Some(found) = markdown[at..].find(':') {
+        let start = at + found + 1;
+        let rest = &markdown[start..];
+        let length = rest
+            .bytes()
+            .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+            .count();
+        let (name, after) = rest.split_at(length);
+        // Another of its name is `:name~1:`.
+        let close = after.strip_prefix('~').map_or(after, |place| {
+            place.trim_start_matches(|c: char| c.is_ascii_digit())
+        });
+        if length < 2 || !close.starts_with(':') {
+            at = start;
+            continue;
+        }
+        if name.starts_with('_') || name.ends_with('_') {
+            held.push_str(&markdown[from..start]);
+            held.extend(name.chars().map(|c| if c == '_' { HELD } else { c }));
+            from = start + length;
+        }
+        at = markdown.len() - close.len() + 1;
+    }
+    if from == 0 {
+        return markdown.into();
+    }
+    held.push_str(&markdown[from..]);
+    held.into()
+}
+
+/// `text` with the underscores [`held_names`] held.
+fn let_go(text: String) -> String {
+    if text.contains(HELD) {
+        text.replace(HELD, "_")
+    } else {
+        text
+    }
+}
+
 /// The first line of a Markdown body as plain text, for reply quotes.
 pub fn plain_snippet(markdown: &str) -> String {
     let mut text = String::new();
-    first_line(markdown, |part, _| text.push_str(part));
-    text
+    first_line(&held_names(markdown), |part, _| text.push_str(part));
+    let_go(text)
 }
 
 /// A reply quote's first line as plain text, as [`plain_snippet`] has it,
@@ -9190,10 +10089,11 @@ pub fn reply_snippet(markdown: &str, mut emoji: Vec<CustomEmoji>) -> (String, Ve
     let mut text = String::new();
     // The line's text with each piece of code as a mark no name holds.
     let mut prose = String::new();
-    first_line(markdown, |part, code| {
+    first_line(&held_names(markdown), |part, code| {
         text.push_str(part);
         prose.push_str(if code { "\0" } else { part });
     });
+    let (text, prose) = (let_go(text), let_go(prose));
     emoji.retain(|each| prose.contains(&each.text));
     (text, emoji)
 }
@@ -9201,10 +10101,10 @@ pub fn reply_snippet(markdown: &str, mut emoji: Vec<CustomEmoji>) -> (String, Ve
 /// Hands `each` the text of a Markdown body's first line, piece by piece,
 /// and whether the piece is code.
 fn first_line(markdown: &str, mut each: impl FnMut(&str, bool)) {
-    use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+    use pulldown_cmark::{Event, Tag, TagEnd};
     let mut any = false;
     let mut in_code_block = false;
-    for event in Parser::new(markdown) {
+    for event in plain_pieces(markdown) {
         match event {
             Event::Start(Tag::CodeBlock(_)) => in_code_block = true,
             Event::End(TagEnd::CodeBlock) => in_code_block = false,
@@ -9232,6 +10132,11 @@ fn first_line(markdown: &str, mut each: impl FnMut(&str, bool)) {
                 any |= !part.is_empty();
                 each(&part, true);
             }
+            // A line of its own.
+            Event::Html(part) => {
+                each(part.lines().next().unwrap_or_default(), false);
+                break;
+            }
             // Each block ends the line: a heading, a list item (or the
             // list nested in it) and a code block as much as a paragraph.
             Event::SoftBreak
@@ -9252,12 +10157,17 @@ fn first_line(markdown: &str, mut each: impl FnMut(&str, bool)) {
 /// A Markdown body as plain text for a notification: its paragraphs and list items on
 /// lines of their own, cut at about 300 characters.
 pub fn notification_text(markdown: &str) -> String {
-    use pulldown_cmark::{Event, Parser, TagEnd};
+    use pulldown_cmark::{Event, TagEnd};
     const LIMIT: usize = 300;
     let mut text = String::new();
-    for event in Parser::new(markdown) {
+    let markdown = held_names(markdown);
+    for event in plain_pieces(&markdown) {
         match event {
             Event::Text(part) | Event::Code(part) => text.push_str(&part),
+            Event::Html(line) => {
+                text.push_str(line.trim_end());
+                text.push('\n');
+            }
             Event::SoftBreak
             | Event::HardBreak
             | Event::End(TagEnd::Paragraph | TagEnd::Item | TagEnd::Heading(_))
@@ -9268,6 +10178,7 @@ pub fn notification_text(markdown: &str) -> String {
             _ => {}
         }
     }
+    let text = let_go(text);
     let text = text.trim_end();
     match text.char_indices().nth(LIMIT) {
         Some((cut, _)) => format!("{}…", text[..cut].trim_end()),
@@ -9288,8 +10199,8 @@ pub fn can_restore(root: &std::path::Path) -> bool {
         // credential store that can't be read right now keeps the account,
         // and the start says why it can't connect, rather than looking
         // signed out.
-        match backcord_discord::token::load() {
-            Ok(_) => true,
+        match backcord_discord::token::check() {
+            Ok(()) => true,
             Err(error) => {
                 let linked = !error.is::<backcord_discord::token::NotLinked>();
                 if linked {
@@ -9713,6 +10624,9 @@ pub(crate) async fn run_once(
                     }
                     Command::Discord(DiscordCommand::Accounts) => {
                         let _ = events.send(Event::SavedAccounts(saved_accounts()));
+                        let _ = events.send(Event::SignedOutAccounts(
+                            crate::discord_link::signed_out_accounts(),
+                        ));
                     }
                     Command::Discord(DiscordCommand::Remember(account)) => {
                         let saved = backcord_discord::token::Saved::from(account);
@@ -10201,8 +11115,7 @@ mod tests {
             frames
                 .map(|frame| {
                     let (numerator, denominator) = frame.unwrap().delay().numer_denom_ms();
-                    let delay = numerator / denominator;
-                    if delay < 20 { 100 } else { delay }
+                    shown_for(numerator / denominator)
                 })
                 .collect()
         };
@@ -10256,6 +11169,67 @@ mod tests {
         );
     }
 
+    /// Art made at 60 frames a second plays at it, not at 10: sixty of
+    /// its frames take a second.
+    #[test]
+    fn sixty_frames_a_second_keep_their_pace() {
+        let mut apng = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut apng, 2, 2);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_animated(60, 0).unwrap();
+            encoder.set_frame_delay(1, 60).unwrap();
+            let mut writer = encoder.write_header().unwrap();
+            for shade in 0..60 {
+                writer.write_image_data(&[shade; 2 * 2 * 4]).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        let delays = frame_delays(&apng, AnimationFormat::Png).unwrap();
+        assert_eq!(delays.len(), 60);
+        assert!(delays.iter().all(|delay| (16..=17).contains(delay)));
+        assert_eq!(delays.iter().sum::<u32>(), 1000);
+        assert_eq!([0, 10, 11, 16, 20].map(shown_for), [100, 100, 11, 16, 20]);
+    }
+
+    /// A moving picture still downloading shows its first frame once it's
+    /// all there, the very one the whole file gives, and never part of it.
+    #[test]
+    fn a_first_frame_shows_before_the_rest_of_its_file_comes() {
+        let mut apng = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut apng, 8, 8);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_animated(3, 0).unwrap();
+            let mut writer = encoder.write_header().unwrap();
+            for shade in [40, 90, 140] {
+                writer.write_image_data(&[shade; 8 * 8 * 4]).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        let gif = gif_sized(20, 10, 6);
+        let webp = include_bytes!("../../../testing/fixtures/gifs/wave.webp");
+        for (name, data) in [("gif", &gif[..]), ("apng", &apng[..]), ("webp", &webp[..])] {
+            let whole = decode_picture(data, 16, 16).expect("decoded");
+            let mut early = 0;
+            for end in (0..data.len()).step_by(1 + data.len() / 200) {
+                let Some(first) = first_frame(&data[..end], 16, 16) else {
+                    continue;
+                };
+                assert_eq!(
+                    (first.width, first.height, &*first.rgba),
+                    (whole.width, whole.height, &*whole.rgba),
+                    "{name}: with {end} bytes in"
+                );
+                early += 1;
+            }
+            // A WebP's decoder may want its file whole; the others don't.
+            assert!(early > 0 || name == "webp", "{name}: none came early");
+        }
+        assert!(!has_first_frame(b"GIF89a"));
+        assert!(!has_first_frame(b"not a picture"));
+    }
+
     #[test]
     #[cfg(feature = "discord")]
     fn animations_read_their_frames_from_the_kept_file() {
@@ -10267,7 +11241,7 @@ mod tests {
         // Another file isn't the one it came from.
         let other = directory.path().join("other.gif");
         std::fs::write(&other, gif(8, 4)).unwrap();
-        picture.read_from(KeptPicture::Plain(other));
+        picture.read_from(KeptPicture::Plain(other), "");
         let memory = |picture: &Picture| {
             matches!(
                 picture.animation.as_ref().unwrap().file,
@@ -10277,12 +11251,13 @@ mod tests {
         assert!(memory(&picture));
         let kept = directory.path().join("kept.gif");
         std::fs::write(&kept, &data).unwrap();
-        picture.read_from(KeptPicture::Plain(kept.clone()));
+        picture.read_from(KeptPicture::Plain(kept.clone()), "");
         assert!(!memory(&picture));
         assert_eq!(picture.frames().collect::<Vec<_>>(), frames);
         // Gone, it has no frames, and its first stays.
         std::fs::remove_file(&kept).unwrap();
         assert!(picture.frames().next().is_none());
+        assert!(picture.stuck(), "it's to be downloaded again");
     }
 
     #[test]
@@ -10305,6 +11280,14 @@ mod tests {
                 &usable
             ),
             "gg <:pog:5> <a:party:6><:pog:5> `:pog:` <:pog:5> :nope: 10:30:45"
+        );
+        // A stray backtick is no code, and a link stays one.
+        assert_eq!(
+            wire_emoji(
+                "it`s :pog: [:pog:](https://a.com) https://a.com/:pog:",
+                &usable
+            ),
+            "it`s <:pog:5> [:pog:](https://a.com) https://a.com/:pog:"
         );
     }
 
@@ -10396,6 +11379,39 @@ mod tests {
         );
     }
 
+    /// CommonMark took the underscores round an emoji's name for italics,
+    /// so a quote and a notification lost them, and the quote its picture.
+    #[test]
+    fn an_emojis_name_keeps_its_underscores_in_plain_text() {
+        let emoji = |text: &str| CustomEmoji {
+            text: text.into(),
+            id: "5".into(),
+            animated: false,
+            usable: true,
+            picture: String::new(),
+        };
+        let (text, shown) = reply_snippet("_so_ :_sad_: :__:", vec![emoji(":_sad_:")]);
+        assert_eq!((text.as_str(), shown.len()), ("so :_sad_: :__:", 1));
+        assert_eq!(notification_text(":_a: *b* :c_~1:"), ":_a: b :c_~1:");
+        assert_eq!(plain_snippet("`:_a_:` at 10:_30_"), ":_a_: at 10:30");
+    }
+
+    /// Copy text gave a channel's name with BACKCORD's own backslashes.
+    #[test]
+    fn a_message_copies_its_channels_as_they_read() {
+        let message = ChatMessage {
+            body: "in #off\\-topic, 1\\*".into(),
+            mentions: vec![crate::mention::Mentioned {
+                text: "#off\\-topic".into(),
+                target: crate::mention::Target::Channel("discord:10:11".into()),
+                color: None,
+                at: vec![3],
+            }],
+            ..ChatMessage::default()
+        };
+        assert_eq!(message.as_text(), "in #off-topic, 1\\*");
+    }
+
     #[test]
     fn reply_snippets_are_the_first_line_without_markdown() {
         assert_eq!(
@@ -10405,6 +11421,10 @@ mod tests {
             "Welcome to BACKCORD, with code and a link"
         );
         assert_eq!(plain_snippet("plain"), "plain");
+        // Struck text and subtext lose their marks; a lone `~` is text.
+        assert_eq!(plain_snippet("~~no~~ yes"), "no yes");
+        assert_eq!(plain_snippet("~maybe~ ~5"), "~maybe~ ~5");
+        assert_eq!(notification_text("hi\n-# small **bit**"), "hi\nsmall bit");
         assert_eq!(plain_snippet(""), "");
         // Blocks don't run together: a heading, list items and a code block
         // end the line as a paragraph does.
@@ -10412,6 +11432,33 @@ mod tests {
         assert_eq!(plain_snippet("- one\n- two"), "one");
         assert_eq!(plain_snippet("- one\n  - inner"), "one");
         assert_eq!(plain_snippet("```\nfirst\nsecond\n```"), "first");
+        // What only CommonMark reads shows as typed.
+        assert_eq!(plain_snippet("a <b> c"), "a <b> c");
+        assert_eq!(plain_snippet("<test>\nmore"), "<test>");
+        assert_eq!(notification_text("<div>\nmore\n\nend"), "<div>\nmore\nend");
+        assert_eq!(plain_snippet("a &amp; b & c;"), "a &amp; b & c;");
+        assert_eq!(plain_snippet("---\nnext"), "---");
+        assert_eq!(notification_text("---\nnext"), "---\nnext");
+        assert_eq!(plain_snippet(r"¯\_(ツ)_/¯"), r"¯\_(ツ)_/¯");
+        let told = ChatMessage {
+            body: "it was ||him||".into(),
+            spoilers: true,
+            ..ChatMessage::default()
+        };
+        assert_eq!(told.snippet(), "it was (spoiler)");
+        #[cfg(feature = "discord")]
+        {
+            let sound = ChatMessage {
+                body: "hey <sound:10:77>".into(),
+                sounds: vec![MessageSound {
+                    id: "77".into(),
+                    name: "quack".into(),
+                    ..Default::default()
+                }],
+                ..ChatMessage::default()
+            };
+            assert_eq!(sound.snippet(), "hey \u{1f50a} quack");
+        }
     }
 }
 

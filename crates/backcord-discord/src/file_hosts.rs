@@ -4,11 +4,23 @@
 //! Security's proxy and encrypted DNS (`net::configure`); the answer must
 //! be a link on the host's own domain.
 
-use std::{path::Path, sync::OnceLock, time::Duration};
+use std::{
+    io,
+    path::Path,
+    pin::Pin,
+    sync::OnceLock,
+    task::{Context, Poll, ready},
+    time::Duration,
+};
 
+use bytes::{Bytes, BytesMut};
+use http_body::{Frame, SizeHint};
 use reqwest::Client;
+use tokio::io::{AsyncRead, ReadBuf};
 
 const TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// How much of a file is read, and sent, at a time.
+const CHUNK: usize = 64 * 1024;
 
 /// The hosts, as Settings lists them: name, largest file, and Litterbox's
 /// time (none for Catbox, which keeps files).
@@ -61,36 +73,96 @@ fn form_with(
     body
 }
 
-/// [`form_with`] for the file at `path`, of `size` bytes, read straight
-/// into the body: a large upload is in memory once, not twice.
+/// [`form_with`] for the file at `path`, of `size` bytes, read as it's sent:
+/// a large upload is never in memory whole.
 async fn form_from(
     boundary: &str,
     fields: &[(&str, &str)],
     file_field: &str,
     path: &Path,
     size: u64,
-) -> Result<Vec<u8>, String> {
-    use tokio::io::AsyncReadExt as _;
+) -> Result<FormBody, String> {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "file".into());
-    let mut body = Vec::new();
-    body.try_reserve_exact(
-        usize::try_from(size)
-            .unwrap_or(usize::MAX)
-            .saturating_add(512),
-    )
-    .map_err(|_| "BACKCORD couldn't read the file.")?;
-    form_head(&mut body, boundary, fields, file_field, &name);
-    tokio::fs::File::open(path)
-        .await
-        .map_err(|_| "BACKCORD couldn't read the file.")?
-        .read_to_end(&mut body)
+    let (mut head, mut tail) = (Vec::new(), Vec::new());
+    form_head(&mut head, boundary, fields, file_field, &name);
+    form_tail(&mut tail, boundary);
+    let file = tokio::fs::File::open(path)
         .await
         .map_err(|_| "BACKCORD couldn't read the file.")?;
-    form_tail(&mut body, boundary);
-    Ok(body)
+    Ok(FormBody {
+        head: head.into(),
+        file,
+        unread: size,
+        tail: tail.into(),
+        chunk: BytesMut::new(),
+    })
+}
+
+/// A form as a request's body: what comes before the file, the file a
+/// [`CHUNK`] at a time, and what closes the form.
+struct FormBody {
+    head: Bytes,
+    file: tokio::fs::File,
+    /// Of the file's bytes, how many are still to be read. The form's length
+    /// is told before it goes, so no more go if the file grows meanwhile, and
+    /// one that shrank fails.
+    unread: u64,
+    tail: Bytes,
+    chunk: BytesMut,
+}
+
+impl FormBody {
+    /// How many bytes are still to go.
+    fn length(&self) -> u64 {
+        self.head.len() as u64 + self.unread + self.tail.len() as u64
+    }
+}
+
+impl http_body::Body for FormBody {
+    type Data = Bytes;
+    type Error = io::Error;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, io::Error>>> {
+        let this = self.get_mut();
+        if !this.head.is_empty() {
+            let head = std::mem::take(&mut this.head);
+            return Poll::Ready(Some(Ok(Frame::data(head))));
+        }
+        if this.unread > 0 {
+            let most = usize::try_from(this.unread).map_or(CHUNK, |unread| unread.min(CHUNK));
+            this.chunk.resize(most, 0);
+            let mut room = ReadBuf::new(&mut this.chunk);
+            let read = ready!(Pin::new(&mut this.file).poll_read(cx, &mut room));
+            let length = room.filled().len();
+            return Poll::Ready(Some(match read {
+                Ok(()) if length == 0 => Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(()) => {
+                    this.unread -= length as u64;
+                    Ok(Frame::data(this.chunk.split_to(length).freeze()))
+                }
+                Err(error) => Err(error),
+            }));
+        }
+        if this.tail.is_empty() {
+            return Poll::Ready(None);
+        }
+        let tail = std::mem::take(&mut this.tail);
+        Poll::Ready(Some(Ok(Frame::data(tail))))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.length() == 0
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        SizeHint::with_exact(self.length())
+    }
 }
 
 /// A form's text fields and the file's part up to its bytes.
@@ -151,6 +223,22 @@ fn link_from(answer: &str, litter: bool) -> Option<String> {
         .then(|| link.to_owned())
 }
 
+/// What a host answered, or nothing when it's cut short or longer than a
+/// link's answer is, so a host can't fill the memory.
+async fn answered(mut answer: reqwest::Response) -> String {
+    const LARGEST: usize = 1024 * 1024;
+    let mut bytes = Vec::new();
+    loop {
+        match answer.chunk().await {
+            Ok(Some(chunk)) if bytes.len() + chunk.len() <= LARGEST => {
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(None) => return String::from_utf8_lossy(&bytes).into_owned(),
+            Ok(Some(_)) | Err(_) => return String::new(),
+        }
+    }
+}
+
 /// Uploads `path` to the host at `host` of [`HOSTS`]: its link, or why not.
 pub async fn upload(host: usize, path: &Path) -> Result<String, String> {
     let (_, largest, time) = *HOSTS.get(host).ok_or("Unknown host.")?;
@@ -177,12 +265,13 @@ pub async fn upload(host: usize, path: &Path) -> Result<String, String> {
             reqwest::header::CONTENT_TYPE,
             format!("multipart/form-data; boundary={boundary}"),
         )
-        .body(body)
+        .header(reqwest::header::CONTENT_LENGTH, body.length())
+        .body(reqwest::Body::wrap(body))
         .send()
         .await
         .map_err(|_| "The host couldn't be reached.".to_owned())?;
     let status = answer.status();
-    let text = answer.text().await.unwrap_or_default();
+    let text = answered(answer).await;
     if !status.is_success() {
         return Err(format!("The host refused the file ({}).", status.as_u16()));
     }
@@ -262,7 +351,8 @@ pub async fn upload_custom(host: &CustomHost, path: &Path) -> Result<String, Str
             reqwest::header::CONTENT_TYPE,
             format!("multipart/form-data; boundary={boundary}"),
         )
-        .body(body);
+        .header(reqwest::header::CONTENT_LENGTH, body.length())
+        .body(reqwest::Body::wrap(body));
     if !host.token.trim().is_empty() {
         request = request.header(reqwest::header::AUTHORIZATION, host.token.trim());
     }
@@ -271,7 +361,7 @@ pub async fn upload_custom(host: &CustomHost, path: &Path) -> Result<String, Str
         .await
         .map_err(|_| "The host couldn't be reached.".to_owned())?;
     let status = answer.status();
-    let text = answer.text().await.unwrap_or_default();
+    let text = answered(answer).await;
     if !status.is_success() {
         return Err(format!("The host refused the file ({}).", status.as_u16()));
     }
@@ -323,17 +413,45 @@ mod tests {
         assert!(body.contains("name=\"file\"; filename=\"a.png\""));
     }
 
+    /// All that `body` sends.
+    async fn sent(mut body: FormBody) -> io::Result<Vec<u8>> {
+        use http_body::Body as _;
+        let length = body.length();
+        let mut all = Vec::new();
+        while let Some(frame) = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await
+        {
+            all.extend_from_slice(&frame?.into_data().unwrap());
+            assert_eq!(body.size_hint().exact(), Some(length - all.len() as u64));
+        }
+        assert!(body.is_end_stream());
+        Ok(all)
+    }
+
     #[tokio::test]
-    async fn a_file_read_into_the_form_is_the_same_form() {
+    async fn a_file_sent_as_it_is_read_is_the_same_form() {
+        let fields = [("reqtype", "fileupload")];
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.png");
+        // Shorter than a chunk, and several.
+        for size in [4, CHUNK * 2 + 5] {
+            let data: Vec<u8> = (0..size).map(|at| (at % 251) as u8).collect();
+            std::fs::write(&path, &data).unwrap();
+            let body = form_from("b", &fields, "file", &path, size as u64)
+                .await
+                .unwrap();
+            assert!(
+                sent(body).await.unwrap() == form_with("b", &fields, "file", "a.png", &data),
+                "{size} bytes"
+            );
+        }
+        // One that grew sends what was told; one that shrank fails.
         std::fs::write(&path, b"DATA").unwrap();
-        let read = form_from("b", &[("reqtype", "fileupload")], "file", &path, 4)
-            .await
-            .unwrap();
+        let grown = form_from("b", &fields, "file", &path, 2).await.unwrap();
         assert_eq!(
-            read,
-            form_with("b", &[("reqtype", "fileupload")], "file", "a.png", b"DATA")
+            sent(grown).await.unwrap(),
+            form_with("b", &fields, "file", "a.png", b"DA")
         );
+        let shrunk = form_from("b", &fields, "file", &path, 9).await.unwrap();
+        assert!(sent(shrunk).await.is_err());
     }
 }

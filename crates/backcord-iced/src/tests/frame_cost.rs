@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use backcord_core::application::{Action, Navigation};
 use iced_test::Simulator;
 
 use super::{change, search_speed::crowded};
@@ -69,12 +70,32 @@ fn frame_cost() {
     });
     let handled = measured(rounds, || drop(app.update(Message::Nothing)));
     let synced = measured(rounds, || drop(app.sync()));
+    // One more unread message in a server that isn't on screen, as a busy
+    // account gets many times a second: in the DMs, then in a server.
+    let elsewhere = |app: &mut App| {
+        let mut unread = 1;
+        measured(rounds, || {
+            unread += 1;
+            let state = &mut app.client.app.state;
+            let room = state.rooms.last_mut().expect("a channel");
+            Arc::make_mut(room).unread = unread;
+            state.list_changes += 1;
+            drop(app.sync());
+        })
+    };
+    let unread_in_dms = elsewhere(&mut app);
+    app.client
+        .dispatch(Action::Navigate(Navigation::Server("discord:g0".into())));
+    let _ = app.sync();
+    let unread_in_server = elsewhere(&mut app);
     eprintln!("frame on a large account ({rounds} rounds; median, slowest):");
     for (what, (median, slowest)) in [
         ("view", view),
         ("view + layout", laid_out),
         ("update(Nothing)", handled),
         ("sync", synced),
+        ("unread, in DMs", unread_in_dms),
+        ("unread, server", unread_in_server),
     ] {
         eprintln!("  {what:<16} {median:>12?} {slowest:>12?}");
     }

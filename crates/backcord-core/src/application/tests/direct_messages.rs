@@ -328,6 +328,20 @@ fn discord_friends_are_listed_and_messaged() {
             since: Some(1_788_253_200_000),
         }
     );
+    // What a friend is up to counts apart from who the friends are, which
+    // the server and channel lists are made from.
+    let before = Snapshot::clone(app.discord.as_ref().unwrap());
+    let counts = |app: &Application| (app.state.people_changes, app.state.people_set_changes);
+    let (all, set) = counts(&app);
+    let mut busy = before.clone();
+    Arc::make_mut(&mut busy.friend_list)[0].activity = Some("reading".into());
+    app.apply(discord_event(busy));
+    assert_eq!(counts(&app), (all + 1, set));
+    let mut renamed = before.clone();
+    Arc::make_mut(&mut renamed.friend_list)[0].name = "Anna".into();
+    app.apply(discord_event(renamed));
+    assert_eq!(counts(&app), (all + 2, set + 1));
+    app.apply(discord_event(before));
     let effects = app.dispatch(Action::OpenDmScreen(DmScreen::Friends));
     assert_eq!(app.state.selected, None);
     assert!(
@@ -591,6 +605,112 @@ fn discord_friend_requests_are_sent_answered_and_cancelled() {
         None,
         "not unfriending"
     );
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn choosing_people_who_share_a_group_already_offers_it() {
+    use backcord_discord::service::Conversation;
+    let group = Conversation {
+        id: "50".into(),
+        name: "Trio".into(),
+        group: true,
+        people: 3,
+        recipients: vec!["2".into(), "4".into()],
+        ..Default::default()
+    };
+    let mut app = discord_dms(vec![group]);
+    app.dispatch(Action::SelectRoom("discord:@me:30".into()));
+    app.dispatch(Action::OpenAddPeople);
+    let same = |app: &Application| app.state.add_people.as_ref().unwrap().same.clone();
+    app.dispatch(Action::ChoosePerson("4".into()));
+    assert_eq!(
+        same(&app),
+        Some(("discord:@me:50".into(), "Trio".into())),
+        "Annie's DM with Cara added is that group"
+    );
+    app.dispatch(Action::ChoosePerson("3".into()));
+    assert_eq!(same(&app), None, "Ben isn't in it");
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn leaving_a_group_says_how_many_in_it_are_blocked() {
+    use backcord_discord::service::Conversation;
+    let group = Conversation {
+        id: "50".into(),
+        name: "Trio".into(),
+        group: true,
+        people: 3,
+        recipients: vec!["2".into(), "9".into()],
+        ..Default::default()
+    };
+    let mut app = discord_dms(vec![group]);
+    app.state.discord_blocked.push(chat::Blocked {
+        id: "9".into(),
+        name: "Mallory".into(),
+        username: None,
+        avatar: None,
+    });
+    app.dispatch(Action::AskLeaveGroup("discord:@me:50".into()));
+    assert_eq!(app.state.leave.as_ref().unwrap().blocked, 1);
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn friend_suggestions_come_with_the_add_friend_page_and_leave_once_answered() {
+    let mut app = discord_dms(vec![]);
+    let asked = |effects: &[Effect]| {
+        matches!(
+            effects,
+            [Effect::Backend(Command::Discord(
+                DiscordCommand::FriendSuggestions
+            ))]
+        )
+    };
+    assert!(asked(&app.dispatch(Action::OpenAddFriend)));
+    let person = |id: &str| chat::FriendSuggestion {
+        id: id.into(),
+        name: format!("Person {id}"),
+        username: format!("person{id}"),
+        avatar: String::new(),
+        mutual_friends: 1,
+        known_as: None,
+    };
+    app.apply(Event::FriendSuggestions(Ok(vec![person("7"), person("8")])));
+    let answer = |user: &str, add| Action::AnswerSuggestion {
+        user: user.into(),
+        add,
+    };
+    assert!(matches!(
+        app.dispatch(answer("7", true)).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::AnswerSuggestion { user, add: true }))]
+            if user == "7"
+    ));
+    assert!(app.dispatch(answer("7", false)).is_empty(), "one at a time");
+    app.apply(Event::SuggestionAnswered {
+        user: "7".into(),
+        add: true,
+        result: Err("no".into()),
+    });
+    let suggestions = |app: &Application| app.state.add_friend.clone().unwrap().suggestions;
+    assert!(suggestions(&app).busy.is_empty() && suggestions(&app).error.is_some());
+    app.dispatch(answer("7", false));
+    app.apply(Event::SuggestionAnswered {
+        user: "7".into(),
+        add: false,
+        result: Ok(()),
+    });
+    assert_eq!(suggestions(&app).people, Some(Ok(vec![person("8")])));
+    assert!(suggestions(&app).error.is_none());
+    // A failure to list them is asked for again.
+    // The gateway's: someone new comes first, and one answered on another
+    // device goes.
+    app.apply(Event::FriendSuggested(person("9")));
+    app.apply(Event::FriendSuggestionGone("8".into()));
+    assert_eq!(suggestions(&app).people, Some(Ok(vec![person("9")])));
+    app.apply(Event::FriendSuggestions(Err("no".into())));
+    assert!(asked(&app.dispatch(Action::LoadFriendSuggestions)));
 }
 
 /// Alice's Discord DMs: one with Annie, and a group with Annie and Ben. Her
@@ -1131,6 +1251,61 @@ fn friends_added_to_a_dm_make_a_group_that_opens() {
     assert_eq!(app.state.selected.as_deref(), Some("discord:@me:50"));
 }
 
+/// New message: friends ticked make a group DM that opens once it's listed,
+/// one alone is messaged, and nobody but a friend is ticked.
+#[test]
+#[cfg(feature = "discord")]
+fn friends_ticked_in_new_message_make_a_group() {
+    use backcord_discord::service::Conversation;
+    let mut app = discord_dms(vec![]);
+    let contact = |id: &str, name: &str| Contact {
+        id: id.into(),
+        name: name.into(),
+        avatar: None,
+        detail: String::new(),
+        discord: true,
+    };
+    app.dispatch(Action::OpenNewDm);
+    assert!(app.dispatch(Action::StartTicked).is_empty(), "nobody yet");
+    app.dispatch(Action::TickNewDm(contact("99", "Stranger")));
+    app.dispatch(Action::TickNewDm(contact("3", "Ben")));
+    let chosen = |app: &Application| -> Vec<String> {
+        let new_dm = app.state.new_dm.as_ref().expect("open");
+        new_dm.chosen.iter().map(|one| one.id.clone()).collect()
+    };
+    assert_eq!(chosen(&app), ["3"], "groups are of friends");
+    assert!(matches!(
+        app.dispatch(Action::StartTicked).as_slice(),
+        [Effect::Backend(Command::StartDm { id, discord: true })] if id == "3"
+    ));
+    app.apply(Event::DmStarted(Err("no".into())));
+    app.dispatch(Action::TickNewDm(contact("4", "Cara")));
+    assert!(matches!(
+        app.dispatch(Action::StartTicked).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::AddToGroup { room: None, users, ring: false }))]
+            if users == &["3", "4"]
+    ));
+    app.dispatch(Action::TickNewDm(contact("4", "Cara")));
+    assert_eq!(chosen(&app), ["3", "4"], "the choice holds meanwhile");
+    app.apply(Event::GroupChanged(Err("Discord said no.".into())));
+    let new_dm = app.state.new_dm.as_ref().expect("still open");
+    assert!(!new_dm.starting);
+    assert_eq!(new_dm.error.as_deref(), Some("Discord said no."));
+    app.dispatch(Action::StartTicked);
+    app.apply(Event::GroupChanged(Ok("discord:@me:51".into())));
+    assert!(app.state.new_dm.is_none());
+    let group = Conversation {
+        id: "51".into(),
+        name: "Ben, Cara".into(),
+        group: true,
+        people: 3,
+        ..Default::default()
+    };
+    let snapshot = discord_dms(vec![group]).discord.unwrap();
+    app.apply(Event::Discord(snapshot));
+    assert_eq!(app.state.selected.as_deref(), Some("discord:@me:51"));
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn friends_added_to_a_group_fill_it_to_ten() {
@@ -1180,6 +1355,8 @@ fn a_friend_is_added_to_a_group_from_their_dm_and_rung_for_its_call() {
         app.menu_choices("discord:@me:30")
             .contains(&MenuChoice::AddToGroup)
     );
+    assert_eq!(app.group_people("discord:@me:32"), ["2", "3"]);
+    assert!(app.group_people("discord:@me:30").is_empty(), "a DM");
     let rooms = |app: &Application, user: &str| -> Vec<(String, bool)> {
         app.group_choices(user)
             .into_iter()
@@ -1356,8 +1533,14 @@ fn delete_all_dms_goes_through_every_chat_once() {
         dm("30", &["1", "2"]),
         dm("90", &["1", "78"]),
     ])));
-    // Leaving Bulk Actions doesn't lose the package.
-    app.dispatch(Action::MassActions(MassInput::Close));
+    // Leaving Bulk Actions doesn't lose the package, and stops its search.
+    app.dispatch(Action::MassActions(MassInput::Query("hi".into())));
+    app.dispatch(Action::MassActions(MassInput::Search));
+    assert!(matches!(
+        app.dispatch(Action::MassActions(MassInput::Close))
+            .as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::StopMass))]
+    ));
     let targets = app.state.wipe_targets();
     let count = |target: WipeTarget| targets.iter().filter(|other| **other == target).count();
     assert_eq!(count(WipeTarget::Channel("30".into())), 1, "{targets:?}");
@@ -1449,7 +1632,7 @@ fn a_group_invite_link_is_made_once_and_lasts_a_day() {
     assert!(matches!(
         app.dispatch(Action::GroupInviteLink).as_slice(),
         [Effect::Backend(Command::Discord(DiscordCommand::CreateInvite {
-            room, max_age: 86_400, max_uses: 0, temporary: false, guest: false
+            room, max_age: 86_400, max_uses: 0, temporary: false, guest: false, ..
         }))] if *room == group
     ));
     assert!(
@@ -1458,6 +1641,7 @@ fn a_group_invite_link_is_made_once_and_lasts_a_day() {
     );
     app.apply(Event::InviteMade {
         room: group,
+        ask: 0,
         result: Ok("abc".into()),
     });
     let picker = app.state.add_people.as_ref().unwrap();
@@ -1892,7 +2076,7 @@ fn solo_media_chats_kept_from_before_run_again() {
     use crate::auto_purge::{AutoPurgeChat, PurgeMode};
     let mut app = discord_dms(vec![]);
     let kept: AutoPurgeChat = serde_json::from_str(
-        r#"{"room":"discord:@me:30","name":"Annie","mode":"media_only","every_min":60,"newest":"77"}"#,
+        r#"{"room":"discord:@me:30","user":"1","name":"Annie","mode":"media_only","every_min":60,"newest":"77"}"#,
     )
     .unwrap();
     app.dispatch(Action::AutoPurge(AutoPurgeInput::Restore(vec![kept])));
@@ -1907,6 +2091,48 @@ fn solo_media_chats_kept_from_before_run_again() {
         effects.as_slice(),
         [Effect::Backend(Command::Discord(DiscordCommand::AutoPurge { mode: PurgeMode::MediaOnly, after: Some(after), .. }))] if after == "77"
     ));
+}
+
+/// A chat another account asked for, or one kept from before accounts were
+/// told apart, never runs with this account's login; started again it's
+/// this account's, read from its first message.
+#[test]
+#[cfg(feature = "discord")]
+fn solo_media_chats_of_another_account_wait() {
+    use crate::application::AutoPurgeInput;
+    use crate::auto_purge::{AutoPurgeChat, PurgeMode};
+    for user in [None, Some("9".to_owned())] {
+        let mut app = discord_dms(vec![]);
+        let mut kept: AutoPurgeChat = serde_json::from_str(
+            r#"{"room":"discord:@me:30","name":"Annie","mode":"media_only","every_min":60,"newest":"77"}"#,
+        )
+        .unwrap();
+        kept.user = user;
+        app.dispatch(Action::AutoPurge(AutoPurgeInput::Restore(vec![kept])));
+        app.dispatch(Action::AutoPurge(AutoPurgeInput::Plugins {
+            media_only: true,
+            text_only: false,
+            media_others: false,
+            text_others: false,
+        }));
+        assert!(
+            app.dispatch(Action::AutoPurge(AutoPurgeInput::Tick))
+                .is_empty()
+        );
+        let effects = app.dispatch(Action::AutoPurge(AutoPurgeInput::Start {
+            room: "discord:@me:30".into(),
+            mode: PurgeMode::MediaOnly,
+            every_min: 60,
+        }));
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::Backend(Command::Discord(
+                DiscordCommand::AutoPurge { after: None, .. }
+            ))]
+        ));
+        let chat = app.state.auto_purge.of("discord:@me:30").unwrap();
+        assert_eq!(chat.user.as_deref(), Some("1"));
+    }
 }
 
 /// Discord refused the saved login (4004): rather than "can't connect"
@@ -1952,7 +2178,19 @@ fn a_refused_login_takes_you_to_sign_in_again() {
         app.apply(Event::Discord(snapshot)).is_empty(),
         "signed out once"
     );
+    app.state.account = Some("Me".into());
+    let dm = "discord:@me:30".to_owned();
+    app.state.drafts.insert(dm.clone(), "half written".into());
+    app.state.favorite_gifs = Some(vec![]);
     app.apply(Event::DiscordUnlinked);
+    assert!(
+        cfg!(feature = "matrix") || app.state.account.is_none(),
+        "the sign-in shows"
+    );
+    assert!(
+        !app.state.drafts.contains_key(&dm) && app.state.favorite_gifs.is_none(),
+        "nothing of it is left for the next account"
+    );
     assert!(!app.state.discord_linked);
     assert!(
         app.state.may_link_discord(),
@@ -1978,6 +2216,52 @@ fn unlinking_stops_cancella_tutto_with_the_login_it_forgets() {
         Effect::Backend(Command::Discord(DiscordCommand::StopDeleteAll { place })) if *place == dm
     )));
     assert!(app.state.deleting_all(&dm).is_none());
+}
+
+/// A call asked for before another DM started rings only its person, though
+/// the other's DM opens first.
+#[test]
+#[cfg(feature = "discord")]
+fn a_call_waiting_for_its_dm_isnt_made_in_another() {
+    use backcord_discord::service::{Conversation, Snapshot, Status};
+    let snapshot = |dms: &[(&str, &str)]| Snapshot {
+        status: Status::Online,
+        user_id: Some("1".into()),
+        conversations: dms
+            .iter()
+            .map(|(id, person)| Conversation {
+                id: (*id).into(),
+                name: "DM".into(),
+                person: Some((*person).into()),
+                people: 2,
+                ..Default::default()
+            })
+            .map(Arc::new)
+            .collect(),
+        ..Default::default()
+    };
+    let joined = |effects: &[Effect]| -> Vec<String> {
+        effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Backend(Command::Voice(voice::Command::Join(room))) => Some(room.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut app = Application::default();
+    app.apply(discord_event(snapshot(&[])));
+    app.starting_dm = true;
+    app.pending_call = Some("7".into());
+    app.dispatch(Action::MessagePerson("8".into()));
+    app.apply(Event::DmStarted(Ok("discord:@me:32".into())));
+    let effects = app.apply(discord_event(snapshot(&[("32", "8")])));
+    assert_eq!(app.state.selected.as_deref(), Some("discord:@me:32"));
+    assert!(joined(&effects).is_empty(), "nobody else is rung");
+    app.apply(Event::DmStarted(Ok("discord:@me:33".into())));
+    let effects = app.apply(discord_event(snapshot(&[("32", "8"), ("33", "7")])));
+    assert_eq!(joined(&effects), ["discord:@me:33"]);
+    assert!(app.pending_call.is_none());
 }
 
 #[test]

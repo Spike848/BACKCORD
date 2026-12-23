@@ -18,7 +18,7 @@ mod command_permissions;
 mod community;
 mod expressions;
 mod insights;
-mod moderation;
+pub(crate) mod moderation;
 mod official;
 mod ownership;
 pub(crate) mod people;
@@ -34,19 +34,21 @@ use std::path::PathBuf;
 use backcord_core::{
     application::{
         Action, AppState, ApplicationInput, AuditInput, AutomodInput, BanInput, CommandInput,
-        CommunityInput, EmojiInput, IntegrationsTab, InviteInput, MemberInput, OwnershipInput,
-        RoleInput, ServerSettings, SettingsChoice, SettingsPage, SettingsText, SettingsToggle,
-        SoundInput, StickerInput, WebhookInput,
+        CommunityInput, DmScreen, EmojiInput, InviteInput, MemberInput, OwnershipInput, RoleInput,
+        ServerSettings, SettingsChoice, SettingsPage, SettingsText, SettingsToggle, SoundInput,
+        StickerInput, WebhookInput,
     },
     chat::{ServerPicture, SettingsSection},
 };
+use backcord_iced_kit::i18n::tr;
 use iced::{
-    Element, Length, Task,
-    widget::{column, operation},
+    Alignment, Element, Length, Task,
+    widget::{column, container, operation, row, text},
 };
 
 use crate::{
     app::Message,
+    controls::{Kind, action},
     ctx::{Ctx, Cx, Focus, Request},
     field::{self, Draft},
     form,
@@ -57,6 +59,10 @@ use crate::{
 
 /// The description's field on Server Profile.
 const DESCRIPTION: &str = "server-description";
+/// What stands for the copied list of bans while its button says so.
+const BANS_COPIED: &str = "bans";
+/// How long a copied text's button says so.
+const COPIED_FOR: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Which dropdown is open, at most one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,9 +79,12 @@ pub enum Drop {
     MembersJoin,
     MembersRoles,
     MembersSignals,
+    /// A member's roles, by their row on the page.
+    MemberRoles(usize),
     BulkTime,
     BulkHistory,
-    PruneDays,
+    /// The selection's More Options.
+    BulkMore,
     WebhookChannel,
     AlertsChannel,
     PauseHours,
@@ -92,12 +101,22 @@ pub enum Drop {
     EnableRules,
     EnableUpdates,
     WelcomeAdd,
-    DefaultChannels,
     /// The channels, or the roles, an onboarding answer gives, by its place.
     OptionChannels(usize),
     OptionRoles(usize),
-    /// Server Tag's badge.
-    TagBadge,
+    /// Server Tag's custom colours.
+    TagColors,
+    /// Safety Setup's verification levels, and its content filters.
+    SafetyLevel,
+    SafetyFilter,
+}
+
+/// A part of a Community server's Safety Setup, opened from its checklist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SafetyPart {
+    Raid,
+    Messages,
+    Permissions,
 }
 
 /// The settings' own state while they're open.
@@ -106,26 +125,44 @@ pub struct Screen {
     /// The server whose settings these are.
     server: String,
     open: Option<Drop>,
+    /// The part of Safety Setup open over its checklist.
+    safety: Option<SafetyPart>,
     shake: form::Shake,
     /// Server Profile's description, which the field edits in place.
     description: Draft,
-    /// Roles' own: the custom colour and the emoji being typed, a role's
-    /// More menu, the row being dragged.
+    /// The colour of its icon's picture, by the picture's address in
+    /// memory, worked out once.
+    icon_colour: std::cell::Cell<Option<(usize, Option<u32>)>>,
+    /// Roles' own: the custom colour being typed or picked, a role's More
+    /// menu, the row being dragged.
     roles: roles::Local,
     /// Members' row whose menu is open.
     people: people::Local,
     /// Emoji's own: a name being written, the list's viewport.
     expressions: expressions::Local,
+    /// The Community pages' own: Onboarding's part open, a preview.
+    community: community::Local,
+    /// Server Tag's own: its custom colours' pads, the locked badges shown.
+    tag: server_tag::Local,
     /// AutoMod's form's lists, as they're typed.
     automod: automod::Local,
+    /// What's typed in the search of Audit Log's or Members' open filter.
+    filter: String,
     /// The open dialog's field that took the keys when it showed.
     focused: Option<&'static str>,
+    /// The Server Widget's text or the webhook's address just copied, whose
+    /// button says so a moment.
+    copied: Option<String>,
 }
 
 /// What's done in the settings.
 #[derive(Clone, Debug)]
 pub enum Event {
     Section(SettingsSection),
+    /// Safety Setup's part to show, or its checklist.
+    Safety(Option<SafetyPart>),
+    /// A part of Safety Setup, from another page.
+    ToSafety(SafetyPart),
     /// Delete Server, from the column.
     DeleteServer,
     Close,
@@ -134,6 +171,33 @@ pub enum Event {
     Toggle(SettingsToggle),
     Choose(SettingsChoice),
     Drop(Drop),
+    /// The button of an emoji by its place, a trait's, or a Community page's
+    /// channel's or answer's: the root opens the picker.
+    TraitEmoji(usize),
+    /// The related emoji's button in a sticker's or a sound's form: the
+    /// root opens the picker, which gives its key back.
+    PickEmoji,
+    EmojiPicked(String),
+    /// A sound played: a server's by its id, or a file's by its path, each
+    /// at its volume, 0 to 100.
+    PlaySound(String, u8),
+    PlayFile(String, u8),
+    /// Why one couldn't play.
+    Unplayed(String),
+    /// A profile opened large, by the person's id.
+    Profile(String),
+    /// Official Messages' own colour: its field takes the keys.
+    OwnColour,
+    /// A trait's clear button: its words and its emoji go.
+    ClearTrait(usize),
+    /// A locked boost perk's button: the root opens Server Boost.
+    BoostServer,
+    /// A page of Discord's help, in the browser.
+    Help(&'static str),
+    /// A Server Widget text's Copy, a webhook's address's or the template
+    /// link's, then a moment later.
+    CopyEmbed(String),
+    CopiedDone(String),
     /// A picture's button: the file dialog, then what was chosen.
     Pick(ServerPicture),
     Picked(ServerPicture, PathBuf),
@@ -148,8 +212,6 @@ pub enum Event {
     MemberLocal(people::Event),
     Invite(InviteInput),
     Webhook(WebhookInput),
-    /// Copy Webhook URL.
-    CopyWebhook(String),
     Sound(SoundInput),
     Application(ApplicationInput),
     /// A Server Insights tab, or reading it again.
@@ -160,17 +222,36 @@ pub enum Event {
     Automod(AutomodInput),
     /// One of AutoMod's form's lists.
     AutomodArea(automod::Area, field::Event),
+    /// Opens or closes one of the form's optional lists.
+    AutomodFold(automod::Area),
     Audit(AuditInput),
+    /// The search of Audit Log's or Members' open filter.
+    Filter(String),
     Emoji(EmojiInput),
     Sticker(StickerInput),
     ExpressionLocal(expressions::Event),
+    Tag(server_tag::TagEvent),
     Ownership(OwnershipInput),
     /// Something done on a Community page or Server Template.
     Community(CommunityInput),
-    /// Server Template's Copy.
-    CopyLink(String),
+    CommunityLocal(community::Event),
+    /// App Directory, from the column: it opens where the settings were.
+    AppDirectory,
     /// Bans' Copy List: the bans loaded, written out only on the click.
     CopyBans,
+}
+
+/// The page back at its top.
+fn to_top() -> Task<Message> {
+    operation::snap_to(
+        iced::widget::Id::new(crate::sheet::PAGE),
+        iced::widget::scrollable::RelativeOffset::START,
+    )
+}
+
+/// The emoji picked for the trait at `index`, by the picker's key.
+pub fn trait_emoji(index: usize, key: String) -> Message {
+    message(Event::Write(SettingsText::TraitEmoji(index), key))
 }
 
 fn message(event: Event) -> Message {
@@ -196,6 +277,7 @@ impl Screen {
         {
             self.description.reset(&page.description);
         }
+        self.community.sync(core);
         // A dialog's field takes the keys when it shows: Upload Emoji's
         // name, the server's name to delete it, the emailed code.
         let field = core
@@ -232,10 +314,20 @@ impl Screen {
         let mut urls = Vec::new();
         match &core.page {
             Some(SettingsPage::Profile(page)) => {
-                urls.extend(page.icon().0.map(str::to_owned));
+                urls.extend(profile::profile_pictures(page));
+                // The tag's badge, beside the preview's name.
+                urls.extend(
+                    state
+                        .servers
+                        .iter()
+                        .find(|known| known.id == core.server)
+                        .and_then(|known| known.tag.as_ref()?.badge.as_deref())
+                        .map(str::to_owned),
+                );
             }
             Some(SettingsPage::ServerTag(page)) => {
                 urls.extend(page.original.badge_url.clone());
+                urls.extend(state.account_avatar.clone());
             }
             Some(SettingsPage::BoostPerks(page)) => {
                 for kind in [ServerPicture::Banner, ServerPicture::Splash] {
@@ -247,20 +339,20 @@ impl Screen {
                 urls.extend(people::member_pictures(page, &self.people, height));
             }
             Some(SettingsPage::Invites(page)) => urls.extend(people::invite_pictures(page)),
+            Some(SettingsPage::Applications(page)) => urls.extend(applications::pictures(page)),
             Some(SettingsPage::Bans(page)) => urls.extend(moderation::ban_pictures(page)),
             Some(SettingsPage::AuditLog(page)) => urls.extend(moderation::audit_pictures(page)),
             Some(SettingsPage::Emoji(page)) => {
                 urls.extend(expressions::emoji_pictures(page, &self.expressions, height));
             }
             Some(SettingsPage::Stickers(page)) => urls.extend(expressions::sticker_pictures(page)),
-            // Bots and Apps' icons.
-            Some(SettingsPage::Webhooks(page)) if page.tab == IntegrationsTab::Apps => {
-                urls.extend(
-                    page.apps
-                        .iter()
-                        .flatten()
-                        .filter_map(|app| app.icon.clone()),
-                );
+            Some(SettingsPage::Soundboard(page)) => urls.extend(page.pictures()),
+            Some(SettingsPage::Webhooks(page)) => {
+                urls.extend(webhooks::pictures(page));
+                urls.extend(command_permissions::pictures(page));
+            }
+            Some(SettingsPage::WelcomeScreen(_) | SettingsPage::Onboarding(_)) => {
+                urls.extend(community::pictures(state, core));
             }
             _ => {}
         }
@@ -283,19 +375,52 @@ impl Screen {
                 };
                 let before = shown(cx);
                 cx.dispatch(Action::ServerSettingsSection(section));
+                // A click on Safety Setup goes back to its checklist too, and
+                // on Onboarding to its overview. The core refuses a switch
+                // while there are changes: the page keeps its place then.
+                if shown(cx) != Some(section) {
+                    return Task::none();
+                }
+                self.safety = None;
+                self.community.leave();
                 if shown(cx) != before {
                     self.people.leave();
                     // Emoji's list starts at its top again too: with the
                     // offset kept, only the rows further down were built.
                     self.expressions = expressions::Local::default();
                 }
-                return operation::snap_to(
-                    iced::widget::Id::new(crate::sheet::PAGE),
-                    iced::widget::scrollable::RelativeOffset::START,
-                );
+                return to_top();
             }
+            Event::Safety(part) => {
+                self.open = None;
+                self.safety = part;
+                return to_top();
+            }
+            Event::ToSafety(part) => {
+                let task = self.update(Event::Section(SettingsSection::Safety), cx);
+                self.safety = Some(part);
+                return task;
+            }
+            Event::Tag(event) => return self.tag_event(event, cx),
             Event::DeleteServer => Action::Ownership(OwnershipInput::Delete),
             Event::Close => Action::CloseServerSettings,
+            Event::Write(SettingsText::TraitEmoji(at), key) => {
+                // The picker gives its emoji to the page that asked for it.
+                let written = |cx: &Cx<'_>| community::picked_emoji(cx, &key);
+                let page = cx.state().server_settings.as_ref();
+                match page.and_then(|core| core.page.as_ref()) {
+                    Some(SettingsPage::WelcomeScreen(_)) => {
+                        Action::Community(CommunityInput::WelcomeChannelEmoji(at, written(cx)))
+                    }
+                    Some(SettingsPage::Onboarding(_)) => {
+                        Action::Community(CommunityInput::OptionEmoji(at, written(cx)))
+                    }
+                    _ => Action::WriteServerSetting {
+                        field: SettingsText::TraitEmoji(at),
+                        text: key,
+                    },
+                }
+            }
             Event::Write(field, text) => Action::WriteServerSetting { field, text },
             Event::Description(event) => match event {
                 field::Event::Edited(text, _) => Action::WriteServerSetting {
@@ -311,10 +436,84 @@ impl Screen {
             }
             Event::Drop(drop) => {
                 self.open = (self.open != Some(drop)).then_some(drop);
+                self.filter.clear();
+                // A filter's search takes the keys as its list opens.
+                return match self.open.and_then(|drop| {
+                    moderation::filter_search(drop).or_else(|| selection::filter_search(drop))
+                }) {
+                    Some(id) => operation::focus(iced::widget::Id::new(id)),
+                    None => Task::none(),
+                };
+            }
+            Event::Filter(words) => {
+                self.filter = words;
+                return Task::none();
+            }
+            Event::AutomodFold(area) => {
+                self.automod.fold(area);
+                return Task::none();
+            }
+            // The root's (`App::server_settings_event`).
+            Event::TraitEmoji(_) | Event::BoostServer | Event::PickEmoji => {
+                return Task::none();
+            }
+            Event::EmojiPicked(key) => {
+                let page = cx.state().server_settings.as_ref();
+                let page = page.and_then(|core| core.page.as_ref());
+                if matches!(page, Some(SettingsPage::Stickers(_))) {
+                    Action::Stickers(StickerInput::Tags(expressions::tag_of(key)))
+                } else {
+                    Action::Sounds(SoundInput::Emoji(key))
+                }
+            }
+            Event::PlaySound(id, volume) => {
+                return soundboard::play(soundboard::Source::Server(id), volume, cx);
+            }
+            Event::PlayFile(path, volume) => {
+                return soundboard::play(soundboard::Source::File(path), volume, cx);
+            }
+            Event::Unplayed(error) => Action::Notice(backcord_iced_kit::i18n::t(error)),
+            Event::Profile(user) => Action::ShowProfile { user, large: true },
+            Event::OwnColour => {
+                return operation::focus(iced::widget::Id::new(official::COLOUR_FIELD));
+            }
+            Event::ClearTrait(index) => {
+                cx.dispatch(Action::WriteServerSetting {
+                    field: SettingsText::TraitEmoji(index),
+                    text: String::new(),
+                });
+                Action::WriteServerSetting {
+                    field: SettingsText::Trait(index),
+                    text: String::new(),
+                }
+            }
+            Event::Help(page) => {
+                crate::browser::open(page);
+                return Task::none();
+            }
+            Event::CopyEmbed(words) => {
+                self.copied = Some(words.clone());
+                let done = message(Event::CopiedDone(words.clone()));
+                // With a webhook's address anyone may post.
+                let write = if words.contains("/api/webhooks/") {
+                    crate::copy_secret(words)
+                } else {
+                    iced::clipboard::write(words)
+                };
+                return Task::batch([write, crate::after(COPIED_FOR, done)]);
+            }
+            // Another copied since keeps its own.
+            Event::CopiedDone(words) => {
+                if self.copied.take_if(|copied| *copied == words).is_some() {
+                    self.roles.copied(&words);
+                }
                 return Task::none();
             }
             Event::Pick(kind) => return pick(kind),
-            Event::Picked(kind, path) => Action::PickServerPicture { kind, path },
+            Event::Picked(kind, path) => {
+                self.icon_colour.set(None);
+                Action::PickServerPicture { kind, path }
+            }
             Event::Remove(kind) => Action::RemoveServerPicture(kind),
             Event::Undo => {
                 self.roles.forget_hex();
@@ -368,7 +567,6 @@ impl Screen {
                 self.open = None;
                 Action::Webhooks(input)
             }
-            Event::CopyWebhook(url) | Event::CopyLink(url) => return iced::clipboard::write(url),
             Event::CopyBans => {
                 let listed = match cx
                     .state()
@@ -382,7 +580,12 @@ impl Screen {
                 if listed.is_empty() {
                     return Task::none();
                 }
-                return iced::clipboard::write(listed);
+                self.copied = Some(BANS_COPIED.to_owned());
+                let done = message(Event::CopiedDone(BANS_COPIED.to_owned()));
+                return Task::batch([
+                    iced::clipboard::write(listed),
+                    crate::after(COPIED_FOR, done),
+                ]);
             }
             Event::Community(input) => {
                 // A ticked list stays open while it's ticked.
@@ -394,7 +597,19 @@ impl Screen {
                 ) {
                     self.open = None;
                 }
-                Action::Community(input)
+                cx.dispatch(Action::Community(input.clone()));
+                self.community
+                    .follow(&input, cx.state().server_settings.as_ref());
+                return Task::none();
+            }
+            Event::CommunityLocal(event) => return self.community_local(event, cx),
+            Event::AppDirectory => {
+                cx.dispatch(Action::CloseServerSettings);
+                // Unsaved changes keep the settings open.
+                if cx.state().server_settings.is_some() {
+                    return Task::none();
+                }
+                Action::OpenDmScreen(DmScreen::Apps)
             }
             Event::Sound(input) => Action::Sounds(input),
             Event::Application(input) => Action::Applications(input),
@@ -437,6 +652,12 @@ impl Screen {
                 self.open = None;
                 Action::AuditLog(input)
             }
+            Event::Emoji(input @ EmojiInput::Delete(_)) => {
+                return expressions::delete(Action::Emoji(input), cx);
+            }
+            Event::Sticker(input @ StickerInput::Delete(_)) => {
+                return expressions::delete(Action::Stickers(input), cx);
+            }
             Event::Emoji(input) => Action::Emoji(input),
             Event::Sticker(input) => Action::Stickers(input),
             Event::ExpressionLocal(event) => return self.expressions_local(event, cx),
@@ -448,13 +669,17 @@ impl Screen {
 
     /// Escape in the settings: an open dropdown or menu closes, then a
     /// dialog over the page, then the settings (unless they have changes,
-    /// which shakes the bar). A member's menu or profile over them is the
-    /// root's, which closes it first.
+    /// which shakes the bar). A form's draft is held back once, as leaving
+    /// its page is. A member's menu or profile over them is the root's,
+    /// which closes it first.
     pub fn escape(&mut self, cx: &mut Cx<'_>) -> Task<Message> {
-        if self.open.take().is_some() || self.roles.close_menu() {
+        if self.open.take().is_some() || self.roles.close_menu() || self.community.back() {
             return Task::none();
         }
-        let close = dialog_cancel(cx.state().server_settings.as_ref()).unwrap_or(Event::Close);
+        let core = cx.state().server_settings.as_ref();
+        let close = dialog_cancel(core)
+            .filter(|_| !core.is_some_and(ServerSettings::holds_form))
+            .unwrap_or(Event::Close);
         self.update(close, cx)
     }
 }
@@ -569,7 +794,7 @@ fn dialog_cancel(core: Option<&ServerSettings>) -> Option<Event> {
     }
 }
 
-/// The settings over the dimmed window, with what's open over them.
+/// The settings over the window, with what's open over them.
 pub fn view<'a>(screen: &'a Screen, cx: Ctx<'a>) -> Option<Element<'a, Message>> {
     let core = cx.state.server_settings.as_ref()?;
     Some(View { s: screen, cx }.view(core))
@@ -583,14 +808,21 @@ pub(crate) struct View<'a> {
 }
 
 impl<'a> View<'a> {
-    /// The settings over the dimmed window, with what's open over them.
+    /// The settings over the window, with what's open over them.
     fn view(self, core: &'a ServerSettings) -> Element<'a, Message> {
         let screen = self.s;
         let theme = self.cx.look.theme;
         let mut page = column![].spacing(form::GAP).width(Length::Fill);
+        // A Community server's AutoMod is opened from Safety Setup.
+        if self.in_safety(core) {
+            page = page.push(self.back(Event::Section(SettingsSection::Safety)));
+        }
         let mut fill = false;
         if core.loading() {
-            page = page.push(form::note(theme, backcord_iced_kit::i18n::tr("Loading...")));
+            page = page.push(form::coming(
+                theme,
+                backcord_iced_kit::i18n::tr("Loading..."),
+            ));
         }
         if let Some(shown) = &core.page {
             let (view, fills) = match shown {
@@ -605,7 +837,7 @@ impl<'a> View<'a> {
                 SettingsPage::Safety(page) => (self.safety_page(core, page), false),
                 SettingsPage::AutoMod(page) => (self.automod_page(core, page, screen), false),
                 SettingsPage::Bans(page) => (self.bans_page(page), true),
-                SettingsPage::AuditLog(page) => (self.audit_page(page, screen), true),
+                SettingsPage::AuditLog(page) => (self.audit_page(page), true),
                 SettingsPage::Members(page) => (self.members_page(core, page, screen), true),
                 SettingsPage::Invites(page) => (self.invites_page(core, page), true),
                 SettingsPage::Emoji(page) => (self.emoji_page(core, page, screen), true),
@@ -622,11 +854,17 @@ impl<'a> View<'a> {
             fill = fills;
             page = page.push(view);
         }
-        if let Some(problem) = core.problem() {
+        // Server Profile says it under the field.
+        let under = matches!(&core.page, Some(SettingsPage::Profile(page)) if !page.name_fits());
+        if let Some(problem) = core.problem().filter(|_| !under) {
             page = page.push(form::error(theme, backcord_iced_kit::i18n::t(problem)));
         }
         if let Some(error) = &core.error {
-            page = page.push(form::error(theme, backcord_iced_kit::i18n::t(error)));
+            page = page.push(if core.page.is_none() {
+                self.unsent(error, message(Event::Section(core.section)))
+            } else {
+                form::error(theme, backcord_iced_kit::i18n::t(error)).into()
+            });
         }
         let bar = ((core.changed() || core.saving) && !core.immediate()).then(|| {
             form::Unsaved {
@@ -647,6 +885,8 @@ impl<'a> View<'a> {
             }
             .view(theme)
         });
+        // Emoji and Stickers have no changes to save, but one to undo.
+        let bar = bar.or_else(|| self.deleted_bar(core));
         let frame = sheet(
             self.server_nav(core),
             page,
@@ -655,12 +895,82 @@ impl<'a> View<'a> {
         )
         .bar(bar)
         .fill(fill)
+        // Server Profile has its preview beside it, and the tables of people
+        // take the room there is.
+        .wide(match core.section {
+            SettingsSection::Profile => profile::previews(self.cx.look.window.width),
+            SettingsSection::Members | SettingsSection::Applications => true,
+            _ => false,
+        })
         .view(self.cx.look);
         let mut layers = iced::widget::stack![frame];
         for dialog in self.server_dialogs(core, screen) {
             layers = layers.push(dialog);
         }
         layers.into()
+    }
+
+    /// Why Discord didn't send what a page or a list shows, over Try Again,
+    /// which sends `retry`.
+    pub(crate) fn unsent(self, why: &str, retry: Message) -> Element<'a, Message> {
+        let look = self.cx.look;
+        let theme = look.theme;
+        container(
+            column![
+                look.glyph(Icon::TriangleAlert, 24, theme.danger_text),
+                text(backcord_iced_kit::i18n::t(why))
+                    .size(14)
+                    .color(theme.text)
+                    .align_x(Alignment::Center),
+                action(theme, tr("Try Again"), Kind::Plain, Some(retry)).small(),
+            ]
+            .spacing(12)
+            .align_x(Alignment::Center),
+        )
+        .padding(40)
+        .center_x(Length::Fill)
+        .into()
+    }
+
+    /// What a click beside a form does: `close`, unless it holds something
+    /// unsaved, which only its Cancel or Escape lets go of.
+    pub(crate) fn beside_form(self, close: Message) -> Message {
+        let core = self.cx.state.server_settings.as_ref();
+        if core.is_some_and(ServerSettings::holds_form) {
+            Message::Nothing
+        } else {
+            close
+        }
+    }
+
+    /// [`Self::unsent`] on a line, beside what the list already has.
+    pub(crate) fn unsent_line(self, why: &str, retry: Message) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        row![
+            form::error(theme, backcord_iced_kit::i18n::t(why)).width(Length::Fill),
+            action(theme, tr("Try Again"), Kind::Plain, Some(retry)).small(),
+        ]
+        .spacing(form::TIGHT)
+        .align_y(Alignment::Center)
+        .into()
+    }
+
+    /// What a list without a row shows: the rows to come while Discord is
+    /// asked, why it didn't answer with Try Again, or what `empty` makes of
+    /// an answer with nothing in it. Only an answer is ever called empty.
+    pub(crate) fn unlisted(
+        self,
+        fetching: bool,
+        failed: Option<(&str, Message)>,
+        empty: impl FnOnce() -> Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        if fetching {
+            return form::coming(self.cx.look.theme, tr("Loading..."));
+        }
+        match failed {
+            Some((why, retry)) => self.unsent(why, retry),
+            None => empty(),
+        }
     }
 
     /// The dialogs a page opens over the settings.
@@ -673,6 +983,7 @@ impl<'a> View<'a> {
         match &core.page {
             Some(SettingsPage::Roles(page)) => dialogs.extend(self.roles_dialogs(page)),
             Some(SettingsPage::Bans(page)) => dialogs.extend(self.ban_dialog(core, page)),
+            Some(SettingsPage::Safety(page)) => dialogs.extend(self.level_dialog(core, page)),
             Some(SettingsPage::AutoMod(page)) => dialogs.extend(self.automod_dialog(page)),
             Some(SettingsPage::Invites(page)) => dialogs.extend(self.security_dialog(page, screen)),
             Some(SettingsPage::Members(page)) => dialogs.extend(self.members_dialogs(core, page)),
@@ -683,6 +994,10 @@ impl<'a> View<'a> {
             Some(SettingsPage::Community(page)) => {
                 dialogs.extend(self.community_dialog(core, page));
             }
+            Some(SettingsPage::WelcomeScreen(page)) => {
+                dialogs.extend(self.welcome_preview(core, page));
+            }
+            Some(SettingsPage::Onboarding(page)) => dialogs.extend(self.onboarding_preview(page)),
             Some(SettingsPage::Template(page)) => dialogs.extend(self.template_dialog(core, page)),
             _ => {}
         }
@@ -692,11 +1007,15 @@ impl<'a> View<'a> {
         dialogs
     }
 
+    /// Whether AutoMod shows as a part of Safety Setup, as on a Community
+    /// server.
+    fn in_safety(self, core: &ServerSettings) -> bool {
+        core.section == SettingsSection::AutoMod && self.cx.app.community_server(&core.server)
+    }
+
     /// The pages' column: the server's name over the pages this account may
-    /// change, under Discord's Expression, People and Moderation, then
-    /// Delete Server after a line for its owner. A heading with nothing
-    /// under it goes, as the server's name does for someone who may only
-    /// manage roles.
+    /// change, a line before each of Discord's groups, and Delete Server
+    /// last for its owner. A Community server's AutoMod is in Safety Setup.
     fn server_nav(self, core: &'a ServerSettings) -> Vec<Nav<'a, Message>> {
         let app = &self.cx.app;
         let name = app
@@ -704,119 +1023,134 @@ impl<'a> View<'a> {
             .servers
             .iter()
             .find(|known| known.id == core.server)
-            .map(|known| known.name.to_uppercase())
+            .map(|known| known.name.clone())
             .unwrap_or_default();
+        let community = app.community_server(&core.server);
+        let shown = if self.in_safety(core) {
+            SettingsSection::Safety
+        } else {
+            core.section
+        };
         let mut rows = vec![Nav::Heading(name.into())];
-        let mut group = "";
+        let mut last = 0;
         for section in app.settings_sections(&core.server) {
-            let heading = match section {
-                SettingsSection::Emoji
-                | SettingsSection::Stickers
-                | SettingsSection::Soundboard => backcord_iced_kit::i18n::tr("EXPRESSION"),
-                SettingsSection::Members
-                | SettingsSection::Applications
-                | SettingsSection::Roles
-                | SettingsSection::Invites => backcord_iced_kit::i18n::tr("PEOPLE"),
-                SettingsSection::Safety
-                | SettingsSection::AutoMod
-                | SettingsSection::AuditLog
-                | SettingsSection::Bans => backcord_iced_kit::i18n::tr("MODERATION"),
-                SettingsSection::Official | SettingsSection::Webhooks => {
-                    backcord_iced_kit::i18n::tr("APPS")
-                }
-                SettingsSection::Community
-                | SettingsSection::Onboarding
-                | SettingsSection::WelcomeScreen => backcord_iced_kit::i18n::tr("COMMUNITY"),
-                SettingsSection::Insights => backcord_iced_kit::i18n::tr("INSIGHTS"),
-                _ => "",
-            };
-            if heading != group {
-                group = heading;
-                rows.push(Nav::Heading(heading.into()));
+            if community && section == SettingsSection::AutoMod {
+                continue;
             }
+            let (group, heading) = section_group(section);
+            if last < APPS && group > APPS {
+                last = group_starts(&mut rows, last, (APPS, "Apps"));
+            }
+            if last == APPS && group > APPS {
+                rows.push(app_directory());
+            }
+            last = group_starts(&mut rows, last, (group, heading));
             let (mut label, icon) = section_look(section);
-            if section == SettingsSection::Community && !app.community_server(&core.server) {
-                label = backcord_iced_kit::i18n::tr("Enable Community");
+            if section == SettingsSection::Community && !community {
+                label = "Enable Community";
             }
             rows.push(Nav::Page {
-                label: label.into(),
+                label: tr(label).into(),
                 icon,
-                selected: core.section == section,
+                selected: shown == section,
                 danger: false,
                 press: message(Event::Section(section)),
             });
         }
+        // Nothing follows the Apps when this account may do no more.
+        if last <= APPS {
+            last = group_starts(&mut rows, last, (APPS, "Apps"));
+            rows.push(app_directory());
+        }
         if app.may_give_up(&core.server) {
-            rows.push(Nav::Line);
+            if last != LAST_GROUP {
+                rows.push(Nav::Line);
+            }
             rows.push(Nav::Page {
-                label: backcord_iced_kit::i18n::tr("Delete Server").into(),
+                label: tr("Delete Server").into(),
                 icon: Icon::Trash,
                 selected: false,
                 danger: true,
                 press: message(Event::DeleteServer),
             });
         }
-        let mut kept: Vec<Nav<'a, Message>> = Vec::with_capacity(rows.len());
-        for row in rows {
-            let heading = matches!(row, Nav::Heading(_) | Nav::Line);
-            if heading
-                && kept
-                    .last()
-                    .is_some_and(|last| matches!(last, Nav::Heading(_)))
-            {
-                kept.pop();
-            }
-            kept.push(row);
-        }
-        if kept
-            .last()
-            .is_some_and(|last| matches!(last, Nav::Heading(_) | Nav::Line))
-        {
-            kept.pop();
-        }
-        kept
+        rows
     }
 }
 
-/// A page's name and icon in the column.
-fn section_look(section: SettingsSection) -> (&'static str, Icon) {
-    match section {
-        SettingsSection::Profile => (backcord_iced_kit::i18n::tr("Server Profile"), Icon::Pencil),
-        SettingsSection::ServerTag => (backcord_iced_kit::i18n::tr("Server Tag"), Icon::Crown),
-        SettingsSection::Engagement => (backcord_iced_kit::i18n::tr("Engagement"), Icon::Bell),
-        SettingsSection::BoostPerks => (backcord_iced_kit::i18n::tr("Boost Perks"), Icon::Gem),
-        SettingsSection::Members => (backcord_iced_kit::i18n::tr("Members"), Icon::Users),
-        SettingsSection::Roles => (backcord_iced_kit::i18n::tr("Roles"), Icon::Shield),
-        SettingsSection::Invites => (backcord_iced_kit::i18n::tr("Invites"), Icon::Chain),
-        SettingsSection::Safety => (backcord_iced_kit::i18n::tr("Safety Setup"), Icon::Lock),
-        SettingsSection::AutoMod => (backcord_iced_kit::i18n::tr("AutoMod"), Icon::Rules),
-        SettingsSection::AuditLog => (backcord_iced_kit::i18n::tr("Audit Log"), Icon::History),
-        SettingsSection::Bans => (backcord_iced_kit::i18n::tr("Bans"), Icon::Gavel),
-        SettingsSection::Emoji => (backcord_iced_kit::i18n::tr("Emoji"), Icon::Smile),
-        SettingsSection::Stickers => (backcord_iced_kit::i18n::tr("Stickers"), Icon::StickyNote),
-        SettingsSection::Soundboard => (backcord_iced_kit::i18n::tr("Soundboard"), Icon::Volume),
-        SettingsSection::Applications => (
-            backcord_iced_kit::i18n::tr("Member Applications"),
-            Icon::UserCheck,
-        ),
-        SettingsSection::Official => (
-            backcord_iced_kit::i18n::tr("Official Messages"),
-            Icon::Verified,
-        ),
-        SettingsSection::Webhooks => (backcord_iced_kit::i18n::tr("Integrations"), Icon::Slash),
-        SettingsSection::Community => (
-            backcord_iced_kit::i18n::tr("Community Overview"),
-            Icon::Community,
-        ),
-        SettingsSection::Onboarding => (backcord_iced_kit::i18n::tr("Onboarding"), Icon::Explore),
-        SettingsSection::WelcomeScreen => {
-            (backcord_iced_kit::i18n::tr("Welcome Screen"), Icon::Hand)
+/// Starts `group` of the column, under its line and heading, unless it's the
+/// `last` one, and gives it back.
+fn group_starts(
+    rows: &mut Vec<Nav<'_, Message>>,
+    last: u8,
+    (group, heading): (u8, &'static str),
+) -> u8 {
+    if group != last {
+        rows.push(Nav::Line);
+        if !heading.is_empty() {
+            rows.push(Nav::Heading(tr(heading).into()));
         }
-        SettingsSection::Template => (backcord_iced_kit::i18n::tr("Server Template"), Icon::Copy),
-        SettingsSection::Insights => (
-            backcord_iced_kit::i18n::tr("Server Insights"),
-            Icon::ChartBar,
-        ),
+    }
+    group
+}
+
+/// App Directory's row, which leaves the settings for it.
+fn app_directory<'a>() -> Nav<'a, Message> {
+    Nav::Page {
+        label: tr("App Directory").into(),
+        icon: Icon::Explore,
+        selected: false,
+        danger: false,
+        press: message(Event::AppDirectory),
+    }
+}
+
+/// The column's group of Integrations and App Directory.
+const APPS: u8 = 3;
+/// The column's last group: Server Template and Delete Server.
+const LAST_GROUP: u8 = 6;
+
+/// The group of the column a page is in, in order, and its heading, if it
+/// has one.
+fn section_group(section: SettingsSection) -> (u8, &'static str) {
+    use SettingsSection as S;
+    match section {
+        S::Profile | S::ServerTag | S::Engagement | S::BoostPerks => (0, ""),
+        S::Emoji | S::Stickers | S::Soundboard | S::Official => (1, "Expression"),
+        S::Members | S::Applications | S::Roles | S::Invites => (2, "People"),
+        S::Webhooks => (APPS, "Apps"),
+        S::Safety | S::AuditLog | S::Bans | S::AutoMod => (4, "Moderation"),
+        S::Community | S::Onboarding | S::Insights | S::WelcomeScreen => (5, ""),
+        S::Template => (LAST_GROUP, ""),
+    }
+}
+
+/// A page's name, in English, and icon in the column.
+fn section_look(section: SettingsSection) -> (&'static str, Icon) {
+    use SettingsSection as S;
+    match section {
+        S::Profile => ("Server Profile", Icon::User),
+        S::ServerTag => ("Server Tag", Icon::Tag),
+        S::Engagement => ("Engagement", Icon::Users),
+        S::BoostPerks => ("Boost Perks", Icon::Gem),
+        S::Emoji => ("Emoji", Icon::Smile),
+        S::Stickers => ("Stickers", Icon::Sticker),
+        S::Soundboard => ("Soundboard", Icon::Soundboard),
+        S::Official => ("Official Messages", Icon::Forum),
+        S::Members => ("Members", Icon::Users),
+        S::Applications => ("Member Applications", Icon::UserCheck),
+        S::Roles => ("Roles", Icon::Id),
+        S::Invites => ("Invites", Icon::UserPlus),
+        S::Webhooks => ("Integrations", Icon::Puzzle),
+        S::Safety => ("Safety Setup", Icon::ShieldUser),
+        S::AuditLog => ("Audit Log", Icon::ClipboardList),
+        S::Bans => ("Bans", Icon::Ban),
+        S::AutoMod => ("AutoMod", Icon::Rules),
+        S::Community => ("Community Overview", Icon::Community),
+        S::Onboarding => ("Onboarding", Icon::ListNumbered),
+        S::Insights => ("Server Insights", Icon::ChartBar),
+        S::WelcomeScreen => ("Welcome Screen", Icon::UserNew),
+        S::Template => ("Server Template", Icon::ServerGrid),
     }
 }
 
@@ -832,6 +1166,7 @@ fn pick(kind: ServerPicture) -> Task<Message> {
                         backcord_iced_kit::i18n::tr("Upload Invite Background")
                     }
                     ServerPicture::RoleIcon => backcord_iced_kit::i18n::tr("Choose Role Icon"),
+                    ServerPicture::Webhook => backcord_iced_kit::i18n::tr("Choose an avatar"),
                     ServerPicture::Emoji => backcord_iced_kit::i18n::tr("Upload Emoji"),
                     ServerPicture::Sticker => backcord_iced_kit::i18n::tr("Upload Sticker"),
                 })

@@ -56,12 +56,15 @@ fn closed_channels_keep_metadata_without_pinning_previews() {
             dimensions: None,
             preview: Some(picture.clone()),
             preview_failed: false,
+            placeholder: None,
+            shown_size: None,
             placement: crate::chat::Placement::Message,
             gif: None,
             spoiler: false,
             video: false,
             url: None,
             description: None,
+            ..Default::default()
         }],
         ..message(&format!("e:${index}"), false)
     };
@@ -311,6 +314,18 @@ fn profile_effects_are_kept_a_few_at_a_time_and_their_pictures_go_with_the_card(
 }
 
 #[test]
+fn a_shop_cards_effect_layers_go_once_no_card_plays_them() {
+    let mut app = connected();
+    let layer = "https://x/a#effect-preview";
+    app.apply(Event::Picture {
+        url: layer.into(),
+        picture: Arc::new(Picture::default()),
+    });
+    app.dispatch(Action::CloseAside);
+    assert!(!app.state.pictures.contains_key(layer));
+}
+
+#[test]
 fn the_open_servers_moving_banner_stays_while_it_shows() {
     let mut app = connected();
     let banner = "https://cdn.discordapp.com/banners/10/a_77.webp?size=600";
@@ -386,6 +401,34 @@ fn a_cards_frame_and_moving_banner_go_with_it() {
         assert!(!app.state.pictures.contains_key(gone), "{gone} goes");
         assert!(!app.requested_pictures.contains(gone), "{gone} goes");
     }
+}
+
+/// The window's copies of the channels closed shrink with the Discord
+/// side's: all but the last few keep only their newest messages.
+#[test]
+fn views_of_channels_closed_long_ago_keep_fewer_messages() {
+    let messages: Vec<_> = (0..discord::KEPT_MESSAGES)
+        .map(|index| Arc::new(message(&format!("e:${index}"), false)))
+        .collect();
+    let mut shown: Vec<Shown> = (0..=discord::FULL_CHANNELS)
+        .map(|room| Shown {
+            room: room.to_string(),
+            messages: Arc::new(messages.clone()),
+            members: None,
+        })
+        .collect();
+    age(&mut shown);
+    assert_eq!(shown[0].messages.len(), discord::AGED_MESSAGES);
+    assert_eq!(
+        shown[0].messages.last().unwrap().item,
+        messages.last().unwrap().item,
+        "the newest stay"
+    );
+    assert!(
+        shown[1..]
+            .iter()
+            .all(|view| view.messages.len() == discord::KEPT_MESSAGES)
+    );
 }
 
 #[test]

@@ -14,6 +14,10 @@ use crate::{
     icons::Icon,
     style::{fill, rounded},
     theme::Theme,
+    widgets::{
+        level::{Paint, Track, Typed, Typing, stepped},
+        press::{Role, press},
+    },
 };
 
 /// How dark the window goes under a dialog.
@@ -46,7 +50,8 @@ pub enum Kind {
 }
 
 /// A dialog's or form's button: 36 px tall, 15 px bold, its face and ink
-/// by its [`Kind`], lit under the pointer; without a message it's
+/// by its [`Kind`], fading to its lit face under the pointer and pressed in
+/// while held, words always readable on it; without a message it's
 /// disabled. [`Action::wide`] stretches it across its column and
 /// [`Action::ring`] rings it in the accent, as a focused one.
 pub fn action<'a, M: Clone + 'a>(
@@ -57,30 +62,39 @@ pub fn action<'a, M: Clone + 'a>(
 ) -> Action<'a, M> {
     let enabled = message.is_some();
     let on_accent = theme.on_accent;
-    let (disabled, rest, lit) = match kind {
+    // At rest, under the pointer and pressed; a strong colour deepened where
+    // its words wouldn't read on it (`theme::faces`).
+    let (disabled, faces) = match kind {
         Kind::Primary => (
             Color {
                 a: 0.3,
                 ..theme.accent
             },
-            theme.accent,
-            theme.accent_hover,
+            crate::theme::faces(theme.accent, theme.accent_hover, on_accent),
         ),
         Kind::Plain => (
             theme.raised,
-            theme.button_default,
-            theme.button_default_hover,
+            [
+                theme.button_default,
+                theme.button_default_hover,
+                crate::theme::mix(theme.overlay, theme.button_default_hover, 0.06),
+            ],
         ),
-        Kind::Ghost => (Color::TRANSPARENT, Color::TRANSPARENT, theme.wash(0.08)),
-        Kind::Danger => (theme.raised, theme.danger, theme.danger_hover),
-        Kind::Success => (
-            Color {
-                a: 0.3,
-                ..theme.live
-            },
-            theme.live,
-            crate::theme::mix(Color::WHITE, theme.live, 0.1),
+        Kind::Ghost => (
+            Color::TRANSPARENT,
+            [Color::TRANSPARENT, theme.wash(0.08), theme.wash(0.14)],
         ),
+        Kind::Danger => (
+            theme.raised,
+            crate::theme::faces(theme.danger, theme.danger_hover, theme.on_danger),
+        ),
+        Kind::Success => {
+            let good = crate::style::good(theme);
+            (
+                Color { a: 0.3, ..good },
+                crate::theme::faces(good, crate::theme::mix(Color::WHITE, good, 0.1), on_accent),
+            )
+        }
     };
     let ink = match (kind, enabled) {
         (Kind::Primary | Kind::Success, false) => Color {
@@ -98,7 +112,7 @@ pub fn action<'a, M: Clone + 'a>(
         width: Length::Shrink,
         height: 36.0,
         faces: Faces {
-            ground: if enabled { [rest, lit] } else { [disabled; 2] },
+            ground: if enabled { faces } else { [disabled; 3] },
             ink: if kind == Kind::Ghost && enabled {
                 [theme.secondary, ink]
             } else {
@@ -128,10 +142,11 @@ pub struct Action<'a, M> {
     lead: Option<Element<'a, M>>,
 }
 
-/// A button's ground and ink at rest and lit, and its ring.
+/// A button's ground at rest, lit and pressed, its ink at rest and lit, and
+/// its ring.
 #[derive(Clone, Copy)]
 struct Faces {
-    ground: [Color; 2],
+    ground: [Color; 3],
     ink: [Color; 2],
     ring: Option<Color>,
 }
@@ -180,7 +195,14 @@ impl<'a, M: Clone> Action<'a, M> {
 impl<'a, M: Clone + 'a> From<Action<'a, M>> for Element<'a, M> {
     fn from(action: Action<'a, M>) -> Self {
         let faces = action.faces;
-        button(
+        let enabled = action.message.is_some();
+        let keys = press(
+            action.label.to_string(),
+            Role::Button,
+            action.accent,
+            action.message.clone(),
+        );
+        let face = button(
             container({
                 let bare = action.label.is_empty();
                 let label = text(action.label)
@@ -211,7 +233,7 @@ impl<'a, M: Clone + 'a> From<Action<'a, M>> for Element<'a, M> {
         .style(move |_, status| {
             let lit = usize::from(lights(status));
             button::Style {
-                background: Some(faces.ground[lit].into()),
+                // Its ground is drawn under it, fading (`motion::lit`).
                 text_color: faces.ink[lit],
                 border: {
                     let border = Border {
@@ -227,8 +249,13 @@ impl<'a, M: Clone + 'a> From<Action<'a, M>> for Element<'a, M> {
                 },
                 ..Default::default()
             }
-        })
-        .into()
+        });
+        keys.wrap(crate::widgets::motion::lit(
+            face,
+            faces.ground,
+            6.0,
+            enabled,
+        ))
     }
 }
 
@@ -282,6 +309,23 @@ pub fn ink_style(
     }
 }
 
+/// [`lit_style`] with a face of its own while it's held down.
+pub fn pressed_style(
+    rest: Option<Color>,
+    lit: Color,
+    pressed: Color,
+    radius: f32,
+) -> impl Fn(&iced::Theme, button::Status) -> button::Style + Copy {
+    move |theme, status| {
+        let lit = if status == button::Status::Pressed {
+            pressed
+        } else {
+            lit
+        };
+        lit_style(rest, lit, radius)(theme, status)
+    }
+}
+
 /// Whether a button shows lit: under the pointer, or pressed.
 pub fn lights(status: button::Status) -> bool {
     matches!(status, button::Status::Hovered | button::Status::Pressed)
@@ -306,6 +350,11 @@ pub fn field<'a, M: Clone + 'a>(
         .style(field_style(theme, theme.sunken, enabled))
 }
 
+/// How strong the edge of a field or a dropdown is over the page, and how
+/// round its corners are, as Discord's.
+pub const INPUT_EDGE: f32 = 0.14;
+pub const INPUT_RADIUS: f32 = 8.0;
+
 /// A single-line field's look on `ground`: ringed in the accent while it
 /// has the keys, its text greyed while not `enabled`.
 pub fn field_style(
@@ -320,14 +369,26 @@ pub fn field_style(
         theme.accent,
         theme.selection,
     );
+    // An edge at rest, as Discord's fields have, so one shows where its
+    // ground is the page's own, as on a black theme. One with no ground of
+    // its own is inside something that has the edge.
+    let line = if ground.a > 0.0 {
+        theme.wash(INPUT_EDGE)
+    } else {
+        Color::TRANSPARENT
+    };
     move |_, status| text_input::Style {
         background: ground.into(),
         border: {
             let focused = matches!(status, text_input::Status::Focused { .. });
             let border = Border {
-                color: Color { a: 0.8, ..accent },
-                width: if focused { 1.0 } else { 0.0 },
-                radius: 6.0.into(),
+                color: if focused {
+                    Color { a: 0.8, ..accent }
+                } else {
+                    line
+                },
+                width: 1.0,
+                radius: INPUT_RADIUS.into(),
             };
             if focused {
                 crate::mq10_focus::focused(border)
@@ -346,8 +407,9 @@ pub fn field_style(
 /// tooltip ground. A longer label (Italian's often is, and a name can be
 /// one long word) wraps at [`TIP_WIDTH`], breaking a word where it must,
 /// and the tooltip grows to hold it rather than letting it run out.
+/// It pops as it opens ([`crate::widgets::ghost::tip`]).
 pub fn tip<'a, M: Clone + 'a>(theme: &Theme, label: impl text::IntoFragment<'a>) -> Element<'a, M> {
-    container(
+    let shown = container(
         text(label)
             .size(14)
             .font(BOLD)
@@ -357,8 +419,8 @@ pub fn tip<'a, M: Clone + 'a>(theme: &Theme, label: impl text::IntoFragment<'a>)
     .padding([7, 10])
     .max_width(TIP_WIDTH)
     .align_y(Alignment::Center)
-    .style(tip_style(theme))
-    .into()
+    .style(tip_style(theme));
+    crate::widgets::ghost::tip(shown)
 }
 
 /// The widest a tooltip grows before its label wraps.
@@ -1009,34 +1071,54 @@ impl<'a, M: Clone + 'a> From<IconButton<'a, M>> for Element<'a, M> {
                 .style(style)
         };
         let shown: Element<'a, M> = match ground {
-            Ground::Clear => {
-                pressed(face_in(rest_ink), lit_style(None, theme.wash(0.1), radius)).into()
-            }
+            Ground::Clear => pressed(
+                face_in(rest_ink),
+                pressed_style(None, theme.wash(0.1), theme.wash(0.16), radius),
+            )
+            .into(),
             Ground::Filled(fill) => {
-                let lit = crate::theme::mix(fill, theme.overlay, 0.9);
+                let lighter = |by: f32| {
+                    if enabled {
+                        crate::theme::mix(fill, theme.overlay, 1.0 - by)
+                    } else {
+                        fill
+                    }
+                };
                 pressed(
                     face_in(rest_ink),
-                    lit_style(Some(fill), if enabled { lit } else { fill }, radius),
+                    pressed_style(Some(fill), lighter(0.1), lighter(0.16), radius),
                 )
                 .into()
             }
             Ground::Danger(fill) => {
+                let ground = fill.unwrap_or_default();
                 let rest = pressed(
                     face_in(rest_ink),
-                    lit_style(fill, fill.unwrap_or_default(), radius),
+                    pressed_style(fill, ground, ground, radius),
                 );
                 if enabled {
-                    let red = Color {
-                        a: 0.16,
+                    let red = |alpha: f32| Color {
+                        a: alpha,
                         ..theme.danger
                     };
-                    let lit = pressed(face_in(theme.danger), lit_style(Some(red), red, radius));
+                    let lit = pressed(
+                        face_in(theme.danger),
+                        pressed_style(Some(red(0.16)), red(0.16), red(0.26), radius),
+                    );
                     crate::widgets::Hover::new(rest, lit).into()
                 } else {
                     rest.into()
                 }
             }
         };
+        let shown = press(
+            label.to_string(),
+            Role::Button,
+            theme.accent,
+            message.clone(),
+        )
+        .round(radius, 1.0)
+        .wrap(shown);
         if label.is_empty() {
             return shown;
         }
@@ -1111,7 +1193,7 @@ pub fn count_pill<'a, M: Clone + 'a>(
     look: Count,
     ring: Option<Color>,
 ) -> Element<'a, M> {
-    let danger = theme.danger;
+    let [danger, ..] = crate::theme::faces(theme.danger, theme.danger_hover, theme.on_danger);
     let number = text(count.to_owned())
         .size(look.size)
         .font(BOLD)
@@ -1141,7 +1223,7 @@ pub fn count_pill<'a, M: Clone + 'a>(
 /// on a tile's name, in the dock. With `press` it's a button that watches
 /// the stream, lit under the pointer.
 pub fn live_pill<'a, M: Clone + 'a>(theme: &Theme, press: Option<M>) -> Element<'a, M> {
-    let (rest, lit) = (theme.danger, theme.danger_hover);
+    let [rest, lit, _] = crate::theme::faces(theme.danger, theme.danger_hover, theme.on_danger);
     let face = container(
         text(crate::i18n::tr("LIVE"))
             .size(10)
@@ -1180,8 +1262,9 @@ pub fn heading<'a, M: Clone + 'a>(theme: &Theme, label: &'a str, top: f32) -> El
 
 /// A volume slider: its label and the value as a percentage over a 4 px
 /// track, the accent filling it up to a round handle in the text's colour.
-/// Past 100% (a `maximum` over it) it marks 100% and snaps to it within
-/// four points, as Discord's does.
+/// Past 100% (a `maximum` over it) it marks 100%, where the handle's middle
+/// is then, and snaps to it within four points or three px. The track, and
+/// how it's moved, are `widgets::level`'s.
 pub struct Slider<'a, M> {
     label: std::borrow::Cow<'a, str>,
     value: u32,
@@ -1195,6 +1278,10 @@ pub struct Slider<'a, M> {
     typed: Option<Box<dyn Fn(u32) -> M + 'a>>,
     /// What follows the value: `%` unless set.
     unit: &'a str,
+    /// What a double click or a right click puts back.
+    reset: Option<u32>,
+    /// The wheel turns it, without Ctrl too.
+    wheels: bool,
 }
 
 /// A [`Slider`] for `value` out of `maximum`.
@@ -1215,6 +1302,8 @@ pub fn slider<'a, M: Clone + 'a>(
         mark: maximum > 100,
         typed: None,
         unit: "%",
+        reset: None,
+        wheels: false,
     }
 }
 
@@ -1237,8 +1326,9 @@ impl<'a, M: Clone + 'a> Slider<'a, M> {
         self
     }
 
-    /// Its percentage can be typed in a field in place of the label's,
-    /// sending `on_typed` with each value typed, within the slider's.
+    /// Its percentage can be typed in a field in place of the label's: each
+    /// value typed is a change, within the slider's, and `on_typed` is sent
+    /// once with the last, when it's kept.
     pub fn typed(mut self, on_typed: impl Fn(u32) -> M + 'a) -> Self {
         self.typed = Some(Box::new(on_typed));
         self
@@ -1247,6 +1337,20 @@ impl<'a, M: Clone + 'a> Slider<'a, M> {
     /// What follows the value, such as `px`, in place of `%`.
     pub fn unit(mut self, unit: &'a str) -> Self {
         self.unit = unit;
+        self
+    }
+
+    /// What a double click, a right click or a click with Ctrl on its track
+    /// puts back; nothing unless set.
+    pub fn resets(mut self, reset: u32) -> Self {
+        self.reset = Some(reset.min(self.maximum));
+        self
+    }
+
+    /// The wheel over its track turns it without Ctrl, where it's in no
+    /// page the wheel should scroll.
+    pub fn wheels(mut self) -> Self {
+        self.wheels = true;
         self
     }
 
@@ -1268,48 +1372,70 @@ impl<'a, M: Clone + 'a> Slider<'a, M> {
             mark,
             typed,
             unit,
+            reset,
+            wheels,
         } = self;
+        let on_change: std::rc::Rc<dyn Fn(u32) -> M + 'a> = on_change.into();
+        let said = match &shown {
+            Some(shown) => format!("{label}, {shown}"),
+            None => format!("{label}, {value}{unit}"),
+        };
+        let by = |by| on_change(stepped(value, by, step, maximum, mark));
+        let keys = press(said, Role::Slider, theme.accent, None)
+            .choices(
+                (value > 0).then(|| by(-1)),
+                (value < maximum).then(|| by(1)),
+            )
+            .ends(
+                (value > 0).then(|| on_change(0)),
+                (value < maximum).then(|| on_change(maximum)),
+            )
+            .releases(on_release.clone())
+            .round(4.0, 2.0);
         let label = text(label)
             .size(14)
             .font(MEDIUM)
             .color(theme.secondary)
             .width(Length::Fill);
         let head: Element<'a, M> = match typed {
-            // Digits alone, read as they're typed; none is 0.
             Some(typed) => {
                 let (field, line, ink, accent) =
                     (theme.field, theme.line, theme.text, theme.accent);
-                let input = iced::widget::text_input("0", &value.to_string())
-                    .on_input(move |typed_text: String| {
-                        let digits: String = typed_text
-                            .chars()
-                            .filter(char::is_ascii_digit)
-                            .take(4)
-                            .collect();
-                        typed(digits.parse::<u32>().unwrap_or(0).min(maximum))
-                    })
-                    .size(14)
-                    .font(MEDIUM)
-                    .padding([2, 6])
-                    .width(48)
-                    .align_x(iced::alignment::Horizontal::Right)
-                    .style(move |_, status| iced::widget::text_input::Style {
-                        background: field.into(),
-                        border: if matches!(
-                            status,
-                            iced::widget::text_input::Status::Focused { .. }
-                        ) {
-                            crate::mq10_focus::focused(
-                                Border::default().rounded(4).width(1).color(accent),
-                            )
-                        } else {
-                            Border::default().rounded(4).width(1).color(line)
-                        },
-                        icon: ink,
-                        placeholder: ink,
-                        value: ink,
-                        selection: Color { a: 0.35, ..accent },
-                    });
+                let build = move |typed: &str| -> Element<'a, Typing> {
+                    iced::widget::text_input("", typed)
+                        .on_input(Typing::Text)
+                        .on_submit(Typing::Enter)
+                        .size(14)
+                        .font(MEDIUM)
+                        .padding([2, 6])
+                        .width(48)
+                        .align_x(iced::alignment::Horizontal::Right)
+                        .style(move |_, status| iced::widget::text_input::Style {
+                            background: field.into(),
+                            border: if matches!(
+                                status,
+                                iced::widget::text_input::Status::Focused { .. }
+                            ) {
+                                crate::mq10_focus::focused(
+                                    Border::default().rounded(4).width(1).color(accent),
+                                )
+                            } else {
+                                Border::default().rounded(4).width(1).color(line)
+                            },
+                            icon: ink,
+                            placeholder: ink,
+                            value: ink,
+                            selection: Color { a: 0.35, ..accent },
+                        })
+                        .into()
+                };
+                let input = Element::from(Typed::new(
+                    value,
+                    (maximum, step),
+                    on_change.clone(),
+                    typed,
+                    build,
+                ));
                 row![
                     label,
                     input,
@@ -1328,57 +1454,24 @@ impl<'a, M: Clone + 'a> Slider<'a, M> {
             ]
             .into(),
         };
-        let (field, accent, knob) = (theme.field, theme.accent, theme.text);
-        let track = iced::widget::slider(0..=maximum, value, move |value| {
-            let value = if mark && value.abs_diff(100) <= 4 {
-                100
-            } else {
-                value
-            };
-            on_change(value)
-        })
-        .step(step)
-        .height(18)
-        .style(move |_, _| iced::widget::slider::Style {
-            rail: iced::widget::slider::Rail {
-                backgrounds: (accent.into(), field.into()),
-                width: 4.0,
-                border: Border::default().rounded(2),
+        let track = Track {
+            value,
+            maximum,
+            step,
+            mark,
+            reset,
+            wheels,
+            on_change,
+            on_release,
+            paint: Paint {
+                fill: theme.accent,
+                rest: theme.field,
+                handle: theme.text,
+                mark: theme.secondary,
             },
-            handle: iced::widget::slider::Handle {
-                shape: iced::widget::slider::HandleShape::Circle { radius: 7.0 },
-                background: knob.into(),
-                border_width: 0.0,
-                border_color: Color::TRANSPARENT,
-            },
-        });
-        let track = match on_release {
-            Some(message) => track.on_release(message),
-            None => track,
+            moved: false,
         };
-        let track: Element<'a, M> = if mark {
-            // The handle travels the track less its own width; 100% sits
-            // where the handle's middle does there.
-            let secondary = theme.secondary;
-            iced::widget::stack![
-                iced::widget::responsive(move |size| {
-                    let x = 7.0 + (size.width - 14.0) * 100.0 / maximum as f32 - 1.0;
-                    container(bar(secondary, 2, 10))
-                        .padding(iced::Padding {
-                            left: x.max(0.0),
-                            top: 4.0,
-                            ..iced::Padding::ZERO
-                        })
-                        .into()
-                })
-                .height(18),
-                track,
-            ]
-            .into()
-        } else {
-            track.into()
-        };
-        column![head, track].spacing(6).into()
+        column![head, keys.wrap(track)].spacing(6).into()
     }
 }
 
@@ -1393,6 +1486,14 @@ pub fn round_button<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let lit = crate::theme::mix(fill, theme.overlay, 0.9);
     let enabled = message.is_some();
+    let label = label.into_fragment();
+    let keys = press(
+        label.to_string(),
+        Role::Button,
+        theme.accent,
+        message.clone(),
+    )
+    .round(ROUND / 2.0, 2.0);
     let face = button(iced::widget::container(face).center(ROUND))
         .padding(0)
         .width(ROUND)
@@ -1404,7 +1505,7 @@ pub fn round_button<'a, M: Clone + 'a>(
             ..Default::default()
         });
     iced::widget::tooltip(
-        face,
+        keys.wrap(face),
         tip(theme, label),
         iced::widget::tooltip::Position::Top,
     )
@@ -1427,6 +1528,7 @@ pub fn call_button<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let lit = crate::theme::mix(fill, Color::BLACK, 0.85);
     let opacity = if message.is_some() { 1.0 } else { 0.5 };
+    let keys = press(label, Role::Button, theme.accent, message.clone()).round(24.0, 2.0);
     let pill = button(face.boxed(Length::Fill))
         .padding(0)
         .width(64)
@@ -1440,7 +1542,7 @@ pub fn call_button<'a, M: Clone + 'a>(
             ..Default::default()
         });
     column![
-        pill,
+        keys.wrap(pill),
         text(label)
             .size(14)
             .color(crate::style::faded(theme.secondary, opacity))
@@ -1501,6 +1603,14 @@ fn wide_button<'a, M: Clone + 'a>(
     flame: Option<crate::widgets::flames::Flame>,
 ) -> Element<'a, M> {
     let enabled = message.is_some();
+    let label = label.into_fragment();
+    let keys = press(
+        label.to_string(),
+        Role::Button,
+        theme.accent,
+        message.clone(),
+    )
+    .round(8.0, 2.0);
     let face = button(iced::widget::container(face).center(Length::Fill))
         .padding(0)
         .width(Length::Fill)
@@ -1519,7 +1629,7 @@ fn wide_button<'a, M: Clone + 'a>(
         None => face.into(),
     };
     iced::widget::tooltip(
-        face,
+        keys.wrap(face),
         tip(theme, label),
         iced::widget::tooltip::Position::Top,
     )
@@ -1528,7 +1638,8 @@ fn wide_button<'a, M: Clone + 'a>(
 }
 
 /// A row of choices, one chosen: on the sunken ground, the chosen one
-/// raised in the active colour and bold.
+/// raised in the active colour, which slides to another as it's chosen
+/// (`widgets::motion::thumb`), and bold.
 pub fn choices<'a, M: Clone + 'a>(
     theme: &Theme,
     options: &[&'a str],
@@ -1583,13 +1694,39 @@ fn choice_row<'a, M: Clone + 'a>(
         }
     }
     let count = lines.len();
+    // Where each choice's button is: its line, how far along it starts and
+    // how wide it is, in the parts its line is shared in, and that line's
+    // parts and how many are before it and in all.
+    let part = |index: usize| options[index].chars().count() as u16 + 3;
+    let place = lines.iter().enumerate().find_map(|(at, line)| {
+        let before = line.iter().position(|index| *index == current)?;
+        let parts = |line: &[usize]| {
+            line.iter()
+                .map(|index| f32::from(part(*index)))
+                .sum::<f32>()
+        };
+        Some((
+            at as f32,
+            before as f32,
+            line.len() as f32 - 1.0,
+            parts(&line[..before]),
+            f32::from(part(current)),
+            parts(line),
+        ))
+    });
+    let key = {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut hasher = std::hash::DefaultHasher::new();
+        options.hash(&mut hasher);
+        hasher.finish()
+    };
     let mut rows = column![].spacing(3).padding(3);
     for line in lines {
         let mut row = row![].spacing(3).height(30);
         for index in line {
             let option = &options[index];
             let chosen = index == current;
-            let (active, hover) = (theme.active, theme.hover);
+            let hover = theme.hover;
             let (ink, lit_ink) = if chosen {
                 (theme.text, theme.text)
             } else {
@@ -1608,17 +1745,14 @@ fn choice_row<'a, M: Clone + 'a>(
                     .align_y(Alignment::Center),
                 )
                 .padding([0, 4])
-                .width(Length::FillPortion(option.chars().count() as u16 + 3))
+                .width(Length::FillPortion(part(index)))
                 .height(Length::Fill)
                 .on_press(on_choose(index))
                 .style(move |_, status| {
                     let lit = lights(status);
                     button::Style {
-                        background: if chosen {
-                            Some(active.into())
-                        } else {
-                            lit.then(|| hover.into())
-                        },
+                        // The chosen one's ground slides under them.
+                        background: (lit && !chosen).then(|| hover.into()),
                         text_color: if lit { lit_ink } else { ink },
                         border: Border::default().rounded(6),
                         ..Default::default()
@@ -1629,11 +1763,44 @@ fn choice_row<'a, M: Clone + 'a>(
         rows = rows.push(row);
     }
     let sunken = theme.sunken;
-    container(rows)
+    let rows: Element<'a, M> = match place {
+        Some((line, before, gaps, skipped, own, all)) => crate::widgets::motion::thumb(
+            rows,
+            move |size| {
+                let room = (size.width - 6.0 - 3.0 * gaps).max(0.0);
+                iced::Rectangle {
+                    x: 3.0 + 3.0 * before + room * skipped / all,
+                    y: 3.0 + 33.0 * line,
+                    width: room * own / all,
+                    height: 30.0,
+                }
+            },
+            current,
+            theme.active,
+            6.0,
+            key,
+        ),
+        None => rows.into(),
+    };
+    let face = container(rows)
         .height(33.0 * count as f32 + 3.0)
         .max_width(widest)
-        .style(move |_| rounded(sunken, 8))
-        .into()
+        .style(move |_| rounded(sunken, 8));
+    // One place for the keys, in which the arrows choose.
+    let chosen = options.get(current).copied().unwrap_or_default();
+    let role = Role::Choice {
+        at: current + 1,
+        of: options.len(),
+    };
+    let before = current
+        .checked_sub(1)
+        .filter(|before| *before < options.len())
+        .map(&on_choose);
+    let after = (current + 1 < options.len()).then(|| on_choose(current + 1));
+    press(chosen, role, theme.accent, None)
+        .choices(before, after)
+        .round(8.0, 1.0)
+        .wrap(face)
 }
 
 /// A tab with a bar under it while chosen (the full profile's, the voice
@@ -1650,7 +1817,7 @@ pub struct Tab<'a> {
     pub rest_font: iced::Font,
 }
 
-pub fn tab<'a, M: Clone + 'a>(tab: Tab<'a>, press: M) -> Element<'a, M> {
+pub fn tab<'a, M: Clone + 'a>(tab: Tab<'a>, message: M) -> Element<'a, M> {
     let Tab {
         label,
         chosen,
@@ -1664,7 +1831,8 @@ pub fn tab<'a, M: Clone + 'a>(tab: Tab<'a>, press: M) -> Element<'a, M> {
         .size(14)
         .font(if chosen { BOLD } else { rest_font })
         .wrapping(text::Wrapping::None);
-    button(
+    let keys = press(label, Role::Button, ink, Some(message.clone())).round(4.0, 1.0);
+    let face = button(
         column![
             container(words).height(height).align_y(Alignment::Center),
             container(Space::new())
@@ -1679,10 +1847,10 @@ pub fn tab<'a, M: Clone + 'a>(tab: Tab<'a>, press: M) -> Element<'a, M> {
         .width(Length::Shrink),
     )
     .padding(0)
-    .on_press(press)
+    .on_press(message)
     .style(move |_, status| button::Style {
         text_color: if chosen || lights(status) { ink } else { rest },
         ..Default::default()
-    })
-    .into()
+    });
+    keys.wrap(face)
 }

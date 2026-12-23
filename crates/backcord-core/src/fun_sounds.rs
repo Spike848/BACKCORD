@@ -1,6 +1,6 @@
 //! Short sounds BACKCORD makes itself, for the fun plug-ins: Keyboard
 //! Sounds' key clicks, Moyai's boom, Sound Triggers' chime and Animalese's
-//! babble. Each is 48 kHz interleaved stereo, as [`crate::sounds`] plays.
+//! babble, and for the call sounds Discord's client has no file named for. Each is 48 kHz interleaved stereo, as [`crate::sounds`] plays.
 
 use std::f32::consts::TAU;
 
@@ -70,6 +70,25 @@ pub fn boom() -> Vec<i16> {
     stereo(&mono)
 }
 
+/// A few soft notes one after another, each a frequency in Hz and the
+/// seconds until the next: the call sounds BACKCORD makes itself
+/// ([`crate::sounds::Sound`]).
+pub fn notes(notes: &[(f32, f32)]) -> Vec<i16> {
+    /// How long a note takes to start and to end, so neither clicks.
+    const EDGE: f32 = 0.004;
+    let mut mono = Vec::new();
+    for &(frequency, seconds) in notes {
+        let total = length(seconds);
+        mono.extend((0..total).map(|at| {
+            let t = at as f32 / RATE as f32;
+            let edge = (at.min(total - 1 - at) as f32 / (RATE as f32 * EDGE)).min(1.0);
+            let wave = (TAU * frequency * t).sin() + 0.2 * (TAU * frequency * 2.0 * t).sin();
+            wave * edge * (-t * 9.0).exp() * 0.28
+        }));
+    }
+    stereo(&mono)
+}
+
 /// Sound Triggers' chime: two bright notes.
 pub fn chime() -> Vec<i16> {
     let note = |frequency: f32, seconds: f32| -> Vec<f32> {
@@ -89,6 +108,8 @@ pub fn chime() -> Vec<i16> {
 
 /// The most letters Animalese says of one message.
 pub const MOST_LETTERS: usize = 80;
+/// The most Animalese one message makes, in seconds, its pauses included.
+const MOST_SECONDS: f32 = 8.0;
 
 /// Animalese: a short pitched blip for each letter of `text`, a pause for
 /// each space, as Animal Crossing's villagers speak; `pitch` from 0.5 (low)
@@ -98,7 +119,7 @@ pub fn animalese(text: &str, pitch: f32) -> Vec<i16> {
     let mut mono = Vec::new();
     let mut letters = 0;
     for c in text.chars() {
-        if letters >= MOST_LETTERS {
+        if letters >= MOST_LETTERS || mono.len() >= length(MOST_SECONDS) {
             break;
         }
         let lower = c.to_ascii_lowercase();
@@ -438,6 +459,8 @@ mod tests {
         assert!(animalese("...", 1.0).is_empty());
         let long = animalese(&"a".repeat(500), 1.0);
         assert!(long.len() <= MOST_LETTERS * length(0.07) * 2);
+        let pauses = animalese(&format!("a{}", ".".repeat(1_999)), 1.0);
+        assert!(pauses.len() <= length(MOST_SECONDS + 0.2) * 2);
     }
 
     #[test]

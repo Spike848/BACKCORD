@@ -2,12 +2,13 @@
 //! gives them: `{id, data: {type, ...}}`, the game lists' `data` holding
 //! `games: [{game_id, comment, tags}]`.
 
-use serde_json::Value;
+use anyhow::{Result, anyhow};
+use serde_json::{Value, json};
 
 use crate::ready;
 
 /// What Discord's client calls a game it has no name for.
-const UNKNOWN_GAME: &str = "Unknown game";
+pub const UNKNOWN_GAME: &str = "Unknown game";
 /// How many games Discord's client asks after at once.
 pub const GAMES_AT_ONCE: usize = 20;
 
@@ -30,6 +31,9 @@ pub struct WidgetGame {
     pub id: String,
     /// What they said about it, on a Favorite Game.
     pub comment: Option<String>,
+    /// How they play it or feel about it, by Discord's names for the tags.
+    #[serde(default)]
+    pub tags: Vec<String>,
     /// Its name, once [`name_games`] has it.
     pub name: String,
     /// The address of its picture, once [`name_games`] has it.
@@ -48,6 +52,94 @@ pub struct Game {
     pub icon: Option<String>,
     /// The address of its cover art.
     pub cover: Option<String>,
+}
+
+/// A list of games as this account's board should hold it: the list's
+/// `type`, and its games in order. An empty list goes from the board.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListEdit {
+    pub kind: &'static str,
+    pub games: Vec<ListedGame>,
+}
+
+/// A game on such a list: its id, what's said of it and its tags.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ListedGame {
+    pub id: String,
+    pub comment: Option<String>,
+    pub tags: Vec<String>,
+}
+
+/// The body that puts `lists` on the board `profile` has, for `PUT
+/// /users/@me/widgets`, which replaces it whole: what `lists` doesn't name
+/// stays as Discord gave it, and so does what else a game that stays has. A
+/// whole profile without `widgets` has an empty board, but a cut-down one is
+/// an error, as sending an empty board in its place would clear it.
+pub fn edited(profile: &Value, lists: &[ListEdit]) -> Result<Value> {
+    let mut widgets = match &profile["widgets"] {
+        Value::Array(widgets) => widgets.clone(),
+        Value::Null if profile["user_profile"].is_object() => Vec::new(),
+        _ => return Err(anyhow!("Discord's answer had no board")),
+    };
+    for list in lists {
+        let at = widgets
+            .iter()
+            .position(|widget| widget["data"]["type"].as_str() == Some(list.kind));
+        if list.games.is_empty() {
+            if let Some(at) = at {
+                widgets.remove(at);
+            }
+            continue;
+        }
+        let had = at.map_or(Value::Null, |at| widgets[at]["data"]["games"].clone());
+        let games: Vec<Value> = list
+            .games
+            .iter()
+            .map(|listed| {
+                let mut game = had
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|game| game["game_id"].as_str() == Some(listed.id.as_str()))
+                    .cloned()
+                    .unwrap_or_else(|| json!({ "game_id": listed.id }));
+                if listed.comment.is_some() || game.get("comment").is_some() {
+                    game["comment"] = json!(listed.comment);
+                }
+                if !listed.tags.is_empty() || game.get("tags").is_some() {
+                    game["tags"] = json!(listed.tags);
+                }
+                game
+            })
+            .collect();
+        match at {
+            Some(at) => widgets[at]["data"]["games"] = games.into(),
+            None => widgets.push(json!({"data": {"type": list.kind, "games": games}})),
+        }
+    }
+    Ok(json!({ "widgets": widgets }))
+}
+
+/// The games in an answer from `GET /games/autocomplete`: `[{id, name,
+/// icon}]`, the icon a hash.
+pub fn parse_found(value: &Value) -> Vec<Game> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|game| {
+            let id = game["id"].as_str()?;
+            Some(Game {
+                id: id.to_owned(),
+                name: game["name"].as_str()?.to_owned(),
+                icon: game["icon"]
+                    .as_str()
+                    .filter(|icon| !icon.is_empty())
+                    .map(|icon| ready::application_icon(id, icon)),
+                cover: None,
+            })
+        })
+        .collect()
 }
 
 /// The widgets in a profile. Those of a type Discord's client doesn't know
@@ -86,6 +178,12 @@ fn widget(value: &Value) -> Option<Widget> {
                     .as_str()
                     .filter(|comment| !comment.trim().is_empty())
                     .map(str::to_owned),
+                tags: game["tags"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|tag| tag.as_str().map(str::to_owned))
+                    .collect(),
                 name: UNKNOWN_GAME.to_owned(),
                 icon: None,
                 cover: None,
@@ -175,6 +273,61 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// Changing one list leaves the rest of the board as Discord gave it.
+    #[test]
+    fn a_boards_lists_change_and_the_rest_stays() {
+        let profile = json!({"widgets": [
+            {"id": "1", "data": {"type": "application", "application_id": "20"}},
+            {"id": "2", "data": {"type": "favorite_games", "games": [
+                {"game_id": "10", "comment": "The best", "tags": ["expert"]},
+            ]}},
+            {"id": "3", "data": {"type": "played_games", "games": [{"game_id": "11"}]}},
+        ]});
+        let list = |kind, games: &[(&str, Option<&str>)]| ListEdit {
+            kind,
+            games: games
+                .iter()
+                .map(|(id, comment)| ListedGame {
+                    id: (*id).to_owned(),
+                    comment: comment.map(str::to_owned),
+                    tags: if *id == "10" {
+                        vec!["casual".into(), "love_it".into()]
+                    } else {
+                        Vec::new()
+                    },
+                })
+                .collect(),
+        };
+        let body = edited(
+            &profile,
+            &[
+                list("favorite_games", &[("10", Some("Still"))]),
+                list("played_games", &[]),
+                list("want_to_play_games", &[("12", None), ("13", None)]),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            body,
+            json!({"widgets": [
+                {"id": "1", "data": {"type": "application", "application_id": "20"}},
+                {"id": "2", "data": {"type": "favorite_games", "games": [
+                    {"game_id": "10", "comment": "Still", "tags": ["casual", "love_it"]},
+                ]}},
+                {"data": {"type": "want_to_play_games", "games": [
+                    {"game_id": "12"}, {"game_id": "13"},
+                ]}},
+            ]})
+        );
+        assert_eq!(parse(&profile)[1].games[0].tags, ["expert"]);
+        // A comment taken away is sent as none.
+        let body = edited(&profile, &[list("favorite_games", &[("10", None)])]).unwrap();
+        assert!(body["widgets"][1]["data"]["games"][0]["comment"].is_null());
+        // No board in the answer isn't an empty board.
+        assert!(edited(&json!({"user": {}}), &[]).is_err());
+        assert!(edited(&json!({"user_profile": {}}), &[]).is_ok());
+    }
 
     #[test]
     fn a_games_cover_is_kept_beside_its_icon() {

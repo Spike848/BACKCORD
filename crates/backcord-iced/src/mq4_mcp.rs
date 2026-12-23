@@ -49,6 +49,16 @@ impl Ask {
         )
     }
 
+    /// Whether the agent still waits: past [`WAIT`] it was told of a failure
+    /// and may ask again, so what it asked isn't done any more.
+    pub fn waits(&self) -> bool {
+        self.reply
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            .is_some_and(|reply| !reply.is_closed())
+    }
+
     /// Answers it: a JSON-RPC response, or none for a notification.
     pub fn answer(&self, answer: Option<Value>) {
         let reply = self
@@ -80,8 +90,18 @@ pub fn listen(port: u16, token: String) -> impl iced::futures::Stream<Item = Ask
             }
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         };
-        while let Ok((stream, _)) = listener.accept().await {
-            tokio::spawn(connection(stream, token.clone(), out.clone()));
+        loop {
+            match listener.accept().await {
+                Ok((stream, _)) => {
+                    tokio::spawn(connection(stream, token.clone(), out.clone()));
+                }
+                // One connection that failed, or too many open for now: the
+                // next ones are still taken.
+                Err(error) => {
+                    tracing::warn!(%error, "the MCP server couldn't take a connection");
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                }
+            }
         }
     })
 }
@@ -482,21 +502,21 @@ pub fn answer(state: &AppState, request: &Value) -> (Option<Value>, Vec<Action>)
 
 /// A new secret token.
 pub fn new_token() -> String {
-    use std::fmt::Write as _;
-    use std::hash::{BuildHasher, Hasher};
-    let mut token = String::with_capacity(48);
-    for round in 0..3u8 {
-        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-        hasher.write_u8(round);
-        hasher.write_u64(backcord_core::clock::now_ms());
-        write!(token, "{:016x}", hasher.finish()).ok();
-    }
-    token
+    backcord_core::mr2_webshare::new_key()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What an agent stopped waiting for isn't done: it may ask again.
+    #[test]
+    fn an_ask_given_up_on_no_longer_waits() {
+        let (ask, answer) = Ask::new(Value::Null);
+        assert!(ask.waits());
+        drop(answer);
+        assert!(!ask.waits());
+    }
 
     #[test]
     fn a_requests_head_is_read() {
@@ -517,7 +537,7 @@ mod tests {
         assert!(!same("abc", "abd"));
         assert!(!same("abc", "ab"));
         assert_ne!(new_token(), new_token());
-        assert_eq!(new_token().len(), 48);
+        assert_eq!(new_token().len(), 32);
     }
 
     #[test]

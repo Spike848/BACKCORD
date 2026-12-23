@@ -100,6 +100,13 @@ impl Application {
                     name: sound.name.clone(),
                     volume: sound.volume,
                     emoji: Some(sound.emoji.clone()).filter(|emoji| !emoji.is_empty()),
+                    // A call's sounds carry only their custom emoji's address.
+                    emoji_id: sound
+                        .picture
+                        .as_deref()
+                        .and_then(|url| url.rsplit_once("/emojis/"))
+                        .and_then(|(_, file)| file.split_once('.'))
+                        .map(|(id, _)| id.to_owned()),
                     user_id: sound.added_by.clone(),
                     user: None,
                 }]);

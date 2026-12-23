@@ -155,19 +155,23 @@ const PERMISSION_NAMES: [(u8, &str); 52] = [
     (52, "Bypass Slowmode"),
 ];
 
-/// A piece of a sentence: plain, in bold, or a time in bold, which the
-/// screen words as "Today at 16:20".
+/// A piece of a sentence: plain, a name or a value in bold, the log's own
+/// words in bold ("3 members", "Granted"), which the screen writes in its
+/// language, or a time in bold, which it words as "Today at 16:20".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Span<'a> {
     Text(&'a str),
     Bold(&'a str),
+    Own(&'a str),
     /// Unix seconds.
     Time(u64),
 }
 
-/// Marks bold in [`Words`], and a time's start and end.
+/// Marks bold in [`Words`], a time's start and end, and the log's own
+/// words in bold.
 const BOLD: char = '\u{1}';
 const TIME: char = '\u{2}';
+const OWN: char = '\u{3}';
 
 /// A sentence of Audit Log's, held as one string: a row holds only this,
 /// not a string for each of its pieces.
@@ -179,7 +183,7 @@ impl Words {
         let mut words = String::new();
         // The marks can't come from Discord's names.
         let push = |words: &mut String, text: &str| {
-            words.extend(text.chars().filter(|c| *c != BOLD && *c != TIME));
+            words.extend(text.chars().filter(|c| ![BOLD, TIME, OWN].contains(c)));
         };
         for piece in pieces {
             match piece {
@@ -188,6 +192,11 @@ impl Words {
                     words.push(BOLD);
                     push(&mut words, &text);
                     words.push(BOLD);
+                }
+                Piece::Own(text) => {
+                    words.push(OWN);
+                    push(&mut words, &text);
+                    words.push(OWN);
                 }
                 Piece::Time(seconds) => {
                     words.push(TIME);
@@ -206,17 +215,18 @@ impl Words {
         std::iter::from_fn(move || {
             let mut chars = rest.chars();
             let mark = chars.next()?;
-            let (inside, after) = if mark == BOLD || mark == TIME {
+            let (inside, after) = if [BOLD, TIME, OWN].contains(&mark) {
                 let inside = chars.as_str();
                 let end = inside.find(mark).unwrap_or(inside.len());
                 (&inside[..end], inside.get(end + 1..).unwrap_or_default())
             } else {
-                let end = rest.find([BOLD, TIME]).unwrap_or(rest.len());
+                let end = rest.find([BOLD, TIME, OWN]).unwrap_or(rest.len());
                 (&rest[..end], &rest[end..])
             };
             rest = after;
             Some(match mark {
                 BOLD => Span::Bold(inside),
+                OWN => Span::Own(inside),
                 TIME => Span::Time(inside.parse().unwrap_or_default()),
                 _ => Span::Text(inside),
             })
@@ -229,6 +239,7 @@ impl Words {
 enum Piece {
     Text(String),
     Bold(String),
+    Own(String),
     Time(u64),
 }
 
@@ -262,6 +273,10 @@ pub struct AuditRow {
     pub start: u64,
     pub end: u64,
     pub kind: AuditKind,
+    /// The action's number, one of [`AUDIT_ACTIONS`] or another of
+    /// Discord's.
+    pub action: u16,
+    pub target: Target,
     pub lines: Vec<AuditLine>,
 }
 
@@ -274,8 +289,12 @@ pub enum AuditInput {
     Action(Option<u16>),
     /// Fetches older entries.
     More,
+    /// Asks again for the newest entries, once Discord didn't send them.
+    Retry,
     /// Opens a row's lines, by its place in the list, or closes them.
     Toggle(usize),
+    /// Shows what was done to anyone again, not to one member alone.
+    Anyone,
 }
 
 /// Audit Log, as fetched so far.
@@ -288,6 +307,9 @@ pub struct AuditLogPage {
     pub asking: Option<AuditQuery>,
     pub user: Option<String>,
     pub action: Option<u16>,
+    /// Only what was done to this member shows, by id and name, as Mod
+    /// View opens it.
+    pub of: Option<(String, String)>,
     /// Who the fetched entries name as having done something, for the
     /// user filter, by id.
     pub actors: Vec<(String, AuditUser)>,
@@ -295,11 +317,21 @@ pub struct AuditLogPage {
     pub open: Option<usize>,
     /// Discord didn't send the newest entries.
     pub failed: bool,
+    /// Discord didn't send the older entries last asked for.
+    pub older_failed: bool,
     /// The names of things the fetched entries deleted, by id.
     deleted: HashMap<String, String>,
 }
 
 impl AuditLogPage {
+    /// With only what was done to a member, by id and name.
+    pub(super) fn of(user: String, name: String) -> Self {
+        Self {
+            of: Some((user, name)),
+            ..Self::default()
+        }
+    }
+
     /// Waiting for Discord.
     pub fn fetching(&self) -> bool {
         self.asking.is_some()
@@ -309,6 +341,7 @@ impl AuditLogPage {
     pub(super) fn take(&mut self, query: &AuditQuery, log: AuditLog, known: &Known<'_>) {
         self.asking = None;
         self.failed = false;
+        self.older_failed = false;
         self.older = log.entries.len() >= AUDIT_PAGE;
         if query.before.is_none() {
             self.rows.clear();
@@ -348,6 +381,19 @@ impl AuditLogPage {
         self.rows.extend(rows);
     }
 
+    /// Whether a filter narrows the entries.
+    pub fn filtered(&self) -> bool {
+        self.user.is_some() || self.action.is_some() || self.of.is_some()
+    }
+
+    /// Asks again for the newest entries, once Discord didn't send them.
+    pub(super) fn retry(&mut self) -> Option<AuditQuery> {
+        if self.fetching() || !self.failed {
+            return None;
+        }
+        self.ask(None)
+    }
+
     /// What to ask Discord for to show `user`'s and `action`'s entries
     /// from the newest, or `None` while it's busy, as Discord's client
     /// ignores a filter then.
@@ -367,6 +413,18 @@ impl AuditLogPage {
         self.ask(None)
     }
 
+    /// What to ask Discord for to show what was done to anyone again, or
+    /// `None` while it's busy or already does.
+    pub(super) fn anyone(&mut self) -> Option<AuditQuery> {
+        if self.fetching() || self.of.take().is_none() {
+            return None;
+        }
+        self.rows.clear();
+        self.open = None;
+        self.older = false;
+        self.ask(None)
+    }
+
     /// What to ask Discord for to show older entries.
     pub(super) fn more(&mut self) -> Option<AuditQuery> {
         if self.fetching() || !self.older {
@@ -376,13 +434,16 @@ impl AuditLogPage {
         self.ask(Some(before))
     }
 
-    fn ask(&mut self, before: Option<String>) -> Option<AuditQuery> {
+    pub(super) fn ask(&mut self, before: Option<String>) -> Option<AuditQuery> {
         let query = AuditQuery {
             before,
             user: self.user.clone(),
             action: self.action,
+            target: self.of.as_ref().map(|(id, _)| id.clone()),
         };
         self.asking = Some(query.clone());
+        self.failed = false;
+        self.older_failed = false;
         Some(query)
     }
 
@@ -401,11 +462,12 @@ impl AuditLogPage {
         let Some(query) = self.asking.take() else {
             return;
         };
-        // Older entries that fail only stop loading, as in Discord's
-        // client.
+        // Older entries that fail leave those listed, and say so.
         if query.before.is_none() {
             self.failed = true;
             self.rows.clear();
+        } else {
+            self.older_failed = true;
         }
     }
 }
@@ -564,7 +626,7 @@ fn groupable(action: u16) -> bool {
 }
 
 /// What an action did, as Discord's client colours it.
-fn kind(action: u16) -> AuditKind {
+pub fn kind(action: u16) -> AuditKind {
     match action {
         10 | 13 | 23 | 28 | 30 | 40 | 50 | 60 | 74 | 80 | 83 | 90 | 100 | 110 | 130 | 140 | 163
         | 166 | 171 | 190 | 192 | 200 => AuditKind::Create,
@@ -576,7 +638,7 @@ fn kind(action: u16) -> AuditKind {
 
 /// What kind of thing an action is done to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Target {
+pub enum Target {
     Guild,
     Channel,
     Overwrite,
@@ -603,7 +665,8 @@ enum Target {
     Profile,
 }
 
-fn target(action: u16) -> Target {
+/// What an action is done to.
+pub fn target(action: u16) -> Target {
     match action {
         10..=12 | 16 | 73 => Target::Channel,
         13..=15 => Target::Overwrite,
@@ -690,6 +753,11 @@ fn b(text: impl Into<String>) -> Piece {
     Piece::Bold(text.into())
 }
 
+/// The log's own words in bold, not a name.
+fn own(text: impl Into<String>) -> Piece {
+    Piece::Own(text.into())
+}
+
 /// `one` for one, else `other`, with `#` for the number, as Discord's
 /// plurals.
 fn plural(count: u64, one: &str, other: &str) -> String {
@@ -763,6 +831,8 @@ impl Render<'_> {
             start: seconds(&entry.id),
             end: group.end,
             kind: kind(entry.action),
+            action: entry.action,
+            target: self::target(entry.action),
             lines: self.lines(entry, &group.changes),
         })
     }
@@ -879,7 +949,7 @@ impl Render<'_> {
             16 => vec![
                 b(actor),
                 t(" moved "),
-                b(plural(count, "a channel", "# channels")),
+                own(plural(count, "a channel", "# channels")),
             ],
             20 => did("kicked"),
             21 => {
@@ -889,7 +959,7 @@ impl Render<'_> {
                 vec![
                     b(actor),
                     t(" pruned "),
-                    b(plural(removed, "a member", "# members")),
+                    own(plural(removed, "a member", "# members")),
                 ]
             }
             22 => did("banned"),
@@ -908,7 +978,7 @@ impl Render<'_> {
             33 => vec![
                 b(actor),
                 t(" moved "),
-                b(plural(count, "a role", "# roles")),
+                own(plural(count, "a role", "# roles")),
             ],
             40 => did("created an invite"),
             41 => did("updated an invite"),
@@ -922,14 +992,14 @@ impl Render<'_> {
             72 => in_channel(vec![
                 b(actor),
                 t(" deleted "),
-                b(plural(count, "a message", "# messages")),
+                own(plural(count, "a message", "# messages")),
                 t(" by "),
                 b(target),
             ]),
             73 => vec![
                 b(actor),
                 t(" deleted "),
-                b(plural(count, "a message", "# messages")),
+                own(plural(count, "a message", "# messages")),
                 t(" in "),
                 b(target),
             ],
@@ -1011,8 +1081,9 @@ impl Render<'_> {
                 },
             ),
             172 => only("removed an item from Home"),
-            // Discord's client has no sentence for a blocked harmful link.
-            180 => vec![],
+            // Discord's client has no sentence for a blocked harmful link:
+            // these are BACKCORD's words.
+            180 => vec![t("A message with a harmful link was blocked")],
             190 => only("created the Server Guide for this server"),
             191 => only("updated the Server Guide for this server"),
             192 => vec![
@@ -1031,12 +1102,12 @@ impl Render<'_> {
                 } else {
                     "updated an event recurrence for"
                 };
-                let day = options["event_exception_id"]
-                    .as_str()
-                    .map(|id| crate::clock::day(seconds(id)))
-                    .unwrap_or_default();
                 let mut spans = did(verb);
-                spans.extend([t(" at "), b(day)]);
+                // A time rather than a day in words, so it's written in the
+                // window's language.
+                if let Some(id) = options["event_exception_id"].as_str() {
+                    spans.extend([t(" at "), Piece::Time(seconds(id))]);
+                }
                 spans
             }
             210 => only("updated member application settings"),
@@ -1055,24 +1126,23 @@ impl Render<'_> {
         let member = options["member_id"].as_str().and_then(|id| self.user(id));
         let who = match (unique, options["unique_overflow"].as_str()) {
             (None, _) => None,
-            (Some(unique), Some("1")) => Some(format!("{unique}+ users")),
-            (Some(1), _) if member.is_some() => member,
-            (Some(unique), _) => Some(plural(unique, "# user", "# users")),
+            (Some(unique), Some("1")) => Some(own(format!("{unique}+ users"))),
+            (Some(1), _) if member.is_some() => member.map(b),
+            (Some(unique), _) => Some(own(plural(unique, "# user", "# users"))),
         };
+        let told = who.is_some();
         let mut spans = vec![
             b(actor),
             t(if moving { " moved " } else { " disconnected " }),
-            b(who
-                .clone()
-                .unwrap_or_else(|| plural(count, "a user", "# users"))),
+            who.unwrap_or_else(|| own(plural(count, "a user", "# users"))),
         ];
         if moving {
             spans.extend([t(" to "), b(self.channel(entry))]);
         } else {
             spans.push(t(" from voice"));
         }
-        if who.is_some() {
-            spans.extend([t(" ("), b(plural(count, "# action", "# actions")), t(")")]);
+        if told {
+            spans.extend([t(" ("), own(plural(count, "# action", "# actions")), t(")")]);
         }
         spans
     }
@@ -1168,7 +1238,7 @@ impl Render<'_> {
                     let items = permission_names(bits, false);
                     lines.push(AuditLine {
                         words: Words::new(vec![
-                            b(what),
+                            own(what),
                             t(format!(
                                 " {}",
                                 plural(items.len() as u64, "permission", "permissions")
@@ -1190,7 +1260,7 @@ impl Render<'_> {
                     let items = permission_names(bits, true);
                     lines.push(AuditLine {
                         words: Words::new(vec![
-                            b(what),
+                            own(what),
                             t(format!(
                                 " {} for ",
                                 plural(items.len() as u64, "a permission", "permissions")
@@ -1213,7 +1283,7 @@ impl Render<'_> {
                     if (was ^ now) & bit != 0 {
                         lines.push(line(vec![
                             t(format!("Set system channel {what} to ")),
-                            b((now & bit == 0).to_string()),
+                            own((now & bit == 0).to_string()),
                         ]));
                     }
                 }
@@ -1261,7 +1331,7 @@ impl Render<'_> {
                 let what = if key == "$add" { "Added" } else { "Removed" };
                 lines.push(AuditLine {
                     words: Words::new(vec![
-                        b(what),
+                        own(what),
                         t(format!(
                             " {}",
                             plural(items.len() as u64, "a role", "some roles")
@@ -1281,7 +1351,7 @@ impl Render<'_> {
                 lines.push(AuditLine {
                     words: Words::new(vec![
                         t("With "),
-                        b(plural(items.len() as u64, "a role", "some roles")),
+                        own(plural(items.len() as u64, "a role", "some roles")),
                     ]),
                     items,
                 });
@@ -1350,9 +1420,9 @@ impl Render<'_> {
         }
         .unwrap_or_else(|| id.to_owned());
         Some(match change.new["permission"].as_bool() {
-            Some(true) => vec![b("Granted"), t(" permission for "), b(name)],
-            Some(false) => vec![b("Denied"), t(" permission for "), b(name)],
-            None => vec![b("Removed override"), t(" for "), b(name)],
+            Some(true) => vec![own("Granted"), t(" permission for "), b(name)],
+            Some(false) => vec![own("Denied"), t(" permission for "), b(name)],
+            None => vec![own("Removed override"), t(" for "), b(name)],
         })
     }
 
@@ -1370,15 +1440,18 @@ impl Render<'_> {
         let on = truthy(new_value);
         let level = number(new_value);
         let new_text = || new.clone().unwrap_or_default();
+        // What [`Self::value`] words for these is the log's own.
+        let worded = matches!(key, "max_age" | "type" | "video_quality_mode");
+        let value = |text: String| if worded { own(text) } else { b(text) };
         // "Set the name to X".
-        let set = |text: &str| Some(vec![t(format!("{text} ")), b(new_text())]);
+        let set = |text: &str| Some(vec![t(format!("{text} ")), value(new_text())]);
         // "Changed the name from A to B".
         let from_to = |text: &str| {
             Some(vec![
                 t(format!("{text} from ")),
-                b(old.clone().unwrap_or_default()),
+                value(old.clone().unwrap_or_default()),
                 t(" to "),
-                b(new_text()),
+                value(new_text()),
             ])
         };
         // The first when there was no old value, else the second.
@@ -1390,7 +1463,7 @@ impl Render<'_> {
             }
         };
         let either = |yes: &str, no: &str| Some(vec![t(if on { yes } else { no })]);
-        let bold_first = |word: &str, rest: &str| Some(vec![b(word), t(rest)]);
+        let bold_first = |word: &str, rest: &str| Some(vec![own(word), t(rest)]);
         let seconds_plural = |zero: &str, one_other: &str| {
             let count = level.unwrap_or(0);
             if count == 0 {
@@ -1398,7 +1471,7 @@ impl Render<'_> {
             } else {
                 Some(vec![
                     t(format!("{one_other} ")),
-                    b(plural(count, "# second", "# seconds")),
+                    own(plural(count, "# second", "# seconds")),
                 ])
             }
         };
@@ -1409,7 +1482,7 @@ impl Render<'_> {
             } else {
                 Some(vec![
                     t(format!("{one_other} ")),
-                    b(plural(count, "# minute", "# minutes")),
+                    own(plural(count, "# minute", "# minutes")),
                 ])
             }
         };
@@ -1493,12 +1566,12 @@ impl Render<'_> {
                 "widget_channel_id" => set("Set the widget channel to"),
                 "verification_level" => Some(vec![
                     t("Set the server verification level to "),
-                    b(*["None", "Low", "Medium", "High", "Very High"]
+                    own(*["None", "Low", "Medium", "High", "Very High"]
                         .get(usize::try_from(level?).ok()?)?),
                 ]),
                 "default_message_notifications" => Some(vec![
                     t("Set the default message notification setting to "),
-                    b(*["All Messages", "Only Mentions"].get(usize::try_from(level?).ok()?)?),
+                    own(*["All Messages", "Only Mentions"].get(usize::try_from(level?).ok()?)?),
                 ]),
                 "vanity_url_code" if new.is_none() => {
                     bold_first("Removed", " the Custom Invite Link")
@@ -1508,17 +1581,17 @@ impl Render<'_> {
                     0 => bold_first("Disabled", " the explicit content filter"),
                     1 => Some(vec![
                         t("Set the explicit content filter to scan messages from "),
-                        b("members without a role"),
+                        own("members without a role"),
                     ]),
                     2 => Some(vec![
                         t("Set the explicit content filter to scan messages from "),
-                        b("all members"),
+                        own("all members"),
                     ]),
                     _ => None,
                 },
                 "premium_progress_bar_enabled" => Some(vec![
                     t("Turned "),
-                    b(if on { "on" } else { "off" }),
+                    own(if on { "on" } else { "off" }),
                     t(" the Boost progress bar"),
                 ]),
                 "triggered_rule_name" => set("Detected by rule"),
@@ -1557,11 +1630,11 @@ impl Render<'_> {
                 ),
                 "default_thread_rate_limit_per_user" if both => Some(vec![
                     t("Changed default thread slowmode to "),
-                    b(plural(level?, "# second", "# seconds")),
+                    own(plural(level?, "# second", "# seconds")),
                 ]),
                 "default_thread_rate_limit_per_user" if new.is_some() => Some(vec![
                     t("Set default thread slowmode to "),
-                    b(plural(level?, "# second", "# seconds")),
+                    own(plural(level?, "# second", "# seconds")),
                 ]),
                 "default_thread_rate_limit_per_user" if old.is_some() => {
                     Some(vec![t("Disabled default thread slowmode")])
@@ -1572,18 +1645,18 @@ impl Render<'_> {
                 "nick" if both => from_to("Changed their nickname"),
                 "nick" if new.is_some() => set("Set their nickname to"),
                 "nick" if old.is_some() => Some(vec![
-                    b("Removed"),
+                    own("Removed"),
                     t(" their nickname of "),
                     b(old.clone()?),
                 ]),
                 "deaf" => Some(vec![
-                    b(if on { "Deafened" } else { "Undeafened" }),
+                    own(if on { "Deafened" } else { "Undeafened" }),
                     t(" them"),
                 ]),
-                "mute" => Some(vec![b(if on { "Muted" } else { "Unmuted" }), t(" them")]),
+                "mute" => Some(vec![own(if on { "Muted" } else { "Unmuted" }), t(" them")]),
                 "prune_delete_days" => Some(vec![
                     t("For "),
-                    b(plural(level?, "a day", "# days")),
+                    own(plural(level?, "a day", "# days")),
                     t(" of inactivity"),
                 ]),
                 "communication_disabled_until" if new.is_some() => {
@@ -1628,14 +1701,19 @@ impl Render<'_> {
                 "code" => set("With code"),
                 "channel_id" => set("For channel"),
                 "max_uses" if level == Some(0) => {
-                    Some(vec![t("Which has "), b("unlimited"), t(" uses")])
+                    Some(vec![t("Which has "), own("unlimited"), t(" uses")])
                 }
                 "max_uses" => Some(vec![t("Which expires after "), b(new_text()), t(" uses")]),
-                "max_age" if level == Some(0) => Some(vec![t("Which "), b("never"), t(" expires")]),
+                "max_age" if level == Some(0) => {
+                    Some(vec![t("Which "), own("never"), t(" expires")])
+                }
                 "max_age" => set("Which expires after"),
-                "temporary" => Some(vec![t("With temporary "), b(if on { "on" } else { "off" })]),
+                "temporary" => Some(vec![
+                    t("With temporary "),
+                    own(if on { "on" } else { "off" }),
+                ]),
                 "flags" if level == Some(1) => {
-                    Some(vec![t("Which is a "), b("guest"), t(" invite")])
+                    Some(vec![t("Which is a "), own("guest"), t(" invite")])
                 }
                 _ => None,
             },
@@ -1657,11 +1735,11 @@ impl Render<'_> {
                 "enable_emoticons" => either("Enabled emoticons", "Disabled custom emoticons"),
                 "expire_behavior" => Some(vec![
                     t("Set the expired sub behavior to "),
-                    b(*["Remove Role", "Kick"].get(usize::try_from(level?).ok()?)?),
+                    own(*["Remove Role", "Kick"].get(usize::try_from(level?).ok()?)?),
                 ]),
                 "expire_grace_period" => Some(vec![
                     t("Set the expire grace period to "),
-                    b(plural(level?, "a day", "# days")),
+                    own(plural(level?, "a day", "# days")),
                 ]),
                 _ => None,
             },
@@ -1677,15 +1755,15 @@ impl Render<'_> {
                 "privacy_level" => privacy(level?),
                 "status" => Some(vec![
                     t("Set the status to "),
-                    b(*["", "Scheduled", "Active", "Completed", "Canceled"]
+                    own(*["", "Scheduled", "Active", "Completed", "Canceled"]
                         .get(usize::try_from(level?).ok()?)
                         .filter(|status| !status.is_empty())?),
                 ]),
                 "entity_type" => match level? {
-                    0 => Some(vec![t("Linked to "), b("Nothing")]),
-                    1 => Some(vec![t("Linked with a "), b("Stage")]),
-                    2 => Some(vec![t("Linked with a "), b("Voice Channel")]),
-                    3 => Some(vec![t("Linked "), b("externally")]),
+                    0 => Some(vec![t("Linked to "), own("Nothing")]),
+                    1 => Some(vec![t("Linked with a "), own("Stage")]),
+                    2 => Some(vec![t("Linked with a "), own("Voice Channel")]),
+                    3 => Some(vec![t("Linked "), own("externally")]),
                     _ => None,
                 },
                 "channel_id" if new.is_none() => Some(vec![t("Removed the channel")]),
@@ -1698,10 +1776,9 @@ impl Render<'_> {
             },
             (Target::EventException, _) => match key {
                 "scheduled_start_time" if new.is_none() => Some(vec![t("Reset the start time")]),
-                // Discord's client says "start" for the end, too.
-                "scheduled_start_time" | "scheduled_end_time" if new.is_some() => {
-                    time("Set the start time to")
-                }
+                "scheduled_start_time" => time("Set the start time to"),
+                // Discord's client says "start" here too.
+                "scheduled_end_time" if new.is_some() => time("Set the end time to"),
                 "scheduled_end_time" => Some(vec![t("Reset the end time")]),
                 "is_canceled"
                     if on && (!old_value.is_null() || new_value == &Value::Bool(true)) =>
@@ -1877,7 +1954,7 @@ fn privacy(level: u64) -> Option<Vec<Piece>> {
         1 => "Public",
         _ => return None,
     };
-    Some(vec![t("Set the privacy level to "), b(name)])
+    Some(vec![t("Set the privacy level to "), own(name)])
 }
 
 /// A forum's change of tags, as Discord's log words the first: one added,
@@ -1951,6 +2028,7 @@ mod tests {
             t(" set it until "),
             Piece::Time(1_792_599_600),
             b(""),
+            own("a day"),
             // A mark in a name doesn't break the sentence.
             t(" for \u{1}bob"),
         ]);
@@ -1962,6 +2040,7 @@ mod tests {
                 Span::Text(" set it until "),
                 Span::Time(1_792_599_600),
                 Span::Bold(""),
+                Span::Own("a day"),
                 Span::Text(" for bob"),
             ]
         );

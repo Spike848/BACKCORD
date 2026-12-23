@@ -64,7 +64,7 @@ fn body<'a>(ctx: Ctx<'a>, purchase: &'a AppPurchase) -> Element<'a, Message> {
     .width(Length::Fill);
     if let Some(error) = &purchase.listing.error {
         part = part
-            .push(paragraph(t(error.clone()), 14, theme.danger))
+            .push(paragraph(t(error.clone()), 14, theme.danger_text))
             .push(button_row(vec![
                 controls::action(
                     theme,
@@ -77,7 +77,7 @@ fn body<'a>(ctx: Ctx<'a>, purchase: &'a AppPurchase) -> Element<'a, Message> {
         return scrolled(ctx, part);
     }
     let Some((sku, methods)) = purchase.listing.value.as_ref() else {
-        return scrolled(ctx, part.push(paragraph(tr("Loading..."), 14, theme.muted)));
+        return scrolled(ctx, part.push(crate::form::coming(theme, tr("Loading..."))));
     };
     let exponent = sku.price.as_ref().map_or(2, |price| price.exponent);
     // The SKU, its app beside it, wrapping.
@@ -260,7 +260,7 @@ fn body<'a>(ctx: Ctx<'a>, purchase: &'a AppPurchase) -> Element<'a, Message> {
     // Discord's total through the method chosen.
     if purchase.source.is_some() {
         if let Some(why) = &purchase.invoice.error {
-            part = part.push(paragraph(t(why.clone()), 14, theme.danger));
+            part = part.push(paragraph(t(why.clone()), 14, theme.danger_text));
         } else if let Some(invoice) = purchase
             .invoice
             .value
@@ -317,7 +317,7 @@ fn body<'a>(ctx: Ctx<'a>, purchase: &'a AppPurchase) -> Element<'a, Message> {
             ));
         }
         CheckoutStage::Failed { why, unsure } => {
-            part = part.push(paragraph(t(why.clone()), 14, theme.danger));
+            part = part.push(paragraph(t(why.clone()), 14, theme.danger_text));
             if *unsure {
                 part = part.push(paragraph(
                     tr("Discord didn't answer, so it may have gone through. Check your email or billing history before buying again: a new Buy here is this same purchase, which Discord charges once."),

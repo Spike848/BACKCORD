@@ -27,8 +27,27 @@ pub struct AutoComplete {
     pub on: bool,
     /// The last video timestamp reported.
     sent: HashMap<String, u64>,
-    /// When the last heartbeat went, in Unix milliseconds.
+    /// When the last heartbeat went, or a video report failed, in Unix
+    /// milliseconds.
     beats: HashMap<String, u64>,
+}
+
+impl AutoComplete {
+    /// Discord didn't take a quest's last video report: the next starts from
+    /// what Discord has, after a heartbeat's wait.
+    pub(super) fn video_failed(&mut self, quest: &str) {
+        if self.sent.remove(quest).is_some() {
+            self.beats.insert(quest.to_owned(), crate::clock::now_ms());
+        }
+    }
+
+    /// Whether a quest's last heartbeat, or failed video report, is too
+    /// recent for another.
+    fn waits(&self, quest: &str, now: u64) -> bool {
+        self.beats
+            .get(quest)
+            .is_some_and(|at| now.saturating_sub(*at) < BEAT_EVERY_MS)
+    }
 }
 
 impl Application {
@@ -68,6 +87,9 @@ impl Application {
             }
             match task.kind {
                 TaskKind::WatchVideo | TaskKind::WatchVideoOnMobile => {
+                    if page.auto.waits(&quest.id, now) {
+                        continue;
+                    }
                     let enrolled = status.enrolled_ms.unwrap_or(now);
                     let allowed = now.saturating_sub(enrolled) / 1000 + VIDEO_AHEAD;
                     let from = done.max(page.auto.sent.get(&quest.id).copied().unwrap_or(0));
@@ -82,12 +104,7 @@ impl Application {
                     });
                 }
                 TaskKind::PlayOnDesktop | TaskKind::PlayActivity => {
-                    if page
-                        .auto
-                        .beats
-                        .get(&quest.id)
-                        .is_some_and(|at| now.saturating_sub(*at) < BEAT_EVERY_MS)
-                    {
+                    if page.auto.waits(&quest.id, now) {
                         continue;
                     }
                     let (application, stream_key) = if task.kind == TaskKind::PlayOnDesktop {
@@ -150,4 +167,21 @@ fn auto_task(quest: &Quest) -> Option<&QuestTask> {
                 | TaskKind::PlayActivity
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_video_report_starts_again_from_what_discord_has() {
+        let mut auto = AutoComplete::default();
+        auto.video_failed("1");
+        assert!(auto.beats.is_empty(), "none of auto-complete's went");
+        auto.sent.insert("1".into(), 21);
+        auto.video_failed("1");
+        assert!(auto.sent.is_empty());
+        let now = crate::clock::now_ms();
+        assert!(auto.waits("1", now) && !auto.waits("1", now + BEAT_EVERY_MS));
+    }
 }

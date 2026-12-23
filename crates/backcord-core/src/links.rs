@@ -1,148 +1,14 @@
 //! Web addresses in message text become links the reader can click.
 use std::borrow::Cow;
-use std::fmt::Write as _;
 use std::ops::Range;
-
-use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 
 /// What a masked link leads to instead of its address: a click asks before
 /// opening the address that follows.
 pub const LEAVE: &str = "backcord:leave/";
 
-/// Turns bare web addresses in Markdown into links, leaving code, existing
-/// links and HTML alone.
-pub fn linkify(markdown: &str) -> String {
-    let mut skipped: Vec<Range<usize>> = Vec::new();
-    for (event, range) in
-        Parser::new_ext(markdown, Options::ENABLE_STRIKETHROUGH).into_offset_iter()
-    {
-        match event {
-            Event::Start(
-                Tag::Link { .. } | Tag::Image { .. } | Tag::CodeBlock(_) | Tag::HtmlBlock,
-            )
-            | Event::Code(_)
-            | Event::Html(_)
-            | Event::InlineHtml(_) => skipped.push(range),
-            _ => {}
-        }
-    }
-    let mut linked = String::with_capacity(markdown.len() + 16);
-    let mut copied = 0;
-    for url in addresses(markdown) {
-        if skipped
-            .iter()
-            .any(|skip| skip.start < url.end && url.start < skip.end)
-        {
-            continue;
-        }
-        linked.push_str(&markdown[copied..url.start]);
-        linked.push('<');
-        linked.push_str(&markdown[url.clone()]);
-        linked.push('>');
-        copied = url.end;
-    }
-    linked.push_str(&markdown[copied..]);
-    linked
-}
-
-/// Markdown with the HTML in it escaped, so it shows as typed rather than
-/// styling the text around it.
-pub fn escape_html(markdown: &str) -> Cow<'_, str> {
-    let mut html = Parser::new_ext(markdown, Options::ENABLE_STRIKETHROUGH)
-        .into_offset_iter()
-        .filter(|(event, _)| matches!(event, Event::Html(_) | Event::InlineHtml(_)))
-        .peekable();
-    if html.peek().is_none() {
-        return Cow::Borrowed(markdown);
-    }
-    let mut escaped = String::with_capacity(markdown.len() + 16);
-    let mut copied = 0;
-    for (_, range) in html {
-        for (at, _) in markdown[range.clone()].match_indices('<') {
-            let at = range.start + at;
-            if at >= copied {
-                escaped.push_str(&markdown[copied..at]);
-                escaped.push('\\');
-                copied = at;
-            }
-        }
-    }
-    escaped.push_str(&markdown[copied..]);
-    Cow::Owned(escaped)
-}
-
-/// Markdown whose links show other text than where they go, such as
-/// `[discord.com](https://evil.example)`, leading to [`LEAVE`] and the
-/// address instead, so a click asks before going there.
-pub fn mark_masked(markdown: &str) -> Cow<'_, str> {
-    struct Link {
-        start: usize,
-        // Where the text between the brackets ends.
-        text_end: usize,
-        text: String,
-        dest: String,
-    }
-    let mut marked = String::new();
-    let mut copied = 0;
-    let mut link: Option<Link> = None;
-    for (event, range) in
-        Parser::new_ext(markdown, Options::ENABLE_STRIKETHROUGH).into_offset_iter()
-    {
-        match event {
-            Event::Start(Tag::Link {
-                link_type,
-                dest_url,
-                ..
-            }) if !matches!(link_type, LinkType::Autolink | LinkType::Email)
-                && openable(&dest_url) =>
-            {
-                link = Some(Link {
-                    start: range.start,
-                    text_end: range.start + 1,
-                    text: String::new(),
-                    dest: dest_url.into_string(),
-                });
-            }
-            Event::End(TagEnd::Link) => {
-                let Some(link) = link.take() else { continue };
-                if shows(&link.text, &link.dest) || !markdown[link.start..].starts_with('[') {
-                    continue;
-                }
-                marked.push_str(&markdown[copied..link.start]);
-                marked.push_str(&markdown[link.start..link.text_end]);
-                marked.push_str("](<");
-                marked.push_str(LEAVE);
-                for character in link.dest.chars() {
-                    match character {
-                        '<' | '>' | '\\' | ' ' => {
-                            let _ = write!(marked, "%{:02X}", character as u32);
-                        }
-                        character => marked.push(character),
-                    }
-                }
-                marked.push_str(">)");
-                copied = range.end;
-            }
-            event => {
-                if let Some(link) = link.as_mut() {
-                    if let Event::Text(text) | Event::Code(text) = event {
-                        link.text.push_str(&text);
-                    }
-                    link.text_end = link.text_end.max(range.end);
-                }
-            }
-        }
-    }
-    if copied == 0 {
-        return Cow::Borrowed(markdown);
-    }
-    marked.push_str(&markdown[copied..]);
-    Cow::Owned(marked)
-}
-
 /// Whether a link's text is its address, with or without the scheme or a
 /// trailing slash.
-fn shows(text: &str, dest: &str) -> bool {
+pub fn shows(text: &str, dest: &str) -> bool {
     let bare = |link: &str| {
         let link = link.trim().trim_end_matches('/');
         let lower = link.to_ascii_lowercase();
@@ -155,16 +21,64 @@ fn shows(text: &str, dest: &str) -> bool {
     bare(text) == bare(dest)
 }
 
-/// The address a masked link from [`mark_masked`] goes to, when it's one
+/// The address a masked link marked with [`LEAVE`] goes to, when it's one
 /// BACKCORD opens.
 pub fn masked(link: &str) -> Option<&str> {
     link.strip_prefix(LEAVE).filter(|link| openable(link))
 }
 
+/// Where something of a stranger's wording that opens `url` leads, such as
+/// an app's button or an embed's title: `url` marked to ask first, as a
+/// masked link does, unless `label` is that address or it's Discord's own.
+pub fn labelled(label: &str, url: &str) -> String {
+    // Nothing of a stranger's is one of BACKCORD's own links.
+    let own = url.starts_with("backcord:");
+    if own || (openable(url) && !shows(label, url) && !discords(url)) {
+        format!("{LEAVE}{url}")
+    } else {
+        url.to_owned()
+    }
+}
+
+/// Whether `url` is a page of Discord's.
+fn discords(url: &str) -> bool {
+    let host = ascii_host(url);
+    host == "discord.com" || host == "discord.gg" || host.ends_with(".discord.com")
+}
+
+/// Whether `text` shows `url` itself, whole and as no masked link's
+/// address, so who reads it has seen where it goes.
+pub fn written(text: &str, url: &str) -> bool {
+    !url.is_empty()
+        && text.match_indices(url).any(|(at, _)| {
+            let before = text[..at].chars().next_back();
+            let after = text[at + url.len()..].chars().next();
+            before != Some('(') && after.is_none_or(|c| c.is_whitespace() || c == '>')
+        })
+}
+
+/// A web address's host as browsers look it up: lower case, letters outside
+/// ASCII in their `xn--` form.
+pub fn ascii_host(link: &str) -> String {
+    backcord_discord::safe_fetch::ascii_host(link)
+        .unwrap_or_else(|| host(link).to_ascii_lowercase())
+}
+
+/// Whether `link`'s host has letters outside ASCII, some of which look just
+/// like others: `аpple.com` with a Cyrillic `а` isn't Apple's.
+pub fn lookalike(link: &str) -> bool {
+    ascii_host(link)
+        .split('.')
+        .any(|label| label.starts_with("xn--"))
+}
+
 /// A web address's host, as `example.com` in `https://user@example.com:8/a`.
+/// A `\` is a `/`, as browsers read it: `https://evil.example\.example.com`
+/// goes to `evil.example`.
 pub fn host(link: &str) -> &str {
     let rest = link.split_once("://").map_or(link, |(_, rest)| rest);
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let rest = rest.trim_start_matches(['/', '\\']);
+    let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
     let host = authority
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host);
@@ -187,11 +101,7 @@ pub fn web_addresses(markdown: &str) -> Vec<&str> {
     if urls.is_empty() {
         return Vec::new();
     }
-    let code: Vec<Range<usize>> = Parser::new_ext(markdown, Options::ENABLE_STRIKETHROUGH)
-        .into_offset_iter()
-        .filter(|(event, _)| matches!(event, Event::Start(Tag::CodeBlock(_)) | Event::Code(_)))
-        .map(|(_, range)| range)
-        .collect();
+    let code = crate::blocks::code_ranges(markdown);
     urls.into_iter()
         .filter(|url| {
             !code
@@ -200,6 +110,124 @@ pub fn web_addresses(markdown: &str) -> Vec<&str> {
         })
         .map(|url| &markdown[url])
         .collect()
+}
+
+/// How long the web address at the start of `text` is, as Discord's client
+/// ends one: at a space or `<`, less the punctuation that follows it and one
+/// `)` it doesn't open.
+pub fn address_at(text: &str) -> Option<usize> {
+    let scheme = ["https://", "http://", "steam://"]
+        .into_iter()
+        .find(|scheme| text.starts_with(scheme))?;
+    let end = text
+        .find(|c: char| c.is_whitespace() || c == '<')
+        .unwrap_or(text.len());
+    let mut address = text[..end].trim_end_matches(['.', ',', ':', ';', '"', '\'', ']']);
+    // At least two characters after the scheme.
+    address[scheme.len()..].chars().nth(1)?;
+    let mut from = 0;
+    for _ in 0..address.len() - address.trim_end_matches(')').len() {
+        match address[from..].find('(') {
+            Some(open) => from += open + 1,
+            None => {
+                address = &address[..address.len() - 1];
+                break;
+            }
+        }
+    }
+    Some(address.len())
+}
+
+/// A masked link, `[text](address)`, as written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MaskedLink {
+    pub label: Range<usize>,
+    pub address: String,
+    /// Where it ends, past its `)`.
+    pub end: usize,
+}
+
+impl MaskedLink {
+    /// Whether Discord's client makes it a link: to a web page, and with a
+    /// text that isn't blank nor holds an address or a link of its own. One
+    /// that isn't shows as typed.
+    pub fn links(&self, text: &str) -> bool {
+        let label = text[self.label.clone()].to_ascii_lowercase();
+        openable(&self.address)
+            && !label.trim().is_empty()
+            && ![
+                "](",
+                "http://",
+                "https://",
+                "www.",
+                "discord.com",
+                "discord.gg",
+                "discordapp.com",
+            ]
+            .iter()
+            .any(|address| label.contains(address))
+    }
+}
+
+/// The masked link whose `[` is at `at`. Its text may hold one level of
+/// brackets, and a title in quotes may follow its address.
+pub fn masked_link(text: &str, at: usize) -> Option<MaskedLink> {
+    let bytes = text.as_bytes();
+    let mut close = at + 1;
+    loop {
+        match bytes.get(close)? {
+            b'[' => close += text[close..].find(']')? + 1,
+            b']' if bytes.get(close + 1) == Some(&b'(') => break,
+            // Text, when another follows before any `[`.
+            b']' => {
+                let rest = &text[close + 1..];
+                close += 1 + rest
+                    .find(['[', ']'])
+                    .filter(|&next| rest[next..].starts_with(']'))?;
+            }
+            _ => close += 1,
+        }
+    }
+    let rest = text[close + 2..].trim_start();
+    let rest = rest.strip_prefix('<').unwrap_or(rest);
+    let word = &rest[..rest.find(char::is_whitespace).unwrap_or(rest.len())];
+    let mut open = 0;
+    let end = word
+        .find(|c: char| {
+            match c {
+                '(' => open += 1,
+                ')' if open == 0 => return true,
+                ')' => open -= 1,
+                _ => {}
+            }
+            false
+        })
+        .or_else(|| word.rfind(')'))
+        .unwrap_or(word.len());
+    let address = word[..end].strip_suffix('>').unwrap_or(&word[..end]);
+    let mut after = rest[end..].trim_start();
+    if after.starts_with(['"', '\'']) {
+        let title = &after[1..];
+        after = title
+            .match_indices(['"', '\''])
+            .map(|(quote, _)| title[quote + 1..].trim_start())
+            .find(|after| after.starts_with(')'))?;
+    }
+    Some(MaskedLink {
+        label: at + 1..close,
+        address: crate::mention::without_escapes(address),
+        end: text.len() - after.strip_prefix(')')?.len(),
+    })
+}
+
+/// Where what's at `at` ends when it's code or a web address: no name in
+/// one is a mention or an emoji.
+pub fn as_written(text: &str, at: usize) -> Option<usize> {
+    match text.as_bytes().get(at)? {
+        b'`' => Some(crate::blocks::past_code(text, at)),
+        b'h' | b's' => address_at(&text[at..]).map(|length| at + length),
+        _ => None,
+    }
 }
 
 /// Plain text as Markdown with its web addresses as links, or `None`
@@ -546,46 +574,105 @@ mod tests {
     }
 
     #[test]
-    fn links_bare_addresses_only() {
-        assert_eq!(
-            linkify("see https://example.com/a_b?c=1. and (http://x.org/wiki/A_(b))!"),
-            "see <https://example.com/a_b?c=1>. and (<http://x.org/wiki/A_(b)>)!"
-        );
-        assert_eq!(
-            linkify("**https://bold.example** `https://code.example` [site](https://a.example)"),
-            "**<https://bold.example>** `https://code.example` [site](https://a.example)"
-        );
-        assert_eq!(
-            linkify("<https://already.example>"),
-            "<https://already.example>"
-        );
-        assert_eq!(
-            linkify("https:// xhttps://no.example"),
-            "https:// xhttps://no.example"
-        );
+    fn an_address_ends_where_discords_does() {
+        for (text, address) in [
+            (
+                "https://example.com/a_b?c=1. and",
+                "https://example.com/a_b?c=1",
+            ),
+            ("http://x.org/wiki/A_(b))!", "http://x.org/wiki/A_(b))!"),
+            ("http://x.org/wiki/A_(b))", "http://x.org/wiki/A_(b)"),
+            ("https://a.com/x)", "https://a.com/x"),
+            ("https://a.com/x))", "https://a.com/x)"),
+            ("https://a.com/what?!", "https://a.com/what?!"),
+            ("https://a.com/x*", "https://a.com/x*"),
+            ("https://a.com\",", "https://a.com"),
+            ("https://a.com<@1>", "https://a.com"),
+            ("https://è.it", "https://è.it"),
+        ] {
+            assert_eq!(address_at(text).map(|end| &text[..end]), Some(address));
+        }
+        for text in [
+            "https://",
+            "https://a",
+            "HTTPS://a.com",
+            "https://...",
+            "ftp://a.com",
+        ] {
+            assert_eq!(address_at(text), None, "{text}");
+        }
         assert_eq!(
             plain_with_links("a*b https://e.example/x_y"),
             Some("a\\*b <https://e.example/x_y>".into())
         );
         assert_eq!(plain_with_links("no links"), None);
+        assert_eq!(web_addresses("it`s https://a.com"), ["https://a.com"]);
+        assert_eq!(
+            web_addresses("`https://b.com` https://c.com"),
+            ["https://c.com"]
+        );
     }
 
     #[test]
-    fn marks_links_that_show_another_address() {
-        assert_eq!(
-            mark_masked("see [**discord.com**](<https://evil.example/a b>) now"),
-            "see [**discord.com**](<backcord:leave/https://evil.example/a%20b>) now"
-        );
-        for kept in [
-            "<https://a.example>",
-            "[https://a.example/](https://a.example)",
-            "[a.example](https://A.example/)",
-            "[@Bob](<backcord:user/2>)",
-            "[x](file:///etc/passwd)",
-            "no links",
+    fn masked_links_are_read_as_discord_reads_them() {
+        for (text, label, address, links) in [
+            ("[site](https://a.com)", "site", "https://a.com", true),
+            (
+                "[a [b] c]( <https://a.com> )",
+                "a [b] c",
+                "https://a.com",
+                true,
+            ),
+            ("[a] b](https://a.com)", "a] b", "https://a.com", true),
+            (
+                "[w](http://x.org/A_(b)) (c)",
+                "w",
+                "http://x.org/A_(b)",
+                true,
+            ),
+            ("[w](http://x.org/(b)", "w", "http://x.org/(b", true),
+            (
+                "[t](https://a.com \"a (title)\")",
+                "t",
+                "https://a.com",
+                true,
+            ),
+            ("[ ](https://a.com)", " ", "https://a.com", false),
+            (
+                "[https://b.com](https://a.com)",
+                "https://b.com",
+                "https://a.com",
+                false,
+            ),
+            (
+                "[Discord.com](https://a.com)",
+                "Discord.com",
+                "https://a.com",
+                false,
+            ),
+            ("[x](file:///etc/passwd)", "x", "file:///etc/passwd", false),
+            ("[x](word)", "x", "word", false),
         ] {
-            assert!(matches!(mark_masked(kept), Cow::Borrowed(_)), "{kept}");
+            let found = masked_link(text, 0).unwrap_or_else(|| panic!("{text}"));
+            assert_eq!(&text[found.label.clone()], label, "{text}");
+            assert_eq!(found.address, address, "{text}");
+            assert_eq!(found.links(text), links, "{text}");
         }
+        for text in [
+            "[x] (https://a.com)",
+            "[x](https://a.com",
+            "[x] [y](https://a.com)",
+            "[x](a b)",
+        ] {
+            assert_eq!(masked_link(text, 0), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn tells_a_link_that_shows_another_address() {
+        assert!(shows("https://a.example/", "https://a.example"));
+        assert!(shows("a.example", "https://A.example/"));
+        assert!(!shows("a.example", "https://evil.example"));
         assert_eq!(
             masked("backcord:leave/https://evil.example/a%20b"),
             Some("https://evil.example/a%20b")
@@ -593,18 +680,43 @@ mod tests {
         assert_eq!(masked("backcord:leave/javascript:alert(1)"), None);
         assert_eq!(host("https://evil.example:8080/x?y#z"), "evil.example");
         assert_eq!(host("https://[::1]:8/x"), "[::1]");
+        assert_eq!(host(r"https://evil.example\.example.com/"), "evil.example");
+        assert_eq!(host(r"https://evil.example\@example.com/"), "evil.example");
     }
 
     #[test]
-    fn escapes_html_only() {
-        assert_eq!(
-            escape_html("<font color=\"#5865f2\">@Admin</font> <u>x</u>"),
-            "\\<font color=\"#5865f2\">@Admin\\</font> \\<u>x\\</u>"
-        );
-        assert!(matches!(
-            escape_html("<https://a.example> a < b <3 `<u>` **b**"),
-            Cow::Borrowed(_)
-        ));
+    fn a_strangers_words_for_a_link_ask_first() {
+        let asks = |label: &str, url: &str| labelled(label, url).starts_with(LEAVE);
+        assert!(asks("Claim your prize", "https://evil.example/x"));
+        assert!(asks("paypal.com", "https://evil.example/"));
+        assert!(!asks("evil.example", "https://evil.example/"));
+        assert!(!asks("Rules", "https://discord.com/channels/1/2"));
+        assert!(asks("Rules", "https://discord.com.evil.example/"));
+        assert_eq!(labelled("", ""), "");
+        assert_eq!(labelled("App", "discord://-/apps"), "discord://-/apps");
+        // One of BACKCORD's own links does nothing from a stranger.
+        assert_eq!(masked(&labelled("Copy", "backcord:copy/x")), None);
+    }
+
+    #[test]
+    fn an_address_is_written_only_when_whole_and_unmasked() {
+        let url = "https://a.example/x";
+        assert!(written("look https://a.example/x", url));
+        assert!(written("<https://a.example/x> there", url));
+        assert!(!written("[here](https://a.example/x)", url));
+        assert!(!written("https://a.example/xyz", url));
+        assert!(!written("look", url));
+        assert!(!written("look", ""));
+    }
+
+    #[test]
+    fn a_host_that_looks_like_another_is_told_apart() {
+        assert_eq!(ascii_host("https://EXAMPLE.com:8/x"), "example.com");
+        let fake = "https://\u{430}pple.com/";
+        assert_eq!(ascii_host(fake), "xn--pple-43d.com");
+        assert!(lookalike(fake));
+        assert!(lookalike("https://xn--pple-43d.com/"));
+        assert!(!lookalike("https://apple.com/\u{430}"));
     }
 
     #[test]

@@ -79,6 +79,11 @@ pub fn restore_if_broken(root: &Path, name: &str) -> Option<Vec<u8>> {
         Ok(bytes) if !bytes.is_empty() => {
             let _ = std::fs::write(root.join(format!("{name}.broken")), bytes);
         }
+        // There, but held by another program, as an antivirus: not broken.
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            tracing::warn!(%error, name, "the file can't be read; its copy stays aside");
+            return None;
+        }
         _ => {}
     }
     let Some(copy) = verified_copy(root, name) else {

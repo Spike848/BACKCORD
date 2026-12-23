@@ -190,6 +190,45 @@ fn files_dropped_over_the_thread_go_to_it() {
 }
 
 #[test]
+fn files_dropped_with_shift_are_sent_at_once_unless_something_is_written() {
+    use crate::uploads::Event;
+    let (mut app, folder) = thread_beside();
+    change(&mut app, |state| {
+        state.preview = false;
+        state.trusted = true;
+        for room in &mut state.rooms {
+            Arc::make_mut(room).encrypted = true;
+        }
+    });
+    let file = folder.path().join("notes.txt");
+    std::fs::write(&file, "seeds").expect("a file");
+    let drop = |app: &mut crate::app::App| {
+        let _ = crate::uploads::update(app, Event::Hovered);
+        let _ = crate::uploads::update(app, Event::Moved(iced::Point::new(500.0, 300.0)));
+        let _ = crate::uploads::update(app, Event::Dropped(file.clone()));
+        let _ = crate::uploads::update(app, Event::Drop);
+    };
+    app.modifiers = iced::keyboard::Modifiers::SHIFT;
+    app.composer.draft.reset("half a thou");
+    app.client
+        .dispatch(backcord_core::application::Action::SetDraft(
+            "half a thou".into(),
+        ));
+    drop(&mut app);
+    assert!(
+        app.client.state().sending.is_none(),
+        "it waits for the rest"
+    );
+    assert_eq!(app.client.state().staged().len(), 1);
+    let _ = crate::uploads::update(&mut app, Event::Unstage(0));
+    app.composer.draft.reset("");
+    app.client
+        .dispatch(backcord_core::application::Action::SetDraft(String::new()));
+    drop(&mut app);
+    assert!(app.client.state().sending.is_some(), "sent as let go");
+}
+
+#[test]
 fn files_dropped_where_search_hides_the_thread_go_to_the_channel() {
     use crate::uploads::Event;
     let (mut app, folder) = thread_beside();
@@ -321,12 +360,15 @@ fn a_pictures_menu_in_the_thread_beside_opens_with_its_messages_rows() {
             dimensions: Some((400, 300)),
             preview: None,
             preview_failed: false,
+            placeholder: None,
+            shown_size: None,
             placement: backcord_core::chat::Placement::Message,
             spoiler: false,
             video: false,
             gif: None,
             url: Some("https://example.com/map.png".into()),
             description: None,
+            ..Default::default()
         }];
     });
     let _ = app.update(Message::Image(Event::Menu("t0".into(), 0, false)));
@@ -411,6 +453,27 @@ fn forum_post(extra: u64, locked: bool) -> (crate::app::App, tempfile::TempDir) 
         })]);
     });
     (app, folder)
+}
+
+/// A post asks as its forum does, and Continue answers for the forum.
+#[test]
+fn a_post_of_a_spoiler_forum_asks_first_for_its_forum() {
+    let (mut app, _folder) = forum_post(0, false);
+    assert!(!shows(&app, "Spoiler Channel"));
+    change(&mut app, |state| {
+        for room in &mut state.rooms {
+            if room.id == "discord:10:15" {
+                Arc::make_mut(room).mark.spoiler = true;
+            }
+        }
+    });
+    assert!(shows(&app, "Spoiler Channel"));
+    assert!(!shows(&app, "A dark theme, please"));
+    interact(&mut app, |ui| {
+        ui.click("Continue").expect("Continue");
+    });
+    assert!(!shows(&app, "Spoiler Channel"));
+    assert!(app.layout.spoiler_channels.contains("discord:10:15"));
 }
 
 #[test]
@@ -695,6 +758,30 @@ fn a_forums_header_sorts_filters_lays_out_and_edits_its_tags() {
         ui.click("Gallery").expect("Gallery");
     });
     assert!(app.forum_post.gallery);
+    // Needing all of the tags chosen leaves none here, and says how out.
+    for id in ["7", "8"] {
+        let _ = app.update(crate::app::Message::Forum(crate::forum::Event::FilterTag(
+            id.into(),
+        )));
+    }
+    assert_eq!(shown(&app).len(), 2, "any of them");
+    interact(&mut app, |ui| {
+        ui.click("Sort & View").expect("Sort & View");
+    });
+    assert!(shows(&app, "Tag matching"));
+    interact(&mut app, |ui| {
+        ui.click("All chosen tags").expect("All chosen tags");
+    });
+    assert!(shown(&app).is_empty());
+    // The older posts asked for came: none either.
+    super::change(&mut app, |state| {
+        state.forum.as_mut().expect("the forum").list.loading = false;
+    });
+    assert!(shows(&app, "No posts match the tags chosen."));
+    interact(&mut app, |ui| {
+        ui.click("Clear Tags").expect("Clear Tags");
+    });
+    assert_eq!(shown(&app).len(), 2);
     // Edit Tags shows the forum's in place of its posts.
     interact(&mut app, |ui| {
         ui.click("Edit Tags").expect("Edit Tags");
@@ -726,4 +813,25 @@ fn a_forums_header_sorts_filters_lays_out_and_edits_its_tags() {
         .and_then(|forum| forum.editor.as_ref())
         .and_then(|editor| editor.tags[0].emoji_name.clone());
     assert_eq!(emoji.as_deref(), Some("🎉"));
+}
+
+#[test]
+fn a_search_of_the_threads_that_finds_none_says_so() {
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        state.discord_online = true;
+        let channel = state.selected.clone().expect("an open channel");
+        let room = state.rooms.iter_mut().find(|room| room.id == channel);
+        Arc::make_mut(room.expect("its room")).capabilities.threads = true;
+        // The core's types aren't named outside it; their fields are.
+        state.threads = Some(Default::default());
+        let list = state.threads.as_mut().expect("the list");
+        list.room = channel;
+        list.search = Some(Default::default());
+        let search = list.search.as_mut().expect("the search");
+        search.query = "nothing like it".into();
+        search.found = Some(Ok(Vec::new()));
+    });
+    assert!(shows(&app, "No results found"));
+    assert!(!shows(&app, "There are no threads."));
 }

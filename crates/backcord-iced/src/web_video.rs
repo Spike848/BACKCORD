@@ -48,7 +48,8 @@ pub struct Playing {
 pub enum Event {
     /// A card's play button: its message's item and the picture's index.
     Play(String, usize),
-    /// The web view opened, or couldn't, when the page opens in the browser.
+    /// The web view opened, or couldn't, when the page opens in the browser
+    /// (not with a proxy or tunnel on, which the browser goes around).
     Opened(bool),
     /// Whether the window is minimized, as asked when it moved or resized.
     Minimized(Option<bool>),
@@ -56,6 +57,9 @@ pub enum Event {
     /// there, or came back to the window (false).
     Pointed(bool),
 }
+
+/// Why a video that couldn't play here didn't go to the browser either.
+const AROUND: &str = "The video couldn't play here. Your browser doesn't go through BACKCORD's proxy or tunnel, so it wasn't opened there: use the message's link if you want that.";
 
 /// Play videos in messages (Settings > Extra Features), on unless turned off.
 pub fn enabled(prefs: &crate::layout::Prefs) -> bool {
@@ -100,13 +104,23 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         // Placed while it was being made, it's placed again now.
         Event::Opened(true) => {
             PLACED.set(None);
+            // Closed while it was being made: it would play on unseen.
+            if app.playback.web.is_none() {
+                desktop::desktop().close_web_video();
+                forget();
+            }
             Task::none()
         }
         Event::Opened(false) => {
             // No web view after all: the page, as without one.
             if let Some(playing) = app.playback.web.take() {
                 tracing::warn!("the web view for a video did not open");
-                crate::browser::open(&playing.video.page());
+                if backcord_core::discord::proxied() {
+                    // Pressed to play here, through the proxy.
+                    crate::browser::refuse(backcord_iced_kit::i18n::tr(AROUND).to_owned());
+                } else {
+                    crate::browser::open(&playing.video.page());
+                }
             }
             forget();
             Task::none()
@@ -194,7 +208,9 @@ pub fn follow(app: &mut App) {
     let state = app.client.state();
     let gone = state.selected.as_deref() != Some(playing.room.as_str())
         || state.message(&playing.item).is_none()
-        || !enabled(&app.layout.prefs);
+        || !enabled(&app.layout.prefs)
+        // It's a window of its own over BACKCORD's: App Lock can't cover it.
+        || app.lock.locked;
     if gone {
         close(app);
     }

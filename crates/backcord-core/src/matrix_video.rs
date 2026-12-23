@@ -136,7 +136,10 @@ impl Filming {
     /// source's buffers go.
     pub fn pause(&mut self) {
         self.track.mute();
-        self.camera = None;
+        // Off the call's loop, which waited for its driver.
+        if let Some(camera) = self.camera.take() {
+            camera.close();
+        }
         self.feed.release();
         self.source.release_buffers();
     }

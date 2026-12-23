@@ -113,8 +113,10 @@ struct backcord_hevc_planes {
   int y_shift;
   const unsigned char *data[3];
   int stride[3];
-  /* 1 for BT.709 colours, 0 for others, -1 when the file doesn't say. */
-  int bt709;
+  /* FFmpeg's numbers for its matrix and its brightness curve, which are the
+   * standard's (H.273) in both FFmpegs. */
+  int matrix;
+  int transfer;
   int full_range;
   /* The packet's time it came from, in the stream's units. */
   int64_t pts;
@@ -201,8 +203,8 @@ int backcord_hevc_receive(struct backcord_hevc *decoder, struct backcord_hevc_pl
       .depth = format->comp[0].depth,
       .x_shift = format->log2_chroma_w,
       .y_shift = format->log2_chroma_h,
-      .bt709 = frame->colorspace == AVCOL_SPC_UNSPECIFIED ? -1
-                                                          : frame->colorspace == AVCOL_SPC_BT709,
+      .matrix = frame->colorspace,
+      .transfer = frame->color_trc,
       .full_range = frame->color_range == AVCOL_RANGE_JPEG,
       .pts = frame->best_effort_timestamp != AV_NOPTS_VALUE ? frame->best_effort_timestamp
                                                             : frame->pts,

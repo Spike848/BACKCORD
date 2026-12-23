@@ -282,15 +282,24 @@ impl<M> Widget<M, Theme, Renderer> for PlateRow<'_, M> {
         };
         match (&self.plate, layouts.next()) {
             (Some(plate), Some(plate_layout)) => {
-                plate.as_widget().draw(
-                    &tree.children[1],
-                    renderer,
-                    theme,
-                    style,
-                    plate_layout,
-                    cursor,
-                    viewport,
-                );
+                let plate_over = |renderer: &mut Renderer| {
+                    plate.as_widget().draw(
+                        &tree.children[1],
+                        renderer,
+                        theme,
+                        style,
+                        plate_layout,
+                        cursor,
+                        viewport,
+                    );
+                };
+                // Wider than a narrow row (a Shop card's), it's cut at the
+                // row's edge.
+                if plate_layout.bounds().x >= bounds.x {
+                    plate_over(renderer);
+                } else if let Some(shown) = bounds.intersection(viewport) {
+                    renderer.with_layer(shown, plate_over);
+                }
                 // iced draws a layer's quads, then its pictures, then its
                 // text: what goes over the plate's picture is a layer above.
                 // A layer's clip replaces the one around it, so it keeps
@@ -513,6 +522,12 @@ impl<M> Hooks<M> for Framed {
         child: &mut dyn FnMut(&mut Renderer),
     ) {
         use iced::advanced::Renderer as _;
+        // Worn or not, the card is wrapped the same, so what it holds (where
+        // it's scrolled to, a field being written) stays as a frame comes.
+        if self.layers.is_empty() {
+            child(renderer);
+            return;
+        }
         let card = at.bounds;
         // The back layers under the card's ground, the card in a layer of
         // its own over them, and the front ones in another over it.

@@ -541,6 +541,8 @@ pub(crate) struct Identity {
     /// This account, and the DAVE group's id, as far as it's known.
     pub user: u64,
     pub group: u64,
+    /// The key this account signs with there, or a new one.
+    pub dave_key: Option<crate::dave_keys::Key>,
 }
 
 /// A connection after its handshake.
@@ -551,6 +553,8 @@ pub(crate) struct Connection {
     pub inbox: Inbox,
     /// Voice Relay's pump, while the call goes through it.
     pub relay: Option<crate::mr1_relay::Relay>,
+    /// Quality of Service's mark on what the socket sends.
+    _marked: Option<crate::qos::Marked>,
     pub transport: Transport,
     pub dave: Dave,
     pub ssrc: u32,
@@ -709,6 +713,7 @@ impl Connection {
                 .context("the voice server took too long to connect")??;
 
         let mut dave = Dave::new(identity.user, identity.group);
+        dave.sign_with(identity.dave_key.as_ref());
         for &user in known {
             dave.recognise(user);
         }
@@ -721,6 +726,9 @@ impl Connection {
             }
         }
         let (udp, inbox) = Inbox::start(udp).await?;
+        // Through Voice Relay the packets go to the relay's pump, on this
+        // computer.
+        let marked = relay.is_none().then(|| crate::qos::mark(&udp)).flatten();
         send_out(&mut ws, dave.start(version)).await?;
         for event in dave_early {
             send_out(&mut ws, dave.handle(event)).await?;
@@ -737,6 +745,7 @@ impl Connection {
             udp,
             inbox,
             relay,
+            _marked: marked,
             transport,
             dave,
             ssrc,

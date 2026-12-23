@@ -50,6 +50,21 @@ impl Application {
     /// search. Discord doesn't search a box holding only filters' keys, nor
     /// past its longest.
     pub(super) fn search(&mut self, query: String) -> Vec<Effect> {
+        self.search_by(query, chat::SearchSort::Newest)
+    }
+
+    /// Searches for `query` in the order the results shown have: another of
+    /// their tabs.
+    pub(super) fn search_tab(&mut self, query: String) -> Vec<Effect> {
+        let sort = self
+            .state
+            .search
+            .as_ref()
+            .map_or(chat::SearchSort::Newest, |search| search.sort);
+        self.search_by(query, sort)
+    }
+
+    fn search_by(&mut self, query: String, sort: chat::SearchSort) -> Vec<Effect> {
         let query: String = query.trim().chars().take(MAX_LENGTH).collect();
         let (Some(place), false) = (self.state.search_place(), query.is_empty()) else {
             self.state.search = None;
@@ -58,7 +73,6 @@ impl Application {
         if !asks_anything(&query, discord::parse_server(&place).is_some()) {
             return vec![];
         }
-        let sort = chat::SearchSort::Newest;
         // The count shown stays while the same search runs again, as the
         // client keeps it for the same query and order.
         let total = self
@@ -190,6 +204,10 @@ impl Application {
             picker.chosen.push(user);
         }
         picker.error = None;
+        let same = self.same_group();
+        if let Some(picker) = self.state.add_people.as_mut() {
+            picker.same = same;
+        }
         vec![]
     }
 
@@ -251,6 +269,8 @@ impl Application {
                 max_uses: 0,
                 temporary: false,
                 guest: false,
+                // The picker asks once: the room tells its answer.
+                ask: 0,
             },
         ))]
     }
@@ -274,6 +294,25 @@ impl Application {
 
     /// A group made opens once the DM list has it.
     pub(super) fn group_changed(&mut self, result: Result<String, String>) {
+        // New message's, of the friends ticked there.
+        if let Some(new_dm) = self
+            .state
+            .new_dm
+            .as_mut()
+            .filter(|new_dm| new_dm.grouping())
+        {
+            match result {
+                Ok(room) => {
+                    self.state.new_dm = None;
+                    self.pending_open = Some(room);
+                }
+                Err(error) => {
+                    new_dm.starting = false;
+                    new_dm.error = Some(error);
+                }
+            }
+            return;
+        }
         match result {
             Ok(room) => {
                 if self.state.add_people.take().is_some()

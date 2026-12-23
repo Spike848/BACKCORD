@@ -93,6 +93,8 @@ impl Application {
             NewServerAction::Open => {}
             NewServerAction::Close => self.state.new_server = None,
             NewServerAction::Back => {
+                // A template still looked up doesn't take over what's next.
+                dialog.looking_up = None;
                 dialog.error = None;
                 dialog.step = match dialog.step {
                     NewServerStep::Customize if dialog.template.is_some() => {
@@ -106,6 +108,7 @@ impl Application {
                 }
             }
             NewServerAction::CreateOwn => {
+                dialog.looking_up = None;
                 dialog.template = None;
                 dialog.step = NewServerStep::About;
                 dialog.error = None;

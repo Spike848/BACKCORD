@@ -19,6 +19,7 @@ use std::{
 
 use backcord_core::{
     application::{Application, StickerUse},
+    backcord_discord::kept_secrets,
     chat::Sticker,
     keybinds::{Binding, Shortcut},
     theme::Custom,
@@ -32,6 +33,15 @@ pub use backcord_core::layout_file::LAYOUT;
 pub struct LastVoice {
     pub user: String,
     pub room: String,
+}
+
+/// An Activity allowed to be authorized with an account: its name, and the
+/// scopes it was allowed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ActivityGrant {
+    pub name: String,
+    pub scopes: Vec<String>,
 }
 
 /// The inbox Mentions' filters, Discord's: `@everyone` and `@here`, role
@@ -95,6 +105,9 @@ pub struct Layout {
     /// The servers whose age-restricted channels open without asking, by
     /// id, as Discord keeps them on its device: agreed to at the gate.
     pub age_restricted_servers: BTreeSet<String>,
+    /// The spoiler channels opened from their gate, by room id, which open
+    /// without asking from then on.
+    pub spoiler_channels: BTreeSet<String>,
     /// The people marked verified in a call's end-to-end encryption, by
     /// Discord user id, with the key they were verified by
     /// ([`backcord_core::voice::PeerCode::key`]), as Discord keeps its
@@ -308,6 +321,10 @@ fn blur_level<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<Option<u8>,
 #[derive(Default, serde::Deserialize)]
 #[serde(default)]
 pub struct Prefs {
+    /// What the theme shown has for the settings never set here
+    /// ([`Prefs::take_theme`]); not kept.
+    #[serde(skip)]
+    pub defaults: backcord_core::theme::Defaults,
     /// The risky plug-ins (`settings/pages/risky_plugins.rs`): on, and
     /// their settings as written, by key.
     pub risky_on: BTreeMap<String, bool>,
@@ -325,6 +342,8 @@ pub struct Prefs {
     /// favourite GIFs' pages.
     pub gif_collections_on: Option<bool>,
     pub gif_collections: Vec<(String, Vec<String>)>,
+    /// The quests closed on the Quest bar, by id.
+    pub quest_bar_closed: Vec<String>,
     /// Media and files plug-ins of the Testcord list (166-196).
     pub office_preview: Option<bool>,
     pub fix_file_extensions: Option<bool>,
@@ -417,8 +436,38 @@ pub struct Prefs {
     /// timings of Discord's Phoenix client (`widgets::motion::Kind`); off
     /// unless set.
     pub phoenix_animations: Option<bool>,
+    /// Themes' "Animate menus and pages": menus, dropdowns and Settings'
+    /// pages come with a short move (`motion::set_menus`), and tooltips
+    /// with Phoenix animations; on unless set.
+    pub menu_motion: Option<bool>,
+    /// Themes' "Match Windows' light or dark" (`system_theme.rs`): whether
+    /// it's on, whether Windows was dark as last seen, and the light and
+    /// the dark theme last left for the other, by id.
+    pub theme_system: Option<bool>,
+    pub theme_system_dark: Option<bool>,
+    pub theme_light: Option<String>,
+    pub theme_dark: Option<String>,
     /// Reduce Motion: every animation shows at once.
     pub reduce_motion: Option<bool>,
+    /// Accessibility (`access.rs`): high contrast (the system's choice
+    /// unless set), the colours' saturation in percent, where role colours
+    /// show (0 in names, 1 beside them, 2 nowhere), links always
+    /// underlined, marks on the switches, and the space between groups of
+    /// messages, by its place in `access::GROUP_GAPS`.
+    pub high_contrast: Option<bool>,
+    pub saturation: Option<u8>,
+    pub role_colours: u8,
+    pub underline_links: Option<bool>,
+    pub switch_marks: Option<bool>,
+    pub group_space: Option<u8>,
+    /// The lists' density and how long notifications show, by their places
+    /// in `access.rs`; messages that notify read aloud; and the places
+    /// opened last in the taskbar's menu (`jump_list.rs`), there unless
+    /// turned off.
+    pub list_space: Option<u8>,
+    pub notice_time: Option<u8>,
+    pub speak_notifications: bool,
+    pub taskbar_places: Option<bool>,
     /// Detailed Logs: BACKCORD's own debug lines in its log.
     pub detailed_logs: Option<bool>,
     /// Themes' Flaming buttons: the call dock's and the account's buttons
@@ -426,10 +475,11 @@ pub struct Prefs {
     pub flaming_buttons: Option<bool>,
     /// Themes' Neon icons and text: the account card's and the call bar's
     /// icons, and the call's status, in a soft static neon glow of their
-    /// own colours (`pictures::neon`); off unless set.
+    /// own colours (`pictures::neon`); as the theme says unless set
+    /// ([`Prefs::neon_icons_on`]).
     pub neon_icons: Option<bool>,
-    /// How strong that glow is, 1 to 100; [`crate::pictures::NEON_ICONS`]
-    /// unless set.
+    /// How strong that glow is, 1 to 100; the theme's, else
+    /// [`crate::pictures::NEON_ICONS`], unless set.
     pub neon_icons_glow: Option<u8>,
     /// Neon icons and text in one colour rather than each icon's own;
     /// off unless set.
@@ -449,7 +499,8 @@ pub struct Prefs {
     /// accent unless set.
     pub avatar_neon_colour: Option<u32>,
     /// Appearance's neon glow around speaking rings and tiles, 0 to 100;
-    /// [`backcord_iced_kit::style::DEFAULT_GLOW`] unless set.
+    /// the theme's, else [`backcord_iced_kit::style::DEFAULT_GLOW`], unless
+    /// set ([`Prefs::ring_glow`]).
     pub neon_glow: Option<u8>,
     /// Black Glass's glass opacity, 5 to 95 %: how solid its grounds are
     /// over the desktop (`mq10.rs`); [`crate::mq10::GLASS_OPACITY`]
@@ -495,6 +546,11 @@ pub struct Prefs {
     pub backdrop_y: Option<u8>,
     pub backdrop_blur: Option<u8>,
     pub backdrop_opacity: Option<u8>,
+    /// The background was removed: the theme's own stays away too.
+    pub backdrop_off: Option<bool>,
+    /// Themes' color theme (`colour_theme.rs`): the blend under the whole
+    /// window, over the theme chosen; none unless one was chosen.
+    pub colour_theme: Option<backcord_core::theme::blend::Blend>,
     /// The background blurred under the window's own panels (the server
     /// and channel lists, the member list) while the chat shows it as it
     /// is: 0, the default, off.
@@ -583,17 +639,22 @@ pub struct Prefs {
     pub anti_ping_servers: Option<String>,
     pub anti_ping_users: Option<String>,
     /// Phoenix's Game Mode: while a detected game runs and BACKCORD isn't
-    /// in front, animations hold still and the window redraws less; on
+    /// in front, moving pictures show fewer frames and the window redraws
+    /// less; on
     /// unless turned off.
     pub game_mode: Option<bool>,
     /// Leave a call after being alone in it for this many minutes; 0, the
     /// default, never.
     pub leave_alone_after: u16,
     /// Advanced: rendering with the GPU from the next start (on unless
-    /// turned off, or a GPU that failed turned it off), closing to the
-    /// tray, starting another BACKCORD rather than showing this one.
+    /// turned off, or a GPU that failed twice in a row turned it off),
+    /// closing to the tray, starting another BACKCORD rather than showing
+    /// this one.
     pub gpu_rendering: Option<bool>,
-    /// Prefer the integrated GPU over the fastest one, from the next start.
+    /// How many starts in a row the GPU failed (`graphics::plan`).
+    pub gpu_failures: Option<u8>,
+    /// Prefer the integrated GPU over the fastest one, from the next start;
+    /// unset, on a laptop only (`graphics::low_power`).
     pub gpu_low_power: Option<bool>,
     /// Trim Memory When Away: after five quiet minutes, memory goes back.
     pub trim_memory: Option<bool>,
@@ -604,6 +665,12 @@ pub struct Prefs {
     /// Advanced: discord.com's pages may open their links here, through the
     /// local RPC server (on unless turned off).
     pub discord_pages: Option<bool>,
+    /// Applications whose programs may send game invites from the account,
+    /// each allowed once in BACKCORD: its name, by its id.
+    pub rpc_inviters: BTreeMap<String, String>,
+    /// The Activities authorized with an account, each allowed once in
+    /// BACKCORD, by the account's id and the application's (`1/2`).
+    pub activity_grants: BTreeMap<String, ActivityGrant>,
     /// Discord: channels this account can't see listed locked, reading
     /// marked on Discord, idle shown while away.
     pub show_hidden_channels: bool,
@@ -757,6 +824,7 @@ pub struct Prefs {
     pub account_windows: Option<bool>,
     /// Virtual Camera's picture or GIF, by its path.
     pub virtual_camera_file: Option<String>,
+    /// Reveal Links: off unless turned on, as Discord shows none.
     pub reveal_links: Option<bool>,
     pub long_as_file: Option<bool>,
     pub stream_peek: Option<bool>,
@@ -1499,9 +1567,11 @@ pub struct Prefs {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Animate {
-    /// While BACKCORD's window has the focus, as in Discord.
-    #[default]
+    /// While BACKCORD's window has the focus.
     Focused,
+    /// Whenever they're in sight, as they do until another is chosen: only
+    /// a choice made is written to `layout.json`.
+    #[default]
     Always,
     Never,
     /// Only what's in the message under the pointer.
@@ -1509,6 +1579,35 @@ pub enum Animate {
 }
 
 impl Prefs {
+    /// Takes what the theme `id` has for the settings never set, as it
+    /// becomes the one shown.
+    pub fn take_theme(&mut self, id: &str) {
+        let defaults = backcord_core::theme::defaults(id);
+        if self.defaults != defaults {
+            self.defaults = defaults;
+            backcord_iced_kit::style::set_glow(self.ring_glow());
+        }
+    }
+
+    /// The neon rings' intensity, 0 to 100.
+    pub fn ring_glow(&self) -> u8 {
+        self.neon_glow
+            .or(self.defaults.neon_glow)
+            .unwrap_or(backcord_iced_kit::style::DEFAULT_GLOW)
+    }
+
+    /// Whether Neon icons and text is on.
+    pub fn neon_icons_on(&self) -> bool {
+        self.neon_icons.unwrap_or(self.defaults.neon_icons)
+    }
+
+    /// Neon icons and text's intensity, whether or not it's on.
+    pub fn neon_icons_level(&self) -> u8 {
+        self.neon_icons_glow
+            .or(self.defaults.neon_icons_glow)
+            .unwrap_or(crate::pictures::NEON_ICONS)
+    }
+
     /// The status a game played sets: none while it's off.
     pub fn status_while_playing(&self) -> Option<String> {
         self.status_while_playing.then(|| {
@@ -1624,6 +1723,26 @@ pub struct Voice {
     pub microphone_rate: Option<u32>,
     /// The quietest speech Discord calls send, in dBFS.
     pub input_sensitivity: Option<i32>,
+    /// Calls find that from the room's noise instead: unless chosen, as
+    /// long as none was set ([`Voice::finds_sensitivity`]).
+    pub automatic_sensitivity: Option<bool>,
+    /// The input profile Custom chosen, though its settings may be another
+    /// profile's; and Custom's settings while another profile is on.
+    pub input_custom: bool,
+    pub custom_input: Option<InputSettings>,
+    /// Attenuation: how far other applications, and the streams watched,
+    /// go down while people in a call talk, in percent; and whether this
+    /// account's talking (off unless set) and the others' (on) do it.
+    pub attenuation: Option<u8>,
+    pub stream_attenuation: Option<u8>,
+    pub attenuate_speaking: bool,
+    pub attenuate_others: Option<bool>,
+    /// The applications attenuation leaves alone, by program name.
+    pub attenuation_spares: Vec<String>,
+    /// Quality of Service: calls mark their packets as voice.
+    pub quality_of_service: bool,
+    /// This account's verification codes stay the same from call to call.
+    pub persistent_codes: bool,
     /// Push to talk, its keybind and its release delay in ms.
     pub input_mode: InputMode,
     pub push_to_talk_key: Option<Shortcut>,
@@ -1635,6 +1754,8 @@ pub struct Voice {
     pub speaker_volume: Option<u16>,
     /// The voice limiter's ceiling, in dBFS, from -40; off unless set below 0.
     pub voice_limit: Option<i8>,
+    /// People's voices in calls are evened out; off unless set.
+    pub voice_level: bool,
     /// People's voices go through the voice compressor; off unless set.
     pub voice_compressor: bool,
     /// The compressor's preset: 0 Light, 1 Medium, 2 Strong; Medium unless
@@ -1687,6 +1808,9 @@ pub struct Voice {
     pub stream_muted_people: BTreeSet<String>,
     /// Encoding a shared screen on the GPU; on unless turned off.
     pub gpu_encoding: Option<bool>,
+    /// Decoding watched streams on the GPU, on Windows; as the core has it
+    /// unless chosen.
+    pub gpu_decoding: Option<bool>,
     /// The limit on the cameras and streams received, from the dock's
     /// button: lines and frames a second, 0 (the default) for none.
     pub receive_height: u32,
@@ -1737,7 +1861,157 @@ pub enum InputMode {
     PushToTalk,
 }
 
+/// What an input profile sets: how calls process the microphone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct InputSettings {
+    pub noise_suppression: backcord_core::noise::Suppressor,
+    pub noise_strength: backcord_core::noise::Strength,
+    pub echo_reduction: Option<u8>,
+    pub studio_voice: bool,
+}
+
+/// Discord's input profiles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputProfile {
+    /// Just the voice: the noise suppression and echo reduction BACKCORD
+    /// starts with.
+    VoiceIsolation,
+    /// The microphone as it is, at studio mode's quality.
+    Studio,
+    /// The settings chosen one by one.
+    Custom,
+}
+
+impl InputProfile {
+    pub const ALL: [Self; 3] = [Self::VoiceIsolation, Self::Studio, Self::Custom];
+
+    /// What it sets; Custom's are the account's own.
+    fn settings(self) -> Option<InputSettings> {
+        match self {
+            Self::VoiceIsolation => Some(InputSettings::default()),
+            Self::Studio => Some(InputSettings {
+                noise_suppression: backcord_core::noise::Suppressor::Off,
+                echo_reduction: Some(0),
+                studio_voice: true,
+                ..InputSettings::default()
+            }),
+            Self::Custom => None,
+        }
+    }
+}
+
+/// The settings Reset Voice Settings puts back as they start, each kept in
+/// `layout.json` under its field's name.
+macro_rules! resettable {
+    ($($field:ident),* $(,)?) => {
+        /// The keys [`Voice::reset`] puts back.
+        pub const RESET: &'static [&'static str] = &[$(stringify!($field)),*];
+
+        /// Reset Voice Settings: everything Voice & video chooses as it
+        /// starts, but the keybinds and what's chosen for each person.
+        pub fn reset(&mut self) {
+            let fresh = Self::default();
+            $(self.$field = fresh.$field;)*
+        }
+    };
+}
+
 impl Voice {
+    resettable! {
+        noise_suppression,
+        noise_strength,
+        echo_reduction,
+        studio_voice,
+        studio_bitrate,
+        stereo_widener,
+        microphone_width,
+        microphone_pan,
+        microphone_bits,
+        microphone_pitch,
+        microphone_rate,
+        input_sensitivity,
+        automatic_sensitivity,
+        input_custom,
+        custom_input,
+        attenuation,
+        stream_attenuation,
+        attenuate_speaking,
+        attenuate_others,
+        attenuation_spares,
+        quality_of_service,
+        persistent_codes,
+        input_mode,
+        push_to_talk_release_delay,
+        microphone_volume,
+        speaker_volume,
+        voice_limit,
+        voice_level,
+        voice_compressor,
+        voice_compressor_preset,
+        voice_deesser,
+        voice_denoise,
+        voice_denoise_low_latency,
+        voice_high_pass,
+        voice_high_pass_cutoff,
+        voice_gate,
+        voice_expander,
+        camera_preview,
+    }
+
+    /// Whether calls find the gate's sensitivity from the room's noise.
+    pub fn finds_sensitivity(&self) -> bool {
+        self.automatic_sensitivity
+            .unwrap_or(self.input_sensitivity.is_none())
+    }
+
+    /// How calls process the microphone now.
+    pub fn input_settings(&self) -> InputSettings {
+        InputSettings {
+            noise_suppression: self.noise_suppression,
+            noise_strength: self.noise_strength,
+            // Strong is the default, chosen or not.
+            echo_reduction: self.echo_reduction.filter(|level| *level != 2),
+            studio_voice: self.studio_voice,
+        }
+    }
+
+    /// The input profile on: the one whose settings these are, or Custom.
+    pub fn input_profile(&self) -> InputProfile {
+        let now = self.input_settings();
+        InputProfile::ALL
+            .into_iter()
+            .find(|profile| !self.input_custom && profile.settings() == Some(now))
+            .unwrap_or(InputProfile::Custom)
+    }
+
+    /// Takes an input profile's settings; Custom's are those it last had.
+    pub fn choose_profile(&mut self, profile: InputProfile) {
+        let now = self.input_settings();
+        if self.input_profile() == InputProfile::Custom {
+            self.custom_input = Some(now);
+        }
+        let settings = profile
+            .settings()
+            .unwrap_or_else(|| self.custom_input.unwrap_or(now));
+        self.input_custom = profile == InputProfile::Custom;
+        self.noise_suppression = settings.noise_suppression;
+        self.noise_strength = settings.noise_strength;
+        self.echo_reduction = settings.echo_reduction;
+        self.studio_voice = settings.studio_voice;
+    }
+
+    /// Tells the core how far talking turns other sound down.
+    pub fn attenuate(&self) {
+        backcord_core::attenuation::spare(&self.attenuation_spares);
+        backcord_core::attenuation::set(
+            self.attenuation.unwrap_or(0),
+            self.stream_attenuation.unwrap_or(0),
+            self.attenuate_speaking,
+            self.attenuate_others.unwrap_or(true),
+        );
+    }
+
     /// Tells the core how calls send and play.
     pub fn apply(&self) {
         use backcord_core::{noise, push_to_talk, volume};
@@ -1756,6 +2030,8 @@ impl Voice {
             .unwrap_or(noise::DEFAULT_SENSITIVITY as i32)
             .clamp(-80, 0);
         noise::set_sensitivity(sensitivity as f32);
+        noise::set_automatic_sensitivity(self.finds_sensitivity());
+        self.attenuate();
         push_to_talk::set_on(self.input_mode == InputMode::PushToTalk);
         push_to_talk::set_release_delay(
             self.push_to_talk_release_delay
@@ -1789,13 +2065,29 @@ impl Voice {
             volume::mute_stream(person, true);
         }
         backcord_core::stream_worker::set_hardware_encoding(self.gpu_encoding.unwrap_or(true));
+        backcord_core::stream_worker::set_hardware_decoding(self.gpu_decoding);
         backcord_core::voice::set_receive_limit(self.receive_limit());
+        backcord_core::voice::set_quality_of_service(self.quality_of_service);
+        backcord_core::voice::set_persistent_codes(self.persistent_codes);
+    }
+
+    /// Whether watched streams decode on the GPU, where it can: until it's
+    /// chosen, once the graphics card passed BACKCORD's check.
+    pub fn decodes_on_gpu(&self) -> bool {
+        self.gpu_decoding
+            .unwrap_or_else(backcord_core::stream_worker::card_proved)
     }
 
     /// Whether Discord calls send the microphone widened: on unless turned
     /// off.
     pub fn microphone_wide(&self) -> bool {
-        self.stereo_widener.unwrap_or(true)
+        self.stereo_widener.unwrap_or(true) && self.input_profile() != InputProfile::Studio
+    }
+
+    /// Tells the core whether calls widen the microphone, after a change to
+    /// what the input profile is made of.
+    pub fn tell_wide(&self) {
+        backcord_core::volume::set_microphone_wide(self.microphone_wide());
     }
 
     /// The limit on the video received, as kept.
@@ -1828,6 +2120,7 @@ impl Voice {
                 .unwrap_or(crate::upscale::ai::DEFAULT_STRENGTH),
         );
         backcord_core::volume::set_voice_limit(f32::from(self.voice_limit.unwrap_or(0)));
+        backcord_core::volume::set_voice_level(self.voice_level);
         backcord_core::volume::set_voice_compressor(self.voice_compressor);
         backcord_core::volume::set_voice_deesser(self.voice_deesser);
         backcord_core::volume::set_voice_denoise(self.voice_denoise);
@@ -1866,11 +2159,18 @@ impl Voice {
         backcord_core::volume::set_voice_expander(f32::from(self.voice_expander.unwrap_or(0)));
     }
 
+    /// The volume of one of BACKCORD's sounds, in percent of them all's.
+    pub fn sound_percent(&self, sound: backcord_core::sounds::Sound) -> u8 {
+        self.each_sound
+            .get(&sound)
+            .copied()
+            .unwrap_or(sound.default_percent())
+    }
+
     /// How loud one of BACKCORD's sounds plays, as a gain.
     pub fn sound_gain(&self, sound: backcord_core::sounds::Sound) -> f32 {
         use backcord_core::sounds::gain;
-        let each = self.each_sound.get(&sound).copied().unwrap_or(100);
-        gain(self.sound_volume.unwrap_or(100)) * gain(each)
+        gain(self.sound_volume.unwrap_or(100)) * gain(self.sound_percent(sound))
     }
 
     /// The preset playing, when it's one of those made.
@@ -2012,19 +2312,32 @@ impl Layout {
     /// key this client can't read (of the wrong type, or from another
     /// version) loses only itself, not every other setting.
     pub fn read(root: &Path) -> Self {
+        let mut layout = Self::kept(root);
+        let (id, _) = backcord_core::theme::chosen(layout.theme.as_deref(), &layout.custom_themes);
+        layout.prefs.defaults = backcord_core::theme::defaults(id);
+        layout
+    }
+
+    /// The layout as `layout.json` has it.
+    fn kept(root: &Path) -> Self {
         flush(root);
         // Startup Integrity Check's copy, when the file is missing or broken.
         backcord_core::mq11_integrity::restore_if_broken(root, LAYOUT);
-        let Ok(bytes) = std::fs::read(root.join(LAYOUT)) else {
-            return Self::default();
-        };
-        let value = match serde_json::from_slice::<serde_json::Value>(&bytes) {
-            Ok(value) => value,
+        let bytes = match bytes_on_disk(root) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => return Self::default(),
             Err(error) => {
-                tracing::warn!(%error, "layout.json isn't JSON; starting from nothing");
+                tracing::warn!(%error, "layout.json couldn't be read; starting from nothing");
                 return Self::default();
             }
         };
+        let Some(mut value) = layout_of(&bytes).or_else(|| recover(root)) else {
+            return Self::default();
+        };
+        // The tests keep theirs in the clear, away from the credential store.
+        if !cfg!(test) {
+            kept_secrets::open(&mut value);
+        }
         match Self::deserialize(&value) {
             Ok(layout) => layout,
             Err(error) => {
@@ -2063,8 +2376,115 @@ impl Layout {
             }
             layout.first_version = Some(first);
         }
+        // A chat window (Pop Out Chat) leaves the files to the main window.
+        if !fresh && !crate::chatwin::is_child() {
+            seal_kept(root);
+            keep_last(root);
+        }
         layout
     }
+}
+
+/// Seals the secrets an earlier version left in the clear in `root`'s
+/// `layout.json`, before this start's copies of it are made.
+fn seal_kept(root: &Path) {
+    if cfg!(test) || !on_disk(root).is_some_and(|layout| kept_secrets::has_plain(&layout)) {
+        return;
+    }
+    pending()
+        .entry(root.to_owned())
+        .or_insert_with(|| Waiting::new(root));
+    flush(root);
+    // Startup Integrity Check's copy had them too.
+    if backcord_core::mq11_integrity::kept(root, LAYOUT)
+        && let Err(error) = backcord_core::mq11_integrity::back_up(root, LAYOUT)
+    {
+        tracing::warn!(%error, "could not copy layout.json again");
+    }
+}
+
+/// `bytes` as a layout: a JSON object, or none.
+fn layout_of(bytes: &[u8]) -> Option<serde_json::Value> {
+    serde_json::from_slice::<serde_json::Value>(bytes)
+        .ok()
+        .filter(serde_json::Value::is_object)
+}
+
+/// What became of a `layout.json` that wasn't a layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Recovered {
+    /// The last start's copy is back.
+    Restored,
+    /// There was no copy: BACKCORD started with the defaults.
+    Reset,
+}
+
+impl Recovered {
+    /// What its banner says.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Restored => {
+                "Your settings couldn't be read, so BACKCORD put back the ones from its last start."
+            }
+            Self::Reset => "Your settings couldn't be read, so BACKCORD started with the defaults.",
+        }
+    }
+}
+
+/// The data folders whose layout was recovered, until the window tells it.
+static RECOVERED: Mutex<BTreeMap<PathBuf, Recovered>> = Mutex::new(BTreeMap::new());
+
+/// What became of `root`'s layout if it was recovered, told once.
+pub fn take_recovered(root: &Path) -> Option<Recovered> {
+    RECOVERED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(root)
+}
+
+/// Keeps a copy of `root`'s layout as this start read it, for
+/// [`recover`]; one that isn't a layout leaves the earlier copy.
+fn keep_last(root: &Path) {
+    let Ok(Some(bytes)) = bytes_on_disk(root) else {
+        return;
+    };
+    let last = root.join(LAST);
+    if layout_of(&bytes).is_none() || std::fs::read(&last).is_ok_and(|kept| kept == bytes) {
+        return;
+    }
+    let beside = root.join("layout.json.last.tmp");
+    if let Err(error) =
+        std::fs::write(&beside, bytes).and_then(|()| std::fs::rename(&beside, &last))
+    {
+        tracing::warn!(%error, "could not keep a copy of layout.json");
+    }
+}
+
+/// Sets aside `root`'s `layout.json`, which isn't a layout, and puts back
+/// the last start's copy: that layout, or none without a copy.
+fn recover(root: &Path) -> Option<serde_json::Value> {
+    tracing::warn!("layout.json isn't a layout; keeping it as {SET_ASIDE}");
+    if let Err(error) = std::fs::rename(root.join(LAYOUT), root.join(SET_ASIDE)) {
+        tracing::warn!(%error, "could not set layout.json aside");
+    }
+    let kept = std::fs::read(root.join(LAST))
+        .ok()
+        .and_then(|bytes| layout_of(&bytes).map(|layout| (bytes, layout)));
+    if let Some((bytes, _)) = &kept
+        && let Err(error) = backcord_core::layout_file::write(root, bytes)
+    {
+        tracing::warn!(%error, "could not put layout.json's copy back");
+    }
+    let became = if kept.is_some() {
+        Recovered::Restored
+    } else {
+        Recovered::Reset
+    };
+    RECOVERED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(root.to_owned(), became);
+    kept.map(|(_, layout)| layout)
 }
 
 /// How long a change waits for the next before `layout.json` is written,
@@ -2076,14 +2496,54 @@ const WRITE_AFTER: Duration = Duration::from_millis(1000);
 /// the one key written next.
 const SET_ASIDE: &str = "layout.json.unread";
 
+/// The copy of `layout.json` each start keeps as it reads it ([`keep_last`]).
+const LAST: &str = "layout.json.last";
+
 /// Each data folder's layout with changes not yet written: the whole file
-/// as it will be, and whether the folder was there (one gone since, as a
-/// test's, isn't made again for it).
+/// as it will be, or the changes alone while the file is there and can't be
+/// read, and whether the folder was there (one gone since, as a test's,
+/// isn't made again for it).
 static PENDING: Mutex<BTreeMap<PathBuf, Waiting>> = Mutex::new(BTreeMap::new());
 
 struct Waiting {
-    layout: serde_json::Value,
+    /// None while the file can't be read: written then, the changes would
+    /// take every other setting with them.
+    layout: Option<serde_json::Value>,
+    /// The changes made meanwhile, by key: a value, or none for one taken
+    /// out.
+    changes: BTreeMap<String, Option<serde_json::Value>>,
     folder: bool,
+}
+
+impl Waiting {
+    fn new(root: &Path) -> Self {
+        Self {
+            layout: on_disk(root),
+            changes: BTreeMap::new(),
+            folder: root.is_dir(),
+        }
+    }
+
+    fn set(&mut self, key: &str, value: Option<serde_json::Value>) {
+        match &mut self.layout {
+            Some(layout) => set_key(layout, key, value),
+            None => {
+                self.changes.insert(key.to_owned(), value);
+            }
+        }
+    }
+}
+
+/// Puts `value` under `key` of `layout`, or takes the key out.
+fn set_key(layout: &mut serde_json::Value, key: &str, value: Option<serde_json::Value>) {
+    match value {
+        Some(value) => layout[key] = value,
+        None => {
+            if let Some(keys) = layout.as_object_mut() {
+                keys.remove(key);
+            }
+        }
+    }
 }
 
 fn pending() -> MutexGuard<'static, BTreeMap<PathBuf, Waiting>> {
@@ -2100,11 +2560,8 @@ pub fn store(root: &Path, key: &str, value: impl serde::Serialize) {
     let value = serde_json::to_value(value).expect("layout values serialize");
     pending()
         .entry(root.to_owned())
-        .or_insert_with(|| Waiting {
-            layout: on_disk(root),
-            folder: root.is_dir(),
-        })
-        .layout[key] = value;
+        .or_insert_with(|| Waiting::new(root))
+        .set(key, Some(value));
     writer().send(()).ok();
 }
 
@@ -2114,17 +2571,10 @@ pub fn forget(root: &Path, key: &str) {
     if sysplus_held(key) || crate::chatwin::is_child() {
         return;
     }
-    if let Some(keys) = pending()
+    pending()
         .entry(root.to_owned())
-        .or_insert_with(|| Waiting {
-            layout: on_disk(root),
-            folder: root.is_dir(),
-        })
-        .layout
-        .as_object_mut()
-    {
-        keys.remove(key);
-    }
+        .or_insert_with(|| Waiting::new(root))
+        .set(key, None);
     writer().send(()).ok();
 }
 
@@ -2144,6 +2594,14 @@ pub fn sysplus_hold(noting: bool) {
     SYSPLUS_HELD.with_borrow_mut(|held| held.0 = noting);
 }
 
+/// Runs `change` with nothing held ([`sysplus_hold`]): what it stores is
+/// written, and the keys held stay so afterwards.
+pub fn sysplus_unheld(change: impl FnOnce()) {
+    let held = SYSPLUS_HELD.take();
+    change();
+    SYSPLUS_HELD.set(held);
+}
+
 /// Whether a change to `key` is left out of the file ([`sysplus_hold`]).
 fn sysplus_held(key: &str) -> bool {
     SYSPLUS_HELD.with_borrow_mut(|(noting, keys)| {
@@ -2154,24 +2612,44 @@ fn sysplus_held(key: &str) -> bool {
     })
 }
 
-/// The file as it is: nothing for a missing one, and one that isn't a
-/// layout set aside.
-fn on_disk(root: &Path) -> serde_json::Value {
+/// The file's bytes, or none when there's no file. Another program, as an
+/// antivirus, may hold it for a moment: it's tried again before that's an
+/// error.
+pub(crate) fn bytes_on_disk(root: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    const TRIES: u32 = 5;
+    const BETWEEN: Duration = Duration::from_millis(20);
     let path = root.join(LAYOUT);
-    let empty = || serde_json::Value::Object(Default::default());
-    let Ok(bytes) = std::fs::read(&path) else {
-        return empty();
-    };
-    match serde_json::from_slice::<serde_json::Value>(&bytes) {
-        Ok(layout) if layout.is_object() => layout,
-        _ => {
-            tracing::warn!("layout.json isn't a layout; keeping it as {SET_ASIDE}");
-            if let Err(error) = std::fs::rename(&path, root.join(SET_ASIDE)) {
-                tracing::warn!(%error, "could not set layout.json aside");
+    let mut tried = 1;
+    loop {
+        match std::fs::read(&path) {
+            Ok(bytes) => return Ok(Some(bytes)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if tried >= TRIES => return Err(error),
+            Err(_) => {
+                tried += 1;
+                std::thread::sleep(BETWEEN);
             }
-            empty()
         }
     }
+}
+
+/// The file as it is: an empty layout for a missing one, one that isn't a
+/// layout set aside for its last copy, and none for one that's there and can't be read.
+fn on_disk(root: &Path) -> Option<serde_json::Value> {
+    let empty = || serde_json::Value::Object(Default::default());
+    let bytes = match bytes_on_disk(root) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Some(empty()),
+        Err(error) => {
+            tracing::warn!(%error, "layout.json can't be read; its changes wait");
+            return None;
+        }
+    };
+    Some(
+        layout_of(&bytes)
+            .or_else(|| recover(root))
+            .unwrap_or_else(empty),
+    )
 }
 
 /// The thread that writes the layouts a while after their last change.
@@ -2198,8 +2676,8 @@ fn writer() -> &'static mpsc::Sender<()> {
 /// Writes `root`'s waiting changes now.
 pub fn flush(root: &Path) {
     let mut pending = pending();
-    if let Some(waiting) = pending.remove(root)
-        && !write(root, &waiting)
+    if let Some(mut waiting) = pending.remove(root)
+        && !write(root, &mut waiting)
     {
         pending.insert(root.to_owned(), waiting);
     }
@@ -2214,13 +2692,26 @@ pub fn flush_all() {
 }
 
 /// Writes `waiting`; whether nothing is left to write. What a full disk or
-/// a scanner holding the file kept from being written waits for the next
-/// change, or the end.
-fn write(root: &Path, waiting: &Waiting) -> bool {
+/// a scanner holding the file kept from being written, or read first,
+/// waits for the next change, or the end.
+fn write(root: &Path, waiting: &mut Waiting) -> bool {
     if waiting.folder && !root.is_dir() {
         return true;
     }
-    let bytes = serde_json::to_vec(&waiting.layout).expect("layout serializes");
+    if waiting.layout.is_none() {
+        waiting.layout = on_disk(root);
+    }
+    let Some(layout) = &mut waiting.layout else {
+        return false;
+    };
+    for (key, value) in std::mem::take(&mut waiting.changes) {
+        set_key(layout, &key, value);
+    }
+    // What keeps its secrets from a copy of the file (`kept_secrets`).
+    if !cfg!(test) {
+        kept_secrets::seal(layout);
+    }
+    let bytes = serde_json::to_vec(layout).expect("layout serializes");
     if let Err(error) = backcord_core::layout_file::write(root, &bytes) {
         tracing::warn!(%error, "could not keep the window's layout");
         return false;
@@ -2260,6 +2751,41 @@ mod writing {
     }
 
     #[test]
+    fn a_broken_file_comes_back_as_the_last_start_read_it() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        let good = r#"{"theme": "sakura", "first_version": "1.0.0"}"#;
+        std::fs::write(root.join(LAYOUT), good).expect("the layout");
+        Layout::open(root, "1.0.0");
+        assert_eq!(take_recovered(root), None);
+
+        // As a power cut can leave it.
+        std::fs::write(root.join(LAYOUT), [0_u8; 64]).expect("the layout");
+        let layout = Layout::open(root, "1.0.0");
+        assert_eq!(layout.theme.as_deref(), Some("sakura"));
+        assert_eq!(
+            std::fs::read(root.join(SET_ASIDE)).expect("aside"),
+            [0_u8; 64]
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join(LAYOUT)).expect("back"),
+            good
+        );
+        assert_eq!(take_recovered(root), Some(Recovered::Restored));
+        assert_eq!(take_recovered(root), None, "told once");
+    }
+
+    #[test]
+    fn a_broken_file_without_a_copy_starts_with_the_defaults_and_says_so() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        std::fs::write(root.join(LAYOUT), b"").expect("the layout");
+        assert_eq!(Layout::read(root).theme, None);
+        assert!(root.join(SET_ASIDE).exists(), "kept");
+        assert_eq!(take_recovered(root), Some(Recovered::Reset));
+    }
+
+    #[test]
     fn a_change_that_couldnt_be_written_is_written_later() {
         let folder = tempfile::tempdir().expect("a folder");
         let root = folder.path();
@@ -2269,6 +2795,29 @@ mod writing {
         flush(root);
         std::fs::remove_dir(root.join(LAYOUT)).expect("out of the way");
         assert_eq!(Layout::read(root).zoom, Some(1.25));
+    }
+
+    /// A file that's there and can't be read isn't taken for an empty one:
+    /// the changes wait, and go into what it holds once it reads.
+    #[test]
+    fn a_change_while_the_file_cant_be_read_keeps_the_other_settings() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        // A folder in the file's place reads as nothing does.
+        std::fs::create_dir(root.join(LAYOUT)).expect("in the way");
+        store(root, "zoom", 1.25);
+        forget(root, "compact");
+        flush(root);
+        std::fs::remove_dir(root.join(LAYOUT)).expect("out of the way");
+        std::fs::write(
+            root.join(LAYOUT),
+            r#"{"theme": "sakura", "compact": true, "zoom": 2.0}"#,
+        )
+        .expect("the layout");
+        let layout = Layout::read(root);
+        assert_eq!(layout.theme.as_deref(), Some("sakura"), "not erased");
+        assert_eq!(layout.zoom, Some(1.25));
+        assert!(!layout.prefs.compact);
     }
 
     #[test]

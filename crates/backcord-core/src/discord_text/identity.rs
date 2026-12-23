@@ -69,7 +69,7 @@ async fn pinterest_search(client: &reqwest::Client) -> anyhow::Result<Vec<String
 /// A picture from the search, cropped square to a PNG.
 async fn pinterest_avatar() -> anyhow::Result<Vec<u8>> {
     use rand::seq::SliceRandom;
-    let client = reqwest::Client::builder()
+    let client = backcord_discord::net::https_client()
         .user_agent(BROWSER)
         .timeout(std::time::Duration::from_secs(15))
         .build()?;
@@ -156,8 +156,8 @@ pub(super) fn command(ask: IdentityAsk, discord: &Discord, events: &UnboundedSen
                     }
                     Ok(true) => {}
                     Err(error) => {
-                        done.notes
-                            .push(format!("Couldn't check usernames: {error:#}"));
+                        let why = in_words(&error);
+                        done.notes.push(format!("Couldn't check usernames: {why}"));
                         check_failed = true;
                         break;
                     }
@@ -169,9 +169,11 @@ pub(super) fn command(ask: IdentityAsk, discord: &Discord, events: &UnboundedSen
                     .await
                 {
                     Ok(()) => done.username = Some(name),
-                    Err(error) => done
-                        .notes
-                        .push(format!("The username didn't change: {error:#}")),
+                    Err(error) => {
+                        let why = in_words(&error);
+                        done.notes
+                            .push(format!("The username didn't change: {why}"));
+                    }
                 },
                 None if !check_failed => {
                     done.notes

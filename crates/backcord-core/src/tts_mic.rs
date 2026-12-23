@@ -38,10 +38,8 @@ pub struct Line {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Voice {
     Ready,
-    /// Not installed in Windows; `built_in` when this build can install it.
-    Missing {
-        built_in: bool,
-    },
+    /// Not installed in Windows.
+    Missing,
     /// Loquendo speaks on Windows only.
     Elsewhere,
 }
@@ -53,9 +51,7 @@ pub fn voice() -> Voice {
     } else if crate::narrator::roberto_installed() {
         Voice::Ready
     } else {
-        Voice::Missing {
-            built_in: crate::narrator::loquendo_built_in(),
-        }
+        Voice::Missing
     }
 }
 
@@ -205,6 +201,10 @@ fn say_now(line: &Line, stops: u64) -> Result<()> {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
+        // Stopped just as it was handed to the call: it's silenced here.
+        if stopped() {
+            backcord_discord::soundpad::stop_speaking();
+        }
     }
     Ok(())
 }
@@ -283,7 +283,7 @@ fn speak_to_file(text: &str, converted: bool) -> Result<Vec<u8>> {
          $voice.Speak($env:BACKCORD_SAY); \
          $voice.Dispose()"
     );
-    let made = std::process::Command::new(crate::narrator::powershell_32())
+    let made = std::process::Command::new(crate::system_program::powershell_32())
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .env("BACKCORD_SAY", text)
         .env("BACKCORD_SAY_FILE", &*file)

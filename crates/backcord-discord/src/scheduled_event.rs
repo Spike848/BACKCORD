@@ -346,7 +346,8 @@ pub struct EventForm {
     pub end: Option<String>,
     /// A new cover as a data URI; none keeps the one it has.
     pub image: Option<String>,
-    /// How it repeats, from its start's day on the person's calendar.
+    /// How it repeats, from its start's day on the person's calendar;
+    /// without the day the rule isn't sent, and an edit keeps the event's.
     pub repeat: Repeat,
     pub day: Option<chrono::NaiveDate>,
 }

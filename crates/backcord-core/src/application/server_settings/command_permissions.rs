@@ -26,7 +26,8 @@ pub struct CommandContext {
     pub rules: RoleRules,
     /// This account's id.
     pub me: String,
-    /// The server's text channels, by Discord id, with their names.
+    /// The server's text and voice channels, by Discord id, with their
+    /// names.
     pub channels: Vec<(String, String)>,
 }
 
@@ -62,6 +63,8 @@ pub enum SelfDeny {
 /// Something done on Command Permissions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommandInput {
+    /// Asks Discord again for the commands it didn't send.
+    Reload,
     Search(String),
     /// Opens an entry, by command id, or the app's own by its id.
     Open(String),
@@ -313,6 +316,8 @@ impl CommandPerms {
             return None;
         }
         match input {
+            // Asked for by `Application::webhook_input`.
+            CommandInput::Reload => {}
             CommandInput::Search(text) => self.search = text,
             CommandInput::Open(entry) => {
                 if self.lock(ctx, &entry).is_some() {

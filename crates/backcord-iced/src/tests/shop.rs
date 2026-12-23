@@ -81,6 +81,8 @@ pub(super) fn spilling(ui: &mut Simulator<'_, Message>, area: Rectangle) -> Vec<
 #[test]
 fn the_shop_shows_prices_and_its_checkout_the_total_before_buy() {
     let (mut app, _folder) = preview();
+    // Tall enough for every card: only those near the view are built.
+    app.shell.frame.height = 3000.0;
     app.client
         .dispatch(Action::Navigate(Navigation::DirectMessages));
     app.client.dispatch(Action::OpenDmScreen(DmScreen::Shop));
@@ -118,11 +120,10 @@ fn the_shop_shows_prices_and_its_checkout_the_total_before_buy() {
     assert!(!shows(&app, "Total Due"));
 }
 
-/// A card's picture is made once, at the screen's pixels, and kept: while
-/// a filter hides its card and shows it again, through every view, with
-/// nothing made twice; and its card doesn't move as it comes.
+/// A card's picture is made once, at the screen's pixels, each time a
+/// filter shows its card, and its card doesn't move as it comes.
 #[test]
-fn a_cards_picture_is_made_once_and_kept_through_filters() {
+fn a_cards_picture_is_made_once_each_time_it_shows() {
     const ART: &str = "https://cdn.discordapp.com/media/v1/collectibles-shop/13/a/static";
     let (mut app, _folder) = shop();
     change(&mut app, |state| {
@@ -141,7 +142,7 @@ fn a_cards_picture_is_made_once_and_kept_through_filters() {
         crate::shop::pictures(app.ctx())
             .iter()
             .any(|url| url == ART),
-        "asked for with the catalog"
+        "asked for as its card is in view"
     );
     let before = bounds(&app, "Haunted");
     // As large as a frame's layer comes: its card shows a copy the
@@ -162,27 +163,29 @@ fn a_cards_picture_is_made_once_and_kept_through_filters() {
     assert_eq!(bounds(&app, "Haunted"), before, "the card keeps its place");
     let copies = app.win.pictures.fitter.borrow().copies(&picture);
     assert_eq!(copies.len(), 1, "one copy, at the card's size");
-    // Hidden by a filter, then shown again, through views each time.
-    for filter in [
-        ShopFilter::Decorations,
-        ShopFilter::All,
-        ShopFilter::Nameplates,
-    ] {
-        app.client.dispatch(Action::Shop(ShopInput::Filter(filter)));
-        let _ = app.sync();
-        let _ = shows(&app, "Shop");
-        let fitter = app.win.pictures.fitter.borrow();
-        assert_eq!(
-            fitter
-                .copies(&picture)
-                .iter()
-                .map(|copy| copy.id())
-                .collect::<Vec<_>>(),
-            copies.iter().map(|copy| copy.id()).collect::<Vec<_>>(),
-            "the same copy, kept"
-        );
-        assert!(!fitter.asked_for(&picture), "nothing made again");
-    }
+    // Hidden by a filter, a picture this large goes; shown again, it's asked
+    // for (from the disk) and one copy made.
+    app.client
+        .dispatch(Action::Shop(ShopInput::Filter(ShopFilter::Decorations)));
+    let _ = app.sync();
+    assert!(!app.client.state().pictures.contains_key(ART));
+    app.client
+        .dispatch(Action::Shop(ShopInput::Filter(ShopFilter::All)));
+    let _ = app.sync();
+    assert!(
+        crate::shop::pictures(app.ctx())
+            .iter()
+            .any(|url| url == ART)
+    );
+    app.client.apply(Event::Picture {
+        url: ART.into(),
+        picture: picture.clone(),
+    });
+    let _ = app.sync();
+    let _ = shows(&app, "Haunted");
+    app.win.pictures.fitter.borrow_mut().make_asked(&picture);
+    let _ = shows(&app, "Haunted");
+    assert_eq!(app.win.pictures.fitter.borrow().copies(&picture).len(), 1);
     // The core keeps it while the Shop shows.
     assert!(app.client.state().pictures.contains_key(ART));
 }
@@ -330,10 +333,10 @@ fn playing(app: &App, picture: &Arc<Picture>) -> bool {
 
 /// A profile effect's thumbnail is a still: its preview plays the effect's
 /// layers instead, each from its start for its duration, while its card is
-/// pointed at, with a tick only when a layer shows or goes; none plays and
-/// no tick is asked once the Shop closes.
+/// in view, with a tick only when a layer shows or goes; none plays and no
+/// tick is asked once the Shop closes.
 #[test]
-fn a_profile_effects_preview_plays_its_layers_while_pointed_at() {
+fn a_profile_effects_preview_plays_its_layers_while_in_view() {
     use backcord_core::chat::{EffectLayer, ProfileEffect};
     const THUMB: &str = "https://cdn.discordapp.com/media/v1/collectibles-shop/thumb";
     const INTRO: &str =
@@ -384,13 +387,10 @@ fn a_profile_effects_preview_plays_its_layers_while_pointed_at() {
         });
     }
     let _ = app.sync();
-    // At rest, its still: nothing plays, no clock runs.
-    let _ = shows(&app, "Glitter");
-    assert!(!playing(&app, &intro));
-    assert!(!app.pointed.shop_effect.running());
-    // Pointed at: its layers are asked for and kept while it plays, its
-    // first plays, and a tick falls due as it goes, at 1001 ms.
-    let _ = app.update(Message::Shop(crate::shop::Event::Point("21".into(), true)));
+    // In view with no pointer near: its layers are asked for and kept while
+    // it plays, its first plays, and a tick falls due as it goes, at
+    // 1001 ms.
+    assert!(app.pointed.shop_effect.running());
     assert!(
         crate::shop::pictures(app.ctx())
             .iter()
@@ -440,7 +440,7 @@ fn a_profile_effects_preview_plays_its_layers_while_pointed_at() {
         None,
         "no tick while pictures don't play"
     );
-    // The Shop closes with the card still pointed at: its clock stops, no
+    // The Shop closes with the card still in view: its clock stops, no
     // tick is asked, nothing plays.
     app.client.dispatch(Action::OpenDmScreen(DmScreen::Friends));
     let _ = app.sync();
@@ -511,7 +511,68 @@ fn an_effects_details_play_it_until_they_close() {
     let _ = app.update(Message::Shop(crate::shop::Event::Input(
         ShopInput::Details(None),
     )));
+    // Its card, in view again, plays on its own until it's out of sight.
+    let _ = app.update(Message::Shop(crate::shop::Event::Input(ShopInput::Filter(
+        ShopFilter::Decorations,
+    ))));
     assert!(!app.pointed.shop_effect.running(), "and stops");
+}
+
+/// Only the cards in view and a little beyond are built, however many the
+/// catalog has; those in view are what the core is told of, whose previews
+/// play, and scrolling on moves both along. A filter starts at the top.
+#[test]
+fn only_the_cards_in_view_are_built_and_play() {
+    let (mut app, _folder) = shop();
+    change(&mut app, |state| {
+        let catalog = state.shop.catalog.value.as_mut().expect("the preview's");
+        let category = &mut catalog.categories[0];
+        let made = category.products[0].clone();
+        category.products = (0..300)
+            .map(|index| {
+                let mut product = made.clone();
+                product.sku = format!("m{index}");
+                product.name = format!("Many {index}");
+                product.items[0].picture = Some(format!(
+                    "https://cdn.discordapp.com/media/v1/collectibles-shop/{index}/static"
+                ));
+                product
+            })
+            .collect();
+    });
+    let built = |app: &App| {
+        let mut ui = Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        (0..300)
+            .filter(|index| ui.find(format!("Many {index}").as_str()).is_ok())
+            .collect::<Vec<usize>>()
+    };
+    let first = built(&app);
+    assert!(first.contains(&0) && first.len() < 60, "{first:?}");
+    let in_view = app.client.state().shop.in_view.clone();
+    assert_eq!(in_view[0], "m0");
+    assert!(in_view.len() <= first.len(), "{in_view:?}");
+    let moving = "https://cdn.discordapp.com/media/v1/collectibles-shop/0/animated";
+    let shown = |app: &App, url: &str| app.client.state().shop.pictures(true).any(|it| it == url);
+    assert!(shown(&app, moving), "it plays with no pointer on it");
+    assert!(
+        !shown(
+            &app,
+            "https://cdn.discordapp.com/media/v1/collectibles-shop/299/static"
+        ),
+        "far off, it isn't asked for"
+    );
+    app.pointed.shop.scrolled(crate::sync::Scroll {
+        offset: 5000.0,
+        height: 500.0,
+    });
+    let _ = app.sync();
+    let later = app.client.state().shop.in_view.clone();
+    assert!(!later.is_empty() && !later.contains(&"m0".to_owned()));
+    assert!(!shown(&app, moving), "out of view, it's let go of");
+    let _ = app.update(Message::Shop(crate::shop::Event::Input(ShopInput::Search(
+        "many".into(),
+    ))));
+    assert_eq!(app.client.state().shop.in_view[0], "m0", "from the top");
 }
 
 /// A name with no spaces and long Italian-length words, for the screens

@@ -2,7 +2,6 @@
 //! being typed, who or what it may mean, and the message text that mentions
 //! them on its network.
 
-use std::fmt::Write as _;
 use std::ops::Range;
 
 /// Someone or something a message can mention.
@@ -60,9 +59,21 @@ pub enum Target {
         seconds: i64,
         style: char,
     },
-    /// An app's slash command, `</name:id>`, by its name: a click writes
-    /// it in the composer.
+    /// An app's slash command, `</name:id>`, as `name:id`: a click writes
+    /// its name in the composer.
     Command(String),
+    /// A Discord tag shown as text and kept whole, so an edit writes it
+    /// back: a channel or role the server doesn't have, a game, or one of
+    /// the server's own pages, such as `<id:customize>` ([`page`]).
+    Tag(String),
+}
+
+/// Which of a server's own pages a tag names: `customize` (Channels &
+/// Roles), `browse` (Browse Channels) or `guide` (Server Guide).
+pub fn page(tag: &str) -> Option<&str> {
+    tag.strip_prefix("<id:")?
+        .strip_suffix('>')
+        .filter(|page| matches!(*page, "customize" | "browse" | "guide"))
 }
 
 const TIME_LINK: &str = "backcord:time/";
@@ -71,6 +82,7 @@ const USER_LINK: &str = "backcord:user/";
 const ROLE_LINK: &str = "backcord:role/";
 const CHANNEL_LINK: &str = "backcord:channel/";
 const EVERYONE_LINK: &str = "backcord:everyone";
+const TAG_LINK: &str = "backcord:tag/";
 const MATRIX_TO: &str = "https://matrix.to/#/";
 
 /// The address a mention links to in a message; clicking it opens the person,
@@ -83,6 +95,7 @@ pub fn link(target: &Target) -> String {
         Target::Everyone => EVERYONE_LINK.to_owned(),
         Target::Time { seconds, style } => format!("{TIME_LINK}{seconds}/{style}"),
         Target::Command(name) => format!("{COMMAND_LINK}{}", name.replace(' ', "%20")),
+        Target::Tag(tag) => format!("{TAG_LINK}{tag}"),
     }
 }
 
@@ -110,6 +123,9 @@ pub fn target(link: &str) -> Option<Target> {
     if let Some(name) = link.strip_prefix(COMMAND_LINK) {
         return Some(Target::Command(name.replace("%20", " ")));
     }
+    if let Some(tag) = link.strip_prefix(TAG_LINK) {
+        return Some(Target::Tag(tag.to_owned()));
+    }
     let user = link.strip_prefix(MATRIX_TO)?;
     let user = user.split(['?', '/']).next()?;
     let user = user
@@ -119,96 +135,83 @@ pub fn target(link: &str) -> Option<Target> {
     (user.starts_with('@') && user.contains(':')).then_some(Target::User(user))
 }
 
-/// Someone's Markdown with its HTML escaped, as [`crate::links::escape_html`]
-/// does, and each mention outside code linked to its target and in its
-/// colour, which the message draws behind it too. A mention is only where
-/// the message's tag for it was, at its offsets, as Discord's client shows
-/// them: `@Bobby` typed as text isn't Bob's. A mention without a colour of
-/// its own takes `link_color`, `0xrrggbb`: the theme's for links.
-pub fn linked(markdown: &str, mentions: &[Mentioned], link_color: u32) -> String {
-    let escaped = crate::links::escape_html(markdown);
-    let mut found: Vec<(usize, &Mentioned)> = mentions
-        .iter()
-        .filter(|mention| !mention.text.is_empty())
-        .flat_map(|mention| mention.at.iter().map(move |&at| (at, mention)))
-        .collect();
-    if found.is_empty() {
-        return escaped.into_owned();
-    }
-    found.sort_by_key(|(at, _)| *at);
-    shift(markdown, &escaped, &mut found);
-    let mut out = String::with_capacity(escaped.len() + 64 * found.len());
-    let mut code = false;
-    let mut last = 0;
-    for (at, mention) in found {
-        if at < last
-            || !escaped
-                .get(at..)
-                .is_some_and(|rest| rest.starts_with(&mention.text))
-        {
-            continue;
-        }
-        let before = &escaped[last..at];
-        code ^= before.matches('`').count() % 2 == 1;
-        out.push_str(before);
-        last = at;
-        if code {
-            continue;
-        }
-        last = at + mention.text.len();
-        // A timestamp is written as it reads now, in the text's own ink.
-        if let Target::Time { seconds, style } = mention.target {
-            let now = crate::clock::timestamp(seconds, style);
-            let _ = write!(
-                out,
-                "[{}](<{}>)",
-                crate::links::escape_markdown(&now),
-                link(&mention.target)
-            );
-            continue;
-        }
-        // A name is shown as typed: one such as `[x](https://…)` would
-        // otherwise be a link of its own. A channel's comes escaped already.
-        let text = match mention.target {
-            Target::Channel(_) => mention.text.clone(),
-            _ => crate::links::escape_markdown(&mention.text),
+/// A message's `body` as its author would type it again, to edit: a channel's
+/// name is escaped where it shows, and would go out as text with its
+/// backslashes, and a timestamp or an app's command is written as its tag,
+/// not as it reads now.
+/// Someone or something `named` says no name finds, such as a person who
+/// left, is written as Discord's tag, so saving keeps the mention.
+pub fn as_typed(body: &str, mentions: &[Mentioned], named: impl Fn(&str, &str) -> bool) -> String {
+    let mut places: Vec<(usize, &str, String)> = Vec::new();
+    for mention in mentions {
+        let plain = match &mention.target {
+            Target::Channel(_) => without_escapes(&mention.text),
+            _ => mention.text.clone(),
         };
-        let color = mention.color.unwrap_or(link_color) & 0xff_ffff;
-        let _ = write!(
-            out,
-            "<font color=\"#{color:06x}\">[{text}](<{}>)</font>",
-            link(&mention.target)
+        let tag = match &mention.target {
+            Target::User(id) => format!("<@{id}>"),
+            Target::Role(id) => format!("<@&{id}>"),
+            Target::Channel(room) => format!("<#{}>", room.rsplit(':').next().unwrap_or(room)),
+            Target::Time { seconds, style } => format!("<t:{seconds}:{style}>"),
+            // Its name alone would go out as text.
+            Target::Command(command) if command.contains(':') => format!("</{command}>"),
+            Target::Tag(tag) => tag.clone(),
+            Target::Everyone | Target::Command(_) => continue,
+        };
+        let tagged = matches!(
+            mention.target,
+            Target::Time { .. } | Target::Command(_) | Target::Tag(_)
         );
+        let typed = if tagged || !named(&plain, &tag) {
+            tag
+        } else {
+            plain
+        };
+        let text = mention.text.as_str();
+        places.extend(mention.at.iter().map(|&at| (at, text, typed.clone())));
     }
-    out.push_str(&escaped[last..]);
+    places.sort_unstable_by_key(|(at, ..)| std::cmp::Reverse(*at));
+    let mut out = body.to_owned();
+    for (at, text, typed) in places {
+        if out.get(at..at + text.len()) == Some(text) {
+            out.replace_range(at..at + text.len(), &typed);
+        }
+    }
     out
 }
 
-/// A message's `body` as its author would type it again, to edit: a channel's
-/// name is escaped where it shows, and would go out as text with its backslashes.
-pub fn as_typed(body: &str, mentions: &[Mentioned]) -> String {
-    let mut places: Vec<(usize, &str)> = mentions
-        .iter()
-        .filter(|mention| matches!(mention.target, Target::Channel(_)))
-        .flat_map(|mention| {
-            mention
-                .at
-                .iter()
-                .map(move |&at| (at, mention.text.as_str()))
-        })
-        .collect();
-    places.sort_unstable_by_key(|(at, _)| std::cmp::Reverse(*at));
-    let mut typed = body.to_owned();
-    for (at, text) in places {
-        if typed.get(at..at + text.len()) == Some(text) {
-            typed.replace_range(at..at + text.len(), &without_escapes(text));
+/// A message's `body` for a place that reads no Markdown, such as the
+/// clipboard: a channel's name without the backslashes that escape it, and a
+/// time as it reads now.
+pub fn plain<'a>(body: &'a str, mentions: &[Mentioned]) -> std::borrow::Cow<'a, str> {
+    let mut places: Vec<(usize, &str, String)> = Vec::new();
+    for mention in mentions {
+        let plain = match &mention.target {
+            Target::Channel(_) => without_escapes(&mention.text),
+            Target::Tag(tag) if tag.starts_with("<#") => without_escapes(&mention.text),
+            Target::Time { seconds, style } => crate::clock::timestamp(*seconds, *style),
+            _ => continue,
+        };
+        if plain != mention.text {
+            let text = mention.text.as_str();
+            places.extend(mention.at.iter().map(|&at| (at, text, plain.clone())));
         }
     }
-    typed
+    if places.is_empty() {
+        return body.into();
+    }
+    places.sort_unstable_by_key(|(at, ..)| std::cmp::Reverse(*at));
+    let mut out = body.to_owned();
+    for (at, text, plain) in places {
+        if out.get(at..at + text.len()) == Some(text) {
+            out.replace_range(at..at + text.len(), &plain);
+        }
+    }
+    out.into()
 }
 
 /// `text` without the backslashes that escape its Markdown's punctuation.
-fn without_escapes(text: &str) -> String {
+pub fn without_escapes(text: &str) -> String {
     let mut plain = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(next) = chars.next() {
@@ -218,26 +221,6 @@ fn without_escapes(text: &str) -> String {
         plain.push(next);
     }
     plain
-}
-
-/// Moves each offset into `original` to the same place in `escaped`, which
-/// is `original` with backslashes put in before some of its `<`. The
-/// offsets are in order.
-fn shift(original: &str, escaped: &str, offsets: &mut [(usize, &Mentioned)]) {
-    if original.len() == escaped.len() {
-        return;
-    }
-    let (original, escaped) = (original.as_bytes(), escaped.as_bytes());
-    let (mut from, mut to) = (0, 0);
-    for (at, _) in offsets {
-        while from < *at && from < original.len() {
-            if escaped[to] == original[from] {
-                from += 1;
-            }
-            to += 1;
-        }
-        *at = to;
-    }
 }
 
 /// Whether a name followed by `after` ends there, rather than going on into a
@@ -272,32 +255,45 @@ pub fn query(text: &str, cursor: usize) -> Option<(usize, char, &str)> {
         .then_some((at, sigil, query))
 }
 
-/// The candidates `query` may mean, at most `limit`: names that start with it,
-/// then usernames that do, then names with a later word that does.
+/// The candidates `query` may mean, at most `limit`: the name itself, names
+/// that start with it, then usernames that do, then names with a later word
+/// that does, then those that hold two letters or more of it within. Accents,
+/// case and fancy letters count for nothing ([`crate::name_search`]).
 pub fn matching<'a, C: std::borrow::Borrow<Candidate>>(
     candidates: &'a [C],
     query: &str,
     limit: usize,
 ) -> Vec<&'a Candidate> {
-    let query = query.to_lowercase();
-    let rank = |candidate: &Candidate| {
-        let name = candidate.name.to_lowercase();
-        if name.starts_with(&query) {
-            Some(0)
-        } else if candidate
-            .username
-            .as_ref()
-            .is_some_and(|username| username.to_lowercase().starts_with(&query))
-        {
-            Some(1)
-        } else if name
-            .split_whitespace()
-            .skip(1)
-            .any(|word| word.starts_with(&query))
-        {
-            Some(2)
+    use crate::name_search::{EXACT, JOINED, PREFIX, WORD, fold, fold_into, score};
+    let lower = query.to_lowercase();
+    let query = fold(query);
+    // One buffer for every name: a large server lists thousands.
+    let mut folded = String::new();
+    let mut rank = |candidate: &Candidate| {
+        if lower.is_empty() {
+            return Some(0);
+        }
+        // An emoji or a sign alone, which folding leaves nothing of.
+        if query.is_empty() {
+            return candidate.name.to_lowercase().contains(&lower).then_some(0);
+        }
+        fold_into(&candidate.name, &mut folded);
+        let name = score(&folded, &query);
+        if name == EXACT {
+            return Some(0);
+        } else if name == PREFIX {
+            return Some(1);
+        }
+        if let Some(username) = &candidate.username {
+            fold_into(username, &mut folded);
+            if folded.starts_with(&query) {
+                return Some(2);
+            }
+        }
+        if name == WORD {
+            Some(3)
         } else {
-            None
+            (name >= JOINED && query.chars().nth(1).is_some()).then_some(4)
         }
     };
     let mut found: Vec<(u8, &Candidate)> = candidates
@@ -311,6 +307,18 @@ pub fn matching<'a, C: std::borrow::Borrow<Candidate>>(
         .take(limit)
         .map(|(_, candidate)| candidate)
         .collect()
+}
+
+/// Whether `query` starts the candidate's name, a later word of it or its
+/// username, not only stands within them.
+pub fn starts(candidate: &Candidate, query: &str) -> bool {
+    use crate::name_search::{WORD, fold, score};
+    let query = fold(query);
+    score(&fold(&candidate.name), &query) >= WORD
+        || candidate
+            .username
+            .as_ref()
+            .is_some_and(|username| fold(username).starts_with(&query))
 }
 
 /// `text` with each `@name` or `#channel` of a candidate, outside code, in its
@@ -338,7 +346,8 @@ pub fn marks(text: &str, candidates: &[Candidate]) -> Vec<(Range<usize>, Option<
         .collect()
 }
 
-/// Each `@name` or `#channel` of a candidate in `text`, outside code, and whom
+/// Each `@name` or `#channel` of a candidate in `text`, outside code and
+/// addresses, and whom
 /// it names. The longest name that fits wins, so `@Ann Lee` isn't taken for
 /// `@Ann`, and of names that differ only in case the one written so, as a pick
 /// writes it, so `#General` isn't taken for `#general`. Two names written alike
@@ -353,15 +362,16 @@ fn found<'a>(text: &str, candidates: &'a [Candidate]) -> Vec<(Range<usize>, &'a 
         .collect();
     sorted.sort_by_key(|candidate| std::cmp::Reverse(candidate.name.len()));
     let mut found = Vec::new();
-    let mut code = false;
     let mut at = 0;
     let mut previous: Option<char> = None;
     while let Some(next) = text[at..].chars().next() {
-        if next == '`' {
-            code = !code;
+        if let Some(end) = crate::links::as_written(text, at) {
+            previous = text[..end].chars().next_back();
+            at = end;
+            continue;
         }
         let starts_word = previous.is_none_or(|previous| !previous.is_alphanumeric());
-        if (next == '@' || next == '#') && !code && starts_word {
+        if (next == '@' || next == '#') && starts_word {
             let after = &text[at + 1..];
             let mut fits = sorted.iter().copied().filter(|candidate| {
                 let name = &candidate.name;
@@ -419,51 +429,6 @@ mod tests {
 
     #[test]
     fn mentions_link_to_who_they_mention() {
-        let bob = |at: &[usize]| Mentioned {
-            text: "@Bob".into(),
-            target: Target::User("2".into()),
-            color: None,
-            at: at.to_vec(),
-        };
-        let mods = Mentioned {
-            text: "@Mods".into(),
-            target: Target::Role("30".into()),
-            color: Some(0x3498db),
-            at: vec![13],
-        };
-        let pill = "<font color=\"#7cc4ff\">[\\@Bob](<backcord:user/2>)</font>";
-        assert_eq!(
-            linked(
-                "hi @Bob, ask @Mods but not `@Bob`",
-                &[bob(&[3, 28]), mods],
-                0x7cc4ff
-            ),
-            format!(
-                "hi {pill}, ask <font color=\"#3498db\">[\\@Mods](<backcord:role/30>)</font> \
-                 but not `@Bob`"
-            )
-        );
-        // Only where the message's tag was: `<@2>by`, not `@Bob` typed.
-        assert_eq!(
-            linked("@Bobby and @Bob", &[bob(&[0])], 0x7cc4ff),
-            format!("{pill}by and @Bob")
-        );
-        assert_eq!(
-            linked("<b>x</b> @Bob", &[bob(&[9])], 0x7cc4ff),
-            format!("\\<b>x\\</b> {pill}"),
-            "escaping the HTML moves the mention"
-        );
-        let named = [Mentioned {
-            text: "@[Support](https://evil.example)".into(),
-            target: Target::User("3".into()),
-            color: None,
-            at: vec![0],
-        }];
-        assert!(
-            linked("@[Support](https://evil.example)", &named, 0)
-                .contains("[\\@\\[Support\\]\\(https\\:\\/\\/evil\\.example\\)]"),
-            "a name shows as typed"
-        );
         assert_eq!(target("backcord:user/2"), Some(Target::User("2".into())));
         assert_eq!(target("backcord:role/30"), Some(Target::Role("30".into())));
         assert_eq!(target(&link(&Target::Everyone)), Some(Target::Everyone));
@@ -472,23 +437,10 @@ mod tests {
                 seconds: -86_400,
                 style: 'R',
             },
-            Target::Command("role add".into()),
+            Target::Command("role add:77".into()),
         ] {
             assert_eq!(target(&link(&each)), Some(each));
         }
-        // A timestamp is written again as it reads now, in the text's ink.
-        let time = [Mentioned {
-            text: "in 5 minutes".into(),
-            target: Target::Time {
-                seconds: 1_791_295_500,
-                style: 'd',
-            },
-            color: None,
-            at: vec![3],
-        }];
-        let shown = linked("At in 5 minutes!", &time, 0);
-        assert!(shown.starts_with("At [") && shown.ends_with("](<backcord:time/1791295500/d>)!"));
-        assert!(!shown.contains("in 5 minutes") && !shown.contains("<font"));
         assert_eq!(
             target("https://matrix.to/#/@sam:test?via=test"),
             Some(Target::User("@sam:test".into()))
@@ -540,6 +492,23 @@ mod tests {
         assert_eq!(names("bo"), ["Bob", "bobby", "Robert", "Status Bot"]);
         assert_eq!(names(""), ["Bob", "Status Bot", "Carol", "bobby", "Robert"]);
         assert!(names("x").is_empty());
+        assert_eq!(names("aro"), ["Carol"], "within a name");
+        assert!(names("a").is_empty(), "a letter only starts a word");
+        let others = [
+            person("Zoé", "<@4>"),
+            person("off-topic", "<@5>"),
+            person("🎉", "<@6>"),
+        ];
+        let fancy = |query| -> Vec<&str> {
+            matching(&others, query, 8)
+                .iter()
+                .map(|candidate| candidate.name.as_str())
+                .collect()
+        };
+        assert_eq!(fancy("zoe"), ["Zoé"], "accents left out");
+        assert_eq!(fancy("off-t"), ["off-topic"]);
+        assert_eq!(fancy("topic"), ["off-topic"], "a later word");
+        assert_eq!(fancy("🎉"), ["🎉"]);
         assert_eq!(matching(&candidates, "", 2).len(), 2);
     }
 
@@ -563,6 +532,11 @@ mod tests {
         assert_eq!(wire("me@Ann.com", &candidates), "me@Ann.com");
         assert_eq!(wire("`@Ann` but @Ann", &candidates), "`@Ann` but <@1>");
         assert_eq!(wire("café @Ann", &candidates), "café <@1>");
+        assert_eq!(wire("it`s @Ann", &candidates), "it`s <@1>");
+        assert_eq!(
+            wire("https://a.com/@Ann @Ann", &candidates),
+            "https://a.com/@Ann <@1>"
+        );
     }
 
     #[test]
@@ -601,19 +575,9 @@ mod tests {
     }
 
     #[test]
-    fn a_channels_mention_opens_it_and_shows_its_escaped_name() {
+    fn a_channels_mention_opens_it() {
         let target = Target::Channel("discord:1:2".into());
-        assert_eq!(super::target(&link(&target)), Some(target.clone()));
-        let mentions = [Mentioned {
-            text: "#off\\-topic".into(),
-            target,
-            color: None,
-            at: vec![4],
-        }];
-        assert_eq!(
-            linked("see #off\\-topic", &mentions, 0x112233),
-            "see <font color=\"#112233\">[#off\\-topic](<backcord:channel/discord:1:2>)</font>"
-        );
+        assert_eq!(super::target(&link(&target)), Some(target));
     }
 
     #[test]
@@ -632,10 +596,61 @@ mod tests {
         };
         let body = "#off\\-topic 1\\* #off\\-topic @a\\-b";
         assert_eq!(
-            as_typed(body, &[channel, role]),
+            as_typed(body, &[channel.clone(), role.clone()], |_, _| true),
             "#off-topic 1\\* #off-topic @a\\-b",
             "the rest stays as it is"
         );
+        assert_eq!(
+            as_typed(body, &[channel, role], |name, _| name == "#off-topic"),
+            "#off-topic 1\\* #off-topic <@&3>",
+            "a role no name finds keeps its tag"
+        );
+        let time = Mentioned {
+            text: "in 5 minutes".into(),
+            target: Target::Time {
+                seconds: 7,
+                style: 'R',
+            },
+            color: None,
+            at: vec![5],
+        };
+        assert_eq!(
+            as_typed("back in 5 minutes", &[time], |_, _| true),
+            "back <t:7:R>"
+        );
+        let command = Mentioned {
+            text: "/role add".into(),
+            target: Target::Command("role add:77".into()),
+            color: None,
+            at: vec![4],
+        };
+        assert_eq!(
+            as_typed("run /role add now", &[command], |_, _| true),
+            "run </role add:77> now",
+            "a command keeps its id"
+        );
+        let tag = |text: &str, tag: &str, at: usize| Mentioned {
+            text: text.into(),
+            target: Target::Tag(tag.into()),
+            color: None,
+            at: vec![at],
+        };
+        assert_eq!(
+            as_typed(
+                "see #unknown, @game in Server Guide",
+                &[
+                    tag("#unknown", "<#99>", 4),
+                    tag("@game", "<@$7>", 14),
+                    tag("Server Guide", "<id:guide>", 23),
+                ],
+                |_, _| true
+            ),
+            "see <#99>, <@$7> in <id:guide>",
+            "a tag that names nothing here is kept"
+        );
+        assert_eq!(page("<id:guide>"), Some("guide"));
+        assert_eq!(page("<id:linked-roles:5>"), None);
+        assert_eq!(page("<#99>"), None);
     }
 
     #[test]

@@ -145,6 +145,10 @@ impl Application {
 
     /// Discord's answer about a username, kept while it's still the one
     /// asked about; none when Discord didn't answer.
+    #[cfg_attr(
+        not(feature = "discord"),
+        allow(dead_code, reason = "only Discord uses it")
+    )]
     pub(super) fn new_username_checked(&mut self, name: String, free: Option<bool>) {
         match &mut self.state.registration.username {
             Some(check) if check.name == name => match free {
@@ -157,6 +161,10 @@ impl Application {
 
     /// Discord refused the form: its mistakes go under their fields, and the
     /// form shows again.
+    #[cfg_attr(
+        not(feature = "discord"),
+        allow(dead_code, reason = "only Discord uses it")
+    )]
     pub(super) fn registration_refused(&mut self, errors: Vec<(String, String)>) {
         if self.state.discord_link.is_none() {
             return;

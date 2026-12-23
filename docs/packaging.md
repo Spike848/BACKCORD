@@ -10,7 +10,7 @@ checking BACKCORD for development is in [building](building.md).
 `SHA256SUMS.txt`. All four go on the release page. AppImageUpdate, and AppImage
 managers such as Gear Lever, find a newer release through the `.zsync` file,
 named by the update information in the runtime:
-`gh-releases-zsync|backcord|backcord|latest|BACKCORD-*-x86_64.AppImage.zsync`.
+`gh-releases-zsync|Spike848|BACKCORD|latest|BACKCORD-*-x86_64.AppImage.zsync`.
 The first build compiles every dependency in the Nix sandbox; packing takes
 about 10 seconds after that.
 
@@ -74,31 +74,20 @@ repository, so `pacman -Syu` doesn't update it.
 
 ## Nightly releases
 
-Releases are built locally, but a nightly of `main` builds on GitHub: Actions,
-Nightly, Run workflow. `.github/workflows/nightly.yml` names it after the next
-minor version, the day (UTC) and the workflow's run number, such as
-`v0.2.0-nightly.20261020.5`, and titles it as the stable releases are, with the
-commit: `BACKCORD 0.2.0-nightly.20261020.5 (396abe2)`. The run number puts two
-nightlies of one day in order, as a commit hash wouldn't, and gives a second
-run on one commit a tag of its own. `scripts/set-version` writes that version
-into `Cargo.toml` and `Cargo.lock` before building, so the app reports it and
-the packages and `SOURCE.txt` name it. One job runs `scripts/build-appimage`
-and `scripts/package-arch`, and another `scripts/build-windows` in the
-Windows shell, with cargo-xwin's MSVC files and the compiled Rust dependencies
-(`Swatinem/rust-cache`) cached between runs. The Linux build has no cache: it
-compiles in the Nix sandbox, which can't reach one. The last job publishes the
-AppImage, its `.zsync` file, the Arch package, the Windows ZIP, the source snapshot,
-`SHA256SUMS.txt` and its signature by the nightly key ([Signing
-releases](#signing-releases)) as a prerelease on that commit. Wine doesn't start on the
-runner, so there's no installer. The release's notes list the commits since the
-previous nightly, or the latest release, each with its author's GitHub account:
-features and fixes by their Conventional Commit type, the rest folded away
-(`.github/nightly-notes.jq`). Every nightly stays on the releases page. Both
-builds zip the source snapshot with the commit's time on every file, so they
-make the same file, and the release carries one. A prerelease is never
-`latest`, so the AppImage's update information leaves stable installs on stable
-releases, and takes a nightly AppImage to the latest stable release, not the
-next nightly.
+A nightly is a prerelease built from `main`. The repository holds no workflow
+that builds one: it is made with the same scripts as a release. Its version is
+the next minor version, the day (UTC) and a number that puts two nightlies of
+one day in order, such as `0.2.0-nightly.20261020.5`, with the tag
+`v0.2.0-nightly.20261020.5`. `scripts/set-version` writes that version into
+`Cargo.toml` and `Cargo.lock` before building, so the app reports it and the
+packages and `SOURCE.txt` name it. Its `SHA256SUMS.txt` is signed by the
+nightly key ([Signing releases](#signing-releases)). Every build zips the
+source snapshot with the commit's time on every file, so the Linux and Windows
+builds of one commit make the same file, and the release carries one.
+
+Publish it as a prerelease. A prerelease is never `latest`, so the AppImage's
+update information leaves stable installs on stable releases, and takes a
+nightly AppImage to the latest stable release, not the next nightly.
 
 ## Which build is running
 
@@ -122,8 +111,8 @@ stable release's version between releases too, so the version alone would call
 every build from source a stable release. `scripts/build-windows`, the
 `release` package in the flake (which the AppImage holds) and the Arch
 PKGBUILD set `BACKCORD_RELEASE`; a plain `cargo run` doesn't, and is a
-development build. A nightly says what it is in its version, which only the
-Nightly workflow sets.
+development build. A nightly says what it is in its version, which
+`scripts/set-version` sets.
 
 The commit comes from Git where the build runs in a checkout of this
 repository. Nix's sandbox has no Git, so the flake gives it `self.rev` as
@@ -148,7 +137,7 @@ Discord server, each button with its mark.
 Check for updates is on unless a person turns it off in About, a fresh install
 included. On, BACKCORD looks when it starts and every six
 hours while it runs, with one request for the list of releases
-(`api.github.com/repos/backcord/backcord/releases`) that carries only
+(`api.github.com/repos/Spike848/BACKCORD/releases`) that carries only
 `BACKCORD/VERSION` as its user agent and no account or identifier. A look nobody
 asked for tells of a newer release in a notification, once for each release
 (`announced_update` in `layout.json`), unless notifications are off or the
@@ -158,6 +147,10 @@ Include nightly builds, so a stable install isn't offered one. A build from
 source is never offered an update: its version is that of the release it grew
 from, so every later release would look new. A nightly is offered the stable
 release that follows it.
+
+A look that fails says why in plain words (`update::plain`), with the
+library's own in the log, and leaves an update an earlier look found on
+offer.
 
 `src/update.rs` compares versions as SemVer does and decides from the list
 what to offer, in functions the tests call without a network;
@@ -175,9 +168,9 @@ About then says to update through that package manager.
 
 ### What's new
 
-The text comes from the release's own description on GitHub, which the release
-workflow writes: for a stable release a summary and a "What's new" list, for a
-nightly the commits since the previous nightly. `update::notes_of` makes plain
+The text comes from the release's own description on GitHub, which
+whoever publishes it writes: for a stable release a summary and a "What's new"
+list, for a nightly the commits since the previous nightly. `update::notes_of` makes plain
 lines of it: it leaves out the Install section, the folded "Other changes", the
 link to the full comparison and the footer, and it takes the `feat(scope):`
 before a commit line and the `by @name in <sha>` after it off. Only the newest
@@ -185,6 +178,13 @@ stable release and the newest nightly keep their text in memory. The release's
 page has the rest.
 
 ### Updating itself
+
+An update that's ready during a call doesn't restart BACKCORD: a notice says
+it will as the call ends, and then it does (`updates::waits_for_call`,
+finished in `App::settle`). Until then About says so and offers Leave the
+call and restart (`Event::RestartNow`), which does it at once. BACKCORD quit before that puts it in
+place as it ends and starts nothing (`main::install_quietly`), so the next
+start is the new version.
 
 Update and restart is shown only when this copy can replace itself, and
 installs only what a person asked for: there is no automatic install, and
@@ -209,12 +209,13 @@ About's "Install updates automatically" switch stays greyed out and off.
   hidden `cmd` runs the installer with `/SILENT /SUPPRESSMSGBOXES /NORESTART
   /CLOSEAPPLICATIONS`, waits for it, starts BACKCORD again and deletes the
   installer; the installer's log stays beside it. A silent run of the
-  installer starts nothing itself, so that `cmd` does. A path that holds a `%`
+  installer starts nothing itself, so that `cmd` does, and leaves starting at
+  sign-in as Settings has it. A path that holds a `%`
   or `"` is refused, as `cmd` would read it as more than a name. If `cmd`
   can't start, the old BACKCORD starts again.
 - **Windows' portable ZIP**, any other copy on Windows x64 whose folder can
   be written to. The release's `BACKCORD-VERSION-windows-x64.zip` is
-  downloaded beside the program and checked the same way, and its
+  downloaded to the temporary folder and checked the same way, and its
   `backcord.exe` is unpacked to `.backcord-update.exe`: the ZIP keeps
   everything in one folder, `BACKCORD-VERSION-windows-x64/`, so the program
   is looked for at the top or one folder down, `BACKCORD.exe` in any case,
@@ -224,9 +225,9 @@ About's "Install updates automatically" switch stays greyed out and off.
   A name with a version in it, such as `BACKCORD-1.3.1-windows-x64.exe`,
   takes the new version instead (`versioned_name`), unless another file
   already has that name; `BACKCORD.exe` stays as it is. On Windows a
-  program named for another version renames itself as it starts
-  (`name_for_version`), so an update by a version that kept the old name
-  ends up named right too.
+  program named for another version renames itself as it opens its window and
+  starts again from the new name (`name_for_version`), so an update by a
+  version that kept the old name ends up named right too.
 
 Everything else is left alone, with the reason on the page: a package manager's
 or Flatpak's copy (it updates it), a build of one's own elsewhere than on
@@ -278,17 +279,14 @@ kinds of key sign, and the app takes each only for its own releases:
   behind a password, and never on GitHub. `stable-backup.pub` is a second key,
   kept offline apart from the first, for when that one is lost or has to be
   retired: without it, installs would have to be updated by hand.
-- **Nightly**, `nightly.pub`, for nightlies only. Its secret key, without a
-  password, is the `NIGHTLY_SIGNING_KEY` secret of the repository's `nightly`
-  environment, which only runs from `main` may use. Whoever gets it can sign
-  nightlies, which reach only the people who turned nightlies on.
+- **Nightly**, `nightly.pub`, for nightlies only. Its secret key is
+  not in this repository. Whoever gets it can sign nightlies, which reach only the people who turned nightlies on.
 
 The trusted comment, which the signature covers, is `backcord TAG
 SHA256SUMS.txt`, and the app requires the tag of the release it is
 installing, so one release's signed sums can't stand in for another's.
 
-The Nightly workflow signs its own sums. A stable release is signed on the
-maintainer's machine once its sums are final, with `scripts/sign-release DIR
+A stable release is signed on the maintainer's machine once its sums are final, with `scripts/sign-release DIR
 TAG`, which asks for the key's password and checks the signature against the
 keys in `packaging/keys`. Built elsewhere, say by a workflow that leaves a
 draft release, the release is signed the same way: download its
@@ -310,7 +308,8 @@ changes what it serves.
 on-accent ink, so it reads on a light taskbar as well as a dark one. The UI
 keeps drawing `crates/backcord-iced-kit/icons/logo.svg`.
 
-On Linux the window's app ID is `io.github.spike848.BACKCORD` (`src/icon.rs`).
+On Linux the window's app ID is `io.github.spike848.BACKCORD`
+(`APP_ID` in `src/main.rs`).
 Wayland desktops show a window's icon only through the desktop entry of that
 name, `packaging/linux/io.github.spike848.BACKCORD.desktop`;
 `scripts/install-desktop-entry [EXECUTABLE]` installs it and the icon for

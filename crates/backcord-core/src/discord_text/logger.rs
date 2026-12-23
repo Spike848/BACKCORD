@@ -383,15 +383,11 @@ fn save_files(discord: &Discord, id: String, at: u64, files: Vec<LoggedFile>) {
                 }
             };
             let name = format!("{id}-{index}");
-            let kept = tokio::task::spawn_blocking({
-                let name = name.clone();
-                move || cache::keep_logged_file(&name, &data)
+            let id = id.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                message_log::keep_file(&id, at, index, name, &data);
             })
-            .await
-            .unwrap_or(false);
-            if kept {
-                message_log::saved(&id, at, index, name);
-            }
+            .await;
         }
         let _ = tokio::task::spawn_blocking(message_log::tidy_files).await;
     });

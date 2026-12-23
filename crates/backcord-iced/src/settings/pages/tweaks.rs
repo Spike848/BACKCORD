@@ -435,7 +435,7 @@ impl<'a> Page<'a> {
                     form::note(
                         theme,
                         tr(
-                            "Choose a theme in Appearance, then keep it here as the day's or the night's.",
+                            "Choose a theme in Themes, then keep it here as the day's or the night's.",
                         ),
                     ),
                     form::heading(theme, tr("DAY THEME")),

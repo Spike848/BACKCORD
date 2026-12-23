@@ -88,6 +88,8 @@ fn a_reply_mentions_its_author_unless_switched_off() {
             silent: false,
             tts: false,
             not_before: None,
+            report: None,
+            replaces: None,
         }
     );
 }
@@ -228,12 +230,15 @@ fn an_edit_takes_files_off_the_message() {
         dimensions: None,
         preview: None,
         preview_failed: false,
+        placeholder: None,
+        shown_size: None,
         placement: chat::Placement::Message,
         gif: None,
         spoiler: false,
         video: false,
         url: None,
         description: None,
+        ..Default::default()
     };
     let mut mine = message("e:$mine", true);
     // Two files of its own, then a linked picture, which isn't one.
@@ -411,11 +416,14 @@ fn an_empty_edit_of_a_message_with_files_is_saved_not_deleted() {
         dimensions: None,
         preview: None,
         preview_failed: false,
+        placeholder: None,
+        shown_size: None,
         placement: chat::Placement::Message,
         gif: None,
         spoiler: false,
         video: false,
         url: None,
+        ..Default::default()
     });
     app.apply(Event::Timeline {
         room: "dm".into(),
@@ -439,6 +447,38 @@ fn an_edit_ends_with_its_message_or_its_room() {
         app.state.edit().is_none(),
         "a deleted message can't be edited"
     );
+}
+
+/// Files made ready after another room showed wait in the room they were
+/// chosen in, not in the one on screen.
+#[test]
+fn files_made_ready_late_go_to_the_room_they_were_chosen_in() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("private.mp4");
+    std::fs::write(&path, b"video").unwrap();
+    let mut app = connected();
+    let chosen_in = app.state.selected.clone().expect("a room");
+    let mut other = (**app
+        .state
+        .rooms
+        .iter()
+        .find(|room| room.id == chosen_in)
+        .expect("listed"))
+    .clone();
+    other.id = "other".into();
+    app.state.rooms.push(Arc::new(other));
+    app.state.selected = Some("other".into());
+    app.dispatch(Action::StageIn {
+        room: chosen_in.clone(),
+        paths: vec![path],
+    });
+    assert!(
+        app.state.staged().is_empty(),
+        "nothing in the room on screen"
+    );
+    assert!(app.state.notice.is_some(), "it says where they are");
+    app.state.selected = Some(chosen_in);
+    assert_eq!(app.state.staged().len(), 1);
 }
 
 #[test]
@@ -846,6 +886,21 @@ fn a_recording_plays_before_it_goes_and_stops_as_it_does() {
         "the recording stopped playing"
     );
     assert!(app.state.voice_message.is_none(), "it stopped as it went");
+}
+
+/// A Silent Edit asked of a message that can't be edited leaves the edit
+/// already open as it was: silent, saving it would send that message again
+/// and delete the old one.
+#[test]
+fn a_silent_edit_refused_leaves_another_edit_plain() {
+    let mut app = editing_app();
+    app.dispatch(Action::Edit("e:$mine".into()));
+    app.dispatch(Action::SilentEdit("e:$bob".into()));
+    assert!(
+        app.state
+            .edit()
+            .is_some_and(|edit| edit.item == "e:$mine" && !edit.silent)
+    );
 }
 
 /// Silent Edit saves the new text as a quiet new message answering what the

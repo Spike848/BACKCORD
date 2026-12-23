@@ -5,7 +5,9 @@
 use std::{collections::HashSet, path::Path};
 
 use super::*;
-use crate::relationship_alerts::{self as alerts, Kept, Known, RelationshipAlert};
+#[cfg(feature = "discord")]
+use crate::relationship_alerts::RelationshipAlert;
+use crate::relationship_alerts::{self as alerts, Kept, Known};
 
 /// What the app knows to compare each snapshot with.
 #[derive(Default)]
@@ -52,6 +54,33 @@ impl Application {
             };
             if let Some(id) = id {
                 self.relationships.mine.insert(id.to_owned());
+            }
+        }
+    }
+
+    /// Discord refused one of those removals, of a person, group DM or
+    /// server by its id: when someone else takes it away, that's told of.
+    pub(super) fn forget_own_removal(&mut self, place: &str) {
+        let id = crate::discord::parse_room(place)
+            .map(|(_, channel)| channel)
+            .or_else(|| crate::discord::parse_server(place))
+            .unwrap_or(place);
+        self.relationships.mine.remove(id);
+    }
+
+    /// Discord took someone off this account's lists or closed a DM, which
+    /// then isn't pinned either, nor in a folder; or says why not.
+    pub(super) fn removed(&mut self, place: &str, result: Result<(), String>) {
+        match result {
+            Ok(()) if crate::discord::parse_room(place).is_some() => {
+                self.state.pinned.retain(|id| id != place);
+                self.state.leave_dm_folders(&[place.to_owned()]);
+                self.state.people_changed();
+            }
+            Ok(()) => {}
+            Err(error) => {
+                self.forget_own_removal(place);
+                self.state.notice = Some(error);
             }
         }
     }

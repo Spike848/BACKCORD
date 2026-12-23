@@ -355,7 +355,7 @@ async fn fetch_small(client: &reqwest::Client, url: &str, limit: u64) -> Result<
         .send()
         .await
         .and_then(|response| response.error_for_status())
-        .map_err(|error| error.without_url().to_string())?;
+        .map_err(super::plain)?;
     if response
         .content_length()
         .is_some_and(|length| length > limit)
@@ -363,11 +363,7 @@ async fn fetch_small(client: &reqwest::Client, url: &str, limit: u64) -> Result<
         return Err(TOO_LARGE.into());
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|error| error.without_url().to_string())?
-    {
+    while let Some(chunk) = response.chunk().await.map_err(super::plain)? {
         if (bytes.len() + chunk.len()) as u64 > limit {
             return Err(TOO_LARGE.into());
         }
@@ -390,7 +386,7 @@ async fn download(
         .send()
         .await
         .and_then(|response| response.error_for_status())
-        .map_err(|error| error.without_url().to_string())?;
+        .map_err(super::plain)?;
     progress.total.store(
         response.content_length().unwrap_or(expected_size),
         Ordering::Relaxed,
@@ -405,11 +401,7 @@ async fn download(
     // stopped rather than filling the disk.
     const MOST: u64 = 512 << 20;
     let mut written = 0u64;
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|error| error.without_url().to_string())?
-    {
+    while let Some(chunk) = response.chunk().await.map_err(super::plain)? {
         written += chunk.len() as u64;
         if written > MOST {
             return Err("The download is far bigger than a release, so it was stopped.".into());
@@ -726,20 +718,31 @@ pub fn swap_in(new: &Path, program: &Path, named: &Path) -> Result<(), String> {
 /// Gives the running program, on Windows, the name its version calls for
 /// ([`versioned_name`]): a copy named for another version, which an update
 /// from a version that kept the name left behind, takes its own. Windows
-/// allows renaming a running program.
-pub fn name_for_version() {
+/// allows renaming a running program, but goes on telling this process its
+/// old path, which every later `current_exe` (the stream worker's, a
+/// restart's, the sign-in entry's) would name in vain: the renamed program
+/// is started by `start`, and this one is to end when it returns true. One
+/// that can't be started gets its old name back.
+pub fn name_for_version(start: impl FnOnce(&Path) -> std::io::Result<()>) -> bool {
     if !cfg!(windows) {
-        return;
+        return false;
     }
     let Ok(program) = std::env::current_exe() else {
-        return;
+        return false;
     };
     let named = versioned_name(&program, env!("CARGO_PKG_VERSION"));
-    if named != program
-        && let Err(error) = std::fs::rename(&program, &named)
-    {
+    if named == program {
+        return false;
+    }
+    let started = std::fs::rename(&program, &named).and_then(|()| {
+        start(&named).inspect_err(|_| {
+            let _ = std::fs::rename(&named, &program);
+        })
+    });
+    if let Err(error) = &started {
         tracing::warn!(%error, "could not name the program for its version");
     }
+    started.is_ok()
 }
 
 /// Removes the program a portable update put aside, once the old BACKCORD
@@ -789,14 +792,15 @@ pub fn remove_old_program() {
 /// for, then the program again with the arguments it was started with (the
 /// data folder it used, say), then the installer's file removed. `None` when a
 /// path or argument holds a character `cmd` would read as more than a name
-/// (`"` can't be in a Windows path; `%` would expand a variable).
+/// (`"` can't be in a Windows path; `%` would expand a variable). Without a
+/// `program`, none starts after it.
 #[cfg_attr(
     not(windows),
     allow(dead_code, reason = "only Windows runs an installer")
 )]
 pub fn windows_command(
     installer: &Path,
-    program: &Path,
+    program: Option<&Path>,
     arguments: &[String],
     log: &Path,
 ) -> Option<String> {
@@ -804,32 +808,44 @@ pub fn windows_command(
         let text = path.to_str()?;
         (!text.contains(['"', '%', '\r', '\n'])).then(|| format!("\"{text}\""))
     };
-    let (installer, program, log) = (quoted(installer)?, quoted(program)?, quoted(log)?);
-    let mut program = program;
-    for argument in arguments {
-        let argument = quoted(Path::new(argument))?;
-        program.push(' ');
-        program.push_str(&argument);
+    let (installer, log) = (quoted(installer)?, quoted(log)?);
+    let mut start = match program {
+        Some(program) => format!("& start \"\" {} ", quoted(program)?),
+        None => String::new(),
+    };
+    for argument in arguments.iter().filter(|_| program.is_some()) {
+        // A backslash before the closing quote would escape it: `D:\` as the
+        // data folder came back as `D:"`.
+        let slashes = argument.len() - argument.trim_end_matches('\\').len();
+        let text = quoted(Path::new(argument))?;
+        start.push_str(text.strip_suffix('"').unwrap_or(&text));
+        start.push_str(&"\\".repeat(slashes));
+        start.push_str("\" ");
     }
     // Inno Setup's own switches: no pages, no message boxes, no restart, and
     // the running program closed (it has quit already, so it's belt and braces).
     let log_switch = format!("/LOG={log}");
     Some(format!(
-        "start \"\" /wait {installer} /SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS {log_switch} & start \"\" {program} & del /q {installer}"
+        "start \"\" /wait {installer} /SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS {log_switch} {start}& del /q {installer}"
     ))
 }
 
-/// Runs the installer once BACKCORD has quit, then starts the program again.
+/// Runs the installer once BACKCORD has quit, then starts the program again,
+/// when it's given.
 /// The caller returns right after, so the files can be replaced.
 #[cfg(windows)]
-pub fn run_installer(installer: &Path, program: &Path, arguments: &[String]) -> Result<(), String> {
+pub fn run_installer(
+    installer: &Path,
+    program: Option<&Path>,
+    arguments: &[String],
+) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let log = installer.with_extension("log");
     let line = windows_command(installer, program, arguments, &log)
         .ok_or("The update's path has a character the installer can't be started with.")?;
     // `/S` makes `cmd` strip the outer quotes only, leaving the inner ones.
-    std::process::Command::new("cmd.exe")
+    std::process::Command::new(backcord_core::system_program::system("cmd.exe"))
         .args(["/D", "/S", "/C"])
         .raw_arg(format!("\"{line}\""))
         .creation_flags(CREATE_NO_WINDOW)
@@ -843,7 +859,7 @@ pub fn run_installer(installer: &Path, program: &Path, arguments: &[String]) -> 
 
 /// Only Windows has an installer to run.
 #[cfg(not(windows))]
-pub fn run_installer(_: &Path, _: &Path, _: &[String]) -> Result<(), String> {
+pub fn run_installer(_: &Path, _: Option<&Path>, _: &[String]) -> Result<(), String> {
     Err("Installers are for Windows.".into())
 }
 
@@ -1165,7 +1181,9 @@ mod tests {
     fn the_windows_command_quotes_every_path_and_refuses_odd_ones() {
         let line = windows_command(
             Path::new(r"C:\Temp\backcord-update\Setup.exe"),
-            Path::new(r"C:\Users\Jörg Müller\AppData\Local\Programs\BACKCORD\backcord.exe"),
+            Some(Path::new(
+                r"C:\Users\Jörg Müller\AppData\Local\Programs\BACKCORD\backcord.exe",
+            )),
             &[],
             Path::new(r"C:\Temp\backcord-update\Setup.log"),
         )
@@ -1176,14 +1194,30 @@ mod tests {
         );
         for odd in [r"C:\100%\backcord.exe", "C:\\a\"b\\backcord.exe"] {
             assert_eq!(
-                windows_command(Path::new("s.exe"), Path::new(odd), &[], Path::new("s.log")),
+                windows_command(
+                    Path::new("s.exe"),
+                    Some(Path::new(odd)),
+                    &[],
+                    Path::new("s.log")
+                ),
                 None
             );
         }
+        // As BACKCORD quits, nothing starts after it.
+        assert_eq!(
+            windows_command(
+                Path::new("s.exe"),
+                None,
+                &["--x".into()],
+                Path::new("s.log")
+            )
+            .unwrap(),
+            "start \"\" /wait \"s.exe\" /SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /LOG=\"s.log\" & del /q \"s.exe\""
+        );
         // The arguments the program had come back with it, quoted the same way.
         let line = windows_command(
             Path::new("s.exe"),
-            Path::new("y.exe"),
+            Some(Path::new("y.exe")),
             &["--data-dir".into(), r"D:\My data".into()],
             Path::new("s.log"),
         )
@@ -1192,10 +1226,19 @@ mod tests {
             line.contains(r#"start "" "y.exe" "--data-dir" "D:\My data" & del"#),
             "{line}"
         );
+        // A drive's root ends in a backslash, which mustn't escape the quote.
+        let line = windows_command(
+            Path::new("s.exe"),
+            Some(Path::new("y.exe")),
+            &["--data-dir".into(), r"D:\".into()],
+            Path::new("s.log"),
+        )
+        .unwrap();
+        assert!(line.contains(r#""--data-dir" "D:\\" & del"#), "{line}");
         assert_eq!(
             windows_command(
                 Path::new("s.exe"),
-                Path::new("y.exe"),
+                Some(Path::new("y.exe")),
                 &["100%".into()],
                 Path::new("s.log")
             ),
@@ -1275,7 +1318,7 @@ mod tests {
             for (signature, error) in [
                 (Some(b"".to_vec()), "doesn't check out"),
                 (Some(signed("nightly-as-stable")), "doesn't check out"),
-                (None, "404"),
+                (None, "GitHub is having problems"),
             ] {
                 let mut files = vec![(name, new.clone()), ("SHA256SUMS.txt", sums.clone())];
                 files.extend(signature.map(|body| ("SHA256SUMS.txt.minisig", body)));

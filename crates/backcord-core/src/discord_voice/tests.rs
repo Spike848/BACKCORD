@@ -18,6 +18,63 @@ fn a_failed_join_shows_the_step_that_failed() {
     );
 }
 
+/// A device let go of while it opens closes once it has, rather than going
+/// on with nobody to stop it; one waited for comes, or says why not.
+#[tokio::test]
+async fn a_device_given_up_while_it_opens_closes() {
+    let device = Arc::new(());
+    let (go, gone) = std::sync::mpsc::channel::<()>();
+    let opened = device.clone();
+    let opening = open_aside(move || {
+        let _ = gone.recv();
+        Ok(opened)
+    });
+    drop(opening);
+    go.send(()).expect("still opening");
+    for _ in 0..200 {
+        if Arc::strong_count(&device) == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(Arc::strong_count(&device), 1, "closed");
+    assert_eq!(
+        device_opened(&mut open_aside(|| Ok(7)), "late")
+            .await
+            .unwrap(),
+        7
+    );
+    let refused = device_opened(&mut open_aside::<()>(|| bail!("in use")), "late").await;
+    assert_eq!(refused.unwrap_err().to_string(), "in use");
+}
+
+/// A stream stopped and watched again at once waits for Discord to say the
+/// last watching ended, which doesn't end the new one; its next end does.
+#[tokio::test]
+async fn a_stream_watched_again_outlives_the_last_ones_end() {
+    let mut stopping = Stopping::default();
+    assert!(stopping.until("a").is_none() && !stopping.ended("a"));
+    stopping.stopped("a");
+    stopping.stopped("b");
+    let until = stopping.until("a").expect("just stopped");
+    let (live, received) = tokio::sync::broadcast::channel(4);
+    for key in ["b", "a"] {
+        live.send(Live::StreamEnded {
+            stream_key: key.into(),
+            reason: None,
+        })
+        .expect("heard");
+    }
+    stream_ended(received, "a", until).await;
+    assert!(
+        tokio::time::Instant::now() < until,
+        "it goes on once Discord said so"
+    );
+    assert!(stopping.ended("a"), "the last one's end");
+    assert!(!stopping.ended("a"), "the new one's");
+    assert!(stopping.until("a").is_none() && stopping.until("b").is_some());
+}
+
 /// On a stage, the audience may not speak, nor one invited to until they
 /// say yes; a speaker, and anyone in a voice channel, may.
 #[test]
@@ -27,6 +84,7 @@ fn the_audience_and_the_invited_are_silenced() {
         user_id: "1".into(),
         name: "Me".into(),
         avatar: String::new(),
+        decoration: None,
         muted: false,
         deafened: false,
         server_muted: false,
@@ -53,6 +111,52 @@ fn the_audience_and_the_invited_are_silenced() {
     assert!(silent(&mut snapshot, member(false, Some(1))), "invited");
     assert!(!silent(&mut snapshot, member(false, None)), "a speaker");
     assert!(!silenced(&snapshot, "14", "1"), "elsewhere");
+}
+
+/// A blip of the connection says nothing; one that lasts says the call is
+/// reconnecting, until it's back.
+#[test]
+fn a_lasting_drop_says_the_call_is_reconnecting() {
+    let now = std::time::Instant::now();
+    assert_eq!(connected_phase(None), Phase::Connected);
+    assert_eq!(connected_phase(Some(now)), Phase::Connected);
+    let since = now.checked_sub(RECONNECTING_AFTER).expect("up a second");
+    assert_eq!(connected_phase(Some(since)), Phase::Reconnecting);
+}
+
+/// Back after the gateway dropped, the call asks for its place again only
+/// when Discord doesn't count this session in it.
+#[test]
+fn only_this_session_in_the_channel_is_in_the_call() {
+    let member = |user: &str, elsewhere: bool| backcord_discord::service::VoiceMember {
+        user_id: user.into(),
+        name: "Me".into(),
+        avatar: String::new(),
+        decoration: None,
+        muted: false,
+        deafened: false,
+        server_muted: false,
+        server_deafened: false,
+        streaming: false,
+        video: false,
+        suppressed: false,
+        requested_to_speak: None,
+        elsewhere,
+        tag: None,
+        style: None,
+        color: None,
+    };
+    let mut snapshot = Snapshot::default();
+    assert!(!in_call(&snapshot, "13", "1"), "nobody there");
+    snapshot
+        .voice
+        .insert("13".into(), vec![member("2", false), member("1", true)]);
+    assert!(!in_call(&snapshot, "13", "1"), "the old session's");
+    snapshot
+        .voice
+        .insert("13".into(), vec![member("2", false), member("1", false)]);
+    assert!(in_call(&snapshot, "13", "1"));
+    assert!(!in_call(&snapshot, "14", "1"), "another channel");
 }
 
 /// Held by each test that joins a call in the fake Discord, so one runs at

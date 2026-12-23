@@ -14,6 +14,9 @@ pub struct Cache {
     atlas: Atlas,
     #[cfg(feature = "image")]
     raster: Raster,
+    /// BACKCORD port: large pictures' own textures, a video's frames.
+    #[cfg(feature = "image")]
+    frames: crate::image::frames::Frames,
     #[cfg(feature = "svg")]
     vector: crate::image::vector::Cache,
     #[cfg(all(feature = "image", not(target_arch = "wasm32")))]
@@ -33,6 +36,8 @@ impl Cache {
             Worker::new(device, _queue, backend, layout.clone(), _shell);
 
         Self {
+            #[cfg(feature = "image")]
+            frames: crate::image::frames::Frames::new(backend, layout.clone()),
             atlas: Atlas::new(device, backend, layout),
             #[cfg(feature = "image")]
             raster: Raster {
@@ -240,23 +245,46 @@ impl Cache {
 
         // TODO: Concurrent Wasm support
         if image.len() < MAX_SYNC_SIZE || cfg!(target_arch = "wasm32") {
-            let entry = self.atlas.upload(
+            // BACKCORD port: a large one in a texture of its own, which the
+            // next frame of its size writes over.
+            let own = self.frames.upload(
                 device,
                 encoder,
                 belt,
-                image.width(),
-                image.height(),
+                handle.id(),
+                image.dimensions(),
                 &image,
-            )?;
+            );
+
+            let (entry, bind_group) = match own {
+                Some((entry, bind_group)) => (entry, Some(bind_group)),
+                None => (
+                    self.atlas.upload(
+                        device,
+                        encoder,
+                        belt,
+                        image.width(),
+                        image.height(),
+                        &image,
+                    )?,
+                    None,
+                ),
+            };
 
             *memory = Memory::Device {
                 entry,
-                bind_group: None,
+                bind_group,
                 allocation: None,
             };
 
-            if let Memory::Device { entry, .. } = memory {
-                return Some((entry, self.atlas.bind_group()));
+            if let Memory::Device {
+                entry, bind_group, ..
+            } = memory
+            {
+                return Some((
+                    entry,
+                    bind_group.as_ref().unwrap_or(self.atlas.bind_group()),
+                ));
             }
         }
 
@@ -306,10 +334,15 @@ impl Cache {
         #[cfg(feature = "image")]
         {
             self.receive();
-            self.raster.cache.trim(&mut self.atlas, |_bind_group| {
+            let now = std::time::Instant::now();
+            self.raster.cache.trim(&mut self.atlas, |id, _bind_group| {
+                if self.frames.give_back(id, now) {
+                    return;
+                }
                 #[cfg(not(target_arch = "wasm32"))]
                 self.worker.drop(_bind_group);
             });
+            self.frames.trim(now);
         }
 
         #[cfg(feature = "svg")]
@@ -463,7 +496,11 @@ mod worker {
                 quit: quit_receiver,
             };
 
-            let handle = thread::spawn(move || instance.run());
+            // BACKCORD port: named, so Windows' tools tell which thread it is.
+            let handle = thread::Builder::new()
+                .name("backcord-gpu-images".to_owned())
+                .spawn(move || instance.run())
+                .expect("start the image worker");
 
             Self {
                 jobs: jobs_sender,

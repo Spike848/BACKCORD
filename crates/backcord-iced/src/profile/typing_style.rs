@@ -3,10 +3,10 @@
 //! in one of three ways and a word from Discord's list ("is yapping..."),
 //! which everyone in the chat sees while its owner is the only one typing.
 //!
-//! The emojis are written in a field, up to three: Unicode ones typed or
-//! pasted, Discord's `:shortcode:`s, and custom ones by their `:name:` or
-//! as Discord writes them (`<:name:id>`). The animation takes all three,
-//! as Discord's editor does. Apply hands the style to the core
+//! As in Discord's editor, each emoji is a slot whose press opens the
+//! expression picker, and the emoji picked fills it and every empty slot;
+//! they show as pictures alone, an animated custom one playing. The
+//! animation takes all three. Apply hands the style to the core
 //! (`Action::ChooseTypingStyle`), which keeps it with the profile's other
 //! edits until they're saved; Reset goes back to Discord's own line.
 
@@ -24,24 +24,21 @@ use super::{Event as ProfileEvent, Shown, editor::Event as EditorEvent};
 use crate::{
     app::Message,
     controls::{self, Kind, action, lights, placed},
-    ctx::Cx,
+    ctx::{Cx, Request},
+    elide::elide,
     fonts::{BOLD, SEMIBOLD},
-    form,
     pictures::Icon,
     style::{faded, rounded},
-    widgets::Pic,
+    typing::{EmojiFace, Emojis},
 };
 
 /// The window's most, and the room kept round it in a smaller one.
 const WIDTH: f32 = 520.0;
 const HEIGHT: f32 = 720.0;
 const ROOM: f32 = 32.0;
-/// The emojis' field.
-const FIELD: &str = "typing-style-emojis";
-/// An emoji's slot, and its picture in it and in the preview.
-const SLOT: f32 = 56.0;
-const SLOT_EMOJI: u32 = 32;
-const PREVIEW_EMOJI: u32 = 20;
+/// An emoji's slot and its picture in it, as large as Discord's.
+const SLOT: f32 = 40.0;
+const SLOT_EMOJI: u32 = 24;
 /// The emojis Surprise Me draws from.
 const SURPRISE: [&str; 16] = [
     "🔥", "✨", "💬", "⌨️", "🐱", "🐶", "🌸", "🎉", "💜", "🌈", "⭐", "🍕", "👀", "💭", "🎵", "🦋",
@@ -51,10 +48,10 @@ const SURPRISE: [&str; 16] = [
 pub enum Event {
     Open,
     Close,
-    /// The emojis' field as written.
-    Emojis(String),
-    /// An emoji the expression picker gave, as the composer writes it,
-    /// added to the field.
+    /// A slot pressed: the expression picker opens for it.
+    Slot(usize),
+    /// An emoji the expression picker gave, as the composer writes it, for
+    /// the slot last pressed.
     Picked(String),
     Animation(TypingAnimation),
     /// A word of Discord's list, by its place.
@@ -74,30 +71,20 @@ fn message(event: Event) -> Message {
     Message::Profile(ProfileEvent::Editor(EditorEvent::Typing(event)))
 }
 
-/// One of the emojis chosen: as Discord keeps it, as the field writes it,
-/// and a custom one's picture.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Chosen {
-    pub emoji: TypingEmoji,
-    pub label: String,
-    picture: Option<String>,
-}
-
 /// The window while it's open: the style as chosen, and how it opened.
 pub struct Window {
     start: Option<TypingStyle>,
-    /// The emojis' field as written, and the emojis read from it.
-    pub field: String,
-    pub emojis: Vec<Chosen>,
+    pub emojis: Vec<TypingEmoji>,
+    /// The slot the emoji picked goes in.
+    slot: usize,
     pub animation: TypingAnimation,
     /// An index into Discord's words; 0 is its plain "typing".
     pub suggestion: u16,
 }
 
 impl Window {
-    /// On the style as it stands, its custom emojis named as `custom` has
-    /// them.
-    pub fn new(style: Option<TypingStyle>, custom: &[CustomEmoji]) -> Self {
+    /// On the style as it stands.
+    pub fn new(style: Option<TypingStyle>) -> Self {
         // An animation without the three emojis shows none, so it starts as
         // none and opening the window changes nothing.
         let start = style.filter(|style| !style.is_empty()).map(|mut style| {
@@ -105,14 +92,12 @@ impl Window {
             style.animation = style.shown_animation();
             style
         });
-        let emojis: Vec<Chosen> = start
-            .iter()
-            .flat_map(|style| &style.emojis)
-            .map(|emoji| chosen(emoji, custom))
-            .collect();
         Self {
-            field: written(&emojis),
-            emojis,
+            emojis: start
+                .as_ref()
+                .map(|style| style.emojis.clone())
+                .unwrap_or_default(),
+            slot: 0,
             animation: start
                 .as_ref()
                 .map_or(TypingAnimation::None, |style| style.animation),
@@ -125,11 +110,7 @@ impl Window {
     /// The emojis move only when all three are there.
     pub fn style(&self) -> Option<TypingStyle> {
         let style = TypingStyle {
-            emojis: self
-                .emojis
-                .iter()
-                .map(|chosen| chosen.emoji.clone())
-                .collect(),
+            emojis: self.emojis.clone(),
             animation: if self.animates() {
                 self.animation
             } else {
@@ -160,13 +141,13 @@ impl Window {
 
     fn update(&mut self, event: Event, custom: &[CustomEmoji]) {
         match event {
-            Event::Emojis(field) => {
-                self.emojis = read_emojis(&field, custom);
-                self.field = field;
-            }
-            Event::Picked(emoji) => {
-                let field = format!("{}{emoji}", self.field);
-                self.update(Event::Emojis(field), custom);
+            Event::Slot(at) => self.slot = at.min(EMOJIS - 1),
+            // It fills the slot pressed and every empty one, as Discord's.
+            Event::Picked(text) => {
+                if let Some(emoji) = read_emoji(&text, custom) {
+                    self.emojis.resize(EMOJIS, emoji.clone());
+                    self.emojis[self.slot] = emoji;
+                }
             }
             Event::Animation(animation) => self.animation = animation,
             Event::Word(word) => {
@@ -187,15 +168,13 @@ impl Window {
                     third = (third + 1) % count;
                 }
                 self.emojis = [first, second, third]
-                    .map(|at| chosen(&TypingEmoji::Unicode(SURPRISE[at].to_owned()), custom))
+                    .map(|at| TypingEmoji::Unicode(SURPRISE[at].to_owned()))
                     .to_vec();
-                self.field = written(&self.emojis);
                 self.animation = TypingAnimation::ALL[1 + (tick / 11) % 3];
                 self.suggestion = (1 + (tick / 13) % (SUGGESTIONS.len() - 1)) as u16;
             }
             Event::Reset => {
                 self.emojis.clear();
-                self.field.clear();
                 self.animation = TypingAnimation::None;
                 self.suggestion = 0;
             }
@@ -204,128 +183,78 @@ impl Window {
     }
 }
 
-/// An emoji as the window shows it: a custom one by its `:name:` when
-/// `custom` knows it, else as Discord writes it.
-fn chosen(emoji: &TypingEmoji, custom: &[CustomEmoji]) -> Chosen {
-    match emoji {
-        TypingEmoji::Unicode(text) => Chosen {
-            emoji: emoji.clone(),
-            label: text.clone(),
-            picture: None,
-        },
-        TypingEmoji::Custom { id, animated } => {
-            let known = custom.iter().find(|known| known.id == *id);
-            Chosen {
-                emoji: emoji.clone(),
-                label: known.map_or_else(
-                    || format!("<{}:emoji:{id}>", if *animated { "a" } else { "" }),
-                    |known| known.text.clone(),
-                ),
-                picture: known
-                    .map(|known| known.picture.clone())
-                    .filter(|picture| !picture.is_empty())
-                    .or_else(|| backcord_core::discord::emoji_picture(id)),
+/// The addresses of the custom emojis the tile and the open window show.
+pub(super) fn pictures(style: Option<&TypingStyle>, window: Option<&Window>) -> Vec<String> {
+    let kept: &[TypingEmoji] = style.map_or(&[], TypingStyle::shown_emojis);
+    let written: &[TypingEmoji] = window.map_or(&[], |window| &window.emojis);
+    kept.iter()
+        .chain(written)
+        .filter_map(|emoji| match emoji {
+            TypingEmoji::Custom { id, animated } => {
+                backcord_core::discord::custom_emoji_picture(id, *animated)
             }
-        }
-    }
+            TypingEmoji::Unicode(_) => None,
+        })
+        .collect()
 }
 
-/// The emojis as the field writes them, a space between.
-fn written(emojis: &[Chosen]) -> String {
-    emojis
-        .iter()
-        .map(|chosen| chosen.label.as_str())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// The first three emojis written in `text`: Unicode ones, Discord's
-/// `:shortcode:`s, custom ones by their `:name:` as `custom` has them or
-/// as Discord writes them (`<:name:id>`, `<a:name:id>`). What's none of
-/// them is passed over.
-pub fn read_emojis(text: &str, custom: &[CustomEmoji]) -> Vec<Chosen> {
-    let mut found = Vec::new();
-    let mut rest = text;
-    while let Some(first) = rest.chars().next() {
-        if found.len() == EMOJIS {
-            break;
-        }
-        match discord_form(rest)
+/// The first emoji written in `text`: a Unicode one, Discord's
+/// `:shortcode:`, a custom one by its `:name:` as `custom` has it or as
+/// Discord writes it (`<:name:id>`, `<a:name:id>`).
+fn read_emoji(text: &str, custom: &[CustomEmoji]) -> Option<TypingEmoji> {
+    text.char_indices().find_map(|(at, _)| {
+        let rest = &text[at..];
+        discord_form(rest)
             .or_else(|| named(rest, custom))
             .or_else(|| unicode(rest))
-        {
-            Some((emoji, used)) => {
-                found.push(chosen(&emoji, custom));
-                rest = &rest[used..];
-            }
-            None => rest = &rest[first.len_utf8()..],
-        }
-    }
-    found
+    })
 }
 
-/// A custom emoji as Discord writes it, and how much of `text` it took.
-fn discord_form(text: &str) -> Option<(TypingEmoji, usize)> {
-    let body = text.strip_prefix('<')?;
-    let close = body.find('>')?;
-    let inner = &body[..close];
+/// The custom emoji `text` starts with, as Discord writes it.
+fn discord_form(text: &str) -> Option<TypingEmoji> {
+    let (inner, _) = text.strip_prefix('<')?.split_once('>')?;
     let (animated, inner) = match inner.strip_prefix("a:") {
         Some(inner) => (true, inner),
         None => (false, inner.strip_prefix(':')?),
     };
     let (_, id) = inner.split_once(':')?;
-    if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    Some((
-        TypingEmoji::Custom {
-            id: id.to_owned(),
-            animated,
-        },
-        close + 2,
-    ))
+    let digits = !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit());
+    digits.then(|| TypingEmoji::Custom {
+        id: id.to_owned(),
+        animated,
+    })
 }
 
-/// A `:name:`: a custom emoji `custom` has, else Discord's shortcode of a
-/// Unicode one.
-fn named(text: &str, custom: &[CustomEmoji]) -> Option<(TypingEmoji, usize)> {
-    let body = text.strip_prefix(':')?;
-    let close = body.find(':')?;
-    let name = &body[..close];
+/// The `:name:` `text` starts with: a custom emoji `custom` has, else
+/// Discord's shortcode of a Unicode one.
+fn named(text: &str, custom: &[CustomEmoji]) -> Option<TypingEmoji> {
+    let (name, _) = text.strip_prefix(':')?.split_once(':')?;
     if name.is_empty() || name.contains(char::is_whitespace) {
         return None;
     }
-    let used = close + 2;
-    let key = format!(":{name}:");
-    if let Some(known) = custom.iter().find(|known| known.text == key) {
-        return Some((
-            TypingEmoji::Custom {
-                id: known.id.clone(),
-                animated: known.animated,
-            },
-            used,
-        ));
+    let known = custom
+        .iter()
+        .find(|known| known.text.trim_matches(':') == name);
+    if let Some(known) = known {
+        return Some(TypingEmoji::Custom {
+            id: known.id.clone(),
+            animated: known.animated,
+        });
     }
     let emoji = emojis::get_by_shortcode(name)?;
-    Some((TypingEmoji::Unicode(emoji.as_str().to_owned()), used))
+    Some(TypingEmoji::Unicode(emoji.as_str().to_owned()))
 }
 
 /// The longest Unicode emoji `text` starts with: a sequence joined or
 /// toned whole.
-fn unicode(text: &str) -> Option<(TypingEmoji, usize)> {
+fn unicode(text: &str) -> Option<TypingEmoji> {
     // The longest first: the 16th letter's end, then back towards one.
-    let last = text
-        .char_indices()
-        .nth(15)
-        .map_or(text.len(), |(at, letter)| at + letter.len_utf8());
-    text[..last]
-        .char_indices()
-        .map(|(at, letter)| at + letter.len_utf8())
+    let last = text.char_indices().nth(16).map_or(text.len(), |(at, _)| at);
+    (1..=last)
         .rev()
-        .find_map(|end| {
-            emojis::get(&text[..end])
-                .map(|emoji| (TypingEmoji::Unicode(emoji.as_str().to_owned()), end))
-        })
+        .filter(|end| text.is_char_boundary(*end))
+        .find_map(|end| emojis::get(&text[..end]))
+        .map(|emoji| TypingEmoji::Unicode(emoji.as_str().to_owned()))
 }
 
 /// What's done in the window, which opens over `editor`.
@@ -334,17 +263,9 @@ pub(super) fn update(
     event: Event,
     cx: &mut Cx<'_>,
 ) -> Task<Message> {
-    // An emoji picked joins what the field has.
-    let event = match event {
-        Event::Picked(emoji) => match &editor.typing {
-            Some(window) => Event::Emojis(format!("{}{emoji}", window.field)),
-            None => return Task::none(),
-        },
-        event => event,
-    };
     // The custom emoji to name, only where they're read.
     let custom: Vec<CustomEmoji> = match event {
-        Event::Open | Event::Emojis(_) | Event::Surprise => cx
+        Event::Picked(_) => cx
             .client
             .app
             .emoji_sets()
@@ -365,8 +286,15 @@ pub(super) fn update(
                 return Task::none();
             };
             editor.stop_editing();
-            editor.typing = Some(Window::new(start, &custom));
+            editor.typing = Some(Window::new(start));
+            cx.request(Request::Ask);
             return iced::widget::operation::focus(crate::app::NOBODY);
+        }
+        Event::Slot(_) => {
+            if let Some(window) = &mut editor.typing {
+                window.update(event, &custom);
+                return Task::done(Message::Format(crate::format::Event::TypingEmoji));
+            }
         }
         Event::Close => editor.typing = None,
         Event::Apply => {
@@ -377,6 +305,8 @@ pub(super) fn update(
         event => {
             if let Some(window) = &mut editor.typing {
                 window.update(event, &custom);
+                // An emoji picked has a picture to come.
+                cx.request(Request::Ask);
             }
         }
     }
@@ -400,45 +330,18 @@ pub(super) fn tile_face<'a>(
         .padding([0, 10])
         .align_y(Alignment::Center);
     if let Some(style) = style {
-        let shown: Vec<Chosen> = style
-            .shown_emojis()
-            .iter()
-            .map(|emoji| chosen(emoji, &[]))
-            .collect();
-        line = line.push(emoji_line(ctx, &shown, style.shown_animation()));
+        line = line.push(Emojis::new(
+            ctx,
+            style.shown_emojis(),
+            style.shown_animation(),
+        ));
     }
     let word = style.map_or(SUGGESTIONS[0], TypingStyle::word);
     line.push(
-        text(said(name, word))
-            .size(14)
-            .color(ctx.look.theme.text)
-            .wrapping(text::Wrapping::None),
+        container(elide(said(name, word)).size(14).color(ctx.look.theme.text))
+            .width(Length::Shrink),
     )
     .into()
-}
-
-/// The three emojis moving as the chat will show them, once all three have
-/// pictures; until then each as it stands, a custom one by its name.
-fn emoji_line<'a>(
-    ctx: crate::ctx::Ctx<'a>,
-    emojis: &[Chosen],
-    animation: TypingAnimation,
-) -> Element<'a, Message> {
-    let pictures: Option<Vec<_>> = emojis
-        .iter()
-        .map(|chosen| emoji_handle(ctx, chosen, PREVIEW_EMOJI * 2))
-        .collect();
-    match pictures {
-        Some(pictures) if !pictures.is_empty() => {
-            crate::typing::Emojis::animated(pictures, animation, ctx.plays)
-        }
-        _ => row(emojis
-            .iter()
-            .map(|chosen| emoji_face(ctx, chosen, PREVIEW_EMOJI)))
-        .spacing(4)
-        .align_y(Alignment::Center)
-        .into(),
-    }
 }
 
 /// An animation's name as Discord's picker gives it. "Wave" alone is
@@ -462,37 +365,6 @@ fn animation_name(animation: TypingAnimation) -> &'static str {
 /// ("si sta sfogando"), so the whole line is translated.
 fn said(name: &str, word: &str) -> String {
     backcord_iced_kit::i18n::t(format!("{name} is {word}..."))
-}
-
-/// An emoji's picture at `size`: Twemoji's, or a custom one's once it has
-/// come.
-fn emoji_handle(
-    ctx: crate::ctx::Ctx<'_>,
-    chosen: &Chosen,
-    size: u32,
-) -> Option<iced::advanced::image::Handle> {
-    match &chosen.emoji {
-        TypingEmoji::Unicode(key) => {
-            emojis::get(key).and_then(|emoji| ctx.emoji_picture(emoji.as_str(), size))
-        }
-        TypingEmoji::Custom { .. } => chosen
-            .picture
-            .as_deref()
-            .and_then(|url| ctx.picture(url, size, size, false)),
-    }
-}
-
-/// An emoji's picture at `size`: Twemoji's, or a custom one's once it has
-/// come; else its text.
-fn emoji_face<'a>(ctx: crate::ctx::Ctx<'a>, chosen: &Chosen, size: u32) -> Element<'a, Message> {
-    match emoji_handle(ctx, chosen, size) {
-        Some(handle) => Pic::square(handle, size as f32).into(),
-        None => text(chosen.label.clone())
-            .size(size as f32 * 0.8)
-            .color(ctx.look.theme.text)
-            .wrapping(text::Wrapping::None)
-            .into(),
-    }
 }
 
 /// A choice of the animation's or the words': raised, lit under the
@@ -553,7 +425,7 @@ pub(super) fn typing_style_view<'a>(
     let name = shown.look.profile().name.clone();
     let mut line = row![].spacing(4).align_y(Alignment::Center);
     if window.animates() {
-        line = line.push(emoji_line(ctx, &window.emojis, window.animation));
+        line = line.push(Emojis::new(ctx, &window.emojis, window.animation));
     }
     line = line.push(text(said(&name, window.word())).size(14).color(theme.text));
     let sunken = theme.sunken;
@@ -561,36 +433,25 @@ pub(super) fn typing_style_view<'a>(
         .padding([10, 12])
         .width(Length::Fill)
         .style(move |_| rounded(sunken, 8));
-    // The three slots, filled from the left.
-    let line_colour = theme.line;
+    // The three slots, each its emoji or a muted face, which opens the
+    // expression picker for it.
     let slots = row((0..EMOJIS).map(|at| -> Element<'a, Message> {
-        let face = window.emojis.get(at).map_or_else(
-            || Space::new().into(),
-            |chosen| emoji_face(ctx, chosen, SLOT_EMOJI),
-        );
-        container(face)
-            .center(SLOT)
-            .style(move |_| crate::style::outlined(sunken, line_colour, 12.0))
-            .into()
+        let face: Element<'a, Message> = match window.emojis.get(at) {
+            Some(emoji) => EmojiFace::new(ctx, emoji, SLOT_EMOJI).view(SLOT_EMOJI as f32),
+            None => ctx.look.glyph(Icon::Smile, 24, theme.muted).into(),
+        };
+        iced::widget::tooltip(
+            button(container(face).center(SLOT))
+                .padding(0)
+                .on_press(message(Event::Slot(at)))
+                .style(controls::lit_style(Some(theme.raised), theme.hover, 8.0)),
+            controls::tip(theme, backcord_iced_kit::i18n::tr("Add an emoji")),
+            iced::widget::tooltip::Position::Top,
+        )
+        .gap(6)
+        .into()
     }))
     .spacing(8);
-    let field = form::field(
-        theme,
-        FIELD,
-        backcord_iced_kit::i18n::tr("Up to 3 emojis, or a custom one's :name:"),
-        &window.field,
-    )
-    .on_input(|field| message(Event::Emojis(field)));
-    // Discord's expression picker beside it, as the bio's has.
-    let pick = crate::composer::composer_button(
-        ctx,
-        crate::pictures::Icon::Smile,
-        backcord_iced_kit::i18n::tr("Add an emoji"),
-        20,
-        theme.secondary,
-        Some(Message::Format(crate::format::Event::TypingEmoji)),
-    );
-    let field = row![field, pick].spacing(8).align_y(Alignment::Center);
     let animations = row(
         TypingAnimation::ALL.map(|animation| -> Element<'a, Message> {
             chip(
@@ -629,7 +490,6 @@ pub(super) fn typing_style_view<'a>(
             "Select 3 emojis to replace the dots."
         )),
         slots,
-        field,
         label(backcord_iced_kit::i18n::tr("Animation")),
         animations,
     ]
@@ -698,6 +558,8 @@ pub(super) fn typing_style_view<'a>(
     };
     let backdrop = mouse_area(
         container(Space::new())
+            // Tab stays in the window over it (`app::focus`).
+            .id(iced::widget::Id::new(controls::DIMMED))
             .width(Length::Fill)
             .height(Length::Fill)
             .style(move |_| crate::style::fill(dim)),
@@ -724,55 +586,51 @@ mod tests {
     }
 
     #[test]
-    fn the_field_reads_unicode_shortcodes_and_custom_emojis_three_at_most() {
-        let read = read_emojis("🔥 :sparkles: :blob: <:cat:99> 💬", &custom());
-        assert_eq!(
-            read.iter()
-                .map(|chosen| chosen.emoji.clone())
-                .collect::<Vec<_>>(),
-            [
-                TypingEmoji::Unicode("🔥".into()),
-                TypingEmoji::Unicode("✨".into()),
-                TypingEmoji::Custom {
-                    id: "1400000000000000001".into(),
-                    animated: true
-                },
-            ]
-        );
-        let read = read_emojis("<a:cat:99>👍🏽x", &[]);
-        assert_eq!(
-            read.iter()
-                .map(|chosen| chosen.emoji.clone())
-                .collect::<Vec<_>>(),
-            [
-                TypingEmoji::Custom {
-                    id: "99".into(),
-                    animated: true
-                },
-                TypingEmoji::Unicode("👍🏽".into()),
-            ],
-            "a toned emoji whole, what isn't one passed over"
-        );
+    fn what_the_picker_gives_reads_as_unicode_shortcodes_and_custom_emojis() {
+        let reads = |text: &str| read_emoji(text, &custom());
+        let unicode = |emoji: &str| Some(TypingEmoji::Unicode(emoji.into()));
+        let blob = |id: &str, animated| {
+            Some(TypingEmoji::Custom {
+                id: id.into(),
+                animated,
+            })
+        };
+        assert_eq!(reads("🔥 "), unicode("🔥"));
+        assert_eq!(reads(":sparkles:"), unicode("✨"));
+        assert_eq!(reads("👍🏽x"), unicode("👍🏽"), "a toned emoji whole");
+        assert_eq!(reads(" :blob:"), blob("1400000000000000001", true));
+        assert_eq!(reads("<:cat:99>"), blob("99", false));
+        assert_eq!(reads("<a:cat:99>"), blob("99", true));
+        assert_eq!(reads("no emoji"), None);
     }
 
     #[test]
-    fn the_animation_takes_three_emojis_and_reset_is_discords_own_line() {
-        let mut window = Window::new(None, &[]);
+    fn an_emoji_picked_fills_its_slot_and_the_empty_ones() {
+        let fire = TypingEmoji::Unicode("🔥".into());
+        let mut window = Window::new(None);
         assert!(!window.changed());
-        window.update(Event::Emojis("🔥✨".into()), &[]);
         window.update(Event::Animation(TypingAnimation::Pulse), &[]);
         window.update(Event::Word(1), &[]);
         let style = window.style().expect("a style");
         assert_eq!(
             style.animation,
             TypingAnimation::None,
-            "two emojis don't move"
+            "nothing moves without emojis"
         );
         assert_eq!(style.word(), "yapping");
-        window.update(Event::Emojis("🔥✨💬".into()), &[]);
+        window.update(Event::Slot(1), &[]);
+        window.update(Event::Picked("🔥".into()), &[]);
+        assert_eq!(window.emojis, vec![fire.clone(); EMOJIS]);
         assert_eq!(
             window.style().map(|style| style.animation),
             Some(TypingAnimation::Pulse)
+        );
+        window.update(Event::Slot(2), &[]);
+        window.update(Event::Picked("✨".into()), &[]);
+        assert_eq!(
+            window.emojis,
+            [fire.clone(), fire, TypingEmoji::Unicode("✨".into())],
+            "the others stay once full"
         );
         window.update(Event::Reset, &[]);
         assert_eq!(window.style(), None);
@@ -781,22 +639,17 @@ mod tests {
 
     #[test]
     fn surprise_me_draws_three_emojis_a_motion_and_a_word() {
-        let mut window = Window::new(None, &[]);
+        let mut window = Window::new(None);
         window.update(Event::Surprise, &[]);
         let style = window.style().expect("a style");
         assert_eq!(style.emojis.len(), EMOJIS);
         assert_ne!(style.animation, TypingAnimation::None);
         assert!((1..SUGGESTIONS.len()).contains(&usize::from(style.suggestion)));
-        assert_eq!(
-            read_emojis(&window.field, &[]).len(),
-            EMOJIS,
-            "the field writes them"
-        );
         assert!(window.changed());
     }
 
     #[test]
-    fn a_saved_style_opens_unchanged_its_custom_emoji_by_name() {
+    fn a_saved_style_opens_unchanged_and_asks_for_its_custom_emojis() {
         let saved = TypingStyle {
             emojis: vec![
                 TypingEmoji::Custom {
@@ -812,14 +665,15 @@ mod tests {
             animation: TypingAnimation::Ring,
             suggestion: 3,
         };
-        let window = Window::new(Some(saved.clone()), &custom());
-        assert_eq!(window.field, ":blob: 🔥 <:emoji:7>");
+        let window = Window::new(Some(saved.clone()));
+        assert_eq!(
+            pictures(None, Some(&window)),
+            [("1400000000000000001", true), ("7", false)].map(|(id, animated)| {
+                backcord_core::discord::custom_emoji_picture(id, animated).expect("an address")
+            }),
+            "the animated one's moving picture"
+        );
         assert_eq!(window.style(), Some(saved));
         assert!(!window.changed());
-        assert_eq!(
-            read_emojis(&window.field, &custom()).len(),
-            3,
-            "it reads back"
-        );
     }
 }

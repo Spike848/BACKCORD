@@ -54,7 +54,7 @@ pub fn exported(message: &ChatMessage, link: Option<String>) -> String {
         writeln!(out, "Reply to: {} — {}", reply.author, reply.body).ok();
     }
     out.push('\n');
-    out.push_str(&message.body);
+    out.push_str(&message.as_text());
     out.push('\n');
     if !message.attachments.is_empty() {
         out.push_str("\nAttachments:\n");

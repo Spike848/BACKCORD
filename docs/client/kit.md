@@ -28,7 +28,9 @@ generic over the message it sends (`controls::action`,
 and the app uses them with its one `Message`, so nothing is mapped:
 
 - `controls::action`: the button of dialogs and forms, by kind: primary,
-  plain, ghost, danger.
+  plain, ghost, danger. Its ground fades to the lit one under the pointer
+  and a press shows (`widgets::motion::lit`); a strong colour its words
+  wouldn't read on is deepened (`theme::faces`).
 - `controls::field`: the single-line field, by any id;
   `controls::field_style` its look on a ground of the caller's (a colour
   code's field gone red, a name that shows its ground only when lit).
@@ -38,7 +40,8 @@ and the app uses them with its one `Message`, so nothing is mapped:
   that takes a click outside it, clear or dimmed (dialogs by 60%,
   settings cards by 70%, dialogs over them by 67%).
 - `controls::lit_style`: a button with no face, or a fixed one, lit under
-  the pointer: icon buttons, list rows, pills; `controls::outlined_lit_style`
+  the pointer: icon buttons, list rows, pills (`pressed_style` with a
+  shade of its own while held); `controls::outlined_lit_style`
   a card that's a button, in a 1 px edge that may light too;
   `controls::ink_style` a button that is only its text, brightening under
   the pointer.
@@ -91,7 +94,8 @@ and the app uses them with its one `Message`, so nothing is mapped:
   is where it shows.
 - `menus.rs`: a menu taller than the window scrolls, at most the window's
   height less a margin each side, and `Place` keeps one below the pointer,
-  above it, or else pinned to the window's foot.
+  above it, or else pinned to the window's foot. The arrow keys scroll
+  it, and a submenu, to the row they light.
 - `dialog::dialog`: the frame of every dialog over the dimmed window;
   `dialog::panel` a dialog of a width (and height) of its own on the
   chat's ground, as Roles' questions and Add members are, a click on the
@@ -109,7 +113,9 @@ and the app uses them with its one `Message`, so nothing is mapped:
   scrollable takes the wheel's events a `Claim` round what it holds
   marks as nobody's, and moves the scrollable on the window's frames
   through an operation (`scroll_by`), so the scrollable's own reports go
-  on as they did; `swipe` is a touchpad's move for tests.
+  on as they did; `swipe` is a touchpad's move for tests. The bar lies over
+  what the list holds, so a list whose rows reach its right edge keeps
+  12 px there.
 - `widgets::Autoscroll`: round the whole window, a middle click's
   autoscroll of the list under it (see Autoscroll in
   [the window](window.md#the-window-and-the-desktop)).
@@ -146,6 +152,13 @@ and the app uses them with its one `Message`, so nothing is mapped:
   `shade` draws a dark copy a pixel down and right under it, as the call
   tiles' names have; `glow` faint copies round it in its colour, as the
   call's status has with Themes' Neon icons and text.
+- `Piece::elided`: the same cut for a line with styles or pictures in it.
+  A line people wrote goes through it, never through plain text, so no
+  `<:name:id>` or `**` shows: `Ctx::body_line` draws a line that
+  `markdown::one_line` laid out (a topic, a voice channel's status), and
+  `Ctx::inline_emoji_line` plain words with their custom emoji (a reply's
+  quote, a forum post's or thread's card, Message Peek, a topic in Browse
+  Channels). Their emoji must be among those `pictures_shown` wants.
 - `controls::tip` and `tip_style`: the tooltip.
 - `info_cards::frame`: a card over the window at what was clicked (the
   role's, a mutual server's), on its ground with the edge and the raised
@@ -195,6 +208,9 @@ and the app uses them with its one `Message`, so nothing is mapped:
   selectable pieces (`piece::Piece`), which send the link and
   selection messages they're made with; `Ctx::body_view_of` names the
   item text in no timeline (a bio) selects by.
+- `tag_badges.rs`: a server tag's badges, the client's own drawings, in any
+  two colours at any size, each made once (`picture`), and the colours
+  each has of its own (`own_colours`).
 - `style.rs`: container grounds (`fill`, `rounded`, `corners`, and
   `outlined` in a 1 px `edge`), `round` (a border that only rounds its
   corners, for a button's, a field's or a quad's style), a raised panel
@@ -215,7 +231,8 @@ and the app uses them with its one `Message`, so nothing is mapped:
   `Anchor::Span` under a button or above it) and `Above`, `PlateRow`, `Watch`, `RightPress` and
   `Holds` (a child that keeps the pointer's moves over it from what it floats over; `Rows`
   hands events to its last row first, as a stack does), and `Settle` (a
-  scrollable whose scroll reports go on only when they matter).
+  scrollable whose scroll reports go on only when they matter; with
+  `Settle::with`, what its rows say of the pointer waits until it's still).
 - `widgets::flames::flames`: a button in pixel-art fire (Themes' Flaming
   buttons), a "Doom fire" round a cracked and worn ground, its `Flame`
   saying its `Tone` (rest, on, danger), whether it moves, its corners and
@@ -223,10 +240,13 @@ and the app uses them with its one `Message`, so nothing is mapped:
   `flames::ground` its icon's and its ground's colours.
 - `widgets::gauge` and `widgets::live_text`: a box painted from what it
   reads as it's drawn (a meter) and a line of text read so (a clock),
-  each drawn again every so often while it shows, with no message.
+  each drawn again every so often while it's in view, with no message.
   `Rows::measured` lays rows out at their content's height and hands the
   heights that differ to the app with no message, apart from those below
-  the view of someone reading earlier messages. `Corner` holds a bar at a
+  the view of someone reading earlier messages. `Rows::push_gliding` and
+  `Rows::since` slide rows to their places over `GLIDE`, each run that
+  comes or goes cut to the room between the rows around it, those leaving
+  taking no events; `Look::chevron` is what folds' chevron, which turns. `Corner` holds a bar at a
   row's top right over its edge, `Fold` cuts a long child with a link
   under it, and `Scrub` says where along it it's pressed and dragged.
   A widget around one child is a `Wrap` with its `Hooks`, which say only
@@ -267,12 +287,55 @@ and the app uses them with its one `Message`, so nothing is mapped:
   by the renderer from the one already loaded, which says the wheel's
   notches, a click and where a drag left it; `held_pan` keeps it against
   the box's edges.
+- `widgets::press`: the keyboard's hold on a control, ringed while Tab is on
+  it (see [the structure](structure.md)); `press::key_button` for a plain
+  button.
 - `controls::round_button`, `call_button` and `dock_button`: the call's
   round controls, the DM call's answer buttons and the dock's buttons;
-  `controls::live_pill` LIVE; `controls::Slider` a volume slider;
+  `controls::live_pill` LIVE; `controls::Slider` a volume slider,
+  whose track and typed field are `widgets::level`'s: the handle's middle
+  goes under the pointer and over the 100% mark, `on_release` and `typed`
+  are sent once when it's left there (a release waits for the view with
+  the last move), `resets` is what a double or a right click puts back,
+  and `wheels` lets the wheel turn it without Ctrl;
   `controls::heading` a popup's heading; `controls::choices` a row of
-  choices, one picked; `controls::Check` and `Look::checkbox` a menu row's
+  choices, one picked, whose ground slides to the next one picked
+  (`widgets::motion::thumb`); `controls::Check` and `Look::checkbox` a menu row's
   tick or checkbox, and `Item::subtitle` a second line under its label.
+- `widgets::skeleton`: `bone`, the shape of a picture or a line of words
+  on its way, and `face_row`, a face with lines beside it: for a list
+  that loads, in place of a blank or a spinner (messages, a profile's
+  tabs, the member list). A soft light passes over the bones while they're
+  in view, for 20 seconds at most; with Reduce motion they're still.
+- `form::coming`: what a list or a card shows while it loads, its words over
+  the shapes of a few rows.
+- `widgets::rail_motion`: the server rail's springs: `drift` (a row to its
+  place, or carried by the pointer), `Tile` (hover, press, the open one's
+  ring), `stretch` (a folder's ground) and `bounce` (a badge);
+  `marquee::edge_scroll` scrolls a list something is carried over.
+- `widgets::motion::arrive`: a card that slides in from the right, and back
+  out once let go of, as in-app notifications do.
+- `widgets::come`: how things come in with Phoenix animations: `Arrivals`
+  a card's parts one after the other, `reveal` a picture over its
+  placeholder, `enters` and `appear` something new, `tint` a card's ground
+  changing, `swell` a tile growing under the pointer.
+- `renderer::faded`: draws a group at part of its alpha. Where two things
+  lie over each other the lower shows through while it fades, words with
+  colours of their own don't fade on the GPU, and meshes never do.
+- `widgets::motion::pop` and `enter`: a menu opening and a page coming in
+  place of another, unless Animate menus and pages is off.
+- `widgets::ghost`: how things go with Phoenix animations. `leaves` keeps
+  its child's last drawing (`renderer::record`), and `host`, once round the
+  window's content, plays it back fading (`renderer::replay`) for the
+  moment after the view no longer has it; `swap` fades the one before in a
+  place under the next; `place` marks a picture the viewer goes back to;
+  `tip` pops a tooltip, which `controls::tip` already does.
+- `style::good`: the colour of what's well (online, allowed, connected): the
+  theme's `live`, orange in BACKDOOR, or Discord's green where `live` is
+  another red or a pink. `style::green`: a green that's the same in every
+  other theme, orange in BACKDOOR too.
+- `style::seen`: a colour that's the same in every theme, deepened on a light
+  one as far as it needs to read.
 - `widgets::Hover`: a layer shown over its child only under the pointer.
 - `widgets::Selectable`: text that selects on its own, as a read-only
   field does (a profile's name and username): a press and drag select,
@@ -304,7 +367,8 @@ and the app uses them with its one `Message`, so nothing is mapped:
   control does, under it), `rule`, `group` and `page` (the spacing of
   each), `buttons`, `beside` (a stretched thing and one at its end) and
   `halves` (two equal columns); `Switch` (a label, what it does, the
-  `toggle` at the row's end, the whole row a click; without a message
+  `toggle` at the row's end, its knob sliding over as it's turned, the
+  whole row a click; without a message
   greyed, with a lock saying why), `Dropdown` (the chosen option in a box,
   its options in a list under it that its owner opens and closes),
   `readout` (a value set elsewhere in a sunken box), `capture` (a key's
@@ -322,13 +386,15 @@ and the app uses them with its one `Message`, so nothing is mapped:
   wrong on a form or a dialog, in the danger's ink; `Dropdown::enabled`
   greys a dropdown and `Dropdown::height` sets its box's. `options` is a
   list of radio choices (`Choice`: a title in its own colour, what it
-  means, greyed when not offered), one chosen. `tri_state` is Discord's
+  means, greyed when not offered), one chosen. `headline`, `label` and
+  `divided` are a server settings page's title, a setting's name and the
+  lines between its parts, in Discord's sizes. `tri_state` is Discord's
   three-way choice of a permission (`Tri`: deny, pass to the roles,
   allow; the chosen one filled red, grey or green), and `tri_line` a
   permission's row of it: the title (dimmed, with a lock saying why, when
   it can't change), the choice at its end, what it means, and a line.
 - `server_settings::moderation::pager`: Previous, "Page 2 of 3" (or "2 of
-  3") and Next, for Bans' and Members' footers.
+  3") and Next, for Bans' footer.
 - `sheet.rs`: the settings frame of a server's and a channel's settings
   (`Sheet`: the pages' column of `Nav` rows, the page, the close button,
   the bar over the page's foot, a page that fills its height for a list

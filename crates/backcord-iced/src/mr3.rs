@@ -59,6 +59,8 @@ pub enum Event {
     },
     Nudge(String),
     Classic(bool),
+    /// One of its sections, by its key, folded shut or opened.
+    Fold(String, bool),
     /// The window's place as a shake starts, and each step of it.
     ShakeFrom(Option<Point>),
     Shake(u8, Point),
@@ -215,6 +217,19 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 plugins::MSN_CLASSIC.to_owned(),
                 if classic { "on".into() } else { String::new() },
             );
+            plugins::keep_text(app.client.root(), &app.layout.prefs);
+            app.sync()
+        }
+        Event::Fold(section, shut) => {
+            let kept = mr3_msn::fold(
+                plugins::text_of(&app.layout.prefs, plugins::MSN_FOLDS),
+                &section,
+                shut,
+            );
+            app.layout
+                .prefs
+                .mr3_text
+                .insert(plugins::MSN_FOLDS.to_owned(), kept);
             plugins::keep_text(app.client.root(), &app.layout.prefs);
             app.sync()
         }

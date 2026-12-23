@@ -263,13 +263,13 @@ impl Application {
             quote: match messages.as_slice() {
                 [message] => match message.attachments.first() {
                     Some(attachment) if message.body.is_empty() => attachment.name.clone(),
-                    _ => chat::plain_snippet(&message.body),
+                    _ => message.snippet(),
                 },
                 several => several
                     .iter()
                     .map(|message| match message.attachments.first() {
                         Some(attachment) if message.body.is_empty() => attachment.name.clone(),
-                        _ => chat::plain_snippet(&message.body),
+                        _ => message.snippet(),
                     })
                     .collect::<Vec<_>>()
                     .join(" · "),
@@ -481,14 +481,16 @@ impl Application {
         })]
     }
 
-    /// Readies the item's video attachment the pointer is on.
+    /// Readies the item's video, voice message or sound file the pointer is
+    /// on.
     pub(super) fn warm_video(&self, item: String, index: usize) -> Vec<Effect> {
-        let video = self
-            .state
-            .message(&item)
-            .and_then(|message| message.attachments.get(index))
-            .is_some_and(|attachment| attachment.video);
-        let Some(room) = self.state.room_of(&item).cloned().filter(|_| video) else {
+        let plays = self.playable_sound(&item, index)
+            || self
+                .state
+                .message(&item)
+                .and_then(|message| message.attachments.get(index))
+                .is_some_and(|attachment| attachment.video);
+        let Some(room) = self.state.room_of(&item).cloned().filter(|_| plays) else {
             return vec![];
         };
         vec![Effect::Backend(Command::WarmVideo { room, item, index })]
@@ -752,7 +754,18 @@ impl Application {
                 .rooms
                 .iter()
                 .any(|room| room.id == *target && room.slowed);
-            let note = (!added.is_empty() && !slowed).then(|| added.to_owned());
+            // As a message typed there goes out: mentions, emoji and links
+            // as Discord has them, and encrypted where the chat is.
+            let note = (!added.is_empty() && !slowed)
+                .then(|| self.outgoing_body(target, added))
+                .filter(|note| !note.is_empty())
+                .map(|note| {
+                    if self.state.preview {
+                        note
+                    } else {
+                        Self::sealed_body(target, note)
+                    }
+                });
             if self.state.preview {
                 self.forward_sample(&forwarding, target, note);
             } else {
@@ -893,9 +906,12 @@ impl Application {
         // They list first, as Discord's dialog opens again with them chosen.
         forwarding.query.clear();
         forwarding.pinned.clone_from(&forwarding.chosen);
-        // Another forward's dialog, opened since, stays.
+        // Another forward's dialog, opened since, stays, and a notice says
+        // what this one's would.
         if self.state.forwarding.is_none() {
             self.state.forwarding = Some(forwarding);
+        } else {
+            self.state.notice = forwarding.error;
         }
     }
 
@@ -961,14 +977,23 @@ impl Application {
 
     /// The pointer came onto an image in the timeline: it's fetched at
     /// viewing size ahead of a click, so the viewer opens with it. One at a
-    /// time; none while the viewer is open.
+    /// time; while the viewer is open, only another picture of its message,
+    /// the one it steps to next.
     pub(super) fn image_ahead(&self, item: String, index: usize) -> Vec<Effect> {
         let image = self
             .state
             .message(&item)
             .and_then(|message| message.attachments.get(index))
             .is_some_and(|attachment| attachment.image);
-        if self.state.preview || self.state.viewer.is_some() || !image {
+        let held = self
+            .state
+            .viewer
+            .as_ref()
+            .is_some_and(|viewer| viewer.item != item || viewer.pictures.contains_key(&index));
+        // An original can be a hundred megabytes, too much for a pointer
+        // resting on it.
+        let too_much = self.state.viewer.is_none() && crate::extras::original_images();
+        if self.state.preview || held || too_much || !image {
             return vec![];
         }
         let Some(room) = self.state.room_of(&item).cloned() else {

@@ -156,8 +156,22 @@ fn roles_and_members_are_added_and_removed_at_once() {
         .collect();
     assert_eq!(names, ["@everyone", "Helpers"]);
 
-    // A member, named as the picker found her.
+    // A member, named as the picker found her. A search Discord refuses
+    // says so, until something else is typed.
     input(&mut app, ChannelInput::Adding(true));
+    input(&mut app, ChannelInput::FindMembers("er".into()));
+    app.apply(Event::RoleFindFailed {
+        server: "discord:10".into(),
+        query: "er".into(),
+        why: "no".into(),
+    });
+    let failed = |app: &Application| {
+        let adding = screen(app).permissions.adding.as_ref().unwrap();
+        adding.failed.clone()
+    };
+    assert_eq!(failed(&app).as_deref(), Some("no"));
+    input(&mut app, ChannelInput::FindMembers("eri".into()));
+    assert_eq!(failed(&app), None);
     let found = RoleMember {
         id: "5".into(),
         name: "Erin".into(),
@@ -233,6 +247,42 @@ fn private_and_sync_work_as_discords_do() {
         change(&input(&mut app, ChannelInput::Confirm)),
         Some(&OverwriteChange::Sync(vec![overwrite("10", 0, 0)]))
     );
+}
+
+#[test]
+fn an_overview_discord_didnt_send_is_asked_for_again() {
+    let mut app = discord_server();
+    change_server(&mut app, |server| {
+        let bits = permission::MANAGE_CHANNELS | permission::MANAGE_ROLES;
+        server.put_role(
+            &serde_json::json!({"id": "20", "name": "Mods", "position": 2,
+                                            "permissions": bits.to_string()}),
+        );
+    });
+    app.dispatch(Action::OpenChannelSettings(NEWS.into()));
+    let asks = |effects: Vec<Effect>| {
+        matches!(
+            effects.as_slice(),
+            [Effect::Backend(Command::Discord(
+                DiscordCommand::ChannelSettings { room }
+            ))] if room == NEWS
+        )
+    };
+    let overview = || ChannelInput::Section(ChannelSection::Overview);
+    assert!(input(&mut app, overview()).is_empty(), "on its way");
+    let refuse = |app: &mut Application| {
+        app.apply(Event::ChannelLoaded {
+            room: NEWS.into(),
+            result: Err("no".into()),
+        });
+    };
+    refuse(&mut app);
+    assert!(asks(input(&mut app, overview())), "Try Again");
+    assert!(screen(&app).error.is_none());
+    refuse(&mut app);
+    // Another page puts the error away; coming back asks again.
+    input(&mut app, ChannelInput::Section(ChannelSection::Permissions));
+    assert!(asks(input(&mut app, overview())));
 }
 
 #[test]
@@ -329,6 +379,14 @@ fn a_voice_channels_overview_sets_its_limit_bitrate_region_and_video_quality() {
     input(&mut app, ChannelInput::Bitrate(80_000));
     let draft = screen(&app).overview.clone().unwrap().1;
     assert_eq!((draft.user_limit, draft.bitrate), (99, 96_000));
+    // The backend starting again answers nothing: the draft waits, and the
+    // settings can close, as they can't while a save is on its way.
+    app.apply(Event::Restarting("Tries again in 2 s.".into()));
+    assert!(!screen(&app).saving && screen(&app).changed());
+    assert!(screen(&app).error.is_some());
+    input(&mut app, ChannelInput::Undo);
+    input(&mut app, ChannelInput::Close);
+    assert!(app.state.channel_settings.is_none());
 }
 
 #[test]
@@ -364,6 +422,53 @@ fn announcement_channel_turns_on_only_in_a_community_server() {
         [Effect::Backend(Command::Discord(DiscordCommand::EditChannel { settings, .. }))]
             if settings.announcement == Some(true)
     ));
+}
+
+#[test]
+fn a_forums_overview_changes_what_its_posts_start_with() {
+    use crate::chat::{ChannelSettings, ForumDefaults};
+    let mut app = discord_server();
+    change_server(&mut app, |server| {
+        let bits = permission::MANAGE_CHANNELS | permission::MANAGE_ROLES;
+        server.put_role(
+            &serde_json::json!({"id": "20", "name": "Mods", "position": 2,
+                                            "permissions": bits.to_string()}),
+        );
+    });
+    app.dispatch(Action::OpenChannelSettings(NEWS.into()));
+    app.apply(Event::ChannelLoaded {
+        room: NEWS.into(),
+        result: Ok(ChannelSettings {
+            name: "news".into(),
+            flags: SPOILER_CHANNEL,
+            forum: Some(ForumDefaults::default()),
+            ..Default::default()
+        }),
+    });
+    // Its Post Guidelines may be longer than another channel's topic.
+    input(&mut app, ChannelInput::Topic("x".repeat(4096)));
+    assert!(screen(&app).ready());
+    input(&mut app, ChannelInput::Topic("x".repeat(4097)));
+    assert!(screen(&app).problem().is_some() && !screen(&app).ready());
+    input(&mut app, ChannelInput::Topic(String::new()));
+    input(&mut app, ChannelInput::PostReaction(Some("👍".into())));
+    input(&mut app, ChannelInput::PostSort(ForumSort::Creation));
+    input(&mut app, ChannelInput::PostGallery(true));
+    input(&mut app, ChannelInput::PostSlowmode(30));
+    input(&mut app, ChannelInput::PostSlowmode(31));
+    input(&mut app, ChannelInput::RequireTag(true));
+    let sent = match input(&mut app, ChannelInput::Save).as_slice() {
+        [Effect::Backend(Command::Discord(DiscordCommand::EditChannel { settings, .. }))] => {
+            settings.clone()
+        }
+        _ => panic!("the forum's settings go to Discord"),
+    };
+    assert_eq!(sent.flags, SPOILER_CHANNEL | REQUIRE_TAG);
+    let forum = sent.forum.expect("a forum's");
+    assert!(forum.by_creation && forum.gallery);
+    assert_eq!(forum.post_slowmode, 30, "Discord's steps alone");
+    let reaction = forum.reaction.expect("the reaction");
+    assert_eq!((reaction.id, reaction.name.as_str()), (None, "👍"));
 }
 
 #[test]

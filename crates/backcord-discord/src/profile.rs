@@ -64,6 +64,10 @@ pub struct Profile {
     /// [`crate::service::Discord::profile_frame`] gives.
     #[serde(default)]
     pub frame: Option<String>,
+    /// The SKU of the avatar decoration they wear: the server's, else their
+    /// own.
+    #[serde(default)]
+    pub decoration: Option<u64>,
     /// Their account's flags, as Discord sends them in the profile.
     #[serde(default)]
     pub flags: u64,
@@ -213,10 +217,13 @@ fn frame_of(product: &Value) -> Option<(String, Vec<FrameLayer>)> {
 
 /// A frame item's `layers`, the back ones first.
 pub(crate) fn layers_of(sku: &str, layers: &[Value]) -> Vec<FrameLayer> {
+    if !crate::wishlist::is_plain(sku) {
+        return Vec::new();
+    }
     let mut layers: Vec<FrameLayer> = layers
         .iter()
         .filter_map(|layer| {
-            let id = text(&layer["id"])?;
+            let id = crate::wishlist::plain(&layer["id"])?;
             Some(FrameLayer {
                 src: format!(
                     "{}/media/v1/collectibles-shop/{sku}/{id}/static",
@@ -697,6 +704,8 @@ pub fn parse(value: &Value, guild: Option<&str>) -> Option<Profile> {
         widgets: crate::widgets::parse(value),
         wishlist: crate::wishlist::place(value),
         frame: frame_sku(value, guild.is_some()),
+        decoration: crate::collectibles::decoration_sku(&member["avatar_decoration_data"])
+            .or_else(|| crate::collectibles::decoration_sku(&user["avatar_decoration_data"])),
         flags: user["public_flags"].as_u64().unwrap_or(0) | user["flags"].as_u64().unwrap_or(0),
         user_id: id,
     })

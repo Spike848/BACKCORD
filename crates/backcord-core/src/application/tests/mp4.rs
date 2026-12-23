@@ -3,7 +3,6 @@
 use super::*;
 
 #[test]
-#[cfg(feature = "discord")]
 fn changing_the_hypesquad_house_goes_to_discord_and_says_how_it_went() {
     let mut app = connected();
     assert!(

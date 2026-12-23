@@ -3,12 +3,22 @@
 Settings (`settings/`) is a card over the window dimmed by 70%, 72 px in
 from its
 edges and at most 1400 px wide, centred; on its left, on the chat's ground, the account with Edit Profile,
-a search that keeps the sections whose names hold it, the sections under
-User Settings, Billing Settings (Server Boost and Gift Inventory), Experience, App Settings (Discord, Privacy & Safety, Game
-Activity and Activity Privacy only
-outside the preview), Extra Features and, last, Activities &
-Authorizations (which a search for its name finds whole), and which build
-this is, which a click copies; on
+a search that keeps the sections whose names hold it, the sections in
+Discord's groups and order: User Settings, Billing Settings, App Settings
+and Activity Settings; then BACKCORD's own, BACKCORD (Performance,
+Security, Blocked accounts and Updates) and PLUGINS (Plugins, Tools and
+Backy's pages); then What's New, which opens Updates, and Log Out, which
+asks first on whatever page shows (Back to sign in in the preview); and
+which build this is, which a click copies. Blocked accounts, Content &
+Social, Registered Games and Activity Privacy show only outside the
+preview, and the Discord account's pages only with one linked. A search
+also finds a page by the name it had here before (Messages, Privacy &
+Safety, Game Activity, Stream Proof), and Connections with Authorized Apps
+by Activities & Authorizations. The account's avatar there moves and wears
+its decoration (as on Account Info), still with Reduced motion, and its
+name is drawn in its display name style when it fits, else plain; a name
+of characters that draw nothing gives way to the username, there and
+wherever BACKCORD shows someone's name (`ready::blank_name`). On
 the right the section's title and the close button over its page, a
 column at most 696 px wide that starts at its top for each section. The
 account card's gear opens it on the section it last showed (Account Info at
@@ -25,6 +35,19 @@ recording. Each change is kept at once in
 `layout.json` under its own key (`layout::Prefs` and
 `layout::Voice` read them) and handed to the core.
 
+The secrets among them (services' API keys, tokens and passwords, webhooks'
+addresses, the Authenticator's keys, Bot Manager's bots, a proxy's login) are
+written sealed where they stand, as `bck-sealed-1:` and base64, with
+XChaCha20-Poly1305 under the key in the OS credential store that the cache
+uses, and the key's name as associated data
+(`backcord-discord/src/kept_secrets.rs`). One is replaced only once it opened
+again; those an earlier version left in the clear are sealed at the next
+start, in Startup Integrity Check's copy too. Without a credential store they
+stay as written. On another computer they don't open, and have to be written
+again: until then Socket, the MCP server, IRC Bridge and Share to a Browser
+don't listen with one, as every copy of the file says it. Copied from Settings, a secret stays on the clipboard for a minute and
+out of its history (`copy_secret`).
+
 - Account, the column's first row (its User icon and a chevron), folds
   its pages away under it or unfolds them, as Discord's own sidebar does:
   a click on it while one of them shows folds them, and otherwise unfolds
@@ -36,7 +59,8 @@ recording. Each change is kept at once in
   group and security keys, `GET /users/@me`).
 - Account Info (`pages/`, a file a page, with the preferences' changes in
   its `mod.rs`): the account's card, where its login is kept,
-  Reconnect while offline, Edit profile, the custom status, and Sign out
+  Reconnect while offline, Edit profile, the custom status, and Sign out,
+  which asks whether to keep what this computer has of the account or delete it
   (Back to sign in in the preview); then for a Discord account (and in the
   preview, which has its own) what the last change did, Claim Account for
   an account made without an email, a notice for an email Discord can't
@@ -47,20 +71,74 @@ recording. Each change is kept at once in
   for Discord's own guess) with Learn more and Confirm Age or Update Age;
   and Account Removal's Disable Account and Delete Account
   (`pages/account_security.rs`).
-- Password & Security (`pages/account_security.rs`, `pages/devices.rs`):
+- The search (`search.rs`) finds settings too, not only pages: each word
+  typed is looked for in a setting's name and in the other words people
+  call it, in English and Italian, whatever the accents, capitals and
+  order ("autostart" finds Start when you sign in, "hotkey" Add a Keybind).
+  Up to three settings show under their page's row; a click on one opens
+  the page scrolled to it, as Enter does with the first, and lights it for
+  about a second (`Settings::lit`): a band that fades, or with Reduced
+  motion an outline that stays still. One of Voice's advanced settings
+  (`advanced` in the list) turns them on first. Its last row looks
+  for the same words among the plugins. The list is `ENTRIES`, a line a
+  setting: a setting added to a page wants one there, its label the page's
+  own.
+- Accessibility (`pages/accessibility.rs`; what it does is `access.rs`, and
+  the kit's `access.rs` for the widgets): reduced motion and high contrast,
+  each Automatic, On or Off. Automatic (`reduce_motion`, `high_contrast`
+  not kept) follows Windows' Animation effects and contrast themes
+  (`Desktop::access`), also while BACKCORD runs: the window hears Windows'
+  `WM_SETTINGCHANGE` (`src/system_settings.rs`) and asks again then, and
+  as it comes to the front; nothing polls. Windows' Text size sets the zoom
+  the same way until one is chosen here, and again after Automatic; moving pictures stop only
+  with On. High contrast works over the chosen theme, and Saturation
+  (`saturation`, percent) over the theme's colours and the roles', never
+  over pictures. Role colours (`role_colours`) are in names, on a dot next
+  to them, or nowhere. Then Always underline links (`underline_links`),
+  marks on the switches (`switch_marks`), the space between message groups
+  (`group_space`), the density of the lists of channels, DMs and members
+  (`list_space`: 4 px a row less or more), and, also elsewhere, the text's size, the zoom and which
+  pictures move.
+- Password & Security (`pages/account_security.rs`):
   Change Password; Multi-factor Authentication's security keys, each with
   when it was last used, Rename and Remove, and Open Discord for adding
   one, which only Discord's own apps do; the authenticator app's state with Enable
   Authenticator App or Remove 2FA; with 2FA on, SMS Authentication (the
   phone's last four digits and Remove, Enable SMS Authentication with an
   email and a phone, or what's missing, with a link to Account Info) and
-  Backup Codes' View Backup Codes; then Devices, with Approve a Login for
+  Backup Codes' View Backup Codes.
+- Devices (`pages/devices.rs`): Approve a Login for
   another device's QR code link (see [account
   security](../discord/README.md#account-security)), listed again each time
   the page shows, this one under Current Device, the rest under Other
   Devices, each with its system and client, its place and how long ago it
   was used, and an X that signs it out; then Log out all known devices.
   Each asks first, in a dialog Escape closes.
+- Family Center (`pages/family_center.rs`, `application/family.rs`): the
+  accounts linked with this one, a parent's or a teen's, each with how it
+  stands and Unlink; the requests received (Accept, Decline) and sent
+  (Cancel request); the last 7 days of the teen Discord gives the activity
+  of, each kind with its count and its people or servers, five at first and
+  ten more with Show more; a teen's Show code, a QR code that works for a
+  few minutes; and a parent's field for that code's link, or a picture of
+  the QR code copied to the clipboard. Each change asks first, in a dialog
+  Escape closes. The code is drawn only after a press, and hidden while the
+  screen is shared or Stream Proof is on. All of it stays in memory while
+  the page shows and is dropped as it closes. See [Family
+  Center](../discord/README.md#family-center) for what's only on Discord.
+- Nitro, Subscriptions and Billing (`pages/billing.rs`,
+  `application/billing.rs`): the plans of Nitro at this country's prices,
+  subscribed to or changed to with a saved method; each subscription with
+  its renewal, canceled at its period's end or resumed; the saved methods
+  and the payments made. An order's dialog says the total, the renewal, its
+  date and the method, and its button the amount; Enter doesn't press it.
+  Nothing goes while BACKCORD is locked, Stream Proof is on or the screen is
+  shared, and all that was read is dropped as Settings closes. Adding a
+  method opens Discord's page. See [Billing](../discord/billing.md).
+- Streamer Mode (`pages/streamer.rs`) is Stream Proof (`stream_proof.rs`):
+  a switch that turns it on now, and the same options as its dialog in
+  Plugins but its button's place. Turned off in Plugins, the page has only
+  the switch that brings it back.
 - Account Status (`pages/account_status.rs`): the standing read again as
   it shows (`GET /safety-hub/@me`): "Your account is all good" (in the
   live colour), limited, very limited, at risk or suspended (in red), with
@@ -87,10 +165,10 @@ recording. Each change is kept at once in
   show under the fields. Escape or Cancel closes it, forgetting what was
   typed, except while Discord answers; leaving the page or closing
   Settings closes it even then. What changed is said on the page. See [account security](../discord/README.md#account-security).
-- Voice & video (`voice.rs`): the microphone, speakers and camera, each a
+- Voice & Video (`voice.rs`): the microphone, speakers and camera, each a
   dropdown of the devices the core lists (listed again as the page shows),
   the microphone's and speakers' volumes, which play while dragged and are
-  kept when let go, and under the speakers' the Voice limiter, in dB, the High-pass filter's
+  kept when let go, Even out people's volumes for Discord calls, and under the speakers' the Voice limiter, in dB, the High-pass filter's
   switch, the Voice gate, in dB, and the Voice compressor's switch (see
   [voice](../discord/voice.md#voice-limiter)); Discord's mic test (Let's check), which runs the
   gate's meter with playback and lights its notches to the level, with
@@ -109,12 +187,19 @@ recording. Each change is kept at once in
   mode too; under the mic test either the gate's sensitivity
   over the microphone's level as the gate hears it (read as it's drawn,
   twenty times a second, only while it shows) or push to talk's keybind and release delay;
+  the input profile over them (Voice Isolation, Studio, Custom); in Discord
+  calls [attenuation](../voice.md#attenuation); under Refresh devices, Reset
+  Voice Settings, which asks, then puts the page back as it started, but for
+  devices, keybinds and people's volumes;
   then in Discord calls the soundboard's volume (Discord
   keeps it; the slider follows a drag and what it's left at is sent); after the
   camera, joining unmuted, the entrance sound for every server or one (Choose, with
   Nitro, opens the sounds Discord has as the call's soundboard does,
   `soundboard::sound_board`, a click choosing one) and, on Windows,
-  Windows' own effects. Leave when alone (`leave_alone_after`: Never,
+  Windows' own effects. Connection has Discord's Quality of Service
+  (`quality_of_service`) and the persistent verification codes
+  (`persistent_codes`), both off unless turned on; see
+  [Discord voice](../discord/voice.md#how-fast-a-call-joins). Leave when alone (`leave_alone_after`: Never,
   the default, or after 1, 5, 10 or 30 minutes) leaves a call this account
   has been alone in that long, with an in-app card a minute before ("You're
   alone in this call") and one after, in the words of Discord's own message
@@ -156,15 +241,19 @@ recording. Each change is kept at once in
   in `layout.json` as `language` by Discord's locale code (`en-US`,
   `it`). It shows at once: the kit's `i18n::set_language` makes `tr` and
   `t` give English back as written, and the sidebar, the rows and the
-  member list are made again (`sync::lists_key` holds the language). It's
+  member list are made again (`sync::lists_rest` holds the language). It's
   BACKCORD's own: Discord's account keeps its own locale, which this
-  doesn't change. The tray's menu reads in it as it's next made, after a
+  doesn't change. In Italian a template's words are fitted to it: 1,234
+  reads 1.234, "until" takes the article of its time or day ("fino alle
+  21:41", "fino al 5 dicembre"), and "{} members" is only filled by a
+  number, so a name isn't read as one; `i18n::grouped` writes a count with
+  the language's thousands. The tray's menu reads in it as it's next made, after a
   restart at the latest. Under it, Translate Messages: the translation
   service (None until chosen, LibreTranslate, DeepL, Google Translate),
   its address and API key, the language messages are translated into and
   Translate before sending, with what's written's own language (see
   [Translating messages](timeline.md#translating-messages)).
-- Messages: a message as the clock and text size show it; Discord's Chat
+- Chat (`Section::Messages`): a message as the clock and text size show it; Discord's Chat
   Message Display, Default or Compact (`compact` in `layout.json`:
   no avatars, the first message of a group with its time in the gutter
   and its author's name before its text, the rest with their time under
@@ -183,14 +272,24 @@ recording. Each change is kept at once in
   and, while it's on, its languages (see
   [Writing](writing.md#spellcheck)), long messages
   folding, Code block colours (`code_colours`, on unless turned off:
-  `highlight::set_on`) and Markdown tables (`markdown_tables`, off unless
-  turned on: `markdown::set_tables`), each laying the rows out again (see
+  `highlight::set_on`) and Markdown tables (`markdown_tables`, on unless
+  turned off: `markdown::set_tables`), each laying the rows out again (see
   [the timeline](timeline.md)), boost gems in the member list, sharing that this account types
   (off, the core's typing commands go nowhere), mentioning those replied
   to and tracking taken out of links.
 - Notifications (desktop notifications on or off, in-app notifications,
   Discord's Enable Unread Message Badge and Enable Taskbar Flashing, and
-  Focus Mode, see [the window](window.md); with Discord linked,
+  Focus Mode, see [the window](window.md); how long notifications show
+  (`notice_time`: 4, 6 or 12 seconds, or until closed; with the last two,
+  Windows' long toasts); Send a test notification, which shows one
+  whatever the switches say and tells if Windows has BACKCORD's turned off
+  (`Desktop::notifications_off`; it doesn't know of Do Not Disturb), with a
+  button to Windows' settings for them; on Windows, Read notifications aloud
+  (`speak_notifications`, off unless turned on: Voice Narrator's voice,
+  one every five seconds at most, silent whenever the message's sound
+  would be) and Recent conversations in the taskbar's menu
+  (`taskbar_places`, see [the tray](../tray.md#the-taskbars-menu)); with
+  Discord linked,
   Phoenix's Friend Gaming Activity (`friend_games`, off unless turned on: a
   friend starting a game notifies) and Discord's "Someone reacts to my
   messages": All Messages, Only Direct Messages or Never, New Servers
@@ -214,10 +313,19 @@ recording. Each change is kept at once in
   BACKCORD (on unless turned off, kept in `layout.json` as `discord_pages`:
   whether discord.com's Open in app reaches the [local
   RPC](../discord/people.md#local-rpc-for-sites-and-apps); games and apps on
-  this computer reach it either way), saying where
+  this computer reach it either way), Local access (`local_access.rs`: the
+  servers that listen on this computer, the programs and pages connected to
+  the local RPC with Disconnect, and the apps let send game invites and
+  the Activities let use this account (`activity_grants`) with
+  Remove), saying where
   there's no tray, and the renderer's switch: while it differs from the
-  renderer drawing, when it takes effect and Restart BACKCORD. Prefer the
-  power-saving GPU (`gpu_low_power`, off) asks wgpu for the low-power
+  renderer drawing, when it takes effect and Restart BACKCORD. Under it a
+  line says what draws the window (the graphics card's name and Direct3D 12
+  or Vulkan, or the processor), and, turned off by a GPU that failed, Try
+  the GPU again turns it back on. Prefer the
+  power-saving GPU (`gpu_low_power`; until it's set, on where Windows says
+  the computer is a laptop or a tablet, off on a desktop:
+  `graphics::low_power`) asks wgpu for the low-power
   adapter from the next start (`iced_wgpu::LOW_POWER`, a patch in
   vendor/iced_wgpu); Trim memory when away (`trim_memory`, off) hands
   memory back after five quiet minutes (`backcord_core::memory::trim`: the
@@ -242,7 +350,7 @@ recording. Each change is kept at once in
   JSON file where the person says (`backcord-settings.json`): `format`
   (`backcord-settings`), `version` (1), the BACKCORD that made it,
   `settings` (the keys of `layout.json` that are settings: Settings' pages,
-  themes and the person's own, keybinds, Extra Features, people's volumes,
+  themes and the person's own, keybinds, Plugins, people's volumes,
   pinned DMs and DM folders, the friends list's groups), `pictures` (the
   background and DM icon, in base64) and `sounds` (the sound presets'
   files, in base64). This device's use and state stay out (the window's
@@ -258,17 +366,21 @@ recording. Each change is kept at once in
   it can't read, are left out. It lists what would change, each setting by
   its key with its value now and the backup's ("Compact: Default → On"),
   a setting set here that the backup doesn't have going back to Default,
-  with Apply and Cancel; Apply writes the files and `layout.json` and
+  with Apply and Cancel; what weakens a protection (Encrypted Messages,
+  App Lock, the proxy: `ASK` in `settings/backup/rules.rs`) changes only
+  where its own switch there is turned on; Apply writes the files and `layout.json` and
   restarts BACKCORD, which reads them as it starts.
 - Themes (`appearance.rs`, the Appearance section in the code): the page's
   sections, each a card
   with its title, a line on what it's for and a Reset of its own, the rarer
-  settings under More options: Theme, Colours, Shapes and rounding,
+  settings under More options: Theme, Default Discord themes, Color themes
+  (`colour_themes.rs`, with its Customize your theme panel; see
+  [Color themes](../themes.md#color-themes)), Colours, Shapes and rounding,
   Transparency and blur, Background, Glow and motion and Window (see
   [Themes and Performance](../themes.md#themes-and-performance)). While a
   slider or colour changes, a small preview of just the part it changes
   (`theme_preview.rs`) shows over its row for about 1.5 s. Tab and
-  Shift+Tab go from field to field. The Theme section has each theme as a
+  Shift+Tab go from field to field, as on every page. The Theme section has each theme as a
   small window in its own colours, as many 150 px or wider across as fit;
   a click shows one and keeps it. While Black Glass (or a copy of it) is
   the theme, Glass opacity and Glass blur follow the themes (see
@@ -278,7 +390,7 @@ recording. Each change is kept at once in
   part of the window they paint, each with a label and a line saying where
   it shows (`theme_parts.rs`). A colour's field shows its
   change at once, or says "Not a colour"; Save keeps the theme among the
-  person's own and chooses it, Cancel (or leaving Appearance or Settings)
+  person's own and chooses it, Cancel (or leaving Themes or Settings)
   shows the theme from before, and a saved one's Delete asks once more.
   Performance (the same file) has the system title bar's switch, where
   BACKCORD can draw its own, and the profile switches, which the core is
@@ -287,23 +399,24 @@ recording. Each change is kept at once in
   sign-in screen's panel, while none is linked; then Unlink in a build
   with Matrix, blocked people's messages hidden, and those blocked, with
   their pictures, five more at a time, each with Unblock. Reads marked on
-  Discord are among Messages' switches, and Show Hidden Channels among
-  Extra Features. Whether someone is
+  Discord are among Chat's switches, and Show Hidden Channels among
+  Plugins. Whether someone is
   using BACKCORD (`away.rs`): a key, a click or the
   wheel counts; once nobody has for 15 s, Discord hears since when, and
-  goes AFK, so the phone gets notifications, never showing idle, and moving
-  pictures hold still until someone is back. Input while someone is using
+  goes AFK, so the phone gets notifications, never showing idle;
+  moving pictures play on. Input while someone is using
   it costs no message, only a time noted; one timer checks it.
-- Privacy & Safety (`pages/privacy.rs`), the Discord account's own
+- Content & Social (`pages/privacy.rs`), the Discord account's own
   settings: Allow DMs from other server members, which asks (Server
   Privacy, No or Yes, inline under it) whether the change goes for the
   servers joined already; who can send friend requests (Everyone, which
   takes the other two, Friends of friends, Server members); the spam
   filter's three choices; Mature Sexual Media's Show, Blur or Block for
-  DMs from friends, DMs from others and server channels; and who sees the
-  full profile. A change shows at once and goes back if Discord refuses
+  DMs from friends, DMs from others and server channels; whether apps'
+  age-restricted commands are offered in DMs, to an adult's account; and
+  who sees the full profile. A change shows at once and goes back if Discord refuses
   it. See [privacy and safety](../discord/people.md#privacy-and-safety).
-  Last, How Discord Uses My Data (`pages/data_privacy.rs`): the switches
+- Data & Privacy, How Discord Uses My Data (`pages/data_privacy.rs`): the switches
   Use data to improve Discord (turning it off asks first, in a card under
   it, as Discord's client does) and Use data to personalize my Discord
   experience, each with Learn more; and Request all of my data, whose
@@ -314,7 +427,7 @@ recording. Each change is kept at once in
   goes to the account's email, or why a new one can't be asked for now
   (the email isn't verified, a staff account, or the date it can be
   asked again). See [data and email](../discord/README.md#data-and-email).
-- Game Activity: sharing the game played (Discord keeps it), Status while
+- Registered Games: sharing the game played (Discord keeps it), Status while
   playing (`status_while_playing`, off unless turned on, and
   `playing_status`: Do Not Disturb, Idle or Invisible, Do Not Disturb
   unless chosen), ACTIVITIES SHOWN, Ignore Activities' list of the games
@@ -334,7 +447,37 @@ recording. Each change is kept at once in
   the links.
 - Security (`pages/security.rs`): a proxy and encrypted DNS for every
   connection (`backcord-discord/src/net.rs`), which take effect on the next
-  start; then PROTECTIONS, each off unless turned on and acting at once,
+  start. Every HTTP client is made through `net::configure` or
+  `net::https_client`, which a test there checks. A SOCKS5 proxy looks the
+  hosts' names up itself; when the encrypted DNS fails, the lookup fails
+  rather than asking the system's. A proxy, or VLESS
+  Tunnel (`mq11_vless.rs`: Xray's SOCKS5 port on 127.0.0.1, a free one
+  unless one is written, with a login made anew each run; its config is
+  deleted once Xray has read it), that is on and can't be used closes the
+  network (`net::block`): nothing connects, and a banner, on the sign-in
+  screen too, says why, with Retry and Connect directly, which starts
+  BACKCORD again without it for that run alone (`tunnel.rs`). With a proxy
+  or tunnel on:
+  - Web views (Activities, videos, captchas) go through it by a SOCKS5 door
+    without a login at a free port of 127.0.0.1 (`net::web_way`), as
+    Chromium signs in to no SOCKS5 proxy. It is open only while a web view
+    is, and on Windows takes only the connections of BACKCORD's own web
+    views, known by the process each comes from (`web_door.rs`): any other
+    program is refused, and so is one whose process can't be told. Encrypted DNS without a proxy doesn't reach web views.
+  - The browser doesn't go through it. A video that can't play in its web
+    view isn't handed to the browser, and a captcha is only once the person
+    says so, in a banner or by opening it again.
+  - Plug-ins with Network or full access get an error from `backcord.http`,
+    and Network Diagnostic doesn't run: both go straight. A program a
+    plug-in with full access runs is not held back.
+  - Calls' sound and video go over UDP straight to Discord unless [Voice
+    Relay](../discord/voice.md) is on. Matrix, in builds with it, connects
+    straight.
+
+  What's fetched from an address a stranger chose (Link Check, page
+  previews, Unlock Embeds, plug-ins' files) goes through them too, without
+  cookies, and never to this computer or the local network, by name,
+  address or redirect (`backcord-discord/src/safe_fetch.rs`); then PROTECTIONS, each off unless turned on and acting at once,
   switched in the core's `security.rs`:
   - Invisible Characters (`invisible_chars`): what's sent and edited loses
     its zero-width, direction-changing and other invisible characters
@@ -346,7 +489,8 @@ recording. Each change is kept at once in
     harmless extension (`photo.jpg.exe`), an Office document with macros
     (`.docm`, `.xlsm`, `.pptm`, `.xlam`, `.dotm`), or has control or
     format characters (Unicode's Cc and Cf), slashes, or dots and spaces at
-    its end; hidden characters show as `[U+XXXX]`. Names alone are checked.
+    its end. Names alone are checked. Hidden characters show as
+    `[U+XXXX]` with it off too.
   - Scam Links (`scam_links`): the Discord AntiScam project's list of scam
     domains (`backcord-discord/src/scam_links.rs`), read from GitHub, kept
     in `scam-links.txt` and read again after 12 hours, held as one block of
@@ -359,6 +503,11 @@ recording. Each change is kept at once in
     of 8 characters or more, shown or hidden, and Encrypt the messages I
     send here (on). The passwords are kept by channel id in
     `discord-secret-chats.json`, encrypted for the login as the drafts are.
+    While the system won't read them (an antivirus or a backup holds the
+    file, or the credential store gives no key), a message, an edit or a
+    forward's note in the clear isn't sent to any Discord chat whose
+    password isn't known, and says why (`security::unsealed_refusal`); they're
+    read again every 15 seconds.
     A message sent where it's on goes as `🔒bkc1:` and, in URL-safe base64,
     a random 12-byte nonce and the text sealed with AES-256-GCM, its channel
     id as associated data, under a key made from the password and the
@@ -375,13 +524,32 @@ recording. Each change is kept at once in
     only as `pbkdf2-sha256$600000$salt$hash` (`secret::lock_hash`, compared
     in constant time); BACKCORD starts locked, and locks again after the time
     chosen with nobody using it (never, 1, 5 or 15 minutes, an hour; 5 by
-    default, checked every 15 seconds) or with Lock Now. Locked, the window
-    shows only the password field, and notifications say "New message" with
-    no picture. Settings Backup leaves the hash out.
+    default, checked every 15 seconds) or with Lock Now, and unless it's
+    never, on Windows as Windows is locked or goes to sleep
+    (`src/session_end.rs`). Locked, the window shows only the password
+    field, which has the keys, under a title bar with only its own buttons;
+    the inbox, notices, DevTools, tabs and panels aren't drawn, the call's
+    popped out videos, the overlay and picture in picture are empty, a video
+    from the web stops, and the title names nothing. The chat windows lock
+    with it, or once they've been idle as long themselves, and open with it.
+    What asks for something from outside waits for the password
+    (`app_lock::refuses`, `heard` and `keybind`): shortcuts, dropped files,
+    a notification's click and buttons, links and commands of a later start,
+    the tray's Settings and statuses, a controller; MCP Server answers that
+    BACKCORD is locked, and an Activity asking to use the account is refused.
+    The connection and calls go on, and muting,
+    deafening, leaving a call and ending a stream work. Notifications say
+    "New message" or "Incoming call" with no picture, name or button, and
+    those shown before go. After four wrong passwords each one more waits,
+    15 seconds and then twice as long, up to 15 minutes. Changing the
+    password and turning App Lock off ask for the current one; forgotten,
+    `app_lock_password_hash` taken out of `layout.json` with BACKCORD closed
+    takes the lock away. Settings Backup leaves the hash out.
   - Private Bookmarks (`private_bookmarks`): Bookmark Privately keeps the
     message in `discord-private-bookmarks.json`, encrypted for the login,
     rather than in Discord's saved messages; they list among Discord's, newest
-    first. A reminder set on one moves it to Discord, which keeps reminders.
+    first, read from there once, before the first is added. A reminder set on one moves it to Discord, which keeps reminders;
+    the copy here goes once Discord took it.
   - OpSec Autocorrect (`opsec`, `backcord_core::opsec`): before a message
     goes, its own English and Italian lists put back accents and
     apostrophes and fix common typos and shorthand; spaces, repeated
@@ -417,7 +585,7 @@ recording. Each change is kept at once in
     without credentials or port, on the allowlist or under it
     (`backcord_core::hardening`); a line "Embed from <host> hidden" shows
     it once when clicked. Don't autoplay GIFs is Messages' `animate`
-    (Pointed, or Focused); videos never autoplay.
+    (Pointed, or Always); videos never autoplay.
   - NETWORK PROTECTION: the request firewall (`firewall` and its lists,
     `backcord-discord/src/firewall.rs`). `net::configure` gives clients a
     `reqwest::Proxy::custom` while it or the request log is on, which
@@ -439,7 +607,8 @@ recording. Each change is kept at once in
     stream, call microphone, voice message and mic test stop. Block the
     microphone outside calls; release push-to-talk on losing focus (off:
     BACKCORD's is global); push-to-talk's time limit (`ptt_limit`, 60 s,
-    `push_to_talk::held`). Muted, the microphone is already closed, and
+    `push_to_talk::held`). The microphone's level in the call's menus and
+    for the animated avatar doesn't open it either. Muted, the microphone is already closed, and
     it closes on leaving a call.
   - LINKS: Block unsafe links (`hardening::link_refusal`, in
     `browser::open`, which every link goes through) and Open links in, a
@@ -455,9 +624,11 @@ it.
 
 ## Activities & Authorizations
 
-The column's last group (`pages/linked.rs`) has Discord's Connections and
-Authorized Apps under the name BACKCORD gives them; Discord's own client
-keeps them under Games & Apps, and Game Activity stays where it is. Each
+Deauthorizing an app here also forgets that an Activity of its name was
+allowed to use the account, so it asks again.
+
+Discord's Connections and Authorized Apps (`pages/linked.rs`), in User
+Settings; a search for this name finds both. Each
 page reads its list as it shows (`AppState::linked`), says Loading...
 until then, Something went wrong... with Retry when the read fails, and
 for an account with no Discord only "Link a Discord account to see this
@@ -479,7 +650,8 @@ closes; its error stays in it. Discord's protocol is in
 
 ## Billing Settings
 
-The group after User Settings (`pages/inventory.rs`) has Discord's Server
+The group after User Settings has Nitro, Subscriptions and Billing, which
+open on Discord, and (`pages/inventory.rs`) Server
 Boost and Gift Inventory, which a search finds by their names or by Transfer
 Boost, Active Boosts, Redeem Codes and Gifts I Purchased. Each page reads
 its list as it shows (`AppState::inventory`), says Loading... until then,
@@ -513,10 +685,10 @@ preview has its own boosts and gifts, and says it can't change them.
 
 See [Server Boosts and gifts](../discord/README.md#server-boosts-and-gifts).
 
-## Extra Features
+## Plugins
 
-Extra Features (`pages/extras.rs`), under its own group at the foot of the
-column, has a card for each feature, its switch with what it does and its
+Plugins (`pages/extras.rs`), the first page of the column's PLUGINS group,
+has a card for each feature, its switch with what it does and its
 own choices under it while it's on, each kept in `layout.json`. The cards
 are in sections, in this order: Writing and sending, Messages and chat,
 People and friends, Notification plugins, Servers and lists, Voice and
@@ -525,12 +697,29 @@ and Nitro, Other tools. `PluginGroup::of` picks a card's section from its
 switch; a section the search leaves empty isn't shown, and a test fails
 for a card no section names. A click on a section's heading, which shows
 how many cards it has, folds it shut or opens it again; the folded ones
-are kept (`folded_plugin_groups`), and a search opens them all. All of
-them but Anti-Disconnect, Auto Unmute, Auto Voice Status, Custom Activity, Music Rich Presence, Anti Nickname Change, Anti Group Call, Room mode, Summon Henchmen, Media Only, Text Only, Auto Delete, Auto-bump, Fake Nitro, Badge Spoofer, Show Me Your Name, Show Roles in Chat, Staff Tags and the ones listed
-last, from Screen Share Alert on, start on, Message Logger with Log my own
-messages, Silent Typing (not sharing this account's typing) and No Push To
-Talk included, and Stream Proof's button sits in the header bar, with
-Local Blur and Auto Stream Proof on:
+are kept (`folded_plugin_groups`), and a search opens them all. The search
+takes every word of a name in any order, whatever the accents, a phrase of
+what a plugin does (its card then says it), and the English name in any
+language; the cards it finds by name come first, and it looks through the
+custom plugins too. Beside it, All, Turned on and Turned off narrow the
+page, with or without a search. A switch that changes what messages are
+drawn with (Role Colors Everywhere, Mark user, Local Nicknames, User PFP,
+Edit Users, Disguise, LarpCord, Link Scams, Encrypted Messages) has the
+conversation shown rendered again at once (`Action::RenderAgain`), with no
+request. The cards
+about another page's subject show on that page instead, under a Plugins
+heading of its own (Themes, Chat, Voice & Video, Notifications,
+Content & Social, Security and Advanced), and those that are tools of
+their own on Tools (`pages/plugin_homes.rs`); Plugins' search still finds
+every card.
+
+Of the cards below, these start on: where someone is online (Emulate
+Platforms), Follow, Mark user, Quick Reply, Message Click Actions,
+Clickable Roles, Permissions Viewer, View Icons, Stream Proof (its button in
+the header bar, with Local Blur and Auto Stream Proof on), Message Logger
+(with Log my own messages), Silent Typing (this account's typing isn't
+shared), Split Long Messages, No Push To Talk, Message Link Previews, Play
+videos in messages, Relationship Notifier and LarpCord. The rest start off:
 
 - Emulate Platforms (`platform_indicators`, `emulated_platform`,
   `emulation_depth`): where someone is online shows beside their name in
@@ -621,13 +810,13 @@ Local Blur and Auto Stream Proof on:
   `reply_ping_never`), Silent Message Toggle (`silent_toggle`,
   `silent_toggle_stays`), Text Replace (`text_replace`,
   `text_replace_rules`) and Scheduled Messages (`scheduled_messages`),
-  all off by default (`pages/composing.rs`): see
-  [writing](writing.md#extra-features-for-writing).
+  the first two on by default and the rest off (`pages/composing.rs`): see
+  [writing](writing.md#plugins-for-writing).
 - Quick Delete (`quick_delete`), Send Timestamps (`send_timestamps`, with
   `timestamp_keys` for its Alt+T) and Game Activity Toggle
   (`game_activity_toggle`), all off by default (`pages/quick_tools.rs`,
   the window's side `quick_tools.rs`): see
-  [writing](writing.md#extra-features-for-writing) for the first two.
+  [writing](writing.md#plugins-for-writing) for the first two.
   Game Activity Toggle puts a gamepad on the account card, after the
   microphone's and the headphones' pairs, while Discord is linked: it flips
   Game activity's Share the game you play (`Action::ShowGame`, the
@@ -648,9 +837,10 @@ Local Blur and Auto Stream Proof on:
 - Stream Proof (`stream_proof*`, `stream_proof.rs`): a button on the chat
   bar or the header turns it on and off. While on, Local Blur shows
   messages as "Hidden by Stream Proof." until shown one by one, Blackout
-  Stream leaves the window out of captures on Windows
+  Stream leaves the window, Picture in Picture, a video popped out and the
+  web player over it out of captures on Windows
   (`SetWindowDisplayAffinity`), and Auto Stream Proof follows this
-  account's Go Live.
+  account's Go Live, but leaves on what was turned on by hand.
 - Message Logger (`message_logger`, the core's `extras.rs`): a deleted
   message stays in a loaded channel, red, with "(deleted)", and an edited
   one shows what it said before each edit above its text. Its menu has
@@ -793,7 +983,8 @@ Local Blur and Auto Stream Proof on:
   Silent Calls (`silent_calls`): starting a DM or group call rings no one.
 - Stream Bitrate (`stream_bitrate_on`, `stream_bitrate`): 2, 5, 10 (by
   default), 15 or 20 Mbit/s as the most a stream's video may use, from the
-  next stream (`stream_connection::set_stream_bitrate`).
+  next stream (`stream_connection::set_stream_bitrate`, sent to the stream
+  worker with its job).
 - Custom Stream Preview (`custom_stream_preview_on`,
   `custom_stream_preview`): its dialog's picture, as a JPEG up to 1280 by
   720 (`extras::set_custom_stream_preview`), is the preview Discord gets of
@@ -802,7 +993,10 @@ Local Blur and Auto Stream Proof on:
   lists MP3, Ogg and WAV files, each with Play and a bin, and Add Sounds and
   Stop. Play decodes up to two minutes, mixes it into what the microphone
   sends (`backcord-discord/src/soundpad.rs`, 20 ms a frame, not while
-  muted) and plays it here at half volume. What's left stops with the
+  muted) and plays it here at half volume. Stop (also while a sound is still being
+  decoded), another sound, muting or deafening, and
+  joining or leaving a call end it at both ends. While muted or deafened,
+  Play starts nothing (`sounds::soundpad` says why). What's left stops with the
   call, and nothing played outside a call goes into the next one.
 - Status Cycler (`status_cycler`, `status_cycler_statuses`, up to 20,
   `status_cycler_minutes`): every 1, 2, 5 (by default), 10 or 30 minutes the
@@ -818,7 +1012,7 @@ Local Blur and Auto Stream Proof on:
   and the rail's plugins in [Rail and sidebar](navigation.md). Hide
   Servers' and Server Pinner's dialogs list their servers, each with Show
   or Unpin.
-- Questify (`questify`, on by default, and `questify_settings`, an object
+- Questify (`questify`, off by default, and `questify_settings`, an object
   with all its dialog's choices; `questify.rs` and `pages/questify.rs`,
   ported from Equicord's Questify by Etorix, GPL-3.0-or-later): its dialog
   has Questify's sections, Quest Features, Quest Button, Quest Relevancy,
@@ -868,8 +1062,8 @@ Six cards of Plugins live in `settings/pages/mp5_plugins.rs`, kept in
   once as its message arrives (`service/automate.rs`), and tell a webhook,
   without the token, when one is given.
 
-Messages' Animate has a fourth choice, "Only the message under the pointer"
-(`mp5_animate.rs`); Keybinds offers Show BACKCORD and Switch to Next and
+Messages' Animate is at Always until another is chosen, and has a fourth
+choice, "Only the message under the pointer" (`mp5_animate.rs`); Keybinds offers Show BACKCORD and Switch to Next and
 Previous Account (`mp5_keys.rs`); Rotator Suite also turns avatars, from
 picture files.
 
@@ -909,7 +1103,8 @@ Seven cards of Plugins live in `settings/pages/mq2_plugins.rs`, kept in
 
 `pages/mq9_plugins.rs` holds six cards, each off unless turned on, kept in
 `layout.json` as `mq9_on` and `mq9_text` by key (the model's key,
-`llm_api_key`, is named as a secret, so Settings Backup leaves it out). The
+`llm_api_key`, is named as a secret, so Settings Backup leaves it out, and
+the address it's sent to, `llm_url`, with it). The
 window's part is `mq9.rs`; Discord's is `service/mq9_auto.rs`, which the
 session hands each MESSAGE_CREATE and which does what it decides at once,
 in order.
@@ -921,8 +1116,11 @@ in order.
   `{server_id}` and `{link}` put in (made fit for an address with `open:`).
   `send:` and `reply:` keep what the message box held.
 - **Share Setup** (Tools): Attach My Setup Here writes the settings as
-  Settings Backup does, without any key naming a webhook or text holding a
-  webhook's address, and, unless asked, without the picture and sound
+  Settings Backup does (so with no secret, and no program BACKCORD starts:
+  Bot Manager's bots, External Editor's command, the browser links open in;
+  one found in a file is ignored), without any key naming a webhook or text holding a
+  webhook's address or a path on a computer (left out of one imported too),
+  and, unless asked, without the picture and sound
   files, to `mq9-share/backcord-setup.json` in the data folder, and stages
   it in the open conversation. Import Shared Setup, on a message with a
   `.json` file, downloads it (up to 2 MiB, with no account) and opens
@@ -933,9 +1131,13 @@ in order.
   avatar, its text and its files' links, and its rich embeds; mentions ping
   nobody, and no bridge's webhook posts are copied again: two bridges
   feeding each other's channels reposted each other's copies without end.
+  Posts go one at a time, in order; one Discord limits goes again after the
+  wait it asks for, five tries in all, with at most 500 waiting.
 - **Giveaway Joiner** (Servers and lists): a bot's message that says
   "giveaway" and not "ended", in the servers chosen (none: all), is told in
-  the notice over the conversation and, unless Only tell me is on, entered:
+  the notice over the conversation and, in a server chosen, unless Only tell
+  me is on, entered (with none chosen, none is: any server's bot could have
+  a button of its own pressed):
   the button with 🎉 or Enter, Join or giveaway on it (or the only one) is
   pressed as a component interaction, or else a 🎉 is added. Each message
   once.
@@ -988,7 +1190,7 @@ GROUNDS says. The window is made see-through as BACKCORD starts, so
 turning it on or off or changing the material takes a restart; the
 grounds follow at once. The Black Glass theme takes the same path while
 Window Material is off, with no system backdrop (Acrylic while its Glass
-blur is above 0), and its own Glass opacity and Glass blur in Appearance,
+blur is above 0), and its own Glass opacity and Glass blur in Themes,
 which apply at once (see [Black Glass](../themes.md#black-glass)); while Window Material
 is on, its own choice wins. Either needs the GPU: drawn on the processor,
 the window stays opaque.
@@ -1021,13 +1223,16 @@ the `Mr3` layer, over Settings.
   conversation shown, or in a notification, shakes the window (Wayland
   can't move windows) and plays a short buzz, once per conversation in 5
   seconds, and only for a minute after it was sent. A conversation read in
-  its own chat window shakes that window, not the main one. Classic List
-  brings the DMs back.
+  its own chat window shakes that window, not the main one. A click on a
+  section's heading folds it (kept in `mr3_text`, `msn_folds`); Offline
+  starts folded with more than 25 people, and a folded section whose people
+  wrote has a brighter heading. Classic List brings the DMs back.
 - **Retro Discord** (Profile and look, `mr3_retro.rs`): adds the custom
   theme "Discord 2017 (Retro)" (2017's greys and blurple #7289da) once, and
   chooses it with corners at 50% and round avatars and icons; while it's
-  shown the face is Figtree. Turned off, the theme and shapes from before
-  come back; the theme stays in Themes.
+  shown the face is Figtree. Turned off, the theme, color theme and shapes
+  from before come back (only the shapes, if another theme was chosen
+  meanwhile); the theme stays in Themes.
 - **Idle Games** (Activity, `mr3_idle.rs`): a garden of six plots whose
   plants grow by the clock and sell for coins, fishing whose bite comes 4 to
   30 seconds after the cast and waits to be reeled in (twelve fish, by
@@ -1042,3 +1247,9 @@ the `Mr3` layer, over Settings.
   what it sends, reacts, notifies, stores, reads, runs or fetches is only
   written in the console. Install writes `plugin.toml` and `main.lua` and
   installs it as Plugins' Install does, off.
+- **Custom Plugins** (at Plugins' foot, `pages/extras.rs`): Load Plugin,
+  Remove, and Install in the playground and in Plugin from URL write and
+  delete the plug-in's files off the window's thread. Remove asks first, in
+  the card. Meanwhile the page
+  says so and the button is off; how it went shows there, or as a notice
+  once Settings are closed.

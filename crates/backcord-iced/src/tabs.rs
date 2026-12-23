@@ -12,6 +12,8 @@ use iced::{
     Alignment, Element, Length, Point, Task,
     widget::{Space, button, column, container, mouse_area, row, text, tooltip},
 };
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -41,6 +43,13 @@ pub struct Tabs {
     pub open: Vec<Tab>,
     pub active: usize,
     pub closed: Vec<String>,
+    /// The account they're of, by user id; none for those kept before each
+    /// account had its own, which the next one takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// The other accounts' tabs, by user id, for when they're back.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub others: BTreeMap<String, Tabs>,
 }
 
 /// One tab: its room, and whether it's pinned.
@@ -204,6 +213,25 @@ impl Tabs {
         }
     }
 
+    /// Shows the tabs of the account `user`, keeping those of the one
+    /// before for when it's back; whether anything changed.
+    pub fn turn_to(&mut self, user: &str) -> bool {
+        if self.account.as_deref() == Some(user) {
+            return false;
+        }
+        let mut others = std::mem::take(&mut self.others);
+        if let Some(before) = self.account.take() {
+            let next = others.remove(user).unwrap_or_default();
+            let left = std::mem::replace(self, next);
+            if !left.open.is_empty() || !left.closed.is_empty() {
+                others.insert(before, left);
+            }
+        }
+        self.account = Some(user.to_owned());
+        self.others = others;
+        true
+    }
+
     /// Forgets tabs whose rooms are gone, as `known` says; whether any went.
     pub fn prune(&mut self, known: impl Fn(&str) -> bool) -> bool {
         let before = (self.open.len(), self.closed.len());
@@ -228,11 +256,18 @@ fn keep(app: &App) {
     crate::layout::store(app.client.root(), "channel_tabs", &app.layout.channel_tabs);
 }
 
-/// After a sync: the tab in front follows the room on screen, and tabs
-/// whose rooms are gone go once Discord's lists are in.
+/// After a sync: the tabs are the account's in use, the tab in front
+/// follows the room on screen, and tabs whose rooms are gone go once
+/// Discord's lists are in.
 pub fn follow(app: &mut App) {
     let state = app.client.state();
     let mut changed = false;
+    match &state.discord_user {
+        Some(user) => changed |= app.layout.channel_tabs.turn_to(user),
+        // Between two accounts: the tabs wait for the next.
+        None if app.layout.channel_tabs.account.is_some() => return,
+        None => {}
+    }
     if state.discord_online && !state.rooms.is_empty() {
         let rooms = &state.rooms;
         changed |= app.layout.channel_tabs.prune(|id| {
@@ -240,7 +275,12 @@ pub fn follow(app: &mut App) {
                 || rooms.iter().any(|room| room.id == id)
         });
     }
-    if let Some(room) = state.selected.clone() {
+    // A room not listed may still be the account's before.
+    if let Some(room) = state
+        .selected
+        .clone()
+        .filter(|id| state.rooms.iter().any(|room| room.id == *id))
+    {
         changed |= app.layout.channel_tabs.follow(&room);
     }
     if changed {
@@ -578,6 +618,38 @@ mod tests {
             .iter()
             .map(|tab| (tab.room.as_str(), tab.pinned))
             .collect()
+    }
+
+    /// Another account's tabs wait for it, pinned ones too, while this one's
+    /// are pruned against its own rooms.
+    #[test]
+    fn each_account_keeps_its_own_tabs() {
+        let mut tabs = Tabs::default();
+        tabs.open_new(Some("a"), "b", false);
+        tabs.toggle_pin(1);
+        let first = rooms(&tabs)
+            .into_iter()
+            .map(|(room, pinned)| (room.to_owned(), pinned))
+            .collect::<Vec<_>>();
+        assert!(tabs.turn_to("1"), "those kept before are the first one's");
+        assert!(!tabs.turn_to("1"));
+        assert_eq!(tabs.open.len(), 2);
+        assert!(tabs.turn_to("2"));
+        assert!(tabs.open.is_empty());
+        tabs.open_new(Some("x"), "y", false);
+        tabs.prune(|room| ["x", "y"].contains(&room));
+        // Kept in `layout.json` with the rest.
+        let kept = serde_json::to_string(&tabs).expect("written");
+        let mut tabs: Tabs = serde_json::from_str(&kept).expect("read");
+        assert_eq!(rooms(&tabs), [("x", false), ("y", false)]);
+        assert!(tabs.turn_to("1"));
+        let back: Vec<(String, bool)> = rooms(&tabs)
+            .into_iter()
+            .map(|(room, pinned)| (room.to_owned(), pinned))
+            .collect();
+        assert_eq!(back, first);
+        assert!(tabs.turn_to("2"));
+        assert_eq!(tabs.open.len(), 2);
     }
 
     #[test]

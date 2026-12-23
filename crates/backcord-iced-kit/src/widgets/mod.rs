@@ -43,7 +43,7 @@ pub fn draw_picture(
                 bottom_right,
                 bottom_left,
             },
-            opacity,
+            opacity: opacity * rail_motion::bright(),
             snap: true,
         },
         bounds,
@@ -77,33 +77,42 @@ pub fn gradient_quad(
 
 /// Where the pointer moved to, if `event` is a move: from `cursor`, never
 /// the event's own position, which is the window's, while a wrapper above
-/// ([`Below`], a scrollable) may have moved the space the widget sees.
+/// ([`Below`], a scrollable) may have moved the space the widget sees. A
+/// scrollable lifts the pointer once it's past its edge: what's held still
+/// follows it there.
 pub fn moved_to(event: &iced::Event, cursor: mouse::Cursor) -> Option<Point> {
     match event {
-        iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => cursor.position(),
+        iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => cursor.land().position(),
         _ => None,
     }
 }
 
 mod autoscroll;
 mod colour;
+pub mod come;
 mod cosmetic;
 mod drag;
 pub mod flames;
 mod fold;
 pub mod frost;
+pub mod ghost;
 pub mod hide;
 mod layers;
+pub(crate) mod level;
 mod live;
 pub mod marquee;
 pub mod motion;
 mod picture;
 mod pointer;
+pub mod press;
+pub mod rail_motion;
 mod rows;
 mod select;
 mod settle;
+pub mod skeleton;
 mod smooth;
 pub mod tile_motion;
+mod turn;
 mod zoom;
 
 pub use self::{
@@ -183,6 +192,16 @@ pub trait Hooks<M> {
     /// Whether the child's overlay shows.
     fn overlays(&self) -> bool {
         true
+    }
+
+    /// An operation over it, before [`Hooks::operate`], for a wrapper that is
+    /// something to an operation itself, in its `bounds`.
+    fn reach(
+        &mut self,
+        _state: &mut Self::State,
+        _bounds: Rectangle,
+        _operation: &mut dyn Operation,
+    ) {
     }
 
     /// An operation over it; `child` runs one over the child.
@@ -348,6 +367,7 @@ impl<H: Hooks<M>, M> Widget<M, Theme, Renderer> for Wrap<'_, H, M> {
             child: element,
             hooks,
         } = self;
+        hooks.reach(state.downcast_mut(), layout.bounds(), operation);
         hooks.operate(state.downcast_mut(), operation, &mut |operation| {
             if shift == Vector::ZERO {
                 element

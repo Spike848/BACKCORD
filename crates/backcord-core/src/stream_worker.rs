@@ -17,7 +17,7 @@ use std::{
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc as channel,
     },
     time::{Duration, Instant},
@@ -56,6 +56,9 @@ const FRAME_LINES: &str = "BACKCORD_FRAME_LINES";
 /// How often a shared video file's thread hands its sound over while it
 /// waits for the next picture: a frame of the stream's sound.
 const SOUND_STEP: Duration = Duration::from_millis(20);
+/// The most of a shared file's sound read before its time: more than files
+/// put it ahead of its pictures by, 12 MB of it.
+const SOUND_AHEAD: Duration = Duration::from_secs(30);
 
 /// The largest frame shared at 1080p. Discord's own client trials 1080p at
 /// 30 fps for accounts without Nitro, up to 5 Mbit/s (its "frontier tuning"
@@ -116,6 +119,15 @@ pub enum Job {
         /// The seconds kept for a clip, 0 for none; see [`crate::clips`].
         #[serde(default)]
         clips: u32,
+        /// The sound it takes; as this process has it when not said.
+        #[serde(default)]
+        sound: Option<SharedSound>,
+        /// Stream Bitrate's cap, in Mbit/s; none for Discord's client's own.
+        #[serde(default)]
+        bitrate: Option<u32>,
+        /// A video file's pictures decode on the graphics card, where it can.
+        #[serde(default)]
+        decodes: bool,
     },
     /// Receives and decodes the stream at `server`, writing pictures that
     /// fit `width` by `height` to the frames file at `frames`.
@@ -135,6 +147,9 @@ pub enum Job {
         /// The seconds kept for a clip, 0 for none; see [`crate::clips`].
         #[serde(default)]
         clips: u32,
+        /// Decoding on the graphics card, where it can.
+        #[serde(default)]
+        hardware: bool,
     },
     /// Plays the video file at `file`, which may still be downloading,
     /// writing pictures that fit `width` by `height` to the frames file at
@@ -151,6 +166,9 @@ pub enum Job {
         /// Where its sound goes to a screen BACKCORD shares, while it does.
         #[serde(default)]
         media: Option<PathBuf>,
+        /// Its pictures decode on the graphics card, where it can.
+        #[serde(default)]
+        hardware: bool,
     },
     /// Takes a picture of each screen in `screens`, by the ids [`shareable`]
     /// listed them with, scaled down to fit `width` by `height`, for the
@@ -162,7 +180,14 @@ pub enum Job {
         windows: Vec<u64>,
         width: u32,
         height: u32,
+        /// Again and again until it's stopped, those that changed alone.
+        #[serde(default)]
+        live: bool,
     },
+    /// Checks that the graphics card decodes as the processor does, in a
+    /// process of its own, as a broken driver takes it down. It ends without
+    /// an error when it does.
+    Prove,
 }
 
 impl Job {
@@ -181,6 +206,7 @@ impl Job {
             Self::Watch { .. } => "watch",
             Self::Play { .. } => "play",
             Self::Glance { .. } => "glance",
+            Self::Prove => "prove",
         }
     }
 
@@ -191,6 +217,7 @@ impl Job {
             | Self::Watch { width, height, .. }
             | Self::Play { width, height, .. }
             | Self::Glance { width, height, .. } => (width, height),
+            Self::Prove => (0, 0),
         }
     }
 }
@@ -237,6 +264,35 @@ pub fn portal_picks() -> bool {
 /// display named or not, is one libwebrtc captures through the portal in.
 fn wayland_session(kind: Option<&str>, wayland_display: bool) -> bool {
     kind.is_some_and(|kind| kind.starts_with("wayland")) && wayland_display
+}
+
+/// The sound a shared stream takes, as chosen in the window: the worker,
+/// another process, has no settings of its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedSound {
+    /// Whether it carries sound at all.
+    pub on: bool,
+    /// The one application a screen's sound comes from; every one's if none.
+    #[serde(default)]
+    pub app: Option<String>,
+}
+
+impl SharedSound {
+    /// What's chosen in this process now.
+    fn chosen() -> Self {
+        Self {
+            on: crate::volume::share_stream_sound(),
+            app: crate::volume::stream_app(),
+        }
+    }
+
+    /// Makes it this process's choice.
+    fn apply(self) {
+        crate::volume::set_share_stream_sound(self.on);
+        if crate::volume::stream_app() != self.app {
+            crate::volume::set_stream_app(self.app);
+        }
+    }
 }
 
 /// A screen, window or camera [`shareable`] lists.
@@ -359,6 +415,8 @@ pub enum Control {
     },
     /// Send the shared frames blurred whole, or sharp again.
     Blur(bool),
+    /// Share this sound with the stream from now on.
+    Sound(SharedSound),
     /// Show a watched stream's frames at most `height` lines tall and
     /// `fps` a second, 0 for no limit.
     Limit {
@@ -517,8 +575,22 @@ fn traffic() -> Option<Report> {
     })
 }
 
+/// Whether this process is a worker, rather than BACKCORD itself doing its job
+/// ([`Worker::inside`]).
+static OWN_PROCESS: AtomicBool = AtomicBool::new(false);
+
+/// Before a worker decodes what others sent: at most so much memory, and no
+/// other program started. A share's worker has neither limit, as the capture
+/// and the encoders may need more.
+fn confine() {
+    if OWN_PROCESS.load(Ordering::Relaxed) {
+        crate::confine::video();
+    }
+}
+
 /// Runs this process as a stream worker until its job ends.
 pub fn run() -> Result<()> {
+    OWN_PROCESS.store(true, Ordering::Relaxed);
     // Windows' coordinates in real pixels, as the screen is captured in:
     // a process that doesn't say so gets them scaled with the desktop's
     // scaling, and a window's capture, cropped from the screen by them,
@@ -534,6 +606,7 @@ pub fn run() -> Result<()> {
     }
     // The stream connection uses TLS; nothing else here has started it.
     let _ = crate::init_tls();
+    backcord_discord::net::worker_from_env();
     if std::env::var_os(FRAME_LINES).is_some() {
         crate::frames::tell_each_frame(|| {
             let mut output = std::io::stdout().lock();
@@ -581,6 +654,8 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
         }
         stopper.store(true, Ordering::Relaxed);
     });
+    // A stream's, whose saves are waited for once it ends.
+    let mut recorder = None;
     let result = job.and_then(|job| match job {
         Job::Share {
             source,
@@ -593,8 +668,18 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
             cursor,
             media,
             clips,
+            sound,
+            bitrate,
+            decodes,
         } => {
             let fps = fps.clamp(1, 60);
+            // Before anything is captured: sound turned off never is.
+            if let Some(sound) = sound {
+                sound.apply();
+            }
+            if bitrate.is_some() {
+                stream_connection::set_stream_bitrate(bitrate);
+            }
             // The camera's settings, Hide My Eyes and Share to a Browser, as
             // the window has them.
             crate::camera::from_env();
@@ -611,6 +696,8 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
                     .ok()
                     .map(Arc::new)
             });
+            let clips = crate::clips::Recorder::new(clips);
+            recorder = Some(clips.clone());
             let sink = Sink {
                 writer: Writer::open(&frames)?,
                 controls: received,
@@ -620,6 +707,7 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
                 fps,
                 effort,
                 hardware,
+                decodes,
                 started: Instant::now(),
                 streaming: false,
                 preview_due: None,
@@ -634,7 +722,7 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
                 cursor,
                 recapture: false,
                 media,
-                clips: crate::clips::Recorder::new(clips),
+                clips,
             };
             report(Report::Ready);
             match source {
@@ -651,16 +739,23 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
             speakers,
             volume,
             clips,
+            hardware,
         } => {
+            confine();
             let writer = Writer::open(&frames)?;
             report(Report::Ready);
+            let clips = crate::clips::Recorder::new(clips);
+            recorder = Some(clips.clone());
             let sound = Sound {
                 speakers,
                 volume: Arc::new(stream_audio::Volume::new(volume)),
                 controls: received,
-                clips: crate::clips::Recorder::new(clips),
+                clips,
+                hardware,
             };
-            watch(server, writer, (width, height), sound, &stop, report)
+            let watched = watch(server, writer, (width, height), &sound, &stop, report);
+            last_clips(&sound.controls, &sound.clips);
+            watched
         }
         Job::Play {
             file,
@@ -671,7 +766,9 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
             speakers,
             volume,
             media,
+            hardware,
         } => {
+            confine();
             let writer = Writer::open(&frames)?;
             report(Report::Ready);
             let job = crate::video_player::Playing {
@@ -683,6 +780,7 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
                 speakers,
                 volume,
                 media,
+                hardware,
             };
             crate::video_player::play(job, writer, received, &stop, report)
         }
@@ -691,15 +789,46 @@ fn serve(mut input: Box<dyn BufRead + Send>, report: &mut dyn FnMut(Report)) {
             windows,
             width,
             height,
+            live,
         } => {
             report(Report::Ready);
-            glance(&screens, &windows, width, height, &stop, report);
+            glance(&screens, &windows, width, height, live, &stop, report);
             Ok(())
         }
+        Job::Prove => {
+            report(Report::Ready);
+            crate::decode::proof::prove()
+        }
     });
+    // A clip still being saved is finished before the process goes.
+    for outcome in recorder.iter().flat_map(|recorder| recorder.finish()) {
+        report(Report::clipped(outcome));
+    }
     report(Report::Ended {
         error: result.err().map(|error| format!("{error:#}")),
     });
+}
+
+/// Saves the clips asked for just before a stream was told to stop, whose
+/// controls its loop didn't get to.
+fn last_clips(controls: &channel::Receiver<Control>, clips: &Arc<crate::clips::Recorder>) {
+    while let Ok(control) = controls.try_recv() {
+        match control {
+            Control::ClipLength(seconds) => clips.set_seconds(seconds),
+            Control::ClipWith { quality, voice } => {
+                crate::clips::set_quality(quality);
+                clips.give_voice(&voice);
+            }
+            Control::Clip(path) => clips.save(path),
+            _ => {}
+        }
+    }
+}
+
+impl Drop for Sink {
+    fn drop(&mut self) {
+        last_clips(&self.controls, &self.clips);
+    }
 }
 
 /// Where each frame goes: the UI's preview, then Discord once the stream
@@ -716,6 +845,8 @@ struct Sink {
     fps: u32,
     effort: Effort,
     hardware: bool,
+    /// A video file decodes on the graphics card, where it can.
+    decodes: bool,
     started: Instant,
     streaming: bool,
     /// When the stream's next preview is due: from when it starts.
@@ -763,6 +894,9 @@ fn blurred(picture: &mut I420Buffer) -> I420Buffer {
     small.scale(width, height)
 }
 
+/// How long after a stream's sound couldn't start it's tried again.
+const SOUND_RETRY: Duration = Duration::from_secs(10);
+
 struct Video {
     sender: StreamSender,
     encoder: Encoder,
@@ -770,6 +904,8 @@ struct Video {
     _sound: Option<stream_audio::Capture>,
     /// The choice of application it hears (`volume::stream_app_turn`).
     sound_turn: u32,
+    /// When a sound that couldn't start is tried again.
+    sound_retry: Option<Instant>,
     /// When the stream last reported how it goes out, and the bytes it had
     /// sent then.
     measured: (Instant, u64),
@@ -795,6 +931,7 @@ impl Video {
             keyframe_requests: sent.keyframe_requests,
             resent: sent.resent,
             pacing: self.sender.pacing().map(Into::into),
+            privacy_code: self.sender.privacy_code(),
         }
     }
 }
@@ -876,18 +1013,20 @@ impl Sink {
                 encoder,
                 _sound: None,
                 sound_turn: crate::volume::stream_app_turn(),
+                sound_retry: None,
                 measured: (Instant::now(), 0),
             });
         }
         // The sound shared or not, as asked while the stream goes on. One
-        // that couldn't start isn't tried again every frame.
+        // that couldn't start is tried again a while later, not every frame.
         let restart = self.video.as_mut().and_then(|video| {
             let wanted = self.sound && crate::volume::share_stream_sound();
+            let due = video.sound_retry.is_none_or(|at| Instant::now() >= at);
             // Another application chosen: heard anew.
             let turn = crate::volume::stream_app_turn();
             let rechosen = wanted && turn != video.sound_turn;
             video.sound_turn = turn;
-            if wanted != video._sound.is_some() || rechosen {
+            if (wanted != video._sound.is_some() && (due || !wanted)) || rechosen {
                 video._sound = None;
                 return wanted.then(|| video.sender.sound());
             }
@@ -895,8 +1034,8 @@ impl Sink {
         });
         if let Some(sound) = restart {
             let started = self.start_sound(sound);
-            self.sound = started.is_some();
             if let Some(video) = self.video.as_mut() {
+                video.sound_retry = started.is_none().then(|| Instant::now() + SOUND_RETRY);
                 video._sound = started;
             }
         }
@@ -1117,6 +1256,8 @@ impl Sink {
                     self.cursor = cursor;
                 }
                 Control::Blur(on) => self.blur = on,
+                // The next frame takes it up.
+                Control::Sound(sound) => sound.apply(),
                 Control::ClipLength(seconds) => self.clips.set_seconds(seconds),
                 Control::ClipWith { quality, voice } => {
                     crate::clips::set_quality(quality);
@@ -1200,13 +1341,15 @@ fn thumbnail(picture: &mut I420Buffer, colours: Colours) -> Result<String> {
     ))
 }
 
-/// How a watched stream's sound plays.
+/// How a watched stream plays: its sound, and what its pictures decode on.
 struct Sound {
     speakers: Option<String>,
     volume: Arc<stream_audio::Volume>,
     controls: channel::Receiver<Control>,
     /// The last seconds watched, kept for a clip.
     clips: Arc<crate::clips::Recorder>,
+    /// Its pictures decode on the graphics card, where it can.
+    hardware: bool,
 }
 
 /// How long a watched stream's frames are held before they show: enough
@@ -1278,6 +1421,13 @@ impl Film {
         self.last = None;
     }
 
+    /// The oldest `count` pictures won't be shown: a newer one came with them.
+    fn skip(&mut self, count: u32) {
+        for _ in 0..count {
+            self.shown();
+        }
+    }
+
     /// A picture came back: when it was filmed, in microseconds, and
     /// whether the clock started over or jumped (more than a second, or
     /// back) at it.
@@ -1334,15 +1484,27 @@ fn clip_frame(
         due,
         data: frame.data.clone(),
     });
-    let size = match decoded {
-        Some(size) => Some(size),
-        None if waiting.len() > UNSIZED_MOST => last,
-        None => return false,
-    };
-    let Some(oldest) = waiting.pop_front() else {
-        return false;
-    };
-    size.is_some_and(|size| {
+    match decoded {
+        Some(size) => clip_oldest(clips, waiting, size),
+        None if waiting.len() > UNSIZED_MOST => match last {
+            Some(size) => clip_oldest(clips, waiting, size),
+            None => {
+                waiting.pop_front();
+                false
+            }
+        },
+        None => false,
+    }
+}
+
+/// Keeps the oldest frame in `waiting` for a clip, its picture `size` large.
+/// True when the clip would like a keyframe.
+fn clip_oldest(
+    clips: &crate::clips::Recorder,
+    waiting: &mut std::collections::VecDeque<UnsizedFrame>,
+    size: (u32, u32),
+) -> bool {
+    waiting.pop_front().is_some_and(|oldest| {
         clips.frame(
             oldest.codec,
             size,
@@ -1360,7 +1522,7 @@ fn watch(
     server: StreamServer,
     mut writer: Writer,
     (max_width, max_height): (u32, u32),
-    sound: Sound,
+    sound: &Sound,
     stop: &AtomicBool,
     report: &mut dyn FnMut(Report),
 ) -> Result<()> {
@@ -1368,7 +1530,7 @@ fn watch(
     let _player = receiver.take_sounds().and_then(|sounds| {
         stream_audio::Player::start(
             sounds,
-            sound.speakers,
+            sound.speakers.clone(),
             sound.volume.clone(),
             Some(sound.clips.clone()),
         )
@@ -1441,7 +1603,11 @@ fn watch(
             .as_ref()
             .is_none_or(|decoder| decoder.codec() != frame.codec)
         {
-            decoder = Some(Decoder::new(frame.codec)?);
+            decoder = Some(if sound.hardware {
+                Decoder::on_gpu(frame.codec)?
+            } else {
+                Decoder::new(frame.codec)?
+            });
             unsized_frames.clear();
             film.start_over();
         }
@@ -1477,6 +1643,18 @@ fn watch(
                     );
                 }
                 decoded_size = Some((picture.width, picture.height));
+                // Pictures let go of for this one: their frames were filmed,
+                // and a clip can't do without them.
+                film.skip(picture.skipped);
+                for _ in 0..picture.skipped {
+                    if clip_oldest(
+                        &sound.clips,
+                        &mut unsized_frames,
+                        (picture.width, picture.height),
+                    ) {
+                        receiver.request_keyframe();
+                    }
+                }
                 if clip_frame(
                     &sound.clips,
                     &mut unsized_frames,
@@ -1570,13 +1748,53 @@ fn watch(
     Ok(())
 }
 
+/// The longest a wait for a frame goes without looking whether to stop: a
+/// blank stream's frames are a second apart.
+const STOP_CHECK: Duration = Duration::from_millis(50);
+
 /// Sleeps until the next frame is due, or returns false once told to stop.
 fn next_frame(started: Instant, frame: u64, fps: u32, stop: &AtomicBool) -> bool {
     let due = started + Duration::from_secs(frame) / fps;
-    if let Some(wait) = due.checked_duration_since(Instant::now()) {
-        std::thread::sleep(wait);
+    while !stop.load(Ordering::Relaxed) {
+        let wait = due.saturating_duration_since(Instant::now());
+        if wait.is_zero() {
+            return true;
+        }
+        std::thread::sleep(wait.min(STOP_CHECK));
     }
-    !stop.load(Ordering::Relaxed)
+    false
+}
+
+/// Whether what's shared, `current`, is captured again for a change of
+/// quality: its frames fit another size (`resized`), a camera films at
+/// another rate (`paced`), or the pointer shows or hides (`cursor`). A
+/// camera and a video file have no pointer, and the portal's dialog
+/// (`portal`) would ask again what to share, so there it waits for the next
+/// stream. A screen and a file take another rate as they are.
+fn captured_again(
+    current: &Source,
+    resized: bool,
+    paced: bool,
+    cursor: bool,
+    portal: bool,
+) -> bool {
+    let camera = matches!(current, Source::Camera(_));
+    resized
+        || (paced && camera)
+        || (cursor && !portal && !camera && !matches!(current, Source::File(_)))
+}
+
+/// Whether a shared file's picture due `at` goes out at `fps` a second at
+/// most; `next` is when the next may, moved on when it does. A picture a
+/// little early still goes, as files' times are rounded.
+fn paced(next: &mut Option<Instant>, at: Instant, fps: u32) -> bool {
+    let interval = Duration::from_secs(1) / fps.max(1);
+    let due = next.unwrap_or(at);
+    if at + interval / 4 < due {
+        return false;
+    }
+    *next = Some((due + interval).max(at));
+    true
 }
 
 fn test_pattern(
@@ -1794,6 +2012,9 @@ fn capture_screen(
         if let Some((next, _)) = &switching {
             let seen = next.seen();
             if let Some(failure) = &seen.failed {
+                if matches!(current, Source::Camera(_)) && capture._camera.is_none() {
+                    bail!(failure.clone());
+                }
                 tracing::info!(failure, "sharing the same screen or window");
                 drop(seen);
                 switching = None;
@@ -1816,33 +2037,41 @@ fn capture_screen(
             let recapture = std::mem::take(&mut sink.recapture);
             (switch, sink.requested.take(), sink.fps, recapture)
         };
-        if now_fps != fps {
+        let repaced = now_fps != fps;
+        if repaced {
             // The new rate's frames are counted from now.
             fps = now_fps;
             started = Instant::now();
             frame = 0;
         }
-        // Another quality: what's shared, captured again to fit its size,
-        // unless something else takes its place anyway.
-        let switch = match requested {
-            Some((width, height)) => {
-                (max_width, max_height) = (width, height);
-                switch.or_else(|| Some(current.clone()))
-            }
-            None => switch,
-        };
-        // The cursor shown or hidden: captured again likewise. A camera has
-        // none, and the portal's dialog would ask again what to share, so
-        // there it waits for the next stream.
+        // Another quality: what's shared, captured again where that takes
+        // it, unless something else takes its place anyway.
+        let resized = requested.is_some_and(|size| size != (max_width, max_height));
+        if let Some(size) = requested {
+            (max_width, max_height) = size;
+        }
         let switch = switch.or_else(|| {
-            (recapture && !portal_picks() && !matches!(current, Source::Camera(_)))
-                .then(|| current.clone())
+            // What takes its place already, if something does.
+            captured_again(&current, resized, repaced, recapture, portal_picks()).then(|| {
+                switching
+                    .as_ref()
+                    .map_or_else(|| current.clone(), |(_, next)| next.clone())
+            })
         });
         if let Some(source) = switch {
             // A switch asked for while another waits replaces it.
             switching = None;
+            // The same camera at another size: many can't be opened twice, so
+            // the one filming closes first.
+            if matches!(source, Source::Camera(_)) && source == current {
+                capture._camera = None;
+            }
             match Capture::start(source.clone(), &sink, max_width, max_height) {
                 Ok(next) => switching = Some((next, source)),
+                // With the one filming closed there's nothing to go back to.
+                Err(error) if matches!(current, Source::Camera(_)) && capture._camera.is_none() => {
+                    return Err(error);
+                }
                 Err(error) => tracing::warn!(
                     error = format!("{error:#}"),
                     "sharing the same screen or window"
@@ -1964,6 +2193,9 @@ impl Capture {
         capturer.start_capture(source, move |result| {
             let mut seen = seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             match result {
+                // A minimized window's frame, a pixel at most a side: no
+                // encoder takes one, and what showed before stays.
+                Ok(frame) if frame.width() < 2 || frame.height() < 2 => {}
                 Ok(frame) => {
                     let captured = Instant::now();
                     let mut picture = backcord_discord::timing::time("convert", || {
@@ -2071,11 +2303,10 @@ impl Capture {
             (width & !1, height & !1)
         };
         anyhow::ensure!(width > 0 && height > 0, "the video has no picture");
-        let media = sink
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .media
-            .clone();
+        let (media, decodes) = {
+            let sink = sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            (sink.media.clone(), sink.decodes)
+        };
         let captured = Arc::new(Mutex::new(Captured::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let (into, seen, stopping) = (sink.clone(), captured.clone(), stop.clone());
@@ -2085,9 +2316,12 @@ impl Capture {
             .spawn(move || {
                 let mut rgba = vec![0u8; width as usize * height as usize * 4];
                 let mut picture = I420Buffer::new(width, height);
+                // When the next picture may go, at the stream's frame rate.
+                let mut next = None;
                 while !stopping.load(Ordering::Relaxed) {
                     let Ok(mut video) = OnDisk::open(&path).and_then(|data| {
-                        crate::video::Video::try_open(data, true)
+                        let cards = crate::decode::cards_for_files(decodes);
+                        crate::video::Video::open_on(data, true, cards)
                             .map_err(|why| anyhow::anyhow!("{why:?}"))
                     }) else {
                         seen.lock()
@@ -2098,8 +2332,14 @@ impl Capture {
                     let mut resampler = video.sound.map(|(rate, channels)| {
                         crate::video_player::Resampler::new(rate, channels)
                     });
+                    video.shown_at(width, height);
                     let started = Instant::now();
                     let mut played_any = false;
+                    // The last picture's and sound's time, and the times
+                    // before which they were sent already: the graphics card
+                    // failed, and the processor went back to a keyframe.
+                    let (mut last_picture, mut last_sound) = (None, None);
+                    let (mut pictures_from, mut sound_from) = (0, 0);
                     // The file's sound, resampled, until its time comes: it
                     // can lead or trail its pictures in the file by more than
                     // the 250 ms the mix holds, so it's handed over as it
@@ -2124,6 +2364,10 @@ impl Capture {
                     while !stopping.load(Ordering::Relaxed) {
                         match video.decode() {
                             Ok(crate::video::Next::Picture(time)) => {
+                                if time.is_some_and(|ms| ms < pictures_from) {
+                                    continue;
+                                }
+                                last_picture = time.or(last_picture);
                                 // Waits for the picture's time, handing the
                                 // sound over as it falls due meanwhile.
                                 if let Some(due) =
@@ -2139,6 +2383,16 @@ impl Capture {
                                     }
                                 }
                                 pour(&mut sound);
+                                let fps = into
+                                    .lock()
+                                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                    .fps;
+                                let at = time.map_or_else(Instant::now, |ms| {
+                                    started + Duration::from_millis(ms)
+                                });
+                                if !paced(&mut next, at, fps) {
+                                    continue;
+                                }
                                 if video.picture(&mut rgba, width, height).is_err() {
                                     continue;
                                 }
@@ -2156,11 +2410,38 @@ impl Capture {
                                 played_any = true;
                             }
                             Ok(crate::video::Next::Sound(time)) => {
+                                if time.is_some_and(|ms| ms < sound_from) {
+                                    continue;
+                                }
+                                last_sound = time.or(last_sound);
                                 if let (Some(resampler), Some(_)) = (resampler.as_mut(), &media) {
                                     let heard = video.sound();
                                     resampler.follow(heard.rate, heard.channels);
                                     sound.push_back((time, resampler.run(heard.samples)));
                                     pour(&mut sound);
+                                    // Sound going on long after the last
+                                    // picture isn't all read at once.
+                                    while time.is_some_and(|ms| {
+                                        started + Duration::from_millis(ms)
+                                            > Instant::now() + SOUND_AHEAD
+                                    }) && !stopping.load(Ordering::Relaxed)
+                                    {
+                                        std::thread::sleep(SOUND_STEP);
+                                        pour(&mut sound);
+                                    }
+                                }
+                            }
+                            Err(_) if video.fall_back() => {
+                                let after = |last: Option<u64>| last.map_or(0, |ms| ms + 1);
+                                pictures_from = after(last_picture);
+                                sound_from = after(last_sound);
+                                let from = if resampler.is_some() {
+                                    pictures_from.min(sound_from)
+                                } else {
+                                    pictures_from
+                                };
+                                if video.seek(from).is_err() {
+                                    break;
                                 }
                             }
                             Ok(crate::video::Next::End) | Err(_) => break,
@@ -2333,6 +2614,24 @@ fn picture_of(frame: &livekit::webrtc::desktop_capturer::DesktopFrame) -> I420Bu
 /// before showing the last it took, or none.
 const GLANCE_WAIT: Duration = Duration::from_millis(1500);
 
+/// The least a live [`glance`] rests between its rounds, and how many times
+/// what a round took: many windows, or a slow capture, come less often.
+const GLANCE_REST: Duration = Duration::from_millis(1500);
+const GLANCE_SHARE: u32 = 2;
+
+/// The first build of Windows whose capture goes without the yellow frame.
+const UNFRAMED_BUILD: u32 = 20348;
+
+/// Whether the system draws a frame round a window as it's captured, as
+/// Windows 10 does: pictures taken again and again would make it blink.
+fn capture_is_framed() -> bool {
+    let build = backcord_discord::game_detection::system_build;
+    cfg!(windows) && build().is_none_or(|build| build < UNFRAMED_BUILD)
+}
+
+/// A picture for the share menu: its size and pixels.
+type Glanced = (u32, u32, Vec<u8>);
+
 /// Takes a picture of each of `screens`, as [`Job::Glance`] asks. A screen
 /// that gives none goes without, and the rest still come.
 fn glance(
@@ -2340,35 +2639,93 @@ fn glance(
     windows: &[u64],
     max_width: u32,
     max_height: u32,
+    live: bool,
     stop: &AtomicBool,
     report: &mut dyn FnMut(Report),
 ) {
     let all = screens
         .iter()
         .map(|&id| (id, false))
-        .chain(windows.iter().map(|&id| (id, true)));
-    for (id, window) in all {
+        .chain(windows.iter().map(|&id| (id, true)))
+        .collect();
+    let mut take = |id: u64, window: bool, first: bool| -> Result<Option<Glanced>> {
+        let picture = glance_at(id, window, stop)?;
+        // A window minimized since comes black: what it showed stays.
+        let Some(mut picture) = picture.filter(|picture| first || !is_black(picture)) else {
+            return Ok(None);
+        };
+        let (width, height) = fit(picture.width(), picture.height(), max_width, max_height);
+        if (width, height) != (picture.width(), picture.height()) {
+            picture = picture.scale(width as i32, height as i32);
+        }
+        let mut rgba = vec![0; (width * height * 4) as usize];
+        to_rgba(&picture, &mut rgba, Colours::Bt601);
+        Ok(Some((width, height, rgba)))
+    };
+    glance_rounds(all, live.then_some(GLANCE_REST), stop, &mut take, report);
+}
+
+/// Reports a picture of each of `all`, a screen or a window by its id, as
+/// `take` takes it, told whether it's its first; then again after a `rest`,
+/// if any, until `stop`, only those that look different from their last. One
+/// that can't be taken is let go.
+fn glance_rounds(
+    mut all: Vec<(u64, bool)>,
+    rest: Option<Duration>,
+    stop: &AtomicBool,
+    take: &mut dyn FnMut(u64, bool, bool) -> Result<Option<Glanced>>,
+    report: &mut dyn FnMut(Report),
+) {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut last = std::collections::HashMap::new();
+    let mut first = true;
+    loop {
+        let began = Instant::now();
+        all.retain(|&(id, window)| {
+            if stop.load(Ordering::Relaxed) {
+                return true;
+            }
+            match take(id, window, first) {
+                Ok(Some((width, height, rgba))) => {
+                    let mut hasher = DefaultHasher::new();
+                    rgba.hash(&mut hasher);
+                    let look = hasher.finish();
+                    if last.insert((id, window), look) != Some(look) {
+                        report(Report::Screen {
+                            id,
+                            window,
+                            width,
+                            height,
+                            rgba,
+                        });
+                    }
+                    true
+                }
+                Ok(None) => {
+                    if first {
+                        tracing::info!(id, "no picture of the screen came");
+                    }
+                    true
+                }
+                Err(error) => {
+                    tracing::warn!(id, "no picture of the screen: {error:#}");
+                    false
+                }
+            }
+        });
+        let Some(rest) = rest.filter(|_| !all.is_empty()) else {
+            return;
+        };
+        first = false;
+        let until = Instant::now() + rest.max(began.elapsed() * GLANCE_SHARE);
+        while Instant::now() < until {
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
         if stop.load(Ordering::Relaxed) {
             return;
-        }
-        match glance_at(id, window, stop) {
-            Ok(Some(mut picture)) => {
-                let (width, height) = fit(picture.width(), picture.height(), max_width, max_height);
-                if (width, height) != (picture.width(), picture.height()) {
-                    picture = picture.scale(width as i32, height as i32);
-                }
-                let mut rgba = vec![0; (width * height * 4) as usize];
-                to_rgba(&picture, &mut rgba, Colours::Bt601);
-                report(Report::Screen {
-                    id,
-                    window,
-                    width,
-                    height,
-                    rgba,
-                });
-            }
-            Ok(None) => tracing::info!(id, "no picture of the screen came"),
-            Err(error) => tracing::warn!(id, "no picture of the screen: {error:#}"),
         }
     }
 }
@@ -2446,6 +2803,53 @@ pub fn set_hardware_encoding(on: bool) {
     HARDWARE.store(on, Ordering::Relaxed);
 }
 
+/// Whether videos decode on the graphics card: not until the window says.
+static HARDWARE_DECODING: Mutex<Option<bool>> = Mutex::new(Some(false));
+
+/// Decodes streams watched, cameras and messages' videos opened from now on
+/// on the graphics card, or not; with no choice, once the card has shown that
+/// it decodes as the processor does ([`card_proved`]).
+pub fn set_hardware_decoding(choice: Option<bool>) {
+    *HARDWARE_DECODING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = choice;
+    if choice.is_none() {
+        crate::decode::proof::look();
+    }
+}
+
+/// What [`set_hardware_decoding`] chose last, in this process.
+fn decoding_choice() -> Option<bool> {
+    *HARDWARE_DECODING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Whether what's about to play may decode on the graphics card. Left to
+/// BACKCORD, the first time asked has the card checked a little later.
+pub(crate) fn hardware_decoding() -> bool {
+    decoding_choice().unwrap_or_else(|| {
+        crate::decode::proof::ask();
+        card_proved()
+    })
+}
+
+/// Whether nobody chose, so the graphics card's check decides.
+#[cfg(windows)]
+pub(crate) fn decoding_unchosen() -> bool {
+    decoding_choice().is_none()
+}
+
+/// Whether this computer's graphics card, with its driver, passed BACKCORD's
+/// check of its decoding; only Windows' cards are checked.
+pub fn card_proved() -> bool {
+    crate::decode::proof::proved()
+}
+
+/// The longest the graphics card's check takes before it counts as failed.
+#[cfg(windows)]
+const PROOF_WAIT: Duration = Duration::from_secs(30);
+
 /// [`Control::Quality`] and [`Job::Share::cursor`] in a choice saved before
 /// the cursor could be hidden.
 fn cursor_shown() -> bool {
@@ -2485,6 +2889,9 @@ fn share_job(
         cursor: quality.cursor,
         media,
         clips: crate::clips::length(),
+        sound: Some(SharedSound::chosen()),
+        bitrate: stream_connection::stream_bitrate(),
+        decodes: hardware_decoding(),
     }
 }
 
@@ -2513,6 +2920,8 @@ pub struct Worker {
     /// A shared or watched stream's, so this process keeps the account's
     /// voice for its clips.
     _recorded: Option<crate::clips::Recorded>,
+    /// The clips asked for that it hasn't yet said were saved, or weren't.
+    saving: Arc<AtomicUsize>,
 }
 
 impl Worker {
@@ -2552,8 +2961,9 @@ impl Worker {
     }
 
     /// Starts taking pictures of `screens` for the share menu, each fitting
-    /// `width` by `height`. They come as [`Report::Screen`]s, then
-    /// [`Report::Ended`].
+    /// `width` by `height`. They come as [`Report::Screen`]s, new ones as
+    /// they change until it's dropped; where the system frames what's
+    /// captured, once each, then [`Report::Ended`].
     pub fn glance(
         screens: Vec<u64>,
         windows: Vec<u64>,
@@ -2565,6 +2975,7 @@ impl Worker {
             windows,
             width,
             height,
+            live: !capture_is_framed(),
         })
     }
 
@@ -2583,13 +2994,14 @@ impl Worker {
     ) -> Result<(Self, Frames, mpsc::UnboundedReceiver<Report>)> {
         let frames = Frames::create(STREAM_WIDTH, STREAM_HEIGHT)?;
         let job = Job::Watch {
-            server: server.clone(),
+            server: server.with_key(),
             frames: frames.path().context("the video frames file has no name")?,
             width: STREAM_WIDTH,
             height: STREAM_HEIGHT,
             speakers,
             volume,
             clips: crate::clips::length(),
+            hardware: hardware_decoding(),
         };
         let (mut worker, reports) = Self::start(&job)?;
         worker._recorded = Some(crate::clips::Recorded::new());
@@ -2616,9 +3028,34 @@ impl Worker {
             speakers,
             volume,
             media: stream_media::place(),
+            hardware: hardware_decoding(),
         };
         let (worker, reports) = Self::start(&job)?;
         Ok((worker, frames, reports))
+    }
+
+    /// Checks the graphics card's decoding in a worker, waiting for its word:
+    /// whether it passed. Never in this process, which a driver could take
+    /// down.
+    #[cfg(windows)]
+    pub(crate) fn prove() -> Result<bool> {
+        let (worker, mut reports) = Self::spawn(&Job::Prove)?;
+        let until = Instant::now() + PROOF_WAIT;
+        let failed = loop {
+            match reports.try_recv() {
+                Ok(Report::Ended { error }) => break error,
+                Ok(_) => {}
+                Err(mpsc::error::TryRecvError::Empty) if Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(_) => break Some("it took too long".into()),
+            }
+        };
+        drop(worker);
+        if let Some(error) = &failed {
+            tracing::info!(error, "videos decode on the processor");
+        }
+        Ok(failed.is_none())
     }
 
     /// Starts a worker for a video about to play, so it starts at once.
@@ -2650,6 +3087,20 @@ impl Worker {
         self.control(&Control::Blur(on))
     }
 
+    /// Tells a sharing worker the sound chosen now. One in this process
+    /// reads the choice itself.
+    pub fn sound(&mut self) -> Result<()> {
+        if self.child.is_none() {
+            return Ok(());
+        }
+        self.control(&Control::Sound(SharedSound::chosen()))
+    }
+
+    /// Whether a clip asked for is still being saved.
+    pub fn saving(&self) -> bool {
+        self.saving.load(Ordering::Relaxed) > 0
+    }
+
     /// Shows the watched stream within `limit` from now on.
     pub fn limit(&mut self, limit: crate::voice::ReceiveLimit) -> Result<()> {
         self.control(&Control::Limit {
@@ -2665,7 +3116,7 @@ impl Worker {
 
     /// Hands the worker the server Discord started the stream on.
     pub fn send(&mut self, server: &StreamServer) -> Result<()> {
-        self.control(&Control::Send(server.clone()))
+        self.control(&Control::Send(server.with_key()))
     }
 
     /// Keeps `seconds` of the stream for a clip from now on, 0 for none.
@@ -2683,7 +3134,10 @@ impl Worker {
                 voice: crate::clips::recent_voice(),
             })?;
         }
-        self.control(&Control::Clip(path))
+        self.saving.fetch_add(1, Ordering::Relaxed);
+        self.control(&Control::Clip(path)).inspect_err(|_| {
+            self.saving.fetch_sub(1, Ordering::Relaxed);
+        })
     }
 
     /// Tells a sharing worker to share `source` in place of what it shares.
@@ -2729,6 +3183,8 @@ impl Worker {
         let (reports, receiver) = mpsc::unbounded_channel();
         let unexpected = job.unexpected();
         let dispatch = tracing::dispatcher::get_default(Clone::clone);
+        let saving = Arc::new(AtomicUsize::new(0));
+        let saved = saving.clone();
         std::thread::Builder::new()
             .name("backcord-stream-inside".into())
             .spawn(move || {
@@ -2736,7 +3192,11 @@ impl Worker {
                 let mut ended = false;
                 serve(Box::new(BufReader::new(reader)), &mut |report| {
                     ended |= matches!(report, Report::Ended { .. });
+                    let clipped = matches!(report, Report::Clipped { .. });
                     let _ = reports.send(report);
+                    if clipped {
+                        saved.fetch_sub(1, Ordering::Relaxed);
+                    }
                 });
                 if !ended {
                     let _ = reports.send(Report::Ended {
@@ -2751,6 +3211,7 @@ impl Worker {
                 stdin: Some(Box::new(writer)),
                 _media: None,
                 _recorded: None,
+                saving,
             },
             receiver,
         ))
@@ -2799,6 +3260,8 @@ impl Worker {
         let child = Arc::new(Mutex::new(child));
         let mut last = Last::new(job);
         let waited = child.clone();
+        let saving = Arc::new(AtomicUsize::new(0));
+        let saved = saving.clone();
         // The caller's, so a test's logger hears this thread too.
         let dispatch = tracing::dispatcher::get_default(Clone::clone);
         std::thread::Builder::new()
@@ -2806,9 +3269,11 @@ impl Worker {
             .spawn(move || {
                 let _logging = tracing::dispatcher::set_default(&dispatch);
                 let mut ended = false;
-                for line in stdout
-                    .into_iter()
-                    .flat_map(|stdout| BufReader::new(stdout).lines().map_while(Result::ok))
+                let mut stdout = stdout.map(BufReader::new);
+                let mut line = String::new();
+                while stdout
+                    .as_mut()
+                    .is_some_and(|stdout| next_report(stdout, &mut line, LONGEST_REPORT))
                 {
                     if line == crate::frames::FRAME_LINE {
                         crate::picture::frame_made();
@@ -2818,8 +3283,17 @@ impl Worker {
                         Ok(report) => {
                             ended |= matches!(report, Report::Ended { .. });
                             last.saw(&report);
+                            let clipped = matches!(report, Report::Clipped { .. });
+                            // It says so of a clip asked for, or not at all.
+                            if clipped && saved.load(Ordering::Relaxed) == 0 {
+                                tracing::warn!("the stream worker saved a clip nobody asked for");
+                                continue;
+                            }
                             if reports.send(report).is_err() {
                                 return;
+                            }
+                            if clipped {
+                                saved.fetch_sub(1, Ordering::Relaxed);
                             }
                         }
                         Err(error) => tracing::warn!(%error, "unknown stream worker report"),
@@ -2839,10 +3313,25 @@ impl Worker {
                 stdin,
                 _media: None,
                 _recorded: None,
+                saving,
             },
             receiver,
         ))
     }
+}
+
+/// The longest line a worker reports: a screen's picture, as text, fits.
+const LONGEST_REPORT: u64 = 64 << 20;
+
+/// Reads a worker's next report into `line`, without its line's end; false
+/// once there are no more. The worker decodes what others send: a line that
+/// goes on past `most` bytes is where its reports end, rather than kept.
+fn next_report(reports: &mut impl BufRead, line: &mut String, most: u64) -> bool {
+    line.clear();
+    let read = std::io::Read::take(&mut *reports, most).read_line(line);
+    let whole = line.ends_with('\n') || (line.len() as u64) < most;
+    line.truncate(line.trim_end_matches(['\r', '\n']).len());
+    whole && read.is_ok_and(|read| read > 0)
 }
 
 /// A worker with no job yet: BACKCORD's file starting again took about
@@ -2943,6 +3432,12 @@ fn worker_command() -> Result<Command> {
     if crate::picture::wakes_for_frames() {
         command.env(FRAME_LINES, "1");
     }
+    // A stream goes the way the call does: the proxy, the encrypted DNS and
+    // Voice Relay.
+    match backcord_discord::net::for_worker() {
+        Some(network) => command.env(backcord_discord::net::WORKER_ENV, network),
+        None => command.env_remove(backcord_discord::net::WORKER_ENV),
+    };
     Ok(command)
 }
 
@@ -2950,7 +3445,7 @@ fn worker_command() -> Result<Command> {
 /// `/proc/self/exe`, which still opens after a rebuild or an update replaced
 /// BACKCORD's file, where its path names a deleted file; it also keeps the worker
 /// the same version as the window it talks to.
-fn running_backcord() -> Result<PathBuf> {
+pub(crate) fn running_backcord() -> Result<PathBuf> {
     if cfg!(target_os = "linux") {
         return Ok(PathBuf::from("/proc/self/exe"));
     }
@@ -3093,28 +3588,70 @@ impl Drop for Worker {
             let _ = writeln!(stdin, "stop");
         }
         // In this process, the job stops at the line and its pipe closing.
-        let Some(child) = &self.child else {
+        let Some(child) = self.child.take() else {
             return;
         };
+        // Its lanes go once it's done with them.
+        let media = self._media.take();
+        let saving = self.saving.clone();
+        let _ = std::thread::Builder::new()
+            .name("backcord-stream-stop".into())
+            .spawn(move || {
+                end(&child, &saving);
+                drop(media);
+            });
+    }
+}
+
+/// How long a worker told to stop has before it's ended, and one still
+/// saving a clip.
+const STOP_WAIT: Duration = Duration::from_secs(2);
+const SAVE_WAIT: Duration = Duration::from_secs(120);
+
+/// Waits for a worker told to stop, off the call's thread, and ends one
+/// that doesn't.
+fn end(child: &Mutex<Child>, saving: &AtomicUsize) {
+    // The worker checks for the stop between frames.
+    let told = Instant::now();
+    loop {
+        // Locked for a look at a time: its reports' thread asks too.
         let Ok(mut child) = child.lock() else {
             return;
         };
-        // The worker checks for the stop between frames.
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < deadline {
-            if !matches!(child.try_wait(), Ok(None)) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(10));
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
         }
-        tracing::warn!("the stream worker didn't stop; ending it");
-        let _ = child.kill();
-        let _ = child.wait();
+        let most = if saving.load(Ordering::Relaxed) > 0 {
+            SAVE_WAIT
+        } else {
+            STOP_WAIT
+        };
+        if told.elapsed() >= most {
+            tracing::warn!("the stream worker didn't stop; ending it");
+            let _ = child.kill();
+            let _ = child.wait();
+            return;
+        }
+        drop(child);
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_report_that_never_ends_isnt_kept() {
+        let mut reports: &[u8] = b"one\r\n\ntwo";
+        let mut line = String::new();
+        for expected in ["one", "", "two"] {
+            assert!(next_report(&mut reports, &mut line, 8));
+            assert_eq!(line, expected);
+        }
+        assert!(!next_report(&mut reports, &mut line, 8), "their end");
+        let mut reports: &[u8] = b"a line of more\n";
+        assert!(!next_report(&mut reports, &mut line, 8));
+    }
 
     /// A threaded decoder hands pictures back frames late: each takes the
     /// oldest frame's time; the RTP clock is followed past wrapping, and a
@@ -3134,6 +3671,29 @@ mod tests {
         assert_eq!(film.shown(), None, "no frame waiting");
         film.decoding(start.wrapping_add(4500 + 5 * 90_000));
         assert_eq!(film.shown().map(|(_, restart)| restart), Some(true));
+        // Two pictures let go of for a third: it still has its own time.
+        let mut film = Film::default();
+        for n in 0..4 {
+            film.decoding(n * 1500);
+        }
+        assert_eq!(film.shown(), Some((0, true)));
+        film.skip(2);
+        assert_eq!(film.shown(), Some((50_000, false)));
+    }
+
+    /// A clip asked for in the same breath as the stream's end is still
+    /// answered for.
+    #[test]
+    fn a_clip_asked_for_as_the_stream_ends_is_saved() {
+        let folder = tempfile::tempdir().unwrap();
+        let clips = crate::clips::Recorder::new(5);
+        let (controls, received) = channel::channel();
+        controls.send(Control::Volume(1.0)).unwrap();
+        controls
+            .send(Control::Clip(folder.path().join("last.mp4")))
+            .unwrap();
+        last_clips(&received, &clips);
+        assert_eq!(clips.finish().len(), 1);
     }
     use super::*;
 
@@ -3203,6 +3763,7 @@ mod tests {
                 windows: vec![],
                 width: 320,
                 height: 180,
+                live: false,
             })
             .unwrap();
             assert_eq!(
@@ -3259,6 +3820,55 @@ mod tests {
         assert_eq!(how(ExitStatus::from_raw(1 << 8)), "code=1");
     }
 
+    /// The share menu's pictures come again only as they change, and stop
+    /// with the menu; one that's gone is let go, the rest go on.
+    #[test]
+    fn live_glances_report_only_what_changed() {
+        let stop = AtomicBool::new(false);
+        let (mut taken, mut reported) = (Vec::new(), Vec::new());
+        let mut take = |id: u64, window: bool, first: bool| -> Result<Option<Glanced>> {
+            taken.push((id, window, first));
+            let round = taken.iter().filter(|(taken, ..)| *taken == id).count();
+            match id {
+                // Still, moving, and gone after its first.
+                1 => Ok(Some((1, 1, vec![7; 4]))),
+                2 => {
+                    if round == 3 {
+                        stop.store(true, Ordering::Relaxed);
+                    }
+                    Ok(Some((1, 1, vec![round as u8; 4])))
+                }
+                _ if round == 1 => Ok(Some((1, 1, vec![9; 4]))),
+                _ => Err(anyhow!("gone")),
+            }
+        };
+        glance_rounds(
+            vec![(1, false), (3, true), (2, true)],
+            Some(Duration::ZERO),
+            &stop,
+            &mut take,
+            &mut |report| {
+                if let Report::Screen { id, .. } = report {
+                    reported.push(id);
+                }
+            },
+        );
+        assert_eq!(reported, [1, 3, 2, 2, 2]);
+        assert_eq!(taken.iter().filter(|(id, ..)| *id == 3).count(), 2);
+        assert!(taken.iter().take(3).all(|(.., first)| *first));
+        assert!(taken.iter().skip(3).all(|(.., first)| !*first));
+
+        // Once each where they aren't live.
+        stop.store(false, Ordering::Relaxed);
+        let mut count = 0;
+        let mut take = |_: u64, _: bool, _: bool| -> Result<Option<Glanced>> {
+            count += 1;
+            Ok(None)
+        };
+        glance_rounds(vec![(1, false)], None, &stop, &mut take, &mut |_| {});
+        assert_eq!(count, 1);
+    }
+
     /// Where the worker can't start, the job runs in this process, and
     /// stopping it ends it.
     #[test]
@@ -3268,6 +3878,7 @@ mod tests {
             windows: vec![],
             width: 32,
             height: 18,
+            live: false,
         })
         .unwrap();
         drop(worker);
@@ -3365,6 +3976,73 @@ mod tests {
         ));
     }
 
+    /// The worker is another process: the sound chosen goes with its job,
+    /// and a job from before it did leaves the worker's own.
+    #[test]
+    fn the_sound_chosen_goes_to_the_worker() {
+        let job = share_job(
+            Source::TestPattern,
+            PathBuf::from("frames"),
+            StreamQuality::default(),
+            false,
+            None,
+        );
+        assert!(matches!(job, Job::Share { sound: Some(_), .. }));
+        let line = r#"{"share":{"source":"screen","frames":"f","width":2,"height":2,"fps":30}}"#;
+        assert!(matches!(
+            serde_json::from_str::<Job>(line).unwrap(),
+            Job::Share {
+                sound: None,
+                bitrate: None,
+                ..
+            }
+        ));
+        let muted = Control::Sound(SharedSound {
+            on: false,
+            app: Some("Spotify".into()),
+        });
+        let line = serde_json::to_string(&muted).unwrap();
+        assert_eq!(serde_json::from_str::<Control>(&line).unwrap(), muted);
+    }
+
+    #[test]
+    fn only_a_change_that_needs_it_captures_again() {
+        let screen = Source::Screen;
+        let camera = Source::Camera("cam".into());
+        let film = Source::File(PathBuf::from("film.mp4"));
+        for source in [&screen, &camera, &film] {
+            assert!(captured_again(source, true, false, false, true), "resized");
+            assert!(!captured_again(source, false, false, false, false));
+        }
+        // Another frame rate: a camera alone films anew.
+        assert!(captured_again(&camera, false, true, false, false));
+        assert!(!captured_again(&screen, false, true, false, false));
+        assert!(!captured_again(&film, false, true, false, false));
+        // The pointer: only what has one, and not through the portal.
+        assert!(captured_again(&screen, false, false, true, false));
+        assert!(!captured_again(&screen, false, false, true, true));
+        assert!(!captured_again(&film, false, false, true, false));
+        assert!(!captured_again(&camera, false, false, true, false));
+    }
+
+    #[test]
+    fn a_shared_file_keeps_to_the_streams_frame_rate() {
+        let start = Instant::now();
+        let sent = |file: u64, fps: u32| {
+            let mut next = None;
+            (0..file * 2)
+                .filter(|frame| {
+                    let at = start + Duration::from_millis(frame * 1000 / file);
+                    paced(&mut next, at, fps)
+                })
+                .count()
+        };
+        assert_eq!(sent(60, 30), 60, "two seconds at 30");
+        assert_eq!(sent(60, 60), 120);
+        assert_eq!(sent(25, 60), 50, "all of a slower file's");
+        assert!((47..=50).contains(&sent(60, 24)));
+    }
+
     #[test]
     fn hiding_the_cursor_captures_what_is_shared_again() {
         let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
@@ -3379,6 +4057,7 @@ mod tests {
             fps: 30,
             effort: Effort::Light,
             hardware: false,
+            decodes: false,
             started: Instant::now(),
             streaming: false,
             preview_due: None,
@@ -3425,6 +4104,7 @@ mod tests {
             fps: 1,
             effort: Effort::Light,
             hardware: false,
+            decodes: false,
             started: Instant::now(),
             streaming: false,
             preview_due: None,
@@ -3465,6 +4145,7 @@ mod tests {
             video: None,
             fps: 30,
             effort: Effort::Light,
+            decodes: false,
             hardware: true,
             started: Instant::now(),
             streaming: false,
@@ -3509,6 +4190,7 @@ mod tests {
             fps: 30,
             effort: Effort::Light,
             hardware: false,
+            decodes: false,
             started: Instant::now(),
             streaming: false,
             preview_due: None,
@@ -3556,6 +4238,7 @@ mod tests {
             fps: 30,
             effort: Effort::Light,
             hardware: false,
+            decodes: false,
             started: Instant::now(),
             streaming: false,
             preview_due: None,
@@ -3593,6 +4276,7 @@ mod tests {
             fps: 30,
             effort: Effort::Light,
             hardware: false,
+            decodes: false,
             started: Instant::now(),
             streaming: false,
             preview_due: None,
@@ -3630,6 +4314,7 @@ mod tests {
             fps: 30,
             effort: Effort::Light,
             hardware: false,
+            decodes: false,
             started: Instant::now(),
             streaming: false,
             preview_due: Some(Instant::now()),
@@ -3684,6 +4369,9 @@ mod tests {
             cursor: true,
             media: None,
             clips: 0,
+            sound: None,
+            bitrate: None,
+            decodes: false,
         };
         let (input, mut feed) = std::io::pipe().unwrap();
         writeln!(feed, "{}", serde_json::to_string(&job).unwrap()).unwrap();
@@ -3736,6 +4424,9 @@ mod tests {
             cursor: true,
             media: None,
             clips: 0,
+            sound: None,
+            bitrate: None,
+            decodes: false,
         };
         let (input, mut feed) = std::io::pipe().unwrap();
         writeln!(feed, "{}", serde_json::to_string(&job).unwrap()).unwrap();
@@ -3814,6 +4505,7 @@ mod tests {
             windows: vec![],
             width: 320,
             height: 180,
+            live: false,
         };
         let (input, mut feed) = std::io::pipe().unwrap();
         writeln!(feed, "{}", serde_json::to_string(&job).unwrap()).unwrap();
@@ -3877,6 +4569,9 @@ mod tests {
                 cursor: true,
                 media: None,
                 clips: 0,
+                sound: None,
+                bitrate: None,
+                decodes: false,
             };
             let (input, mut feed) = std::io::pipe().unwrap();
             writeln!(feed, "{}", serde_json::to_string(&job).unwrap()).unwrap();
@@ -3933,6 +4628,9 @@ mod tests {
             cursor: true,
             media: None,
             clips: 0,
+            sound: None,
+            bitrate: None,
+            decodes: false,
         };
         let (input, mut feed) = std::io::pipe().unwrap();
         writeln!(feed, "{}", serde_json::to_string(&job).unwrap()).unwrap();
@@ -3971,6 +4669,9 @@ mod tests {
             cursor: true,
             media: None,
             clips: 0,
+            sound: None,
+            bitrate: None,
+            decodes: false,
         };
         let mut reports = Vec::new();
         let input = format!("{}\n", serde_json::to_string(&gone).unwrap());

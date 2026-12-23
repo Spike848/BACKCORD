@@ -254,13 +254,15 @@ fn card<'a>(ctx: Ctx<'a>, link: String, page: &Page) -> Element<'a, Message> {
     } else {
         preview.title.clone()
     };
+    // The page words its own title: it asks before it opens.
+    let leads = backcord_core::links::labelled(&title, &link);
     lines = lines.push(
         button(text(title).size(15).font(iced::Font {
             weight: iced::font::Weight::Bold,
             ..iced::Font::DEFAULT
         }))
         .padding(0)
-        .on_press(Message::Link(link, Point::ORIGIN))
+        .on_press(Message::Link(leads, Point::ORIGIN))
         .style(controls::ink_style(theme.link, theme.text)),
     );
     if let Some(picture) = &page.picture {

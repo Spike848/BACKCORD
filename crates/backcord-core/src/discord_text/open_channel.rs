@@ -2,26 +2,53 @@
 //! the messages as the timeline last showed them.
 
 use backcord_discord::{
-    api::{Refused, Span, Stalled},
+    api::{Lost, Refused, Span, Stalled},
     marked::MarkedServer,
     ready::Deletes,
 };
 
 use std::sync::Mutex;
 
+use futures_util::FutureExt;
+
 use crate::chat::SendOptions;
 
 use super::{
     channels::SharedPreviews,
     render::{
-        chat_card, chat_embed, chat_poll, chat_voice, custom_emoji, notice as notice_line,
-        rendered, reply_snippet, sent_id, used_command,
+        chat_card, chat_embed, chat_poll, chat_voice, custom_emoji, in_view_first,
+        notice as notice_line, rendered, reply_snippet, sent_id, used_command,
     },
+    waiting::{self, Sends, Waiting},
     *,
 };
 
 /// How long after joining a server Discord marks a member as new.
 const NEW_MEMBER_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+
+/// Discord's flag of a message sent without a notification.
+const SILENT: u64 = 1 << 12;
+
+/// The large previews nearly in that go on downloading after their rows
+/// left the view, each holding one of the previews' eight turns.
+const FINISHING: usize = 2;
+
+/// A preview on its way.
+pub(super) struct Fetch {
+    pub(super) task: tokio::task::AbortHandle,
+    /// It's a large one, more than half in.
+    pub(super) most_in: Arc<std::sync::atomic::AtomicBool>,
+    /// Its first frame, once that came, to show again if its row comes back
+    /// before the whole is in.
+    pub(super) frame: Option<Arc<Picture>>,
+}
+
+/// How long the pointer rests on an image before it's fetched for the viewer.
+const AHEAD_WAIT: std::time::Duration = std::time::Duration::from_millis(120);
+
+/// The most an image to view downloads: a screenshot of a large display
+/// comes without loss, and at twice the size on a sharp display.
+const VIEW_DOWNLOAD_BYTES: usize = 40 * 1024 * 1024;
 
 /// How long an image to view waits before its download goes once more.
 const IMAGE_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
@@ -49,22 +76,48 @@ pub(super) struct Pending {
     pub(super) failed: bool,
     /// Until when Send Queue holds it back, as Discord asked.
     pub(super) queued: Option<std::time::SystemTime>,
-    /// Wakes its send from Send Queue's wait when it's cancelled.
+    /// It found no connection, and goes by itself once there's one.
+    pub(super) offline: bool,
+    /// Wakes its send from its wait when it's cancelled.
     pub(super) stop: Arc<tokio::sync::Notify>,
     /// Why it wasn't sent, as Discord said.
     pub(super) refused: Option<String>,
     /// How far its files went, while they go.
     pub(super) upload: Option<crate::chat::UploadStage>,
+    /// Its turn to go, as `OpenChannel::turn` counts them.
+    pub(super) ticket: u64,
+}
+
+impl Pending {
+    /// Whether Edit may take it back in the composer: it's text alone, and
+    /// nothing else hangs on it going.
+    fn editable(&self) -> bool {
+        let SendOptions {
+            tts,
+            report,
+            replaces,
+            ..
+        } = self.options;
+        self.files.is_empty() && !tts && report.is_none() && replaces.is_none()
+    }
+
+    /// What it says, or its first file's name.
+    fn said(&self) -> &str {
+        match (self.body.as_str(), self.files.first()) {
+            ("", Some(file)) => &file.name,
+            (body, _) => body,
+        }
+    }
 }
 
 pub(super) struct PendingFile {
-    path: PathBuf,
-    name: String,
-    size: u64,
-    spoiler: bool,
+    pub(super) path: PathBuf,
+    pub(super) name: String,
+    pub(super) size: u64,
+    pub(super) spoiler: bool,
     /// Its description (alt text).
-    description: Option<String>,
-    voice: Option<crate::chat::VoiceClip>,
+    pub(super) description: Option<String>,
+    pub(super) voice: Option<crate::chat::VoiceClip>,
 }
 
 /// Messages loaded with no gap between them, and what's known of what's
@@ -111,8 +164,8 @@ impl Run {
     /// Fits the latest page to what's kept: messages kept within its span
     /// that it lacks were deleted while the channel wasn't followed, and
     /// kept ones older than a full page that starts after them leave a gap,
-    /// so they go.
-    fn fit(&mut self, page: &Page) {
+    /// so they go; returns whether they did.
+    fn fit(&mut self, page: &Page) -> bool {
         let since = page.oldest.filter(|_| page.full).unwrap_or(0);
         if page.full
             && self
@@ -122,7 +175,7 @@ impl Run {
                 .is_some_and(|&newest| newest < since)
         {
             *self = Self::default();
-            return;
+            return true;
         }
         let Some(last) = page.messages.last() else {
             // A full page of messages BACKCORD doesn't show says nothing of
@@ -131,7 +184,7 @@ impl Run {
                 self.messages.clear();
                 self.hidden = None;
             }
-            return;
+            return false;
         };
         let until = last.order();
         let listed: HashSet<u64> = page.messages.iter().map(Message::order).collect();
@@ -145,6 +198,7 @@ impl Run {
                 || message.ephemeral
                 || message.deleted
         });
+        false
     }
 
     /// Keeps only the newest `count`; the older ones load again.
@@ -184,6 +238,12 @@ struct Ahead {
     item: String,
     index: usize,
     picture: Option<Arc<Picture>>,
+    /// The viewer opened on it before it came, and gets it when it does.
+    wanted: Arc<std::sync::atomic::AtomicBool>,
+    /// Has it start at once, rather than after [`AHEAD_WAIT`].
+    now: Arc<tokio::sync::Notify>,
+    /// What fetches it, called off once the pointer is on another.
+    task: tokio::task::AbortHandle,
 }
 
 pub struct OpenChannel {
@@ -238,6 +298,8 @@ pub struct OpenChannel {
     dirty: bool,
     pub(super) pictures: HashMap<String, Option<Arc<Picture>>>,
     pub(super) requested: HashSet<String>,
+    /// The previews on their way, to call off once out of view.
+    pub(super) fetching: HashMap<String, Fetch>,
     visible: HashSet<u64>,
     /// The originals of replies on screen being looked up, each asked for
     /// once; true for one Discord didn't answer for, which waits for the
@@ -251,6 +313,8 @@ pub struct OpenChannel {
     pub(super) previews: SharedPreviews,
     /// The image fetched ahead for the viewer as the pointer came onto it.
     ahead: Arc<Mutex<Option<Ahead>>>,
+    /// The scale the loaded messages' previews are asked for at.
+    scale: f64,
     /// Shown messages as the timeline last showed them, by snowflake, so a
     /// change renders only the messages it changed. A message leaves when it
     /// changes, and all leave when what they were rendered with changes.
@@ -259,10 +323,13 @@ pub struct OpenChannel {
     /// The topic last sent with [`Event::Topic`], and the version of the
     /// names it was rendered with when it mentions someone.
     pub(super) topic_sent: Option<(Option<Arc<str>>, u64)>,
+    /// Tells how each message sent from here stands, so those waiting are
+    /// kept.
+    pub(super) sends: Sends,
     // Loading goes on after the channel closes, and dropping the set when
     // it leaves the recent channels cancels it. What the person did, such
     // as sending, finishes on its own.
-    tasks: JoinSet<()>,
+    pub(super) tasks: JoinSet<()>,
 }
 
 impl OpenChannel {
@@ -275,9 +342,28 @@ impl OpenChannel {
         beside: bool,
         done: &UnboundedSender<Done>,
         previews: SharedPreviews,
+        sends: Sends,
+    ) -> Option<Self> {
+        let mut open = Self::kept(discord, room, previews, sends)?;
+        if beside {
+            discord.beside(&open.guild, Some(&open.channel));
+        } else {
+            discord.view(&open.guild, Some(&open.channel));
+        }
+        open.load(discord, done, Load::Latest);
+        Some(open)
+    }
+
+    /// A channel as it was kept on disk, not on screen.
+    pub(super) fn kept(
+        discord: &Discord,
+        room: &str,
+        previews: SharedPreviews,
+        sends: Sends,
     ) -> Option<Self> {
         let mut open = Self::new(room)?;
         open.previews = previews;
+        open.sends = sends;
         if let Some(parent) = discord
             .snapshots()
             .borrow()
@@ -294,12 +380,6 @@ impl OpenChannel {
             open.shown.messages.insert(message.order(), message);
             open.loaded = true;
         }
-        if beside {
-            discord.beside(&open.guild, Some(&open.channel));
-        } else {
-            discord.view(&open.guild, Some(&open.channel));
-        }
-        open.load(discord, done, Load::Latest);
         Some(open)
     }
 
@@ -327,14 +407,17 @@ impl OpenChannel {
             dirty: false,
             pictures: HashMap::new(),
             requested: HashSet::new(),
+            fetching: HashMap::new(),
             visible: HashSet::new(),
             originals: HashMap::new(),
             sources: HashMap::new(),
             previews: SharedPreviews::default(),
             ahead: Arc::default(),
+            scale: backcord_discord::message::picture_scale(),
             rendered: HashMap::new(),
             rendered_with: Rendering::default(),
             topic_sent: None,
+            sends: Sends::default(),
             tasks: JoinSet::new(),
         })
     }
@@ -492,13 +575,18 @@ impl OpenChannel {
             Load::Latest => {
                 self.synced = true;
                 let run = self.latest.as_mut().unwrap_or(&mut self.shown);
-                run.fit(&page);
+                let gap = run.fit(&page);
                 // Only a page that's the whole channel says where it starts:
                 // older messages kept stay before a full one.
                 if !page.full {
                     run.complete = true;
                 }
                 let detached = self.latest.is_some();
+                // An earlier page on its way is from before what went: it
+                // would leave a gap nothing fills.
+                if gap && !detached && self.loading_earlier && !self.focusing {
+                    self.replaced();
+                }
                 for message in page.messages {
                     if detached {
                         self.insert_latest(message);
@@ -596,21 +684,34 @@ impl OpenChannel {
     /// byte-bounded cache.
     pub(super) fn shelve(&mut self) {
         self.present();
-        self.trim();
+        self.trim(KEPT_MESSAGES);
         self.pictures.clear();
         self.requested.clear();
+        for (_, fetch) in self.fetching.drain() {
+            fetch.task.abort();
+        }
         self.visible.clear();
         self.originals.clear();
         // Rendered messages hold their previews; they render again on opening.
         self.rendered = HashMap::new();
     }
 
-    /// Keeps only the newest [`KEPT_MESSAGES`]; the older ones load again.
-    pub(super) fn trim(&mut self) {
+    /// Keeps only the newest `count`; the older ones load again.
+    /// An earlier page on its way is dropped then: it's from before those
+    /// that go, and would leave a gap nothing fills.
+    pub(super) fn trim(&mut self, count: usize) {
+        if self.latest.is_none() && self.shown.messages.len() > count {
+            self.replaced();
+        }
         self.latest
             .as_mut()
             .unwrap_or(&mut self.shown)
-            .keep_newest(KEPT_MESSAGES);
+            .keep_newest(count);
+    }
+
+    /// Whether it changed since [`Self::take_changes`] was last asked.
+    pub(super) fn unsaved(&self) -> bool {
+        self.dirty
     }
 
     /// Its newest messages to keep on disk, once they've changed. An answer
@@ -682,11 +783,24 @@ impl OpenChannel {
         }
         self.dirty = true;
         if let Some(nonce) = &message.nonce {
-            self.pending.retain(|pending| &pending.nonce != nonce);
+            self.arrived(nonce);
         }
         keep_history(self.shown.messages.get_mut(&message.order()), &mut message);
         self.rendered.remove(&message.order());
         self.shown.messages.insert(message.order(), message);
+    }
+
+    /// Discord has the message sent under `nonce`: one that showed as failed
+    /// isn't kept to be sent again.
+    fn arrived(&mut self, nonce: &str) {
+        let sends = &self.sends;
+        self.pending.retain(|pending| {
+            let arrived = pending.nonce == nonce;
+            if arrived && pending.failed {
+                sends.done(nonce);
+            }
+            !arrived
+        });
     }
 
     /// Adds a message to the newest kept while a window shows.
@@ -695,7 +809,7 @@ impl OpenChannel {
             return;
         }
         if let Some(nonce) = &message.nonce {
-            self.pending.retain(|pending| &pending.nonce != nonce);
+            self.arrived(nonce);
         }
         if let Some(latest) = &mut self.latest {
             self.dirty = true;
@@ -731,6 +845,26 @@ impl OpenChannel {
         sent_id(item).and_then(|id| self.message(id.parse().unwrap_or_default()))
     }
 
+    /// A message's reaction by the key it shows with
+    /// ([`super::render::reaction_key`]), or by its emoji in the API's form.
+    fn reaction<'a>(&self, message: &'a Message, key: &str) -> Option<&'a DiscordReaction> {
+        let named = message
+            .reactions
+            .iter()
+            .find(|reaction| reaction.emoji == key);
+        named.or_else(|| {
+            // The emoji counted are those of the message as it's drawn.
+            let (opened, _) = crate::security::opened_message(message, &self.channel);
+            let drawn = opened.as_ref().unwrap_or(message);
+            let shown = crate::fake_nitro::shown_message(drawn);
+            let emoji = custom_emoji(shown.as_ref().unwrap_or(drawn));
+            message
+                .reactions
+                .iter()
+                .find(|reaction| super::render::reaction_key(reaction, &emoji) == key)
+        })
+    }
+
     /// Applies a gateway event; returns whether the shown messages changed.
     pub fn live(&mut self, event: &Live) -> bool {
         if let Live::Deleted { channel, id } = event
@@ -758,9 +892,14 @@ impl OpenChannel {
     }
 
     /// Whether a name, avatar or role its messages show changed since they
-    /// were rendered, as a member list teaches them; it's dirty if so.
+    /// were rendered, as a member list teaches them, or one of the switches
+    /// they're drawn with; it's dirty if so.
     pub(super) fn names_changed(&mut self, discord: &Discord) -> bool {
-        let changed = discord.names_version_in(&self.guild) != self.rendered_with.names;
+        let with = &self.rendered_with;
+        let changed = discord.names_version_in(&self.guild) != with.names
+            || crate::security::scam_version() != with.scams
+            || crate::security::secret_version() != with.secrets
+            || crate::extras::role_colors_everywhere() != with.role_colors;
         self.dirty |= changed;
         changed
     }
@@ -792,9 +931,11 @@ impl OpenChannel {
     /// it doesn't hold every message that came; returns whether any went.
     /// Only for a timeline that follows its newest message: rows above go
     /// without moving it then. They load again as the timeline nears them.
+    /// Not while an earlier page is on its way, which goes before them.
     pub(super) fn let_go_above_view(&mut self) -> bool {
         let messages = &self.shown.messages;
-        if self.detached() || messages.len() <= KEPT_MESSAGES + LET_GO_AFTER {
+        if self.detached() || self.loading_earlier || messages.len() <= KEPT_MESSAGES + LET_GO_AFTER
+        {
             return false;
         }
         // Without a view, nothing is known to be off screen.
@@ -877,8 +1018,7 @@ impl OpenChannel {
         options: SendOptions,
         files: Vec<PendingFile>,
     ) {
-        let nonce = backcord_discord::message::nonce();
-        self.sent.insert(nonce.clone());
+        let nonce = self.new_nonce();
         self.pending.push(Pending {
             nonce: nonce.clone(),
             body,
@@ -887,14 +1027,73 @@ impl OpenChannel {
             files,
             failed: false,
             queued: None,
+            offline: false,
             stop: Arc::default(),
             refused: None,
             upload: None,
+            ticket: self.tickets,
         });
-        self.start_send(discord, done, &nonce);
+        self.start_send(discord, done, &nonce, None);
     }
 
-    fn start_send(&mut self, discord: &Discord, done: &UnboundedSender<Done>, nonce: &str) {
+    /// A message the last start left waiting, which waits on. One that
+    /// failed then shows so still, with why, and one that waited too long
+    /// or whose files changed does from now on, which this returns.
+    pub(super) fn wait_on(
+        &mut self,
+        discord: &Discord,
+        done: &UnboundedSender<Done>,
+        message: &Waiting,
+    ) -> bool {
+        let why = message.why_not();
+        self.sent.insert(message.nonce.clone());
+        self.pending.push(Pending {
+            nonce: message.nonce.clone(),
+            body: message.body.clone(),
+            reply: message.reply.clone(),
+            options: message.options(),
+            files: message.files(),
+            failed: why.is_some(),
+            queued: None,
+            offline: why.is_none(),
+            stop: Arc::default(),
+            refused: why.clone(),
+            upload: None,
+            ticket: self.tickets,
+        });
+        let Some(why) = why else {
+            // None left by now, it fails as its wait starts.
+            let left = message.left().unwrap_or_default();
+            self.start_send(discord, done, &message.nonce, Some(left));
+            return false;
+        };
+        if message.had_failed() {
+            return false;
+        }
+        self.sends.failed(&message.nonce, &why);
+        true
+    }
+
+    /// A nonce no other message sent from here has: a long message's parts
+    /// are queued within the same millisecond, all a nonce tells apart, and
+    /// one answered would take the others' rows, and their failures, with it.
+    pub(super) fn new_nonce(&mut self) -> String {
+        let mut nonce = backcord_discord::message::nonce();
+        while !self.sent.insert(nonce.clone()) {
+            nonce = (nonce.parse::<u64>().unwrap_or_default() + 1).to_string();
+        }
+        nonce
+    }
+
+    /// Sends a message made before, or, with `left`, has it wait up to then
+    /// for a connection first, as the last start left it.
+    fn start_send(
+        &mut self,
+        discord: &Discord,
+        done: &UnboundedSender<Done>,
+        nonce: &str,
+        left: Option<Duration>,
+    ) {
         let Some(pending) = self
             .pending
             .iter_mut()
@@ -904,6 +1103,7 @@ impl OpenChannel {
         };
         pending.failed = false;
         pending.queued = None;
+        pending.offline = left.is_some();
         pending.stop = Arc::default();
         let stop = pending.stop.clone();
         // Written during a slowmode: Send Queue holds it until it ends.
@@ -922,6 +1122,16 @@ impl OpenChannel {
             pending.reply.clone(),
             pending.options,
         );
+        let mut message = Waiting::new(&self.room, &nonce, &body, reply.as_deref(), options);
+        // One whose sender keeps it itself isn't kept, as a scheduled
+        // message, nor one with a file the next start couldn't find.
+        let keeps = message.with_files(&pending.files) && options.report.is_none();
+        if let Some(left) = left {
+            message.wait_only(left);
+        }
+        let ticket = self.tickets;
+        pending.ticket = ticket;
+        self.tickets += 1;
         let files: Vec<_> = pending
             .files
             .iter()
@@ -939,8 +1149,6 @@ impl OpenChannel {
             [file] => file.voice.clone(),
             _ => None,
         };
-        let ticket = self.tickets;
-        self.tickets += 1;
         let turn = self.turn.clone();
         // Files other than a voice message are counted as they go, and how
         // far they went is told a few times a second while they go.
@@ -952,13 +1160,18 @@ impl OpenChannel {
             progress
         });
         let queue = crate::extras::send_queue();
+        let sends = self.sends.clone();
+        sends.add(message, keeps, left.is_some());
+        let until = left.map(|left| tokio::time::Instant::now() + left);
         tokio::spawn(async move {
+            let next = || turn.send_modify(|now| *now = (*now).max(ticket + 1));
             // Its turn: every send made before it has been answered.
             let _ = turn.subscribe().wait_for(|now| *now >= ticket).await;
+            // Cancelled while it waited behind one with no connection.
+            let mut cancelled = stop.notified().now_or_never().is_some();
             // Held for a slowmode: it waits for its end first, and may be
             // cancelled meanwhile, as a message Discord held back.
-            let mut cancelled = false;
-            if let Some(until) = held {
+            if let Some(until) = held.filter(|_| !cancelled) {
                 let _ = done.send(Done::Queued {
                     room: room.clone(),
                     nonce: nonce.clone(),
@@ -967,9 +1180,24 @@ impl OpenChannel {
                 let wait = until
                     .duration_since(std::time::SystemTime::now())
                     .unwrap_or_default();
+                // The time it may wait for a connection starts after.
+                let most = left.unwrap_or(waiting::LONGEST.saturating_add(wait));
+                sends.waits(&nonce, most, Some(until));
+                // A cancel that comes as the wait ends wins.
                 cancelled = tokio::select! {
-                    () = tokio::time::sleep(wait) => false,
+                    biased;
                     () = stop.notified() => true,
+                    // The next start sends it.
+                    () = sends.kept_over(&nonce) => {
+                        next();
+                        return;
+                    }
+                    // Its sender keeps it and asks about it then.
+                    () = sends.over(), if options.report.is_some() => {
+                        next();
+                        return;
+                    }
+                    () = tokio::time::sleep(wait) => false,
                 };
                 if !cancelled {
                     let _ = done.send(Done::Queued {
@@ -982,12 +1210,50 @@ impl OpenChannel {
             // With Send Queue, a message Discord held back waits as Discord
             // asks and goes again, keeping its turn: the messages after it
             // wait behind it and go in order.
+            // One that finds no connection keeps its turn too, and goes once
+            // there's one again.
             let mut tries = 0;
+            let mut offline = Offline::new(discord.snapshots(), sends.clone(), until);
+            // What it waits for a connection for: why its send failed, or
+            // the last start, which left it waiting.
+            let mut away = until.map(|_| waiting::TOO_LATE.to_owned());
             let result = loop {
                 if cancelled {
                     break Err("Cancelled.".to_owned());
                 }
-                let sent = send_once(
+                if let Some(error) = away.take() {
+                    let _ = done.send(Done::Offline {
+                        room: room.clone(),
+                        nonce: nonce.clone(),
+                        waiting: true,
+                    });
+                    sends.waits(&nonce, offline.left(), None);
+                    let after = tokio::select! {
+                        biased;
+                        () = stop.notified() => After::TooLate,
+                        after = offline.wait() => after,
+                    };
+                    match after {
+                        After::Again => {}
+                        // Cancelled, it's gone from the channel already.
+                        After::TooLate => break Err(error),
+                        After::Left => {
+                            next();
+                            return;
+                        }
+                    }
+                    let _ = done.send(Done::Offline {
+                        room: room.clone(),
+                        nonce: nonce.clone(),
+                        waiting: false,
+                    });
+                }
+                if options.report.is_some() && sends.is_over() || !sends.going(&nonce).await {
+                    next();
+                    return;
+                }
+                let attempted = tokio::time::Instant::now();
+                let sending = send_once(
                     &discord,
                     &guild,
                     &channel,
@@ -998,13 +1264,24 @@ impl OpenChannel {
                     &files,
                     voice.clone(),
                     progress.as_ref(),
-                )
-                .await;
-                let (error, asked) = match sent {
+                );
+                // Cancelled while its files go, the upload stops there.
+                let sent = tokio::select! {
+                    biased;
+                    () = stop.notified() => break Err("Cancelled.".to_owned()),
+                    sent = sending => sent,
+                };
+                let Unsent { error, asked, lost } = match sent {
                     Ok(message) => break Ok(message),
                     Err(failure) => failure,
                 };
-                let Some(wait) = queue_wait(queue, tries, asked) else {
+                if let Some(lost) = lost {
+                    offline.lost(lost, attempted);
+                    away = Some(error);
+                    continue;
+                }
+                let Some(wait) = queue_wait(queue, tries, asked).filter(|wait| offline.held(*wait))
+                else {
                     break Err(error);
                 };
                 tries += 1;
@@ -1018,9 +1295,21 @@ impl OpenChannel {
                     nonce: nonce.clone(),
                     until: Some(until),
                 });
+                sends.waits(&nonce, offline.left(), Some(until));
                 let cancelled = tokio::select! {
-                    () = tokio::time::sleep(wait) => false,
+                    biased;
                     () = stop.notified() => true,
+                    // The next start sends it.
+                    () = sends.kept_over(&nonce) => {
+                        next();
+                        return;
+                    }
+                    // Its sender keeps it and asks about it then.
+                    () = sends.over(), if options.report.is_some() => {
+                        next();
+                        return;
+                    }
+                    () = tokio::time::sleep(wait) => false,
                 };
                 // Cancelled, it's gone from the channel already.
                 if cancelled {
@@ -1032,12 +1321,28 @@ impl OpenChannel {
                     until: None,
                 });
             };
-            turn.send_modify(|now| *now = (*now).max(ticket + 1));
+            match &result {
+                Ok(_) => sends.done(&nonce),
+                // One cancelled has left already.
+                Err(why) => sends.failed(&nonce, why),
+            }
+            next();
+            let replaced = options.replaces.filter(|_| result.is_ok());
             let _ = done.send(Done::Sent {
-                room,
+                room: room.clone(),
                 nonce,
                 result,
+                report: options.report,
             });
+            // Silent Edit: the old message goes once Discord took the new
+            // one, never before.
+            if let Some(id) = replaced.map(|id| id.to_string()) {
+                let result = discord
+                    .delete(&channel, &id)
+                    .await
+                    .map_err(|error| format!("Could not delete the message: {error}"));
+                let _ = done.send(Done::Deleted { room, id, result });
+            }
         });
     }
 
@@ -1054,6 +1359,19 @@ impl OpenChannel {
         let changed = pending.queued != until;
         pending.queued = until;
         changed
+    }
+
+    /// Whether a message waits for a connection: whether it shows otherwise
+    /// now.
+    pub fn offline(&mut self, nonce: &str, waiting: bool) -> bool {
+        let Some(pending) = self
+            .pending
+            .iter_mut()
+            .find(|pending| pending.nonce == nonce && !pending.failed)
+        else {
+            return false;
+        };
+        std::mem::replace(&mut pending.offline, waiting) != waiting
     }
 
     /// How far a message's files went: whether it shows otherwise now.
@@ -1096,7 +1414,7 @@ impl OpenChannel {
                 None
             }
             Err(error) => {
-                // One cancelled while Send Queue held it back is gone.
+                // One cancelled while it waited or its files went is gone.
                 let pending = self
                     .pending
                     .iter_mut()
@@ -1104,12 +1422,9 @@ impl OpenChannel {
                 tracing::warn!(%error, "Discord didn't take a message");
                 pending.failed = true;
                 pending.queued = None;
+                pending.offline = false;
                 pending.refused = Some(error.clone());
-                let said = match (pending.body.as_str(), pending.files.first()) {
-                    ("", Some(file)) => file.name.clone(),
-                    (body, _) => body.to_owned(),
-                };
-                Some((error, said))
+                Some((error, pending.said().to_owned()))
             }
         }
     }
@@ -1121,24 +1436,83 @@ impl OpenChannel {
                 .iter()
                 .any(|pending| pending.nonce == nonce && pending.failed)
         {
-            self.start_send(discord, done, nonce);
+            self.start_send(discord, done, nonce, None);
         }
     }
 
-    /// Drops a message that failed to send, or that Send Queue holds back;
-    /// one still sending may arrive anyway.
+    /// How each message not sent yet stands, in the order they show.
+    fn standing(&self) -> Vec<Delivery> {
+        // Those after one with no connection wait behind it.
+        let mut offline = false;
+        self.pending
+            .iter()
+            .map(|pending| {
+                offline |= pending.offline;
+                // One whose files go, or that Send Queue holds, may keep
+                // those after it waiting long.
+                let behind = || {
+                    self.pending.iter().any(|before| {
+                        !before.failed
+                            && before.ticket < pending.ticket
+                            && (before.queued.is_some() || !before.files.is_empty())
+                    })
+                };
+                match pending.queued {
+                    _ if pending.failed => Delivery::Failed,
+                    _ if offline => Delivery::Waiting,
+                    Some(until) => Delivery::Queued(until),
+                    None if behind() => Delivery::Behind,
+                    None => Delivery::Sending,
+                }
+            })
+            .collect()
+    }
+
+    /// The messages of this channel not sent yet, for the window's list.
+    pub(super) fn unsent(&self, discord: &Discord) -> Vec<crate::chat::UnsentMessage> {
+        if self.pending.is_empty() {
+            return Vec::new();
+        }
+        self.standing()
+            .into_iter()
+            .zip(&self.pending)
+            .map(|(delivery, pending)| crate::chat::UnsentMessage {
+                room: self.room.clone(),
+                item: format!("n:{}", pending.nonce),
+                body: match pending.said() {
+                    sealed if backcord_discord::secret::is_sealed(sealed) => String::new(),
+                    said => super::render::said_in(discord, &self.room, said),
+                },
+                delivery,
+                kept: self.sends.outlives(&pending.nonce),
+                editable: pending.editable(),
+                report: pending.options.report,
+            })
+            .collect()
+    }
+
+    /// Drops a message that failed to send, that Send Queue holds back, that
+    /// waits for a connection, itself or behind one that waits, or whose
+    /// files are going, whose upload stops; one Discord already has may
+    /// arrive anyway.
     pub fn cancel(&mut self, item: &str) -> bool {
         let nonce = item.strip_prefix("n:");
-        let count = self.pending.len();
-        self.pending.retain(|pending| {
-            let cancelled = Some(pending.nonce.as_str()) == nonce
-                && (pending.failed || pending.queued.is_some());
-            if cancelled && pending.queued.is_some() {
-                pending.stop.notify_one();
-            }
-            !cancelled
-        });
-        self.pending.len() != count
+        let Some(at) = self
+            .pending
+            .iter()
+            .position(|pending| Some(pending.nonce.as_str()) == nonce)
+        else {
+            return false;
+        };
+        if self.standing()[at] == Delivery::Sending && self.pending[at].files.is_empty() {
+            return false;
+        }
+        let pending = self.pending.remove(at);
+        self.sends.done(&pending.nonce);
+        if !pending.failed {
+            pending.stop.notify_one();
+        }
+        true
     }
 
     pub fn edit(
@@ -1319,10 +1693,7 @@ impl OpenChannel {
         };
         // A custom emoji picked comes as `name:id`, which a reaction shown has
         // as its API form.
-        let known = message
-            .reactions
-            .iter()
-            .find(|reaction| reaction.key == key || reaction.emoji == key);
+        let known = self.reaction(message, key);
         let emoji = known
             .map_or(key, |reaction| reaction.emoji.as_str())
             .to_owned();
@@ -1371,10 +1742,8 @@ impl OpenChannel {
         let Some(message) = self.sent_message(item) else {
             return;
         };
-        let Some(emoji) = message
-            .reactions
-            .iter()
-            .find(|reaction| reaction.key == key)
+        let Some(emoji) = self
+            .reaction(message, key)
             .map(|reaction| reaction.emoji.clone())
         else {
             return;
@@ -1404,11 +1773,7 @@ impl OpenChannel {
             return;
         };
         let emoji = match key {
-            Some(key) => match message
-                .reactions
-                .iter()
-                .find(|reaction| reaction.key == key)
-            {
+            Some(key) => match self.reaction(message, key) {
                 Some(reaction) => Some(reaction.emoji.clone()),
                 None => return,
             },
@@ -1451,8 +1816,8 @@ impl OpenChannel {
         });
     }
 
-    /// Who reacted to `item` with `key`: a page of them, as
-    /// [`Event::Reactors`].
+    /// Who reacted to `item` with `key`, or gave its super reaction
+    /// ([`crate::chat::super_of`]): a page of them, as [`Event::Reactors`].
     pub fn reactors(
         &self,
         discord: &Discord,
@@ -1462,11 +1827,10 @@ impl OpenChannel {
         after: Option<String>,
         limit: u32,
     ) {
+        let supers = crate::chat::super_of(&key);
+        let (burst, emoji_key) = (supers.is_some(), supers.unwrap_or(&key));
         let emoji = self.sent_message(&item).and_then(|message| {
-            let reaction = message
-                .reactions
-                .iter()
-                .find(|reaction| reaction.key == key)?;
+            let reaction = self.reaction(message, emoji_key)?;
             Some((message.id.clone(), reaction.emoji.clone()))
         });
         let room = self.room.clone();
@@ -1484,14 +1848,20 @@ impl OpenChannel {
         let (discord, events) = (discord.clone(), events.clone());
         let (guild, channel) = (self.guild.clone(), self.channel.clone());
         tokio::spawn(async move {
-            let result = discord
-                .reactors(&guild, &channel, &id, &emoji, after.as_deref(), limit)
-                .await
-                .map(chat_reactors)
-                .map_err(|error| {
-                    tracing::warn!(error = format!("{error:#}"), "could not list reactions");
-                    format!("Couldn't load who reacted: {error}")
-                });
+            let after_id = after.as_deref();
+            let people = if burst {
+                discord
+                    .super_reactors(&guild, &channel, &id, &emoji, after_id, limit)
+                    .await
+            } else {
+                discord
+                    .reactors(&guild, &channel, &id, &emoji, after_id, limit)
+                    .await
+            };
+            let result = people.map(chat_reactors).map_err(|error| {
+                tracing::warn!(error = format!("{error:#}"), "could not list reactions");
+                format!("Couldn't load who reacted: {error}")
+            });
             let _ = events.send(Event::Reactors {
                 room,
                 item,
@@ -1598,8 +1968,14 @@ impl OpenChannel {
     }
 
     pub fn picture(&mut self, url: String, picture: Option<Arc<Picture>>) {
+        self.fetching.remove(&url);
         // One that finished after the channel closed and gave it up.
         if !self.requested.contains(&url) {
+            return;
+        }
+        // A first frame, or one less sharp, stays when the whole fails.
+        if picture.is_none() && matches!(self.pictures.get(&url), Some(Some(_))) {
+            self.requested.remove(&url);
             return;
         }
         if let Some(picture) = &picture {
@@ -1608,15 +1984,84 @@ impl OpenChannel {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .insert(url.clone(), picture.clone());
         }
+        self.render_with(&url);
+        self.pictures.insert(url, picture);
+    }
+
+    /// Asks for the previews at the scale of the display the window is on
+    /// now, when it's sharper than the one they were asked for at. Those on
+    /// screen show as they are until the sharper ones come.
+    fn sharpen(&mut self, discord: &Discord, done: &UnboundedSender<Done>) {
+        let scale = backcord_discord::message::picture_scale();
+        let sharper = scale > self.scale;
+        self.scale = scale;
+        if !sharper {
+            return;
+        }
+        let mut again = Vec::new();
+        let kept = self.latest.iter_mut().flat_map(|run| &mut run.messages);
+        for (order, message) in self.shown.messages.iter_mut().chain(kept) {
+            for attachment in &mut message.attachments {
+                let Some((earlier, url)) = attachment.sharpen() else {
+                    continue;
+                };
+                self.rendered.remove(order);
+                if self.visible.contains(order)
+                    && let Some(Some(picture)) = self.pictures.get(&earlier).cloned()
+                {
+                    self.pictures.insert(url.clone(), Some(picture));
+                    again.push(url);
+                }
+            }
+        }
+        for url in again {
+            self.fetch_picture(discord, done, url);
+        }
+    }
+
+    /// Forgets the previews that failed, so those on screen download again
+    /// the next time it's published. Whether there were any.
+    pub(super) fn retry_failed(&mut self) -> bool {
+        let failed: Vec<String> = self
+            .pictures
+            .iter()
+            // One no longer asked for shows its first frame alone.
+            .filter(|(url, picture)| picture.is_none() || !self.requested.contains(*url))
+            .map(|(url, _)| url.clone())
+            .collect();
+        for url in &failed {
+            self.pictures.remove(url);
+            self.requested.remove(url);
+            self.render_with(url);
+        }
+        !failed.is_empty()
+    }
+
+    /// The first frame of a moving preview still downloading: it shows
+    /// until the whole comes. Whether it changed anything: one whose row
+    /// left the view, or that came after the whole, doesn't.
+    pub(super) fn first_frame(&mut self, url: String, frame: Arc<Picture>) -> bool {
+        if let Some(fetch) = self.fetching.get_mut(&url) {
+            fetch.frame = Some(frame.clone());
+        }
+        if !self.requested.contains(&url) || self.pictures.contains_key(&url) {
+            return false;
+        }
+        self.render_with(&url);
+        self.pictures.insert(url, Some(frame));
+        true
+    }
+
+    /// The messages showing the picture at `url` render again.
+    fn render_with(&mut self, url: &str) {
         for (order, message) in &self.shown.messages {
             if message.attachments.iter().any(|attachment| {
-                attachment.preview_url.as_ref() == Some(&url)
-                    || attachment.still_url.as_ref() == Some(&url)
+                attachment.preview_url.as_deref() == Some(url)
+                    || attachment.still_url.as_deref() == Some(url)
             }) {
                 self.rendered.remove(order);
             }
         }
-        self.pictures.insert(url, picture);
     }
 
     /// Drops the previous view's decoded handles and asks only for media in
@@ -1640,6 +2085,32 @@ impl OpenChannel {
             .collect();
         self.pictures.retain(|url, _| urls.contains(url));
         self.requested.retain(|url| urls.contains(url));
+        // Those scrolled past give their turns to those that show, but a few
+        // large ones nearly in, which go on to the disk: called off, all
+        // that came would download again.
+        let mut finishing = 0;
+        self.fetching.retain(|url, fetch| {
+            if urls.contains(url) {
+                return true;
+            }
+            let goes_on =
+                finishing < FINISHING && fetch.most_in.load(std::sync::atomic::Ordering::Relaxed);
+            if goes_on {
+                finishing += 1;
+            } else {
+                fetch.task.abort();
+            }
+            goes_on
+        });
+        // One of those back in view is waited for, not asked for again.
+        for (url, fetch) in &self.fetching {
+            if urls.contains(url)
+                && self.requested.insert(url.clone())
+                && let Some(frame) = &fetch.frame
+            {
+                self.pictures.insert(url.clone(), Some(frame.clone()));
+            }
+        }
         // Rows with a preview that came into view or went out of it render
         // again, to take theirs or let it go; the rest show the same
         // wherever the view is. Following a busy channel moves the view at
@@ -1826,6 +2297,13 @@ impl OpenChannel {
             .and_then(|message| message.attachments.get(index))
     }
 
+    /// How long a sent voice message plays, when the attachment at `index` is
+    /// its recording.
+    pub(super) fn recording_ms(&self, item: &str, index: usize) -> Option<u64> {
+        let voice = self.sent_message(item)?.voice.as_ref()?;
+        (index == 0).then_some(voice.duration_ms)
+    }
+
     pub fn save(
         &mut self,
         discord: &Discord,
@@ -1880,8 +2358,7 @@ impl OpenChannel {
         };
         let (discord, done) = (discord.clone(), done.clone());
         self.tasks.spawn(async move {
-            let picture = discord
-                .download_now(&url, MAX_PREVIEW_DOWNLOAD_BYTES)
+            let picture = link::download_now(&discord, &url, MAX_PREVIEW_DOWNLOAD_BYTES)
                 .await
                 .map_err(|_| "BACKCORD couldn't copy this picture. Save it instead.");
             let _ = done.send(Done::Copied { room, picture });
@@ -1916,21 +2393,18 @@ impl OpenChannel {
             .filter(|(_, _, _, name)| crate::mq1::is_odd_image(name))
         {
             self.tasks.spawn(async move {
-                let pages =
-                    match discord
-                        .download_now(&url, usize::try_from(most).unwrap_or(usize::MAX))
+                let pages = match link::download_now(
+                    &discord,
+                    &url,
+                    usize::try_from(most).unwrap_or(usize::MAX),
+                )
+                .await
+                {
+                    Ok(bytes) => crate::preview_worker::pages(name, bytes)
                         .await
-                    {
-                        Ok(bytes) => tokio::task::spawn_blocking(move || {
-                            crate::mq1::odd_image(&name, &bytes)
-                        })
-                        .await
-                        .ok()
-                        .flatten()
-                        .map(|picture| (vec![Arc::new(picture)], 1))
                         .ok_or("BACKCORD can't draw this picture. Save it to open it elsewhere."),
-                        Err(_) => Err("BACKCORD couldn't load this file's preview."),
-                    };
+                    Err(_) => Err("BACKCORD couldn't load this file's preview."),
+                };
                 let _ = done.send(Done::FilePages {
                     room,
                     item,
@@ -1943,17 +2417,17 @@ impl OpenChannel {
         let pdf = self
             .attachment(&item, index)
             .is_some_and(|attachment| crate::chat::is_pdf_file(&attachment.name));
-        if pdf && let Some((url, most, _, _)) = found {
+        if pdf && let Some((url, most, _, name)) = found {
             self.tasks.spawn(async move {
-                let pages = match discord
-                    .download_now(&url, usize::try_from(most).unwrap_or(usize::MAX))
-                    .await
+                let pages = match link::download_now(
+                    &discord,
+                    &url,
+                    usize::try_from(most).unwrap_or(usize::MAX),
+                )
+                .await
                 {
-                    Ok(bytes) => tokio::task::spawn_blocking(move || crate::chat::pdf_pages(bytes))
+                    Ok(bytes) => crate::preview_worker::pages(name, bytes)
                         .await
-                        .ok()
-                        .flatten()
-                        .map(|(pages, total)| (pages.into_iter().map(Arc::new).collect(), total))
                         .ok_or("BACKCORD can't draw this PDF. Save it to open it elsewhere."),
                     Err(_) => Err("BACKCORD couldn't load this file's preview."),
                 };
@@ -1968,20 +2442,23 @@ impl OpenChannel {
         }
         self.tasks.spawn(async move {
             let text = match found {
-                Some((url, most, zip, name)) => discord
-                    .download_now(&url, usize::try_from(most).unwrap_or(usize::MAX))
-                    .await
-                    .map_err(|_| "BACKCORD couldn't load this file's preview.")
-                    .and_then(|bytes| {
-                        if zip {
-                            crate::chat::zip_listing(&bytes)
-                        } else if crate::office::is_office_file(&name) {
-                            crate::office::office_text(&name, &bytes)
-                        } else {
-                            crate::chat::file_preview_text(&bytes)
+                Some((url, most, zip, name)) => {
+                    let most = usize::try_from(most).unwrap_or(usize::MAX);
+                    match link::download_now(&discord, &url, most).await {
+                        // Unpacked in a process of its own.
+                        Ok(bytes) if zip || crate::office::is_office_file(&name) => {
+                            match crate::preview_worker::preview(name, bytes).await {
+                                Some(crate::preview_worker::Read::Text(text, cut)) => {
+                                    Ok((text, cut))
+                                }
+                                _ => Err("This file can't be previewed."),
+                            }
                         }
-                        .ok_or("This file can't be previewed.")
-                    }),
+                        Ok(bytes) => crate::chat::file_preview_text(&bytes)
+                            .ok_or("This file can't be previewed."),
+                        Err(_) => Err("BACKCORD couldn't load this file's preview."),
+                    }
+                }
                 None => Err("This file can't be previewed."),
             };
             let _ = done.send(Done::FileText {
@@ -2005,55 +2482,70 @@ impl OpenChannel {
         ahead: bool,
     ) {
         let room = self.room.clone();
-        {
-            let mut kept = self
-                .ahead
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let this = kept
-                .as_ref()
-                .is_some_and(|kept| kept.item == item && kept.index == index);
-            if ahead {
-                if this {
-                    return;
-                }
-                *kept = Some(Ahead {
-                    item: item.clone(),
-                    index,
-                    picture: None,
-                });
-            } else if this
-                && let Some(picture) = kept.as_ref().and_then(|kept| kept.picture.clone())
-            {
-                let _ = done.send(Done::Image {
-                    room,
-                    item,
-                    index,
-                    picture: Ok(picture),
-                });
-                return;
-            }
-        }
-        let kept = self.ahead.clone();
         let original = crate::extras::original_images();
-        let Some(url) = self.attachment(&item, index).and_then(|attachment| {
+        let url = self.attachment(&item, index).and_then(|attachment| {
             let view = attachment.view_url.clone();
             if original && view.is_some() && !attachment.url.is_empty() {
                 Some(attachment.url.to_string())
             } else {
                 view
             }
-        }) else {
-            let _ = done.send(Done::Image {
-                room,
-                item,
-                index,
-                picture: Err("This image is no longer available."),
-            });
+        });
+        let slot = self.ahead.clone();
+        let mut kept = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let this = kept
+            .as_ref()
+            .filter(|kept| kept.item == item && kept.index == index);
+        if ahead {
+            if this.is_some() {
+                return;
+            }
+            // The one the pointer left gives way, unless the viewer waits
+            // for it.
+            if let Some(left) = kept.take()
+                && !left.wanted.load(std::sync::atomic::Ordering::Relaxed)
+            {
+                left.task.abort();
+            }
+        } else if let Some(this) = this {
+            if let Some(picture) = this.picture.clone() {
+                let _ = done.send(Done::Image {
+                    room,
+                    item,
+                    index,
+                    picture: Ok(picture),
+                });
+            } else {
+                // It's on its way already, and goes to the viewer when it
+                // comes, rather than downloading twice.
+                this.wanted
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                this.now.notify_one();
+            }
+            return;
+        }
+        let Some(url) = url else {
+            if !ahead {
+                let _ = done.send(Done::Image {
+                    room,
+                    item,
+                    index,
+                    picture: Err("This image is no longer available."),
+                });
+            }
             return;
         };
+        let wanted = Arc::new(std::sync::atomic::AtomicBool::new(!ahead));
+        let now = Arc::new(tokio::sync::Notify::new());
+        let (whose, asked, hurry) = ((item.clone(), index), wanted.clone(), now.clone());
+        let ahead_slot = slot.clone();
         let (discord, done) = (discord.clone(), done.clone());
-        self.tasks.spawn(async move {
+        let task = self.tasks.spawn(async move {
+            // A pointer only passing over asks for nothing; a click ends
+            // the wait.
+            if ahead {
+                let _ = tokio::time::timeout(AHEAD_WAIT, hurry.notified()).await;
+            }
             // An original is fetched whole and kept twice as sharp as the
             // proxy's copy, for zooming in.
             let (most, bounds) = if original {
@@ -2062,18 +2554,23 @@ impl OpenChannel {
                     (crate::chat::VIEW_WIDTH * 2, crate::chat::VIEW_HEIGHT * 2),
                 )
             } else {
+                let scale = backcord_discord::message::picture_scale();
+                let side = |side: u32| (f64::from(side) * scale) as u32;
                 (
-                    MAX_PREVIEW_DOWNLOAD_BYTES,
-                    (crate::chat::VIEW_WIDTH, crate::chat::VIEW_HEIGHT),
+                    VIEW_DOWNLOAD_BYTES,
+                    (
+                        side(crate::chat::VIEW_WIDTH),
+                        side(crate::chat::VIEW_HEIGHT),
+                    ),
                 )
             };
             // A download that stalled, or failed with no answer or a
             // server error, goes once more after a moment, as a network
             // blip stalled a hundred of them at once; a refusal doesn't.
-            let mut fetched = discord.download_now(&url, most).await;
+            let mut fetched = link::download_now(&discord, &url, most).await;
             if fetched.as_ref().err().is_some_and(passing) {
                 tokio::time::sleep(IMAGE_RETRY).await;
-                fetched = discord.download_now(&url, most).await;
+                fetched = link::download_now(&discord, &url, most).await;
             }
             let picture = match fetched {
                 Ok(data) => tokio::task::spawn_blocking({
@@ -2099,23 +2596,42 @@ impl OpenChannel {
                     })
                 }
             };
-            if ahead {
-                let mut kept = kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                if let Some(kept) = kept
+            // Whether the viewer waits is read with the slot locked, so a
+            // click finds the picture there, or is answered here.
+            let mut kept = ahead_slot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if ahead
+                && let Some(this) = kept
                     .as_mut()
                     .filter(|kept| kept.item == item && kept.index == index)
-                {
-                    kept.picture = picture.ok();
+            {
+                match &picture {
+                    Ok(picture) => this.picture = Some(picture.clone()),
+                    // The next time it's asked for, it downloads again.
+                    Err(_) => *kept = None,
                 }
-                return;
             }
-            let _ = done.send(Done::Image {
-                room,
+            if asked.load(std::sync::atomic::Ordering::Relaxed) {
+                let _ = done.send(Done::Image {
+                    room,
+                    item,
+                    index,
+                    picture,
+                });
+            }
+        });
+        if ahead {
+            let (item, index) = whose;
+            *kept = Some(Ahead {
                 item,
                 index,
-                picture,
+                picture: None,
+                wanted,
+                now,
+                task,
             });
-        });
+        }
     }
 
     /// The channel as BACKCORD's timeline. Starts downloading image previews it
@@ -2127,6 +2643,7 @@ impl OpenChannel {
         done: &UnboundedSender<Done>,
     ) -> Vec<Arc<ChatMessage>> {
         while self.tasks.try_join_next().is_some() {}
+        self.sharpen(discord, done);
         self.load_originals(discord, done);
         let snapshot = discord.snapshots().borrow().clone();
         let me = snapshot.user_id.clone().unwrap_or_default();
@@ -2185,17 +2702,13 @@ impl OpenChannel {
             publishes,
             scams: crate::security::scam_version(),
             secrets: crate::security::secret_version(),
+            role_colors: crate::extras::role_colors_everywhere(),
         };
         if !rendering.alike(&self.rendered_with) {
             self.rendered.clear();
         }
         self.rendered_with = rendering;
         let server = server.as_ref();
-        let name = |user: &str, fallback: &str| {
-            discord
-                .name(&self.guild, user)
-                .unwrap_or_else(|| fallback.to_owned())
-        };
         let mut wanted = Vec::new();
         // Messages waiting to send show after the newest, not after a window.
         let pending = if self.detached() {
@@ -2222,53 +2735,45 @@ impl OpenChannel {
                 }
                 _ => {
                     let id = format!("{prefix}{key}");
-                    Arc::new(self.render(discord, &snapshot, server, message, id, &mut wanted))
+                    let mut lacks = Vec::new();
+                    let row = self.render(discord, &snapshot, server, message, id, &mut lacks);
+                    wanted.extend(lacks.into_iter().map(|url| (*order, url)));
+                    Arc::new(row)
                 }
             };
             self.rendered.insert(*order, Arc::clone(&row));
             rows.push(row);
         }
-        let me_name = name(&me, "You");
-        let me_avatar = discord.avatar(Some(&self.guild), &me);
-        let me_color = server.and_then(|server| discord.color(server, &me));
-        for pending in pending {
-            let (body, mentions) = rendered(discord, server.map(|server| &**server), &pending.body);
+        for (pending, delivery) in pending.iter().zip(self.standing()) {
+            // Laid out as the message that will come back, so nothing in it
+            // changes when it does.
+            let sent = Message {
+                id: pending.nonce.clone(),
+                author_id: me.clone(),
+                author: "You".into(),
+                content: pending.body.clone(),
+                flags: if pending.options.silent { SILENT } else { 0 },
+                reply: pending
+                    .reply
+                    .as_ref()
+                    .and_then(|id| self.message(id.parse().unwrap_or_default()))
+                    .map(DiscordReply::quoting),
+                ..Message::default()
+            };
+            let id = format!("n:{}", pending.nonce);
+            let mut lacks = Vec::new();
+            let row = self.render(discord, &snapshot, server, &sent, id.clone(), &mut lacks);
+            wanted.extend(lacks.into_iter().map(|url| (sent.order(), url)));
             rows.push(Arc::new(ChatMessage {
-                id: format!("n:{}", pending.nonce),
-                item: format!("n:{}", pending.nonce),
-                author: me_name.clone(),
-                sender: discord::sender_id(&me),
-                spoilers: true,
-                avatar: Some(me_avatar.clone()),
-                color: me_color,
-                // Sent with its mentions in Discord's form, shown with their names.
-                body,
-                mentions,
-                formatted: true,
-                own: true,
-                delivery: match (pending.failed, pending.queued) {
-                    (true, _) => Delivery::Failed,
-                    (false, Some(until)) => Delivery::Queued(until),
-                    (false, None) => Delivery::Sending,
-                },
+                item: id,
+                delivery,
                 refused: pending.refused.clone(),
-                upload: pending
-                    .upload
-                    .filter(|_| !pending.failed && pending.queued.is_none()),
-                reply: pending.reply.as_ref().and_then(|id| {
-                    let original = self.message(id.parse().unwrap_or_default())?;
-                    let (body, emoji) =
-                        reply_snippet(discord, server.map(|server| &**server), &original.content);
-                    Some(Reply {
-                        author: name(&original.author_id, &original.author),
-                        avatar: Some(discord.avatar(Some(&self.guild), &original.author_id)),
-                        body,
-                        emoji,
-                        item: Some(format!("d:{id}")),
-                        color: server.and_then(|server| discord.color(server, &original.author_id)),
-                        tag: discord::server_tag(discord.server_tag(&original.author_id)),
-                    })
-                }),
+                upload: pending.upload.filter(|_| delivery == Delivery::Sending),
+                can_reply: false,
+                can_delete: false,
+                can_react: false,
+                can_pin: false,
+                can_publish: false,
                 attachments: pending
                     .files
                     .iter()
@@ -2279,18 +2784,26 @@ impl OpenChannel {
                         dimensions: None,
                         preview: None,
                         preview_failed: false,
+                        placeholder: None,
+                        shown_size: None,
                         placement: Placement::Message,
                         gif: None,
                         url: None,
                         spoiler: file.spoiler,
                         video: false,
                         description: file.description.clone(),
+                        ..Default::default()
                     })
                     .collect(),
-                ..Default::default()
+                ..row
             }));
         }
-        for url in wanted {
+        let newest = self
+            .shown
+            .messages
+            .last_key_value()
+            .map(|(order, _)| *order);
+        for url in in_view_first(wanted, &self.visible, newest) {
             self.fetch_picture(discord, done, url);
         }
         rows
@@ -2372,6 +2885,20 @@ impl OpenChannel {
                         _ => {}
                     }
                 }
+                // Drawn in view alone, as previews are: until its preview
+                // comes, and a still's until the copy at its place's size
+                // is made.
+                let waits = match &preview {
+                    None => true,
+                    Some(Some(picture)) => picture.animation.is_none(),
+                    Some(None) => false,
+                };
+                let placeholder = attachment
+                    .placeholder
+                    .as_deref()
+                    .filter(|_| waits && self.visible.contains(&message.order()))
+                    .and_then(crate::thumbhash::decode)
+                    .map(Arc::new);
                 Attachment {
                     name: attachment.name.clone(),
                     size: attachment.size,
@@ -2381,6 +2908,8 @@ impl OpenChannel {
                     preview_failed: matches!(preview, Some(None))
                         || (attachment.video_url.is_some() && attachment.preview_url.is_none()),
                     preview: preview.flatten(),
+                    placeholder,
+                    shown_size: attachment.shown_size,
                     placement: match attachment.shown {
                         Shown::Message => Placement::Message,
                         Shown::Embed(index) | Shown::Poster(index) => Placement::Embed(index),
@@ -2398,18 +2927,29 @@ impl OpenChannel {
                             .unwrap_or_else(|| attachment.url.clone()),
                     ),
                     description: attachment.description.clone(),
+                    sensitive: attachment.sensitive,
                 }
             })
             .collect();
+        let emoji = custom_emoji(message);
+        let poll = message
+            .poll
+            .as_ref()
+            .map(|poll| chat_poll(poll, own, &emoji));
+        let named = if message.embeds.is_empty() && message.components.is_empty() {
+            Vec::new()
+        } else {
+            super::render::named_emoji(&emoji)
+        };
         let embeds = message
             .embeds
             .iter()
-            .map(|embed| chat_embed(discord, server, embed))
+            .map(|embed| chat_embed(discord, server, embed, &named))
             .collect();
         let cards = message
             .components
             .iter()
-            .map(|card| chat_card(discord, server, card))
+            .map(|card| chat_card(discord, server, card, &named))
             .collect();
         let reply = message.reply.as_ref().map(|reply| match reply {
             DiscordReply::Message {
@@ -2495,6 +3035,7 @@ impl OpenChannel {
             color: server.and_then(|server| discord.color(server, &message.author_id)),
             gradient: server.and_then(|server| discord.gradient(server, &message.author_id)),
             bot: message.bot,
+            verified_bot: message.verified_bot,
             tag: discord::server_tag(discord.server_tag(&message.author_id)),
             // Discord's client marks a person, not a bot, who joined in the
             // last week, unless the server itself is that new.
@@ -2553,7 +3094,7 @@ impl OpenChannel {
                 .reactions
                 .iter()
                 .map(|reaction| Reaction {
-                    key: reaction.key.clone(),
+                    key: super::render::reaction_key(reaction, &emoji),
                     count: reaction.count,
                     mine: reaction.me,
                     burst: reaction.burst,
@@ -2569,7 +3110,7 @@ impl OpenChannel {
             embeds,
             cards,
             mentions,
-            emoji: custom_emoji(message),
+            emoji,
             can_reply: ordinary && shared,
             can_edit: own && message.editable,
             can_delete: shared && self.rendered_with.deletes.allow(message, me),
@@ -2586,11 +3127,12 @@ impl OpenChannel {
                     Publishes::None => false,
                 },
             thread: self.thread_link(server, message),
-            poll: message.poll.as_ref().map(|poll| chat_poll(poll, own)),
+            poll,
             voice: chat_voice(message),
             notice,
             activity: message.activity_instance.clone(),
             game_invite: super::render::game_invite(message, own),
+            sounds: super::render::sounds(message),
         }
     }
 
@@ -2640,10 +3182,27 @@ impl OpenChannel {
         }
         let (discord, done) = (discord.clone(), done.clone());
         let room = self.room.clone();
-        self.tasks.spawn(async move {
-            let picture = super::render::preview(&discord, &url).await;
+        let asked = url.clone();
+        let most_in = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let most = most_in.clone();
+        let task = self.tasks.spawn(async move {
+            let (early, at, whose) = (done.clone(), room.clone(), url.clone());
+            let show = move |frame| {
+                let _ = early.send(Done::FirstFrame {
+                    room: at.clone(),
+                    url: whose.clone(),
+                    frame,
+                });
+            };
+            let picture = super::render::preview_coming(&discord, &url, &most, show).await;
             let _ = done.send(Done::Picture { room, url, picture });
         });
+        let fetch = Fetch {
+            task,
+            most_in,
+            frame: None,
+        };
+        self.fetching.insert(asked, fetch);
     }
 }
 
@@ -2670,6 +3229,8 @@ pub(super) struct Rendering {
     /// Encrypted Messages' passwords, as
     /// [`crate::security::secret_version`] counts them.
     pub(super) secrets: u32,
+    /// Role Colors Everywhere: members' mentions in their role's colour.
+    pub(super) role_colors: bool,
 }
 
 /// Whose messages this account may publish in an announcement channel, as
@@ -2724,6 +3285,7 @@ impl Rendering {
             && self.publishes == other.publishes
             && self.scams == other.scams
             && self.secrets == other.secrets
+            && self.role_colors == other.role_colors
             && server
     }
 }
@@ -2748,8 +3310,144 @@ pub(super) fn queue_wait(
     asked.filter(|wait| on && tries < QUEUE_TRIES && *wait <= QUEUE_LONGEST)
 }
 
-/// Sends a message once: Discord's message, or why not, with how long
-/// Discord asked to wait if it did.
+/// How long after a send with no answer it may go again. Discord gives back
+/// the message it already took for a nonce of the last few minutes; later
+/// it could post it twice.
+const NONCE_KEPT: std::time::Duration = std::time::Duration::from_secs(2 * 60);
+
+/// How long a message waits, after `tries` waits, before it tries the
+/// connection again: a second, then twice as long each time, to half a
+/// minute.
+pub(super) fn offline_pause(tries: u32) -> std::time::Duration {
+    std::time::Duration::from_secs(1 << tries.min(5)).min(std::time::Duration::from_secs(30))
+}
+
+/// What a message that waited for a connection does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum After {
+    /// It goes again.
+    Again,
+    /// It waited too long, or the connection is gone for good: it fails.
+    TooLate,
+    /// The account left, as when BACKCORD quits: the next start sends it, if
+    /// it was kept.
+    Left,
+}
+
+/// A message's wait for a connection.
+pub(super) struct Offline {
+    states: watch::Receiver<Arc<Snapshot>>,
+    sends: Sends,
+    /// When it stops waiting.
+    until: tokio::time::Instant,
+    tries: u32,
+    /// Discord may have taken it already.
+    unsure: bool,
+    /// How many times its files were lost on their way.
+    uploads: u32,
+}
+
+/// How many times a message's files go again after they were lost on their
+/// way, so a storage that can't be reached isn't sent them for an hour.
+const UPLOAD_TRIES: u32 = 5;
+
+impl Offline {
+    /// One that waits up to `until`, or [`waiting::LONGEST`] from now.
+    pub(super) fn new(
+        states: watch::Receiver<Arc<Snapshot>>,
+        sends: Sends,
+        until: Option<tokio::time::Instant>,
+    ) -> Self {
+        Self {
+            states,
+            sends,
+            until: until.unwrap_or_else(|| tokio::time::Instant::now() + waiting::LONGEST),
+            tries: 0,
+            unsure: false,
+            uploads: 0,
+        }
+    }
+
+    /// Its send, made at `attempted`, was `lost`.
+    pub(super) fn lost(&mut self, lost: Lost, attempted: tokio::time::Instant) {
+        match lost {
+            Lost::Unreached => {}
+            Lost::Unsure => {
+                self.unsure = true;
+                self.until = self.until.min(attempted + NONCE_KEPT);
+            }
+            Lost::Upload => {
+                self.uploads += 1;
+                if self.uploads > UPLOAD_TRIES {
+                    self.until = tokio::time::Instant::now();
+                }
+            }
+        }
+    }
+
+    /// Discord asked to wait for `wait`, which doesn't count as time without
+    /// a connection: whether it may go after it. One Discord may have taken
+    /// before goes only while its nonce counts.
+    pub(super) fn held(&mut self, wait: Duration) -> bool {
+        if self.unsure {
+            return wait < self.left();
+        }
+        self.until += wait;
+        true
+    }
+
+    /// How long it may still wait.
+    pub(super) fn left(&self) -> Duration {
+        self.until
+            .saturating_duration_since(tokio::time::Instant::now())
+    }
+
+    /// Waits until the message may go again, or shouldn't any more.
+    pub(super) async fn wait(&mut self) -> After {
+        let pause = offline_pause(self.tries);
+        self.tries += 1;
+        let states = &mut self.states;
+        let back = async {
+            tokio::time::sleep(pause).await;
+            // An account that left no longer tells how it is.
+            states.has_changed().is_ok()
+                && states
+                    .wait_for(|snapshot| snapshot.status == Status::Online)
+                    .await
+                    .is_ok()
+        };
+        tokio::select! {
+            biased;
+            () = self.sends.over() => After::Left,
+            back = tokio::time::timeout_at(self.until, back) => match back {
+                Ok(true) => After::Again,
+                Ok(false) | Err(_) => After::TooLate,
+            },
+        }
+    }
+}
+
+/// Why a message didn't go.
+pub(super) struct Unsent {
+    pub(super) error: String,
+    /// How long Discord asked to wait, if it did.
+    pub(super) asked: Option<std::time::Duration>,
+    /// It failed for want of a connection.
+    pub(super) lost: Option<Lost>,
+}
+
+impl Unsent {
+    /// Something here kept it from going.
+    fn here(error: String) -> Self {
+        Self {
+            error,
+            asked: None,
+            lost: None,
+        }
+    }
+}
+
+/// Sends a message once: Discord's message, or why not.
 #[allow(
     clippy::too_many_arguments,
     reason = "what a message is made of, as start_send has it"
@@ -2765,20 +3463,21 @@ pub(super) async fn send_once(
     files: &[(PathBuf, String, bool, Option<String>)],
     voice: Option<crate::chat::VoiceClip>,
     progress: Option<&Arc<backcord_discord::upload_progress::Progress>>,
-) -> Result<Message, (String, Option<std::time::Duration>)> {
-    let failed = |error: anyhow::Error| {
-        let wait = backcord_discord::api::slow_down(&error);
-        (error.to_string(), wait)
+) -> Result<Message, Unsent> {
+    let failed = |error: anyhow::Error| Unsent {
+        asked: backcord_discord::api::slow_down(&error),
+        lost: backcord_discord::api::lost(&error),
+        error: error.to_string(),
     };
     let mut read = Vec::with_capacity(files.len());
     for (path, name, spoiler, description) in files {
         let data = tokio::fs::read(path)
             .await
-            .map_err(|_| (format!("BACKCORD could not read {name}."), None))?;
+            .map_err(|_| Unsent::here(format!("BACKCORD could not read {name}.")))?;
         let (name, data) = if voice.is_some() {
             (name.clone(), data)
         } else {
-            crate::security::outgoing_file(name, data)
+            outgoing(name, data).await.map_err(Unsent::here)?
         };
         read.push(backcord_discord::api::NewFile {
             name: upload_name(&name, *spoiler),
@@ -2833,7 +3532,7 @@ pub(super) async fn read_files(
         let data = tokio::fs::read(&file.path)
             .await
             .map_err(|_| format!("BACKCORD could not read {name}."))?;
-        let (name, data) = crate::security::outgoing_file(&name, data);
+        let (name, data) = outgoing(&name, data).await?;
         read.push(backcord_discord::api::NewFile {
             name: upload_name(&name, file.spoiler),
             data,
@@ -2843,20 +3542,51 @@ pub(super) async fn read_files(
     Ok(read)
 }
 
-/// Downloads the file at `url` from Discord into `path`, as Save does:
-/// at most [`MAX_SAVE_BYTES`], with what went wrong said as the person
-/// reads it.
+/// A file as it goes to Discord, as [`crate::security::outgoing_file`] makes
+/// it, off the threads the connection runs on: Auto ZIP packs a large one
+/// for seconds.
+pub(super) async fn outgoing(name: &str, data: Vec<u8>) -> Result<(String, Vec<u8>), String> {
+    let own = name.to_owned();
+    tokio::task::spawn_blocking(move || crate::security::outgoing_file(&own, data))
+        .await
+        .map_err(|_| format!("BACKCORD could not read {name}."))
+}
+
+/// Downloads the file at `url` from Discord into `path`, as Save does, with
+/// what went wrong said as the person reads it. An attachment, up to
+/// [`MAX_ATTACHMENT_BYTES`], goes to disk as it arrives; anything else is
+/// at most [`MAX_SAVE_BYTES`]. `path` changes only once all of it came.
 pub(super) async fn download_to(
     discord: &Discord,
     url: &str,
     path: &std::path::Path,
 ) -> Result<(), &'static str> {
-    match discord.download_now(url, MAX_SAVE_BYTES).await {
-        Ok(data) => tokio::fs::write(path, data)
-            .await
-            .map_err(|_| "Could not write the file. Choose another folder."),
-        Err(_) => Err("Could not download the file from Discord. Try again."),
+    const UNWRITTEN: &str = "Could not write the file. Choose another folder.";
+    const UNREAD: &str = "Could not download the file from Discord. Try again.";
+    let data = if url.contains("/attachments/") {
+        discord.kept_picture(url, MAX_SAVE_BYTES).await
+    } else {
+        let data = discord.download_now(url, MAX_SAVE_BYTES).await;
+        Some(data.map_err(|_| UNREAD)?)
+    };
+    if let Some(data) = data {
+        return link::write_whole(path, data).await.map_err(|_| UNWRITTEN);
     }
+    let partial = link::partial(path);
+    let saved = match link::download_into(discord, url, &partial, MAX_ATTACHMENT_BYTES).await {
+        Ok(()) => {
+            crate::saved_files::mark(&partial);
+            tokio::fs::rename(&partial, path)
+                .await
+                .map_err(|_| UNWRITTEN)
+        }
+        Err(error) if error.is::<std::io::Error>() => Err(UNWRITTEN),
+        Err(_) => Err(UNREAD),
+    };
+    if saved.is_err() {
+        let _ = tokio::fs::remove_file(&partial).await;
+    }
+    saved
 }
 
 pub(super) fn upload_name(name: &str, spoiler: bool) -> String {
@@ -2986,13 +3716,14 @@ fn change(
         Live::ReactionsCleared {
             channel: id,
             message,
-            key,
+            emoji,
         } if id == channel => {
             let order = message.parse().unwrap_or_default();
-            messages
-                .get_mut(&order)?
-                .reactions
-                .retain(|reaction| key.as_ref().is_some_and(|key| &reaction.key != key));
+            messages.get_mut(&order)?.reactions.retain(|reaction| {
+                emoji
+                    .as_ref()
+                    .is_some_and(|emoji| !same_emoji(&reaction.emoji, emoji))
+            });
             Some(order)
         }
         _ => None,

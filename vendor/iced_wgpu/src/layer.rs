@@ -49,11 +49,12 @@ impl Layer {
         let quad = Quad {
             position: [bounds.x, bounds.y],
             size: [bounds.width, bounds.height],
-            border_color: color::pack(quad.border.color),
+            // BACKCORD port: the group fade.
+            border_color: color::pack(crate::fade::color(quad.border.color)),
             border_radius: (quad.border.radius * transformation.scale_factor())
                 .into(),
             border_width: quad.border.width * transformation.scale_factor(),
-            shadow_color: color::pack(quad.shadow.color),
+            shadow_color: color::pack(crate::fade::color(quad.shadow.color)),
             shadow_offset: (quad.shadow.offset * transformation.scale_factor())
                 .into(),
             shadow_blur_radius: quad.shadow.blur_radius
@@ -61,7 +62,7 @@ impl Layer {
             snap: quad.snap as u32,
         };
 
-        self.quads.add(quad, &background);
+        self.quads.add(quad, &crate::fade::background(background));
     }
 
     pub fn draw_paragraph(
@@ -75,7 +76,8 @@ impl Layer {
         let paragraph = Text::Paragraph {
             paragraph: paragraph.downgrade(),
             position,
-            color,
+            // BACKCORD port: the group fade.
+            color: crate::fade::color(color),
             clip_bounds,
             transformation,
         };
@@ -94,7 +96,8 @@ impl Layer {
         let editor = Text::Editor {
             editor: editor.downgrade(),
             position,
-            color,
+            // BACKCORD port: the group fade.
+            color: crate::fade::color(color),
             clip_bounds,
             transformation,
         };
@@ -113,7 +116,7 @@ impl Layer {
         let text = Text::Cached {
             content: text.content,
             bounds: Rectangle::new(position, text.bounds) * transformation,
-            color,
+            color: crate::fade::color(color),
             size: text.size * transformation.scale_factor(),
             line_height: text.line_height.to_absolute(text.size)
                 * transformation.scale_factor(),
@@ -129,9 +132,10 @@ impl Layer {
 
     pub fn draw_text_raw(
         &mut self,
-        raw: graphics::text::Raw,
+        mut raw: graphics::text::Raw,
         transformation: Transformation,
     ) {
+        raw.color = crate::fade::color(raw.color);
         let raw = Text::Raw {
             raw,
             transformation,
@@ -173,6 +177,7 @@ impl Layer {
                     image.border_radius,
                     bounds,
                 ) * transformation.scale_factor(),
+                opacity: image.opacity * crate::fade::fade(),
                 ..image
             },
             bounds: bounds * transformation,
@@ -184,11 +189,12 @@ impl Layer {
 
     pub fn draw_svg(
         &mut self,
-        svg: Svg,
+        mut svg: Svg,
         bounds: Rectangle,
         clip_bounds: Rectangle,
         transformation: Transformation,
     ) {
+        svg.opacity *= crate::fade::fade();
         let svg = Image::Vector {
             svg,
             bounds: bounds * transformation,

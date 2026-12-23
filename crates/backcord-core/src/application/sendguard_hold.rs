@@ -263,6 +263,50 @@ impl Application {
         found
     }
 
+    /// Whether anything is held for `room`.
+    pub(super) fn sendguard_holds(&self, room: &str) -> bool {
+        self.sendguard.held.iter().any(|held| held.room == room)
+    }
+
+    /// Has what's held for a room kept on disk with its draft, before what's
+    /// written there since, until it goes: BACKCORD ending meanwhile without
+    /// closing loses neither.
+    pub(super) fn sendguard_keep(&self, effects: &mut [Effect]) {
+        if self.sendguard.held.is_empty() {
+            return;
+        }
+        for effect in effects {
+            let Effect::Backend(Command::SaveDraft { room, body }) = effect else {
+                continue;
+            };
+            let held: Vec<&str> = self
+                .sendguard
+                .held
+                .iter()
+                .filter(|held| held.room == *room && !held.text.trim().is_empty())
+                .map(|held| held.text.as_str())
+                .collect();
+            let held = held.join("\n");
+            // One it was put before already comes by here again.
+            if held.is_empty() || body.starts_with(&held) {
+                continue;
+            }
+            *body = if body.trim().is_empty() {
+                held
+            } else {
+                format!("{held}\n{body}")
+            };
+        }
+    }
+
+    /// Keeps `room`'s draft without what was held and goes.
+    fn sendguard_let_go(&self, room: &str) -> Effect {
+        Effect::Backend(Command::SaveDraft {
+            room: room.to_owned(),
+            body: self.state.drafts.get(room).cloned().unwrap_or_default(),
+        })
+    }
+
     pub(super) fn sendguard_act(&mut self, act: SendguardAct) -> Vec<Effect> {
         match act {
             SendguardAct::Hold(until) => self.sendguard_hold(false, until),
@@ -437,6 +481,8 @@ impl Application {
         let sends = std::mem::take(&mut held.sends);
         let parts = sends.len();
         effects.extend(sends);
+        // On its way, it's the backend's to keep.
+        effects.push(self.sendguard_let_go(&room));
         self.sendguard.went(held, parts);
         effects
     }
@@ -486,6 +532,7 @@ impl Application {
             let sends = std::mem::take(&mut held.sends);
             let parts = sends.len();
             effects.extend(sends);
+            effects.push(self.sendguard_let_go(&held.room));
             self.sendguard.went(held, parts);
         }
         effects
@@ -505,6 +552,14 @@ impl Application {
         // Nobody is typing: the account is going.
         effects.retain(|effect| !matches!(effect, Effect::Backend(Command::Typing { .. })));
         effects
+    }
+
+    /// What's held for Discord's rooms goes, as its account was unlinked:
+    /// it would go as the next account linked.
+    pub(super) fn sendguard_forget_discord(&mut self) {
+        let other = |held: &HeldSend| Network::of(&held.room) != Network::Discord;
+        self.sendguard.held.retain(other);
+        self.sendguard.sent.retain(|(held, ..)| other(held));
     }
 
     /// The backend's answer about a message of these sent in `room`: one

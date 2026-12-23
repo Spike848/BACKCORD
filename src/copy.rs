@@ -20,6 +20,54 @@ pub fn picture(file: Vec<u8>) {
     }
 }
 
+/// How long a secret stays on the clipboard.
+const SECRET_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Puts `text`, a password, a key or a token, on the clipboard for a minute,
+/// out of the system's clipboard history and what it syncs. Whether it
+/// could start to.
+pub fn secret(text: &str) -> bool {
+    let text = text.to_owned();
+    let copying = std::thread::Builder::new()
+        .name("copy-secret".into())
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            if let Err(error) = copy_secret(&text) {
+                tracing::warn!(%error, "could not copy a secret, or clear it");
+            }
+        });
+    if let Err(error) = &copying {
+        tracing::error!(%error, "could not start copying a secret");
+    }
+    copying.is_ok()
+}
+
+fn copy_secret(text: &str) -> anyhow::Result<()> {
+    let mut clipboard = arboard::Clipboard::new()?;
+    let set = clipboard.set();
+    #[cfg(windows)]
+    let set = {
+        use arboard::SetExtWindows;
+        // Neither the history, the cloud clipboard nor a manager takes it.
+        set.exclude_from_monitoring()
+    };
+    #[cfg(target_os = "linux")]
+    let set = {
+        use arboard::SetExtLinux;
+        // Answers for it until then, or until another copy takes its place.
+        set.exclude_from_history()
+            .wait_until(std::time::Instant::now() + SECRET_FOR)
+    };
+    set.text(text)?;
+    #[cfg(not(target_os = "linux"))]
+    std::thread::sleep(SECRET_FOR);
+    // Something copied since stays.
+    if clipboard.get_text().is_ok_and(|now| now == text) {
+        clipboard.clear()?;
+    }
+    Ok(())
+}
+
 fn copy(file: &[u8]) -> anyhow::Result<()> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(file)).with_guessed_format()?;
     let mut limits = image::Limits::default();

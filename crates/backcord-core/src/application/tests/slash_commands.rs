@@ -3,7 +3,6 @@
 use super::*;
 
 /// A Discord server channel open, "discord:10:21", with Bob to mention.
-#[cfg(feature = "discord")]
 fn in_discord_channel() -> (Application, String) {
     use backcord_discord::{
         ready::{Channel, Server},
@@ -43,7 +42,6 @@ fn in_discord_channel() -> (Application, String) {
 
 /// A command index in Discord's shape: Status Bot's commands, and a
 /// user-installed app's that only DMs take.
-#[cfg(feature = "discord")]
 fn command_index() -> Arc<crate::chat::CommandIndex> {
     let index = serde_json::json!({
         "version": "1",
@@ -79,7 +77,6 @@ fn command_index() -> Arc<crate::chat::CommandIndex> {
 }
 
 #[test]
-#[cfg(feature = "discord")]
 fn typing_a_slash_offers_commands_that_fit_the_channel() {
     let (mut app, room) = in_discord_channel();
     let fetches = |effects: &[Effect]| {
@@ -197,7 +194,6 @@ fn typing_a_slash_offers_commands_that_fit_the_channel() {
 /// were used lately come first, the most used first, and a command sent here
 /// counts too.
 #[test]
-#[cfg(feature = "discord")]
 fn the_commands_used_lately_come_first() {
     let (mut app, room) = in_discord_channel();
     app.dispatch(Action::SetDraft("/".into()));
@@ -235,7 +231,6 @@ fn the_commands_used_lately_come_first() {
 }
 
 #[test]
-#[cfg(feature = "discord")]
 fn a_command_with_missing_required_options_does_not_send() {
     let (mut app, room) = in_discord_channel();
     app.dispatch(Action::SetDraft("/".into()));
@@ -297,7 +292,6 @@ fn a_command_with_missing_required_options_does_not_send() {
 }
 
 #[test]
-#[cfg(feature = "discord")]
 fn a_sent_command_shows_until_its_answer_and_a_failed_one_retries() {
     let (mut app, room) = in_discord_channel();
     app.dispatch(Action::SetDraft("/".into()));
@@ -390,7 +384,6 @@ fn a_sent_command_shows_until_its_answer_and_a_failed_one_retries() {
 }
 
 #[test]
-#[cfg(feature = "discord")]
 fn a_sent_command_keeps_hidden_blocked_messages_to_bring_back() {
     let (mut app, room) = in_discord_channel();
     app.dispatch(Action::HideBlocked(true));
@@ -427,7 +420,6 @@ fn a_sent_command_keeps_hidden_blocked_messages_to_bring_back() {
 }
 
 #[test]
-#[cfg(feature = "discord")]
 fn a_user_option_takes_a_pasted_mention_and_asks_discord_for_names() {
     let (mut app, room) = in_discord_channel();
     let index = serde_json::json!({
@@ -472,7 +464,6 @@ fn a_user_option_takes_a_pasted_mention_and_asks_discord_for_names() {
 }
 
 /// What a send gives the backend, among its effects.
-#[cfg(feature = "discord")]
 fn sent(effects: Vec<Effect>) -> Option<(String, chat::SendOptions)> {
     effects.into_iter().find_map(|effect| match effect {
         Effect::Backend(Command::Send { body, options, .. }) => Some((body, options)),
@@ -484,7 +475,6 @@ fn sent(effects: Vec<Effect>) -> Option<(String, chat::SendOptions)> {
 /// and Enter sends what Discord's client sends for each, or changes the
 /// nickname.
 #[test]
-#[cfg(feature = "discord")]
 fn built_in_commands_send_what_discord_sends() {
     let (mut app, room) = in_discord_channel();
     app.dispatch(Action::SetDraft("/".into()));
@@ -517,9 +507,12 @@ fn built_in_commands_send_what_discord_sends() {
         sent
     };
     let (body, options) = send(&mut app, "/shrug fine").expect("it sends");
-    assert_eq!(body, r"fine ¯\\_(ツ)_/¯");
+    assert_eq!(body, r"fine ¯\_(ツ)_/¯");
     assert!(!options.tts);
     assert_eq!(send(&mut app, "/tableflip").unwrap().0, "(╯°□°)╯︵ ┻━┻");
+    // Any other message goes trimmed, its emoji's names as the emoji.
+    let (body, _) = send(&mut app, " so :sob: `:sob:`\n").expect("it sends");
+    assert_eq!(body, "so 😭 `:sob:`");
     assert_eq!(
         send(&mut app, "/unflip calm").unwrap().0,
         "calm ┬─┬ノ( º _ ºノ)"
@@ -543,7 +536,6 @@ fn built_in_commands_send_what_discord_sends() {
 /// An app's command of the same name is the app's when typed, as in
 /// Discord's client, and the built-in's when picked from its section.
 #[test]
-#[cfg(feature = "discord")]
 fn an_apps_command_of_a_built_in_name_comes_first() {
     let (mut app, room) = in_discord_channel();
     let index = serde_json::json!({
@@ -581,6 +573,6 @@ fn an_apps_command_of_a_built_in_name_comes_first() {
     assert!(app.state.command_draft().is_none());
     assert_eq!(
         sent(app.dispatch(Action::Send)).unwrap().0,
-        r"hi ¯\\_(ツ)_/¯"
+        r"hi ¯\_(ツ)_/¯"
     );
 }

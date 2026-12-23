@@ -8,10 +8,13 @@
 //!
 //! The passwords are kept by channel id, encrypted for the login as the
 //! drafts are (`cache::secret_chats`), and their keys in memory once made.
+//! While the system won't read them, nothing says which chats have one: a
+//! message in the clear then doesn't go ([`unread`]).
 
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, RwLock},
+    time::{Duration, Instant},
 };
 
 use aes_gcm::{
@@ -168,8 +171,91 @@ static KEYS: Mutex<Option<Keys>> = Mutex::new(None);
 /// Counts the changes to the passwords, so channels render again.
 static VERSION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-fn with_chats<T>(read: impl FnOnce(&HashMap<String, Chat>) -> T) -> T {
+/// How the passwords kept on disk were read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kept {
+    Read,
+    /// The system wouldn't read them, last asked then, as while an
+    /// antivirus or a backup holds the file.
+    Unread(Instant),
+    /// They were read then, after it wouldn't.
+    Late(Instant),
+}
+
+static KEPT: Mutex<Kept> = Mutex::new(Kept::Read);
+/// How long until passwords the system wouldn't read are read again: a
+/// failure takes a fifth of a second, and it's asked as messages render.
+const AGAIN: Duration = Duration::from_secs(15);
+/// How long after they're read late a message in the clear may still have
+/// been written without them.
+const LATE: Duration = Duration::from_secs(10);
+
+fn kept() -> std::sync::MutexGuard<'static, Kept> {
+    KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Takes in the passwords as `read` from disk, none when they couldn't be;
+/// the answer is what to keep there: they and those set meanwhile, which
+/// win.
+fn take_in(
+    chats: &mut Option<HashMap<String, Chat>>,
+    kept: &mut Kept,
+    read: Option<HashMap<String, Chat>>,
+    now: Instant,
+) -> bool {
+    let set = chats.take().unwrap_or_default();
+    let Some(mut read) = read else {
+        *kept = Kept::Unread(now);
+        *chats = Some(set);
+        return false;
+    };
+    let late = matches!(kept, Kept::Unread(_));
+    *kept = if late { Kept::Late(now) } else { Kept::Read };
+    let more = late && !set.is_empty();
+    if late {
+        read.extend(set);
+    }
+    *chats = Some(read);
+    more
+}
+
+/// Whether a message in the clear may go where a password would encrypt it,
+/// as the passwords weren't read when it was written; `known` when its chat
+/// has one now.
+fn may_miss(kept: Kept, known: bool, now: Instant) -> bool {
+    match kept {
+        Kept::Read => false,
+        Kept::Unread(_) => !known,
+        Kept::Late(at) => now.saturating_duration_since(at) < LATE,
+    }
+}
+
+/// Whether the channel's password may be on disk without having been read,
+/// so a message there in the clear mustn't go.
+pub fn unread(channel: &str) -> bool {
+    let known = with_chats(|chats| chats.contains_key(channel));
+    may_miss(*kept(), known, Instant::now()) || (!known && crate::cache::secret_chats_locked())
+}
+
+/// Reads the passwords from disk into `chats`.
+fn read_in(chats: &mut Option<HashMap<String, Chat>>) {
+    let read = crate::cache::secret_chats();
+    let mut kept = kept();
+    let was = *kept;
+    if take_in(chats, &mut kept, read, Instant::now())
+        && let Some(chats) = chats.as_ref()
     {
+        crate::cache::keep_secret_chats(chats);
+    }
+    // Messages shown as locked open.
+    if matches!((was, *kept), (Kept::Unread(_), Kept::Late(_))) {
+        VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn with_chats<T>(read: impl FnOnce(&HashMap<String, Chat>) -> T) -> T {
+    let again = || matches!(*kept(), Kept::Unread(at) if at.elapsed() >= AGAIN);
+    if !again() {
         let chats = CHATS
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -180,8 +266,8 @@ fn with_chats<T>(read: impl FnOnce(&HashMap<String, Chat>) -> T) -> T {
     let mut chats = CHATS
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if chats.is_none() && crate::cache::keeps_files() {
-        *chats = Some(crate::cache::secret_chats());
+    if (chats.is_none() || again()) && crate::cache::keeps_files() {
+        read_in(&mut chats);
     }
     read(chats.as_ref().unwrap_or(&HashMap::new()))
 }
@@ -198,6 +284,10 @@ pub fn set(channel: &str, chat: Option<Chat>) {
     let mut chats = CHATS
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Written over, the ones not read yet would be lost.
+    if matches!(*kept(), Kept::Unread(_)) {
+        read_in(&mut chats);
+    }
     let chats = chats.get_or_insert_with(HashMap::new);
     match chat.filter(|chat| !chat.password.is_empty()) {
         Some(chat) => {
@@ -207,7 +297,10 @@ pub fn set(channel: &str, chat: Option<Chat>) {
             chats.remove(channel);
         }
     }
-    crate::cache::keep_secret_chats(chats);
+    // Kept once the others are read.
+    if !matches!(*kept(), Kept::Unread(_)) {
+        crate::cache::keep_secret_chats(chats);
+    }
     VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -220,6 +313,7 @@ pub(crate) fn forget() {
     *CHATS
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    *kept() = Kept::Read;
     *KEYS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
@@ -247,6 +341,39 @@ pub fn key(channel: &str) -> Option<Arc<Key>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file held by an antivirus as it was first read left every chat
+    /// without its password for the whole run: messages went in the clear.
+    #[test]
+    fn passwords_that_couldnt_be_read_hold_back_messages_in_the_clear() {
+        let chat = |password: &str| Chat {
+            password: password.into(),
+            send: true,
+        };
+        let start = Instant::now();
+        let (mut chats, mut kept) = (None, Kept::Read);
+        assert!(!may_miss(kept, false, start));
+        assert!(!take_in(&mut chats, &mut kept, None, start));
+        assert!(may_miss(kept, false, start));
+        // One set meanwhile is known, and stays when the others come.
+        chats
+            .get_or_insert_with(HashMap::new)
+            .insert("2".into(), chat("new"));
+        assert!(!may_miss(kept, true, start));
+        assert!(!take_in(&mut chats, &mut kept, None, start), "still not");
+        let on_disk = HashMap::from([("1".into(), chat("one")), ("2".into(), chat("old"))]);
+        assert!(take_in(&mut chats, &mut kept, Some(on_disk), start));
+        let read = chats.clone().unwrap();
+        assert_eq!((&read["1"], &read["2"]), (&chat("one"), &chat("new")));
+        // One written just before they came is still in the clear.
+        assert!(may_miss(kept, true, start));
+        assert!(!may_miss(kept, true, start + LATE));
+        // Read at once, nothing is held back.
+        let (mut chats, mut kept) = (None, Kept::Read);
+        assert!(!take_in(&mut chats, &mut kept, Some(read), start));
+        assert_eq!(kept, Kept::Read);
+        assert!(!may_miss(kept, false, start));
+    }
 
     #[test]
     fn a_switch_of_login_lets_go_of_the_passwords_read() {

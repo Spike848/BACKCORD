@@ -104,6 +104,39 @@ fn matrix_mentions_link_to_the_person() {
 }
 
 #[test]
+fn whoever_wrote_last_is_suggested_first() {
+    let mut app = connected();
+    app.apply(Event::Members {
+        room: "dm".into(),
+        members: Ok(vec![
+            member("@sam:test", "Sam"),
+            member("@sara:test", "Sara"),
+            member("@sana:test", "Sana"),
+        ]),
+    });
+    let wrote = |item: &str, sender: &str, author: &str| ChatMessage {
+        sender: sender.into(),
+        author: author.into(),
+        ..message(item, false)
+    };
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![
+            wrote("e:$1", "@sana:test", "Sana"),
+            wrote("e:$2", "@sara:test", "Sara"),
+        ]),
+    });
+    app.dispatch(Action::MentionQuery(Some(('@', "sa".into()))));
+    let names: Vec<_> = app
+        .state
+        .mention_suggestions()
+        .into_iter()
+        .map(|candidate| candidate.name)
+        .collect();
+    assert_eq!(names, ["Sara", "Sana", "Sam"]);
+}
+
+#[test]
 #[cfg(feature = "discord")]
 fn discord_mentions_search_the_server_and_name_roles() {
     use backcord_discord::{

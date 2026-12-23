@@ -58,6 +58,19 @@ fn a_server_list_comes_back_where_it_was_left() {
     );
 }
 
+/// Nothing floats over the channel list for what's new out of view.
+#[test]
+fn a_channel_with_news_out_of_view_puts_nothing_over_the_list() {
+    let (mut app, _folder) = preview();
+    for mentions in [0, 2] {
+        unread(&mut app, "games", mentions);
+        app.sidebar.scroll.height = 40.0;
+        app.sidebar.scroll.offset = 10_000.0;
+        assert!(!shows(&app, "New Unreads"));
+        assert!(!shows(&app, "New Mentions"));
+    }
+}
+
 #[test]
 fn a_channel_clicked_in_the_list_opens() {
     let (mut app, _folder) = preview();
@@ -235,6 +248,69 @@ fn clicking_a_category_folds_it_and_it_stays_folded() {
         ui.click("TEXT CHANNELS").expect("the heading");
     });
     assert!(shows(&app, "weekend plans"));
+}
+
+/// A muted channel counts nothing unread but its mentions, and a thread
+/// that stays shows under its channel, not on its own.
+#[test]
+fn a_folded_category_keeps_mentions_and_the_channel_of_a_thread_that_stays() {
+    let (mut app, _folder) = preview();
+    interact(&mut app, |ui| {
+        ui.click("TEXT CHANNELS").expect("the heading");
+    });
+    assert!(!shows(&app, "games"));
+    let mentions = |app: &mut App, mentions: u64| {
+        change(app, |state| {
+            let room = state.rooms.iter_mut().find(|room| room.id == "games");
+            let room = Arc::make_mut(room.expect("the games channel"));
+            (room.unread, room.mentions) = (0, mentions);
+        });
+    };
+    mentions(&mut app, 1);
+    assert!(shows(&app, "games"), "muted, it mentions this account");
+    mentions(&mut app, 0);
+    assert!(!shows(&app, "games"));
+    change(&mut app, |state| {
+        let games = state.rooms.iter().find(|room| room.id == "games");
+        let mut thread = (**games.expect("the games channel")).clone();
+        thread.id = "co-op".into();
+        thread.name = "co-op night".into();
+        thread.parent = Some("games".into());
+        thread.unread = 1;
+        state.rooms.push(Arc::new(thread));
+        let server = state
+            .servers
+            .iter_mut()
+            .find(|server| server.id == "friends");
+        let server = Arc::make_mut(server.expect("the server"));
+        server.channels.push("co-op".into());
+    });
+    assert!(shows(&app, "games"), "over its unread thread");
+}
+
+#[test]
+fn a_category_folds_with_its_channels_on_their_way_out() {
+    let (mut app, _folder) = preview();
+    let fold = |app: &mut App| {
+        let toggle = crate::sidebar::Event::Toggle("TEXT CHANNELS".into());
+        let _ = app.update(Message::Side(toggle));
+        let _ = app.sync();
+    };
+    crate::widgets::motion::set_reduce_motion(true);
+    fold(&mut app);
+    assert!(
+        app.sidebar.unfold.sent_out().is_empty(),
+        "at once with Reduce motion"
+    );
+    fold(&mut app);
+    crate::widgets::motion::set_reduce_motion(false);
+    crate::widgets::motion::set_phoenix(true);
+    fold(&mut app);
+    assert!(app.sidebar.unfold.sent_out().contains(&"games".to_owned()));
+    assert!(
+        !shows(&app, "games"),
+        "on its way out, it's nothing to click"
+    );
 }
 
 #[test]
@@ -607,6 +683,7 @@ fn the_account_cards_avatar_rings_while_its_microphone_carries_voice() {
             streaming: false,
             video: None,
             avatar: None,
+            decoration: None,
             audience: false,
             requested_to_speak: None,
         }];
@@ -680,6 +757,24 @@ fn a_status_chosen_for_a_while_says_until_when() {
     change(&mut app, |state| state.discord_status_until = Some(at));
     let when = crate::place_menus::until(at / 1000, app.layout.prefs.twelve_hour_clock);
     assert!(shows(&app, &format!("Until {when}")));
+}
+
+/// Tab goes among the account popover's rows, the statuses to choose and how
+/// long they last, and to none of what's under it.
+#[test]
+fn tab_reaches_the_account_popovers_rows() {
+    use crate::status::Event;
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| state.discord_linked = true);
+    let _ = app.update(Message::Status(Event::Toggle));
+    for row in ["Focus Mode", "Set a custom status", "User Settings"] {
+        assert!(super::tabs_to(&app, row), "{row}");
+    }
+    let _ = app.update(Message::Status(Event::Expand));
+    let _ = app.update(Message::Status(Event::Durations("dnd")));
+    for row in ["Do Not Disturb", "Duration", "For 1 Hour"] {
+        assert!(super::tabs_to(&app, row), "{row}");
+    }
 }
 
 /// The account's popover taller than a short window leaves it scrolls by
@@ -1199,6 +1294,12 @@ fn servers_picked_with_ctrl_or_a_box_go_with_a_click_elsewhere() {
     let _ = app.update(Message::Rail(Event::Boxed(all, true)));
     assert!(app.rail.picked.len() >= 2, "{:?}", app.rail.picked);
     assert!(app.rail.boxing.is_none());
+    // One left, as those of an account switched from, isn't picked still.
+    change(&mut app, |state| {
+        state.servers.retain(|server| server.id != "coop");
+    });
+    assert!(app.rail.picked.iter().any(|id| id == "friends"));
+    assert!(!app.rail.picked.iter().any(|id| id == "coop"));
 }
 
 #[test]
@@ -1241,6 +1342,137 @@ fn a_busy_servers_tooltip_lists_its_voice_channels_under_the_pointer() {
             "Lounge, with Ann's and Ben's faces"
         );
     });
+}
+
+/// A server's moving icon plays while its tile is pointed at, whatever
+/// Messages' Animate choice says of GIFs and emoji, in an open folder too;
+/// it rests after, and Reduce Motion keeps it still.
+#[test]
+fn a_pointed_servers_moving_icon_plays_whatever_gifs_do() {
+    use crate::layout::Animate;
+    let (mut app, _folder) = preview();
+    let still = "https://cdn.discordapp.com/icons/1/a_c.webp?size=128";
+    let moving = backcord_core::chat::moving_banner(still).expect("it moves");
+    let picture = super::animated_emoji();
+    change(&mut app, |state| {
+        for server in &mut state.servers {
+            if server.id == "friends" {
+                Arc::make_mut(server).icon = Some(still.into());
+            }
+        }
+        state.pictures.insert(still.into(), picture.clone());
+        state.pictures.insert(moving.clone(), picture.clone());
+    });
+    let plays = |app: &App| {
+        super::redraw(app);
+        let at = Arc::as_ptr(&picture) as usize;
+        let keys = app.win.pictures.players.keys();
+        keys.iter().any(|key| key.0 == at)
+    };
+    app.shell.focused = false;
+    assert!(!plays(&app), "at rest");
+    for animate in [Animate::Focused, Animate::Pointed, Animate::Never] {
+        app.layout.prefs.animate = animate;
+        app.pointed.rail = Some("friends".into());
+        assert!(plays(&app), "{animate:?}");
+        app.pointed.rail = None;
+        assert!(!plays(&app), "it rests after");
+    }
+    app.pointed.rail = Some("friends".into());
+    app.layout.prefs.reduce_motion = Some(true);
+    assert!(!plays(&app), "Reduce motion");
+    app.layout.prefs.reduce_motion = None;
+    change(&mut app, |state| {
+        for server in &mut state.servers {
+            Arc::make_mut(server).folder = Some(backcord_core::chat::ServerFolder {
+                id: "discord-folder:7".into(),
+                name: None,
+                color: None,
+            });
+        }
+    });
+    app.pointed.rail = None;
+    let open = crate::rail::Event::Folder("discord-folder:7".into());
+    let _ = app.update(Message::Rail(open));
+    app.pointed.rail = Some("friends".into());
+    assert!(plays(&app), "in an open folder");
+}
+
+/// No face on a server's voice card is a hole: one whose avatar is all
+/// see-through stands on a ground, one with none shows its letter, and
+/// past the first six the last says how many more there are.
+#[test]
+fn every_face_on_a_voice_card_shows() {
+    use backcord_core::chat::{Picture, Pixels, VoicePerson};
+    let (mut app, _folder) = preview();
+    let clear = "https://cdn.discordapp.com/avatars/1/clear.webp?size=128";
+    let picture = Arc::new(Picture {
+        width: 22,
+        height: 22,
+        rgba: Pixels::new(22, 22, vec![0; 22 * 22 * 4]),
+        animation: None,
+    });
+    change(&mut app, |state| {
+        state.pictures.insert(clear.into(), picture);
+    });
+    let people: Vec<VoicePerson> = (0..8)
+        .map(|index| VoicePerson {
+            id: index.to_string(),
+            name: format!("{index}"),
+            avatar: (index == 0).then(|| clear.to_owned()),
+            ..Default::default()
+        })
+        .collect();
+    let faces = |count: usize| {
+        let shown: Vec<&VoicePerson> = people.iter().take(count).collect();
+        iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            iced::Size::new(180.0, 26.0),
+            crate::rail::voice_faces(&app, &shown),
+        )
+    };
+    let mut ui = faces(8);
+    assert!(ui.find("5").is_ok(), "the sixth, by its letter");
+    assert!(ui.find("+2").is_ok(), "and how many more");
+    // The middle of the see-through one is its ground, not its ring.
+    let (width, _, rgba) = super::drawn(&mut faces(1));
+    let scale = width as f32 / 180.0;
+    let at = |x: f32, y: f32| {
+        let at = ((y * scale) as usize * width as usize + (x * scale) as usize) * 4;
+        [rgba[at], rgba[at + 1], rgba[at + 2]]
+    };
+    assert_ne!(at(13.0, 13.0), at(13.0, 1.0));
+}
+
+/// The faces past a server's fourth busy channel, and of someone sharing
+/// far down them, are fetched as the first are; those only counted aren't,
+/// nor someone blocked.
+#[test]
+fn a_voice_card_asks_for_the_faces_it_shows_and_no_others() {
+    let (app, _folder) = preview();
+    let state = app.client.state();
+    let lounge = state
+        .rooms
+        .iter()
+        .find(|room| room.id == "lounge")
+        .expect("Lounge");
+    let rooms = (0..9).map(|index| {
+        let mut room = (**lounge).clone();
+        room.people = vec![backcord_core::chat::VoicePerson {
+            id: index.to_string(),
+            avatar: Some(format!("face-{index}")),
+            streaming: index == 8,
+            ..Default::default()
+        }];
+        Arc::new(room)
+    });
+    let busy = crate::rail::Busy(rooms.collect());
+    let hidden = std::collections::HashSet::from(["1"]);
+    let asked: Vec<&str> = crate::rail::card_pictures(&busy, &hidden).collect();
+    let shown = [
+        "face-0", "face-2", "face-3", "face-4", "face-5", "face-6", "face-8",
+    ];
+    assert_eq!(asked, shown);
 }
 
 /// The sidebar's header ends where the conversation's does, so the lines

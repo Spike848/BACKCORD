@@ -29,6 +29,8 @@ const WIDTH: f32 = 400.0;
 /// A preset's swatch, and the room between them: ten to a row.
 const SWATCH: f32 = 28.0;
 const SWATCH_GAP: f32 = 8.0;
+/// The longest name Discord takes for a folder, in characters.
+const NAME_LIMIT: usize = 32;
 /// The fields' ids.
 const NAME_FIELD: &str = "folder-name";
 const CODE_FIELD: &str = "folder-colour-code";
@@ -114,7 +116,7 @@ impl Shown {
 
     pub fn update(&mut self, event: Event) {
         match event {
-            Event::Name(name) => self.name = name,
+            Event::Name(name) => self.name = name.chars().take(NAME_LIMIT).collect(),
             Event::Preset(colour) => self.pick(Some(colour)),
             Event::Reset => self.pick(None),
             Event::Hsv(hsv) => {
@@ -347,6 +349,9 @@ mod tests {
             Action::SetServerFolder { folder, name: None, color: Some(0x2ecc71) }
                 if folder == "discord-folder:7"
         ));
+        // A name longer than Discord takes would be refused as it's saved.
+        shown.update(Event::Name("é".repeat(40)));
+        assert_eq!(shown.name.chars().count(), NAME_LIMIT);
         shown.update(Event::Name(" Work ".into()));
         assert!(matches!(
             shown.action(),

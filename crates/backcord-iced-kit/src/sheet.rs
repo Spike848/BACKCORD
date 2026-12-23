@@ -1,8 +1,10 @@
-//! The frame of a server's and a channel's settings: a card over the
-//! dimmed window, the pages down its left on the sidebar's ground under
-//! their groups' headings, the chosen page on the right with the round
-//! close button and "ESC" beside it, and an editor's bar over the page's
-//! foot. Settings' own card shares the [`backdrop`] and the [`nav_row`].
+//! The frame of a server's and a channel's settings, laid out as
+//! Discord's: a layer over the whole window, the pages down its left on
+//! the sidebar's ground under their groups' headings, the chosen page
+//! beside them with the round close button and "ESC" at its right, and an
+//! editor's bar over the page's foot. In a wide window the pages and the
+//! page keep their widths and share the room left ([`split`]). Settings'
+//! own card has the [`backdrop`] and the [`nav_row`].
 
 use crate::widgets::scroll_view;
 use std::borrow::Cow;
@@ -15,15 +17,15 @@ use iced::{
 use crate::look::Look;
 use crate::{
     controls::{self, lights},
-    fonts::{BOLD, MEDIUM},
+    elide::elide,
+    fonts::{MEDIUM, SEMIBOLD},
     form,
     icons::Icon,
-    style::{corners, rounded, scrollbar},
+    style::{rounded, scrollbar},
+    widgets::press::{Role, press},
 };
 
-/// How far the card sits in from the window's edges each side (96 px in
-/// all), and its widest.
-pub const MARGIN: f32 = 48.0;
+/// A card's widest over the dimmed window.
 pub const WIDEST: f32 = 1400.0;
 /// The card's corners, and the editor's bar's.
 pub const RADIUS: f32 = 12.0;
@@ -35,28 +37,61 @@ pub const DIM: Color = Color {
     b: 0.0,
     a: 0.7,
 };
-/// The pages' column and a page's row in it, as a channel's row.
-const NAV: f32 = 252.0;
-const NAV_TOP: f32 = 56.0;
+/// A page's row in a settings card's column.
 pub const ROW: f32 = 32.0;
-/// The page: at most this wide, so far in from the card's edges.
+/// The pages' column, its room above and below, and at its sides.
+const NAV: f32 = 264.0;
+const NAV_Y: f32 = 60.0;
+const NAV_LEFT: f32 = 20.0;
+const NAV_RIGHT: f32 = 6.0;
+/// A page's row in it, and what's between two.
+const NAV_ROW: f32 = 36.0;
+const NAV_GAP: f32 = 4.0;
+/// The page's part of the window before there's room to share.
+const REGION: f32 = 800.0;
+/// Up to this wide, the window is split 30 to 70 instead.
+const NARROW: f32 = 780.0;
+/// The page: at most this wide, so far in from its part's edges.
 const COLUMN: f32 = 660.0;
+/// A page with a preview beside it, as Server Profile.
+const COLUMN_WIDE: f32 = 900.0;
 const LEFT: f32 = 40.0;
-const RIGHT: f32 = 96.0;
-const TOP: f32 = 56.0;
+const RIGHT: f32 = 97.0;
+const TOP: f32 = 60.0;
 /// Below the page, more while the bar covers its foot.
-const BOTTOM: f32 = 56.0;
+const BOTTOM: f32 = 80.0;
 const BOTTOM_BAR: f32 = 140.0;
 /// The bar at its widest, and how far it floats in from the page's edges.
 const BAR: f32 = 700.0;
-const BAR_INSET: f32 = 24.0;
-/// The close button, and the column it sits in at the card's right.
+const BAR_INSET: f32 = 20.0;
+const BAR_RIGHT: f32 = 91.0;
+/// The close button, right after the page's room, and what's kept for it
+/// in a narrow window; the column centres "ESC" under it.
 const CLOSE: f32 = 36.0;
+const CLOSE_AT: f32 = 740.0;
+const CLOSE_ROOM: f32 = 57.0;
 const CLOSE_COLUMN: f32 = 56.0;
+
+/// How wide a page is in a window `width` wide, [`Sheet::wide`] or not.
+pub fn page_width(width: f32, wide: bool) -> f32 {
+    let widest = if wide { COLUMN_WIDE } else { COLUMN };
+    (split(width).1 - LEFT - RIGHT).clamp(0.0, widest)
+}
+
+/// How a window `width` wide is split: the pages' part, their column at
+/// its right end, and the page's part, its column at its left.
+fn split(width: f32) -> (f32, f32) {
+    let nav = if width <= NARROW {
+        width * 0.3
+    } else {
+        NAV + ((width - NAV - REGION) / 2.0).max(0.0)
+    };
+    (nav, width - nav)
+}
 
 /// A row of the pages' column.
 pub enum Nav<'a, M> {
-    /// A group's heading, in capitals.
+    /// A group's heading.
     Heading(Cow<'a, str>),
     /// A line between groups.
     Line,
@@ -78,10 +113,11 @@ pub struct Sheet<'a, M> {
     label: &'a str,
     bar: Option<Element<'a, M>>,
     fill: bool,
+    wide: bool,
 }
 
-/// A frame of `nav` and `page`; `close` closes it (the button, Escape's
-/// owner, a click outside), `label` names what it is (crate::i18n::tr("Server settings")).
+/// A frame of `nav` and `page`; `close` closes it, `label` names what it is
+/// ("Server settings"), already in the app's language.
 pub fn sheet<'a, M: Clone + 'a>(
     nav: Vec<Nav<'a, M>>,
     page: impl Into<Element<'a, M>>,
@@ -95,6 +131,7 @@ pub fn sheet<'a, M: Clone + 'a>(
         label,
         bar: None,
         fill: false,
+        wide: false,
     }
 }
 
@@ -112,61 +149,73 @@ impl<'a, M: Clone + 'a> Sheet<'a, M> {
         self
     }
 
+    /// The page has a preview beside it, so it takes more of a wide window.
+    pub fn wide(mut self, wide: bool) -> Self {
+        self.wide = wide;
+        self
+    }
+
     pub fn view(self, look: Look<'a>) -> Element<'a, M> {
         let theme = look.theme;
-        let bottom = if self.bar.is_some() {
-            BOTTOM_BAR
-        } else {
-            BOTTOM
-        };
+        let (side, region) = split(look.window.width);
         let padding = Padding {
             top: TOP,
             right: RIGHT,
-            bottom,
+            bottom: if self.bar.is_some() {
+                BOTTOM_BAR
+            } else {
+                BOTTOM
+            },
             left: LEFT,
         };
-        let column_ = container(self.page)
-            .max_width(COLUMN)
+        // Another page of the same frame comes in its own way.
+        let shown = self.nav.iter().find_map(|row| match row {
+            Nav::Page {
+                label,
+                selected: true,
+                ..
+            } => Some(label),
+            _ => None,
+        });
+        let shown = crate::widgets::motion::key(&shown);
+        let page: Element<'a, M> = crate::widgets::motion::enter(self.page, shown);
+        let page = container(page)
+            .max_width(if self.wide { COLUMN_WIDE } else { COLUMN })
             .width(Length::Fill)
             .height(if self.fill {
                 Length::Fill
             } else {
                 Length::Shrink
             });
+        let page = container(page).padding(padding).width(Length::Fill);
         let body: Element<'a, M> = if self.fill {
-            container(column_)
-                .padding(padding)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into()
+            page.height(Length::Fill).into()
         } else {
-            scroll_view(container(column_).padding(padding).width(Length::Fill))
+            scroll_view(page)
                 .id(iced::widget::Id::new(PAGE))
                 .style(scrollbar(theme))
                 .height(Length::Fill)
                 .into()
         };
         let close = column![
-            controls_close(look, self.label, self.close.clone()),
-            text("ESC")
-                .size(12)
-                .font(BOLD)
-                .color(theme.muted)
-                .width(Length::Fill)
-                .align_x(Alignment::Center),
+            controls_close(look, self.label, self.close),
+            text("ESC").size(12).font(SEMIBOLD).color(theme.muted),
         ]
         .spacing(6)
         .width(CLOSE_COLUMN)
         .align_x(Alignment::Center);
+        let close_at = if self.wide {
+            region - CLOSE_ROOM
+        } else {
+            CLOSE_AT.min(region - CLOSE_ROOM)
+        };
         let mut content = stack![
             body,
-            container(close)
-                .padding(Padding {
-                    top: 48.0,
-                    right: 24.0,
-                    ..Padding::ZERO
-                })
-                .align_right(Length::Fill)
+            container(close).padding(Padding {
+                top: TOP,
+                left: close_at - (CLOSE_COLUMN - CLOSE) / 2.0,
+                ..Padding::ZERO
+            })
         ];
         if let Some(bar) = self.bar {
             let bar = container(bar)
@@ -181,7 +230,7 @@ impl<'a, M: Clone + 'a> Sheet<'a, M> {
                 container(opaque(bar))
                     .padding(Padding {
                         left: BAR_INSET,
-                        right: BAR_INSET,
+                        right: BAR_RIGHT,
                         bottom: BAR_INSET,
                         ..Padding::ZERO
                     })
@@ -189,58 +238,63 @@ impl<'a, M: Clone + 'a> Sheet<'a, M> {
                     .align_bottom(Length::Fill),
             );
         }
-        let sidebar = theme.sidebar;
-        let nav = container(
-            scroll_view(
-                column(
-                    self.nav
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, row)| nav_entry(look, row, index == 0)),
-                )
-                .spacing(2)
-                .padding(Padding {
-                    top: NAV_TOP,
-                    right: 16.0,
-                    bottom: 16.0,
-                    left: 16.0,
-                }),
-            )
-            .style(scrollbar(theme))
-            .height(Length::Fill),
+        let nav = scroll_view(
+            column(self.nav.into_iter().map(|row| nav_entry(look, row))).padding(Padding {
+                top: NAV_Y,
+                right: NAV_RIGHT,
+                bottom: NAV_Y,
+                left: NAV_LEFT,
+            }),
         )
-        .width(NAV)
-        .height(Length::Fill)
-        .style(move |_| rounded(sidebar, corners([RADIUS, 0.0, 0.0, RADIUS])));
-        let chat = theme.chat;
-        let card = container(row![
-            nav,
+        .style(scrollbar(theme))
+        .width(NAV.min(side))
+        .height(Length::Fill);
+        let (sidebar, ground) = (theme.sidebar, theme.chat);
+        let frame = container(row![
+            container(nav)
+                .width(side)
+                .align_x(Alignment::End)
+                .height(Length::Fill)
+                .style(move |_| rounded(sidebar, 0)),
             container(content).width(Length::Fill).height(Length::Fill)
         ])
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(move |_| rounded(chat, RADIUS));
-        backdrop(theme, card, MARGIN, self.close)
+        // It covers what's under it, as a dim over the window does.
+        .id(iced::widget::Id::new(controls::DIMMED))
+        .style(move |_| rounded(ground, 0));
+        // Nothing under it takes a click, or shows but through the glass of
+        // a see-through theme.
+        opaque(crate::widgets::motion::grow(
+            crate::widgets::frost::Frost::new([0.0; 4], frame),
+        ))
     }
 }
 
 /// The page's scrollable, which a new page snaps to its top.
 pub const PAGE: &str = "sheet-page";
 
-/// The round close button at the card's top right.
+/// The round close button: an outline, filled under the pointer.
 fn controls_close<'a, M: Clone + 'a>(look: Look<'a>, label: &'a str, close: M) -> Element<'a, M> {
     let theme = look.theme;
-    let (raised, lit) = (theme.raised, theme.hover);
+    let (line, lit) = (theme.faint, theme.hover);
     let tip = crate::i18n::t(format!("Close {label}"));
+    let keys =
+        press(tip.clone(), Role::Button, theme.accent, Some(close.clone())).round(CLOSE / 2.0, 1.0);
+    let face = button(look.glyph(Icon::X, 18, theme.secondary).boxed(CLOSE))
+        .padding(0)
+        .on_press(close)
+        .style(move |_, status| button::Style {
+            background: lights(status).then(|| lit.into()),
+            border: Border {
+                color: line,
+                width: 2.0,
+                radius: (CLOSE / 2.0).into(),
+            },
+            ..Default::default()
+        });
     iced::widget::tooltip(
-        button(look.glyph(Icon::X, 18, theme.secondary).boxed(CLOSE))
-            .padding(0)
-            .on_press(close)
-            .style(move |_, status| button::Style {
-                background: Some(if lights(status) { lit } else { raised }.into()),
-                border: Border::default().rounded(CLOSE / 2.0),
-                ..Default::default()
-            }),
+        keys.wrap(face),
         controls::tip(theme, tip),
         iced::widget::tooltip::Position::Bottom,
     )
@@ -248,25 +302,20 @@ fn controls_close<'a, M: Clone + 'a>(look: Look<'a>, label: &'a str, close: M) -
 }
 
 /// A row of the pages' column.
-fn nav_entry<'a, M: Clone + 'a>(look: Look<'a>, row: Nav<'a, M>, first: bool) -> Element<'a, M> {
+fn nav_entry<'a, M: Clone + 'a>(look: Look<'a>, row: Nav<'a, M>) -> Element<'a, M> {
     let theme = look.theme;
     match row {
-        Nav::Heading(words) => container(form::heading(theme, words))
-            .padding(Padding {
-                top: if first { 0.0 } else { 16.0 },
-                bottom: 6.0,
-                left: 8.0,
-                right: 0.0,
-            })
+        Nav::Heading(words) => container(elide(words).size(12).font(MEDIUM).color(theme.muted))
+            .padding(8)
             .into(),
-        Nav::Line => container(form::rule(theme)).padding([12, 8]).into(),
+        Nav::Line => container(form::rule(theme)).padding(8).into(),
         Nav::Page {
             label,
             icon,
             selected,
             danger,
             press,
-        } => nav_row(
+        } => container(nav_row(
             look,
             icon,
             label,
@@ -275,9 +324,14 @@ fn nav_entry<'a, M: Clone + 'a>(look: Look<'a>, row: Nav<'a, M>, first: bool) ->
                 danger,
                 fresh: false,
             },
-            ROW,
+            NAV_ROW,
             press,
-        ),
+        ))
+        .padding(Padding {
+            bottom: NAV_GAP,
+            ..Padding::ZERO
+        })
+        .into(),
     }
 }
 
@@ -291,14 +345,14 @@ pub struct NavState {
 
 /// A section's or page's row in a settings column: its icon and name, on
 /// the active ground while chosen and the hover ground under the pointer;
-/// a dangerous one red.
+/// a dangerous one red. A name too long for its row ends in "…".
 pub fn nav_row<'a, M: Clone + 'a>(
     look: Look<'_>,
     icon: Icon,
     label: impl text::IntoFragment<'a>,
     state: NavState,
     height: f32,
-    press: M,
+    message: M,
 ) -> Element<'a, M> {
     let NavState {
         selected,
@@ -306,6 +360,8 @@ pub fn nav_row<'a, M: Clone + 'a>(
         fresh,
     } = state;
     let theme = look.theme;
+    let label = label.into_fragment();
+    let keys = page_keys(theme, &label, selected, &message);
     let icon_ink = if danger {
         theme.danger
     } else if selected {
@@ -313,29 +369,42 @@ pub fn nav_row<'a, M: Clone + 'a>(
     } else {
         theme.faint
     };
-    button(
+    let face = button(
         container(
             row![
                 look.glyph(icon, 20, icon_ink),
-                text(label)
-                    .size(16)
-                    .font(MEDIUM)
-                    .wrapping(text::Wrapping::None)
+                elide(label).size(16).font(MEDIUM).inherit()
             ]
             .push(fresh.then(|| crate::form::new_tag(theme)))
             .spacing(8)
             .align_y(Alignment::Center),
         )
         .height(Length::Fill)
-        .align_y(Alignment::Center)
-        .clip(true),
+        .align_y(Alignment::Center),
     )
     .padding([0, 8])
     .width(Length::Fill)
     .height(height)
-    .on_press(press)
-    .style(nav_style(theme, selected, danger, selected))
-    .into()
+    .on_press(message)
+    .style(nav_style(theme, selected, danger, selected));
+    keys.wrap(face)
+}
+
+/// The keys on a row of the pages' column: Tab comes to the chosen one, the
+/// arrows go through the rest.
+fn page_keys<M: Clone>(
+    theme: &crate::theme::Theme,
+    label: &str,
+    selected: bool,
+    message: &M,
+) -> crate::widgets::press::Press<M> {
+    press(
+        label,
+        Role::Page { selected },
+        theme.accent,
+        Some(message.clone()),
+    )
+    .round(8.0, 0.0)
 }
 
 /// A group's row in a settings column that folds its pages away under it:
@@ -349,9 +418,11 @@ pub fn nav_branch<'a, M: Clone + 'a>(
     open: bool,
     holds_chosen: bool,
     height: f32,
-    press: M,
+    message: M,
 ) -> Element<'a, M> {
     let theme = look.theme;
+    let label = label.into_fragment();
+    let keys = page_keys(theme, &label, holds_chosen && !open, &message);
     let ink = if holds_chosen {
         theme.text
     } else {
@@ -362,18 +433,11 @@ pub fn nav_branch<'a, M: Clone + 'a>(
     } else {
         Icon::ChevronRight
     };
-    button(
+    let face = button(
         container(
             row![
                 look.glyph(icon, 20, ink),
-                container(
-                    text(label)
-                        .size(16)
-                        .font(MEDIUM)
-                        .wrapping(text::Wrapping::None)
-                )
-                .width(Length::Fill)
-                .clip(true),
+                container(elide(label).size(16).font(MEDIUM).inherit()).width(Length::Fill),
                 look.glyph(chevron, 16, theme.faint),
             ]
             .spacing(8)
@@ -385,9 +449,9 @@ pub fn nav_branch<'a, M: Clone + 'a>(
     .padding([0, 8])
     .width(Length::Fill)
     .height(height)
-    .on_press(press)
-    .style(nav_style(theme, false, false, holds_chosen))
-    .into()
+    .on_press(message)
+    .style(nav_style(theme, false, false, holds_chosen));
+    keys.wrap(face)
 }
 
 /// A page's row under a [`nav_branch`]: its name alone, on the chosen
@@ -397,25 +461,21 @@ pub fn nav_leaf<'a, M: Clone + 'a>(
     label: impl text::IntoFragment<'a>,
     selected: bool,
     height: f32,
-    press: M,
+    message: M,
 ) -> Element<'a, M> {
-    button(
-        container(
-            text(label)
-                .size(14)
-                .font(MEDIUM)
-                .wrapping(text::Wrapping::None),
-        )
-        .height(Length::Fill)
-        .align_y(Alignment::Center)
-        .clip(true),
+    let label = label.into_fragment();
+    let keys = page_keys(look.theme, &label, selected, &message);
+    let face = button(
+        container(elide(label).size(14).font(MEDIUM).inherit())
+            .height(Length::Fill)
+            .align_y(Alignment::Center),
     )
     .padding([0, 10])
     .width(Length::Fill)
     .height(height)
-    .on_press(press)
-    .style(nav_style(look.theme, selected, false, selected))
-    .into()
+    .on_press(message)
+    .style(nav_style(look.theme, selected, false, selected));
+    keys.wrap(face)
 }
 
 /// The pages under an open [`nav_branch`], indented past a guide line
@@ -455,13 +515,15 @@ fn nav_style(
         theme.text,
         theme.muted,
         theme.secondary,
-        theme.danger,
+        theme.danger_text,
     );
     move |_, status| {
         let lit = lights(status);
         button::Style {
             background: if selected {
                 Some(active.into())
+            } else if danger {
+                lit.then(|| red.scale_alpha(0.12).into())
             } else {
                 lit.then(|| hover.into())
             },
@@ -474,7 +536,7 @@ fn nav_style(
             } else {
                 rest_ink
             },
-            border: Border::default().rounded(6),
+            border: Border::default().rounded(8),
             ..Default::default()
         }
     }
@@ -518,4 +580,18 @@ pub fn backdrop<'a, M: Clone + 'a>(
             .center_x(Length::Fill)
             .height(Length::Fill)
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wide_windows_spare_room_is_shared_and_a_narrow_one_is_split_in_part() {
+        assert_eq!(split(1064.0), (264.0, 800.0));
+        assert_eq!(split(1920.0), (692.0, 1228.0));
+        assert_eq!(split(940.0), (264.0, 676.0));
+        let (nav, page) = split(700.0);
+        assert!((nav - 210.0).abs() < 0.01 && (page - 490.0).abs() < 0.01);
+    }
 }

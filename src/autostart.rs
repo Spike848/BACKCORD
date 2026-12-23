@@ -22,7 +22,7 @@ pub fn enabled() -> bool {
 }
 
 /// The data folder this BACKCORD runs on, as `launch` chose it, which
-/// [`refresh`] keeps for Settings' switch to name.
+/// [`runs_on`] keeps for Settings' switch to name.
 static FOLDER: OnceLock<PathBuf> = OnceLock::new();
 
 /// Starts BACKCORD at sign-in, or stops it.
@@ -38,10 +38,14 @@ pub fn set(on: bool) -> std::io::Result<()> {
     }
 }
 
-/// Points an entry at this BACKCORD on `root`, the data folder it runs on,
-/// after its folder moved or an update.
-pub fn refresh(root: &Path) {
+/// Keeps `root`, the data folder this BACKCORD runs on, for [`set`].
+pub fn runs_on(root: &Path) {
     let _ = FOLDER.set(root.to_owned());
+}
+
+/// Points an entry at this BACKCORD on the folder [`runs_on`] kept, after
+/// its folder moved or an update.
+pub fn refresh() {
     if enabled()
         && let Err(error) = set(true)
     {
@@ -59,14 +63,27 @@ fn command(root: &Path) -> std::io::Result<Vec<String>> {
     #[cfg(target_os = "linux")]
     let program = crate::desktop_entry::appimage(&program).unwrap_or(program);
     let mut command = vec![path_text(program)?, "--background".to_owned()];
-    let usual = backcord_core::default_directory().ok();
-    if usual.as_deref() != Some(root) {
-        command.extend([
-            "--data-dir".to_owned(),
-            path_text(std::path::absolute(root)?)?,
-        ]);
-    }
+    command.extend(on_folder(root)?);
     Ok(command)
+}
+
+/// What a start is given to run on `root`: nothing for the usual folder.
+fn on_folder(root: &Path) -> std::io::Result<Vec<String>> {
+    let usual = backcord_core::default_directory().ok();
+    if usual.as_deref() == Some(root) {
+        return Ok(Vec::new());
+    }
+    Ok(vec![
+        "--data-dir".to_owned(),
+        path_text(std::path::absolute(root)?)?,
+    ])
+}
+
+/// What a start is given to run on the folder [`runs_on`] kept, for the
+/// taskbar's menu.
+#[cfg(windows)]
+pub(crate) fn folder_arguments() -> std::io::Result<Vec<String>> {
+    FOLDER.get().map_or(Ok(Vec::new()), |root| on_folder(root))
 }
 
 pub(crate) fn path_text(path: PathBuf) -> std::io::Result<String> {

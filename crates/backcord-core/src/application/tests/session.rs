@@ -32,6 +32,28 @@ fn stopped_transport_unblocks_retry_and_failed_logout_keeps_session() {
     assert_eq!(app.state.reset_version, 1);
 }
 
+/// Keeping the data says so before the login goes; an account that can't be
+/// offered again isn't signed out with its data deleted instead.
+#[test]
+fn signing_out_may_keep_the_accounts_data() {
+    let mut app = connected();
+    app.state.discord_user = Some("1".into());
+    app.state.account_name = None;
+    assert!(app.dispatch(Action::LogoutKeeping).is_empty());
+    assert!(!app.state.busy);
+    app.state.account_name = Some("Alice".into());
+    let effects = app.dispatch(Action::LogoutKeeping);
+    let [
+        ..,
+        Effect::Backend(Command::Discord(DiscordCommand::SignedOut(account))),
+        Effect::Backend(Command::Logout),
+    ] = effects.as_slice()
+    else {
+        panic!("not signed out with its data kept");
+    };
+    assert_eq!((account.id.as_str(), account.name.as_str()), ("1", "Alice"));
+}
+
 #[test]
 fn signing_out_keeps_what_the_window_told_of_this_device() {
     let mut app = connected();
@@ -248,12 +270,12 @@ fn a_held_message_the_backend_refuses_comes_back() {
 fn a_dm_that_couldnt_start_rings_nobody_later() {
     let mut app = connected();
     app.starting_dm = true;
-    app.pending_call = true;
+    app.pending_call = Some("2".into());
     app.backend_failed(&Command::StartDm {
         id: "2".into(),
         discord: true,
     });
-    assert!(!app.starting_dm && !app.pending_call);
+    assert!(!app.starting_dm && app.pending_call.is_none());
     assert!(app.pending_message.is_none());
 }
 
@@ -294,7 +316,7 @@ fn signed_out_a_command_the_backend_cant_take_keeps_why_discord_didnt_start() {
     // Signed in, it says the connection stopped.
     let mut app = connected();
     app.backend_failed(&Command::Earlier("general".into()));
-    assert_eq!(app.state.notice.as_deref(), Some(STOPPED));
+    assert_eq!(app.state.notice.as_deref(), Some(SIGN_IN_AGAIN));
 }
 
 /// The backend starting its actor again keeps the account signed in, ends
@@ -320,6 +342,53 @@ fn a_backend_starting_again_keeps_the_account_and_says_why() {
         storage: "kept",
     });
     assert!(app.state.notice.is_none());
+}
+
+/// The actor that starts in place of one that stopped has no conversation
+/// open: the one on screen opens again there, once, when its lists come.
+#[test]
+fn a_backend_starting_again_opens_the_conversation_on_screen_again() {
+    let mut app = connected();
+    let room = app.state.selected.clone().expect("a conversation shows");
+    let reply = Compose::Reply {
+        item: "e:$bob".into(),
+        author: "Bob".into(),
+        body: "Hi".into(),
+        emoji: vec![],
+        ping: true,
+    };
+    app.sent_reply = Some((room.clone(), reply.clone()));
+    app.state.sending = Some(room.clone());
+    app.focusing = true;
+    app.state.loading_later = true;
+    app.apply(Event::Voice(voice::State {
+        phase: Phase::Connected,
+        room: Some("lounge".into()),
+        ..Default::default()
+    }));
+    app.apply(Event::Restarting("Tries again in 2 s.".into()));
+    assert!(!app.state.voice.active(), "its voice worker went with it");
+    assert!(!app.focusing && !app.state.loading_later);
+    assert!(app.state.sending.is_none());
+    assert_eq!(app.state.compose.get(&room), Some(&reply), "not lost");
+    let lists = |app: &Application| {
+        Event::Rooms(RoomIndex {
+            rooms: owned(&app.state.rooms),
+            servers: owned(&app.state.servers),
+        })
+    };
+    let opens = |effects: &[Effect]| {
+        effects
+            .iter()
+            .filter(|effect| {
+                matches!(effect, Effect::Backend(Command::Open(opened)) if *opened == room)
+            })
+            .count()
+    };
+    let event = lists(&app);
+    assert_eq!(opens(&app.apply(event)), 1);
+    let event = lists(&app);
+    assert_eq!(opens(&app.apply(event)), 0, "once");
 }
 
 /// Signed out, Discord that couldn't start yet with a kept login says so

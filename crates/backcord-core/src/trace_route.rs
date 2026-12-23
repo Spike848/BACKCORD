@@ -232,12 +232,13 @@ pub fn run(host: &str, mut progress: impl FnMut(&Trace)) {
     progress(&trace);
 }
 
+/// One of Windows' own programs, such as `ping.exe`, to run quietly.
 #[cfg(windows)]
 fn command(program: &str) -> std::process::Command {
     use std::os::windows::process::CommandExt;
     /// No console window flashes up for it.
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let mut command = std::process::Command::new(program);
+    let mut command = std::process::Command::new(crate::system_program::system(program));
     command
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(std::process::Stdio::null())
@@ -249,7 +250,7 @@ fn command(program: &str) -> std::process::Command {
 fn trace_with(trace: &mut Trace, progress: &mut impl FnMut(&Trace)) -> Result<(), String> {
     use std::io::{BufRead, BufReader};
     let (hops, wait) = (HOPS.to_string(), WAIT_MS.to_string());
-    let mut tracert = command("tracert")
+    let mut tracert = command("tracert.exe")
         .args([
             "-d",
             "-h",
@@ -290,7 +291,7 @@ fn trace_with(trace: &mut Trace, progress: &mut impl FnMut(&Trace)) -> Result<()
             let wait = wait.as_str();
             scope.spawn(move || {
                 let count = PINGS.to_string();
-                let trips = command("ping")
+                let trips = command("ping.exe")
                     .args(["-n", count.as_str(), "-w", wait, address.as_str()])
                     .output()
                     .map(|output| parse_ping(&String::from_utf8_lossy(&output.stdout)))

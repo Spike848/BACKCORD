@@ -1,0 +1,761 @@
+//! The messages waiting to be sent: those with no connection, those behind
+//! one, and those Send Queue holds back. They're kept on disk encrypted for
+//! the login (`backcord_discord::cache::waiting`), as the drafts are, so
+//! quitting BACKCORD loses none: the next start shows them waiting and sends
+//! them once Discord connects, up to [`LONGEST`] after they were written, or
+//! after the slowmode they waited out. Those that failed are kept too, and
+//! only go again when the person says so.
+//!
+//! What's on disk to be sent is never on its way to Discord: a message
+//! leaves it before it goes, and only comes back when nothing answered. One
+//! that was on disk, or goes with files, is there as failed while it's on its
+//! way, and any other is as BACKCORD closes, since Discord may have it. So
+//! none goes twice by itself, and a crash loses none that takes long.
+
+use std::{
+    collections::HashSet,
+    path::Path,
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use tokio::sync::{mpsc::UnboundedSender, watch};
+
+use super::{Done, open_channel::PendingFile};
+use crate::chat::{SendOptions, UNANSWERED, VoiceClip};
+
+/// The longest a message waits before it fails, so one written long ago
+/// doesn't go unexpectedly.
+pub(super) const LONGEST: Duration = Duration::from_secs(60 * 60);
+
+/// Why one that waited longer wasn't sent.
+pub(super) const TOO_LATE: &str = "It waited too long for a connection.";
+
+/// Why one whose files aren't as they were when BACKCORD closed waits for
+/// Retry.
+const FILES_CHANGED: &str = "Its file changed or is gone, so it wasn't sent by itself.";
+
+/// How long until the file is written once more, when it couldn't be.
+const SAVE_AGAIN: Duration = Duration::from_millis(200);
+
+/// How often, and how many times, a start asks for the messages another
+/// BACKCORD holds: a restart begins while the one before it ends.
+const HOLD_AGAIN: Duration = Duration::from_millis(500);
+const HOLD_TRIES: u32 = 10;
+
+/// One write of the file at a time, each of what waits by then.
+static WRITING: Mutex<()> = Mutex::new(());
+
+/// A file of a message waiting: it stays where it is, and what's kept says
+/// whether it's still the same.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct KeptFile {
+    path: String,
+    name: String,
+    size: u64,
+    /// When it last changed, in Unix milliseconds.
+    modified: u64,
+    #[serde(default)]
+    spoiler: bool,
+    #[serde(default)]
+    description: Option<String>,
+    /// A voice message's length in milliseconds and its waveform.
+    #[serde(default)]
+    voice: Option<(u64, Vec<u8>)>,
+}
+
+impl KeptFile {
+    fn of(file: &PendingFile) -> Option<Self> {
+        let (size, modified) = stamp(&file.path)?;
+        Some(Self {
+            path: file.path.to_str()?.to_owned(),
+            name: file.name.clone(),
+            size,
+            modified,
+            spoiler: file.spoiler,
+            description: file.description.clone(),
+            voice: file
+                .voice
+                .as_ref()
+                .map(|clip| (clip.duration_ms, clip.waveform.clone())),
+        })
+    }
+
+    fn pending(&self) -> PendingFile {
+        PendingFile {
+            path: self.path.clone().into(),
+            name: self.name.clone(),
+            size: self.size,
+            spoiler: self.spoiler,
+            description: self.description.clone(),
+            voice: self.voice.clone().map(|(duration_ms, waveform)| VoiceClip {
+                duration_ms,
+                waveform,
+            }),
+        }
+    }
+}
+
+/// A file's size and when it last changed; none for one that's gone.
+fn stamp(path: &Path) -> Option<(u64, u64)> {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some((metadata.len(), unix_ms(metadata.modified().ok()?)))
+}
+
+/// A message waiting to be sent, as it's kept on disk.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Waiting {
+    pub(super) room: String,
+    pub(super) nonce: String,
+    pub(super) body: String,
+    #[serde(default)]
+    pub(super) reply: Option<String>,
+    #[serde(default)]
+    quiet_reply: bool,
+    #[serde(default)]
+    silent: bool,
+    #[serde(default)]
+    tts: bool,
+    #[serde(default)]
+    replaces: Option<u64>,
+    /// Not sent before then, as a slowmode or Discord asked, in Unix
+    /// milliseconds.
+    #[serde(default)]
+    after: Option<u64>,
+    /// Not sent by itself after then, in Unix milliseconds.
+    until: u64,
+    /// Why it wasn't sent: it only goes again with Retry.
+    #[serde(default)]
+    failed: Option<String>,
+    #[serde(default)]
+    files: Vec<KeptFile>,
+}
+
+impl Waiting {
+    /// A message written now. The time it may wait starts once a slowmode
+    /// it waits out ends.
+    pub(super) fn new(
+        room: &str,
+        nonce: &str,
+        body: &str,
+        reply: Option<&str>,
+        options: SendOptions,
+    ) -> Self {
+        let now = SystemTime::now();
+        let from = options.not_before.map_or(now, |until| until.max(now));
+        Self {
+            room: room.to_owned(),
+            nonce: nonce.to_owned(),
+            body: body.to_owned(),
+            reply: reply.map(str::to_owned),
+            quiet_reply: options.quiet_reply,
+            silent: options.silent,
+            tts: options.tts,
+            replaces: options.replaces,
+            after: options.not_before.map(unix_ms),
+            until: unix_ms(from + LONGEST),
+            failed: None,
+            files: Vec::new(),
+        }
+    }
+
+    /// Notes the files it goes with: whether they can be kept, each one's
+    /// path written as text.
+    pub(super) fn with_files(&mut self, files: &[PendingFile]) -> bool {
+        let kept: Option<Vec<_>> = files.iter().map(KeptFile::of).collect();
+        let keeps = kept.is_some();
+        self.files = kept.unwrap_or_default();
+        keeps
+    }
+
+    pub(super) fn files(&self) -> Vec<PendingFile> {
+        self.files.iter().map(KeptFile::pending).collect()
+    }
+
+    /// Why it doesn't go by itself after a start: it failed before, waited
+    /// too long, or its files aren't the same.
+    pub(super) fn why_not(&self) -> Option<String> {
+        if self.failed.is_some() {
+            return self.failed.clone();
+        }
+        if self.left().is_none() {
+            return Some(TOO_LATE.to_owned());
+        }
+        let changed = self
+            .files
+            .iter()
+            .any(|file| stamp(Path::new(&file.path)) != Some((file.size, file.modified)));
+        changed.then(|| FILES_CHANGED.to_owned())
+    }
+
+    /// Whether it had failed already when it was kept.
+    pub(super) fn had_failed(&self) -> bool {
+        self.failed.is_some()
+    }
+
+    /// It may wait for `left` alone.
+    pub(super) fn wait_only(&mut self, left: Duration) {
+        self.until = unix_ms(SystemTime::now() + left);
+    }
+
+    pub(super) fn options(&self) -> SendOptions {
+        SendOptions {
+            quiet_reply: self.quiet_reply,
+            silent: self.silent,
+            tts: self.tts,
+            not_before: self
+                .after
+                .and_then(|after| UNIX_EPOCH.checked_add(Duration::from_millis(after))),
+            report: None,
+            replaces: self.replaces,
+        }
+    }
+
+    /// How long it may still wait: none once that's over.
+    pub(super) fn left(&self) -> Option<Duration> {
+        let now = unix_ms(SystemTime::now());
+        let left = self.until.saturating_sub(now);
+        // A clock set back doesn't make it wait longer.
+        let held = self.after.map_or(0, |after| after.saturating_sub(now));
+        let most = LONGEST.saturating_add(Duration::from_millis(held));
+        (left > 0).then(|| Duration::from_millis(left).min(most))
+    }
+}
+
+fn unix_ms(at: SystemTime) -> u64 {
+    let since = at.duration_since(UNIX_EPOCH).unwrap_or_default();
+    u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// Its turn is to come: it waits when one before it in its room does.
+    Behind,
+    /// On its way to Discord, which may have it; `again` after it waited,
+    /// when those behind it wait on.
+    Going {
+        again: bool,
+    },
+    Waits,
+    /// It wasn't sent, and those behind it go on without it.
+    Failed,
+}
+
+struct Entry {
+    message: Waiting,
+    stage: Stage,
+    /// It can be kept: one whose sender hears how it ended and keeps it
+    /// itself only holds back those behind it.
+    keeps: bool,
+}
+
+#[derive(Default)]
+struct List {
+    /// Every message being sent, in the order they were written.
+    entries: Vec<Entry>,
+    /// Those on disk, or being written there.
+    kept: Vec<Waiting>,
+    /// Held while this BACKCORD keeps them: none before the ones the last
+    /// start left are read, nor once the account left.
+    hold: Option<std::fs::File>,
+    /// The account left: what's kept is for the next start.
+    over: bool,
+    /// The last write didn't work, so what's kept isn't on disk.
+    unwritten: bool,
+}
+
+impl List {
+    /// What's to be on disk now, or, with `over`, once the account left:
+    /// then none goes any more, and one on its way may be Discord's.
+    fn waiting(&self, over: bool) -> Vec<Waiting> {
+        let mut rooms = HashSet::new();
+        let mut waiting = Vec::new();
+        for Entry {
+            message,
+            stage,
+            keeps,
+        } in &self.entries
+        {
+            let room = message.room.as_str();
+            let waits = match stage {
+                Stage::Waits => true,
+                Stage::Behind => over || rooms.contains(room),
+                Stage::Going { .. } | Stage::Failed => false,
+            };
+            // Files may take long to go, and those behind them wait on.
+            let slow = !*keeps || !message.files.is_empty();
+            if waits || matches!(stage, Stage::Going { again } if *again || slow) {
+                rooms.insert(room);
+            }
+            if !*keeps {
+                continue;
+            }
+            if waits || *stage == Stage::Failed {
+                waiting.push(message.clone());
+            } else if matches!(stage, Stage::Going { again } if over || *again || slow) {
+                waiting.push(Waiting {
+                    failed: Some(UNANSWERED.to_owned()),
+                    ..message.clone()
+                });
+            }
+        }
+        waiting
+    }
+
+    fn entry(&mut self, nonce: &str) -> Option<&mut Entry> {
+        self.entries
+            .iter_mut()
+            .find(|entry| entry.message.nonce == nonce)
+    }
+
+    fn put(&mut self, new: Entry) {
+        match self.entry(&new.message.nonce) {
+            Some(entry) => *entry = new,
+            None => self.entries.push(new),
+        }
+    }
+
+    /// Whether what waits now isn't what's kept, and can be.
+    fn changed(&self) -> bool {
+        self.hold.is_some() && !self.over && self.waiting(false) != self.kept
+    }
+
+    fn keeps(&self, nonce: &str) -> bool {
+        self.kept.iter().any(|kept| kept.nonce == nonce)
+    }
+}
+
+/// The messages being sent, as each send tells how it stands.
+#[derive(Clone, Default)]
+pub(super) struct Sends {
+    list: Arc<Mutex<List>>,
+    /// Closed once the account leaves; none in tests, where none does.
+    here: Option<watch::Receiver<()>>,
+    /// The login's files they go to.
+    session: u64,
+}
+
+impl Sends {
+    /// A message starts being sent, or, `waits` said, waits as the last
+    /// start left it. One that doesn't keep only holds back those behind it.
+    pub(super) fn add(&self, message: Waiting, keeps: bool, waits: bool) {
+        lock(&self.list).put(Entry {
+            message,
+            stage: if waits { Stage::Waits } else { Stage::Behind },
+            keeps,
+        });
+        self.save_soon();
+    }
+
+    /// It waits, for `left` at most, and with `after` until then at least.
+    pub(super) fn waits(&self, nonce: &str, left: Duration, after: Option<SystemTime>) {
+        if let Some(entry) = lock(&self.list).entry(nonce) {
+            entry.stage = Stage::Waits;
+            entry.message.after = after.map(unix_ms);
+            entry.message.until = unix_ms(SystemTime::now() + left);
+        }
+        self.save_soon();
+    }
+
+    /// It's about to go to Discord: no longer on disk as one to send first.
+    /// False when it must not, as the account left and the next start sends
+    /// it.
+    pub(super) async fn going(&self, nonce: &str) -> bool {
+        let goes_by_itself = {
+            let mut list = lock(&self.list);
+            if list.over {
+                return !list.keeps(nonce);
+            }
+            if let Some(entry) = list.entry(nonce) {
+                entry.stage = Stage::Going {
+                    again: entry.stage != Stage::Behind,
+                };
+            }
+            list.changed()
+                && list
+                    .kept
+                    .iter()
+                    .any(|kept| kept.nonce == nonce && kept.failed.is_none())
+        };
+        if !goes_by_itself {
+            // Nothing there would send it again: it needn't wait for that.
+            self.save_soon();
+            return true;
+        }
+        for again in [false, true] {
+            if again {
+                tokio::time::sleep(SAVE_AGAIN).await;
+            }
+            let sends = self.clone();
+            match tokio::task::spawn_blocking(move || sends.save(false)).await {
+                Ok(true) => break,
+                // It goes all the same: a disk that can't be written
+                // mustn't stop what's said.
+                Ok(false) if again => {
+                    tracing::warn!("a message goes while the disk still has it waiting");
+                }
+                Ok(false) => {}
+                Err(_) => return false,
+            }
+        }
+        let list = lock(&self.list);
+        !(list.over && list.keeps(nonce))
+    }
+
+    /// It wasn't sent, for `why`: it's kept until it's sent again or
+    /// cancelled. One cancelled already stays gone.
+    pub(super) fn failed(&self, nonce: &str, why: &str) {
+        {
+            let mut list = lock(&self.list);
+            if let Some(entry) = list.entry(nonce) {
+                entry.stage = Stage::Failed;
+                entry.message.after = None;
+                entry.message.failed = Some(why.to_owned());
+            }
+            list.entries
+                .retain(|entry| entry.keeps || entry.message.nonce != nonce);
+        }
+        self.save_soon();
+    }
+
+    /// Whether a message is on disk once BACKCORD closes, however it stands.
+    pub(super) fn outlives(&self, nonce: &str) -> bool {
+        let mut list = lock(&self.list);
+        list.hold.is_some() && !list.unwritten && list.entry(nonce).is_some_and(|entry| entry.keeps)
+    }
+
+    /// It was sent or cancelled.
+    pub(super) fn done(&self, nonce: &str) {
+        lock(&self.list)
+            .entries
+            .retain(|entry| entry.message.nonce != nonce);
+        self.save_soon();
+    }
+
+    /// Whether the account left.
+    pub(super) fn is_over(&self) -> bool {
+        lock(&self.list).over
+    }
+
+    /// Waits until the account leaves.
+    pub(super) async fn over(&self) {
+        match self.here.clone() {
+            // Nothing is ever sent through it: it only closes.
+            Some(mut here) => while here.changed().await.is_ok() {},
+            None => std::future::pending().await,
+        }
+    }
+
+    /// Waits until the account leaves with this message kept for the next
+    /// start.
+    pub(super) async fn kept_over(&self, nonce: &str) {
+        self.over().await;
+        let kept = lock(&self.list).keeps(nonce);
+        if !kept {
+            std::future::pending::<()>().await;
+        }
+    }
+
+    /// Writes what waits, off the async threads, when that changed.
+    fn save_soon(&self) {
+        let changed = lock(&self.list).changed();
+        if changed {
+            let sends = self.clone();
+            tokio::task::spawn_blocking(move || sends.save(false));
+        }
+    }
+
+    /// Writes what waits now, when it isn't what's on disk; for the last
+    /// time with `over`, as the account leaves. Whether the disk has it.
+    fn save(&self, over: bool) -> bool {
+        let _writing = lock(&WRITING);
+        // Another login's files are in place already.
+        let ours = backcord_discord::cache::current_session() == self.session;
+        let changed = {
+            let mut list = lock(&self.list);
+            let waiting = list.waiting(over);
+            let writes = ours && list.hold.is_some() && !list.over && waiting != list.kept;
+            list.over |= over;
+            writes.then(|| {
+                let before = std::mem::replace(&mut list.kept, waiting.clone());
+                (waiting, before)
+            })
+        };
+        let mut written = true;
+        if let Some((waiting, before)) = changed {
+            written = backcord_discord::cache::keep_waiting(&waiting);
+            let mut list = lock(&self.list);
+            list.unwritten = !written;
+            if !written {
+                // The disk still has those before.
+                list.kept = before;
+            }
+        }
+        if over {
+            // The next start's, or the next login's.
+            lock(&self.list).hold = None;
+        }
+        written
+    }
+
+    /// Reads what the last start left; none while another BACKCORD holds
+    /// them.
+    fn load(&self) -> Option<Vec<Waiting>> {
+        let _writing = lock(&WRITING);
+        let hold = backcord_discord::cache::hold_waiting()?;
+        let left: Vec<Waiting> = backcord_discord::cache::waiting();
+        let mut list = lock(&self.list);
+        if list.over || backcord_discord::cache::current_session() != self.session {
+            return Some(Vec::new());
+        }
+        list.hold = Some(hold);
+        list.kept.clone_from(&left);
+        // Before those written since.
+        let since = std::mem::take(&mut list.entries);
+        list.entries = left
+            .iter()
+            .map(|message| Entry {
+                message: message.clone(),
+                stage: if message.had_failed() {
+                    Stage::Failed
+                } else {
+                    Stage::Waits
+                },
+                keeps: true,
+            })
+            .chain(since)
+            .collect();
+        Some(left)
+    }
+}
+
+/// Keeps the messages waiting while the account is linked here.
+pub(super) struct Keeper {
+    sends: Sends,
+    /// Dropped after the last write, which tells those waiting.
+    _here: watch::Sender<()>,
+}
+
+impl Default for Keeper {
+    fn default() -> Self {
+        let (here, seen) = watch::channel(());
+        Self {
+            sends: Sends {
+                list: Arc::default(),
+                here: Some(seen),
+                session: backcord_discord::cache::current_session(),
+            },
+            _here: here,
+        }
+    }
+}
+
+impl Keeper {
+    pub(super) fn sends(&self) -> Sends {
+        self.sends.clone()
+    }
+
+    /// Reads the messages the last start left waiting, which come as
+    /// [`Done::Waiting`].
+    pub(super) fn load(&self, done: &UnboundedSender<Done>) {
+        let (sends, done) = (self.sends(), done.clone());
+        tokio::spawn(async move {
+            for _ in 0..HOLD_TRIES {
+                let reading = sends.clone();
+                match tokio::task::spawn_blocking(move || reading.load()).await {
+                    Ok(None) => {}
+                    Ok(Some(left)) => {
+                        if !left.is_empty() {
+                            done.send(Done::Waiting(left)).ok();
+                        }
+                        // What was written since may wait too.
+                        sends.save_soon();
+                        return;
+                    }
+                    Err(_) => return,
+                }
+                tokio::select! {
+                    () = sends.over() => return,
+                    () = tokio::time::sleep(HOLD_AGAIN) => {}
+                }
+            }
+        });
+    }
+}
+
+/// What waits is written as BACKCORD closes, or the account changes, if it
+/// isn't by then.
+impl Drop for Keeper {
+    fn drop(&mut self) {
+        self.sends.save(true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message(room: &str, nonce: &str) -> Waiting {
+        Waiting::new(room, nonce, "hi", None, SendOptions::default())
+    }
+
+    fn waiting(sends: &Sends) -> Vec<String> {
+        lock(&sends.list)
+            .waiting(false)
+            .into_iter()
+            .map(|message| message.nonce)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn what_waits_and_those_behind_it_are_kept_and_never_one_on_its_way() {
+        let sends = Sends::default();
+        for (room, nonce) in [("a", "1"), ("a", "2"), ("a", "3"), ("b", "4")] {
+            sends.add(message(room, nonce), nonce != "2", false);
+        }
+        assert!(sends.going("1").await && sends.going("4").await);
+        assert!(
+            waiting(&sends).is_empty(),
+            "on their way, with a connection"
+        );
+        sends.waits("1", LONGEST, None);
+        assert_eq!(waiting(&sends), ["1", "3"], "2's sender keeps it");
+        assert!(sends.going("1").await);
+        assert_eq!(waiting(&sends), ["1", "3"]);
+        let kept = lock(&sends.list).waiting(false);
+        let why = kept[0].why_not();
+        assert_eq!(why.as_deref(), Some(UNANSWERED), "it may be Discord's now");
+        assert_eq!(kept[1].why_not(), None);
+        sends.done("1");
+        assert!(waiting(&sends).is_empty(), "nothing is known to hold it");
+    }
+
+    #[tokio::test]
+    async fn one_going_with_files_is_kept_as_failed_until_its_answered() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.txt");
+        std::fs::write(&path, "one").unwrap();
+        let mut sent = message("a", "1");
+        assert!(sent.with_files(&[PendingFile {
+            path,
+            name: "a.txt".into(),
+            size: 3,
+            spoiler: false,
+            description: None,
+            voice: None,
+        }]));
+        let sends = Sends::default();
+        sends.add(sent, true, false);
+        assert!(sends.going("1").await);
+        let kept = lock(&sends.list).waiting(false);
+        assert_eq!(kept[0].why_not().as_deref(), Some(UNANSWERED));
+        sends.done("1");
+        assert!(waiting(&sends).is_empty());
+    }
+
+    #[tokio::test]
+    async fn one_that_failed_is_kept_and_holds_nothing_back() {
+        let sends = Sends::default();
+        for nonce in ["1", "2"] {
+            sends.add(message("a", nonce), true, false);
+        }
+        assert!(sends.going("1").await);
+        sends.failed("1", "No.");
+        assert_eq!(waiting(&sends), ["1"], "2 goes on");
+        // Sent again, it's as new.
+        sends.add(message("a", "1"), true, false);
+        assert!(waiting(&sends).is_empty());
+        // Cancelled first, it doesn't come back.
+        sends.done("2");
+        sends.failed("2", "Cancelled.");
+        assert!(waiting(&sends).is_empty());
+    }
+
+    #[tokio::test]
+    async fn closing_keeps_what_was_on_its_way_as_failed_and_those_behind_it_waiting() {
+        let sends = Sends::default();
+        for nonce in ["1", "2"] {
+            sends.add(message("a", nonce), true, false);
+        }
+        assert!(sends.going("1").await);
+        assert!(waiting(&sends).is_empty());
+        let over = lock(&sends.list).waiting(true);
+        assert_eq!(over.len(), 2);
+        assert_eq!(over[0].why_not().as_deref(), Some(UNANSWERED));
+        assert_eq!(over[1].why_not(), None);
+    }
+
+    #[test]
+    fn a_file_kept_goes_only_as_it_was() {
+        let path = std::env::temp_dir().join(format!("backcord-kept-{}.txt", std::process::id()));
+        std::fs::write(&path, "one").unwrap();
+        let file = PendingFile {
+            path: path.clone(),
+            name: "kept.txt".into(),
+            size: 3,
+            spoiler: true,
+            description: None,
+            voice: None,
+        };
+        let mut kept = message("a", "1");
+        assert!(kept.with_files(&[file]));
+        let json = serde_json::to_string(&kept).unwrap();
+        let kept: Waiting = serde_json::from_str(&json).unwrap();
+        assert_eq!(kept.why_not(), None);
+        assert!(kept.files()[0].spoiler);
+        std::fs::write(&path, "another").unwrap();
+        assert_eq!(kept.why_not().as_deref(), Some(FILES_CHANGED));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(kept.why_not().as_deref(), Some(FILES_CHANGED));
+    }
+
+    #[test]
+    fn the_hour_starts_once_a_slowmode_ends() {
+        let hours = |count: u64| Duration::from_secs(count * 60 * 60);
+        let options = SendOptions {
+            not_before: Some(SystemTime::now() + hours(6)),
+            ..SendOptions::default()
+        };
+        let held = Waiting::new("a", "1", "hi", None, options);
+        let left = held.left().unwrap();
+        assert!(left > hours(6) && left <= hours(7));
+        assert_eq!(held.why_not(), None);
+    }
+
+    #[tokio::test]
+    async fn once_the_account_left_those_kept_dont_go() {
+        let keeper = Keeper::default();
+        let sends = keeper.sends();
+        sends.add(message("a", "1"), true, true);
+        sends.add(message("a", "2"), false, false);
+        // As if it had been written.
+        lock(&sends.list).kept = vec![message("a", "1")];
+        drop(keeper);
+        sends.over().await;
+        assert!(!sends.going("1").await, "the next start sends it");
+        assert!(sends.going("2").await);
+        sends.kept_over("1").await;
+    }
+
+    #[test]
+    fn a_message_waits_an_hour_from_when_it_was_written_and_keeps_its_options() {
+        let options = SendOptions {
+            silent: true,
+            replaces: Some(5),
+            ..SendOptions::default()
+        };
+        let written = Waiting::new("a", "1", "hi", Some("9"), options);
+        let left = written.left().unwrap();
+        assert!(left <= LONGEST && left > LONGEST - Duration::from_secs(60));
+        let json = serde_json::to_string(&written).unwrap();
+        let mut read: Waiting = serde_json::from_str(&json).unwrap();
+        assert_eq!(read, written);
+        assert_eq!(read.options(), options);
+        read.until = unix_ms(SystemTime::now()) - 1;
+        assert_eq!(read.left(), None);
+    }
+}

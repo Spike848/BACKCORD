@@ -403,6 +403,13 @@ fn the_second_tick_stops_in_the_tray_and_clocks_redraw_themselves() {
         seconds_of(app.subscription(), Duration::from_millis(1300)) >= 1,
         "the island's"
     );
+    app.shell.minimized = true;
+    assert_eq!(
+        seconds_of(app.subscription(), Duration::from_millis(1300)),
+        0,
+        "nor minimized"
+    );
+    app.shell.minimized = false;
     app.shell.window = None;
     assert_eq!(
         seconds_of(app.subscription(), Duration::from_millis(1300)),

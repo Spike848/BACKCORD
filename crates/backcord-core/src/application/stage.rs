@@ -86,6 +86,10 @@ pub struct LiveStage {
 }
 
 /// A week, in milliseconds: how new an account or a member is "new".
+#[cfg_attr(
+    not(feature = "discord"),
+    allow(dead_code, reason = "only Discord uses it")
+)]
 const NEW_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 /// Starting a stage, or changing its topic, while its dialog is open.

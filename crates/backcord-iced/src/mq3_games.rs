@@ -105,6 +105,11 @@ pub fn mentions(text: &str) -> Vec<(std::ops::Range<usize>, &str)> {
     found
 }
 
+/// Whether the plug-in is on, as the last sync saw it.
+pub fn on() -> bool {
+    GAMES.with_borrow(|games| games.on)
+}
+
 /// A game's mention, as a message carries it.
 pub fn mention(id: &str) -> String {
     [HEAD, id, ">"].concat()
@@ -258,7 +263,14 @@ pub fn sync(app: &mut App) {
 
 /// The rows whose messages mention games get their text laid out again.
 fn lay_again(app: &mut App) {
-    let mentions = |message: &Arc<backcord_core::chat::ChatMessage>| message.body.contains(HEAD);
+    // Discord's messages keep the tag beside the text, which says `@game`.
+    let mentions = |message: &Arc<backcord_core::chat::ChatMessage>| {
+        message.body.contains(HEAD)
+            || message.mentions.iter().any(|mention| {
+                matches!(&mention.target,
+                    backcord_core::mention::Target::Tag(tag) if tag.starts_with(HEAD))
+            })
+    };
     let rows: Vec<usize> = (0..app.timeline.messages.len())
         .filter(|row| mentions(&app.timeline.messages[*row]))
         .collect();

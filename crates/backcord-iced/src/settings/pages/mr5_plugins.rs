@@ -434,7 +434,7 @@ impl<'a> Page<'a> {
         }
         options.push(form::note(
             theme,
-            tr("Each bot runs through the system's shell (cmd on Windows, sh elsewhere), so a command can be anything you'd type in a terminal. Stop ends the bot and what it started; every bot stops when BACKCORD closes or this is turned off. A bot that crashes 6 times in 2 minutes isn't started again. The environment is handed only to the bot's own program, but it's kept in BACKCORD's settings file on this PC, unencrypted: a token in it is as safe as that file."),
+            tr("Each bot runs through the system's shell (cmd on Windows, sh elsewhere), so a command can be anything you'd type in a terminal. Stop ends the bot and what it started; every bot stops when BACKCORD closes or this is turned off. A bot that crashes 6 times in 2 minutes isn't started again. The environment is handed only to the bot's own program, but it's kept in BACKCORD's settings file on this PC, encrypted with a key from the system's credential store, where there is one."),
         ));
     }
 

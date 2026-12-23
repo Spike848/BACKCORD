@@ -25,6 +25,10 @@ pub const EVENTS: [(u8, &str); 5] = [
 ];
 
 /// How long after Discord connects nothing tells, while presences arrive.
+#[cfg_attr(
+    not(feature = "discord"),
+    allow(dead_code, reason = "only Discord uses it")
+)]
 const SETTLE_MS: u64 = 15_000;
 
 /// Whom Status Alerts tells of, and of what.
@@ -192,7 +196,15 @@ pub struct Told {
 
 /// When each person last told, for the cooldown; and since when Discord
 /// has been connected, in Unix milliseconds.
+#[cfg_attr(
+    not(feature = "discord"),
+    allow(dead_code, reason = "only Discord uses it")
+)]
 static TOLD: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
+#[cfg_attr(
+    not(feature = "discord"),
+    allow(dead_code, reason = "only Discord uses it")
+)]
 static CALM_FROM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[cfg(feature = "discord")]

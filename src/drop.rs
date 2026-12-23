@@ -104,6 +104,24 @@ impl Pointer {
             y: y / self.scale,
         })
     }
+
+    /// Whether Shift is held now, unless the platform won't say.
+    pub fn shift(&self) -> Option<bool> {
+        match &self.source {
+            #[cfg(target_os = "linux")]
+            Source::X11(connection, window) => {
+                use x11rb::protocol::xproto::{ConnectionExt, KeyButMask};
+                let pointer = connection.query_pointer(*window).ok()?.reply().ok()?;
+                Some(u16::from(pointer.mask) & u16::from(KeyButMask::SHIFT) != 0)
+            }
+            #[cfg(windows)]
+            Source::Win32(_) => {
+                use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT};
+                // SAFETY: GetAsyncKeyState only reads the key's state.
+                Some(unsafe { GetAsyncKeyState(i32::from(VK_SHIFT)) } < 0)
+            }
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]

@@ -108,7 +108,9 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
     // and what the Terminal theme's box round it says.
     let (side, side_title) = if let Some(search) = crate::search::view(&app.searching, app.ctx()) {
         (Some(search), "Search results")
-    } else if let Some(aside) = crate::thread::aside_view(app.ctx()) {
+    } else if !crate::age_gate::up(app.ctx())
+        && let Some(aside) = crate::thread::aside_view(app.ctx())
+    {
         (Some(aside), "Thread")
     } else if crate::header::members_shown(app) {
         (
@@ -130,7 +132,12 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
     }
     let mut body = row![chat];
     if let Some(side) = side {
-        body = body.push(crate::backdrop::panel_frost(app, side));
+        // It slides in as one opens; another in its place is there at once.
+        // Closed, it slides back out over the chat, already as wide.
+        let side = crate::widgets::come::appear(side, crate::widgets::come::How::Slide(24.0));
+        let side = crate::backdrop::panel_frost(app, side);
+        let slides = crate::widgets::ghost::Leave::Slide(24.0);
+        body = body.push(crate::widgets::ghost::leaves(side, "side", 0, 0, slides));
     }
     column![
         crate::header::view(app.ctx()),

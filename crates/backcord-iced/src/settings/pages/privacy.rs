@@ -1,4 +1,4 @@
-//! Privacy & Safety and Activity Privacy: the Discord account's privacy
+//! Content & Social and Activity Privacy: the Discord account's privacy
 //! settings, which Discord keeps for all its devices.
 
 use backcord_core::chat::privacy::{
@@ -79,12 +79,18 @@ impl<'a> Page<'a> {
         let linked = self.linked();
         let locked = backcord_iced_kit::i18n::tr("Link a Discord account first.");
         let mut parts = vec![
-            form::title(theme, backcord_iced_kit::i18n::tr("Privacy & Safety")),
+            form::title(theme, backcord_iced_kit::i18n::tr("Content & Social")),
             form::note(
                 theme,
-                backcord_iced_kit::i18n::tr(
-                    "Your Discord account keeps these settings, so they're the same in Discord's apps.",
-                ),
+                if linked {
+                    backcord_iced_kit::i18n::tr(
+                        "Your Discord account keeps these settings, so they're the same in Discord's apps.",
+                    )
+                } else {
+                    backcord_iced_kit::i18n::tr(
+                        "Your Discord account keeps these settings. Link one to change them.",
+                    )
+                },
             ),
             form::heading(theme, backcord_iced_kit::i18n::tr("SOCIAL PERMISSIONS")),
         ];
@@ -183,6 +189,11 @@ impl<'a> Page<'a> {
                         .then(|| change(PrivacyChange::FriendSources(sources ^ flag))),
                 )
                 .description(backcord_iced_kit::i18n::tr(note))
+                .locked(if linked {
+                    backcord_iced_kit::i18n::tr("Everyone already includes them.")
+                } else {
+                    locked
+                })
                 .view(look),
             );
         }
@@ -234,6 +245,19 @@ impl<'a> Page<'a> {
                 move |index| change(PrivacyChange::Media(from, REDACTIONS[index])),
             ));
         }
+        let adult_commands = privacy.nsfw_commands_in_dms;
+        parts.push(
+            switch(
+                backcord_iced_kit::i18n::tr("Age-restricted app commands in direct messages"),
+                adult_commands,
+                linked.then(|| change(PrivacyChange::NsfwCommandsInDms(!adult_commands))),
+            )
+            .description(backcord_iced_kit::i18n::tr(
+                "Apps offer them in your DMs, if Discord knows you as an adult.",
+            ))
+            .locked(locked)
+            .view(look),
+        );
         parts.push(form::heading(
             theme,
             backcord_iced_kit::i18n::tr("PROFILE PRIVACY"),
@@ -273,7 +297,6 @@ impl<'a> Page<'a> {
             linked,
             move |index| change(PrivacyChange::Profile(profiles[index])),
         ));
-        parts.extend(self.data_usage_parts());
         parts.extend(self.homed_plugins(crate::settings::Section::Privacy));
         form::page(parts)
     }

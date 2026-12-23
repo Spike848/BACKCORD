@@ -16,7 +16,7 @@ use iced::{
     widget::{container, row, stack, text},
 };
 
-use crate::{app::Message, sidebar::SideRow, theme::Theme};
+use crate::{app::Message, sidebar::SideRow, theme::Theme, widgets::press::key_button};
 
 /// The built-in theme that brings this layout, by id.
 pub const ID: &str = "terminal";
@@ -130,6 +130,17 @@ pub struct Top {
     pub open: bool,
 }
 
+impl Top {
+    /// What a click or a key on it says: its server, or Direct Messages.
+    pub fn opens(&self) -> Message {
+        Message::Rail(if self.id.is_empty() {
+            crate::rail::Event::Home
+        } else {
+            crate::rail::Event::Server(self.id.clone())
+        })
+    }
+}
+
 /// The list as endcord's tree: the place open (Direct Messages or a
 /// server) as its top row, with its own rows under it, and each of those
 /// rows' lead (`├──`, `│  ╰──`, …) by its key.
@@ -189,7 +200,18 @@ pub fn tree(state: &AppState, rows: Vec<SideRow>) -> (Vec<SideRow>, HashMap<Stri
         .filter(|row| {
             !matches!(
                 row,
-                SideRow::Banner | SideRow::DmHeading | SideRow::Pinned | SideRow::PinnedEnd
+                SideRow::Banner
+                    | SideRow::Goal(_)
+                    | SideRow::LeadLine
+                    | SideRow::LeadSpace
+                    | SideRow::LeadEnd
+                    | SideRow::Members
+                    | SideRow::Boosts
+                    | SideRow::DmHeading
+                    | SideRow::Pinned
+                    | SideRow::PinnedEnd
+                    | SideRow::Suggested
+                    | SideRow::SuggestedEnd
             )
         })
         .collect();
@@ -361,7 +383,7 @@ fn status_title<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let account = ctx.account;
     let dot = match account.presence {
-        Some(Presence::Online | Presence::Mobile) => theme.live,
+        Some(Presence::Online | Presence::Mobile) => crate::style::good(theme),
         Some(Presence::Idle) => theme.idle,
         Some(Presence::DoNotDisturb) => theme.dnd,
         _ => STAMP,
@@ -447,7 +469,7 @@ pub fn profile<'a>(
         .spacing(10)
         .align_y(iced::Alignment::Center);
     let (dot, presence) = match look.presence.unwrap_or(Presence::Offline) {
-        Presence::Online | Presence::Mobile => (theme.live, "Online"),
+        Presence::Online | Presence::Mobile => (crate::style::good(theme), "Online"),
         Presence::Idle => (theme.idle, "Idle"),
         Presence::DoNotDisturb => (theme.dnd, "Do Not Disturb"),
         Presence::Offline => (STAMP, "Offline"),
@@ -536,10 +558,14 @@ pub fn profile<'a>(
                 .spacing(8)
                 .align_y(iced::Alignment::Center);
             if link.verified {
-                entry = entry.push(words("✓", 13.0, theme.live));
+                entry = entry.push(words("✓", 13.0, crate::style::good(theme)));
             }
             links = links.push(match &link.url {
-                Some(url) => Element::from(
+                Some(url) => key_button(
+                    link.name.clone(),
+                    theme.accent,
+                    2.0,
+                    Some(Message::Link(url.clone(), iced::Point::ORIGIN)),
                     mouse_area(entry)
                         .interaction(iced::mouse::Interaction::Pointer)
                         .on_press(Message::Link(url.clone(), iced::Point::ORIGIN)),
@@ -554,15 +580,20 @@ pub fn profile<'a>(
         lines = lines.push(rule());
     }
     {
-        lines = lines.push(
+        let opens = Message::Profile(crate::profile::Event::Enlarge(None, true));
+        lines = lines.push(key_button(
+            tr("View Full Profile"),
+            theme.accent,
+            2.0,
+            Some(opens.clone()),
             mouse_area(words(
                 format!("[ {} ]", tr("View Full Profile")),
                 14.0,
                 theme.link,
             ))
             .interaction(iced::mouse::Interaction::Pointer)
-            .on_press(Message::Profile(crate::profile::Event::Enlarge(None, true))),
-        );
+            .on_press(opens),
+        ));
     }
     container(lines)
         .padding(12)

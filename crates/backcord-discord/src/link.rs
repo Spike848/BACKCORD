@@ -28,6 +28,8 @@ pub enum Route {
     /// A server's scheduled event, by the server and the event. A link to
     /// one occurrence of a recurring event names the whole series.
     Event { guild: String, event: String },
+    /// One of Discord's Quests.
+    Quest { quest: String },
     /// Direct messages.
     DirectMessages,
     /// A server, without naming a channel.
@@ -42,6 +44,33 @@ pub enum Route {
     },
     /// A person's profile.
     User { user: String },
+}
+
+/// The web page of a link: a `discord://` or `backcord://` app link as the
+/// same place on discord.com, any other link as it is. Opened as they are,
+/// app links would come back to BACKCORD, which Windows opens them with.
+/// None for an app link that names no place.
+pub fn page_of(link: &str) -> Option<String> {
+    let Ok(url) = Url::parse(link.trim()) else {
+        return Some(link.to_owned());
+    };
+    if !matches!(url.scheme(), "discord" | "backcord") {
+        return Some(link.to_owned());
+    }
+    if url.cannot_be_a_base() {
+        return None;
+    }
+    let path = url.path().trim_matches('/');
+    // `discord://reset#...` has the path's first word where the host goes.
+    let path = match url.host_str() {
+        Some("-" | "discord.com") | None => path.to_owned(),
+        Some(first) => format!("{first}/{path}"),
+    };
+    let mut page = Url::parse("https://discord.com/").ok()?;
+    page.set_path(path.trim_end_matches('/'));
+    page.set_query(url.query());
+    page.set_fragment(url.fragment());
+    Some(page.into())
 }
 
 /// The route a Discord link names, when BACKCORD can open it itself.
@@ -162,6 +191,9 @@ fn from_segments(segments: &[&str]) -> Option<Route> {
                 event: (*event).to_owned(),
             })
         }
+        ["quests", quest] if snowflake(quest) => Some(Route::Quest {
+            quest: (*quest).to_owned(),
+        }),
         ["channels", "@me"] => Some(Route::DirectMessages),
         ["channels", guild] if snowflake(guild) => Some(Route::Server {
             guild: (*guild).to_owned(),
@@ -225,6 +257,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_app_links_page_is_on_discord_com() {
+        for (link, page) in [
+            (
+                "discord://-/reset#token=t",
+                "https://discord.com/reset#token=t",
+            ),
+            (
+                "discord://reset#token=t",
+                "https://discord.com/reset#token=t",
+            ),
+            (
+                "backcord://channels/@me/20?a=1",
+                "https://discord.com/channels/@me/20?a=1",
+            ),
+            ("DISCORD://-/library", "https://discord.com/library"),
+            ("https://example.com/a", "https://example.com/a"),
+            ("mailto:a@example.com", "mailto:a@example.com"),
+        ] {
+            assert_eq!(page_of(link).as_deref(), Some(page), "{link}");
+        }
+        assert_eq!(page_of("backcord:pins"), None);
+    }
+
+    #[test]
     fn reads_the_places_discords_links_name() {
         assert_eq!(
             parse("https://discord.com/channels/10/11/12"),
@@ -257,6 +313,11 @@ mod tests {
             parse("https://discord.com/channels/@me"),
             Some(Route::DirectMessages)
         );
+        assert_eq!(
+            parse("https://discord.com/quests/41?utm_source=share"),
+            Some(Route::Quest { quest: "41".into() })
+        );
+        assert_eq!(parse("https://discord.com/quests/claimed"), None);
         assert_eq!(
             parse("backcord://channels/@me/20"),
             Some(Route::Channel {

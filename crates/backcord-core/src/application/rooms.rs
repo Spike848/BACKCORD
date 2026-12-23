@@ -440,6 +440,10 @@ impl AppState {
     }
 
     /// Whether the open conversation is a Discord server's channel.
+    #[cfg_attr(
+        not(feature = "discord"),
+        allow(dead_code, reason = "only Discord uses it")
+    )]
     pub(super) fn discord_server_open(&self) -> bool {
         self.selected
             .as_deref()
@@ -934,26 +938,28 @@ impl Application {
     pub(super) fn message_person(&mut self, user: String) -> Vec<Effect> {
         if let Some(room) = self.state.dm_with(&user) {
             let room = room.id.clone();
-            self.uncover_chat();
-            return self.dispatch(Action::Open(room));
+            let mut effects = self.uncover_chat();
+            effects.extend(self.dispatch(Action::Open(room)));
+            return effects;
         }
         if !self.state.can_message(&user) {
             return vec![];
         }
-        self.uncover_chat();
+        let mut effects = self.uncover_chat();
         self.starting_dm = true;
         let discord = !user.starts_with('@');
-        vec![Effect::Backend(Command::StartDm { id: user, discord })]
+        effects.push(Effect::Backend(Command::StartDm { id: user, discord }));
+        effects
     }
 
     /// What covers the chat goes as a DM opens or starts from someone's menu,
     /// as in Discord's client: a profile card, who reacted, Mod View and a
     /// server's settings, which stay only while they hold unsaved changes.
-    fn uncover_chat(&mut self) {
+    fn uncover_chat(&mut self) -> Vec<Effect> {
         self.state.profile = None;
         self.state.reactions = None;
         self.state.mod_view = None;
-        self.close_server_settings();
+        self.close_server_settings()
     }
 
     /// DM by User ID: as [`Self::message_person`], for anyone on Discord.
@@ -1107,7 +1113,7 @@ impl Application {
         vec![]
     }
 
-    pub(super) fn close_dm(&mut self, room: String) -> Vec<Effect> {
+    pub(super) fn close_dm(&self, room: String) -> Vec<Effect> {
         if !self
             .state
             .menu_choices(&room)
@@ -1115,10 +1121,7 @@ impl Application {
         {
             return vec![];
         }
-        // Closed, it isn't pinned either, nor in a folder.
-        self.state.pinned.retain(|id| *id != room);
-        self.state.leave_dm_folders(std::slice::from_ref(&room));
-        self.state.people_changed();
+        // Its pin and folder go once Discord closed it (`removed`).
         vec![Effect::Backend(Command::Discord(DiscordCommand::CloseDm {
             room,
         }))]
@@ -1141,11 +1144,13 @@ impl Application {
             .find(|known| known.id == room)
             .map(|known| known.name.clone())
             .unwrap_or_default();
+        let blocked = self.blocked_in_group(&room);
         self.state.leave = Some(LeaveDialog {
             place: room,
             name,
             group: true,
             silent: false,
+            blocked,
             leaving: false,
             error: None,
         });
@@ -1183,10 +1188,59 @@ impl Application {
         };
         new_dm.starting = true;
         new_dm.error = None;
+        // A call whose DM never opened doesn't ring as this one opens.
+        self.pending_call = None;
         vec![Effect::Backend(Command::StartDm {
             id: contact.id,
             discord: contact.discord,
         })]
+    }
+
+    /// Ticks a friend in New message, or unticks them, as far as a group DM
+    /// has room: Discord makes groups of friends only.
+    pub(super) fn tick_new_dm(&mut self, contact: Contact) -> Vec<Effect> {
+        let friend = self
+            .state
+            .friends
+            .iter()
+            .any(|friend| friend.id == contact.id);
+        let Some(new_dm) = self.state.new_dm.as_mut().filter(|new_dm| !new_dm.starting) else {
+            return vec![];
+        };
+        if new_dm.has_chosen(&contact.id) {
+            new_dm.chosen.retain(|person| person.id != contact.id);
+        } else if friend && contact.discord && new_dm.room_left() > 0 {
+            new_dm.chosen.push(contact);
+        }
+        new_dm.error = None;
+        vec![]
+    }
+
+    /// Messages those ticked: one in their DM, more in a new group DM,
+    /// which opens once it's listed.
+    pub(super) fn start_ticked(&mut self) -> Vec<Effect> {
+        let Some(new_dm) = self.state.new_dm.as_mut().filter(|new_dm| !new_dm.starting) else {
+            return vec![];
+        };
+        match new_dm.chosen.as_slice() {
+            [] => vec![],
+            [one] => {
+                let one = one.clone();
+                self.start_dm(one)
+            }
+            several => {
+                let users = several.iter().map(|person| person.id.clone()).collect();
+                new_dm.starting = true;
+                new_dm.error = None;
+                vec![Effect::Backend(Command::Discord(
+                    DiscordCommand::AddToGroup {
+                        room: None,
+                        users,
+                        ring: false,
+                    },
+                ))]
+            }
+        }
     }
 
     pub(super) fn load_pictures(&mut self, urls: Vec<String>) -> Vec<Effect> {
@@ -1350,7 +1404,7 @@ impl Application {
         self.state.voice_chat = chat;
         self.state.confirm_delete = None;
         self.state.confirm_end_poll = None;
-        self.state.asked = None;
+        self.forget_asked();
         self.state.file_previews.clear();
         self.state.poll_draft = None;
         self.state.forwarding = None;
@@ -1509,6 +1563,25 @@ impl Application {
         )))
     }
 
+    /// The member list on screen is scrolled to its row `first`: Discord
+    /// sends a big server's rows only as they're asked for.
+    pub(super) fn scroll_members(&self, first: usize) -> Vec<Effect> {
+        let Some(room) = self
+            .state
+            .selected
+            .as_deref()
+            .filter(|room| self.state.discord_online && self.channel_server(room).is_some())
+        else {
+            return vec![];
+        };
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::ScrollMembers {
+                room: room.to_owned(),
+                first,
+            },
+        ))]
+    }
+
     pub(super) fn restore_selection(&mut self) -> Vec<Effect> {
         let remembered = self.last_selected.get(&self.state.navigation);
         let next = self
@@ -1550,7 +1623,7 @@ impl Application {
         self.state.selected = None;
         self.state.confirm_delete = None;
         self.state.confirm_end_poll = None;
-        self.state.asked = None;
+        self.forget_asked();
         self.state.file_previews.clear();
         self.state.poll_draft = None;
         self.state.forwarding = None;
@@ -1617,6 +1690,10 @@ impl Application {
             && !self.state.servers.iter().any(|server| &server.id == id)
         {
             self.state.navigation = Navigation::DirectMessages;
+        }
+        // An account switched back to shows where it was left.
+        if let Some(effects) = self.return_to_place() {
+            return effects;
         }
         // A screen of the DM list stands in for a conversation, as Browse
         // Channels does for a server's.

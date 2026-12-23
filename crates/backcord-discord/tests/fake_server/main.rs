@@ -27,6 +27,7 @@ use backcord_discord::{
 use tokio::time::timeout;
 
 mod account;
+mod billing;
 mod botlogin;
 mod calls;
 mod direct_messages;

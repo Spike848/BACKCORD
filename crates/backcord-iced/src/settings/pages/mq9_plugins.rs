@@ -77,7 +77,7 @@ impl Mq9 {
                 "Copies every message and file of the channels you choose into another channel, through a Discord webhook, with each author's name and avatar."
             }
             Mq9::GiveawayJoiner => {
-                "Tells you of each giveaway a bot posts in your servers and enters it: its 🎉, Enter or Join button pressed, or a 🎉 added."
+                "Tells you of each giveaway a bot posts in your servers and, in the servers you choose, enters it: its 🎉, Enter or Join button pressed, or a 🎉 added."
             }
             Mq9::ModImport => {
                 "Reads the settings of Vencord, Equicord, Vesktop, Equibop or BetterDiscord on this PC: turns on BACKCORD's plugins of the same name and imports their themes' colours. Logins are never read."
@@ -313,6 +313,10 @@ impl<'a> Page<'a> {
                 options.push(form::note(
                     theme,
                     tr("A giveaway is a bot's message that says giveaway and isn't over; a notice tells of each."),
+                ));
+                options.push(form::note(
+                    theme,
+                    tr("With no server here you're told of those in every server, and none is entered: choose servers whose bots you trust, as entering presses the button their bot made."),
                 ));
             }
             Mq9::ModImport => {

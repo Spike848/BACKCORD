@@ -18,8 +18,44 @@ use crate::{
     ready::Server,
 };
 
-/// The rows BACKCORD asks for, group headings included.
+/// The rows BACKCORD asks for, group headings included, until the list is
+/// scrolled past them ([`MemberList::scroll`]).
 pub const ROWS: usize = 300;
+/// The rows of one range asked of Discord.
+pub const RANGE: usize = 100;
+/// The most rows kept of a list scrolled down: past them it ends.
+pub const MOST_ROWS: usize = 2000;
+
+/// The rows of a list whose first in view is `first`, as Discord's client
+/// asks for them: the first hundred always, then the two ranges about the
+/// ones in view; near the top, the first [`ROWS`].
+pub fn window(first: usize) -> usize {
+    let at = ((first + 10) / RANGE).min(MOST_ROWS / RANGE - 2);
+    if at < 2 { 0 } else { at }
+}
+
+/// The ranges asked for at a [`window`].
+pub fn ranges(window: usize) -> [[usize; 2]; 3] {
+    let from = window.max(1) * RANGE;
+    [
+        [0, RANGE - 1],
+        [from, from + RANGE - 1],
+        [from + RANGE, from + 2 * RANGE - 1],
+    ]
+}
+
+/// `count` with its thousands marked, as Discord writes a group's size.
+fn grouped(count: u64) -> String {
+    let digits = count.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (at, digit) in digits.char_indices() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
 
 /// One person in the list, ready to show.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,6 +185,12 @@ pub struct MemberList {
     /// Not saved: a list saved is one Discord sent, and sends again.
     #[serde(skip)]
     gone: HashSet<String>,
+    /// How far down it was scrolled, as [`window`] counts, and how many of
+    /// its rows are kept because of it; [`ROWS`] at least.
+    #[serde(skip)]
+    window: usize,
+    #[serde(skip)]
+    scrolled: usize,
 }
 
 impl MemberList {
@@ -164,6 +206,57 @@ impl MemberList {
             online: None,
             people: HashMap::new(),
             gone: HashSet::new(),
+            window: 0,
+            scrolled: 0,
+        }
+    }
+
+    /// The [`window`] of rows asked for.
+    pub fn window(&self) -> usize {
+        self.window
+    }
+
+    /// The list is scrolled to `first`, the first row in view: whether other
+    /// rows are to be asked for. Back at the top, the rows past the first
+    /// [`ROWS`] go.
+    pub fn scroll(&mut self, first: usize) -> bool {
+        // Nor past the rows there are, which would leave a hole before them.
+        let mut at = window(first).min(self.rows.len() / RANGE);
+        if at < 2 {
+            at = 0;
+        }
+        // None past the list's end, as its groups' sizes tell it.
+        if !self.counts.is_empty() {
+            let rows = self.counts.values().sum::<u64>() as usize + self.counts.len();
+            let last = rows.saturating_sub(1) / RANGE;
+            at = at.min(last.saturating_sub(1));
+            if at < 2 {
+                at = 0;
+            }
+        }
+        if at == self.window {
+            return false;
+        }
+        self.window = at;
+        if at == 0 {
+            self.scrolled = 0;
+            self.rows.truncate(ROWS);
+        } else {
+            self.scrolled = self.scrolled.max((at + 2) * RANGE);
+        }
+        true
+    }
+
+    /// Takes the rows holding any of `users` as not known, but those in
+    /// `except`, which Discord is sending again: a row nobody asked for
+    /// lately may list someone who moved since, and nobody shows twice.
+    fn forget_elsewhere(&mut self, users: &HashSet<&str>, except: std::ops::Range<usize>) {
+        for (index, row) in self.rows.iter_mut().enumerate() {
+            if !except.contains(&index)
+                && matches!(&*row, Row::Member(user) if users.contains(user.as_str()))
+            {
+                *row = Row::Unknown;
+            }
         }
     }
 
@@ -316,6 +409,16 @@ impl MemberList {
                         self.rows.resize(start, Row::Unknown);
                     }
                     let after = start + items.len();
+                    if self.scrolled > 0 {
+                        let sent: HashSet<&str> = items
+                            .iter()
+                            .filter_map(|row| match row {
+                                Row::Member(user) => Some(user.as_str()),
+                                _ => None,
+                            })
+                            .collect();
+                        self.forget_elsewhere(&sent, start..after);
+                    }
                     let tail = if ended || self.rows.len() <= after {
                         Vec::new()
                     } else {
@@ -327,6 +430,11 @@ impl MemberList {
                 }
                 (Some("INSERT"), Some(index), _) => {
                     let row = row(&self.guild, &op["item"], names, &mut self.people);
+                    if self.scrolled > 0
+                        && let Row::Member(user) = &row
+                    {
+                        self.forget_elsewhere(&HashSet::from([user.as_str()]), 0..0);
+                    }
                     self.rows.insert(index.min(self.rows.len()), row);
                 }
                 (Some("UPDATE"), Some(index), _) => {
@@ -344,7 +452,7 @@ impl MemberList {
                 _ => {}
             }
         }
-        self.rows.truncate(ROWS);
+        self.rows.truncate(self.scrolled.max(ROWS));
         // Those still listed, found once, not searched for each person.
         let listed: std::collections::HashSet<&str> = self
             .rows
@@ -448,7 +556,7 @@ impl MemberList {
                 .map_or("Members", String::as_str),
         };
         match self.counts.get(id) {
-            Some(count) => format!("{name} — {count}"),
+            Some(count) => format!("{name} — {}", grouped(*count)),
             None => name.to_owned(),
         }
     }
@@ -782,6 +890,104 @@ mod tests {
         let kept = list.members(Some(&server), &names);
         assert_eq!(kept.len(), 3);
         assert_eq!(kept[1].group, "Online — 2", "the groups' sizes stay");
+    }
+
+    /// A big server's list stopped at its first 300 rows, however far it
+    /// was scrolled.
+    #[test]
+    fn a_list_scrolled_down_keeps_the_rows_it_reaches() {
+        assert_eq!(ranges(window(0)), [[0, 99], [100, 199], [200, 299]]);
+        assert_eq!(ranges(window(189)), ranges(0), "still within the first");
+        assert_eq!(ranges(window(275)), [[0, 99], [200, 299], [300, 399]]);
+        assert_eq!(ranges(window(usize::MAX / 2))[2][1], MOST_ROWS - 1);
+
+        let mut names = Names::default();
+        let mut list = MemberList::new("10".into(), "11".into(), "everyone".into());
+        let sync = |from: usize, to: usize, users: std::ops::Range<usize>| {
+            let items: Vec<Value> = users
+                .map(|user| member(&user.to_string(), "someone"))
+                .collect();
+            json!({
+                "guild_id": "10", "id": "everyone", "member_count": 5000,
+                "groups": [{"id": "online", "count": 5000}],
+                "ops": [{"op": "SYNC", "range": [from, to], "items": items}],
+            })
+        };
+        for from in [0, 100, 200] {
+            list.apply(&sync(from, from + 99, from..from + 100), &mut names);
+        }
+        list.apply(&sync(300, 399, 300..400), &mut names);
+        assert_eq!(list.members(None, &names).len(), ROWS, "not scrolled yet");
+        assert!(list.scroll(275));
+        assert!(!list.scroll(280), "asked for already");
+        list.apply(&sync(300, 399, 300..400), &mut names);
+        assert_eq!(list.members(None, &names).len(), 400);
+        // Someone of the first rows moved among those just sent: once only.
+        list.apply(&sync(300, 399, 299..399), &mut names);
+        let users: Vec<String> = list
+            .members(None, &names)
+            .into_iter()
+            .map(|member| member.user_id)
+            .collect();
+        assert_eq!(users.iter().filter(|user| *user == "299").count(), 1);
+        assert_eq!(users.len(), 399);
+        // Back at the top, the rest goes.
+        assert!(list.scroll(0));
+        assert_eq!(list.members(None, &names).len(), 299);
+    }
+
+    /// Rows Discord no longer sends may list someone who moved among those it
+    /// does; and a list just cut to its first rows is read on from its end.
+    #[test]
+    fn a_scrolled_list_shows_nobody_twice_and_leaves_no_hole() {
+        let mut names = Names::default();
+        let mut list = MemberList::new("10".into(), "11".into(), "everyone".into());
+        for from in [0usize, 100, 200] {
+            let items: Vec<Value> = (from..from + 100)
+                .map(|user| member(&user.to_string(), "someone"))
+                .collect();
+            list.apply(
+                &json!({
+                    "guild_id": "10", "id": "everyone",
+                    "groups": [{"id": "online", "count": 5000}],
+                    "ops": [{"op": "SYNC", "range": [from, from + 99], "items": items}],
+                }),
+                &mut names,
+            );
+        }
+        assert!(list.scroll(470));
+        assert_eq!(list.window(), 3, "no further than the rows it has");
+        list.apply(
+            &json!({
+                "guild_id": "10", "id": "everyone",
+                "groups": [{"id": "online", "count": 5000}],
+                "ops": [{"op": "INSERT", "index": 5, "item": member("150", "someone")}],
+            }),
+            &mut names,
+        );
+        let twice = list
+            .members(None, &names)
+            .into_iter()
+            .filter(|member| member.user_id == "150")
+            .count();
+        assert_eq!(twice, 1);
+    }
+
+    #[test]
+    fn a_short_list_asks_for_no_more_and_big_groups_mark_their_thousands() {
+        let mut names = Names::default();
+        let mut list = MemberList::new("10".into(), "11".into(), "everyone".into());
+        list.apply(
+            &json!({
+                "guild_id": "10", "id": "everyone",
+                "groups": [{"id": "online", "count": 260}],
+                "ops": [{"op": "SYNC", "range": [0, 99], "items": [member("1", "ann")]}],
+            }),
+            &mut names,
+        );
+        assert!(!list.scroll(250), "its 261 rows are all asked for");
+        assert_eq!(grouped(999), "999");
+        assert_eq!(grouped(1_234_567), "1,234,567");
     }
 
     #[test]

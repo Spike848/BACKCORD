@@ -34,7 +34,8 @@ pub fn choose(browser: Option<(String, PathBuf)>) {
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = browser;
 }
 
-fn refuse(why: String) {
+/// Says why a page wasn't opened.
+pub(crate) fn refuse(why: String) {
     tracing::warn!(why, "refused to open a link");
     *REFUSED
         .lock()
@@ -66,6 +67,12 @@ pub fn open(page: &str) {
     {
         return refuse(backcord_iced_kit::i18n::tr(why).to_owned());
     }
+    // An app link goes as its page on discord.com: Windows would hand it
+    // back to BACKCORD, again and again.
+    let Some(page) = backcord_core::discord::page_of(page) else {
+        return refuse(backcord_iced_kit::i18n::tr("The link names no page to open.").to_owned());
+    };
+    let page = page.as_str();
     let chosen = CHOSEN
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -98,30 +105,26 @@ pub fn open(page: &str) {
             .stderr(std::process::Stdio::null());
         #[cfg(all(unix, not(target_os = "macos")))]
         command.env_remove("LD_LIBRARY_PATH");
-        if let Err(error) = command.spawn() {
-            refuse(backcord_iced_kit::i18n::t(format!(
+        match command.spawn() {
+            Ok(child) => reap(child),
+            Err(error) => refuse(backcord_iced_kit::i18n::t(format!(
                 "{name} couldn't open the link: {error}"
-            )));
+            ))),
         }
         return;
     }
     // Mail and other apps' links go to what the system opens them with.
     #[cfg(windows)]
     if !web {
-        if let Err(error) = std::process::Command::new("explorer.exe").arg(page).spawn() {
-            tracing::warn!(%error, "could not open a link");
-        }
+        backcord_core::system_program::open_link(page);
         return;
     }
     // Open in App: Spotify's and Steam's pages in their apps, on Windows.
     #[cfg(windows)]
     if backcord_core::extras::open_in_app()
         && let Some(uri) = backcord_core::links::app_uri(page)
-        && std::process::Command::new("explorer.exe")
-            .arg(&uri)
-            .spawn()
-            .is_ok()
     {
+        backcord_core::system_program::open_link(&uri);
         return;
     }
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -138,15 +141,24 @@ pub fn open(page: &str) {
 /// Opens Windows' sound settings (`ms-settings:sound`), where a microphone
 /// is muted or turned up; elsewhere there's none to open.
 pub fn open_sound_settings() {
+    open_system_settings("ms-settings:sound");
+}
+
+/// Opens Windows' notification settings, where BACKCORD's are turned on;
+/// elsewhere there's none to open.
+pub fn open_notification_settings() {
+    open_system_settings("ms-settings:notifications");
+}
+
+fn open_system_settings(page: &'static str) {
     if cfg!(test) || std::env::var("BACKCORD_FRAMEWORK_ISOLATED_DISPLAY").as_deref() == Ok("1") {
-        tracing::info!("not opening sound settings from the test display");
-    } else if cfg!(windows)
-        && let Err(error) = std::process::Command::new("explorer.exe")
-            .arg("ms-settings:sound")
-            .spawn()
-    {
-        tracing::warn!(%error, "could not open Windows' sound settings");
+        tracing::info!("not opening the system's settings from the test display");
+        return;
     }
+    #[cfg(windows)]
+    backcord_core::system_program::open_link(page);
+    #[cfg(not(windows))]
+    tracing::debug!(page, "only Windows has these settings");
 }
 
 /// Opens one of BACKCORD's own folders in the file manager, making it first
@@ -163,7 +175,7 @@ pub fn open_folder(folder: &std::path::Path) {
     let opened = xdg_open(folder.as_os_str());
     // Explorer exits with 1 even when it opened the folder, so only its start counts.
     #[cfg(windows)]
-    let opened = std::process::Command::new("explorer.exe")
+    let opened = std::process::Command::new(backcord_core::system_program::explorer())
         .arg(folder)
         .spawn()
         .map(drop);
@@ -171,9 +183,26 @@ pub fn open_folder(folder: &std::path::Path) {
     let opened = std::process::Command::new("open")
         .arg(folder)
         .spawn()
-        .map(drop);
+        .map(reap);
     if let Err(error) = opened {
         tracing::warn!(%error, "could not open a folder");
+    }
+}
+
+/// Lets a program started go on by itself. Elsewhere than on Windows a
+/// thread waits for it, or it would stay a zombie once it ended.
+fn reap(child: std::process::Child) {
+    #[cfg(windows)]
+    drop(child);
+    #[cfg(not(windows))]
+    {
+        let mut child = child;
+        let waiting = std::thread::Builder::new()
+            .name("opened-program".into())
+            .spawn(move || child.wait());
+        if let Err(error) = waiting {
+            tracing::warn!(%error, "could not wait for a program opened");
+        }
     }
 }
 

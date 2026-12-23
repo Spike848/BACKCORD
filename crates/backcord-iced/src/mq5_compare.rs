@@ -19,6 +19,7 @@ use crate::ctx::Ctx;
 use crate::menus::{MenuAct, MenuRow};
 use crate::mq5::Event;
 use crate::settings::mq5_plugins::Mq5;
+use crate::widgets::press::{Role, press};
 
 /// The slider's end: the split is counted in thousandths.
 pub const WHOLE: u32 = 1000;
@@ -218,6 +219,15 @@ pub fn room(first: &Picture, window: Size) -> Size {
     Size::new((width * scale).round(), (height * scale).round())
 }
 
+/// Where the arrows take the split, back and on: none past its ends.
+fn split_steps(split: u32) -> (Option<u32>, Option<u32>) {
+    const STEP: u32 = WHOLE / 20;
+    (
+        (split > 0).then(|| split.saturating_sub(STEP)),
+        (split < WHOLE).then(|| (split + STEP).min(WHOLE)),
+    )
+}
+
 /// The part of a picture left of the split, or right of it, as pixels of
 /// its own, and how wide it draws in a box that wide.
 pub fn part(picture: &Picture, split: u32, right: bool, width: f32) -> (Rectangle<u32>, f32) {
@@ -258,9 +268,16 @@ pub fn view<'a>(compare: &'a Compare, ctx: Ctx<'a>) -> Option<Element<'a, Messag
         // asked for lands in its box: drawn as a stack's upper layer, which
         // a clipping stack cuts to its own box, the rest is cut off.
         (region.width > 0 && across >= 1.0).then(|| {
+            // One handle kept for each picture: a new one each view would
+            // be uploaded whole again at every step of the slider.
+            let handle = ctx
+                .pictures
+                .previews
+                .borrow_mut()
+                .get(&shot.picture, crate::pictures::shared);
             iced::widget::stack![
                 Space::new().width(across).height(room.height),
-                image(crate::pictures::shared(&shot.picture))
+                image(handle)
                     .crop(region)
                     .content_fit(ContentFit::Fill)
                     .width(across)
@@ -297,6 +314,22 @@ pub fn view<'a>(compare: &'a Compare, ctx: Ctx<'a>) -> Option<Element<'a, Messag
         Message::Mq5(Event::CompareSplit(split))
     })
     .width(room.width);
+    // The arrows move it by a twentieth.
+    let (less, more) = split_steps(compare.split);
+    let split = |to| Message::Mq5(Event::CompareSplit(to));
+    let bar = press(
+        format!(
+            "{}, {}%",
+            tr("Image Compare"),
+            compare.split.min(WHOLE) / 10
+        ),
+        Role::Slider,
+        accent,
+        None,
+    )
+    .choices(less.map(split), more.map(split))
+    .round(4.0, 2.0)
+    .wrap(bar);
     let body: Vec<Element<'a, Message>> = vec![
         ctx.look
             .dialog_head(tr("Image Compare"), Message::Mq5(Event::CompareClose)),
@@ -304,7 +337,7 @@ pub fn view<'a>(compare: &'a Compare, ctx: Ctx<'a>) -> Option<Element<'a, Messag
             .width(room.width)
             .height(room.height)
             .into(),
-        bar.into(),
+        bar,
         names.into(),
         crate::form::buttons([
             action(
@@ -332,6 +365,14 @@ pub fn view<'a>(compare: &'a Compare, ctx: Ctx<'a>) -> Option<Element<'a, Messag
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_arrows_move_the_split_up_to_its_ends() {
+        assert_eq!(split_steps(500), (Some(450), Some(550)));
+        assert_eq!(split_steps(0), (None, Some(50)));
+        assert_eq!(split_steps(20).0, Some(0));
+        assert_eq!(split_steps(WHOLE), (Some(950), None));
+    }
 
     #[test]
     fn the_box_keeps_the_first_pictures_shape() {

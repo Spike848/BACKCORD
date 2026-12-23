@@ -88,9 +88,11 @@ pub(crate) async fn save(
 ) -> Result<(), Failed> {
     if local(source) {
         let content = content(client, source, usize::MAX).await?;
-        return tokio::fs::write(path, content)
+        tokio::fs::write(path, content)
             .await
-            .map_err(|_| Failed::Write);
+            .map_err(|_| Failed::Write)?;
+        crate::saved_files::mark(path);
+        return Ok(());
     }
     let folder = path.parent().unwrap_or(Path::new("."));
     let mut downloaded = tempfile::NamedTempFile::new_in(folder).map_err(|_| Failed::Write)?;
@@ -113,6 +115,7 @@ pub(crate) async fn save(
             }
         };
         file.persist(&path).map_err(|_| Failed::Write)?;
+        crate::saved_files::mark(&path);
         Ok(())
     })
     .await

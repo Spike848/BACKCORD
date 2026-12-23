@@ -884,11 +884,15 @@ fn chip<'a>(ctx: Ctx<'a>, chosen: &Chosen, remove: Message) -> Element<'a, Messa
         _ => {}
     }
     line = line.push(
-        text(chosen.label.clone())
-            .size(14)
-            .font(MEDIUM)
-            .color(theme.text)
-            .wrapping(text::Wrapping::None),
+        container(
+            crate::elide::elide(chosen.label.clone())
+                .size(14)
+                .font(MEDIUM)
+                .color(theme.text)
+                // The x after it.
+                .reserve(20.0),
+        )
+        .width(Length::Shrink),
     );
     line = line.push(
         iced::widget::tooltip(
@@ -917,15 +921,23 @@ fn option_face<'a>(ctx: Ctx<'a>, face: &Face) -> Element<'a, Message> {
             avatar,
         } => row![
             ctx.avatar(avatar.as_deref(), name, 20.0, 10.0, 1.0),
-            text(name.clone()).size(16).font(MEDIUM).color(theme.text),
-            text(username.clone()).size(14).color(theme.muted),
+            crate::elide::elide(name.clone())
+                .size(16)
+                .font(MEDIUM)
+                .color(theme.text),
+            crate::elide::elide(username.clone())
+                .size(14)
+                .color(theme.muted),
         ]
         .spacing(8)
         .align_y(Alignment::Center)
         .into(),
         Face::Channel { icon, name } => row![
             ctx.look.glyph(*icon, 16, theme.secondary),
-            text(name.clone()).size(16).font(MEDIUM).color(theme.text),
+            crate::elide::elide(name.clone())
+                .size(16)
+                .font(MEDIUM)
+                .color(theme.text),
         ]
         .spacing(8)
         .align_y(Alignment::Center)

@@ -62,12 +62,13 @@ impl Application {
             return vec![];
         }
         let everyone = discord::parse_server(&server) == Some(role.as_str());
-        self.close_server_settings();
+        let mut effects = self.close_server_settings();
         self.state.view_as = Some(ViewAs {
             server,
             roles: if everyone { vec![] } else { vec![role] },
         });
-        self.show_viewed()
+        effects.extend(self.show_viewed());
+        effects
     }
 
     /// Stops viewing the server as roles and goes back to Roles in its

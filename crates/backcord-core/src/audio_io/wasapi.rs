@@ -93,25 +93,19 @@ pub fn raise_priority(priority: super::Priority) -> Result<&'static str, String>
     })
 }
 
-/// Opts this process out of power throttling and asks for a 1 ms timer, or
-/// gives both back to the system. Windows 11 may run a process whose window
-/// is minimized or hidden at EcoQoS, on efficient cores at a low clock, and
+/// Opts this process out of power throttling, or gives that back to the
+/// system. Windows 11 may run a process that isn't in front, minimized or
+/// hidden above all, at EcoQoS, on efficient cores at a low clock, and
 /// ignores its timer resolution, unless it opts out
 /// (`PROCESS_POWER_THROTTLING_EXECUTION_SPEED` and
-/// `PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION`, both cleared). With
-/// the 1 ms timer, a call's 20 ms ticks come on time rather than on the
-/// default 15.6 ms clock. Windows before 10's 1709 update doesn't know the
-/// setting, and keeps only the timer.
+/// `PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION`, both cleared).
+/// Windows before 10's 1709 update doesn't know the setting.
 #[cfg(feature = "discord")]
 pub fn full_speed(on: bool) {
-    use windows::Win32::{
-        Media::{timeBeginPeriod, timeEndPeriod},
-        System::Threading::{
-            GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-            PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
-            PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_STATE,
-            ProcessPowerThrottling, SetProcessInformation,
-        },
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+        PROCESS_POWER_THROTTLING_STATE, ProcessPowerThrottling, SetProcessInformation,
     };
     let state = PROCESS_POWER_THROTTLING_STATE {
         Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
@@ -139,6 +133,13 @@ pub fn full_speed(on: bool) {
     if let Err(error) = set {
         tracing::debug!(%error, "Windows keeps its power throttling for BACKCORD");
     }
+}
+
+/// Asks for a 1 ms timer, with which a call's 20 ms ticks come on time
+/// rather than on the default 15.6 ms clock, or gives it back.
+#[cfg(feature = "discord")]
+pub fn fine_timer(on: bool) {
+    use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
     // SAFETY: plain calls, each timeBeginPeriod balanced by a timeEndPeriod.
     unsafe {
         if on {
@@ -790,7 +791,7 @@ pub fn system_mute(id: Option<&str>) -> Option<super::SystemMute> {
 }
 
 #[cfg(feature = "discord")]
-pub use others::{others, playing_apps};
+pub use others::{AppVolumes, others, playing_apps};
 
 /// Other applications' sound, through process loopback, from Windows 10's
 /// 2004 update on: one stream of everything the system plays but BACKCORD's own
@@ -821,7 +822,8 @@ mod others {
                 AudioSessionStateExpired, IActivateAudioInterfaceAsyncOperation,
                 IActivateAudioInterfaceCompletionHandler,
                 IActivateAudioInterfaceCompletionHandler_Impl, IAudioSessionControl2,
-                IAudioSessionManager2, PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+                IAudioSessionManager2, ISimpleAudioVolume,
+                PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
                 PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
                 VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, eCommunications,
             },
@@ -889,23 +891,7 @@ mod others {
         }
         // The one application chosen, with the processes it started.
         if let Some(app) = crate::volume::stream_app() {
-            let processes = processes();
-            let named = |process: &u32| {
-                processes
-                    .get(process)
-                    .is_some_and(|(_, name)| name.eq_ignore_ascii_case(&app))
-            };
-            let Some(process) = processes
-                .iter()
-                .filter(|(process, (parent, _))| named(process) && !named(parent))
-                .map(|(&process, _)| process)
-                .min()
-            else {
-                anyhow::bail!("{app} isn't running");
-            };
-            tracing::debug!(app, process, "hearing the chosen application");
-            return capture(0, process, true, heard, stop)
-                .context("Windows won't share the application's sound");
+            return follow_app(app, heard, stop);
         }
         let own = backcord_process();
         let (opened, opening) = mpsc::channel();
@@ -959,6 +945,74 @@ mod others {
                 Err(anyhow!("could not hear other applications"))
             }
         }
+    }
+
+    /// Hears `app` alone, with the processes it started, until `stop`:
+    /// from when it runs, and again when it's started again.
+    fn follow_app(app: String, heard: Shared, stop: Arc<AtomicBool>) -> Result<JoinHandle<()>> {
+        std::thread::Builder::new()
+            .name("backcord-stream-app".into())
+            .spawn(move || {
+                com();
+                let mut hearing: Option<(u32, Arc<AtomicBool>, JoinHandle<()>)> = None;
+                // A process that couldn't be heard isn't tried every second.
+                let mut refused = None;
+                while !stop.load(Ordering::Relaxed) {
+                    let running = app_processes(&app);
+                    let gone = hearing.as_ref().is_some_and(|(process, _, thread)| {
+                        !running.contains(process) || thread.is_finished()
+                    });
+                    if gone && let Some((_, stopping, thread)) = hearing.take() {
+                        stopping.store(true, Ordering::Relaxed);
+                        let _ = thread.join();
+                    }
+                    if hearing.is_none()
+                        && let Some(&process) = running.first()
+                        && refused != Some(process)
+                    {
+                        tracing::debug!(app, process, "hearing the chosen application");
+                        let stopping = Arc::new(AtomicBool::new(false));
+                        match capture(0, process, true, heard.clone(), stopping.clone()) {
+                            Ok(thread) => hearing = Some((process, stopping, thread)),
+                            Err(error) => {
+                                refused = Some(process);
+                                tracing::warn!(
+                                    error = format!("{error:#}"),
+                                    "Windows won't share the application's sound"
+                                );
+                            }
+                        }
+                    }
+                    let mut waited = Duration::ZERO;
+                    while waited < FOLLOW && !stop.load(Ordering::Relaxed) {
+                        std::thread::sleep(Duration::from_millis(STOP_CHECK_MS as u64));
+                        waited += Duration::from_millis(STOP_CHECK_MS as u64);
+                    }
+                }
+                if let Some((_, stopping, thread)) = hearing {
+                    stopping.store(true, Ordering::Relaxed);
+                    let _ = thread.join();
+                }
+            })
+            .context("could not start hearing other applications")
+    }
+
+    /// The running processes named `app` that none of the same name
+    /// started, the lowest first.
+    fn app_processes(app: &str) -> Vec<u32> {
+        let processes = processes();
+        let named = |process: &u32| {
+            processes
+                .get(process)
+                .is_some_and(|(_, name)| name.eq_ignore_ascii_case(app))
+        };
+        let mut found: Vec<u32> = processes
+            .iter()
+            .filter(|(process, (parent, _))| named(process) && !named(parent))
+            .map(|(&process, _)| process)
+            .collect();
+        found.sort_unstable();
+        found
     }
 
     /// Which processes the stream hears.
@@ -1269,34 +1323,346 @@ mod others {
             for device in endpoints(&enumerator, eRender)? {
                 let feeds = !endpoint_id(&device).is_some_and(|id| defaults.contains(&id))
                     && adapter(&device).is_some_and(|adapter| recording.contains(&adapter));
-                let Ok(manager) = device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else {
+                playing.extend(
+                    sessions(&device)
+                        .into_iter()
+                        .map(|(process, _)| (process, feeds)),
+                );
+            }
+            Ok(playing)
+        }
+    }
+
+    /// The sessions applications play in on `device`, BACKCORD's own among
+    /// them, each with its process; Windows' own sounds are left out.
+    fn sessions(device: &IMMDevice) -> Vec<(u32, IAudioSessionControl2)> {
+        let mut found = Vec::new();
+        // SAFETY: plain COM calls on this thread's apartment.
+        unsafe {
+            let Ok(manager) = device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else {
+                return found;
+            };
+            let Ok(sessions) = manager.GetSessionEnumerator() else {
+                return found;
+            };
+            for index in 0..sessions.GetCount().unwrap_or(0) {
+                let Ok(session) = sessions.GetSession(index) else {
                     continue;
                 };
-                let Ok(sessions) = manager.GetSessionEnumerator() else {
+                if session
+                    .GetState()
+                    .is_ok_and(|state| state == AudioSessionStateExpired)
+                {
+                    continue;
+                }
+                let Ok(session) = session.cast::<IAudioSessionControl2>() else {
                     continue;
                 };
-                for index in 0..sessions.GetCount().unwrap_or(0) {
-                    let Ok(session) = sessions.GetSession(index) else {
-                        continue;
-                    };
-                    if session
-                        .GetState()
-                        .is_ok_and(|state| state == AudioSessionStateExpired)
+                if session.IsSystemSoundsSession() == S_OK {
+                    continue;
+                }
+                if let Ok(process) = session.GetProcessId()
+                    && process != 0
+                {
+                    found.push((process, session));
+                }
+            }
+        }
+        found
+    }
+
+    /// A session's names: its own, and its application's on the device,
+    /// under which Windows keeps the volume.
+    fn session_names(session: &IAudioSessionControl2) -> Option<(String, String)> {
+        // SAFETY: both lend strings the caller frees.
+        unsafe {
+            let taken = |name: windows::core::PWSTR| {
+                let text = name.to_string().ok();
+                windows::Win32::System::Com::CoTaskMemFree(Some(name.0 as *const _));
+                text
+            };
+            Some((
+                taken(session.GetSessionInstanceIdentifier().ok()?)?,
+                taken(session.GetSessionIdentifier().ok()?)?,
+            ))
+        }
+    }
+
+    /// Other applications' volumes in Windows' mixer, turned down together
+    /// ([`crate::attenuation`]) and put back when dropped.
+    pub struct AppVolumes {
+        own: u32,
+        speaker: Option<String>,
+        /// The gain they're at.
+        gain: f32,
+        apps: Vec<AppVolume>,
+        /// Those that ended while they were low, for when they play again.
+        left: Vec<crate::attenuation::Lowered>,
+    }
+
+    struct AppVolume {
+        instance: String,
+        name: String,
+        /// Its program, as Settings lists it.
+        program: String,
+        session: IAudioSessionControl2,
+        volume: ISimpleAudioVolume,
+        /// Its volume as it was, as last set here, and the lowest it was set.
+        original: f32,
+        set: f32,
+        low: f32,
+        /// Someone put it where it is while it was down: it stays there.
+        by_hand: bool,
+    }
+
+    impl AppVolume {
+        /// It ended. Windows keeps its volume as it was left for its next
+        /// start.
+        fn ended(&self) -> bool {
+            // SAFETY: a plain COM call.
+            unsafe { self.session.GetState() }
+                .map_or(true, |state| state == AudioSessionStateExpired)
+        }
+
+        fn lowered(&self) -> crate::attenuation::Lowered {
+            crate::attenuation::Lowered {
+                session: self.name.clone(),
+                original: self.original,
+                lowest: self.low,
+            }
+        }
+    }
+
+    impl AppVolumes {
+        /// Those playing on the default device, and on `speaker`, a device
+        /// id, once [`Self::look`] finds them; `left` ended low before.
+        pub fn new(speaker: Option<String>, left: Vec<crate::attenuation::Lowered>) -> Self {
+            com();
+            Self {
+                own: backcord_process(),
+                speaker,
+                gain: 1.0,
+                apps: Vec::new(),
+                left,
+            }
+        }
+
+        /// The gain they were last set to.
+        pub fn gain(&self) -> f32 {
+            self.gain
+        }
+
+        /// Lets go of those that ended, noting the ones still low.
+        fn forget_ended(&mut self) {
+            let left = &mut self.left;
+            self.apps.retain(|app| {
+                let ended = app.ended();
+                if ended && !app.by_hand && app.low < app.original - 0.01 {
+                    crate::attenuation::note_left(left, app.lowered());
+                }
+                !ended
+            });
+        }
+
+        /// Finds the applications that started playing since. Mixers are
+        /// left alone, as BACKCORD's own sound plays through them.
+        pub fn look(&mut self) {
+            self.forget_ended();
+            // One Settings leaves alone from now on plays as it did.
+            self.apps.retain(|app| {
+                let spared = crate::attenuation::spares(&app.program);
+                if spared && !app.by_hand {
+                    // SAFETY: a plain COM call.
+                    let _ = unsafe { app.volume.SetMasterVolume(app.original, std::ptr::null()) };
+                }
+                !spared
+            });
+            let processes = processes();
+            let mut seen = HashSet::new();
+            for id in [None, self.speaker.as_deref()] {
+                let Ok(found) = device(id, eRender) else {
+                    continue;
+                };
+                if !seen.insert(endpoint_id(&found)) {
+                    continue;
+                }
+                for (process, session) in sessions(&found) {
+                    if ancestry(&processes, process).any(|up| up == self.own)
+                        || processes
+                            .get(&process)
+                            .is_some_and(|(_, name)| is_mixer(name))
                     {
                         continue;
                     }
-                    let Ok(session) = session.cast::<IAudioSessionControl2>() else {
-                        continue;
-                    };
-                    if session.IsSystemSoundsSession() == S_OK {
+                    let program = processes
+                        .get(&process)
+                        .map(|(_, name)| name.clone())
+                        .unwrap_or_default();
+                    if crate::attenuation::spares(&program) {
                         continue;
                     }
-                    if let Ok(process) = session.GetProcessId() {
-                        playing.push((process, feeds));
+                    let Some((instance, name)) = session_names(&session) else {
+                        continue;
+                    };
+                    if self.apps.iter().any(|app| app.instance == instance) {
+                        continue;
+                    }
+                    let Ok(volume) = session.cast::<ISimpleAudioVolume>() else {
+                        continue;
+                    };
+                    // SAFETY: a plain COM call.
+                    let Ok(now) = (unsafe { volume.GetMasterVolume() }) else {
+                        continue;
+                    };
+                    // Windows starts a session at its application's volume,
+                    // which is low when another of its sessions is down, or
+                    // was as it ended: that isn't its own.
+                    let low = self
+                        .apps
+                        .iter()
+                        .filter(|app| app.name == name)
+                        .map(AppVolume::lowered)
+                        .find(|lowered| lowered.left_at(now).is_some())
+                        .or_else(|| crate::attenuation::found(&mut self.left, &name, now));
+                    let (original, low) =
+                        low.map_or((now, now), |lowered| (lowered.original, lowered.lowest));
+                    self.apps.push(AppVolume {
+                        instance,
+                        name,
+                        program,
+                        session,
+                        volume,
+                        original,
+                        set: now,
+                        low,
+                        by_hand: false,
+                    });
+                }
+            }
+        }
+
+        /// Plays them at `gain` of their own volumes. One moved by hand
+        /// meanwhile keeps where it was put.
+        pub fn set(&mut self, gain: f32) {
+            for app in &mut self.apps {
+                // SAFETY: plain COM calls; an application that ended may fail
+                // them, and is put back once it plays again.
+                unsafe {
+                    let Ok(now) = app.volume.GetMasterVolume() else {
+                        continue;
+                    };
+                    if (now - app.set).abs() > 0.02 {
+                        let (original, by_hand) = crate::attenuation::moved(now, self.gain);
+                        app.original = original;
+                        app.by_hand |= by_hand;
+                        app.set = now;
+                    }
+                    if app.by_hand {
+                        app.original = now;
+                        app.low = now;
+                        continue;
+                    }
+                    let next = (app.original * gain).clamp(0.0, 1.0);
+                    if app.volume.SetMasterVolume(next, std::ptr::null()).is_ok() {
+                        app.set = next;
+                        app.low = app.low.min(next);
                     }
                 }
             }
-            Ok(playing)
+            self.gain = gain;
+        }
+
+        /// Puts them back, and gives those that ended before they could be.
+        pub fn finish(mut self) -> Vec<crate::attenuation::Lowered> {
+            self.set(1.0);
+            self.forget_ended();
+            std::mem::take(&mut self.left)
+        }
+
+        /// What's to be put back if this run is killed, the applications
+        /// going down to `lowest` of their volumes.
+        pub fn lowered(&self, lowest: f32) -> Vec<crate::attenuation::Lowered> {
+            self.apps
+                .iter()
+                .map(|app| crate::attenuation::Lowered {
+                    lowest: if app.by_hand {
+                        app.low
+                    } else {
+                        app.low.min(app.original * lowest)
+                    },
+                    ..app.lowered()
+                })
+                .chain(self.left.iter().cloned())
+                .collect()
+        }
+
+        /// The processes of the BACKCORDs running now.
+        pub fn backcords() -> HashSet<u32> {
+            processes()
+                .into_iter()
+                .filter(|(_, (_, name))| name.to_lowercase().starts_with("backcord"))
+                .map(|(process, _)| process)
+                .collect()
+        }
+
+        /// Puts back what a run before this one left turned down, where
+        /// it's still as low as it was left: how many it put back, and those
+        /// whose applications don't play now.
+        pub fn put_back(
+            left: &[crate::attenuation::Lowered],
+        ) -> (usize, Vec<crate::attenuation::Lowered>) {
+            com();
+            let mut back = 0;
+            let mut played = HashSet::new();
+            // SAFETY: plain COM calls on this thread's apartment.
+            let devices = unsafe {
+                CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+            }
+            .map_err(anyhow::Error::from)
+            .and_then(|enumerator| endpoints(&enumerator, eRender))
+            .unwrap_or_default();
+            for (_, session) in devices.iter().flat_map(sessions) {
+                let Some((_, name)) = session_names(&session) else {
+                    continue;
+                };
+                let Ok(volume) = session.cast::<ISimpleAudioVolume>() else {
+                    continue;
+                };
+                // SAFETY: plain COM calls.
+                unsafe {
+                    let Ok(now) = volume.GetMasterVolume() else {
+                        continue;
+                    };
+                    let original = left
+                        .iter()
+                        .filter(|lowered| lowered.session == name)
+                        .find_map(|lowered| lowered.left_at(now));
+                    match original {
+                        Some(original) => {
+                            if volume.SetMasterVolume(original, std::ptr::null()).is_ok() {
+                                back += 1;
+                                played.insert(name);
+                            }
+                        }
+                        // As it was, or moved by hand since.
+                        None => {
+                            played.insert(name);
+                        }
+                    }
+                }
+            }
+            let waiting = left
+                .iter()
+                .filter(|lowered| !played.contains(&lowered.session))
+                .cloned()
+                .collect();
+            (back, waiting)
+        }
+    }
+
+    impl Drop for AppVolumes {
+        fn drop(&mut self) {
+            self.set(1.0);
         }
     }
 

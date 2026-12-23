@@ -127,6 +127,73 @@ fn open_in_new_window_is_in_a_conversations_menu_with_the_plugin_on() {
     assert_eq!(asked().len(), 1);
 }
 
+/// App Lock's Lock Now and its password go to the chat windows, and one
+/// that hears it locks with a title that names nobody.
+#[test]
+fn app_lock_locks_and_opens_the_chat_windows_with_the_main_one() {
+    use crate::app_lock::Event as Lock;
+    let (mut app, _folder) = preview();
+    app.layout.prefs.chatwin = Some(true);
+    let [(room, _), _] = channels(&app);
+    let _ = app.update(Message::ChatWin(Event::Open(room.clone())));
+    app.layout.prefs.app_lock = Some(true);
+    let hash = backcord_core::security::lock_hash("open sesame").expect("a hash");
+    app.layout.prefs.app_lock_password_hash = Some(hash.clone());
+    chatwin::TOLD.with_borrow_mut(Vec::clear);
+    let _ = app.update(Message::AppLock(Lock::LockNow));
+    let _ = app.update(Message::AppLock(Lock::Typed("open sesame".into())));
+    let _ = app.update(Message::AppLock(Lock::Unlock));
+    let after = crate::app_lock::AFTER_DEFAULT;
+    chatwin::TOLD.with_borrow(|told| {
+        assert_eq!(*told, [format!("lock {after} {hash}"), "unlock".to_owned()]);
+    });
+    // The chat window's side, with no App Lock in its own settings.
+    chatwin::set_child(Some(&room));
+    app.layout.prefs.app_lock = None;
+    app.layout.prefs.app_lock_password_hash = None;
+    let _ = app.update(Message::ChatWin(Event::Lock {
+        idle: false,
+        after,
+        hash,
+    }));
+    assert!(app.lock.locked);
+    assert_eq!(app.title(iced::window::Id::unique()), "BACKCORD");
+    let _ = app.update(Message::ChatWin(Event::Unlock));
+    assert!(!app.lock.locked);
+    chatwin::set_child(None);
+}
+
+/// A chat window is the account's the main window was on as it opened: it
+/// closes once that one is on another, and isn't opened again for it.
+#[test]
+fn the_chat_windows_close_as_the_main_window_changes_account() {
+    let (mut app, folder) = preview();
+    app.layout.prefs.chatwin = Some(true);
+    app.client.app.state.discord_user = Some("1".into());
+    let _ = chatwin::sync(&app);
+    let [(room, _), _] = channels(&app);
+    let _ = app.update(Message::ChatWin(Event::Open(room.clone())));
+    chatwin::TOLD.with_borrow_mut(Vec::clear);
+    // Signing in again to the same account leaves them.
+    for user in [None, Some("1".to_owned())] {
+        app.client.app.state.discord_user = user;
+        let _ = chatwin::sync(&app);
+    }
+    assert!(chatwin::TOLD.with_borrow(Vec::is_empty));
+    assert_eq!(
+        chatwin::read_kept(folder.path()).open,
+        std::slice::from_ref(&room)
+    );
+    app.client.app.state.discord_user = Some("2".into());
+    let _ = chatwin::sync(&app);
+    chatwin::TOLD.with_borrow(|told| assert_eq!(*told, ["close"]));
+    assert!(chatwin::read_kept(folder.path()).open.is_empty());
+    // Asked for again, it opens anew, as this account's.
+    let before = asked().len();
+    let _ = app.update(Message::ChatWin(Event::Open(room)));
+    assert_eq!(asked().len(), before + 1);
+}
+
 #[test]
 fn ctrl_shift_click_and_shift_middle_click_open_a_chat_window() {
     let (mut app, _folder) = preview();

@@ -609,6 +609,7 @@ async fn a_voice_channel_made_and_deleted_shows_and_goes_at_once() {
                 name: "Dave's Channel".into(),
                 ..Default::default()
             },
+            &[],
         )
         .await
         .unwrap();

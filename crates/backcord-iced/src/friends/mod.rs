@@ -47,6 +47,8 @@ const NONE_SHOWN: f32 = 40.0;
 /// The search field's and the add dialog's field's ids.
 pub const SEARCH: &str = "friend-search";
 pub const ADD_FIELD: &str = "add-friend";
+/// The narrowest conversation whose header names the screen beside its tabs.
+const NAMED: f32 = 600.0;
 /// The add dialog's width.
 const ADD_WIDTH: f32 = 460.0;
 /// The friends list's id, which a switch of tab scrolls back to its top.
@@ -82,7 +84,7 @@ pub struct Friends {
 pub enum Event {
     All(bool),
     Filter(String),
-    Scrolled(Scroll),
+    Scrolled(iced::widget::scrollable::Viewport),
     /// Their DM, from the row or its button.
     Message(String),
     /// Their menu, by a right click on their row.
@@ -97,6 +99,11 @@ pub enum Event {
     DismissNote,
     /// Its link: the settings, where the blocked and ignored are.
     Settings,
+    /// Someone Discord suggests: a request sent, or the suggestion
+    /// dismissed; and the suggestions asked for again.
+    AddSuggested(String),
+    DismissSuggested(String),
+    Suggestions,
     AddName(String),
     Send,
     CloseAdd,
@@ -136,9 +143,18 @@ pub fn dm_screen(app: &App) -> Option<DmScreen> {
         .flatten()
 }
 
+/// The friends list opens in place of the requests, whose header has its
+/// tabs too.
+fn show_friends(app: &mut App) {
+    if dm_screen(app) == Some(DmScreen::Requests) {
+        app.client.dispatch(Action::OpenDmScreen(DmScreen::Friends));
+    }
+}
+
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::All(all) => {
+            show_friends(app);
             // A tab shows its list in place of the Add Friend page.
             if app.client.state().add_friend.is_some() {
                 app.client.dispatch(Action::CloseAddFriend);
@@ -153,6 +169,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                         y: Some(0.0),
                     },
                 ),
+                app.sync(),
                 app.ask(),
             ]);
         }
@@ -172,8 +189,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 app.ask(),
             ]);
         }
-        Event::Scrolled(scroll) => {
-            app.friends.scroll = Some(scroll);
+        Event::Scrolled(viewport) => {
+            app.friends.scroll = Some(Scroll::of(viewport));
             return app.ask();
         }
         Event::Message(user) => app.client.dispatch(Action::MessagePerson(user)),
@@ -188,6 +205,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Accept(user) => app.client.dispatch(Action::Befriend(user)),
         Event::Remove(user) => app.client.dispatch(Action::RemoveFriendRequest(user)),
+        Event::AddSuggested(user) => app
+            .client
+            .dispatch(Action::AnswerSuggestion { user, add: true }),
+        Event::DismissSuggested(user) => app
+            .client
+            .dispatch(Action::AnswerSuggestion { user, add: false }),
+        Event::Suggestions => app.client.dispatch(Action::LoadFriendSuggestions),
         Event::Open(room) => {
             return app.update(Message::Side(crate::sidebar::Event::Select(room)));
         }
@@ -196,6 +220,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return app.ask();
         }
         Event::OpenAdd => {
+            show_friends(app);
             app.client.dispatch(Action::OpenAddFriend);
             app.friends.add_name.clear();
             app.friends.add_sent = false;
@@ -523,19 +548,30 @@ pub fn friends_pictures(app: &App) -> Vec<String> {
                     continue;
                 };
                 urls.extend(friend.avatar.clone());
-                // The decoration's still, and the animated one it plays
-                // while the friend is pointed at.
-                if let Some(still) = cosmetics.decoration(friend.decoration.as_deref()) {
-                    urls.push(crate::looks::animated_url(still));
-                    urls.push(still.to_owned());
-                }
+                let decoration = cosmetics.decoration(friend.decoration.as_deref());
+                urls.extend(decoration.map(str::to_owned));
+                // Their status's custom emoji, which nothing else asks for.
+                urls.extend(Status::of(friend.activity.as_deref()).emoji);
             }
             urls.extend(crate::active_now::active_now_pictures(app));
+            // Those suggested on the Add Friend page.
+            if let Some(page) = app.client.state().add_friend.as_ref()
+                && let Some(Ok(people)) = &page.suggestions.people
+            {
+                urls.extend(people.iter().map(|person| person.avatar.clone()));
+            }
         }
         Some(DmScreen::Requests) => {
             let rows = request_rows(app.client.state(), false);
             for request in rows.incoming.iter().chain(&rows.sent).chain(&rows.spam) {
                 urls.extend(request.avatar.map(str::to_owned));
+                urls.extend(
+                    request
+                        .message
+                        .iter()
+                        .flat_map(|message| &message.emoji)
+                        .map(|emoji| emoji.picture.clone()),
+                );
             }
         }
         Some(DmScreen::Shop) => urls.extend(crate::shop::pictures(app.ctx())),
@@ -572,8 +608,9 @@ pub fn add_page(ctx: crate::ctx::Ctx<'_>) -> bool {
 }
 
 /// The header over the friends list or the requests: the screen's icon
-/// and name, and on the friends list its tabs, Add Friend and the button
-/// for a new group DM.
+/// and name (the icon alone where the conversation is narrow), the tabs,
+/// Pending with how many wait for an answer, Add Friend and the button for
+/// a new group DM.
 pub fn friends_header<'a>(ctx: crate::ctx::Ctx<'a>, screen: DmScreen) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let (icon, name) = match screen {
@@ -582,16 +619,22 @@ pub fn friends_header<'a>(ctx: crate::ctx::Ctx<'a>, screen: DmScreen) -> Element
         DmScreen::Shop => (Icon::Shop, backcord_iced_kit::i18n::tr("Shop")),
         DmScreen::Apps => (Icon::Explore, backcord_iced_kit::i18n::tr("App Directory")),
     };
-    let mut head = row![
-        ctx.look.glyph(icon, 22, theme.channel_read),
-        text(name)
-            .size(16)
-            .font(SEMIBOLD)
-            .color(theme.channel_white)
-    ]
-    .spacing(10)
-    .align_y(Alignment::Center);
-    if screen == DmScreen::Friends {
+    let mut head = row![ctx.look.glyph(icon, 22, theme.channel_read)]
+        .spacing(10)
+        .align_y(Alignment::Center);
+    let tabs = matches!(screen, DmScreen::Friends | DmScreen::Requests);
+    let room = ctx.look.window.width - crate::conversation::navigation(ctx.layout);
+    if !tabs || room >= NAMED {
+        head = head.push(
+            text(name)
+                .size(16)
+                .font(SEMIBOLD)
+                .color(theme.channel_white)
+                .wrapping(iced::widget::text::Wrapping::None),
+        );
+    }
+    if tabs {
+        let pending = screen == DmScreen::Requests;
         let all = ctx.friends.all;
         let page = add_page(ctx);
         // The tabs sit 16 px apart, 6 px more than the header's spacing.
@@ -601,22 +644,25 @@ pub fn friends_header<'a>(ctx: crate::ctx::Ctx<'a>, screen: DmScreen) -> Element
             .push(apart(header_tab(
                 ctx,
                 backcord_iced_kit::i18n::tr("Online"),
-                !all && !page,
+                !all && !page && !pending,
                 false,
+                0,
                 Some(Message::Friends(Event::All(false))),
             )))
             .push(apart(header_tab(
                 ctx,
                 backcord_iced_kit::i18n::tr("All"),
-                all && !page,
+                all && !page && !pending,
                 false,
+                0,
                 Some(Message::Friends(Event::All(true))),
             )))
             .push(apart(header_tab(
                 ctx,
                 backcord_iced_kit::i18n::tr("Pending"),
+                pending,
                 false,
-                false,
+                waiting(ctx.state),
                 Some(Message::Side(crate::sidebar::Event::Requests)),
             )));
         head = if page {
@@ -625,6 +671,7 @@ pub fn friends_header<'a>(ctx: crate::ctx::Ctx<'a>, screen: DmScreen) -> Element
                 backcord_iced_kit::i18n::tr("Add Friend"),
                 true,
                 true,
+                0,
                 None,
             ))
         } else {
@@ -695,20 +742,38 @@ pub fn friends_header<'a>(ctx: crate::ctx::Ctx<'a>, screen: DmScreen) -> Element
 }
 
 /// A tab in the friends header: 32 px tall, the chosen one a step lighter
-/// (the Add Friend page's tab a pill tinted with the accent).
+/// (the Add Friend page's tab a pill tinted with the accent), with the
+/// `count` waiting there after its name.
 fn header_tab<'a>(
     ctx: crate::ctx::Ctx<'a>,
     label: &'static str,
     chosen: bool,
     brand: bool,
+    count: usize,
     message: Option<Message>,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let (text_ink, secondary, accent, hover) =
         (theme.text, theme.secondary, theme.accent, theme.hover);
     let chosen_ground = theme.active;
+    let mut face = row![
+        text(label)
+            .size(16)
+            .font(MEDIUM)
+            .wrapping(iced::widget::text::Wrapping::None)
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    if count > 0 {
+        face = face.push(controls::count_pill(
+            theme,
+            &controls::count_badge(count as u64),
+            controls::ROW_COUNT,
+            None,
+        ));
+    }
     button(
-        container(text(label).size(16).font(MEDIUM))
+        container(face)
             .padding([0, 12])
             .height(32)
             .align_y(Alignment::Center),
@@ -878,11 +943,17 @@ fn friends_list<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             container(text(words).size(14).color(theme.secondary)).padding([0, 8]),
         );
     }
-    let list = scroll_view(rows)
-        .id(iced::widget::Id::new(LIST))
-        .on_scroll(|viewport| Message::Friends(Event::Scrolled(Scroll::of(viewport))))
-        .height(Length::Fill)
-        .style(scrollbar(theme));
+    let list = crate::widgets::Settle::new(
+        scroll_view(rows)
+            .id(iced::widget::Id::new(LIST))
+            .on_scroll(|viewport| Message::Friends(Event::Scrolled(viewport)))
+            .height(Length::Fill)
+            .style(scrollbar(theme)),
+        |message| match message {
+            Message::Friends(Event::Scrolled(viewport)) => Some(viewport),
+            _ => None,
+        },
+    );
     page.push(list).into()
 }
 
@@ -1050,7 +1121,10 @@ fn add_friend_page<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     };
     let sending = dialog_state.sending;
     let name = &ctx.friends.add_name;
-    let ready = !sending && !name.is_empty();
+    // Spaces alone send nothing, nor a friend link while one is being taken.
+    let ready = !sending
+        && !name.trim().is_empty()
+        && !(ctx.friends.link_busy && backcord_core::friend_link::code_in(name).is_some());
     let (ink, hint, selection) = (theme.text, theme.muted, theme.selection);
     let mut input = iced::widget::text_input(backcord_iced_kit::i18n::tr("Enter a username"), name)
         .id(iced::widget::Id::new(ADD_FIELD))
@@ -1125,12 +1199,12 @@ fn add_friend_page<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             ..
         } => (
             backcord_iced_kit::i18n::t(format!("Sent {name} a friend request.")),
-            theme.live,
+            crate::style::good(theme),
         ),
         AddFriend {
             outcome: Some(Err(error)),
             ..
-        } => (backcord_iced_kit::i18n::t(error), theme.danger),
+        } => (backcord_iced_kit::i18n::t(error), theme.danger_text),
         _ => (String::new(), theme.muted),
     };
     if !note.is_empty() {
@@ -1143,20 +1217,166 @@ fn add_friend_page<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                     "You and {name} are friends now."
                 )))
                 .size(14)
-                .color(theme.live),
+                .color(crate::style::good(theme)),
             );
         }
         Some(Err(error)) => {
             page = page.push(
                 text(backcord_iced_kit::i18n::t(error))
                     .size(14)
-                    .color(theme.danger),
+                    .color(theme.danger_text),
             );
         }
         None => {}
     }
-    page = page.push(Space::new().height(24)).push(friend_link(ctx));
-    page.height(Length::Fill).into()
+    page = page
+        .push(Space::new().height(24))
+        .push(friend_link(ctx))
+        .push(Space::new().height(24))
+        .push(suggestions(ctx, &dialog_state.suggestions));
+    // It scrolls where the suggestions are longer than the window.
+    scroll_view(page.width(Length::Fill))
+        .height(Length::Fill)
+        .style(scrollbar(theme))
+        .into()
+}
+
+/// Whom Discord suggests as friends, under Add Friend: each added with a
+/// request or dismissed.
+fn suggestions<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    suggestions: &'a backcord_core::application::FriendSuggestions,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let tr = backcord_iced_kit::i18n::tr;
+    let note = |words: &'static str| text(words).size(14).color(theme.muted);
+    let mut part = column![
+        text(tr("PEOPLE YOU MAY KNOW"))
+            .size(12)
+            .font(BOLD)
+            .color(theme.muted)
+    ]
+    .spacing(6);
+    if let Some(error) = &suggestions.error {
+        part = part.push(
+            text(backcord_iced_kit::i18n::t(error))
+                .size(14)
+                .color(theme.danger_text),
+        );
+    }
+    let people = match &suggestions.people {
+        None => {
+            return part
+                .push(crate::form::coming(theme, tr("Loading...")))
+                .into();
+        }
+        Some(Err(error)) => {
+            return part
+                .push(
+                    text(backcord_iced_kit::i18n::t(error))
+                        .size(14)
+                        .color(theme.danger_text),
+                )
+                .push(
+                    action(
+                        theme,
+                        tr("Try Again"),
+                        Kind::Plain,
+                        Some(Message::Friends(Event::Suggestions)),
+                    )
+                    .small(),
+                )
+                .into();
+        }
+        Some(Ok(people)) => people,
+    };
+    let mut shown = suggested(ctx.state, people).peekable();
+    if shown.peek().is_none() {
+        return part
+            .push(note(tr("Discord has no one to suggest right now.")))
+            .into();
+    }
+    for person in shown {
+        let busy = suggestions.busy.contains(&person.id);
+        part = part.push(suggestion_row(ctx, person, busy));
+    }
+    part.push(Space::new().height(20)).into()
+}
+
+/// The people suggested who aren't friends, blocked or asked already, which
+/// may have changed since the list came.
+fn suggested<'a>(
+    state: &'a backcord_core::application::AppState,
+    people: &'a [backcord_core::chat::FriendSuggestion],
+) -> impl Iterator<Item = &'a backcord_core::chat::FriendSuggestion> {
+    people.iter().filter(move |person| {
+        state.relation(&person.id) == backcord_core::application::Relation::Stranger
+            && !state.is_blocked(&person.id)
+    })
+}
+
+/// Someone suggested: who they are, why, and what to do about it.
+fn suggestion_row<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    person: &'a backcord_core::chat::FriendSuggestion,
+    busy: bool,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let tr = backcord_iced_kit::i18n::tr;
+    let mut about = person.username.clone();
+    if let Some(name) = person
+        .known_as
+        .as_ref()
+        .filter(|name| **name != person.name && **name != person.username)
+    {
+        about.push_str(" · ");
+        about.push_str(name);
+    }
+    match person.mutual_friends {
+        0 => {}
+        1 => {
+            about.push_str(" · ");
+            about.push_str(tr("1 mutual friend"));
+        }
+        count => {
+            about.push_str(" · ");
+            about.push_str(&backcord_iced_kit::i18n::t(format!(
+                "{count} mutual friends"
+            )));
+        }
+    }
+    row![
+        ctx.avatar(Some(&person.avatar), &person.name, 40.0, 20.0, 1.0),
+        column![
+            crate::elide::elide(person.name.as_str())
+                .size(16)
+                .font(MEDIUM)
+                .color(theme.text),
+            crate::elide::elide(about).size(14).color(theme.muted),
+        ]
+        .spacing(1)
+        .width(Length::Fill),
+        action(
+            theme,
+            tr("Add Friend"),
+            Kind::Primary,
+            (!busy).then(|| Message::Friends(Event::AddSuggested(person.id.clone()))),
+        )
+        .small()
+        .height(32.0),
+        action(
+            theme,
+            tr("Dismiss"),
+            Kind::Plain,
+            (!busy).then(|| Message::Friends(Event::DismissSuggested(person.id.clone()))),
+        )
+        .small()
+        .height(32.0),
+    ]
+    .spacing(12)
+    .padding([6, 0])
+    .align_y(Alignment::Center)
+    .into()
 }
 
 /// Add Friend's friend link: a link anyone opens to become your friend,
@@ -1241,7 +1461,7 @@ fn friend_link<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                 line = line.push(
                     text(backcord_iced_kit::i18n::t(error))
                         .size(14)
-                        .color(theme.danger),
+                        .color(theme.danger_text),
                 );
             }
             line.into()
@@ -1265,7 +1485,7 @@ fn friend_row<'a>(
     let face = Face::new(friend.avatar.as_deref(), &friend.name, 32.0)
         .decoration(
             ctx.state.cosmetics.decoration(friend.decoration.as_deref()),
-            pointed,
+            true,
         )
         .dot(Some((presence, rgb(surface), Point::new(20.0, 20.0))));
     let mut name = row![
@@ -1410,14 +1630,14 @@ pub fn add_friend_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Messa
     .size(16)
     .padding(10)
     .on_input(|text| Message::Friends(Event::AddName(text)));
-    if !sending && !name.is_empty() {
+    if !sending && !name.trim().is_empty() {
         input = input.on_submit(Message::Friends(Event::Send));
     }
     let send = action(
         theme,
         backcord_iced_kit::i18n::tr("Send request"),
         Kind::Primary,
-        (!sending && !name.is_empty()).then_some(Message::Friends(Event::Send)),
+        (!sending && !name.trim().is_empty()).then_some(Message::Friends(Event::Send)),
     );
     let mut body = column![
         row![
@@ -1448,12 +1668,12 @@ pub fn add_friend_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Messa
             ..
         } => (
             backcord_iced_kit::i18n::t(format!("Sent {name} a friend request.")),
-            theme.live,
+            crate::style::good(theme),
         ),
         AddFriend {
             outcome: Some(Err(error)),
             ..
-        } => (backcord_iced_kit::i18n::t(error), theme.danger),
+        } => (backcord_iced_kit::i18n::t(error), theme.danger_text),
         _ => (String::new(), theme.muted),
     };
     if !note.is_empty() {
@@ -1471,11 +1691,20 @@ pub fn add_friend_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Messa
 /// The friends shown: those around, or all, whose names hold the
 /// search's text.
 fn friends_shown<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<&'a Friend> {
-    let query = ctx.friends.filter.trim().to_lowercase();
+    let typed = ctx.friends.filter.trim().to_lowercase();
+    // As the switcher reads names too: "zoe" finds "Zoë".
+    let query = backcord_core::name_search::fold(&typed);
+    let mut name = String::new();
     ctx.state
         .friends
         .iter()
         .filter(|friend| ctx.friends.all || around(friend))
-        .filter(|friend| query.is_empty() || friend.name.to_lowercase().contains(&query))
+        .filter(|friend| {
+            if typed.is_empty() || friend.name.to_lowercase().contains(&typed) {
+                return true;
+            }
+            backcord_core::name_search::fold_into(&friend.name, &mut name);
+            !query.is_empty() && name.contains(&query)
+        })
         .collect()
 }

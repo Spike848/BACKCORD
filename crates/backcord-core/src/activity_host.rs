@@ -11,15 +11,23 @@
 //! trusts. [`Bridge`] answers: the handshake, the commands an Activity
 //! needs (authorizing it for its own sign-in, the channel, who plays) and
 //! the events it subscribes to. The account's token never reaches the page:
-//! an authorization asks Discord here and hands the page only its code.
+//! an authorization asks Discord here and hands the page only its code, once
+//! the person allowed it in BACKCORD's window ([`Asking`]).
 
 use std::{
-    collections::HashSet,
-    sync::{Arc, LazyLock, Mutex},
+    collections::BTreeMap,
+    sync::{
+        Arc, LazyLock, Mutex, MutexGuard,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
 };
 
 use backcord_discord::api::Api;
 use serde_json::{Value, json};
+
+use crate::application::ActivityConsent;
 
 /// What runs in an Activity's page before its own scripts: the SDK's posts
 /// to its parent go to BACKCORD (wry's `ipc`), and `__backcord.deliver`
@@ -348,29 +356,190 @@ fn allowed_scopes(args: &Value) -> String {
     kept.join(" ")
 }
 
+/// The most of a page's sign-ins under way at once. An SDK asks for one; each
+/// is a thread and a few requests to Discord with this account.
+const MOST_SIGN_INS: usize = 4;
+/// The longest a text of its activity shows, as Discord takes it.
+const LONGEST_SHOWN: usize = 128;
+
+/// `playing` with what the page `given` says of it. Only what Discord takes
+/// goes on: it ends the connection of an account that sends it anything
+/// else, or too much.
+fn shown_activity(mut playing: Value, given: &Value) -> Value {
+    let short = |text: &Value| -> Option<String> {
+        let text: String = text.as_str()?.chars().take(LONGEST_SHOWN).collect();
+        (!text.is_empty()).then_some(text)
+    };
+    for key in ["details", "state"] {
+        if let Some(text) = short(&given[key]) {
+            playing[key] = json!(text);
+        }
+    }
+    let mut times = serde_json::Map::new();
+    for key in ["start", "end"] {
+        if let Some(time) = given["timestamps"][key].as_u64() {
+            // In seconds, or in milliseconds already, as the Gateway has it.
+            let time = if time < 1_000_000_000_000 {
+                time * 1000
+            } else {
+                time
+            };
+            times.insert(key.to_owned(), json!(time));
+        }
+    }
+    if !times.is_empty() {
+        playing["timestamps"] = Value::Object(times);
+    }
+    let mut party = serde_json::Map::new();
+    if let Some(id) = short(&given["party"]["id"]) {
+        party.insert("id".to_owned(), json!(id));
+    }
+    let size = &given["party"]["size"];
+    if let (Some(now), Some(most)) = (size[0].as_u64(), size[1].as_u64())
+        && (1..=i32::MAX as u64).contains(&most)
+        && now <= most
+    {
+        party.insert("size".to_owned(), json!([now, most]));
+    }
+    if !party.is_empty() {
+        playing["party"] = Value::Object(party);
+    }
+    if let Some(kind) = given["type"]
+        .as_u64()
+        .filter(|kind| matches!(kind, 0 | 2 | 3 | 5))
+    {
+        playing["type"] = json!(kind);
+    }
+    playing
+}
+
+/// What a page hears when the person doesn't let it be authorized: OAuth2's
+/// `access_denied`, under the RPC error 5000 (OAuth2 error).
+const DENIED: &str =
+    "OAuth2 Error: access_denied: The resource owner or authorization server denied the request";
+/// How long a question waits for its answer, and how often meanwhile it's
+/// seen whether the Activity's window closed.
+const ANSWER_WAIT: Duration = Duration::from_secs(5 * 60);
+const ANSWER_LOOK: Duration = Duration::from_millis(250);
+
+/// What the window hears of an Activity that asks to be authorized.
+#[derive(Clone, Debug)]
+pub enum Asking {
+    /// To put to the person, then [`answer`]. Nothing is authorized, and
+    /// nothing installed, before their Allow.
+    Question(ActivityConsent),
+    /// Its answer isn't waited for any longer.
+    Withdrawn(u64),
+}
+
+/// Where an Activity's questions go.
+pub type Ask = Box<dyn Fn(Asking) + Send + Sync>;
+
+/// The id of the next question.
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
+/// The questions waiting for their answers, by id.
+type Waiting = BTreeMap<u64, mpsc::Sender<Option<bool>>>;
+
+fn waiting() -> MutexGuard<'static, Waiting> {
+    static WAITING: Mutex<Waiting> = Mutex::new(BTreeMap::new());
+    WAITING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Answers the question of this id: what the person said, or none when they
+/// couldn't be asked, which refuses it this once.
+pub fn answer(id: u64, said: Option<bool>) {
+    let asked = waiting().remove(&id);
+    if let Some(asked) = asked {
+        let _ = asked.send(said);
+    }
+}
+
 /// The page's side of an Activity open in BACKCORD.
 pub struct Bridge {
     launch: Launch,
     frame: String,
-    subscribed: Mutex<HashSet<String>>,
+    /// Its sign-ins under way ([`MOST_SIGN_INS`]).
+    signing_in: AtomicUsize,
+    ask: Ask,
+    /// Held while a question waits: one at a time.
+    asking: Mutex<()>,
+    /// The person said no, which lasts until its window closes.
+    refused: AtomicBool,
+    closed: AtomicBool,
     /// When it opened, in Unix milliseconds: since when it's played.
     started: u64,
 }
 
 impl Bridge {
-    pub fn new(launch: Launch) -> Arc<Self> {
+    pub fn new(launch: Launch, ask: Ask) -> Arc<Self> {
         let started = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64);
         let bridge = Arc::new(Self {
             launch,
             frame: uuid::Uuid::new_v4().to_string(),
-            subscribed: Mutex::default(),
+            signing_in: AtomicUsize::new(0),
+            ask,
+            asking: Mutex::new(()),
+            refused: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
             started,
         });
         // Played from the moment it opens, as in Discord's client.
         backcord_discord::own_activity::set_embedded(Some(bridge.playing()));
         bridge
+    }
+
+    /// Its window closed: a question it asked is taken back.
+    pub fn close(&self) {
+        self.closed.store(true, Ordering::Relaxed);
+    }
+
+    /// The account it opened with.
+    fn account(&self) -> &str {
+        self.launch.me["id"].as_str().unwrap_or_default()
+    }
+
+    /// Whether the person lets it be authorized for `scopes`, waiting for
+    /// their answer. The window answers by itself what was allowed before.
+    fn consented(&self, scopes: &str) -> bool {
+        let _one = self
+            .asking
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.refused.load(Ordering::Relaxed) || self.closed.load(Ordering::Relaxed) {
+            return false;
+        }
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let (answer, answered) = mpsc::channel();
+        waiting().insert(id, answer);
+        (self.ask)(Asking::Question(ActivityConsent {
+            id,
+            account: self.account().to_owned(),
+            application: self.launch.application.clone(),
+            name: self.launch.name.clone(),
+            scopes: scopes.split(' ').map(str::to_owned).collect(),
+        }));
+        let until = Instant::now() + ANSWER_WAIT;
+        let said = loop {
+            match answered.recv_timeout(ANSWER_LOOK) {
+                Ok(said) => break said,
+                Err(mpsc::RecvTimeoutError::Timeout)
+                    if !self.closed.load(Ordering::Relaxed) && Instant::now() < until => {}
+                Err(_) => {
+                    waiting().remove(&id);
+                    (self.ask)(Asking::Withdrawn(id));
+                    break None;
+                }
+            }
+        };
+        if said == Some(false) {
+            self.refused.store(true, Ordering::Relaxed);
+        }
+        said == Some(true) && !self.closed.load(Ordering::Relaxed)
     }
 
     /// Its page's address, as Discord's client frames it.
@@ -497,7 +666,14 @@ impl Bridge {
     }
 
     fn command(self: &Arc<Self>, payload: &Value, deliver: &Deliver, open: fn(&str)) {
-        let cmd = payload["cmd"].as_str().unwrap_or_default().to_owned();
+        // As much of it as any command has: the page can send anything, and
+        // it goes in the log.
+        let cmd: String = payload["cmd"]
+            .as_str()
+            .unwrap_or_default()
+            .chars()
+            .take(64)
+            .collect();
         let nonce = payload["nonce"].clone();
         let args = payload["args"].clone();
         let ok = {
@@ -533,29 +709,28 @@ impl Bridge {
             tracing::info!(application = %launch.application, %line, "an Activity's console");
             return;
         }
-        tracing::info!(application = %launch.application, command = %cmd, "an Activity asked");
+        tracing::info!(application = %launch.application, command = ?cmd, "an Activity asked");
         let answer = match cmd.as_str() {
             "AUTHORIZE" => {
-                let deliver = deliver.clone();
-                let bridge = self.clone();
-                std::thread::spawn(move || {
-                    let answer = match bridge.authorize(&args) {
-                        Ok(code) => {
-                            tracing::info!("an Activity was authorized");
-                            ok(json!({"code": code}))
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, "an Activity could not be authorized");
-                            fail(5000, &error)
-                        }
-                    };
-                    deliver(Some(answer));
+                let refuse = fail.clone();
+                let begun = self.sign_in(deliver, move |bridge| match bridge.authorize(&args) {
+                    Ok(code) => {
+                        tracing::info!("an Activity was authorized");
+                        ok(json!({"code": code}))
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "an Activity could not be authorized");
+                        fail(5000, &error)
+                    }
                 });
-                return;
+                if begun {
+                    return;
+                }
+                refuse(5000, "Too many sign-ins at once")
             }
             "AUTHENTICATE" => {
-                let deliver = deliver.clone();
-                std::thread::spawn(move || {
+                let refuse = fail.clone();
+                let begun = self.sign_in(deliver, move |_| {
                     let token = args["access_token"].as_str().unwrap_or_default().to_owned();
                     let check = || {
                         api().and_then(|api| {
@@ -573,7 +748,7 @@ impl Bridge {
                         owner["access_token"] = json!(token);
                         owner
                     });
-                    deliver(Some(match answer {
+                    match answer {
                         Ok(owner) => {
                             tracing::info!("an Activity's sign-in was checked");
                             ok(owner)
@@ -582,9 +757,12 @@ impl Bridge {
                             tracing::warn!(%error, "an Activity's sign-in didn't check out");
                             fail(4009, &error)
                         }
-                    }));
+                    }
                 });
-                return;
+                if begun {
+                    return;
+                }
+                refuse(4009, "Too many sign-ins at once")
             }
             "GET_CHANNEL" => {
                 if args["channel_id"].as_str() == Some(launch.channel.as_str()) {
@@ -625,10 +803,6 @@ impl Bridge {
             }
             "SUBSCRIBE" => {
                 let evt = payload["evt"].as_str().unwrap_or_default().to_owned();
-                self.subscribed
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .insert(evt.clone());
                 deliver(Some(ok(json!({"evt": evt}))));
                 // What it subscribed to as it is now, as Discord sends it.
                 let now = match evt.as_str() {
@@ -645,11 +819,7 @@ impl Bridge {
                 return;
             }
             "UNSUBSCRIBE" => {
-                let evt = payload["evt"].as_str().unwrap_or_default().to_owned();
-                self.subscribed
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .remove(&evt);
+                let evt = payload["evt"].as_str().unwrap_or_default();
                 ok(json!({"evt": evt}))
             }
             "SET_ACTIVITY" => {
@@ -661,18 +831,7 @@ impl Bridge {
                     backcord_discord::own_activity::set_embedded(Some(self.playing()));
                     ok(Value::Null)
                 } else {
-                    let mut activity = self.playing();
-                    for key in ["details", "state", "timestamps", "party"] {
-                        if !given[key].is_null() {
-                            activity[key] = given[key].clone();
-                        }
-                    }
-                    if let Some(kind) = given["type"]
-                        .as_u64()
-                        .filter(|kind| matches!(kind, 0 | 2 | 3 | 5))
-                    {
-                        activity["type"] = json!(kind);
-                    }
+                    let activity = shown_activity(self.playing(), given);
                     backcord_discord::own_activity::set_embedded(Some(activity.clone()));
                     ok(activity)
                 }
@@ -729,11 +888,40 @@ impl Bridge {
                 "platform": "desktop",
             })),
             other => {
-                tracing::info!(application = %launch.application, command = other, "an Activity asked for a command BACKCORD doesn't know");
+                tracing::info!(application = %launch.application, command = ?other, "an Activity asked for a command BACKCORD doesn't know");
                 fail(4002, "Invalid command")
             }
         };
         deliver(Some(answer));
+    }
+
+    /// Does `work`, one of the page's sign-ins, on a thread of its own and
+    /// delivers its answer; false when as many as may be are under way.
+    fn sign_in(
+        self: &Arc<Self>,
+        deliver: &Deliver,
+        work: impl FnOnce(&Self) -> String + Send + 'static,
+    ) -> bool {
+        let room = self
+            .signing_in
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |now| {
+                (now < MOST_SIGN_INS).then_some(now + 1)
+            });
+        if room.is_err() {
+            return false;
+        }
+        let (bridge, deliver) = (self.clone(), deliver.clone());
+        let started = std::thread::Builder::new()
+            .name("backcord-activity".into())
+            .spawn(move || {
+                let answer = work(&bridge);
+                bridge.signing_in.fetch_sub(1, Ordering::Relaxed);
+                deliver(Some(answer));
+            });
+        if started.is_err() {
+            self.signing_in.fetch_sub(1, Ordering::Relaxed);
+        }
+        started.is_ok()
     }
 
     /// Authorizes the Activity's application for the scopes allowed of
@@ -746,6 +934,13 @@ impl Bridge {
             return Err("Invalid client ID".to_owned());
         }
         let scopes = allowed_scopes(args);
+        if !self.consented(&scopes) {
+            return Err(DENIED.to_owned());
+        }
+        // Allowed for the account it opened with, not one switched to since.
+        if self.account() != backcord_discord::plugin_feed::me() {
+            return Err("The account changed".to_owned());
+        }
         let challenge = args["code_challenge"].as_str().map(|challenge| {
             (
                 challenge,
@@ -862,21 +1057,143 @@ mod tests {
     }
 
     #[test]
-    fn answers_the_handshake_and_commands() {
-        let bridge = Bridge::new(Launch {
-            application: "77".into(),
-            name: "Putt Party".into(),
-            channel: "9".into(),
-            instance: "i-5-gc-1-9".into(),
-            me: json!({"id": "1", "username": "me"}),
-            people: vec![
-                json!({"id": "1", "username": "me"}),
-                json!({"id": "2", "username": "you"}),
-            ],
-            players: vec!["2".into()],
-            locale: "it".into(),
-            ..Launch::default()
+    fn a_page_shows_only_what_discord_takes_of_its_activity() {
+        let playing = json!({"type": 0, "name": "Putt Party", "timestamps": {"start": 5}});
+        let shown = shown_activity(
+            playing.clone(),
+            &json!({
+                "type": 4, "name": "Another", "secrets": {"join": "x"},
+                "details": "d".repeat(100_000), "state": {"deep": [1]},
+                "timestamps": {"start": "soon", "end": 1_700_000_000},
+                "party": {"id": "p", "size": [3, 2], "more": "x"},
+            }),
+        );
+        assert_eq!(
+            shown,
+            json!({
+                "type": 0, "name": "Putt Party",
+                "details": "d".repeat(LONGEST_SHOWN),
+                "timestamps": {"end": 1_700_000_000_000u64},
+                "party": {"id": "p"},
+            })
+        );
+        assert_eq!(shown_activity(playing.clone(), &json!([1])), playing);
+    }
+
+    #[test]
+    fn an_activity_is_authorized_only_once_the_person_allows_it() {
+        // Each question is answered as it comes, by `said`, and kept.
+        let bridge = |said: Option<bool>| {
+            let asked: Arc<Mutex<Vec<ActivityConsent>>> = Arc::default();
+            let kept = asked.clone();
+            let launch = Launch {
+                application: "77".into(),
+                name: "Putt Party".into(),
+                me: json!({"id": "1"}),
+                ..Launch::default()
+            };
+            let ask: Ask = Box::new(move |asking| {
+                if let Asking::Question(consent) = asking {
+                    answer(consent.id, said);
+                    kept.lock().unwrap().push(consent);
+                }
+            });
+            (Bridge::new(launch, ask), asked)
+        };
+        let (allowed, asked) = bridge(Some(true));
+        assert!(allowed.consented("identify guilds"));
+        {
+            let asked = asked.lock().unwrap();
+            assert_eq!((asked[0].account.as_str(), asked.len()), ("1", 1));
+            assert_eq!(asked[0].application, "77");
+            assert_eq!(asked[0].name, "Putt Party");
+            assert_eq!(asked[0].scopes, ["identify", "guilds"]);
+        }
+        // A no is OAuth2's, before anything goes to Discord, and stays.
+        let (refused, asked) = bridge(Some(false));
+        let args = json!({"client_id": "77", "scope": ["identify"]});
+        for _ in 0..2 {
+            assert_eq!(refused.authorize(&args), Err(DENIED.to_owned()));
+        }
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        // One that couldn't be asked is refused, and may ask again.
+        let (busy, asked) = bridge(None);
+        assert!(!busy.consented("identify") && !busy.consented("identify"));
+        assert_eq!(asked.lock().unwrap().len(), 2);
+        // A closed window's asks nothing.
+        let (closed, asked) = bridge(Some(true));
+        closed.close();
+        assert!(!closed.consented("identify"));
+        assert!(asked.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_question_is_taken_back_as_the_activitys_window_closes() {
+        let (told, tells) = mpsc::channel();
+        let told = Mutex::new(told);
+        let bridge = Bridge::new(
+            Launch::default(),
+            Box::new(move |asking| {
+                let _ = told.lock().unwrap().send(asking);
+            }),
+        );
+        let waits = bridge.clone();
+        let waited = std::thread::spawn(move || waits.consented("identify"));
+        let Asking::Question(consent) = tells.recv().unwrap() else {
+            panic!("asked first");
+        };
+        bridge.close();
+        assert!(!waited.join().unwrap());
+        assert!(matches!(tells.recv().unwrap(), Asking::Withdrawn(id) if id == consent.id));
+        // An answer that comes after goes nowhere.
+        answer(consent.id, Some(true));
+    }
+
+    #[test]
+    fn a_page_signs_in_only_so_many_times_at_once() {
+        let bridge = Bridge::new(Launch::default(), Box::new(|_| {}));
+        let (answered, answers) = std::sync::mpsc::channel();
+        let deliver: Deliver = Arc::new(move |answer| {
+            let _ = answered.send(answer);
         });
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let wait = Arc::new(Mutex::new(wait));
+        let begin = || {
+            let wait = wait.clone();
+            bridge.sign_in(&deliver, move |_| {
+                let _ = wait.lock().unwrap().recv();
+                "done".to_owned()
+            })
+        };
+        for _ in 0..MOST_SIGN_INS {
+            assert!(begin());
+        }
+        assert!(!begin());
+        go.send(()).unwrap();
+        assert_eq!(answers.recv().unwrap().as_deref(), Some("done"));
+        assert!(begin(), "one ended");
+        drop(go);
+    }
+
+    #[test]
+    fn answers_the_handshake_and_commands() {
+        let bridge = Bridge::new(
+            Launch {
+                application: "77".into(),
+                name: "Putt Party".into(),
+                channel: "9".into(),
+                instance: "i-5-gc-1-9".into(),
+                me: json!({"id": "1", "username": "me"}),
+                people: vec![
+                    json!({"id": "1", "username": "me"}),
+                    json!({"id": "2", "username": "you"}),
+                ],
+                players: vec!["2".into()],
+                locale: "it".into(),
+                ..Launch::default()
+            },
+            Box::new(|_| {}),
+        );
         assert!(bridge.url().contains("instance_id=i-5-gc-1-9"));
         assert!(bridge.url().contains("location_id=gc-1-9"));
         let heard: Arc<Mutex<Vec<Option<String>>>> = Arc::default();

@@ -92,6 +92,8 @@ pub struct Onboarding {
     pub questions: Vec<Question>,
     /// The choices this account picked already.
     pub chosen: Vec<String>,
+    /// The channels every new member follows (`default_channel_ids`).
+    pub defaults: Vec<String>,
 }
 
 fn text(value: &Value) -> Option<String> {
@@ -226,6 +228,7 @@ pub fn onboarding(answer: &Value) -> Onboarding {
         enabled: answer["enabled"].as_bool().unwrap_or(false),
         questions,
         chosen: strings(&answer["responses"]),
+        defaults: strings(&answer["default_channel_ids"]),
     }
 }
 
@@ -318,6 +321,7 @@ mod tests {
     fn reads_questions_and_answers_them() {
         let answer = json!({
             "enabled": true,
+            "default_channel_ids": ["30"],
             "responses": ["21"],
             "prompts": [
                 {"id": "1", "title": "Games?", "single_select": false, "required": true,
@@ -351,6 +355,7 @@ mod tests {
                 .contains("/emojis/99")
         );
         assert_eq!(onboarding.chosen, ["21"]);
+        assert_eq!(onboarding.defaults, ["30"]);
         let body = responses(&onboarding, &["22".into(), "gone".into()], 7);
         assert_eq!(body["onboarding_responses"], json!(["22"]));
         assert_eq!(body["onboarding_prompts_seen"]["1"], 7);

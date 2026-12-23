@@ -51,6 +51,11 @@ const FREQUENT_EMOJIS: usize = 42;
 const DAY_MS: i64 = 86_400_000;
 
 impl PlacesUsed {
+    /// The conversations opened this session, the latest first.
+    pub fn visited(&self) -> &[String] {
+        &self.visited
+    }
+
     /// Asks for Discord's counts once, the first time a Discord message is
     /// forwarded or the quick switcher opens.
     pub(super) fn ask(&mut self) -> bool {

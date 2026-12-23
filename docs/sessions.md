@@ -66,7 +66,8 @@ attachments and links, each file encrypted with XChaCha20-Poly1305
 (`crates/backcord-discord/src/cache/sealed.rs`). The names of the messages'
 and profiles' files carry channel and user ids. Avatars, emoji and other
 pictures public on Discord's CDN are kept plain, as is the video playing,
-deleted once it stops. Unlinking deletes the files and the key.
+deleted once it stops. Unlinking deletes the login's files; the
+key stays, as other accounts' files are sealed with it.
 
 Writes use a private temporary file, flush its contents and replace the prior
 file. Store passwords are preserved separately from active login credentials.

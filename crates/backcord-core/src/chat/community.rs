@@ -3,6 +3,8 @@
 //! Screen, onboarding as it's set up, and the Server Guide. See
 //! docs/discord/server-settings.md and docs/discord/servers.md.
 
+use super::RoleMember;
+
 /// A server's widget, as Engagement's Server Widget sets it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ServerWidget {
@@ -21,6 +23,9 @@ pub struct CommunityChange {
     /// A channel by Discord id, `"1"` for Discord to make one, or none.
     pub rules_channel: Option<Option<String>>,
     pub updates_channel: Option<Option<String>>,
+    /// The channel Discord's safety notifications go to.
+    pub safety_channel: Option<String>,
+    pub description: Option<String>,
     pub locale: Option<String>,
     pub verification_level: Option<u8>,
     pub explicit_content_filter: Option<u8>,
@@ -103,6 +108,24 @@ pub struct OnboardingSetup {
     pub below_requirements: bool,
 }
 
+impl OnboardingSetup {
+    /// The channels that count towards Discord's requirements, each once:
+    /// the default ones, and in its Advanced mode those of the answers too.
+    pub fn counted(&self) -> std::collections::BTreeSet<&str> {
+        let answers = self
+            .prompts
+            .iter()
+            .filter(|_| self.mode == 1)
+            .flat_map(|prompt| &prompt.options)
+            .flat_map(|option| &option.channels);
+        self.default_channels
+            .iter()
+            .chain(answers)
+            .map(String::as_str)
+            .collect()
+    }
+}
+
 /// One onboarding question as its settings edit it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OnboardingPrompt {
@@ -137,6 +160,12 @@ pub struct OnboardingOption {
 /// Discord's limits on onboarding: questions, a question's answers, and
 /// the lengths of a title and an answer's description.
 pub const ONBOARDING_PROMPTS: usize = 15;
+/// How many of them may be asked before joining.
+pub const ONBOARDING_BEFORE: usize = 4;
+/// How many channels everyone sees Discord wants before onboarding is turned
+/// on, and in how many of them @everyone may send messages.
+pub const ONBOARDING_CHANNELS: usize = 7;
+pub const ONBOARDING_WRITABLE: usize = 5;
 pub const ONBOARDING_OPTIONS: usize = 50;
 pub const ONBOARDING_TITLE_LIMIT: usize = 100;
 pub const ONBOARDING_OPTION_TITLE_LIMIT: usize = 50;
@@ -147,8 +176,8 @@ pub const ONBOARDING_OPTION_DESCRIPTION_LIMIT: usize = 100;
 pub struct ServerGuide {
     /// The welcome sign's message, with `[@username]` as Discord writes it.
     pub welcome: String,
-    /// Who signs it, by Discord id.
-    pub authors: Vec<String>,
+    /// Who signs it, named once Discord says who they are.
+    pub authors: Vec<RoleMember>,
     /// The New Member To Do's.
     pub actions: Vec<GuideAction>,
     /// The Resource Pages.
@@ -166,6 +195,8 @@ pub struct GuideAction {
     pub description: String,
     /// A Unicode emoji's text, when it has one.
     pub emoji: Option<String>,
+    /// The address of its own picture, or of its custom emoji's.
+    pub picture: Option<String>,
     /// This account did it.
     pub done: bool,
 }
@@ -177,4 +208,7 @@ pub struct GuideResource {
     pub channel: String,
     pub title: String,
     pub description: String,
+    /// Its emoji and picture, as a task's.
+    pub emoji: Option<String>,
+    pub picture: Option<String>,
 }

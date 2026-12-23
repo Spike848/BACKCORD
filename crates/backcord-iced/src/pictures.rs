@@ -9,13 +9,16 @@
 //! and an image `Handle` wraps it without a copy ([`shared`]). A picture
 //! drawn at another size than it came at is fitted once per size and let go
 //! of with the core's picture ([`Converted`]). Moving pictures play through
-//! [`Player`], a frame decoded only as it falls due, on the window's one
-//! redraw clock (`animated::Animated`).
+//! [`Player`], their frames decoded a few ahead on threads they share
+//! ([`decoding`]), on the window's one redraw clock (`animated::Animated`).
 
 use std::{
     cell::RefCell,
     collections::HashMap,
-    sync::{Arc, Weak},
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -66,6 +69,29 @@ pub fn byte_order(picture: &Picture) -> backcord_core::dominant_colour::Order {
         return backcord_core::dominant_colour::Order::Bgra;
     }
     backcord_core::dominant_colour::Order::Rgba
+}
+
+/// A picture's pixels as straight RGBA, as files and the desktop take them:
+/// the core's own, or turned back from the ones [`install`] had made.
+pub fn straight_pixels(picture: &Picture) -> std::borrow::Cow<'_, [u8]> {
+    match picture.rgba.buffer::<NativePixels>() {
+        Some(NativePixels(native)) => straight(native).into(),
+        None => (&*picture.rgba).into(),
+    }
+}
+
+/// Premultiplied BGRA as straight RGBA.
+fn straight(native: &[u8]) -> Vec<u8> {
+    let mut pixels = native.to_vec();
+    for pixel in pixels.chunks_exact_mut(4) {
+        let [b, g, r, a] = [pixel[0], pixel[1], pixel[2], pixel[3]];
+        let whole = |c: u8| match a {
+            0 | 255 => c,
+            a => ((u16::from(c) * 255 + u16::from(a) / 2) / u16::from(a)).min(255) as u8,
+        };
+        pixel.copy_from_slice(&[whole(r), whole(g), whole(b), a]);
+    }
+    pixels
 }
 
 /// A picture's pixels as a byte slice that keeps the picture alive.
@@ -191,6 +217,7 @@ impl Pictures {
         if self.made_at.replace(scale) != scale {
             self.scaled.borrow_mut().clear();
             self.halos.borrow_mut().clear();
+            self.emoji.borrow_mut().clear();
         }
     }
 
@@ -268,18 +295,29 @@ impl Drop for Viewing<'_> {
     }
 }
 
+pub(crate) mod budget;
+mod decoding;
+pub(crate) use decoding::spent as decode_spent;
+use decoding::{Decoding, Ready};
+
 /// Plays a moving picture at its own delays, each frame in the renderer's
-/// byte order and fitted to the size it's drawn at. A small one's frames
-/// are decoded as they fall due; a large one's by a thread of its own a
-/// couple ahead, so a redraw never waits on decoding one. Nothing is kept
-/// but the frame showing and those few.
+/// byte order and fitted to the size it's drawn at. The frames are decoded a
+/// few ahead by the threads every player shares ([`decoding`]), so a redraw
+/// never waits on decoding one or on reading its file. Nothing is kept but
+/// the frame showing and those few, unless a whole pass is small: that's
+/// kept, and played again without decoding ([`Reel`]).
 pub struct Player {
     picture: Arc<Picture>,
     frames: Frames,
     /// The size its frames come at.
     size: (u32, u32),
     index: usize,
+    /// When the next frame falls due by the picture's own pace.
     due: Instant,
+    /// When a frame that wasn't ready as it fell due is asked for again.
+    retry: Option<Instant>,
+    /// It showed a frame: its pace counts from there.
+    begun: bool,
     played: u32,
     /// A pass that gave no frame (its file gone, or one that doesn't
     /// decode): it plays no more, rather than asking for a frame at once,
@@ -293,6 +331,13 @@ pub struct Player {
     gap: Duration,
     /// Its frames kept as they're drawn, to play again without decoding.
     reel: Reel,
+    /// Whether its frames are cut to cover their size, else stretched.
+    cover: bool,
+    /// It shows one frame in this many ([`Self::show_every`]), and one in
+    /// how many it was last asked to: fewer left out than a kept pass has
+    /// take that pass again.
+    every: usize,
+    asked: usize,
 }
 
 /// A whole pass of a moving picture's frames as drawn, each with its delay
@@ -304,15 +349,54 @@ pub type ReelFrames = Arc<[(Handle, u32)]>;
 enum Reel {
     /// Nothing: each pass decodes them again.
     Off,
-    /// The first pass's, as they come, and their bytes.
-    Recording(Vec<(Handle, u32)>, usize),
-    /// A whole pass, which it plays from.
-    Done(ReelFrames),
+    /// The first pass's, as they come.
+    Recording(Vec<(Handle, u32)>, Room),
+    /// A whole pass, which it plays from; no room of its own for one that
+    /// was kept after another player ([`Player::reeled`]).
+    Done(ReelFrames, Option<Room>),
 }
 
-/// The most bytes of frames one player keeps as its reel; a picture with
-/// more decodes each pass, as before.
+/// The most bytes of frames one thrifty player keeps as its reel; a picture
+/// with more decodes each pass, as before.
 pub const REEL_BYTES: usize = 6 * 1024 * 1024;
+/// The same for any other player: an emoji's, a decoration's or a small
+/// sticker's whole pass, which would decode for as long as it shows.
+const SMALL_REEL_BYTES: usize = 1024 * 1024;
+/// The bytes all players' reels take together before a thrifty one keeps
+/// none: a Shop's page of previews.
+const THRIFTY_ROOM: usize = 48 * 1024 * 1024;
+/// The same for any other player.
+pub const SMALL_ROOM: usize = 16 * 1024 * 1024;
+/// The longest a frame shows for others left out, in milliseconds: one
+/// picture slower than that shows every frame.
+const SLOWEST: u64 = 200;
+
+/// The bytes reels of players take now.
+static REELED: AtomicUsize = AtomicUsize::new(0);
+
+/// A reel's part of the room for them all, given back as it drops.
+struct Room(usize);
+
+impl Room {
+    /// Room for `bytes`, if all then take no more than `most`.
+    fn take(bytes: usize, most: usize) -> Option<Self> {
+        let before = REELED.fetch_add(bytes, Ordering::Relaxed);
+        let room = Self(bytes);
+        (before.saturating_add(bytes) <= most).then_some(room)
+    }
+
+    /// Gives back all but `bytes`.
+    fn shrink(&mut self, bytes: usize) {
+        REELED.fetch_sub(self.0.saturating_sub(bytes), Ordering::Relaxed);
+        self.0 = self.0.min(bytes);
+    }
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        REELED.fetch_sub(self.0, Ordering::Relaxed);
+    }
+}
 
 /// What one frame's step of a player gave.
 enum Step {
@@ -321,34 +405,25 @@ enum Step {
     Finished,
 }
 
-/// Pictures of at least this many pixels play from a thread of their own.
-const AHEAD_PIXELS: u64 = 160 * 160;
-/// How many frames that thread holds ready.
-const AHEAD: usize = 2;
 /// How long a frame not ready yet is waited for before asking again; the
 /// one showing stays meanwhile.
 const NOT_READY: Duration = Duration::from_millis(8);
+/// The least a frame shows, whatever its file says: a hundred a second.
+/// What browsers show for longer, the core gives its longer time already.
+const LEAST_DELAY: u32 = 10;
+/// A player later than this wasn't behind but out of sight, or its window
+/// held up: it goes on from the frame it was at rather than catching up.
+const AWAY: Duration = Duration::from_millis(250);
 
 /// Where a player's frames come from.
 enum Frames {
-    Here {
-        frames: Box<dyn Iterator<Item = Vec<u8>>>,
-        from: (u32, u32),
-        to: (u32, u32),
+    /// Nowhere yet: decoding starts with the first frame asked for.
+    Waiting {
         cover: bool,
     },
-    /// Frames as drawn; `None` ends a pass through them.
-    Ahead(std::sync::mpsc::Receiver<Option<Vec<u8>>>),
-    /// None: it plays from its reel.
+    Ahead(Decoding),
+    /// None: it plays from its reel, or has finished.
     Reeled,
-}
-
-/// What asking for the next frame gave.
-enum Pull {
-    Frame(Vec<u8>),
-    Ended,
-    NotReady,
-    Broken,
 }
 
 /// A frame as drawn: in the renderer's byte order, fitted to `to`.
@@ -358,43 +433,6 @@ fn drawn(mut rgba: Vec<u8>, from: (u32, u32), to: (u32, u32), cover: bool) -> Ve
         rgba
     } else {
         paint::fitted(&rgba, from, to, cover)
-    }
-}
-
-impl Frames {
-    fn of(picture: &Arc<Picture>, from: (u32, u32), to: (u32, u32), cover: bool) -> Self {
-        let here = || Frames::Here {
-            frames: picture.frames(),
-            from,
-            to,
-            cover,
-        };
-        if u64::from(from.0) * u64::from(from.1) < AHEAD_PIXELS {
-            return here();
-        }
-        let (send, frames) = std::sync::mpsc::sync_channel(AHEAD);
-        let source = picture.clone();
-        // It ends once the player is gone and nothing takes its frames.
-        let spawned = std::thread::Builder::new()
-            .name("backcord-frames".into())
-            .spawn(move || {
-                loop {
-                    let mut any = false;
-                    for frame in source.frames() {
-                        any = true;
-                        if send.send(Some(drawn(frame, from, to, cover))).is_err() {
-                            return;
-                        }
-                    }
-                    if !any || send.send(None).is_err() {
-                        return;
-                    }
-                }
-            });
-        match spawned {
-            Ok(_) => Frames::Ahead(frames),
-            Err(_) => here(),
-        }
     }
 }
 
@@ -409,19 +447,46 @@ impl Player {
     /// still picture.
     pub fn drawn(picture: &Arc<Picture>, to: (u32, u32), cover: bool) -> Option<Self> {
         picture.animation.as_ref()?;
-        let from = (picture.width, picture.height);
-        Some(Self {
+        let mut player = Self {
             picture: picture.clone(),
-            frames: Frames::of(picture, from, to, cover),
+            frames: Frames::Waiting { cover },
             size: to,
             index: 0,
             due: Instant::now(),
+            retry: None,
+            begun: false,
             played: 0,
             spent: false,
             forever: false,
             gap: Duration::ZERO,
             reel: Reel::Off,
-        })
+            cover,
+            every: 1,
+            asked: 1,
+        };
+        player.record(SMALL_REEL_BYTES, SMALL_ROOM);
+        Some(player)
+    }
+
+    /// Keeps its first pass, when a whole one takes no more than `most`
+    /// and all reels then no more than `room`.
+    fn record(&mut self, most: usize, room: usize) {
+        if !matches!(self.reel, Reel::Off) || !matches!(self.frames, Frames::Waiting { .. }) {
+            return;
+        }
+        let frames = self
+            .picture
+            .animation
+            .as_ref()
+            .map_or(0, |animation| animation.delays.len());
+        let frame = self.size.0 as usize * self.size.1 as usize * 4;
+        let frames = frames.div_ceil(self.every);
+        let bytes = frame.saturating_mul(frames);
+        if bytes <= most
+            && let Some(room) = Room::take(bytes, room)
+        {
+            self.reel = Reel::Recording(Vec::with_capacity(frames), room);
+        }
     }
 
     /// Playing `picture` from a reel of its frames already drawn at `to`:
@@ -434,12 +499,130 @@ impl Player {
             size: to,
             index: 0,
             due: Instant::now(),
+            retry: None,
+            begun: false,
             played: 0,
             spent: false,
             forever: false,
             gap: Duration::ZERO,
-            reel: Reel::Done(reel),
+            reel: Reel::Done(reel, None),
+            cover: false,
+            every: 1,
+            asked: 1,
         })
+    }
+
+    /// Whether it's one of the small pictures the budget slows first
+    /// ([`budget`]).
+    pub fn small(&self) -> bool {
+        self.size.0.max(self.size.1) <= budget::SMALL
+    }
+
+    /// The bytes a whole pass of its frames takes as drawn, for the budget:
+    /// none for a large picture, or one too long to keep however few of its
+    /// frames show.
+    pub fn small_pass(&self) -> usize {
+        let frames = self
+            .picture
+            .animation
+            .as_ref()
+            .map_or(0, |animation| animation.delays.len());
+        let bytes = (self.size.0 as usize * self.size.1 as usize * 4).saturating_mul(frames);
+        if self.small() && bytes / budget::MOST <= SMALL_REEL_BYTES {
+            bytes
+        } else {
+            0
+        }
+    }
+
+    /// Shows one frame in `every`, for as long as those left out would have:
+    /// it moves in fewer steps, as fast as before. It never comes to hold
+    /// still for it: a slow picture leaves out fewer, or none. One that
+    /// plays thriftily has its own pace.
+    pub fn show_every(&mut self, every: usize) {
+        if !self.gap.is_zero() {
+            return;
+        }
+        let every = every.clamp(1, self.most_left_out());
+        self.asked = every;
+        if every == self.every {
+            return;
+        }
+        if matches!(self.frames, Frames::Waiting { .. }) {
+            self.every = every;
+            self.reel = Reel::Off;
+            self.record(SMALL_REEL_BYTES, SMALL_ROOM);
+            return;
+        }
+        match &mut self.reel {
+            // Its pass is taken again, whole, as it next ends
+            // ([`Self::fuller`]).
+            Reel::Done(..) if every < self.every => {}
+            Reel::Done(reel, room) => {
+                let step = every.div_ceil(self.every);
+                if reel.len().div_ceil(step) < 2 {
+                    return;
+                }
+                let fewer: ReelFrames = reel
+                    .chunks(step)
+                    .map(|frames| {
+                        let delay: u32 = frames.iter().map(|(_, delay)| *delay).sum();
+                        (frames[0].0.clone(), delay)
+                    })
+                    .collect();
+                if let Some(room) = room {
+                    let frame = self.size.0 as usize * self.size.1 as usize * 4;
+                    room.shrink(frame * fewer.len());
+                }
+                self.index = self.index.div_ceil(step);
+                *reel = fewer;
+                self.every *= step;
+            }
+            // The room it took holds no more frames than it began with.
+            Reel::Recording(..) if every < self.every => {}
+            Reel::Recording(..) | Reel::Off => {
+                if let Frames::Ahead(decoding) = &self.frames {
+                    decoding.show_every(every);
+                }
+                self.every = every;
+            }
+        }
+    }
+
+    /// One frame in how many it may show at the least: so that none shows
+    /// for longer than [`SLOWEST`], and two of them are left to move.
+    fn most_left_out(&self) -> usize {
+        let Some(animation) = self.picture.animation.as_ref() else {
+            return 1;
+        };
+        let frames = animation.delays.len();
+        let pass: u64 = animation
+            .delays
+            .iter()
+            .map(|delay| u64::from((*delay).max(LEAST_DELAY)))
+            .sum();
+        let delay = (pass / frames.max(1) as u64).max(1);
+        ((SLOWEST / delay) as usize).min(frames / 2).max(1)
+    }
+
+    /// Its kept pass ended, and left out at least twice the frames it's now
+    /// asked to: it decodes the next one, with more of them, where there's
+    /// room to keep it. Whether it does.
+    fn fuller(&mut self) -> bool {
+        if self.asked * 2 > self.every {
+            return false;
+        }
+        let kept = std::mem::replace(&mut self.reel, Reel::Off);
+        let every = std::mem::replace(&mut self.every, self.asked);
+        self.frames = Frames::Waiting { cover: self.cover };
+        self.record(SMALL_REEL_BYTES, SMALL_ROOM);
+        if matches!(self.reel, Reel::Off) {
+            self.reel = kept;
+            self.every = every;
+            self.frames = Frames::Reeled;
+            return false;
+        }
+        true
     }
 
     /// Shows a frame at most every `gap`, skipping those due sooner so it
@@ -448,16 +631,14 @@ impl Player {
     /// decoding: for the Shop, whose previews loop.
     pub fn thrifty(mut self, gap: Duration) -> Self {
         self.gap = gap;
-        if matches!(self.reel, Reel::Off) && self.index == 0 {
-            self.reel = Reel::Recording(Vec::new(), 0);
-        }
+        self.record(REEL_BYTES, THRIFTY_ROOM);
         self
     }
 
     /// Its whole pass of frames, once it has played one through.
     pub fn reel(&self) -> Option<ReelFrames> {
         match &self.reel {
-            Reel::Done(reel) => Some(reel.clone()),
+            Reel::Done(reel, _) => Some(reel.clone()),
             _ => None,
         }
     }
@@ -475,99 +656,108 @@ impl Player {
 
     /// The next frame, from the reel or decoded, with its delay.
     fn step(&mut self) -> Step {
-        if let Reel::Done(reel) = &self.reel {
+        if let Reel::Done(reel, _) = &self.reel {
             let reel = reel.clone();
-            if self.index >= reel.len() {
+            let ended = self.index >= reel.len();
+            if ended {
                 if !self.again() {
                     return Step::Finished;
                 }
                 self.index = 0;
             }
-            let (frame, delay) = reel[self.index].clone();
-            self.index += 1;
-            return Step::Frame(frame, delay);
+            if !(ended && self.fuller()) {
+                let (frame, delay) = reel[self.index].clone();
+                self.index += 1;
+                return Step::Frame(frame, delay);
+            }
         }
         let mut pull = self.pull();
-        if matches!(pull, Pull::Ended) {
+        if matches!(pull, Ready::Ended) {
             // A pass whose every frame was kept is the reel from now on:
-            // the decoder goes, its thread with it.
-            if let Reel::Recording(frames, _) = &mut self.reel {
-                if !frames.is_empty() && frames.len() == self.index {
-                    self.reel = Reel::Done(Arc::from(std::mem::take(frames)));
-                    self.frames = Frames::Reeled;
-                    self.index = usize::MAX;
-                    return self.step();
-                }
-                self.reel = Reel::Off;
+            // the decoder goes.
+            if let Reel::Recording(frames, room) = std::mem::replace(&mut self.reel, Reel::Off)
+                && !frames.is_empty()
+            {
+                self.reel = Reel::Done(Arc::from(frames), Some(room));
+                self.frames = Frames::Reeled;
+                self.index = usize::MAX;
+                return self.step();
             }
             if !self.again() {
+                self.frames = Frames::Reeled;
                 return Step::Finished;
             }
-            if let Frames::Here { frames, .. } = &mut self.frames {
-                *frames = self.picture.frames();
+            if let Frames::Ahead(decoding) = &self.frames {
+                decoding.again();
             }
             self.index = 0;
             pull = self.pull();
         }
-        let rgba = match pull {
-            Pull::Frame(rgba) => rgba,
-            Pull::NotReady => return Step::NotReady,
-            Pull::Ended | Pull::Broken => {
+        let (rgba, stands) = match pull {
+            Ready::Frame(rgba, stands) => (rgba, stands),
+            Ready::NotYet => return Step::NotReady,
+            Ready::Ended | Ready::Broken => {
                 self.spent = true;
+                self.frames = Frames::Reeled;
                 return Step::Finished;
             }
         };
-        let delay = self
+        // For as long as the frames left out after it would have shown too.
+        let delays = self
             .picture
             .animation
             .as_ref()
-            .and_then(|animation| animation.delays.get(self.index).copied())
-            .unwrap_or(100)
-            .max(20);
-        self.index += 1;
-        let bytes = rgba.len();
+            .map_or(&[][..], |animation| animation.delays.as_slice());
+        let delay: u32 = (self.index..self.index + stands)
+            .map(|at| delays.get(at).copied().unwrap_or(100).max(LEAST_DELAY))
+            .sum();
+        self.index += stands;
         let frame = Handle::from_rgba(self.size.0, self.size.1, rgba);
-        if let Reel::Recording(frames, kept) = &mut self.reel {
-            *kept += bytes;
-            if *kept > REEL_BYTES {
-                self.reel = Reel::Off;
-            } else {
-                frames.push((frame.clone(), delay));
-            }
+        if let Reel::Recording(frames, _) = &mut self.reel {
+            frames.push((frame.clone(), delay));
         }
         Step::Frame(frame, delay)
     }
 
     /// The frame to show, if one is due by `now`: with a gap, the last of
-    /// those due within it, so it shows no more often and keeps its pace.
+    /// those due within it, so it shows no more often and keeps its pace. A
+    /// redraw that came late skips the frames whose time passed meanwhile,
+    /// those ready, as a video does, rather than play slower than the file.
     pub fn next_frame(&mut self, now: Instant) -> Option<Handle> {
-        let due = self.due()?;
-        if now < due {
+        if now < self.due()? {
             return None;
         }
+        // Its pace counts from when the frame was due, even if it wasn't
+        // ready then; from now for the first, and after a time away.
+        let from = if self.begun && now.saturating_duration_since(self.due) <= AWAY {
+            self.due
+        } else {
+            now
+        };
         let mut shown = None;
-        let mut waited = 0u64;
-        let gap = self.gap.as_millis() as u64;
+        let mut waited = Duration::ZERO;
         loop {
             match self.step() {
                 Step::Frame(frame, delay) => {
                     shown = Some(frame);
-                    waited += u64::from(delay);
-                    if waited >= gap {
+                    waited += Duration::from_millis(u64::from(delay));
+                    if waited >= self.gap && from + waited >= now {
                         break;
                     }
                 }
                 Step::NotReady if shown.is_none() => {
-                    crate::perf::NOT_READY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    self.due = now + NOT_READY;
+                    crate::perf::NOT_READY.fetch_add(1, Ordering::Relaxed);
+                    self.retry = Some(now + NOT_READY);
                     return None;
                 }
                 Step::NotReady | Step::Finished => break,
             }
         }
+        self.retry = None;
         let shown = shown?;
-        // From when it was due, so the pace holds; from now after a stall.
-        self.due = (due + Duration::from_millis(waited)).max(now);
+        self.begun = true;
+        // From now where decoding can't keep up.
+        self.due = (from + waited).max(now);
         Some(shown)
     }
 
@@ -582,7 +772,7 @@ impl Player {
     pub fn due(&self) -> Option<Instant> {
         let animation = self.picture.animation.as_ref()?;
         (!self.spent && (self.forever || animation.plays == 0 || self.played < animation.plays))
-            .then_some(self.due)
+            .then_some(self.retry.unwrap_or(self.due))
     }
 
     /// The size its frames come at.
@@ -596,70 +786,60 @@ impl Player {
         &self.picture
     }
 
-    fn pull(&mut self) -> Pull {
-        match &mut self.frames {
-            Frames::Here {
-                frames,
-                from,
-                to,
-                cover,
-            } => match frames.next() {
-                Some(frame) => Pull::Frame(drawn(frame, *from, *to, *cover)),
-                None => Pull::Ended,
-            },
-            Frames::Ahead(frames) => match frames.try_recv() {
-                Ok(Some(frame)) => Pull::Frame(frame),
-                Ok(None) => Pull::Ended,
-                Err(std::sync::mpsc::TryRecvError::Empty) => Pull::NotReady,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => Pull::Broken,
-            },
-            Frames::Reeled => Pull::Broken,
+    /// Starts decoding, if it hasn't; whether it can.
+    fn start(&mut self) -> bool {
+        if let Frames::Waiting { cover } = self.frames {
+            let once = self
+                .picture
+                .animation
+                .as_ref()
+                .is_some_and(|animation| animation.plays == 1);
+            // A pass to keep, or the only one, is all it decodes.
+            let loops = !matches!(self.reel, Reel::Recording(..)) && (self.forever || !once);
+            match Decoding::start(&self.picture, self.size, cover, loops) {
+                Some(decoding) => {
+                    decoding.show_every(self.every);
+                    self.frames = Frames::Ahead(decoding);
+                }
+                None => return false,
+            }
+        }
+        true
+    }
+
+    fn pull(&mut self) -> Ready {
+        if !self.start() {
+            return Ready::Broken;
+        }
+        match &self.frames {
+            Frames::Ahead(decoding) => decoding.take(),
+            Frames::Waiting { .. } | Frames::Reeled => Ready::Broken,
         }
     }
 
     /// The next frame, as drawn, if it's due by `now`.
     #[cfg(test)]
     pub fn next(&mut self, now: Instant) -> Option<Vec<u8>> {
-        let due = self.due()?;
-        if now < due {
-            return None;
+        match self.next_frame(now)? {
+            Handle::Rgba { pixels, .. } => Some(pixels.to_vec()),
+            _ => None,
         }
-        let mut pull = self.pull();
-        if matches!(pull, Pull::Ended) {
-            self.played += 1;
-            let plays = self.picture.animation.as_ref()?.plays;
-            if !self.forever && plays != 0 && self.played >= plays {
-                return None;
-            }
-            if let Frames::Here { frames, .. } = &mut self.frames {
-                *frames = self.picture.frames();
-            }
-            self.index = 0;
-            pull = self.pull();
+    }
+
+    /// Waits until its frames ahead are ready, so what a test asks for next
+    /// doesn't depend on how fast they decode.
+    #[cfg(test)]
+    pub fn settle(&mut self) {
+        if let Frames::Waiting { .. } = self.frames {
+            assert!(self.start(), "a thread");
         }
-        let frame = match pull {
-            Pull::Frame(frame) => frame,
-            Pull::NotReady => {
-                crate::perf::NOT_READY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                self.due = now + NOT_READY;
-                return None;
-            }
-            Pull::Ended | Pull::Broken => {
-                self.spent = true;
-                return None;
-            }
-        };
-        let animation = self.picture.animation.as_ref()?;
-        let delay = animation
-            .delays
-            .get(self.index)
-            .copied()
-            .unwrap_or(100)
-            .max(20);
-        self.index += 1;
-        // From when it was due, so the pace holds; from now after a stall.
-        self.due = (due + Duration::from_millis(u64::from(delay))).max(now);
-        Some(frame)
+        let started = Instant::now();
+        while let Frames::Ahead(decoding) = &self.frames
+            && !decoding.settled()
+        {
+            assert!(started.elapsed() < Duration::from_secs(10), "it decodes");
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 }
 
@@ -673,21 +853,17 @@ pub enum Mark {
 
 pub use crate::icons::Icon;
 
-/// Whether moving pictures play, as Messages' Animate choice and the
-/// window's focus say, and not while nobody is using BACKCORD, whatever
-/// Animate says (`crate::away`); while they don't, each shows its first
-/// frame and nothing asks for frames.
+/// Whether moving pictures play, everywhere they show: the one rule for
+/// them all (`mp5_animate::everywhere`). While they don't, each shows its
+/// first frame and nothing asks for frames.
 pub fn plays(app: &App) -> bool {
-    if app.away.inactive || game_mode(app) {
-        return false;
-    }
-    match app.layout.prefs.animate {
-        crate::layout::Animate::Focused => app.shell.focused,
-        crate::layout::Animate::Always => true,
-        // Only a pointed message's, which its row turns on for itself
-        // (`mp5_animate.rs`).
-        crate::layout::Animate::Never | crate::layout::Animate::Pointed => false,
-    }
+    let prefs = &app.layout.prefs;
+    crate::mp5_animate::everywhere(
+        prefs.animate,
+        prefs.reduce_motion == Some(true),
+        app.shell.minimized,
+        app.shell.focused,
+    )
 }
 
 /// Themes' Neon icons and text at its default strength.
@@ -696,8 +872,8 @@ pub const NEON_ICONS: u8 = 60;
 /// How strong the neon glow of the account card's and the call bar's
 /// icons and text is, 0 while Themes' Neon icons and text is off.
 pub fn neon(prefs: &crate::layout::Prefs) -> u8 {
-    if prefs.neon_icons.unwrap_or(false) {
-        prefs.neon_icons_glow.unwrap_or(NEON_ICONS).min(100)
+    if prefs.neon_icons_on() {
+        prefs.neon_icons_level().min(100)
     } else {
         0
     }
@@ -750,8 +926,8 @@ pub fn flames_move(app: &App) -> bool {
 /// Whether Game Mode holds BACKCORD back, as Phoenix's does: it's on (as
 /// it is unless turned off), this account shows a game it plays, which
 /// BACKCORD found running or a game's Rich Presence set, and the window
-/// isn't in front. Moving pictures then hold still and what redraws on a
-/// timer does a few times a second (`widgets::paced`).
+/// isn't in front. Moving pictures then show fewer frames ([`budget`]) and
+/// what redraws on a timer does a few times a second (`widgets::paced`).
 pub fn game_mode(app: &App) -> bool {
     app.layout.prefs.game_mode.unwrap_or(true)
         && !app.shell.focused
@@ -768,8 +944,8 @@ pub struct Face<'a> {
     pub size: f32,
     pub opacity: f32,
     pub decoration: Option<&'a str>,
-    /// Whether its moving avatar and decoration play: its row or card is
-    /// pointed at, as Discord's play them.
+    /// Whether its moving avatar and decoration play while pictures do, as
+    /// they do unless something holds this one alone still.
     pub play: bool,
     /// The presence dot, the ring's colour, and where the dot goes.
     pub dot: Option<(Presence, u32, Point)>,
@@ -791,7 +967,7 @@ impl<'a> Face<'a> {
             size,
             opacity: 1.0,
             decoration: None,
-            play: false,
+            play: true,
             dot: None,
             round: false,
             ring: None,
@@ -863,6 +1039,9 @@ pub(crate) const INLINE_FIT_PIXELS: u64 = 256 * 256;
 /// whether it's cut to cover the size (else stretched to it).
 pub type FitKey = (usize, u32, u32, bool);
 
+/// A copy for the fitter's thread to make, while it's wanted.
+type FitJob = (FitKey, Arc<Picture>, Arc<AtomicBool>);
+
 /// A copy the fitter made.
 #[derive(Clone)]
 pub struct Fitted {
@@ -880,12 +1059,14 @@ pub struct Fitted {
 /// never goes bare for a frame; one drawn for the first time shows its
 /// ground. A copy made comes back as a [`Fitted`].
 pub struct Fitter {
-    jobs: std::sync::mpsc::Sender<(FitKey, Arc<Picture>)>,
+    jobs: std::sync::mpsc::Sender<FitJob>,
     /// Copies made, by what they copy, with the picture so a copy of a
     /// picture the core let go of goes too.
     done: HashMap<FitKey, (Weak<Picture>, Handle)>,
-    /// Asked for and not back yet.
-    asked: std::collections::HashSet<FitKey>,
+    /// Asked for and not back yet, each with whether it's still wanted:
+    /// one the last view didn't show is skipped by the thread, so copies of
+    /// what a long scroll passed don't hold up those of what it stops on.
+    asked: HashMap<FitKey, Arc<AtomicBool>>,
     /// What the view being built shows.
     shown: std::collections::HashSet<FitKey>,
     /// What each picture was drawn with in the last view, and in the view
@@ -903,12 +1084,15 @@ impl Fitter {
         Self,
         impl iced::futures::Stream<Item = Fitted> + Send + 'static,
     ) {
-        let (jobs, queue) = std::sync::mpsc::channel::<(FitKey, Arc<Picture>)>();
+        let (jobs, queue) = std::sync::mpsc::channel::<FitJob>();
         let (made, copies) = iced::futures::channel::mpsc::unbounded();
         let spawned = std::thread::Builder::new()
             .name("fitter".into())
             .spawn(move || {
-                while let Ok((key, picture)) = queue.recv() {
+                while let Ok((key, picture, wanted)) = queue.recv() {
+                    if !wanted.load(Ordering::Relaxed) {
+                        continue;
+                    }
                     let (_, width, height, cover) = key;
                     let pixels = fitted(
                         &picture.rgba,
@@ -959,8 +1143,10 @@ impl Fitter {
         let handle = match self.done.get(&key) {
             Some((_, handle)) => handle.clone(),
             None => {
-                if self.asked.insert(key) {
-                    self.jobs.send((key, picture.clone())).ok();
+                if let std::collections::hash_map::Entry::Vacant(ask) = self.asked.entry(key) {
+                    let wanted = Arc::new(AtomicBool::new(true));
+                    ask.insert(wanted.clone());
+                    self.jobs.send((key, picture.clone(), wanted)).ok();
                 }
                 self.stand_in(picture, width, height, cover)?
             }
@@ -982,7 +1168,8 @@ impl Fitter {
     /// What the last view drew of `picture`, to draw at `width` by
     /// `height` until its copy comes: of about the same shape, so
     /// stretching it doesn't show, and no smaller than half the size, so a
-    /// spoiler's blur doesn't stand in for the picture.
+    /// spoiler's blur doesn't stand in for the picture, nor for a spoiler's
+    /// blur itself, a few pixels across, which would show the picture.
     fn stand_in(
         &self,
         picture: &Arc<Picture>,
@@ -1002,22 +1189,31 @@ impl Fitter {
         };
         let shape = |width: u32, height: u32| width as f32 / height.max(1) as f32;
         let alike = (shape(from_width, from_height) / shape(width, height) - 1.0).abs() < 0.1;
-        (alike && from_width * 2 >= width && from_height * 2 >= height).then(|| handle.clone())
+        let near = from_width * 2 >= width
+            && from_height * 2 >= height
+            && (width.max(height) > crate::media::BLUR_SIDE
+                || from_width.max(from_height) <= crate::media::BLUR_SIDE);
+        (alike && near).then(|| handle.clone())
     }
 
     /// A copy came. One of a picture the core let go of meanwhile, or that
     /// the next view doesn't show, goes then.
     pub fn made(&mut self, fitted: Fitted) {
         self.asked.remove(&fitted.key);
+        // One let go of as it was being made and asked for again comes
+        // twice: the first stays, as the renderer has it already.
         self.done
-            .insert(fitted.key, (fitted.picture, fitted.handle));
+            .entry(fitted.key)
+            .or_insert((fitted.picture, fitted.handle));
     }
 
-    /// The window went: every copy goes, and those asked for go as they
-    /// come, at the next view's end.
+    /// The window went: every copy goes, those asked for aren't made, and
+    /// one being made goes as it comes, at the next view's end.
     pub fn forget(&mut self) {
         self.done.clear();
-        self.asked.clear();
+        for (_, wanted) in self.asked.drain() {
+            wanted.store(false, Ordering::Relaxed);
+        }
         self.shown.clear();
         self.last.clear();
         self.drawn.clear();
@@ -1035,7 +1231,7 @@ impl Fitter {
         let at = Arc::as_ptr(picture) as usize;
         let asked: Vec<FitKey> = self
             .asked
-            .iter()
+            .keys()
             .copied()
             .filter(|key| key.0 == at)
             .collect();
@@ -1066,13 +1262,6 @@ impl Fitter {
             .collect()
     }
 
-    /// Whether a copy of `picture` was asked for and hasn't come.
-    #[cfg(test)]
-    pub fn asked_for(&self, picture: &Arc<Picture>) -> bool {
-        let at = Arc::as_ptr(picture) as usize;
-        self.asked.iter().any(|key| key.0 == at)
-    }
-
     /// The size of what the last view drew of `picture`, a copy or the
     /// picture itself.
     #[cfg(test)]
@@ -1089,13 +1278,31 @@ impl Fitter {
     }
 
     /// A view was built: copies it didn't show, and those of pictures the
-    /// core let go of, go; what it drew stands in for the next view.
+    /// core let go of, go, and those asked for it didn't show aren't made;
+    /// what it drew stands in for the next view.
     pub fn end(&mut self) {
         let shown = &self.shown;
         self.done
             .retain(|key, (picture, _)| shown.contains(key) && picture.strong_count() > 0);
+        self.asked.retain(|key, wanted| {
+            let shows = shown.contains(key);
+            if !shows {
+                wanted.store(false, Ordering::Relaxed);
+            }
+            shows
+        });
         self.last = std::mem::take(&mut self.drawn);
     }
+}
+
+/// Twemoji's pictures' pixels across, in the font.
+const TWEMOJI_PIXELS: u32 = 72;
+
+/// The pixels to make a picture's copy at, drawn `side` units across on a
+/// display of `scale` pixels each: those, up to the `own` it has, and never
+/// fewer than `side`.
+fn sharp_side(side: u32, scale: f32, own: u32) -> u32 {
+    ((side as f32 * scale).round() as u32).min(own).max(side)
 }
 
 impl<'a> crate::ctx::Ctx<'a> {
@@ -1157,6 +1364,25 @@ impl<'a> crate::ctx::Ctx<'a> {
         )
     }
 
+    /// The picture at `url` for a square `side` units across, as
+    /// [`Self::picture`] makes one, at the screen's pixels: made at its units
+    /// it's stretched, and soft, on a display that scales. Never larger than
+    /// the picture itself, which would add nothing.
+    pub fn sharp_picture(self, url: &str, side: u32, cover: bool) -> Option<Handle> {
+        let picture = self.state.pictures.get(url)?;
+        self.sharp(picture, side, cover)
+    }
+
+    fn sharp(self, picture: &Arc<Picture>, side: u32, cover: bool) -> Option<Handle> {
+        let own = if cover {
+            picture.width.min(picture.height)
+        } else {
+            picture.width.max(picture.height)
+        };
+        let pixels = sharp_side(side, self.scale, own);
+        self.fit(picture, pixels, pixels, cover)
+    }
+
     /// Keeps `picture`'s copy at `width` by `height` through the view being
     /// built though it doesn't draw it, and has it made if it isn't: for a
     /// list whose filter hides what it will show again, which then shows
@@ -1183,7 +1409,8 @@ impl<'a> crate::ctx::Ctx<'a> {
         let picture = self.state.pictures.get(url)?;
         picture.animation.as_ref()?;
         let square = Size::new(side as f32, side as f32);
-        let still = self.fit(picture, side, side, false);
+        let still = self.sharp(picture, side, false);
+        players.at_scale(self.scale);
         Some(
             players
                 .animated(picture, square, Rectangle::with_size(square), false)
@@ -1193,14 +1420,16 @@ impl<'a> crate::ctx::Ctx<'a> {
 
     /// A moving picture at `url`, once it has come and while pictures play
     /// ([`pictures::plays`]), as an `Animated` drawn
-    /// at `at` within a layout of `size`; it shows nothing until its first
-    /// frame unless given a still.
+    /// at `at` within a layout of `size`; until its first frame it shows the
+    /// still it's given, or else the picture's own first frame where that
+    /// fits as it is.
     pub fn moving(self, url: &str, size: Size, at: Rectangle, cover: bool) -> Option<Animated<'a>> {
         if !self.plays {
             return None;
         }
         let picture = self.state.pictures.get(url)?;
         picture.animation.as_ref()?;
+        self.pictures.players.at_scale(self.scale);
         Some(self.pictures.animated(picture, size, at, cover))
     }
 
@@ -1214,7 +1443,7 @@ impl<'a> crate::ctx::Ctx<'a> {
             return Some(handle.clone());
         }
         let canvas = match mark {
-            // The theme's live green for online, its idle and do not
+            // The theme's green (`style::good`) for online, its idle and do not
             // disturb colours and faint for offline; the marks go when the
             // theme changes.
             Mark::Dot(presence, ring) => {
@@ -1222,7 +1451,13 @@ impl<'a> crate::ctx::Ctx<'a> {
                 paint::status_dot(
                     presence,
                     ring,
-                    [theme.live, theme.idle, theme.dnd, theme.faint].map(crate::theme::rgb),
+                    [
+                        crate::style::good(theme),
+                        theme.idle,
+                        theme.dnd,
+                        theme.faint,
+                    ]
+                    .map(crate::theme::rgb),
                 )?
             }
         };
@@ -1234,9 +1469,12 @@ impl<'a> crate::ctx::Ctx<'a> {
         Some(handle)
     }
 
-    /// An emoji's picture at `size`, for the menu's quick reactions and
-    /// tooltips: made once, kept with the client's marks.
+    /// An emoji's picture to draw `size` across, for the menu's quick
+    /// reactions and tooltips: made once, at the screen's pixels as far as
+    /// Twemoji's go, kept with the client's marks.
     pub fn emoji_picture(self, key: &'static str, size: u32) -> Option<Handle> {
+        self.pictures.at_scale(self.scale);
+        let size = sharp_side(size, self.scale, TWEMOJI_PIXELS);
         if let Some(handle) = self.pictures.emoji.borrow().get(&(key, size)) {
             return handle.clone();
         }
@@ -1336,7 +1574,8 @@ impl<'a> crate::ctx::Ctx<'a> {
     }
 
     /// An avatar or icon: the picture once it has come, else initials on a
-    /// tint; `opacity` fades both.
+    /// tint; `opacity` fades both. A moving avatar plays, its still showing
+    /// until its first frame.
     pub fn avatar(
         self,
         url: Option<&str>,
@@ -1345,6 +1584,19 @@ impl<'a> crate::ctx::Ctx<'a> {
         radius: f32,
         opacity: f32,
     ) -> Element<'a, Message> {
+        let square = Size::new(size, size);
+        if let Some(url) = url
+            && let Some(moving) = looks::moving_face(url, false)
+            && let Some(moving) = self.moving(&moving, square, Rectangle::with_size(square), true)
+        {
+            let pixels = (size * self.scale).round() as u32;
+            return moving
+                .forever()
+                .radius(radius)
+                .opacity(opacity)
+                .still(self.avatar_picture(url, pixels))
+                .into();
+        }
         self.avatar_tinted(url, name, name, size, radius, opacity)
     }
 
@@ -1404,8 +1656,7 @@ impl<'a> crate::ctx::Ctx<'a> {
             size / 2.0
         };
         let square = Size::new(size, size);
-        // A moving avatar plays while pointed at, its still showing until
-        // its first frame.
+        // A moving avatar plays, its still showing until its first frame.
         let moving = play
             .then(|| url.and_then(backcord_core::chat::moving_banner))
             .flatten()
@@ -1434,16 +1685,16 @@ impl<'a> crate::ctx::Ctx<'a> {
             let side = (size * 1.2).round();
             let inset = -(side - size) / 2.0;
             let at = Rectangle::new(Point::new(inset, inset), Size::new(side, side));
-            let moving = play
+            let moving = (play && self.state.cosmetics.moving)
                 .then(|| self.moving(&looks::animated_url(decoration), square, at, false))
                 .flatten();
             if let Some(moving) = moving {
                 // Looped, as Discord's client loops a decoration, with its
                 // still until the first frame: a large one's comes from a
                 // thread of its own, and the decoration would blink out.
-                let still = self.picture(decoration, side as u32, side as u32, false);
+                let still = self.sharp_picture(decoration, side as u32, false);
                 layers = layers.push(moving.forever().still(still).opacity(opacity));
-            } else if let Some(still) = self.picture(decoration, side as u32, side as u32, false) {
+            } else if let Some(still) = self.sharp_picture(decoration, side as u32, false) {
                 layers = layers.push(Pic::new(still, square).at(at).opacity(opacity));
             }
         }
@@ -1469,8 +1720,19 @@ mod tests {
 
     use super::Player;
 
-    /// hello.gif decoded small enough to play here, not on a thread of its
-    /// own, each frame due `delay` ms after the last, looping for ever.
+    /// A notification's file takes the colours the renderer's bytes had
+    /// before it turned them, a see-through pixel's too.
+    #[test]
+    fn a_native_pictures_pixels_go_back_to_straight_rgba() {
+        let native = [30, 20, 10, 255, 0, 0, 0, 0, 15, 10, 5, 128];
+        assert_eq!(
+            super::straight(&native),
+            [10, 20, 30, 255, 0, 0, 0, 0, 10, 20, 30, 128]
+        );
+    }
+
+    /// hello.gif, each frame due `delay` ms after the last, looping for
+    /// ever.
     fn small_gif(delay: u32) -> Arc<backcord_core::chat::Picture> {
         let gif = concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -1482,6 +1744,42 @@ mod tests {
         animation.delays.iter_mut().for_each(|due| *due = delay);
         animation.plays = 0;
         Arc::new(picture)
+    }
+
+    /// A copy asked for by rows a scroll went past isn't waited for: the
+    /// thread skips it, and it's asked for anew if they show again.
+    #[test]
+    fn a_copy_no_view_shows_any_more_isnt_wanted() {
+        use std::sync::atomic::Ordering;
+        let picture = small_gif(20);
+        let (mut fitter, _copies) = super::Fitter::new();
+        fitter.begin();
+        assert!(fitter.get(&picture, 30, 20, true).is_none());
+        fitter.end();
+        let wanted = fitter.asked.values().next().expect("asked for").clone();
+        assert!(wanted.load(Ordering::Relaxed), "while a view shows it");
+        fitter.begin();
+        fitter.end();
+        assert!(!wanted.load(Ordering::Relaxed) && fitter.asked.is_empty());
+        fitter.begin();
+        assert!(fitter.get(&picture, 30, 20, true).is_none());
+        assert_eq!(fitter.asked.len(), 1, "asked for again");
+    }
+
+    /// The frame a picture stopped playing at shows until its still's copy
+    /// comes, and never in place of a spoiler's blur.
+    #[test]
+    fn a_frame_stands_in_for_the_still_but_not_for_a_blur() {
+        let picture = small_gif(20);
+        let (mut fitter, _copies) = super::Fitter::new();
+        let frame = super::Handle::from_rgba(400, 300, vec![0u8; 400 * 300 * 4]);
+        fitter.begin();
+        fitter.drew(&picture, false, &frame);
+        let shown = fitter.get(&picture, 440, 330, false);
+        assert_eq!(shown.map(|shown| shown.id()), Some(frame.id()));
+        fitter.end();
+        fitter.begin();
+        assert!(fitter.get(&picture, 10, 8, false).is_none());
     }
 
     /// The Shop's previews play thriftily: a frame at most every gap, at
@@ -1499,6 +1797,7 @@ mod tests {
             let start = player.due().unwrap();
             let mut count = 0;
             while let Some(due) = player.due().filter(|due| *due < start + second) {
+                player.settle();
                 count += usize::from(player.next_frame(due).is_some());
             }
             (count, player)
@@ -1514,6 +1813,7 @@ mod tests {
             if player.reel().is_some() {
                 break;
             }
+            player.settle();
             player.next_frame(player.due().unwrap());
         }
         let reel = player.reel().expect("its first pass kept");
@@ -1533,6 +1833,23 @@ mod tests {
         assert_eq!(ids.last(), Some(&reel[0].0.id()), "round again");
     }
 
+    #[test]
+    fn a_small_pictures_copy_has_the_screens_pixels_up_to_its_own() {
+        assert_eq!(super::sharp_side(22, 1.0, 64), 22);
+        assert_eq!(super::sharp_side(22, 1.5, 64), 33);
+        assert_eq!(
+            super::sharp_side(48, 2.0, 64),
+            64,
+            "never larger than it is"
+        );
+        assert_eq!(
+            super::sharp_side(22, 1.5, 16),
+            22,
+            "nor than asked, for a tiny one"
+        );
+        assert_eq!(super::sharp_side(22, 0.8, 64), 22);
+    }
+
     /// A picture whose frames come to more than [`super::REEL_BYTES`] keeps
     /// none: it decodes each pass, as before.
     #[test]
@@ -1547,6 +1864,7 @@ mod tests {
         let started = Instant::now();
         let mut shown = 0;
         while shown <= frames {
+            player.settle();
             let due = player.due().unwrap();
             if player.next_frame(due).is_some() {
                 shown += 1;
@@ -1557,7 +1875,7 @@ mod tests {
     }
 
     #[test]
-    fn a_large_moving_picture_plays_from_its_thread_at_the_size_drawn() {
+    fn a_moving_picture_plays_at_the_size_drawn() {
         let gif = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../testing/fixtures/gifs/hello.gif"
@@ -1580,6 +1898,100 @@ mod tests {
         assert_eq!(frame.len(), 110 * 80 * 4, "fitted to the size drawn");
     }
 
+    /// An emoji's or a sticker's pass is kept once it played, and plays from
+    /// then on with no decoder.
+    #[test]
+    fn a_small_picture_replays_its_frames_without_decoding() {
+        let picture = small_gif(20);
+        let frames = picture.animation.as_ref().unwrap().delays.len();
+        let mut player = Player::new(&picture).expect("it moves");
+        for _ in 0..=frames {
+            player.settle();
+            assert!(player.next_frame(player.due().unwrap()).is_some());
+        }
+        assert_eq!(player.reel().expect("its pass kept").len(), frames);
+        assert!(matches!(player.frames, super::Frames::Reeled));
+    }
+
+    /// Past the budget a small picture shows fewer frames at the same speed,
+    /// whether it decodes them or kept them already, and all of them again
+    /// from the next pass once there's room.
+    #[test]
+    fn a_picture_leaves_frames_out_and_keeps_its_speed() {
+        let picture = small_gif(20);
+        let frames = picture.animation.as_ref().unwrap().delays.len();
+        assert!(frames >= 4);
+        let pass = std::time::Duration::from_millis(20 * frames as u64);
+        // Plays one pass: how many frames showed, and how long it took.
+        let play = |player: &mut Player| {
+            let start = player.due().unwrap();
+            let mut shown = 0;
+            while player.due().unwrap() < start + pass {
+                player.settle();
+                // Decoding again, its first frame may be a moment away.
+                let frame = player.next_frame(player.due().unwrap());
+                shown += usize::from(frame.is_some());
+            }
+            (shown, player.due().unwrap() - start)
+        };
+        let mut player = Player::new(&picture).unwrap();
+        player.show_every(2);
+        assert_eq!(play(&mut player), (frames.div_ceil(2), pass), "decoded");
+        assert_eq!(play(&mut player), (frames.div_ceil(2), pass), "kept");
+        player.show_every(1);
+        assert_eq!(play(&mut player), (frames, pass), "all of them again");
+        assert_eq!(play(&mut player).0, frames);
+        player.show_every(2);
+        assert_eq!(play(&mut player), (frames.div_ceil(2), pass), "thinned");
+    }
+
+    /// One whose frames already show long shows them all: it never comes to
+    /// hold still.
+    #[test]
+    fn a_slow_picture_leaves_no_frame_out() {
+        let mut player = Player::new(&small_gif(150)).unwrap();
+        player.show_every(super::budget::MOST);
+        assert_eq!(player.every, 1);
+    }
+
+    /// Frames made for 60 a second play at 60, through the Shop's gap too.
+    #[test]
+    fn sixteen_millisecond_frames_keep_their_pace() {
+        let picture = small_gif(16);
+        let gap = std::time::Duration::from_millis(16);
+        for mut player in [
+            Player::new(&picture).unwrap(),
+            Player::new(&picture).unwrap().thrifty(gap),
+        ] {
+            player.settle();
+            let start = player.due().unwrap();
+            for shown in 1..=60 {
+                player.settle();
+                assert!(player.next_frame(player.due().unwrap()).is_some());
+                assert_eq!(player.due().unwrap(), start + gap * shown);
+            }
+        }
+    }
+
+    /// A redraw that comes late shows the frame whose time it is; a picture
+    /// out of sight a while goes on from where it was.
+    #[test]
+    fn a_late_redraw_catches_up_and_a_time_away_does_not() {
+        let ms = std::time::Duration::from_millis;
+        let picture = small_gif(20);
+        let mut player = Player::new(&picture).unwrap();
+        let start = player.due().unwrap();
+        player.settle();
+        assert!(player.next_frame(start).is_some());
+        player.settle();
+        assert!(player.next_frame(start + ms(70)).is_some());
+        assert_eq!(player.due(), Some(start + ms(80)), "the one due at 60");
+        player.settle();
+        let back = start + ms(5000);
+        assert!(player.next_frame(back).is_some());
+        assert_eq!(player.due(), Some(back + ms(20)), "the next, no rush");
+    }
+
     #[test]
     fn a_moving_picture_whose_file_went_stops_asking_for_frames() {
         let folder = tempfile::tempdir().expect("a folder");
@@ -1596,8 +2008,8 @@ mod tests {
         std::fs::remove_file(&gif).expect("gone");
         let mut player = Player::new(&Arc::new(picture)).expect("it moves");
         assert!(player.due().is_some());
-        // Its frames come from a thread of their own, which finds no file
-        // and ends: the player stops asking as soon as it sees that.
+        // The thread that decodes finds no file: the player stops asking
+        // as soon as it hears.
         let started = Instant::now();
         while player.due().is_some() {
             assert!(player.next(Instant::now()).is_none(), "no frame to give");

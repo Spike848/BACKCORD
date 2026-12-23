@@ -9,7 +9,7 @@ use iced::{
 };
 
 use super::{Pref, TcSwitch, pref};
-use crate::settings::{Event, Page};
+use crate::settings::{Event, Page, PluginFilter, PluginWork};
 use crate::{
     app::Message,
     controls::{Kind, action, choices, choices_within},
@@ -708,10 +708,39 @@ pub const PLUGIN_SEARCH: &str = "plugin-search";
 /// Whether Plugins' search `query` finds a plugin, by its name or what it
 /// does, as shown; every plugin for an empty one.
 pub fn plugin_found(query: &str, name: &str, description: &str) -> bool {
-    let query = query.trim().to_lowercase();
-    query.is_empty()
-        || name.to_lowercase().contains(&query)
-        || description.to_lowercase().contains(&query)
+    query.trim().is_empty()
+        || plugin_named(query, name)
+        || within(&description.to_lowercase(), &query.trim().to_lowercase())
+        || within(
+            &backcord_core::name_search::fold(description),
+            &backcord_core::name_search::fold(query),
+        )
+}
+
+/// Whether `query` finds a plugin by its name: every word of it there, in
+/// any order, whatever the case and the accents.
+fn plugin_named(query: &str, name: &str) -> bool {
+    let words = backcord_core::name_search::fold(query);
+    let folded = backcord_core::name_search::fold(name);
+    within(&name.to_lowercase(), &query.trim().to_lowercase())
+        || (!words.is_empty() && words.split(' ').all(|word| folded.contains(word)))
+}
+
+fn within(text: &str, words: &str) -> bool {
+    !words.is_empty() && text.contains(words)
+}
+
+/// Whether `query` is a plugin's English name, as its switch `flip` is
+/// called in the code (`FakeNitro` for "fake nitro"): someone who read of
+/// it in English finds it in any language.
+fn plugin_keyed(query: &str, flip: &Pref) -> bool {
+    let mut words = backcord_core::name_search::fold(query);
+    words.retain(|letter| letter != ' ');
+    words.len() > 3
+        && format!("{flip:?}")
+            .to_lowercase()
+            .split(|letter: char| !letter.is_alphanumeric())
+            .any(|part| !matches!(part, "true" | "false" | "setting") && part.contains(&words))
 }
 
 fn show(extra: Option<Extra>) -> Message {
@@ -999,6 +1028,9 @@ pub(super) struct Card<'a> {
     on: bool,
     /// Plugin Stars: shown first, under Starred.
     starred: bool,
+    /// The search finds it by its name: it shows before those found by
+    /// what they do.
+    named: bool,
     element: Option<Element<'a, Message>>,
 }
 
@@ -1108,7 +1140,7 @@ impl<'a> Page<'a> {
         let split_files = prefs.split_files.unwrap_or(false);
         let shrink_files = prefs.shrink_files.unwrap_or(true);
         let account_windows = prefs.account_windows.unwrap_or(false);
-        let reveal_links = prefs.reveal_links.unwrap_or(true);
+        let reveal_links = prefs.reveal_links.unwrap_or(false);
         let show_names = prefs.show_me_your_name.unwrap_or(false);
         let roles_in_chat = prefs.roles_in_chat.unwrap_or(false);
         let staff_tags = prefs.staff_tags.unwrap_or(false);
@@ -1646,7 +1678,7 @@ impl<'a> Page<'a> {
             ),
             self.plugin(
                 tr("Voice Narrator"),
-                tr("A voice says aloud who joins and who leaves the voice channel you're in: Loquendo's Roberto, built into BACKCORD (Windows asks once to set it up), else Windows' own."),
+                tr("A voice says aloud who joins and who leaves the voice channel you're in: Loquendo's Roberto when Windows has it, else Windows' own."),
                 voice_narrator,
                 Pref::VoiceNarrator(!voice_narrator),
                 None,
@@ -2597,7 +2629,7 @@ impl<'a> Page<'a> {
         let prefs = &self.cx.layout.prefs;
         let tr = backcord_iced_kit::i18n::tr;
         let cards = self.plugin_cards();
-        let searching = !self.s.plugin_search.trim().is_empty();
+        let searching = self.narrowed();
         let search = form::field(
             theme,
             PLUGIN_SEARCH,
@@ -2611,6 +2643,7 @@ impl<'a> Page<'a> {
         let mut sections: Vec<Vec<Element<'a, Message>>> =
             PluginGroup::ALL.iter().map(|_| Vec::new()).collect();
         let mut starred: Vec<Element<'a, Message>> = Vec::new();
+        let mut named: Vec<Element<'a, Message>> = Vec::new();
         for card in cards {
             // A card at home on another page shows there, unless starred
             // or searched for.
@@ -2621,6 +2654,8 @@ impl<'a> Page<'a> {
                 none_found = false;
                 if card.starred {
                     starred.push(element);
+                } else if card.named {
+                    named.push(element);
                 } else {
                     sections[card.group as usize].push(element);
                 }
@@ -2647,11 +2682,19 @@ impl<'a> Page<'a> {
                 grid = grid.push(row![first, second].spacing(12));
             }
         }
+        let mut named = named.into_iter();
+        while let Some(first) = named.next() {
+            let second = named
+                .next()
+                .unwrap_or_else(|| Space::new().width(Length::Fill).into());
+            grid = grid.push(row![first, second].spacing(12));
+        }
         for (group, section) in PluginGroup::ALL.into_iter().zip(sections) {
             if section.is_empty() {
                 continue;
             }
-            // A search opens every section, so what it finds shows.
+            // A search or a filter opens every section, so what it finds
+            // shows.
             let folded = !searching
                 && prefs
                     .folded_plugin_groups
@@ -2694,7 +2737,8 @@ impl<'a> Page<'a> {
                 grid = grid.push(row![first, second].spacing(12));
             }
         }
-        if none_found {
+        let customs = self.found_customs();
+        if none_found && customs.is_empty() {
             grid = grid.push(
                 text(tr("No plugins found."))
                     .size(14)
@@ -2714,6 +2758,19 @@ impl<'a> Page<'a> {
             .align_y(Alignment::Center)
             .into(),
             search.into(),
+            choices(
+                theme,
+                &[tr("All"), tr("Turned on"), tr("Turned off")],
+                PluginFilter::ALL
+                    .iter()
+                    .position(|filter| *filter == self.s.plugin_filter)
+                    .unwrap_or(0),
+                |index| {
+                    Message::Settings(Event::PluginFilter(
+                        PluginFilter::ALL.get(index).copied().unwrap_or_default(),
+                    ))
+                },
+            ),
             form::note(
                 theme,
                 tr(
@@ -2723,14 +2780,38 @@ impl<'a> Page<'a> {
             grid.into(),
         ];
         // Safe Mode and the culprit finder, above the cards.
-        parts.splice(2..2, self.sysplus_safe_row());
-        parts.extend(self.custom_plugins());
+        parts.splice(3..3, self.sysplus_safe_row());
+        parts.extend(self.custom_plugins(customs));
         form::page(parts)
     }
 
+    /// Whether Plugins shows only some of its cards: those a search finds,
+    /// or those on or off.
+    fn narrowed(self) -> bool {
+        !self.s.plugin_search.trim().is_empty() || self.s.plugin_filter != PluginFilter::All
+    }
+
+    /// The custom plug-ins Plugins' search and filter show.
+    fn found_customs(self) -> Vec<backcord_core::plugins::Plugin> {
+        let mut plugins = backcord_core::plugins::list();
+        if self.narrowed() {
+            let query = &self.s.plugin_search;
+            plugins.retain(|plugin| {
+                let manifest = &plugin.manifest;
+                self.s.plugin_filter.shows(plugin.enabled)
+                    && (plugin_found(query, &manifest.name, &manifest.description)
+                        || plugin_found(query, &plugin.id, &manifest.author))
+            });
+        }
+        plugins
+    }
+
     /// Custom Plugins: Load Plugin, the folder, the console, and a card for
-    /// each plug-in loaded.
-    fn custom_plugins(self) -> Vec<Element<'a, Message>> {
+    /// each of `plugins`, those loaded that the search finds.
+    fn custom_plugins(
+        self,
+        plugins: Vec<backcord_core::plugins::Plugin>,
+    ) -> Vec<Element<'a, Message>> {
         let theme = self.cx.look.theme;
         let tr = backcord_iced_kit::i18n::tr;
         let t = backcord_iced_kit::i18n::t;
@@ -2748,7 +2829,7 @@ impl<'a> Page<'a> {
                     theme,
                     tr("Load Plugin…"),
                     Kind::Primary,
-                    settings(Event::PickPlugin),
+                    settings(Event::PickPlugin).filter(|_| self.s.plugin_busy.is_none()),
                 )
                 .into(),
                 action(
@@ -2774,18 +2855,24 @@ impl<'a> Page<'a> {
                 .into(),
             ]),
         ];
+        if let Some(work) = &self.s.plugin_busy {
+            let words = match work {
+                PluginWork::Installing => tr("Installing the plugin..."),
+                PluginWork::Removing(_) => tr("Removing the plugin..."),
+            };
+            parts.push(text(words).size(14).color(theme.muted).into());
+        }
         if let Some(note) = &self.s.plugin_note {
             let (words, colour) = match note {
                 Ok(id) => (
                     t(format!("Loaded {id}: turn it on below.")),
                     theme.secondary,
                 ),
-                Err(error) => (t(error.clone()), theme.danger),
+                Err(error) => (t(error.clone()), theme.danger_text),
             };
             parts.push(text(words).size(14).color(colour).into());
         }
-        let plugins = backcord_core::plugins::list();
-        if plugins.is_empty() {
+        if plugins.is_empty() && !self.narrowed() {
             parts.push(form::note(
                 theme,
                 tr("No custom plugins yet. Open Plugins Folder shows where they go."),
@@ -2821,13 +2908,17 @@ impl<'a> Page<'a> {
         if plugin.running {
             byline.push(tr("running").to_owned());
         }
+        // Started again while its folder goes, it would hold it.
+        let going = matches!(
+            &self.s.plugin_busy,
+            Some(PluginWork::Removing(id)) if *id == plugin.id
+        );
         let toggle = form::toggle(
             theme,
             plugin.enabled,
-            Some(Message::Settings(Event::PluginEnable(
-                plugin.id.clone(),
-                !plugin.enabled,
-            ))),
+            (!going).then(|| {
+                Message::Settings(Event::PluginEnable(plugin.id.clone(), !plugin.enabled))
+            }),
         );
         let top = row![
             column![
@@ -2850,7 +2941,7 @@ impl<'a> Page<'a> {
         }
         for permission in &plugin.permissions {
             let colour = if *permission == Permission::FullAccess {
-                theme.danger
+                theme.danger_text
             } else {
                 theme.muted
             };
@@ -2884,21 +2975,60 @@ impl<'a> Page<'a> {
             card = card.push(text(commands.join("\n")).size(13).color(theme.secondary));
         }
         if let Some(error) = &plugin.error {
-            card = card.push(text(t(error.clone())).size(13).color(theme.danger));
+            card = card.push(text(t(error.clone())).size(13).color(theme.danger_text));
+        }
+        // Remove deletes its files, so it asks first, in the card.
+        if self.s.plugin_leaving.as_deref() == Some(plugin.id.as_str()) {
+            card = card
+                .push(
+                    text(tr(
+                        "Remove this plugin? Its files and everything it saved are deleted.",
+                    ))
+                    .size(14)
+                    .color(theme.text),
+                )
+                .push(form::buttons([
+                    action(
+                        theme,
+                        tr("Remove"),
+                        Kind::Danger,
+                        self.s
+                            .plugin_busy
+                            .is_none()
+                            .then(|| Message::Settings(Event::PluginRemove(plugin.id.clone()))),
+                    )
+                    .into(),
+                    action(
+                        theme,
+                        tr("Cancel"),
+                        Kind::Plain,
+                        Some(Message::Settings(Event::PluginLeaving(None))),
+                    )
+                    .into(),
+                ]));
+            let ground = theme.sidebar;
+            return container(card)
+                .padding(16)
+                .width(Length::Fill)
+                .style(move |_| crate::style::rounded(ground, 8))
+                .into();
         }
         card = card.push(form::buttons([
             action(
                 theme,
                 tr("Reload"),
                 Kind::Plain,
-                Some(Message::Settings(Event::PluginReload(plugin.id.clone()))),
+                (!going).then(|| Message::Settings(Event::PluginReload(plugin.id.clone()))),
             )
             .into(),
             action(
                 theme,
                 tr("Remove"),
                 Kind::Danger,
-                Some(Message::Settings(Event::PluginRemove(plugin.id.clone()))),
+                self.s
+                    .plugin_busy
+                    .is_none()
+                    .then(|| Message::Settings(Event::PluginLeaving(Some(plugin.id.clone())))),
             )
             .into(),
         ]));
@@ -2912,7 +3042,7 @@ impl<'a> Page<'a> {
 
     /// A plugin's card, if the search finds it: its name, its info button,
     /// its gear when it has settings and its switch on top, and what it does
-    /// under them while its info is open.
+    /// under them while its info is open or the search found it there.
     pub(super) fn plugin(
         self,
         name: &'a str,
@@ -2933,14 +3063,16 @@ impl<'a> Page<'a> {
             }
         });
         let star = super::tool_plugins::starred(&self.cx.layout.prefs, name);
+        let query = &self.s.plugin_search;
+        let searched = HOMED.get().is_none() && !query.trim().is_empty();
+        let named = searched && (plugin_named(query, name) || plugin_keyed(query, &flip));
         // Only the cards that show are laid out: every view makes them all.
         let shown = match HOMED.get() {
             Some(section) => home == Some(section),
             None => {
-                plugin_found(&self.s.plugin_search, name, description)
-                    && (home.is_none()
-                        || star == Some(true)
-                        || !self.s.plugin_search.trim().is_empty())
+                self.s.plugin_filter.shows(on)
+                    && (named || plugin_found(query, name, description))
+                    && (home.is_none() || star == Some(true) || self.narrowed())
             }
         };
         if !shown {
@@ -2950,13 +3082,14 @@ impl<'a> Page<'a> {
                 group,
                 on,
                 starred: false,
+                named: false,
                 element: None,
             });
         }
         // In a section folded shut, only counted in its heading.
         if HOMED.get().is_none()
             && star != Some(true)
-            && self.s.plugin_search.trim().is_empty()
+            && !self.narrowed()
             && self
                 .cx
                 .layout
@@ -2970,11 +3103,14 @@ impl<'a> Page<'a> {
                 group,
                 on,
                 starred: false,
+                named: false,
                 element: Some(Space::new().into()),
             });
         }
         let theme = self.cx.look.theme;
-        let open = self.s.plugin_info.as_deref() == Some(name);
+        // Found by what it does, the card says it, or why it's there
+        // wouldn't show.
+        let open = self.s.plugin_info.as_deref() == Some(name) || (searched && !named);
         let mut top = row![
             text(name)
                 .size(16)
@@ -3039,6 +3175,7 @@ impl<'a> Page<'a> {
             group,
             on,
             starred: star == Some(true),
+            named,
             element: Some(
                 container(card)
                     .padding(16)
@@ -3378,39 +3515,23 @@ impl<'a> Page<'a> {
                 )
             }
             Extra::StreamProof => {
-                let blackout = prefs.stream_proof_blackout.unwrap_or(false);
-                let blur = prefs.stream_proof_blur.unwrap_or(true);
-                let auto = prefs.stream_proof_auto.unwrap_or(true);
-                let private = prefs.stream_proof_private.unwrap_or(true);
-                let quiet = prefs.stream_proof_quiet.unwrap_or(true);
+                let mut options = vec![
+                    form::heading(theme, tr("BUTTON LOCATION")),
+                    choices_within(
+                        theme,
+                        &LOCATIONS.map(tr),
+                        prefs.stream_proof_location.unwrap_or(DEFAULT_LOCATION),
+                        480.0,
+                        |index| pref(Pref::StreamProofLocation(index)),
+                    ),
+                ];
+                options.extend(self.stream_proof_options());
                 (
                     tr("Stream Proof"),
-                    tr("Hides messages on your screen while you stream, until you show one. Turn it on and off with its button."),
-                    vec![
-                        form::heading(theme, tr("BUTTON LOCATION")),
-                        choices_within(
-                            theme,
-                            &LOCATIONS.map(tr),
-                            prefs.stream_proof_location.unwrap_or(DEFAULT_LOCATION),
-                            480.0,
-                            |index| pref(Pref::StreamProofLocation(index)),
-                        ),
-                        switch(tr("Blackout Stream"), blackout, Some(pref(Pref::StreamProofBlackout(!blackout))))
-                            .description(tr("While it's on, screen shares and captures show BACKCORD's window black, on Windows."))
-                            .view(look),
-                        switch(tr("Local Blur"), blur, Some(pref(Pref::StreamProofBlur(!blur))))
-                            .description(tr("While it's on, messages hide on your own screen until you show one."))
-                            .view(look),
-                        switch(tr("Auto Stream Proof"), auto, Some(pref(Pref::StreamProofAuto(!auto))))
-                            .description(tr("Turns it on when you start streaming, and off when you stop."))
-                            .view(look),
-                        switch(tr("Hide Personal Information"), private, Some(pref(Pref::StreamProofPrivate(!private))))
-                            .description(tr("While it's on, your email and phone number can't be revealed, and your sessions, linked accounts and invite links show as dots."))
-                            .view(look),
-                        switch(tr("Hold Back Notifications"), quiet, Some(pref(Pref::StreamProofQuiet(!quiet))))
-                            .description(tr("While it's on, messages don't pop up or play their sound; calls still ring."))
-                            .view(look),
-                    ],
+                    tr(
+                        "Hides messages on your screen while you stream, until you show one. Turn it on and off with its button.",
+                    ),
+                    options,
                 )
             }
             Extra::AutoDelete => {
@@ -3527,7 +3648,7 @@ impl<'a> Page<'a> {
                                     tr(
                                         "Automating commands from a user account goes against Discord's and DISBOARD's terms, and may get your account or your server penalised. Use it at your own risk.",
                                     ),
-                                    theme.danger,
+                                    theme.danger_text,
                                 ),
                             ],
                         ),
@@ -4573,6 +4694,7 @@ impl<'a> Page<'a> {
                 )
                 .size(14.0)
                 .lines(3.0)
+                .passes(crate::app::focus::passes_tab)
                 .markdown()
                 .emoji(crate::composer::field_emoji(self.cx, &self.s.auto_status))
                 .padding(iced::Padding::from([8.0, 10.0]));
@@ -4633,7 +4755,11 @@ impl<'a> Page<'a> {
                         backcord_iced_kit::i18n::t(format!("{left} characters left"))
                     })
                     .size(12)
-                    .color(if left < 0 { theme.danger } else { theme.muted })
+                    .color(if left < 0 {
+                        theme.danger_text
+                    } else {
+                        theme.muted
+                    })
                     .into(),
                 ];
                 (
@@ -4940,7 +5066,7 @@ impl<'a> Page<'a> {
                         options.push(form::heading(theme, tr("CLOSED DMS")));
                         options.push(form::note(
                             theme,
-                            tr("Pick the zip Discord mails from Privacy & Safety › Request all of my data: the DMs and groups it lists that aren't open here can be searched, or every message you wrote in them deleted, one DM at a time. Deleting can take hours."),
+                            tr("Pick the zip Discord mails from Data & Privacy › Request all of my data: the DMs and groups it lists that aren't open here can be searched, or every message you wrote in them deleted, one DM at a time. Deleting can take hours."),
                         ));
                         options.push(
                             action(
@@ -5007,7 +5133,14 @@ impl<'a> Page<'a> {
                                             text(format!("{} · {when}", hit.author))
                                                 .size(12)
                                                 .color(theme.secondary),
-                                            text(hit.content.clone()).size(14).color(theme.text),
+                                            text(
+                                                self.cx
+                                                    .app
+                                                    .written(None, &hit.content)
+                                                    .into_owned()
+                                            )
+                                            .size(14)
+                                            .color(theme.text),
                                         ]
                                         .spacing(2),
                                     )
@@ -5369,7 +5502,8 @@ impl<'a> Page<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::plugin_found;
+    use super::{Pref, plugin_found, plugin_keyed, plugin_named};
+    use crate::settings::PluginFilter;
 
     #[test]
     fn plugins_are_found_by_name_or_what_they_do_whatever_the_case() {
@@ -5378,5 +5512,30 @@ mod tests {
         assert!(plugin_found("  CODA ", name, does));
         assert!(plugin_found("rallentare", name, does));
         assert!(!plugin_found("nitro", name, does));
+        assert!(!plugin_found("\0", name, does), "no words, no plugin");
+    }
+
+    #[test]
+    fn plugins_are_found_by_words_in_any_order_accents_and_english_names() {
+        let (name, does) = ("Città in evidenza", "Mostra però l'ora");
+        assert!(plugin_found("evidenza citta", name, does));
+        assert!(plugin_found("pero l'ora", name, does));
+        assert!(!plugin_named("ora", name), "found by what it does");
+        assert!(!plugin_found("citta nitro", name, does), "every word");
+        assert!(plugin_keyed("fake nitro", &Pref::FakeNitro(true)));
+        assert!(!plugin_keyed("true love", &Pref::FakeNitro(true)));
+        assert!(!plugin_keyed("true", &Pref::FakeNitro(true)));
+        assert!(!plugin_keyed("on", &Pref::FakeNitro(true)), "too short");
+    }
+
+    #[test]
+    fn the_filter_shows_those_on_or_those_off() {
+        for (filter, on, off) in [
+            (PluginFilter::All, true, true),
+            (PluginFilter::On, true, false),
+            (PluginFilter::Off, false, true),
+        ] {
+            assert_eq!((filter.shows(true), filter.shows(false)), (on, off));
+        }
     }
 }

@@ -30,6 +30,39 @@ const STICKER_LIMIT: usize = 512 * 1024;
 /// The largest file BACKCORD reads for a sticker before it shrinks it.
 const STICKER_FILE: u64 = 10 * 1024 * 1024;
 
+/// Changes that go to Discord one after another, in the order they were
+/// made: two on their way at once could land the other way round, and the
+/// list fetched after the first come last, with what the second changed.
+pub(super) struct Turns(std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>);
+
+impl Turns {
+    pub(super) const fn new() -> Self {
+        Self(std::sync::Mutex::new(None))
+    }
+
+    /// Does `work` once what was given before is over.
+    pub(super) fn spawn(&self, work: impl Future<Output = ()> + Send + 'static) {
+        let (over, next) = tokio::sync::oneshot::channel::<()>();
+        let before = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace(next);
+        tokio::spawn(async move {
+            // It never says anything: it's dropped when the work ends,
+            // however it does.
+            if let Some(before) = before {
+                let _ = before.await;
+            }
+            work.await;
+            drop(over);
+        });
+    }
+}
+
+/// Emoji's and Stickers' changes.
+static CHANGES: Turns = Turns::new();
+
 /// Discord's codes for a server out of emoji slots, static or animated, and
 /// for a picture too big.
 const TOO_MANY_EMOJI: [u64; 2] = [30008, 30018];
@@ -181,7 +214,7 @@ pub(super) fn command(
         return None;
     };
     let (discord, guild, events) = (discord.clone(), guild.to_owned(), events.clone());
-    tokio::spawn(async move {
+    CHANGES.spawn(async move {
         let event = match work {
             Ok(action) => {
                 let upload = matches!(action, EmojiAction::Upload { .. });
@@ -327,8 +360,11 @@ pub(super) async fn stickers(discord: &Discord, guild: &str) -> anyhow::Result<V
 }
 
 fn server_emoji(emoji: GuildEmoji) -> ServerEmoji {
-    let picture =
-        backcord_discord::ready::custom_emoji(&emoji.id, false, crate::chat::EMOJI_PICTURE_SIZE);
+    let picture = backcord_discord::ready::custom_emoji(
+        &emoji.id,
+        emoji.animated,
+        crate::chat::EMOJI_PICTURE_SIZE,
+    );
     ServerEmoji {
         picture,
         id: emoji.id,
@@ -340,11 +376,11 @@ fn server_emoji(emoji: GuildEmoji) -> ServerEmoji {
 }
 
 pub(super) fn server_sticker(sticker: GuildSticker) -> ServerSticker {
-    // Lottie stickers draw only in messages.
-    let picture = (u64::from(sticker.format) != backcord_discord::ready::STICKER_LOTTIE)
-        .then(|| backcord_discord::ready::sticker(&sticker.id, sticker.format.into()));
     ServerSticker {
-        picture,
+        picture: Some(backcord_discord::ready::sticker(
+            &sticker.id,
+            sticker.format.into(),
+        )),
         id: sticker.id,
         form: StickerForm {
             name: sticker.name,
@@ -414,11 +450,7 @@ pub(super) fn read_emoji(path: &Path) -> Result<PickedPicture, String> {
         })
         .ok_or_else(not_a_picture)?;
     let mut reader = image::ImageReader::with_format(std::io::Cursor::new(&data), format);
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
-    limits.max_alloc = Some(256 * 1024 * 1024);
-    reader.limits(limits);
+    reader.limits(crate::decode_limits::sent());
     let decoded = reader.decode().map_err(|error| {
         tracing::info!(%error, "could not decode an emoji");
         not_a_picture()
@@ -506,11 +538,7 @@ pub(super) fn read_sticker(path: &Path) -> Result<PickedPicture, String> {
         })
         .ok_or_else(unsupported)?;
     let mut reader = image::ImageReader::with_format(std::io::Cursor::new(&data), format);
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
-    limits.max_alloc = Some(256 * 1024 * 1024);
-    reader.limits(limits);
+    reader.limits(crate::decode_limits::sent());
     let decoded = reader.decode().map_err(|error| {
         tracing::info!(%error, "could not decode a sticker");
         "Invalid sticker file".to_owned()
@@ -644,6 +672,7 @@ pub(super) fn sounds(
                             name,
                             volume,
                             emoji,
+                            emoji_id,
                             ..
                         } => {
                             discord
@@ -652,7 +681,7 @@ pub(super) fn sounds(
                                     id.as_deref(),
                                     name,
                                     f32::from(*volume) / 100.0,
-                                    emoji.as_deref(),
+                                    (emoji_id.as_deref(), emoji.as_deref()),
                                     file.as_deref(),
                                 )
                                 .await
@@ -691,8 +720,9 @@ pub(super) async fn guild_sounds(
             name: sound.name,
             volume: (sound.volume * 100.0).round() as u8,
             emoji: sound.emoji_name,
+            emoji_id: sound.emoji_id,
             user_id: sound.user_id,
-            user: sound.user,
+            user: sound.user.map(uploader),
         })
         .collect())
 }
@@ -700,6 +730,24 @@ pub(super) async fn guild_sounds(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn changes_go_in_the_order_they_were_made() {
+        let turns = Turns::new();
+        let (done, mut order) = tokio::sync::mpsc::unbounded_channel();
+        // The first takes the longest, and the second fails outright.
+        for (turn, wait) in [(1, 30), (2, 10), (3, 0)] {
+            let done = done.clone();
+            turns.spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+                let _ = done.send(turn);
+                assert!(turn != 2, "the next goes all the same");
+            });
+        }
+        for turn in [1, 2, 3] {
+            assert_eq!(order.recv().await, Some(turn));
+        }
+    }
 
     #[test]
     fn a_sound_file_is_read_as_discord_takes_it() {

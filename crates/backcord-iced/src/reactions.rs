@@ -4,10 +4,16 @@
 //! can be taken off. A poll's voters show in it too, by answer.
 
 use crate::widgets::scroll_view;
-use backcord_core::application::{Action, AppState};
+use backcord_core::{
+    application::{Action, AppState},
+    chat::{super_key, super_of},
+};
 use iced::{
     Alignment, Element, Length, Padding, Task,
-    widget::{Space, button, column, container, mouse_area, row, text},
+    widget::{
+        Space, button, column, container, mouse_area, operation, row, scrollable::AbsoluteOffset,
+        text,
+    },
 };
 
 use crate::{
@@ -26,6 +32,8 @@ use crate::{
 /// A person's row, and the room before the list's end at which the next
 /// page is asked for.
 const ROW: f32 = 52.0;
+/// The people's list, which another reaction shows from its top.
+const PEOPLE: &str = "reaction-people";
 
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -51,6 +59,13 @@ impl Reactions {
             Event::Choose(key) => {
                 self.scroll = None;
                 cx.dispatch(Action::ShowReactors(key));
+                return operation::scroll_to(
+                    PEOPLE,
+                    AbsoluteOffset {
+                        x: None,
+                        y: Some(0.0),
+                    },
+                );
             }
             Event::Remove(user) => cx.dispatch(Action::RemoveReactor(user)),
             Event::Close => {
@@ -157,13 +172,30 @@ impl<'a> View<'a> {
             }
         } else {
             for reaction in state.window_reactions() {
-                pills = pills.push(self.pill(
-                    reaction.key == window.key,
-                    Some(self.reaction_face(message, &reaction.key)),
-                    None,
-                    reaction.count,
-                    reaction.key.clone(),
-                ));
+                if reaction.count > 0 {
+                    pills = pills.push(self.pill(
+                        reaction.key == window.key,
+                        Some(self.reaction_face(message, &reaction.key)),
+                        None,
+                        reaction.count,
+                        reaction.key.clone(),
+                    ));
+                }
+                // Who gave its super reaction, marked with a star.
+                if reaction.burst > 0 {
+                    let key = super_key(&reaction.key);
+                    let star = self.cx.look.glyph(Icon::StarFilled, 12, theme.accent);
+                    let face = row![self.reaction_face(message, &reaction.key), star]
+                        .spacing(2)
+                        .align_y(Alignment::Center);
+                    pills = pills.push(self.pill(
+                        key == window.key,
+                        Some(face.into()),
+                        None,
+                        reaction.burst,
+                        key,
+                    ));
+                }
             }
         }
         let side = if window.poll { 220.0 } else { 98.0 };
@@ -176,24 +208,29 @@ impl<'a> View<'a> {
         ];
         // Who reacted with the chosen one.
         let mut people = column![].padding([8, 0]);
+        let supers = super_of(&window.key).is_some();
         for person in &window.people {
-            let removable = !window.poll && (person.me || window.can_remove);
+            // Only one's own super reaction goes back, which takes Nitro.
+            let removable = !window.poll
+                && if supers {
+                    person.me && self.cx.app.discord_nitro()
+                } else {
+                    person.me || window.can_remove
+                };
             let pointed = self.s.pointed.as_deref() == Some(person.id.as_str());
             let avatar = (!person.avatar.is_empty()).then_some(person.avatar.as_str());
             let mut words = column![
-                text(person.name.as_str())
+                crate::elide::elide(person.name.as_str())
                     .size(16)
                     .font(MEDIUM)
                     .color(theme.text)
-                    .wrapping(text::Wrapping::None)
             ]
             .width(Length::Fill);
             if !person.username.is_empty() {
                 words = words.push(
-                    text(person.username.as_str())
+                    crate::elide::elide(person.username.as_str())
                         .size(12)
-                        .color(theme.muted)
-                        .wrapping(text::Wrapping::None),
+                        .color(theme.muted),
                 );
             }
             let mut line = row![self.cx.avatar(avatar, &person.name, 32.0, 16.0, 1.0), words]
@@ -222,15 +259,36 @@ impl<'a> View<'a> {
             );
         }
         if window.loading || (window.error.is_none() && state.more_reactors()) {
+            let words = backcord_iced_kit::i18n::tr("Loading...");
+            people = people.push(if window.people.is_empty() {
+                container(crate::form::coming(theme, words))
+                    .width(Length::Fill)
+                    .padding(8)
+            } else {
+                container(text(words).size(14).color(theme.secondary))
+                    .center_x(Length::Fill)
+                    .height(ROW)
+                    .align_y(Alignment::Center)
+            });
+        }
+        if window.people.is_empty()
+            && !window.loading
+            && window.error.is_none()
+            && !state.more_reactors()
+        {
+            let words = if window.poll {
+                "There are no votes for this answer."
+            } else {
+                "Nobody has this reaction any more."
+            };
             people = people.push(
                 container(
-                    text(backcord_iced_kit::i18n::tr("Loading..."))
+                    text(backcord_iced_kit::i18n::tr(words))
                         .size(14)
                         .color(theme.secondary),
                 )
-                .center_x(Length::Fill)
-                .height(ROW)
-                .align_y(Alignment::Center),
+                .padding(16)
+                .center_x(Length::Fill),
             );
         }
         if let Some(error) = &window.error {
@@ -244,6 +302,7 @@ impl<'a> View<'a> {
             );
         }
         let people = scroll_view(people)
+            .id(iced::widget::Id::new(PEOPLE))
             .width(Length::Fill)
             .height(Length::Fill)
             .on_scroll(|viewport| Message::Reactions(Event::Scrolled(Scroll::of(viewport))))
@@ -285,7 +344,7 @@ impl<'a> View<'a> {
         let theme = self.cx.look.theme;
         let mut face = row![].spacing(8).align_y(Alignment::Center);
         if let Some(emoji) = emoji {
-            face = face.push(container(emoji).center_x(24));
+            face = face.push(container(emoji).width(Length::Shrink));
         }
         if let Some(name) = name {
             face = face.push(crate::elide::elide(name).size(14).color(theme.text));
@@ -334,10 +393,17 @@ impl<'a> View<'a> {
         message: Option<&backcord_core::chat::ChatMessage>,
         key: &str,
     ) -> Element<'a, Message> {
-        let custom = message
-            .and_then(|message| message.emoji.iter().find(|emoji| emoji.text == key))
-            .and_then(|emoji| self.cx.picture(&emoji.picture, 20, 20, false));
-        if let Some(picture) = custom {
+        let custom =
+            message.and_then(|message| message.emoji.iter().find(|emoji| emoji.text == key));
+        let players = &self.cx.pictures.players;
+        if let Some(playing) =
+            custom.and_then(|emoji| self.cx.playing_emoji(&emoji.picture, 20, players))
+        {
+            return playing.into();
+        }
+        if let Some(picture) =
+            custom.and_then(|emoji| self.cx.sharp_picture(&emoji.picture, 20, false))
+        {
             return Pic::square(picture, 20.0).into();
         }
         match emojis::get(key)

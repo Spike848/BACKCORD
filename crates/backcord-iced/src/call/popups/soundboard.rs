@@ -119,11 +119,10 @@ pub(crate) fn sound_board<'a>(
         );
     }
     if loading {
-        top = top.push(
-            text(backcord_iced_kit::i18n::tr("Loading sounds..."))
-                .size(14)
-                .color(theme.muted),
-        );
+        top = top.push(crate::form::coming(
+            theme,
+            backcord_iced_kit::i18n::tr("Loading sounds..."),
+        ));
     }
     let searching = search.is_some();
     let mut nothing = None;
@@ -155,11 +154,10 @@ pub(crate) fn sound_board<'a>(
     for Listed { group, sounds } in groups {
         rows = rows.push(
             container(
-                text(group_name(ctx, group).to_uppercase())
+                crate::elide::elide(group_name(ctx, group).to_uppercase())
                     .size(12)
                     .font(BOLD)
-                    .color(theme.muted)
-                    .wrapping(text::Wrapping::None),
+                    .color(theme.muted),
             )
             .height(SOUND_ROW)
             .padding(Padding {
@@ -216,7 +214,7 @@ fn sound_button<'a>(
     let theme = ctx.look.theme;
     let enabled = press.is_some();
     let picture = match &sound.picture {
-        Some(url) => ctx.picture(url, 18, 18, false),
+        Some(url) => ctx.sharp_picture(url, 18, false),
         None => emojis::get(&sound.emoji).and_then(|emoji| ctx.emoji_picture(emoji.as_str(), 18)),
     };
     let mut face = row![].spacing(8).align_y(Alignment::Center);
@@ -283,7 +281,7 @@ fn sound_button<'a>(
         let (icon, tint, label) = if sound.favorite {
             (
                 Icon::StarFilled,
-                crate::style::hex(crate::style::CROWN),
+                crate::style::seen(theme, crate::style::CROWN),
                 backcord_iced_kit::i18n::tr("Remove from Favorites"),
             )
         } else {
@@ -539,11 +537,10 @@ pub(super) fn quick_sounds<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message>
     }
     let sounds = suggested(voice);
     if sounds.is_empty() {
-        body = body.push(
-            text(backcord_iced_kit::i18n::tr("Loading sounds..."))
-                .size(14)
-                .color(theme.muted),
-        );
+        body = body.push(crate::form::coming(
+            theme,
+            backcord_iced_kit::i18n::tr("Loading sounds..."),
+        ));
     }
     let cell = (SOUNDBOARD_WIDTH - 28.0 - 6.0) / 2.0;
     for pair in sounds.chunks(2) {
@@ -590,7 +587,7 @@ pub(crate) fn echoes<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message
         let sound = &echo.sound;
         let mut face = row![].spacing(6).align_y(Alignment::Center);
         let picture = match &sound.picture {
-            Some(url) => ctx.picture(url, 18, 18, false),
+            Some(url) => ctx.sharp_picture(url, 18, false),
             None => {
                 emojis::get(&sound.emoji).and_then(|emoji| ctx.emoji_picture(emoji.as_str(), 18))
             }
@@ -742,26 +739,32 @@ fn why_not(voice: &voice::State) -> Option<&'static str> {
 
 /// What the call's soundboard lists: the groups the search matches, for
 /// its rail; those it shows, the rail's group alone while that matches;
-/// and that group's name.
+/// and that group's [`group_key`].
 struct Shown<'a> {
     rail: Vec<&'a voice::SoundGroup>,
     groups: Vec<Listed<'a>>,
-    alone: Option<&'a str>,
+    alone: Option<String>,
+}
+
+/// What the rail tells `group` from the others by: two servers may have
+/// one name, and a server's top sounds are beside its own.
+pub(crate) fn group_key(group: &voice::SoundGroup) -> String {
+    match &group.server {
+        Some(server) => format!("{server}/{}", group.name),
+        None => group.name.clone(),
+    }
 }
 
 fn shown<'a>(ctx: crate::ctx::Ctx<'a>, query: &str) -> Shown<'a> {
     let all = ctx.state.voice.soundboard.as_deref().unwrap_or(&[]);
     let mut groups = matching(all, query);
     let rail = groups.iter().map(|listed| listed.group).collect();
-    let only = ctx
-        .call
-        .board_group
-        .as_deref()
-        .and_then(|name| groups.iter().position(|listed| listed.group.name == name));
-    let alone = only.map(|at| {
-        let group: &'a voice::SoundGroup = groups[at].group;
-        group.name.as_str()
+    let only = ctx.call.board_group.as_deref().and_then(|key| {
+        groups
+            .iter()
+            .position(|listed| group_key(listed.group) == key)
     });
+    let alone = only.map(|at| group_key(groups[at].group));
     if let Some(at) = only {
         groups = vec![groups.swap_remove(at)];
     }
@@ -885,7 +888,7 @@ pub(super) fn soundboard<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
 fn rail<'a>(
     ctx: crate::ctx::Ctx<'a>,
     groups: Vec<&'a voice::SoundGroup>,
-    shown: Option<&'a str>,
+    shown: Option<String>,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let lit = theme.button_default_hover;
@@ -947,7 +950,11 @@ fn rail<'a>(
             }
             None if group.name == "Favorites" => ctx
                 .look
-                .glyph(Icon::StarFilled, 18, crate::style::hex(crate::style::CROWN))
+                .glyph(
+                    Icon::StarFilled,
+                    18,
+                    crate::style::seen(theme, crate::style::CROWN),
+                )
                 .into(),
             None if group.name == TOP_SOUNDS => {
                 ctx.look.glyph(Icon::TrendingUp, 18, theme.secondary).into()
@@ -955,12 +962,9 @@ fn rail<'a>(
             None => ctx.look.glyph(Icon::Volume, 18, theme.secondary).into(),
         };
         let label = group_name(ctx, group);
-        column = column.push(entry(
-            face,
-            label,
-            shown == Some(group.name.as_str()),
-            Some(group.name.clone()),
-        ));
+        let key = group_key(group);
+        let on = shown.as_ref() == Some(&key);
+        column = column.push(entry(face, label, on, Some(key)));
     }
     container(
         scroll_view(column.padding([12, 0]))
@@ -1035,6 +1039,8 @@ fn volume_button<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                 .mark(false)
                 .on_release(Message::Call(Event::BoardVolume(value, true)))
                 .typed(|value| Message::Call(Event::BoardVolume(value, true)))
+                .resets(100)
+                .wheels()
                 .view(theme),
             )
             .padding(12)

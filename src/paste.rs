@@ -3,7 +3,8 @@
 //! which the composer pastes itself.
 //!
 //! A picture keeps the bytes it was copied as, PNG, GIF, WebP or JPEG, so a
-//! GIF stays animated. On Wayland the clipboard is read through the
+//! GIF stays animated. Text comes before pictures, as office suites offer a
+//! picture of the cells or text they copy. On Wayland the clipboard is read through the
 //! data-control protocol, and on X11 its owner is asked for the CLIPBOARD
 //! selection. On Windows the formats come by the names apps register for them,
 //! and a picture copied only as a bitmap is saved as PNG. Elsewhere arboard
@@ -25,6 +26,17 @@ const PICTURES: [(&str, &str); 4] = [
     ("image/gif", "gif"),
     ("image/webp", "webp"),
     ("image/jpeg", "jpg"),
+];
+
+/// The types text is offered as on Linux.
+#[cfg(target_os = "linux")]
+const TEXT: [&str; 6] = [
+    "UTF8_STRING",
+    "text/plain;charset=utf-8",
+    "text/plain;charset=UTF-8",
+    "STRING",
+    "TEXT",
+    "text/plain",
 ];
 
 /// Reads the clipboard. Blocks while the copying app sends its data, so it
@@ -102,7 +114,7 @@ mod wayland {
 
     use wl_clipboard_rs::paste::{ClipboardType, Error, MimeType, Seat, get_contents};
 
-    use super::{Clipboard, PICTURES, files};
+    use super::{Clipboard, PICTURES, TEXT, files};
 
     pub fn read() -> Result<Clipboard, Error> {
         let types =
@@ -129,6 +141,9 @@ mod wayland {
                 return Ok(Clipboard::Files(found));
             }
         }
+        if TEXT.iter().any(|kind| types.contains(*kind)) {
+            return Ok(Clipboard::Other);
+        }
         for (kind, extension) in PICTURES {
             if types.contains(kind) {
                 return Ok(Clipboard::Picture(contents(kind)?, extension));
@@ -143,8 +158,6 @@ mod x11 {
     //! The CLIPBOARD selection, asked of its owner as the ICCCM has it: its
     //! targets, then the one BACKCORD takes, each into a property on a window
     //! of BACKCORD's own. Data too big for one request comes in parts (INCR).
-    //! Text comes before pictures, as office suites offer a picture of the
-    //! cells or text they copy.
 
     use std::error::Error;
     use std::time::{Duration, Instant};
@@ -156,20 +169,11 @@ mod x11 {
     };
     use x11rb::rust_connection::RustConnection;
 
-    use super::{Clipboard, PICTURES, files};
+    use super::{Clipboard, PICTURES, TEXT, files};
 
     /// How long the clipboard's owner may take to answer, or to send the
     /// next part.
     const PATIENCE: Duration = Duration::from_secs(5);
-
-    const TEXT: [&str; 6] = [
-        "UTF8_STRING",
-        "text/plain;charset=utf-8",
-        "text/plain;charset=UTF-8",
-        "STRING",
-        "TEXT",
-        "text/plain",
-    ];
 
     pub fn read() -> Result<Clipboard, Box<dyn Error>> {
         let (connection, screen) = x11rb::connect(None)?;
@@ -573,6 +577,11 @@ fn bitmap(dib: &[u8]) -> Option<image::RgbaImage> {
         let decoder =
             image::codecs::bmp::BmpDecoder::new_without_file_header(std::io::Cursor::new(dib))
                 .ok()?;
+        // A few bytes can claim a picture of gigabytes, which would end
+        // BACKCORD for want of memory.
+        if image::ImageDecoder::total_bytes(&decoder) > 512 << 20 {
+            return None;
+        }
         image::DynamicImage::from_decoder(decoder)
             .ok()?
             .into_rgba8()
@@ -731,6 +740,11 @@ mod tests {
         dib.extend(&BGRA[..12]);
         assert!(bitmap(&dib).is_none());
         assert!(bitmap(&dib[..20]).is_none());
+        // Nor one of 24 bits whose header claims gigabytes.
+        let mut dib = v5_header(24, 0, [0; 4], 60_000);
+        dib[4..8].copy_from_slice(&60_000i32.to_le_bytes());
+        dib.extend([0; 16]);
+        assert!(bitmap(&dib).is_none());
     }
 
     /// Reads the desktop's clipboard, for checking by hand: copy files or a

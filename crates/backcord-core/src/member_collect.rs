@@ -33,6 +33,13 @@ pub(crate) fn serve(discord: Discord) {
     *SERVICE.lock().unwrap_or_else(|p| p.into_inner()) = Some(discord);
 }
 
+/// The account is unlinked, switched or closed: its connection is let go
+/// of, which kept its session going, and a collection running stops.
+pub(crate) fn leave() {
+    STOP.store(true, Ordering::Relaxed);
+    *SERVICE.lock().unwrap_or_else(|p| p.into_inner()) = None;
+}
+
 /// How many members were found so far, of about how many, while a
 /// collection runs.
 pub fn progress() -> Option<(usize, Option<u64>)> {

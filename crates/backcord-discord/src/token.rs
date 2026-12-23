@@ -26,8 +26,11 @@ const SAVED_TOKEN: &str = "discord-token-";
 /// gives it, under this and its id: an account Discord signed out shows on
 /// the sign-in screen with it already typed, as Discord's own does.
 const SIGN_IN_NAME: &str = "discord-sign-in-";
+/// The key pair of an account's lasting verification codes in end-to-end
+/// encrypted calls ([`crate::dave_keys`]), under this and its id.
+const DAVE_KEY: &str = "discord-dave-key-";
 /// The most accounts kept.
-const MOST_SAVED: usize = 20;
+pub const MOST_SAVED: usize = 20;
 
 /// A short fingerprint of a login for the log: it tells two logins apart
 /// without showing either.
@@ -55,6 +58,26 @@ struct Kept {
     /// sign-in screen to offer signing in to it again, but with no login.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     ended: bool,
+    /// The logins this account had before whose files wait on this computer,
+    /// as the cache names them, for the account's next one
+    /// ([`claim`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    files: Vec<String>,
+}
+
+impl Kept {
+    /// The logins whose files wait for `token`, this account's now: those
+    /// noted, and the one kept until now.
+    fn waiting(&self, token: &str) -> Vec<String> {
+        let now = crate::cache::login_of(token);
+        let mut waiting = self.files.clone();
+        if !self.token.is_empty() {
+            waiting.push(crate::cache::login_of(&self.token));
+        }
+        waiting.retain(|login| *login != now);
+        waiting.dedup();
+        waiting
+    }
 }
 
 /// An account BACKCORD keeps a login for, to switch to without signing in
@@ -76,6 +99,8 @@ pub struct SignedOut {
     pub avatar: Option<String>,
     /// What it signs in with, when READY gave it.
     pub sign_in_name: Option<String>,
+    /// How many accounts to switch to the list has before it.
+    pub before: usize,
 }
 
 /// One More Window: this BACKCORD's own account, pinned for as long as it
@@ -94,6 +119,7 @@ pub fn pin(id: &str) -> Result<()> {
     // Not one Discord signed out: pinned to no login, it would connect with
     // none and be refused.
     let kept = live(id)?.ok_or_else(|| anyhow!("BACKCORD keeps no login for account {id}"))?;
+    *checked() = None;
     PIN_MODE.store(true, std::sync::atomic::Ordering::Relaxed);
     *PINNED
         .lock()
@@ -105,8 +131,13 @@ fn pinned() -> bool {
     PIN_MODE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// With the test server, what the credential store would keep, while
-/// BACKCORD runs.
+/// Whether what's kept stays in memory: with the test server, and in the unit
+/// tests, which leave the computer's own credential store alone.
+fn in_memory() -> bool {
+    cfg!(test) || crate::client::test_server().is_some()
+}
+
+/// What the credential store would keep, while it stays in memory.
 fn test_store() -> &'static Mutex<std::collections::HashMap<String, String>> {
     static STORE: OnceLock<Mutex<std::collections::HashMap<String, String>>> = OnceLock::new();
     STORE.get_or_init(Mutex::default)
@@ -142,7 +173,7 @@ fn read(account: &str) -> Result<Option<String>> {
 /// screen shows are read on the window's thread, where two seconds of
 /// asking again for each entry froze it for up to a minute.
 fn read_as(account: &str, patient: bool) -> Result<Option<String>> {
-    if crate::client::test_server().is_some() {
+    if in_memory() {
         return Ok(test_store()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -163,7 +194,7 @@ fn read_as(account: &str, patient: bool) -> Result<Option<String>> {
 }
 
 fn write(account: &str, value: Option<&str>) -> Result<()> {
-    if crate::client::test_server().is_some() {
+    if in_memory() {
         let mut store = test_store()
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -199,6 +230,9 @@ fn ids_as(patient: bool) -> Vec<String> {
         }
     }
 }
+
+/// The login [`ended`] was last told of, whose files [`forget`] leaves.
+static ENDED: Mutex<Option<String>> = Mutex::new(None);
 
 /// Held while the list of saved accounts is read and written back, so
 /// two changes at once (a switch, an import, the sign-in saving its
@@ -240,10 +274,29 @@ fn live(id: &str) -> Result<Option<Kept>> {
     Ok(kept(id)?.filter(|kept| !kept.ended))
 }
 
-/// Forgets the saved account `id`'s entry and what it signs in with.
+/// Forgets the saved account `id`'s entry, what it signs in with and the
+/// files it left here, unless it's the one linked.
 fn drop_kept(id: &str) -> Result<()> {
+    let entry = kept(id).ok().flatten();
     write(&format!("{SAVED_TOKEN}{id}"), None)?;
-    write(&format!("{SIGN_IN_NAME}{id}"), None)
+    // A window of its own has a data folder of its own.
+    if let Some(entry) = entry.filter(|_| !pinned()) {
+        for login in entry.waiting("") {
+            crate::cache::forget_aside(&login);
+        }
+    }
+    write(&format!("{SIGN_IN_NAME}{id}"), None)?;
+    write(&format!("{DAVE_KEY}{id}"), None)
+}
+
+/// The verification key kept for account `id`, as
+/// [`crate::dave_keys`] wrote it.
+pub(crate) fn dave_key(id: &str) -> Result<Option<String>> {
+    read(&format!("{DAVE_KEY}{id}"))
+}
+
+pub(crate) fn keep_dave_key(id: &str, key: &str) -> Result<()> {
+    write(&format!("{DAVE_KEY}{id}"), Some(key))
 }
 
 /// The accounts kept to switch to, the last used first.
@@ -274,13 +327,15 @@ pub fn saved() -> Vec<Saved> {
 /// The accounts Discord signed out of this device, the last first, for the
 /// sign-in screen to offer again.
 pub fn signed_out() -> Vec<SignedOut> {
+    let mut before = 0;
     ids_as(false)
         .into_iter()
         .filter_map(|id| {
-            let kept = kept_as(&id, false)
-                .ok()
-                .flatten()
-                .filter(|kept| kept.ended)?;
+            let kept = kept_as(&id, false).ok().flatten()?;
+            if !kept.ended {
+                before += 1;
+                return None;
+            }
             let sign_in_name = read_as(&format!("{SIGN_IN_NAME}{id}"), false)
                 .ok()
                 .flatten();
@@ -289,6 +344,7 @@ pub fn signed_out() -> Vec<SignedOut> {
                 name: kept.name,
                 avatar: kept.avatar,
                 sign_in_name,
+                before,
             })
         })
         .collect()
@@ -305,22 +361,134 @@ pub fn note_sign_in_name(id: &str, name: &str) -> Result<()> {
     write(&key, Some(name))
 }
 
-/// Discord ended `account`'s login: its entry stays first among the saved
-/// accounts, its name and picture, but with no login, so the sign-in screen
-/// offers it to sign in to again rather than forgetting it.
+/// The id of the account `token` is a login of, which its first part is.
+pub(crate) fn account_id(token: &str) -> Option<String> {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    let first = crate::botlogin::raw(token).split('.').next()?;
+    let id = URL_SAFE_NO_PAD.decode(first.trim_end_matches('=')).ok()?;
+    let id = String::from_utf8(id).ok()?;
+    (!id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())).then_some(id)
+}
+
+/// Gives `token` what the account's logins before it kept on this computer:
+/// its drafts, bookmarks, scheduled messages and the rest, set aside as
+/// Discord signed it out ([`forget`]). `id` is the account's, when Discord
+/// said it; else the login's own first part does. Before the login's files
+/// are read; it writes to disk.
+pub fn claim(id: Option<&str>, token: &str) {
+    let Some(id) = id.map(str::to_owned).or_else(|| account_id(token)) else {
+        return;
+    };
+    // A window of its own has other files than those noted.
+    if !pinned() {
+        claim_noted(&id, token);
+    }
+    claim_found(&id, token);
+}
+
+/// Gives `token` the files here no saved account's login owns, when the
+/// account file with them is of the same account: what a login nobody noted
+/// left, as one refreshed or ended in a window of its own, or before BACKCORD
+/// noted them.
+fn claim_found(id: &str, token: &str) {
+    let ours = crate::cache::login_of(token);
+    let mut found = crate::cache::account_files();
+    found.retain(|(_, login)| *login != ours);
+    if found.is_empty() {
+        return;
+    }
+    let _list = LIST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    for other in ids_as(false).iter().filter(|other| *other != id) {
+        // Whose they are can't be told: another time.
+        let Ok(entry) = kept_as(other, false) else {
+            return;
+        };
+        if let Some(entry) = entry {
+            let theirs = entry.waiting("");
+            found.retain(|(_, login)| !theirs.contains(login));
+        }
+    }
+    if found.is_empty() {
+        return;
+    }
+    let Ok(key) = cache_key() else {
+        return;
+    };
+    for (file, login) in found {
+        if crate::cache::account_in(&file, &key).as_deref() == Some(id) {
+            let all = crate::cache::adopt(&login, token);
+            tracing::info!(all, "the account took over files an earlier login left");
+        }
+    }
+}
+
+/// [`claim`] for the logins noted with the account.
+fn claim_noted(id: &str, token: &str) {
+    let _list = LIST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Ok(Some(mut entry)) = kept_as(id, false) else {
+        return;
+    };
+    let mut left = entry.waiting(token);
+    if left.is_empty() {
+        return;
+    }
+    left.retain(|earlier| !crate::cache::adopt(earlier, token));
+    if left.is_empty() {
+        tracing::info!("the account's new login took over its files");
+    } else {
+        tracing::warn!("some of the account's files are still its last login's");
+    }
+    // The one kept until now is told by its token as long as that stays.
+    entry.files = left;
+    let written = serde_json::to_string(&entry)
+        .map_err(anyhow::Error::from)
+        .and_then(|entry| write(&format!("{SAVED_TOKEN}{id}"), Some(&entry)));
+    if let Err(error) = written {
+        tracing::warn!(%error, "could not note that an account's files moved");
+    }
+}
+
+/// Discord ended `account`'s login: its entry stays among the saved
+/// accounts, in its place, its name and picture, but with no login, so
+/// Switch Accounts and the sign-in screen offer it to sign in to again
+/// rather than forgetting it. [`forget`], which follows, leaves its files
+/// for its next login.
 pub fn ended(account: &Saved) -> Result<()> {
+    let linked = load().ok().filter(|token| !token.is_empty());
+    let _list = LIST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut files = kept(&account.id)
+        .ok()
+        .flatten()
+        .map_or_else(Vec::new, |entry| entry.waiting(""));
+    let login = linked
+        .as_deref()
+        .map(crate::cache::login_of)
+        .or_else(crate::cache::linked_login);
+    ENDED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone_from(&login);
+    if !pinned()
+        && let Some(login) = login
+        && !files.contains(&login)
+    {
+        files.push(login);
+    }
     let kept = Kept {
         token: String::new(),
         name: account.name.clone(),
         avatar: account.avatar.clone(),
         ended: true,
+        files,
     };
-    let _list = LIST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut list = ids_to_change()?;
     write(
         &format!("{SAVED_TOKEN}{}", account.id),
         Some(&serde_json::to_string(&kept)?),
     )?;
+    if list.contains(&account.id) {
+        return Ok(());
+    }
     for dropped in put_first(&mut list, &account.id, None) {
         drop_kept(&dropped)?;
     }
@@ -352,13 +520,16 @@ fn put_first(list: &mut Vec<String>, id: &str, keep: Option<&str>) -> Vec<String
 /// Keeps the linked account's login as `account`'s, to switch back to. The
 /// account `keep`, about to be switched to, is never dropped to make room.
 pub fn remember(account: &Saved, keep: Option<&str>) -> Result<()> {
+    let token = load()?;
+    let _list = LIST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let kept = Kept {
-        token: load()?,
+        // What an earlier login left and this one hasn't taken yet.
+        files: kept(&account.id)?.map_or_else(Vec::new, |entry| entry.waiting(&token)),
+        token,
         name: account.name.clone(),
         avatar: account.avatar.clone(),
         ended: false,
     };
-    let _list = LIST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut list = ids_to_change()?;
     write(
         &format!("{SAVED_TOKEN}{}", account.id),
@@ -373,13 +544,14 @@ pub fn remember(account: &Saved, keep: Option<&str>) -> Result<()> {
 /// Keeps `token` as the saved account `account`'s login, as Import Tokens
 /// does: it becomes the first to switch to, and the one used last stays.
 pub fn keep_saved(account: &Saved, token: &str) -> Result<()> {
+    let _list = LIST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let kept = Kept {
         token: token.to_owned(),
         name: account.name.clone(),
         avatar: account.avatar.clone(),
         ended: false,
+        files: kept(&account.id)?.map_or_else(Vec::new, |entry| entry.waiting(token)),
     };
-    let _list = LIST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut list = ids_to_change()?;
     write(
         &format!("{SAVED_TOKEN}{}", account.id),
@@ -452,9 +624,10 @@ pub fn forget_saved(id: &str) -> Result<()> {
     save_list(&list)
 }
 
-/// The linked login and the cache, but not the saved accounts.
-fn forget_linked() -> Result<()> {
-    crate::cache::forget();
+/// The linked login and what it kept, but not the saved accounts nor what
+/// they left.
+fn forget_linked(token: Option<&str>) -> Result<()> {
+    crate::cache::forget(token);
     // The key stays: the windows of their own for other accounts (each its
     // own data folder) seal their files with the same one, and lost it
     // when one account logged out; this one's files are gone already.
@@ -472,6 +645,7 @@ fn switch_away() -> Result<()> {
 
 /// Forgets the linked login; the cache's key stays ([`forget_linked`]).
 fn unlink() -> Result<()> {
+    *checked() = None;
     if pinned() {
         *PINNED
             .lock()
@@ -561,6 +735,7 @@ pub fn store_signed_in(token: &str) -> Result<bool> {
 
 pub fn store(token: &str) -> Result<()> {
     let token = clean(token)?;
+    *checked() = None;
     if pinned() {
         *PINNED
             .lock()
@@ -608,6 +783,10 @@ pub fn refreshed(old: &str, new: &str) -> Result<()> {
     }
     for id in ids() {
         if let Some(mut kept) = kept(&id)?.filter(|kept| kept.token == old) {
+            // Its files are still the login's before: a window of its own
+            // has others than the usual one, and here they're given over
+            // after this, which BACKCORD may close before.
+            kept.files = kept.waiting(new);
             new.clone_into(&mut kept.token);
             write(
                 &format!("{SAVED_TOKEN}{id}"),
@@ -617,6 +796,37 @@ pub fn refreshed(old: &str, new: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The login [`check`] read and when, for [`load_checked`] to take.
+static CHECKED: Mutex<Option<(std::time::Instant, String)>> = Mutex::new(None);
+/// How long after [`check`] its login is taken rather than read again.
+const CHECKED_FOR: std::time::Duration = std::time::Duration::from_secs(10);
+
+fn checked() -> std::sync::MutexGuard<'static, Option<(std::time::Instant, String)>> {
+    CHECKED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Whether [`load`] gives a login, as the window asks before it opens. The
+/// start that follows takes that one with [`load_checked`], so the
+/// credential store, slow on some systems, is asked once.
+pub fn check() -> Result<()> {
+    let token = load()?;
+    *checked() = Some((std::time::Instant::now(), token));
+    Ok(())
+}
+
+/// The login [`check`] just read, once, unless the link changed since, or
+/// [`load`]'s.
+pub fn load_checked() -> Result<String> {
+    // Let go of before `load`, which may store.
+    let read = checked().take();
+    match read {
+        Some((at, token)) if at.elapsed() < CHECKED_FOR => Ok(token),
+        _ => load(),
+    }
 }
 
 pub fn load() -> Result<String> {
@@ -661,7 +871,7 @@ pub fn load() -> Result<String> {
 /// With the test server, always the same one, so what a run kept shows in
 /// the next, as with Discord.
 pub(crate) fn cache_key() -> Result<crate::cache::Key> {
-    if crate::client::test_server().is_some() {
+    if in_memory() {
         return Ok([7; 32]);
     }
     // One made at a time: two first asks at once (the cookie saver and the
@@ -689,22 +899,41 @@ pub(crate) fn cache_key() -> Result<crate::cache::Key> {
 }
 
 /// Forgets the linked account, and its saved login, which logging out
-/// ends on Discord.
+/// ends on Discord. One [`ended`] kept to sign in to again keeps its files
+/// too, set aside for its next login.
 pub fn forget() -> Result<()> {
     // No login (a window pinned to none) matches every account Discord
     // signed out, which keep none: forgetting it forgets only the link.
-    if let Some(token) = load().ok().filter(|token| !token.is_empty()) {
-        for id in ids() {
-            if kept(&id)
-                .ok()
-                .flatten()
-                .is_some_and(|kept| kept.token == token)
-            {
-                forget_saved(&id)?;
-            }
+    let token = load().ok().filter(|token| !token.is_empty());
+    let login = token
+        .as_deref()
+        .map(crate::cache::login_of)
+        .or_else(crate::cache::linked_login);
+    // Just ended: its files stay even when its entry couldn't be written.
+    let just_ended = ENDED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
+    let mut waits = login.is_some() && just_ended == login;
+    for id in ids() {
+        let Some(entry) = kept(&id).ok().flatten() else {
+            continue;
+        };
+        if token.as_ref() == Some(&entry.token) {
+            forget_saved(&id)?;
+        } else if entry.ended
+            && login
+                .as_ref()
+                .is_some_and(|login| entry.files.contains(login))
+        {
+            waits = true;
         }
     }
-    forget_linked()
+    if waits {
+        crate::cache::set_aside();
+        return unlink();
+    }
+    forget_linked(token.as_deref())
 }
 
 /// Accept the header value as copied from browser developer tools, with or
@@ -761,12 +990,30 @@ mod tests {
             name: "alice".into(),
             avatar: None,
             ended: true,
+            files: vec!["earlier".into()],
         };
+        assert_eq!(ended.waiting("now"), ["earlier"]);
         let written = serde_json::to_string(&ended).unwrap();
         assert!(serde_json::from_str::<Kept>(&written).unwrap().ended);
         // A live one is written as before, for an older BACKCORD to read.
         let live = serde_json::to_string(&older).unwrap();
-        assert!(!live.contains("ended"), "{live}");
+        assert!(!live.contains("ended") && !live.contains("files"), "{live}");
+        // Signed in to again with another login, its last one's files wait.
+        assert_eq!(older.waiting("t"), Vec::<String>::new());
+        assert_eq!(older.waiting("u"), [crate::cache::login_of("t")]);
+    }
+
+    #[test]
+    fn a_login_says_whose_it_is() {
+        // "123456789012345678" in base64.
+        let token = "MTIzNDU2Nzg5MDEyMzQ1Njc4.abc.def";
+        assert_eq!(
+            super::account_id(token).as_deref(),
+            Some("123456789012345678")
+        );
+        for token in ["", "test-token", "YWJj.x.y"] {
+            assert_eq!(super::account_id(token), None, "{token}");
+        }
     }
 
     #[test]

@@ -55,7 +55,7 @@ pub fn silence_audio() {
     SILENCED.store(true, Ordering::Relaxed);
 }
 
-fn devices() -> bool {
+pub(crate) fn devices() -> bool {
     static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     !SILENCED.load(Ordering::Relaxed)
         || *ASKED.get_or_init(|| std::env::var_os(TEST_AUDIO).is_some())
@@ -159,26 +159,59 @@ fn priority_off(value: Option<&str>, thread: &str) -> bool {
 /// Keeps the whole process running at full speed while held, as a call
 /// needs with its window in the background: on Windows the process opts
 /// out of power throttling (EcoQoS), which Windows 11 may otherwise give a
-/// minimized or hidden window's process, putting its threads on efficient
+/// process that isn't in front, putting its threads on efficient
 /// cores at a low clock, and Windows' timer wakes it every millisecond
 /// rather than every 15.6, minimized or not. Elsewhere it changes nothing.
-/// Holds nest; the last one dropped gives the system its default back.
+/// Holds nest; the last one dropped gives the system its default back,
+/// unless the window shows ([`window_shown`]).
 #[cfg(feature = "discord")]
 pub struct FullSpeed(());
 
 #[cfg(feature = "discord")]
-static FULL_SPEED: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+static FULL_SPEED: std::sync::Mutex<Speed> = std::sync::Mutex::new(Speed {
+    holds: 0,
+    shown: false,
+});
+
+/// Who needs the full speed.
+#[cfg(feature = "discord")]
+struct Speed {
+    holds: usize,
+    shown: bool,
+}
+
+#[cfg(feature = "discord")]
+impl Speed {
+    /// Makes a change, telling the system what it changes.
+    fn change(change: impl FnOnce(&mut Self)) {
+        let mut speed = FULL_SPEED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let state = |speed: &Self| (speed.holds > 0 || speed.shown, speed.holds > 0);
+        let (full, fine) = state(&speed);
+        change(&mut speed);
+        let now = state(&speed);
+        if now.0 != full {
+            platform::full_speed(now.0);
+        }
+        if now.1 != fine {
+            platform::fine_timer(now.1);
+        }
+    }
+}
+
+/// Whether the window shows, in front or not: Windows then doesn't
+/// throttle the process, so a list scrolled beside the program in use
+/// moves as smoothly as in front. The finer timer stays a call's.
+#[cfg(feature = "discord")]
+pub fn window_shown(shown: bool) {
+    Speed::change(|speed| speed.shown = shown);
+}
 
 #[cfg(feature = "discord")]
 impl FullSpeed {
     pub fn hold() -> Self {
-        let mut held = FULL_SPEED
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if *held == 0 {
-            platform::full_speed(true);
-        }
-        *held += 1;
+        Speed::change(|speed| speed.holds += 1);
         Self(())
     }
 }
@@ -186,13 +219,7 @@ impl FullSpeed {
 #[cfg(feature = "discord")]
 impl Drop for FullSpeed {
     fn drop(&mut self) {
-        let mut held = FULL_SPEED
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *held -= 1;
-        if *held == 0 {
-            platform::full_speed(false);
-        }
+        Speed::change(|speed| speed.holds -= 1);
     }
 }
 
@@ -652,6 +679,9 @@ pub fn others(
 
 #[cfg(feature = "discord")]
 type Hear = Box<dyn FnMut(Heard<'_>) + Send>;
+
+#[cfg(all(feature = "discord", windows))]
+pub(crate) use platform::AppVolumes;
 
 /// The programs playing sound now, by name, BACKCORD's own left out; none
 /// where the system doesn't say (Linux lists them as a stream starts).

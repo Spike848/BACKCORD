@@ -57,6 +57,34 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 app.client.state().asked.as_ref().map(|asked| &asked.ask),
                 Some(backcord_core::application::MessageAsk::UseCommand(_))
             );
+            // A program let send game invites is remembered.
+            if yes
+                && let Some(backcord_core::application::MessageAsk::GameInvites {
+                    application,
+                    name,
+                    ..
+                }) = app.client.state().asked.as_ref().map(|asked| &asked.ask)
+            {
+                app.layout
+                    .prefs
+                    .rpc_inviters
+                    .insert(application.clone(), name.clone());
+                crate::layout::store(
+                    app.client.root(),
+                    "rpc_inviters",
+                    &app.layout.prefs.rpc_inviters,
+                );
+            }
+            // As is what an Activity was let do.
+            let consent = match app.client.state().asked.as_ref().map(|asked| &asked.ask) {
+                Some(backcord_core::application::MessageAsk::Activity(consent)) if yes => {
+                    Some(consent.clone())
+                }
+                _ => None,
+            };
+            if let Some(consent) = consent {
+                crate::call::activities::remember(app, &consent);
+            }
             app.client.dispatch(Action::AnswerAboutMessage(yes));
             if command && yes {
                 return crate::timeline::command_written(app);
@@ -132,7 +160,7 @@ pub fn delete_view(focus: bool, cx: Ctx<'_>) -> Option<Element<'_, Message>> {
                 column![
                     text(message.author.as_str()).font(MEDIUM).color(theme.text),
                     // Its words as they read, not its Markdown's marks.
-                    text(backcord_core::chat::plain_snippet(&message.body))
+                    text(message.snippet())
                         .color(theme.text)
                         .wrapping(text::Wrapping::WordOrGlyph),
                 ]
@@ -153,7 +181,7 @@ pub fn delete_view(focus: bool, cx: Ctx<'_>) -> Option<Element<'_, Message>> {
                 text(backcord_iced_kit::i18n::tr("Protip:"))
                     .size(14)
                     .font(BOLD)
-                    .color(crate::style::hex(0x5eb479)),
+                    .color(crate::style::green(theme, 0x5eb479)),
                 text(backcord_iced_kit::i18n::tr(
                     "You can hold down shift when clicking delete message to bypass this confirmation entirely."
                 ))
@@ -194,8 +222,11 @@ pub fn delete_view(focus: bool, cx: Ctx<'_>) -> Option<Element<'_, Message>> {
 /// The question before removing a message's reactions or embeds for
 /// everyone, in Discord's words: Yes and No for reactions, Cancel and
 /// Remove All Embeds for embeds, with the tip that Shift skips it; Cancel
-/// and Clear before clearing the composer for a message's command. Escape
-/// says no, Enter yes; a click on the dimmed window says no.
+/// and Clear before clearing the composer for a message's command; Don't
+/// Allow and Allow for a program's game invites and for an Activity to use
+/// the account. Escape says no, Enter yes (but to a program or an Activity,
+/// whose question can come while typing); a click on the
+/// dimmed window says no.
 pub fn ask_view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
     use backcord_core::application::MessageAsk;
     use backcord_iced_kit::i18n::tr;
@@ -236,8 +267,26 @@ pub fn ask_view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
             tr("Cancel"),
             tr("Clear"),
         ),
+        MessageAsk::GameInvites { .. } => (
+            tr("Let it send game invites?"),
+            tr(
+                "This app wants to send people invites to its game from your account. Once allowed, it won't ask again.",
+            ),
+            tr("Don't Allow"),
+            tr("Allow"),
+        ),
+        MessageAsk::Activity(_) => (
+            tr("Let this Activity use your account?"),
+            tr("It asks for what's below. Once allowed, it won't ask again unless it wants more."),
+            tr("Don't Allow"),
+            tr("Allow"),
+        ),
     };
-    let kind = if matches!(asked.ask, MessageAsk::UseCommand(_)) {
+    let comes_unasked = matches!(
+        asked.ask,
+        MessageAsk::GameInvites { .. } | MessageAsk::Activity(_)
+    );
+    let kind = if comes_unasked || matches!(asked.ask, MessageAsk::UseCommand(_)) {
         Kind::Primary
     } else {
         Kind::Danger
@@ -248,6 +297,34 @@ pub fn ask_view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
     ]
     .spacing(12)
     .padding(16);
+    if let MessageAsk::GameInvites { name, .. } = &asked.ask {
+        body = body.push(text(name.clone()).size(16).font(BOLD).color(theme.text));
+    }
+    if let MessageAsk::Activity(consent) = &asked.ask {
+        body = body.push(
+            text(consent.name.as_str())
+                .size(16)
+                .font(BOLD)
+                .color(theme.text),
+        );
+        for scope in &consent.scopes {
+            let words = match backcord_core::backcord_discord::oauth::scope_wants(scope) {
+                Some(wants) => tr(wants),
+                None if scope == "applications.entitlements" => {
+                    tr("See what you've bought in its apps")
+                }
+                None => scope.as_str(),
+            };
+            body = body.push(text(format!("• {words}")).size(14).color(theme.text));
+        }
+        body = body.push(
+            text(tr(
+                "It's added to your account's authorized apps, or to the server of this call.",
+            ))
+            .size(14)
+            .color(theme.secondary),
+        );
+    }
     if asked.ask == MessageAsk::RemoveEmbeds {
         body = body.push(
             text(tr("Hold shift when clearing embeds to skip this modal."))
@@ -272,9 +349,7 @@ pub fn ask_view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
                             .size(16)
                             .font(BOLD)
                             .color(theme.text),
-                        text(backcord_core::chat::plain_snippet(&message.body))
-                            .size(14)
-                            .color(theme.secondary),
+                        text(message.snippet()).size(14).color(theme.secondary),
                     ]
                     .spacing(2),
                 )
@@ -291,7 +366,7 @@ pub fn ask_view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
                 text(tr("Protip:"))
                     .size(14)
                     .font(BOLD)
-                    .color(crate::style::hex(0x5eb479)),
+                    .color(crate::style::green(theme, 0x5eb479)),
                 text(tr(
                     "You can hold down shift when clicking unpin message to bypass this confirmation entirely."
                 ))
@@ -310,7 +385,8 @@ pub fn ask_view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
                 Kind::Ghost,
                 Some(Message::Dialog(Event::Answer(false)))
             ),
-            action(theme, yes, kind, Some(Message::Dialog(Event::Answer(true)))).ring(true),
+            action(theme, yes, kind, Some(Message::Dialog(Event::Answer(true))))
+                .ring(!comes_unasked),
         ]
         .spacing(8),
     );
@@ -323,15 +399,30 @@ pub fn ask_view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
 }
 
 /// The question before following a masked link (one whose words aren't
-/// where it goes): where it goes, Go back and Visit site. Escape goes back,
-/// Enter visits.
+/// where it goes) or one whose site's letters could pass for another's:
+/// where it goes, by the name browsers look up, Go back and Visit site.
+/// Escape goes back, Enter visits.
 pub fn leaving_view<'a>(
     link: Option<&'a str>,
     trust: bool,
     cx: Ctx<'a>,
 ) -> Option<Element<'a, Message>> {
     let link = link?;
-    let host = backcord_core::links::host(link);
+    let written = backcord_core::links::host(link);
+    let host = if written.is_ascii() {
+        written.to_owned()
+    } else {
+        backcord_core::links::ascii_host(link)
+    };
+    let trusts = backcord_iced_kit::i18n::t(format!("Trust {host} links from now on"));
+    let lookalike: Option<Element<'a, Message>> = backcord_core::links::lookalike(link).then(|| {
+        text(backcord_iced_kit::i18n::tr(
+            "This site's name has letters that can pass for others. Check that it's the site you expect.",
+        ))
+        .size(14)
+        .color(cx.look.theme.danger_text)
+        .into()
+    });
     let theme = cx.look.theme;
     let sunken = theme.sunken;
     let body = column![
@@ -347,6 +438,7 @@ pub fn leaving_view<'a>(
             .font(BOLD)
             .color(theme.text)
             .wrapping(text::Wrapping::WordOrGlyph),
+        lookalike,
         // A long address scrolls, rather than push the buttons out of the
         // window.
         container(
@@ -366,12 +458,10 @@ pub fn leaving_view<'a>(
         iced::widget::button(
             row![
                 cx.look.checkbox(trust, false),
-                text(backcord_iced_kit::i18n::t(format!(
-                    "Trust {host} links from now on"
-                )))
-                .size(14)
-                .color(theme.secondary)
-                .width(Length::Fill),
+                text(trusts)
+                    .size(14)
+                    .color(theme.secondary)
+                    .width(Length::Fill),
             ]
             .spacing(10)
             .align_y(iced::Alignment::Center),
@@ -457,7 +547,7 @@ pub fn leave(app: &mut App, visit: bool) -> Task<Message> {
         && visit
     {
         if trust {
-            let host = backcord_core::links::host(&link).to_ascii_lowercase();
+            let host = backcord_core::links::ascii_host(&link);
             if !host.is_empty() && app.layout.trusted_domains.insert(host) {
                 crate::layout::store(
                     app.client.root(),
@@ -466,7 +556,7 @@ pub fn leave(app: &mut App, visit: bool) -> Task<Message> {
                 );
             }
         }
-        crate::browser::open(&link);
+        return crate::links::use_link(app, &link, backcord_core::chat::LinkUse::Open);
     }
     Task::none()
 }

@@ -105,7 +105,8 @@ impl<'a, M> Selectable<'a, M> {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         self.text.hash(&mut hasher);
         self.size.to_bits().hash(&mut hasher);
-        (self.font.weight as u8, self.font.style as u8).hash(&mut hasher);
+        // Its family too: a display name style changes it alone.
+        self.font.hash(&mut hasher);
         hasher.finish()
     }
 }
