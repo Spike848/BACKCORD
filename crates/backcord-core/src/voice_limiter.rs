@@ -48,6 +48,26 @@ impl Default for Peaks {
     }
 }
 
+/// `sample` at a `gain` over 1, for music that has no room to go louder: up
+/// to full scale over the gain it plays at the gain, and what's past that
+/// bends towards full scale without reaching over it. Music comes mastered
+/// near full scale, where [`Peaks`] alone gives a gain straight back, so
+/// every volume over 100 % sounded the same. At 1 it's the sample as it is,
+/// so a volume moving over 100 % makes no step.
+pub fn driven(sample: f32, gain: f32) -> f32 {
+    let loud = sample * gain;
+    if gain <= 1.0 {
+        return loud;
+    }
+    let knee = FULL / gain;
+    let past = loud.abs() - knee;
+    if past <= 0.0 {
+        return loud;
+    }
+    let room = FULL - knee;
+    (knee + room * (past / room).tanh()).copysign(loud)
+}
+
 /// How [`Peaks`] turns one stretch of sound.
 #[derive(Clone, Copy, Debug)]
 pub struct Turn {

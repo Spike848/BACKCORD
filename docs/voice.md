@@ -425,7 +425,10 @@ they're silent from the first word. Where the sum goes past full scale, as
 someone turned up over 100% or many at once can take it, all of it is turned
 down together until it fits, over 2 ms, and comes back up in about 200 ms
 (`voice_limiter::Peaks`), rather than each loud sample cut flat, which sounded
-harsh. It adds no delay, and leaves what fits as it is. A watched stream's
+harsh. It adds no delay, and leaves what fits as it is. A music bot plays near
+full scale already, where that would give all of a volume over 100% straight
+back: over 100% its loudest samples bend towards full scale instead
+(`voice_limiter::driven`), so it gets louder up to 400%. A watched stream's
 worker scales its sound, going to a new gain over one packet, and holds it at
 full scale the same way. BACKCORD calls play remote audio inside WebRTC, which LiveKit's
 Rust API can't adjust per track, so BACKCORD's patch to `webrtc-sys` sets each

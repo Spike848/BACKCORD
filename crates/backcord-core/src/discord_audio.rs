@@ -498,6 +498,21 @@ fn add(samples: &[i16], gain: Ramp, sum: &mut [f32]) {
     }
 }
 
+/// As [`add`], a music bot's sound: over 100 % it goes louder though it's
+/// near full scale already ([`crate::voice_limiter::driven`]).
+fn add_music(samples: &[i16], gain: Ramp, sum: &mut [f32]) {
+    if gain.from <= 1.0 && gain.to <= 1.0 {
+        return add(samples, gain, sum);
+    }
+    let pairs = sum.chunks_exact_mut(2).zip(samples.chunks(2));
+    for (at, (total, pair)) in pairs.enumerate() {
+        let gain = gain.at(at);
+        for (total, sample) in total.iter_mut().zip(pair) {
+            *total += crate::voice_limiter::driven(f32::from(*sample), gain);
+        }
+    }
+}
+
 /// The gains of the voices in the last 20 ms, by Discord user. Someone who
 /// starts talking starts at their volume: turned to 0 while they were quiet,
 /// not a moment of them is heard.
@@ -895,9 +910,11 @@ fn mix(
         if gain.silent() {
             continue;
         }
-        if let Some((chosen, effects)) = &mut effects
-            && !backcord_discord::message::known_bot(*user)
-        {
+        if backcord_discord::message::known_bot(*user) {
+            add_music(samples, gain, &mut sum);
+            continue;
+        }
+        if let Some((chosen, effects)) = &mut effects {
             effects.add(*user, samples, gain, chosen, &mut sum);
             continue;
         }
@@ -2720,6 +2737,60 @@ mod tests {
         }
         let doubled: Vec<i16> = quiet.iter().map(|sample| sample * 2).collect();
         assert_eq!(play(&quiet, 2.0), doubled, "back up");
+    }
+
+    /// A music bot plays near full scale already: its slider over 100 %
+    /// still makes it louder, all the way up, though its peaks have no room.
+    #[test]
+    fn a_loud_bot_follows_its_volume_all_the_way() {
+        let bot = 5_050_505_050;
+        backcord_discord::message::Names::default()
+            .learn_user(&serde_json::json!({"id": bot.to_string(), "bot": true}));
+        // Six notes and a beat every quarter of a second, pressed against
+        // full scale as songs are mastered: Peaks alone left every volume
+        // over 130 % the same.
+        let song: Vec<Vec<i16>> = (0..50)
+            .map(|frame| {
+                (0..FRAME)
+                    .flat_map(|at| {
+                        let time = (frame * FRAME + at) as f32 / 48_000.0;
+                        let note = |hz: f32| (time * hz * std::f32::consts::TAU).sin();
+                        let notes: f32 = [110.0, 220.0, 331.0, 440.0, 523.0, 660.0]
+                            .map(note)
+                            .iter()
+                            .sum();
+                        let beat = (-(time % 0.25) * 12.0).exp() * note(60.0);
+                        [((notes * 0.37 + beat * 1.3).tanh() * 32_000.0) as i16; 2]
+                    })
+                    .collect()
+            })
+            .collect();
+        let played = |slider: f32| {
+            let mut peaks = crate::voice_limiter::Peaks::default();
+            let gain = Ramp::steady(crate::volume::from_slider(slider));
+            let heard: Vec<i16> = song
+                .iter()
+                .flat_map(|voice| {
+                    let mut out = vec![0i16; FRAME_SAMPLES];
+                    super::mix(
+                        &[(bot, voice)],
+                        |_| gain,
+                        None,
+                        &mut Vec::new(),
+                        1.0,
+                        &mut peaks,
+                        &mut out,
+                    );
+                    out
+                })
+                .collect();
+            decibels(&heard)
+        };
+        let levels = [25.0, 50.0, 100.0, 150.0, 200.0, 300.0, 400.0].map(played);
+        for two in levels.windows(2) {
+            assert!(two[1] > two[0] + 0.2, "each step is heard: {levels:?}");
+        }
+        assert!(levels[6] > levels[2] + 3.0, "400 % is loud: {levels:?}");
     }
 
     #[test]
