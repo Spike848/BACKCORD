@@ -152,8 +152,9 @@ pub enum ShareEvent {
     Go,
     /// Devices' "A video file": the system's dialog for one.
     File,
-    /// The video file chosen, to share; nothing when cancelled.
-    FileChosen(Option<std::path::PathBuf>),
+    /// The video file chosen, to share, by the listing's count of the window
+    /// it was chosen in; nothing when cancelled.
+    FileChosen(u64, Option<std::path::PathBuf>),
 }
 
 /// Lists what can be shared beside the window, as listing starts a
@@ -341,6 +342,7 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
             }
         }
         ShareEvent::File => {
+            let count = app.call.listings;
             return Task::perform(
                 async {
                     rfd::AsyncFileDialog::new()
@@ -355,11 +357,14 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
                         .await
                         .map(|file| file.path().to_owned())
                 },
-                |chosen| share_message(ShareEvent::FileChosen(chosen)),
+                move |chosen| share_message(ShareEvent::FileChosen(count, chosen)),
             );
         }
-        ShareEvent::FileChosen(Some(path)) => {
-            if let Some(share) = &mut app.call.share {
+        ShareEvent::FileChosen(count, Some(path)) => {
+            // A share window opened since doesn't take it.
+            if count == app.call.listings
+                && let Some(share) = &mut app.call.share
+            {
                 // Listed with the devices, and picked.
                 let name = path
                     .file_name()
@@ -371,7 +376,7 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
                 share.glancing = None;
             }
         }
-        ShareEvent::FileChosen(None) => {}
+        ShareEvent::FileChosen(_, None) => {}
         ShareEvent::Pick(pick) => {
             if let Some(share) = &mut app.call.share {
                 share.pick = pick;

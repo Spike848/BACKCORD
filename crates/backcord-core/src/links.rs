@@ -324,6 +324,25 @@ pub fn app_uri(page: &str) -> Option<String> {
     }
 }
 
+/// `text` with its links as they're sent: without their tracking with
+/// `untrack`, and with `embed` going to the sites that embed them. The
+/// tracking goes first: it's known by the site the link was copied from.
+pub fn sent(text: &str, untrack: bool, embed: bool) -> Cow<'_, str> {
+    let clean = if untrack {
+        without_tracking(text)
+    } else {
+        Cow::Borrowed(text)
+    };
+    if !embed {
+        return clean;
+    }
+    let embedded = match embeddable(&clean) {
+        Cow::Owned(changed) => Some(changed),
+        Cow::Borrowed(_) => None,
+    };
+    embedded.map_or(clean, Cow::Owned)
+}
+
 /// Embedded URLs: `text` with its links to X, Twitter, Bluesky and Reddit
 /// posts going to the sites that make them embed in Discord (fixupx,
 /// fxtwitter, fxbsky, rxddit). The rest stays as typed.
@@ -554,6 +573,25 @@ mod tests {
         for kept in ["https://x.com/", "https://example.com/x.com/a", "no links"] {
             assert!(matches!(embeddable(kept), Cow::Borrowed(_)), "{kept}");
         }
+    }
+
+    /// X's and Reddit's share ids stayed on the links Embedded URLs changed.
+    #[test]
+    fn a_link_made_to_embed_loses_its_tracking_too() {
+        let typed = "https://x.com/a/status/1?s=20&t=abc https://reddit.com/r/b/1?share_id=2";
+        assert_eq!(
+            sent(typed, true, true),
+            "https://fixupx.com/a/status/1 https://rxddit.com/r/b/1"
+        );
+        assert_eq!(
+            sent(typed, true, false),
+            "https://x.com/a/status/1 https://reddit.com/r/b/1"
+        );
+        assert_eq!(
+            sent(typed, false, true),
+            "https://fixupx.com/a/status/1?s=20&t=abc https://rxddit.com/r/b/1?share_id=2"
+        );
+        assert_eq!(sent(typed, false, false), typed);
     }
 
     #[test]

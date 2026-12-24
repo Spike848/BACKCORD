@@ -9,7 +9,9 @@
 //! The passwords are kept by channel id, encrypted for the login as the
 //! drafts are (`cache::secret_chats`), and their keys in memory once made.
 //! While the system won't read them, nothing says which chats have one: a
-//! message in the clear then doesn't go ([`unread`]).
+//! message in the clear then doesn't go ([`unread`]). A program that doesn't
+//! read them itself, or read them before they changed, is told them
+//! ([`told`]).
 
 use std::{
     collections::HashMap,
@@ -230,9 +232,37 @@ fn may_miss(kept: Kept, known: bool, now: Instant) -> bool {
     }
 }
 
+/// The chats this program was told of rather than read, by channel id, none
+/// for one whose password was removed. They're before the ones read, and
+/// stay as a login's files load ([`forget`]): only a program that keeps to
+/// one login is told any.
+static TOLD: Mutex<Option<Told>> = Mutex::new(None);
+type Told = HashMap<String, Option<Chat>>;
+
+fn told_chats() -> std::sync::MutexGuard<'static, Option<Told>> {
+    TOLD.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Takes the channel's password and sending, or that it has none now, from
+/// the BACKCORD that keeps them. In memory alone: nothing is written.
+pub fn told(channel: &str, chat: Option<Chat>) {
+    let chat = chat.filter(|chat| !chat.password.is_empty());
+    told_chats()
+        .get_or_insert_with(HashMap::new)
+        .insert(channel.to_owned(), chat);
+    VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn told_of(channel: &str) -> Option<Option<Chat>> {
+    told_chats().as_ref()?.get(channel).cloned()
+}
+
 /// Whether the channel's password may be on disk without having been read,
 /// so a message there in the clear mustn't go.
 pub fn unread(channel: &str) -> bool {
+    if told_of(channel).is_some() {
+        return false;
+    }
     let known = with_chats(|chats| chats.contains_key(channel));
     may_miss(*kept(), known, Instant::now()) || (!known && crate::cache::secret_chats_locked())
 }
@@ -274,6 +304,9 @@ fn with_chats<T>(read: impl FnOnce(&HashMap<String, Chat>) -> T) -> T {
 
 /// The password and sending of the channel `channel`, if it has one.
 pub fn chat(channel: &str) -> Option<Chat> {
+    if let Some(told) = told_of(channel) {
+        return told;
+    }
     with_chats(|chats| chats.get(channel).cloned())
 }
 
@@ -281,6 +314,9 @@ pub fn chat(channel: &str) -> Option<Chat> {
 /// keeps them on disk.
 pub fn set(channel: &str, chat: Option<Chat>) {
     with_chats(|_| ());
+    if let Some(told) = told_chats().as_mut() {
+        told.remove(channel);
+    }
     let mut chats = CHATS
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -393,6 +429,30 @@ mod tests {
         if !crate::cache::keeps_files() {
             assert!(chat(channel).is_none());
         }
+    }
+
+    /// A chat window read the passwords as it opened: one set in the main
+    /// window since was unknown there, and its messages went in the clear.
+    #[test]
+    fn a_chat_told_of_is_known_over_the_ones_read_and_outlives_a_load() {
+        let channel = "900000000000000002";
+        let new = Chat {
+            password: "a new one".into(),
+            send: true,
+        };
+        assert_eq!(chat(channel), None);
+        let before = version();
+        told(channel, Some(new.clone()));
+        assert!(version() != before, "channels render again");
+        assert_eq!(chat(channel).as_ref(), Some(&new));
+        assert!(!unread(channel));
+        // The login's files load after it was told.
+        forget();
+        assert_eq!(chat(channel).as_ref(), Some(&new));
+        // Removed there, it's removed here.
+        told(channel, None);
+        assert_eq!(chat(channel), None);
+        assert!(!unread(channel));
     }
 
     #[test]

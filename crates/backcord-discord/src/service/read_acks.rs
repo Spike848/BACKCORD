@@ -39,16 +39,19 @@ pub(super) struct ReadAcks {
     /// Channels marked unread since they were read: batches still queued or
     /// sent again leave them out, so an older read doesn't overtake it.
     withdrawn: Arc<Mutex<HashSet<String>>>,
+    /// Where the reads stay until Discord answers them.
+    unsent: UnsentReads,
 }
 
 impl ReadAcks {
-    pub(super) fn new(api: Arc<Api>) -> Self {
+    pub(super) fn new(api: Arc<Api>, unsent: UnsentReads) -> Self {
         Self {
             api,
             waiting: HashMap::new(),
             at: Box::pin(tokio::time::sleep(ACK_DELAY)),
             sending: Arc::new(tokio::sync::Mutex::new(())),
             withdrawn: Arc::default(),
+            unsent,
         }
     }
 
@@ -91,14 +94,22 @@ impl ReadAcks {
         }
         if let [(channel, message)] = reads.as_slice() {
             let (api, channel, message) = (self.api.clone(), channel.clone(), message.clone());
+            let unsent = self.unsent.clone();
             lock(&ALONE).insert(channel.clone(), message.clone());
             runtime.spawn(async move {
-                if let Err(error) = ack_alone(&api, &channel, &message, ACK_RETRY).await {
+                let sent = ack_alone(&api, &channel, &message, ACK_RETRY).await;
+                let answered = answered(&sent);
+                if let Err(error) = sent {
                     tracing::warn!(%error, "could not mark a Discord channel read");
                 }
                 let mut alone = lock(&ALONE);
                 if alone.get(&channel) == Some(&message) {
                     alone.remove(&channel);
+                    // One taken out may not have gone: what took it out
+                    // answers for it.
+                    if answered {
+                        unsent.settle(&channel, &message);
+                    }
                 }
             });
             return;
@@ -107,7 +118,7 @@ impl ReadAcks {
         // batch after another, each sent again until Discord takes it:
         // sent together, Discord limits them and turns some down.
         let (api, sending) = (self.api.clone(), self.sending.clone());
-        let withdrawn = self.withdrawn.clone();
+        let (withdrawn, unsent) = (self.withdrawn.clone(), self.unsent.clone());
         runtime.spawn(async move {
             let _turn = sending.lock().await;
             for (index, batch) in reads.chunks(ACK_BULK_LIMIT).enumerate() {
@@ -126,7 +137,14 @@ impl ReadAcks {
                     if batch.is_empty() {
                         break;
                     }
-                    match api.ack_bulk(&batch).await {
+                    let sent = api.ack_bulk(&batch).await;
+                    // A refusal stands once it isn't sent again.
+                    if answered(&sent) && (sent.is_ok() || tries == ACK_TRIES) {
+                        for (channel, message) in &batch {
+                            unsent.settle(channel, message);
+                        }
+                    }
+                    match sent {
                         Ok(()) => break,
                         Err(error) if tries == ACK_TRIES => {
                             tracing::warn!(%error, "could not mark Discord channels read");
@@ -139,8 +157,9 @@ impl ReadAcks {
     }
 }
 
-/// The reads made while disconnected that Discord hasn't answered yet, for
-/// the next session to acknowledge: the network is often gone then too.
+/// The reads Discord hasn't answered yet, for the session to acknowledge once
+/// it resumes, or the next one once it connects: the network is often gone
+/// for longer than a read is sent again.
 #[derive(Clone, Default)]
 pub(super) struct UnsentReads(Arc<Mutex<Unsent>>);
 
@@ -189,20 +208,32 @@ impl UnsentReads {
     /// once Discord answered, even with a refusal, which stands.
     pub(super) async fn send(&self, api: &Api, channel: &str, message: &str) -> anyhow::Result<()> {
         let sent = api.ack(channel, message).await;
-        let unanswered = sent
-            .as_ref()
-            .is_err_and(|error| error.downcast_ref::<reqwest::Error>().is_some());
-        if !unanswered {
-            let mut unsent = lock(&self.0);
-            if unsent
-                .reads
-                .get(channel)
-                .is_some_and(|(_, held)| held == message)
-            {
-                unsent.reads.remove(channel);
-            }
+        if answered(&sent) {
+            self.settle(channel, message);
         }
         sent
+    }
+
+    /// Holds `message` in `channel` no longer, as Discord answered it; a
+    /// newer read there stays held.
+    fn settle(&self, channel: &str, message: &str) {
+        let mut unsent = lock(&self.0);
+        if unsent
+            .reads
+            .get(channel)
+            .is_some_and(|(_, held)| held == message)
+        {
+            unsent.reads.remove(channel);
+        }
+    }
+}
+
+/// Whether Discord answered, even with a refusal, rather than the network
+/// failing.
+fn answered(sent: &anyhow::Result<()>) -> bool {
+    match sent {
+        Ok(()) => true,
+        Err(error) => error.downcast_ref::<reqwest::Error>().is_none(),
     }
 }
 
@@ -306,6 +337,33 @@ mod tests {
         unsent.hold("7", "10", "11", "5");
         unsent.send(&api, "11", "5").await.unwrap();
         assert!(unsent.take("7").is_empty());
+    }
+
+    /// A session's own reads are held too: one Discord answered would go
+    /// again with every resume.
+    #[tokio::test]
+    async fn an_answered_read_is_held_no_longer() {
+        let (api, asked) = flaky().await;
+        // Past the request it drops.
+        asked.store(1, Ordering::Relaxed);
+        let unsent = UnsentReads::default();
+        let mut acks = ReadAcks::new(Arc::new(api), unsent.clone());
+        for channels in [vec!["alone"], vec!["bulk", "too"]] {
+            for channel in channels {
+                unsent.hold("7", "10", channel, "5");
+                acks.read(channel.to_owned(), "5".to_owned());
+            }
+            acks.send();
+            let settled = async {
+                while !lock(&unsent.0).reads.is_empty() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(10), settled)
+                .await
+                .unwrap();
+        }
+        assert_eq!(asked.load(Ordering::Relaxed), 3, "one alone, one bulk");
     }
 
     #[test]

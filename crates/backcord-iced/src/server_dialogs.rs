@@ -162,9 +162,10 @@ pub enum Event {
     ChannelName(String),
     ChannelType(ChannelKind),
     ChannelAccess(AccessInput),
-    /// A group's Change icon: the system's dialog, then the file chosen.
+    /// A group's Change icon: the system's dialog, then the file chosen for
+    /// that group's dialog.
     GroupIcon,
-    GroupIconPicked(Option<String>),
+    GroupIconPicked(ChannelAsk, Option<String>),
     /// Remove Icon: the group's goes as the dialog is saved.
     GroupIconRemove,
     SaveChannel,
@@ -230,7 +231,8 @@ pub enum Event {
     About(field::Event),
     /// Open or close the event form's Event Frequency.
     Frequency,
-    CoverPicked(Option<String>),
+    /// The cover chosen, for the server and the event whose form asked.
+    CoverPicked(events::FormOf, Option<String>),
     /// Copies an event's link, or in developer mode its or an
     /// occurrence's id.
     CopyEventLink(String),
@@ -707,13 +709,25 @@ impl Dialogs {
             }
             Event::ChannelAccess(input) => Action::ChannelAccess(input),
             Event::GroupIcon => {
-                return pick_picture(backcord_iced_kit::i18n::tr("Group icon"), |picked| {
-                    message(Event::GroupIconPicked(picked))
+                let Some(dialog) = cx.state().channel_dialog.as_ref() else {
+                    return Task::none();
+                };
+                let ask = dialog.ask.clone();
+                return pick_picture(backcord_iced_kit::i18n::tr("Group icon"), move |picked| {
+                    message(Event::GroupIconPicked(ask.clone(), picked))
                 });
             }
-            Event::GroupIconPicked(None) => return Task::none(),
+            Event::GroupIconPicked(_, None) => return Task::none(),
             Event::GroupIconRemove => Action::GroupIcon(Some(String::new())),
-            Event::GroupIconPicked(Some(path)) => Action::GroupIcon(Some(path)),
+            Event::GroupIconPicked(ask, Some(path)) => {
+                // Another group's dialog may be open by now: it doesn't take
+                // the picture.
+                let open = cx.state().channel_dialog.as_ref();
+                if open.is_none_or(|dialog| dialog.ask != ask) {
+                    return Task::none();
+                }
+                Action::GroupIcon(Some(path))
+            }
             Event::SaveChannel => {
                 // The core ignores a save while one is under way.
                 let Some(draft) = &local.channel else {
@@ -836,14 +850,21 @@ impl Dialogs {
                 Action::Events(action)
             }
             Event::PickCover => {
-                return pick_picture(backcord_iced_kit::i18n::tr("Event cover"), |picked| {
-                    message(Event::CoverPicked(picked))
+                let Some(form) = events::form_of(cx.state()) else {
+                    return Task::none();
+                };
+                return pick_picture(backcord_iced_kit::i18n::tr("Event cover"), move |picked| {
+                    message(Event::CoverPicked(form.clone(), picked))
                 });
             }
-            Event::CoverPicked(None) | Event::NewServerIconPicked(None) => {
+            Event::CoverPicked(_, None) | Event::NewServerIconPicked(None) => {
                 return Task::none();
             }
-            Event::CoverPicked(Some(path)) => {
+            Event::CoverPicked(form, Some(path)) => {
+                // Another event's form may be open by now.
+                if events::form_of(cx.state()) != Some(form) {
+                    return Task::none();
+                }
                 Action::Events(backcord_core::application::EventsAction::Field(
                     backcord_core::application::EventField::Cover(Some(path)),
                 ))

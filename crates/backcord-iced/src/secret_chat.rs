@@ -13,6 +13,7 @@ use iced::{
 
 use crate::{
     app::{App, Message},
+    chatwin::Secret,
     controls::{Kind, action},
     ctx::Ctx,
     dialog::buttons,
@@ -53,6 +54,13 @@ fn message(event: Event) -> Message {
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
+        // It would be this window's alone, and the main one, which keeps
+        // them, would go on in the clear.
+        Event::Open(_) if crate::chatwin::is_child() => {
+            app.client.app.state.notice =
+                Some(tr("Set encryption passwords in BACKCORD's main window.").to_owned());
+            Task::none()
+        }
         Event::Open(room) => {
             let kept = backcord_core::security::secret_chat(&room);
             app.secret_chat = Some(Shown {
@@ -93,25 +101,37 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             else {
                 return Task::none();
             };
-            app.client.dispatch(Action::SecretChat {
+            let secret = Secret {
                 room: shown.room,
                 password: Some(shown.password),
                 send: shown.send,
-            });
+            };
+            keep(app, secret);
             Task::batch([app.sync(), crate::composer::refocus(app)])
         }
         Event::Remove => {
             let Some(shown) = app.secret_chat.take() else {
                 return Task::none();
             };
-            app.client.dispatch(Action::SecretChat {
+            let secret = Secret {
                 room: shown.room,
                 password: None,
                 send: false,
-            });
+            };
+            keep(app, secret);
             Task::batch([app.sync(), crate::composer::refocus(app)])
         }
     }
+}
+
+/// Hands a chat's password to the chat windows, then to the core.
+fn keep(app: &mut App, secret: Secret) {
+    crate::chatwin::tell_secret(&secret);
+    app.client.dispatch(Action::SecretChat {
+        room: secret.room,
+        password: secret.password,
+        send: secret.send,
+    });
 }
 
 /// The dialog, while it's open.

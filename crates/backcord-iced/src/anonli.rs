@@ -13,9 +13,10 @@ use crate::app::{App, Message};
 
 #[derive(Clone, Debug)]
 pub enum Event {
-    /// The file dialog; the file chosen.
+    /// The file dialog; the file chosen, for the conversation it was opened
+    /// in.
     Choose,
-    Chosen(Option<PathBuf>),
+    Chosen(String, Option<PathBuf>),
     /// The upload ended: the file's name, and its link or why not.
     Done(String, Result<String, String>),
 }
@@ -59,6 +60,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 say(app, tr("An Anon.li upload is already going.").to_owned());
                 return app.sync();
             }
+            // The link goes in this conversation's draft, wherever the
+            // window is once the file is chosen.
+            let room = app.client.state().selected.clone().unwrap_or_default();
             Task::perform(
                 async {
                     rfd::AsyncFileDialog::new()
@@ -67,11 +71,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                         .await
                         .map(|file| file.path().to_owned())
                 },
-                |path| message(Event::Chosen(path)),
+                move |path| message(Event::Chosen(room, path)),
             )
         }
-        Event::Chosen(None) => Task::none(),
-        Event::Chosen(Some(path)) => {
+        Event::Chosen(_, None) => Task::none(),
+        Event::Chosen(room, Some(path)) => {
             if !ready(&app.layout.prefs) || app.anonli_uploading.is_some() {
                 return Task::none();
             }
@@ -79,9 +83,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            // The link goes in this conversation's draft, wherever the
-            // window is by then.
-            app.anonli_uploading = Some(app.client.state().selected.clone().unwrap_or_default());
+            app.anonli_uploading = Some(room);
             say(app, t(format!("Uploading {name} to Anon.li…")));
             let key = app.layout.prefs.anonli_api_key.clone().unwrap_or_default();
             let days = days(&app.layout.prefs);

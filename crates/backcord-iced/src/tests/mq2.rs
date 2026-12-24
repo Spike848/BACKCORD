@@ -448,3 +448,39 @@ fn gif_converter_makes_a_gif_and_attaches_it() {
     );
     assert!(!app.mq2.converting);
 }
+
+/// GIF Converter: the GIF goes to the conversation its file dialog was
+/// opened in, not to the one open once the file is chosen.
+#[test]
+fn a_converted_gif_goes_where_its_file_dialog_was_opened() {
+    use iced::futures::StreamExt;
+    let (mut app, folder) = in_general();
+    let picture = folder.path().join("photo.png");
+    image::RgbaImage::from_pixel(8, 8, image::Rgba([10, 20, 200, 255]))
+        .save(&picture)
+        .expect("a picture");
+    let task = mq2::update(
+        &mut app,
+        Mq2Event::GifPicked("discord:10:99".into(), Some(picture)),
+    );
+    let mut actions = iced_runtime::task::into_stream(task).expect("a task");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    let (room, made) = runtime
+        .block_on(async {
+            while let Some(action) = actions.next().await {
+                if let iced_runtime::Action::Output(Message::Mq2(Mq2Event::GifMade(room, made))) =
+                    action
+                {
+                    return Some((room, made));
+                }
+            }
+            None
+        })
+        .expect("the GIF made");
+    assert_eq!(room, "discord:10:99");
+    let made = made.expect("a GIF");
+    std::fs::remove_dir_all(made.parent().expect("its folder")).ok();
+}

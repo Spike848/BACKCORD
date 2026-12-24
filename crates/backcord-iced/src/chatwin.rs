@@ -87,6 +87,100 @@ pub enum Event {
     },
     /// A chat window: the main window's lock was opened with its password.
     Unlock,
+    /// A chat window: a chat's password for Encrypted Messages changed in
+    /// the main window.
+    Secret(Secret),
+    /// A chat window: Security's switches as they are in the main window.
+    Guards(Guards),
+}
+
+/// A chat's password as it was just set in the main window, with whether
+/// what's sent there goes encrypted; none when it was removed.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Secret {
+    pub room: String,
+    pub password: Option<String>,
+    pub send: bool,
+}
+
+/// Without the password, which mustn't reach a log.
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Secret")
+            .field("room", &self.room)
+            .field("send", &self.send)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Security's switches that change what's sent, kept or shown, which a chat
+/// window would else have as they were when it opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Guards {
+    encrypted_messages: bool,
+    encrypted_archives: bool,
+    strip_metadata: bool,
+    anonymous_names: bool,
+    invisible_chars: bool,
+    clean_delete: bool,
+    opsec: bool,
+    private_bookmarks: bool,
+    scam_links: bool,
+    suspicious_files: bool,
+}
+
+impl Guards {
+    fn now() -> Self {
+        use backcord_core::security;
+        Self {
+            encrypted_messages: security::encrypted_messages(),
+            encrypted_archives: security::encrypted_archives(),
+            strip_metadata: security::strip_metadata(),
+            anonymous_names: security::anonymous_names(),
+            invisible_chars: security::strip_invisible(),
+            clean_delete: security::clean_delete(),
+            opsec: security::opsec(),
+            private_bookmarks: security::private_bookmarks(),
+            scam_links: security::scam_links(),
+            suspicious_files: security::file_warnings(),
+        }
+    }
+
+    /// Sets them, in the core and as this window's Settings show them.
+    fn apply(self, prefs: &mut Prefs) {
+        use backcord_core::security;
+        security::set_encrypted_messages(self.encrypted_messages);
+        security::set_encrypted_archives(self.encrypted_archives);
+        security::set_strip_metadata(self.strip_metadata);
+        security::set_anonymous_names(self.anonymous_names);
+        security::set_strip_invisible(self.invisible_chars);
+        security::set_clean_delete(self.clean_delete);
+        security::set_opsec(self.opsec);
+        security::set_private_bookmarks(self.private_bookmarks);
+        security::set_scam_links(self.scam_links);
+        security::set_file_warnings(self.suspicious_files);
+        prefs.encrypted_messages = Some(self.encrypted_messages);
+        prefs.encrypted_archives = Some(self.encrypted_archives);
+        prefs.strip_metadata = Some(self.strip_metadata);
+        prefs.anonymous_names = Some(self.anonymous_names);
+        prefs.invisible_chars = Some(self.invisible_chars);
+        prefs.clean_delete = Some(self.clean_delete);
+        prefs.opsec = Some(self.opsec);
+        prefs.private_bookmarks = Some(self.private_bookmarks);
+        prefs.scam_links = Some(self.scam_links);
+        prefs.suspicious_files = Some(self.suspicious_files);
+    }
+
+    fn line(self) -> String {
+        json_line("guards", &self)
+    }
+}
+
+/// A line of `word` and `value`, which JSON keeps on one line. It always
+/// can be written; were it not, `word` alone closes the window told.
+fn json_line(word: &str, value: &impl Serialize) -> String {
+    let json = serde_json::to_string(value).unwrap_or_default();
+    format!("{word} {json}")
 }
 
 /// A chat window's place as `chatwin.json` keeps it: its size in the
@@ -129,12 +223,17 @@ impl Open {
         self.tell("front");
     }
 
-    /// Writes it a line, which [`told_line`] reads there.
+    /// Writes it a line, which [`told_line`] reads there. A window that can't
+    /// be told ends: it would go on without the lock, or send in the clear
+    /// to a chat that goes encrypted now.
     fn tell(&mut self, line: &str) {
         #[cfg(test)]
         TOLD.with_borrow_mut(|told| told.push(line.to_owned()));
-        if let Some((_, pipe)) = &mut self.process {
-            writeln!(pipe, "{line}").and_then(|()| pipe.flush()).ok();
+        if let Some((child, pipe)) = &mut self.process
+            && let Err(error) = writeln!(pipe, "{line}").and_then(|()| pipe.flush())
+        {
+            tracing::warn!(%error, "a chat window can't be told; it ends");
+            child.kill().ok();
         }
     }
 }
@@ -155,6 +254,23 @@ pub fn tell_locked(prefs: &Prefs, idle: bool) {
 /// The lock was opened here with its password: the chat windows' too.
 pub fn tell_unlocked() {
     tell_all("unlock");
+}
+
+/// A chat's password was set here, or with none removed: the chat windows
+/// send there as this one does from now on.
+pub fn tell_secret(secret: &Secret) {
+    if !is_child() {
+        tell_all(&json_line("secret", secret));
+    }
+}
+
+/// Tells the chat windows Security's switches when they changed: as
+/// Settings changes one, and after each change for any other way.
+pub fn tell_guards() {
+    let now = Guards::now();
+    if !is_child() && GUARDS.replace(Some(now)) != Some(now) {
+        tell_all(&now.line());
+    }
 }
 
 fn tell_all(line: &str) {
@@ -213,8 +329,16 @@ fn close_all(root: &Path, why: &str) {
     update_kept(root, |kept| kept.open.clear());
 }
 
-/// What a line from the main window asks of a chat window.
+/// What a line from the main window asks of a chat window. One of a
+/// password or of Security's switches that can't be read closes it: it
+/// could send in the clear to a chat that goes encrypted now.
 fn told_line(line: &str) -> Option<Event> {
+    let (word, json) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
+    match word {
+        "secret" => return Some(serde_json::from_str(json).map_or(Event::Close, Event::Secret)),
+        "guards" => return Some(serde_json::from_str(json).map_or(Event::Close, Event::Guards)),
+        _ => {}
+    }
     let mut words = line.trim().splitn(3, ' ');
     match words.next()? {
         "front" => Some(Event::Front),
@@ -253,6 +377,8 @@ thread_local! {
     /// The Discord account the main window was last on, by user id.
     static ACCOUNT: RefCell<Option<String>> = const { RefCell::new(None) };
     static RESTORED_ONCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Security's switches as the chat windows were last told them.
+    static GUARDS: std::cell::Cell<Option<Guards>> = const { std::cell::Cell::new(None) };
 }
 
 fn from_environment() -> Option<String> {
@@ -531,7 +657,13 @@ fn open_window(root: &Path, room: &str, preview: bool) -> std::io::Result<()> {
             open.front();
             return Ok(());
         }
-        let open = spawn(root, room, preview)?;
+        let mut open = spawn(root, room, preview)?;
+        // It reads them from `layout.json`, written a moment after a change.
+        let guards = Guards::now();
+        open.tell(&guards.line());
+        if GUARDS.get().is_none() {
+            GUARDS.set(Some(guards));
+        }
         windows.insert(room.to_owned(), open);
         update_kept(root, |kept| {
             if !kept.open.iter().any(|open| open == room) {
@@ -694,6 +826,7 @@ pub fn sync(app: &App) -> Task<Message> {
         return Task::none();
     }
     close_others(app);
+    tell_guards();
     if !ready || !on(&app.layout.prefs) || RESTORED_ONCE.replace(true) {
         return Task::none();
     }
@@ -756,12 +889,25 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             crate::app_lock::update(app, event)
         }
         Event::Unlock if is_child() => crate::app_lock::open(app),
+        Event::Secret(secret) if is_child() => {
+            // At once: what's sent from here on goes as it says.
+            backcord_core::security::told_secret_chat(&secret.room, secret.password, secret.send);
+            app.client.dispatch(Action::RenderAgain);
+            app.sync()
+        }
+        Event::Guards(guards) if is_child() => {
+            guards.apply(&mut app.layout.prefs);
+            app.client.dispatch(Action::RenderAgain);
+            app.sync()
+        }
         Event::Front
         | Event::ParentGone
         | Event::Close
         | Event::Ended
         | Event::Lock { .. }
-        | Event::Unlock => Task::none(),
+        | Event::Unlock
+        | Event::Secret(_)
+        | Event::Guards(_) => Task::none(),
         Event::OnTop(on_top) => {
             if !is_child() {
                 return Task::none();
@@ -883,8 +1029,9 @@ pub fn start_child(app: &mut App) -> Task<Message> {
             sender.send(Event::ParentGone).ok();
         });
     if let Err(error) = followed {
+        // It would go on without its lock and its chats' passwords.
         tracing::warn!(%error, "this chat window can't follow the BACKCORD that opened it");
-        return Task::none();
+        return Task::done(Message::ChatWin(Event::ParentGone));
     }
     Task::run(
         iced::futures::stream::unfold(told, |mut told| async move {
@@ -1005,6 +1152,28 @@ mod tests {
             Some(Event::Lock { idle: false, .. })
         ));
         assert!(told_line("lock").is_none() && told_line("other").is_none());
+    }
+
+    #[test]
+    fn a_password_and_the_switches_reach_a_chat_window_whole_or_close_it() {
+        let secret = Secret {
+            room: "discord:1:2".into(),
+            password: Some("two words\nand \"more\" è".into()),
+            send: true,
+        };
+        let line = json_line("secret", &secret);
+        assert!(!line.contains('\n'));
+        assert!(matches!(told_line(&line), Some(Event::Secret(told)) if told == secret));
+        assert!(!format!("{secret:?}").contains("words"), "not in a log");
+        let guards = Guards {
+            opsec: true,
+            ..Guards::now()
+        };
+        assert!(matches!(told_line(&guards.line()), Some(Event::Guards(told)) if told == guards));
+        // One it can't read may be a password: it doesn't go on without it.
+        for broken in ["secret", "secret {", "guards", "guards {}"] {
+            assert!(matches!(told_line(broken), Some(Event::Close)), "{broken}");
+        }
     }
 
     #[test]

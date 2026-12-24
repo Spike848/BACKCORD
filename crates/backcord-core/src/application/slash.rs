@@ -186,6 +186,12 @@ pub struct CommandDraft {
 }
 
 impl CommandDraft {
+    /// Which command it is and where it's written: its room, its app and its
+    /// name, so a file dialog's answer finds the command it was opened for.
+    pub fn id(&self) -> String {
+        format!("{} {} {}", self.room, self.application, self.name)
+    }
+
     /// Option `changed` took another value: what the app answered for the
     /// others may go by it, so they're asked again.
     fn forget_answers(&mut self, changed: usize) {

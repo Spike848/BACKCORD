@@ -44,13 +44,16 @@ pub(super) fn notification(
         .invite
         .as_ref()
         .map(|invite| invite_text(&snapshot, guild, message, &author, invite));
-    let mut english_body = invite.is_some();
+    let sealed = sealed_words(message);
+    let mut english_body = invite.is_some() || sealed.is_some();
     let told = |text: &str| {
         crate::chat::notification_text(&crate::spoiler::hide(
             &discord.render(server.map(|server| &*server.server), text),
         ))
     };
-    let mut body = invite.unwrap_or_else(|| told(text));
+    let mut body = invite
+        .or_else(|| sealed.map(str::to_owned))
+        .unwrap_or_else(|| told(text));
     if body.is_empty() {
         body = if let Some(carried) = carried(message) {
             // BACKCORD's own words, translated as they show.
@@ -95,6 +98,14 @@ pub(super) fn notification(
             quiet: !verdict.notify,
         },
     }
+}
+
+/// What an encrypted message's notification says, in BACKCORD's own English
+/// words: not its cipher text, which tells nothing, nor what it opens to,
+/// which the system's list of notifications would keep in the clear.
+fn sealed_words(message: &Message) -> Option<&'static str> {
+    (crate::security::encrypted_messages() && backcord_discord::secret::is_sealed(&message.content))
+        .then_some("Encrypted message")
 }
 
 /// What a message with no text carries, in BACKCORD's own English words, as
@@ -1697,6 +1708,21 @@ pub(super) fn sent_id(item: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An encrypted DM's notification showed its cipher text.
+    #[test]
+    fn an_encrypted_messages_notification_says_only_that_it_is_one() {
+        let message = |content: &str| Message {
+            content: content.into(),
+            ..Message::default()
+        };
+        let sealed = message(&format!("{}AAAA", backcord_discord::secret::PREFIX));
+        assert_eq!(sealed_words(&sealed), None, "off, it shows as it came");
+        crate::security::test_encrypted_messages(true);
+        let said = (sealed_words(&sealed), sealed_words(&message("hi")));
+        crate::security::test_encrypted_messages(false);
+        assert_eq!(said, (Some("Encrypted message"), None));
+    }
 
     /// A closed poll's notice leads to its poll, with its winner's share
     /// and its custom emoji as the message shows it; a tie names nobody.

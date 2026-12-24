@@ -156,9 +156,11 @@ then. With the "Mark messages read on Discord" setting, on by default,
 BACKCORD acknowledges it on Discord within a second; reads still waiting
 that second when the connection drops or BACKCORD closes go then
 (`ReadAcks`' `Drop`), so they reach the account's other devices.
-A channel read while disconnected is acknowledged at once too, and again once
-connected if Discord didn't answer (`UnsentReads`, up to 1,000 channels):
-under the same account only, and not where another device read further.
+A channel read while disconnected is acknowledged at once too. A read Discord
+didn't answer, made then or during an outage the session resumes from, goes
+again once connected or resumed (`UnsentReads`, up to 1,000 channels): under
+the same account only, and not where another device read further or the channel
+was marked unread since.
 Reads within that second go together: one channel as its own
 acknowledgement (sent once more after 2 s when the network failed), several, as when a server is marked read from its menu, in
 one `POST /read-states/ack-bulk` of up to 100 channels, as the official

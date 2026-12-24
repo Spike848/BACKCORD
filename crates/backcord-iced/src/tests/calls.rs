@@ -5138,7 +5138,16 @@ fn a_video_file_chosen_is_listed_and_picked_to_share() {
     let path = std::path::PathBuf::from("/videos/trailer.mp4");
     let _ = crate::call::update(
         &mut app,
-        Event::Share(ShareEvent::FileChosen(Some(path.clone()))),
+        Event::Share(ShareEvent::FileChosen(count - 1, Some(path.clone()))),
+    );
+    let share = app.call.share.as_ref().expect("the menu");
+    assert!(
+        !share.sources.contains(&Source::File(path.clone())),
+        "chosen in a menu closed since"
+    );
+    let _ = crate::call::update(
+        &mut app,
+        Event::Share(ShareEvent::FileChosen(count, Some(path.clone()))),
     );
     let share = app.call.share.as_ref().expect("the menu");
     assert_eq!(share.sources[share.pick], Source::File(path));

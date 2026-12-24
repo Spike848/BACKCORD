@@ -2788,3 +2788,100 @@ fn a_servers_tag_is_chosen_from_badges_and_adopted() {
     };
     assert!(page.adopting);
 }
+
+/// A picture or sound chosen goes to the server, role or webhook its file
+/// dialog was opened for, not to another opened since.
+#[test]
+fn a_file_chosen_goes_only_to_the_role_webhook_or_server_that_asked() {
+    use crate::server_settings::Event as Settings;
+    use backcord_core::{
+        application::{Action, SoundInput, WebhookInput},
+        chat::{ServerPicture, Webhook},
+    };
+    // Her own server, whose boosts give roles icons.
+    let (mut app, _folder) = discord_server(0, |server, _| {
+        server.owner_id = Some("1".into());
+    });
+    app.shell.frame = iced::Size::new(app.shell.frame.width, 2000.0);
+    let role = |id: &str, name: &str, position: i64| RoleDetail {
+        id: id.into(),
+        name: name.into(),
+        position,
+        ..Default::default()
+    };
+    let reading = |app: &App| {
+        let settings = app.client.state().server_settings.as_ref();
+        settings.expect("the settings").reading.is_some()
+    };
+    let picked = |kind, server: &str, open: &str| {
+        let to = (server.to_owned(), Some(open.to_owned()));
+        Message::ServerSettings(Settings::Picked(kind, to, "/tmp/a.png".into()))
+    };
+    open_settings(&mut app);
+    interact(&mut app, |ui| {
+        ui.click("Roles").expect("Roles");
+    });
+    load(
+        &mut app,
+        SettingsSection::Roles,
+        ServerSettingsPage::Roles(ServerRoles {
+            roles: vec![role("30", "Crew", 1), role("10", "@everyone", 0)],
+            role_icons: true,
+            ..Default::default()
+        }),
+    );
+    interact(&mut app, |ui| {
+        ui.click("Crew").expect("Crew's row");
+    });
+    let _ = app.update(picked(ServerPicture::RoleIcon, SERVER, "31"));
+    assert!(!reading(&app), "chosen for another role");
+    let _ = app.update(picked(ServerPicture::RoleIcon, "discord:12", "30"));
+    assert!(!reading(&app), "chosen for another server's");
+    let _ = app.update(picked(ServerPicture::RoleIcon, SERVER, "30"));
+    assert!(reading(&app));
+
+    let open = |app: &mut App, section, page| {
+        app.client.dispatch(Action::CloseServerSettings);
+        app.client
+            .dispatch(Action::OpenServerSettings(SERVER.into()));
+        app.client.dispatch(Action::ServerSettingsSection(section));
+        load(app, section, page);
+    };
+    let hook = |id: &str| Webhook {
+        id: id.into(),
+        name: format!("Hook {id}"),
+        channel: "11".into(),
+        kind: 1,
+        ..Default::default()
+    };
+    open(
+        &mut app,
+        SettingsSection::Webhooks,
+        ServerSettingsPage::Webhooks(vec![hook("40"), hook("41")]),
+    );
+    app.client
+        .dispatch(Action::Webhooks(WebhookInput::Open("41".into())));
+    let _ = app.sync();
+    let _ = app.update(picked(ServerPicture::Webhook, SERVER, "40"));
+    assert!(!reading(&app), "chosen for another webhook");
+    let _ = app.update(picked(ServerPicture::Webhook, SERVER, "41"));
+    assert!(reading(&app));
+
+    open(
+        &mut app,
+        SettingsSection::Soundboard,
+        ServerSettingsPage::Soundboard(Vec::new()),
+    );
+    let _ = app.update(Message::ServerSettings(Settings::Sound(SoundInput::Upload)));
+    let file = |app: &App| match page(app) {
+        SettingsPage::Soundboard(page) => page.form.as_ref().expect("the form").file.clone(),
+        _ => panic!("not Soundboard"),
+    };
+    let sound = |server: &str| {
+        Message::ServerSettings(Settings::SoundPicked(server.into(), "/tmp/horn.ogg".into()))
+    };
+    let _ = app.update(sound("discord:12"));
+    assert_eq!(file(&app), None, "chosen for another server");
+    let _ = app.update(sound(SERVER));
+    assert_eq!(file(&app).as_deref(), Some("/tmp/horn.ogg"));
+}

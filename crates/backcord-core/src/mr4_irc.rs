@@ -1000,6 +1000,9 @@ impl Client {
         if text.trim().is_empty() {
             return Vec::new();
         }
+        if let Some(why) = crate::security::clear_refusal(&channel) {
+            return vec![format!(":{SERVER} NOTICE {} :{why}", self.session.nick)];
+        }
         match self
             .shared
             .api
@@ -1451,6 +1454,32 @@ mod tests {
             shown(other, other_program).await,
             format!("{start}from irc\r\n{both}")
         );
+    }
+
+    /// It went in the clear, where the window sends encrypted.
+    #[tokio::test]
+    async fn a_message_to_an_encrypted_chat_is_refused_and_says_so() {
+        let mut directory = Directory::default();
+        directory.add_guild("10", "Home");
+        // Not a number, so nothing would go to Discord whatever happens.
+        let channel = json!({"id": "irc-secret", "guild_id": "10", "type": 0, "name": "general"});
+        directory.add_channel(&channel).expect("a channel");
+        let shared = Arc::new(Shared {
+            api: Api::new("a-token".to_owned()).expect("an API"),
+            config: Config::of("", "", ""),
+            directory: tokio::sync::Mutex::new(directory),
+            listed: AtomicBool::new(true),
+            me: "8".to_owned(),
+        });
+        let (mut client, _program) = joined_client(&shared).await;
+        let room = "discord:10:irc-secret";
+        crate::security::test_encrypted_messages(true);
+        crate::security::told_secret_chat(room, Some("a shared secret".into()), true);
+        let said = client.say("#home.general", "hi").await;
+        crate::security::told_secret_chat(room, None, false);
+        crate::security::test_encrypted_messages(false);
+        assert_eq!(said.len(), 1);
+        assert!(said[0].contains(" NOTICE ") && said[0].contains("go encrypted"));
     }
 
     #[test]

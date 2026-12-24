@@ -280,6 +280,7 @@ pub async fn run_in(root: &Path, asked: &Asked, printer: &mut Printer) -> i32 {
         return FAILED;
     }
     mr4_prefs::keep_files_private(&layout);
+    crate::security::know_secret_chats(root, &layout);
     let api = match backcord_discord::token::load().and_then(Api::new) {
         Ok(api) => api,
         Err(error) => {
@@ -445,6 +446,11 @@ async fn command(api: &Api, asked: &Asked, printer: &mut Printer) -> Result<(), 
             }
             if text.trim().is_empty() && files.is_empty() {
                 return Err(Problem::Usage("send needs text, - or --file".into()));
+            }
+            if !text.trim().is_empty()
+                && let Some(why) = crate::security::clear_refusal(&channel)
+            {
+                return Err(Problem::Discord(anyhow::Error::msg(why)));
             }
             let sent = api
                 .mr4_send(&channel, &text, files, asked.reply.as_deref(), asked.silent)

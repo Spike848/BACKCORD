@@ -47,13 +47,14 @@ pub enum Event {
     Spoken(String, String, Result<PathBuf, String>),
     /// GIF Frame Viewer: the GIF came with its frames counted and its
     /// first one; a step by so many, or to one; that frame came; Save
-    /// This Frame, where its dialog said to put it, and how it went.
+    /// This Frame, where its dialog said to put that opening's frame, and
+    /// how it went.
     Gif(u64, Result<Gif, String>),
     FrameStep(isize),
     FrameTo(usize),
     Frame(u64, usize, Result<Frame, String>),
     FrameSave,
-    FramePath(usize, Option<PathBuf>),
+    FramePath(u64, usize, Option<PathBuf>),
     FrameSaved(Result<(), String>),
     /// Mermaid Diagrams: a diagram's picture came, by its key and address
     /// (`mq3_mermaid.rs`).
@@ -626,7 +627,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let Some(frames) = app.mq3.frames.as_ref().filter(|frames| frames.count > 0) else {
                 return Task::none();
             };
-            let index = frames.index;
+            let (opening, index) = (frames.opening, frames.index);
             let name = crate::image_viewer::suggested_name(&frames.name);
             let name = format!("{name}-frame-{}.png", index + 1);
             Task::perform(
@@ -638,14 +639,17 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                         .await
                         .map(|file| file.path().to_owned())
                 },
-                move |path| message(Event::FramePath(index, path)),
+                move |path| message(Event::FramePath(opening, index, path)),
             )
         }
-        Event::FramePath(index, path) => {
+        Event::FramePath(opening, index, path) => {
+            // Another GIF may be open by now: its frame isn't the one asked
+            // for.
             let bytes = app
                 .mq3
                 .frames
                 .as_ref()
+                .filter(|frames| frames.opening == opening)
                 .and_then(|frames| frames.bytes.clone());
             let (Some(path), Some(bytes)) = (path, bytes) else {
                 return Task::none();

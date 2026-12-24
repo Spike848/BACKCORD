@@ -1705,27 +1705,27 @@ impl OpenChannel {
         let (discord, done) = (discord.clone(), done.clone());
         let (room, channel) = (self.room.clone(), self.channel.clone());
         tokio::spawn(async move {
-            let result = if added.is_empty() {
-                discord.edit(&channel, &id, &body, keep.as_deref()).await
-            } else {
+            let editing = async {
+                if added.is_empty() {
+                    return discord.edit(&channel, &id, &body, keep.as_deref()).await;
+                }
                 // Add Attachments: the files read and uploaded as a new
                 // message's are, then named after those kept.
-                match read_files(&added).await {
-                    Ok(files) => {
-                        discord
-                            .edit_adding(
-                                &channel,
-                                &id,
-                                &body,
-                                keep.as_deref().unwrap_or_default(),
-                                files,
-                            )
-                            .await
-                    }
-                    Err(why) => Err(anyhow::anyhow!(why)),
-                }
-            }
-            .map_err(|error| error.to_string());
+                let files = read_files(&added).await.map_err(anyhow::Error::msg)?;
+                discord
+                    .edit_adding(
+                        &channel,
+                        &id,
+                        &body,
+                        keep.as_deref().unwrap_or_default(),
+                        files,
+                    )
+                    .await
+            };
+            let result = match crate::security::unless_sealed(&channel, &body, editing).await {
+                Ok(edited) => edited.map_err(|error| error.to_string()),
+                Err(why) => Err(why.to_owned()),
+            };
             let _ = done.send(Done::Edited { room, item, result });
         });
         Ok(())
@@ -3679,9 +3679,15 @@ pub(super) async fn send_once(
             .await
             .map_err(failed);
     }
-    discord
-        .send(guild, channel, body, sending, read)
+    let sending = discord.send(guild, channel, body, sending, read);
+    if options.gif {
+        return sending.await.map_err(failed);
+    }
+    // It may have waited, for its turn, a slowmode or a connection, since
+    // before its chat's password was set.
+    crate::security::unless_sealed(channel, body, sending)
         .await
+        .map_err(|why| Unsent::here(why.into()))?
         .map_err(failed)
 }
 

@@ -4017,6 +4017,9 @@ pub struct SendOptions {
     /// Discord's alone: this account's message it takes the place of, by
     /// its id, deleted once Discord took this one.
     pub replaces: Option<u64>,
+    /// A GIF picked: its public link goes as it is where Encrypted Messages
+    /// encrypts what's written, or it would show as no GIF.
+    pub gif: bool,
 }
 
 /// What the UI asks of the networks and voice. [`Command::route`] decides

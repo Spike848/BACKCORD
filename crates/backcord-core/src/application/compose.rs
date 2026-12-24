@@ -552,18 +552,13 @@ impl Application {
             std::borrow::Cow::Borrowed(text)
         };
         let text = &*text;
-        // Embedded URLs, in Plugins: posts' links to the sites that embed them.
-        let text = if crate::extras::embedded_urls() {
-            crate::links::embeddable(text)
-        } else {
-            std::borrow::Cow::Borrowed(text)
-        };
-        let text = &*text;
-        let text = if self.state.strip_tracking {
-            crate::links::without_tracking(text)
-        } else {
-            std::borrow::Cow::Borrowed(text)
-        };
+        // Without tracking, and with Embedded URLs, in Plugins, posts' links
+        // to the sites that embed them.
+        let text = crate::links::sent(
+            text,
+            self.state.strip_tracking,
+            crate::extras::embedded_urls(),
+        );
         if self.state.preview {
             return text.into_owned();
         }

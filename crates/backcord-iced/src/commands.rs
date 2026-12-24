@@ -42,7 +42,7 @@ pub fn command_enter(app: &App) -> Option<Task<Message>> {
     let focused = command.focused;
     let option = command.options.get(focused);
     if option.is_some_and(|option| option.is_attachment() && option.file.is_none()) {
-        return Some(command_file(focused));
+        return Some(command_file(app, focused));
     }
     None
 }
@@ -72,7 +72,10 @@ pub fn focus_option(app: &mut App, index: usize) -> Task<Message> {
 }
 
 /// A file option's file, from the same dialog as the composer's files.
-pub fn command_file(index: usize) -> Task<Message> {
+pub fn command_file(app: &App, index: usize) -> Task<Message> {
+    let Some(command) = app.client.state().command_draft().map(|draft| draft.id()) else {
+        return Task::none();
+    };
     Task::perform(
         async {
             rfd::AsyncFileDialog::new()
@@ -82,7 +85,7 @@ pub fn command_file(index: usize) -> Task<Message> {
                 .map(|file| file.path().to_string_lossy().into_owned())
         },
         move |path| match path {
-            Some(path) => Message::Write(Event::CommandFileChosen(index, path)),
+            Some(path) => Message::Write(Event::CommandFileChosen(command, index, path)),
             None => Message::Nothing,
         },
     )
@@ -372,6 +375,7 @@ pub fn command_pills<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                 button(ctx.look.glyph(Icon::X, 12, theme.muted))
                     .padding(2)
                     .on_press(Message::Write(Event::CommandFileChosen(
+                        command.id(),
                         index,
                         String::new(),
                     )))

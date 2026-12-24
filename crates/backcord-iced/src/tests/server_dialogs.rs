@@ -1141,3 +1141,58 @@ fn the_quest_bar_opens_its_quest_and_stays_closed() {
     let kept = crate::layout::Layout::read(folder.path());
     assert_eq!(kept.prefs.quest_bar_closed, ["1"]);
 }
+
+/// A picture chosen for a group's icon or an event's cover goes to the
+/// dialog its file dialog was opened from, not to another opened since.
+#[test]
+fn a_picture_chosen_goes_only_to_the_dialog_that_asked() {
+    use crate::server_dialogs::Event as Dialog;
+    use backcord_core::application::{Action, EventsAction, EventsPage};
+    let (mut app, _folder) = discord_server(permission::CREATE_EVENTS, |_, _| {});
+    let group = |id: &str| ChannelAsk::Group(format!("discord:@me:{id}"));
+    change(&mut app, |state| {
+        state.channel_dialog = Some(ChannelDialog {
+            ask: group("21"),
+            server: String::new(),
+            server_name: String::new(),
+            name: "Hikers".into(),
+            kind: ChannelKind::Text,
+            settings: Some(ChannelSettings::default()),
+            saving: false,
+            error: None,
+            icon: None,
+            access: Default::default(),
+        });
+    });
+    let icon = |app: &App| {
+        let dialog = app.client.state().channel_dialog.as_ref();
+        dialog.expect("the group's dialog").icon.clone()
+    };
+    let chosen =
+        |id: &str| Message::ServerDialog(Dialog::GroupIconPicked(group(id), Some("/a.png".into())));
+    let _ = app.update(chosen("20"));
+    assert_eq!(icon(&app), None, "chosen for another group");
+    let _ = app.update(chosen("21"));
+    assert_eq!(icon(&app).as_deref(), Some("/a.png"));
+
+    change(&mut app, |state| state.channel_dialog = None);
+    for action in [EventsAction::Open(SERVER.into()), EventsAction::New] {
+        app.client.dispatch(Action::Events(action));
+    }
+    let _ = app.sync();
+    let cover = |app: &App| {
+        let dialog = app.client.state().events_dialog.as_ref();
+        match &dialog.expect("the Events dialog").page {
+            EventsPage::Form(form) => form.cover.clone(),
+            _ => panic!("not the form"),
+        }
+    };
+    let chosen = |event: Option<&str>| {
+        let form = (SERVER.to_owned(), event.map(str::to_owned));
+        Message::ServerDialog(Dialog::CoverPicked(form, Some("/b.png".into())))
+    };
+    let _ = app.update(chosen(Some("1")));
+    assert_eq!(cover(&app), None, "chosen for another event");
+    let _ = app.update(chosen(None));
+    assert_eq!(cover(&app).as_deref(), Some("/b.png"));
+}

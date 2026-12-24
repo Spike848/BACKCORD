@@ -521,6 +521,18 @@ out of its history (`copy_secret`).
     forward's note in the clear isn't sent to any Discord chat whose
     password isn't known, and says why (`security::unsealed_refusal`); they're
     read again every 15 seconds.
+    One written before its chat's password was set, and still waiting (Undo
+    Send, a slowmode, no connection, its files uploading), isn't sent in the
+    clear either (`security::written_clear`, `unless_sealed`): sent again,
+    it's encrypted. A GIF picked goes as its public link, not encrypted.
+    IRC Bridge, Folder Mirror's text files, the headless panel, `backcord
+    cli send` and custom plug-ins can't encrypt: they refuse text for a chat
+    that sends encrypted, and for any whose password can't be told now
+    (`security::clear_refusal`). Their files alone still go, as the
+    window's do, unencrypted. Headless mode and `backcord cli` read the
+    linked login's passwords as they start (`cache::secret_chats_in`), so
+    one set in the window later is known at their next start.
+    A notification says "Encrypted message", not what it opens to.
     A message sent where it's on goes as `🔒bkc1:` and, in URL-safe base64,
     a random 12-byte nonce and the text sealed with AES-256-GCM, its channel
     id as associated data, under a key made from the password and the
@@ -594,8 +606,10 @@ out of its history (`copy_secret`).
     the composer's + menu has Upload with Anon.li Drop, which encrypts the
     file here with AES-256-GCM in 50 MiB chunks and uploads it to anon.li
     with the account's API key (`ak_...`), kept 1, 3, 7 or 30 days; the
-    link, with the key after its `#`, goes into the draft
-    (`backcord-discord/src/anonli.rs`). Settings Backup leaves the key out.
+    link, with the key after its `#`, goes into the draft of the
+    conversation the file dialog was opened in, or is copied if another is
+    open by then (`backcord-discord/src/anonli.rs`). Settings Backup leaves
+    the key out.
 
 - Advanced protection (`hardening.rs`), at the foot of Security's page
   under its ADVANCED PROTECTION heading, which folds it all (no page of its
@@ -1132,9 +1146,10 @@ Seven cards of Plugins live in `settings/pages/mq2_plugins.rs`, kept in
   thread for the page showing only; a click stages the file. A picture's menu
   has Save to Image Folder.
 - **GIF Converter** (Media): the + menu's Convert to GIF asks for a picture
-  or a video and stages the GIF made of it (`backcord_core::mq2_gif`), frame
-  by frame straight to a file in the temporary folder, within the side and
-  frames a second its settings give (480, 15).
+  or a video and stages the GIF made of it, in the conversation it was asked
+  in (`backcord_core::mq2_gif`), frame by frame straight to a file in the
+  temporary folder, within the side and frames a second its settings give
+  (480, 15).
 
 ### The "mq9" plugins
 

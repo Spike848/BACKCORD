@@ -142,9 +142,9 @@ with no file or sticker), Escape cancels.
 
 In a Discord channel, the edit's + (Add Attachments, always there where
 files may go and fewer than ten are kept) opens the file dialog: the files
-chosen join the edit as chips after the message's own, each with its X,
-and go with it when it's saved (`Action::AddEditFiles`,
-`Editing::added`), checked against the room's upload limit as a message's
+chosen join the edit as chips after the message's own, each with its X
+(none if another message is edited by then), and go with it when it's
+saved (`Action::AddEditFiles`, `Editing::added`), checked against the room's upload limit as a message's
 files are; the message keeps the files it had unless they're taken off.
 See [messages](../discord/messages.md) for what Discord is sent.
 

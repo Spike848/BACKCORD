@@ -391,7 +391,9 @@ While the voice connection is away for more than a second, the call says
 `connected_phase` in `discord_voice.rs`). The main gateway dropping no longer
 ends it: the voices have a connection of their own, so the call goes on for up
 to a minute (`GATEWAY_GRACE`), keeping its people on screen. When the gateway
-resumes, nothing changes; when it's back in a new session, which Discord
+resumes, the call only tells Discord again whether it's muted, deafened and
+filming, since what changed as the connection died may never have reached it;
+when it's back in a new session, which Discord
 doesn't count in the call, BACKCORD asks for the channel again and moves the
 call to the voice server it names. The new session knows none of the call's
 streams either, so once the call is joined BACKCORD goes live again, with the

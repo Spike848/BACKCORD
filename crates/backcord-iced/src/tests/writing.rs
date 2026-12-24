@@ -533,6 +533,25 @@ fn in_general_slowed(extra: u64, slowmode: u32) -> (crate::app::App, tempfile::T
 }
 
 fn with_commands(extra: usize) -> (crate::app::App, tempfile::TempDir) {
+    let mut commands = vec![
+        serde_json::json!({"id": "501", "application_id": "500", "version": "1", "type": 1,
+                           "name": "ping", "description": "Pong", "default_member_permissions": null}),
+        serde_json::json!({"id": "502", "application_id": "500", "version": "1", "type": 1,
+                           "name": "echo", "description": "Says it back", "default_member_permissions": null,
+                           "options": [{"type": 3, "name": "text", "description": "What to say", "required": true}]}),
+    ];
+    for at in 0..extra {
+        commands.push(
+            serde_json::json!({"id": (600 + at).to_string(), "application_id": "500",
+            "version": "1", "type": 1, "name": format!("cmd{at}"), "description": "More",
+            "default_member_permissions": null}),
+        );
+    }
+    with_these_commands(&commands)
+}
+
+/// As [`with_commands`], the app's commands being `commands`.
+fn with_these_commands(commands: &[serde_json::Value]) -> (crate::app::App, tempfile::TempDir) {
     use backcord_core::{
         application::{Action, Navigation},
         backcord_discord::commands::USE_APPLICATION_COMMANDS,
@@ -554,20 +573,6 @@ fn with_commands(extra: usize) -> (crate::app::App, tempfile::TempDir) {
         messages: Vec::new(),
     });
     let _ = app.sync();
-    let mut commands = vec![
-        serde_json::json!({"id": "501", "application_id": "500", "version": "1", "type": 1,
-                           "name": "ping", "description": "Pong", "default_member_permissions": null}),
-        serde_json::json!({"id": "502", "application_id": "500", "version": "1", "type": 1,
-                           "name": "echo", "description": "Says it back", "default_member_permissions": null,
-                           "options": [{"type": 3, "name": "text", "description": "What to say", "required": true}]}),
-    ];
-    for at in 0..extra {
-        commands.push(
-            serde_json::json!({"id": (600 + at).to_string(), "application_id": "500",
-            "version": "1", "type": 1, "name": format!("cmd{at}"), "description": "More",
-            "default_member_permissions": null}),
-        );
-    }
     let index = serde_json::json!({
         "version": "1",
         "applications": [{"id": "500", "name": "Status Bot", "description": "", "icon": null, "flags": "0"}],
@@ -1984,4 +1989,38 @@ fn caps_lock_typing_with_nothing_focused_keeps_the_capitals() {
         Some("x".to_owned()),
     ));
     assert_eq!(app.composer.draft.text(), "CASDFx");
+}
+
+/// A command's file option takes the file its own dialog chose, not one
+/// chosen for another command's option at the same place.
+#[test]
+fn a_file_chosen_for_a_command_doesnt_go_to_another() {
+    use crate::composer::Event;
+    let command = |id: &str, name: &str| {
+        serde_json::json!({"id": id, "application_id": "500", "version": "1", "type": 1,
+                           "name": name, "description": "Takes a file",
+                           "default_member_permissions": null,
+                           "options": [{"type": 11, "name": "file", "description": "Which",
+                                        "required": true}]})
+    };
+    let (mut app, _folder) =
+        with_these_commands(&[command("501", "scan"), command("502", "convert")]);
+    interact(&mut app, |ui| {
+        ui.click("/convert").expect("convert in the list");
+    });
+    let draft = app.client.state().command_draft().expect("written");
+    let id = draft.id();
+    let other = id.replace("convert", "scan");
+    assert_ne!(id, other);
+    let file = |app: &crate::app::App| {
+        let draft = app.client.state().command_draft().expect("still written");
+        draft.options[0].file.clone()
+    };
+    let chosen = |command: &str| {
+        Message::Write(Event::CommandFileChosen(command.into(), 0, "/a.png".into()))
+    };
+    let _ = app.update(chosen(&other));
+    assert_eq!(file(&app), None, "chosen for the other command");
+    let _ = app.update(chosen(&id));
+    assert_eq!(file(&app), Some("/a.png".into()));
 }

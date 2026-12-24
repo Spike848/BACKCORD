@@ -322,6 +322,9 @@ async fn send(api: &Api, file: &Found) -> anyhow::Result<()> {
     if is_text(&name) {
         let text = String::from_utf8_lossy(&bytes).into_owned();
         anyhow::ensure!(!text.trim().is_empty(), "it's empty");
+        if let Some(why) = crate::security::clear_refusal(&file.channel) {
+            anyhow::bail!(why);
+        }
         api.mr4_send(&file.channel, &text, Vec::new(), None, false)
             .await?;
     } else {
@@ -489,6 +492,30 @@ mod tests {
         assert!(is_text("note.md"));
         assert!(is_text("NOTE"));
         assert!(!is_text("photo.png"));
+    }
+
+    /// It went in the clear, where the window sends encrypted.
+    #[tokio::test]
+    async fn a_text_file_for_an_encrypted_chat_is_refused() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("note.txt");
+        std::fs::write(&path, "hi").expect("written");
+        let file = Found {
+            // Not a number, so nothing would go to Discord whatever happens.
+            channel: "mirror-secret".into(),
+            path,
+            size: 2,
+            modified: None,
+        };
+        let api = Api::new("a-token".to_owned()).expect("an API");
+        let room = "discord:10:mirror-secret";
+        crate::security::test_encrypted_messages(true);
+        crate::security::told_secret_chat(room, Some("a shared secret".into()), true);
+        let sent = send(&api, &file).await;
+        crate::security::told_secret_chat(room, None, false);
+        crate::security::test_encrypted_messages(false);
+        let why = sent.expect_err("refused").to_string();
+        assert_eq!(why, crate::security::ONLY_IN_THE_WINDOW);
     }
 
     #[test]

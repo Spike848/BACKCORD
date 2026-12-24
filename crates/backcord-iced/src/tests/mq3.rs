@@ -513,3 +513,24 @@ fn a_broken_file_of_saved_groups_is_set_aside() {
     assert!(!file.exists());
     assert!(file.with_extension("json.broken").exists());
 }
+
+/// Save This Frame: a place chosen after another GIF was opened doesn't
+/// take that one's frame.
+#[test]
+fn a_frame_is_saved_from_the_gif_it_was_asked_of() {
+    let (mut app, folder) = preview();
+    let gif = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testing/fixtures/gifs/hello.gif"
+    );
+    let bytes: Arc<[u8]> = std::fs::read(gif).expect("the fixture").into();
+    let first = mq3::open_empty(&mut app, "first");
+    let second = mq3::open_empty(&mut app, "second");
+    let _ = app.update(Message::Mq3(Mq3Event::Gif(second, mq3::read_gif(bytes))));
+    let mut saving = |opening| {
+        let path = folder.path().join("frame.png");
+        mq3::update(&mut app, Mq3Event::FramePath(opening, 0, Some(path))).units()
+    };
+    assert_eq!(saving(first), 0, "the first GIF is gone");
+    assert_eq!(saving(second), 1);
+}

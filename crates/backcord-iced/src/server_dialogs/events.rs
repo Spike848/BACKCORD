@@ -50,6 +50,19 @@ const ABOUT_LINE: f32 = 20.0;
 const ABOUT_LINES: f32 = 5.0;
 const ABOUT_PAD: f32 = 8.0;
 
+/// Which form a cover is chosen for: its server and the event it changes,
+/// none for a new one.
+pub type FormOf = (String, Option<String>);
+
+/// The open form, as [`FormOf`] tells it from another.
+pub(super) fn form_of(state: &AppState) -> Option<FormOf> {
+    let dialog = state.events_dialog.as_ref()?;
+    match &dialog.page {
+        EventsPage::Form(form) => Some((dialog.server.clone(), form.editing.clone())),
+        _ => None,
+    }
+}
+
 /// The open form's description, empty without one.
 pub(super) fn form_about(state: &AppState) -> &str {
     match state.events_dialog.as_ref().map(|dialog| &dialog.page) {

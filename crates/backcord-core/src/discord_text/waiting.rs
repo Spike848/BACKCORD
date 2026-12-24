@@ -118,6 +118,8 @@ pub struct Waiting {
     tts: bool,
     #[serde(default)]
     replaces: Option<u64>,
+    #[serde(default)]
+    gif: bool,
     /// Not sent before then, as a slowmode or Discord asked, in Unix
     /// milliseconds.
     #[serde(default)]
@@ -152,6 +154,7 @@ impl Waiting {
             silent: options.silent,
             tts: options.tts,
             replaces: options.replaces,
+            gif: options.gif,
             after: options.not_before.map(unix_ms),
             until: unix_ms(from + LONGEST),
             failed: None,
@@ -208,6 +211,7 @@ impl Waiting {
                 .and_then(|after| UNIX_EPOCH.checked_add(Duration::from_millis(after))),
             report: None,
             replaces: self.replaces,
+            gif: self.gif,
         }
     }
 
@@ -746,6 +750,7 @@ mod tests {
         let options = SendOptions {
             silent: true,
             replaces: Some(5),
+            gif: true,
             ..SendOptions::default()
         };
         let written = Waiting::new("a", "1", "hi", Some("9"), options);

@@ -1975,6 +1975,12 @@ impl Host {
                 content,
                 reply,
             } => {
+                if !content.trim().is_empty()
+                    && let Some(why) = crate::security::clear_refusal(&channel)
+                {
+                    say(id, why);
+                    return;
+                }
                 let nonce = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|since| since.as_nanos().to_string())

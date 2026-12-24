@@ -475,3 +475,49 @@ fn f6_goes_between_the_composer_and_the_messages() {
     f6(&mut app, false);
     assert!(app.keyed.is_none(), "the composer's");
 }
+
+/// Files chosen for an app's form go to that form, not to another opened
+/// while the file dialog was.
+#[test]
+fn files_chosen_for_a_form_dont_go_to_another() {
+    use crate::bot_modal::Event;
+    let (mut app, _folder) = preview();
+    app.client
+        .apply(backcord_core::chat::Event::InteractionModal(
+            serde_json::json!({
+                "id": "42", "channel_id": "7", "guild_id": "10", "custom_id": "report",
+                "application": {"id": "3"}, "title": "Report",
+                "components": [{"type": 18, "label": "Logs",
+                                "component": {"type": 19, "custom_id": "logs"}}]
+            }),
+        ));
+    let _ = app.sync();
+    let files = |app: &App| {
+        let form = app.client.state().interaction_modal.as_ref();
+        form.expect("the form").fields[0].files.len()
+    };
+    let chosen =
+        |form: &str| Message::Modal(Event::Chosen(form.into(), 0, vec!["/tmp/log.txt".into()]));
+    let _ = app.update(chosen("41"));
+    assert_eq!(files(&app), 0, "chosen for a form that's gone");
+    let _ = app.update(chosen("42"));
+    assert_eq!(files(&app), 1);
+}
+
+/// Login With QR: the link read goes in Approve a Login, not in another of
+/// the account's dialogs opened meanwhile.
+#[test]
+fn a_login_link_read_goes_only_in_approve_a_login() {
+    use backcord_core::application::{AccountDialog, Action, SecurityInput};
+    let (mut app, _folder) = preview();
+    let mut read = |editing| {
+        app.client
+            .dispatch(Action::Security(SecurityInput::Edit(Some(editing))));
+        let editor = app.client.state().security.editor.as_ref();
+        assert_eq!(editor.and_then(|editor| editor.editing), Some(editing));
+        let link = Ok("https://discord.com/ra/abc".into());
+        crate::look_more::update(&mut app, crate::look_more::Event::QrRead(link)).units()
+    };
+    assert_eq!(read(AccountDialog::Username), 0);
+    assert_eq!(read(AccountDialog::ApproveLogin), 1);
+}

@@ -61,7 +61,8 @@ pub enum Event {
     Paragraph(usize, text_editor::Action),
     OpenSelect(usize),
     ChooseFiles(usize),
-    Chosen(usize, Vec<PathBuf>),
+    /// The files chosen for a field, by its place, of the form with this id.
+    Chosen(String, usize, Vec<PathBuf>),
     RemoveFile(usize, usize),
     Submit,
     Close,
@@ -84,6 +85,10 @@ impl Shown {
             }
             Event::OpenSelect(index) => cx.dispatch(Action::OpenModalSelect(index)),
             Event::ChooseFiles(index) => {
+                let Some(form) = cx.state().interaction_modal.as_ref() else {
+                    return Task::none();
+                };
+                let form = form.id.clone();
                 return Task::perform(
                     async {
                         rfd::AsyncFileDialog::new()
@@ -98,12 +103,18 @@ impl Shown {
                             })
                     },
                     move |files| match files {
-                        Some(files) => Message::Modal(Event::Chosen(index, files)),
+                        Some(files) => Message::Modal(Event::Chosen(form, index, files)),
                         None => Message::Nothing,
                     },
                 );
             }
-            Event::Chosen(index, files) => cx.dispatch(Action::AddModalFiles { index, files }),
+            Event::Chosen(form, index, files) => {
+                // Another form may be open by now: it doesn't take them.
+                let open = cx.state().interaction_modal.as_ref();
+                if open.is_some_and(|open| open.id == form) {
+                    cx.dispatch(Action::AddModalFiles { index, files });
+                }
+            }
             Event::RemoveFile(index, file) => cx.dispatch(Action::RemoveModalFile { index, file }),
             Event::Submit => cx.dispatch(Action::SubmitModal),
             Event::Close => cx.dispatch(Action::CloseModal),

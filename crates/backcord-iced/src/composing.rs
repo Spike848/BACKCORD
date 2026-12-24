@@ -53,9 +53,9 @@ pub enum Event {
     Schedule(ScheduleAction),
     ScheduleTick,
     /// Add Attachments: the edit's + opens the file dialog, the files it
-    /// chose, and one of them taken off again.
+    /// chose for the edit of that message, and one of them taken off again.
     EditAttach,
-    EditAttached(Vec<PathBuf>),
+    EditAttached(String, Vec<PathBuf>),
     EditUnattach(usize),
 }
 
@@ -108,11 +108,22 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.client.dispatch(Action::Schedule(ScheduleAction::Due));
             app.sync()
         }
-        Event::EditAttach => crate::uploads::pick_files(
-            |files| Message::Composing(Event::EditAttached(files)),
-            Message::Nothing,
-        ),
-        Event::EditAttached(files) => {
+        Event::EditAttach => {
+            let Some(item) = app.client.state().edit().map(|edit| edit.item.clone()) else {
+                return Task::none();
+            };
+            crate::uploads::pick_files(
+                move |files| Message::Composing(Event::EditAttached(item.clone(), files)),
+                Message::Nothing,
+            )
+        }
+        Event::EditAttached(item, files) => {
+            // Another message may be edited by now, or none: its edit
+            // doesn't take the files.
+            let edited = app.client.state().edit();
+            if edited.is_none_or(|edit| edit.item != item) {
+                return Task::none();
+            }
             app.client.dispatch(Action::AddEditFiles(files));
             Task::batch([app.sync(), operation::focus(crate::composer::EDIT)])
         }

@@ -477,12 +477,18 @@ async fn answer(mut stream: TcpStream, panel: Arc<Panel>, api: Option<Arc<Api>>)
     let answer = match route(&panel, &request) {
         Ok(answer) => answer,
         Err((channel, text)) => {
-            let said = match &api {
-                None => "No Discord account is linked".to_owned(),
-                Some(api) => match api.mr4_send(&channel, &text, Vec::new(), None, false).await {
-                    Ok(_) => "Sent".to_owned(),
-                    Err(error) => format!("Not sent: {error:#}"),
-                },
+            let refusal = Some(&text)
+                .filter(|text| !text.trim().is_empty())
+                .and_then(|_| crate::security::clear_refusal(&channel));
+            let said = match (&api, refusal) {
+                (None, _) => "No Discord account is linked".to_owned(),
+                (_, Some(why)) => why.to_owned(),
+                (Some(api), None) => {
+                    match api.mr4_send(&channel, &text, Vec::new(), None, false).await {
+                        Ok(_) => "Sent".to_owned(),
+                        Err(error) => format!("Not sent: {error:#}"),
+                    }
+                }
             };
             let said: String = said
                 .bytes()
@@ -580,6 +586,34 @@ mod tests {
             )),
         );
         assert_eq!(send.err(), Some(("1".to_owned(), "hi".to_owned())));
+    }
+
+    /// It went in the clear, where the window sends encrypted.
+    #[tokio::test]
+    async fn a_message_to_an_encrypted_chat_is_refused_and_says_so() {
+        let panel = panel();
+        let key = panel.key.clone();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bound");
+        let address = listener.local_addr().expect("an address");
+        let mut browser = TcpStream::connect(address).await.expect("connected");
+        let (stream, _) = listener.accept().await.expect("accepted");
+        // Not a number, so nothing would go to Discord whatever happens.
+        let form = format!("key={key}&channel=panel-secret&text=hi");
+        let request = format!(
+            "POST /send HTTP/1.1\r\nCookie: bkpanel={key}\r\nContent-Length: {}\r\n\r\n{form}",
+            form.len()
+        );
+        browser.write_all(request.as_bytes()).await.expect("sent");
+        let api = Arc::new(Api::new("a-token".to_owned()).expect("an API"));
+        let room = "discord:1:panel-secret";
+        crate::security::test_encrypted_messages(true);
+        crate::security::told_secret_chat(room, Some("a shared secret".into()), true);
+        answer(stream, Arc::new(panel), Some(api)).await;
+        crate::security::told_secret_chat(room, None, false);
+        crate::security::test_encrypted_messages(false);
+        let mut said = String::new();
+        browser.read_to_string(&mut said).await.expect("read");
+        assert!(said.contains("go%20encrypted"), "{said}");
     }
 
     #[test]

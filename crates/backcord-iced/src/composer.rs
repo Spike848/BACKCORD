@@ -272,10 +272,10 @@ pub enum Event {
     /// Files to go with the message.
     Uploads(crate::uploads::Event),
     /// An app command's pill clicked: its option, or a file option's file;
-    /// the file chosen.
+    /// the file chosen for that command (`CommandDraft::id`).
     CommandOption(usize),
     CommandFile(usize),
-    CommandFileChosen(usize, String),
+    CommandFileChosen(String, usize, String),
     /// The commands' list scrolled to this far down.
     CommandsScrolled(f32),
     /// The voice message's button and bar.
@@ -576,15 +576,16 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::CommandOption(index) => {
             Task::batch([crate::commands::focus_option(app, index), refocus(app)])
         }
-        Event::CommandFile(index) => crate::commands::command_file(index),
-        Event::CommandFileChosen(index, value) => {
-            // Another command may be written by now: its text option at that
-            // place doesn't take the file's path.
+        Event::CommandFile(index) => crate::commands::command_file(app, index),
+        Event::CommandFileChosen(command, index, value) => {
+            // Another command may be written by now: its option at that place
+            // doesn't take the file.
             let takes = app
                 .client
                 .state()
                 .command_draft()
-                .and_then(|command| command.options.get(index))
+                .filter(|draft| draft.id() == command)
+                .and_then(|draft| draft.options.get(index))
                 .is_some_and(|option| option.is_attachment());
             if !takes {
                 return Task::none();

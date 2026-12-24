@@ -402,12 +402,22 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             },
             |read| message(Event::QrRead(read)),
         ),
-        Event::QrRead(Ok(link)) => Task::done(Message::Settings(crate::settings::Event::Security(
-            crate::settings::SecurityEvent::Write(
-                backcord_core::application::AccountField::Name,
-                link,
-            ),
-        ))),
+        Event::QrRead(Ok(link)) => {
+            // Another of the account's dialogs may be open by now: its name
+            // or address isn't the login's link.
+            let editor = app.client.state().security.editor.as_ref();
+            if editor.and_then(|editor| editor.editing)
+                != Some(backcord_core::application::AccountDialog::ApproveLogin)
+            {
+                return Task::none();
+            }
+            Task::done(Message::Settings(crate::settings::Event::Security(
+                crate::settings::SecurityEvent::Write(
+                    backcord_core::application::AccountField::Name,
+                    link,
+                ),
+            )))
+        }
         Event::QrRead(Err(why)) => {
             if !why.is_empty() {
                 app.client.app.state.notice = Some(t(why));

@@ -1410,7 +1410,8 @@ fn send_poll(
 
 /// Encrypted Messages: the answer to a message, an edit or a forward's note
 /// that is in the clear while the encrypted chats' passwords can't be read,
-/// as its room may be one of them; none when it may go.
+/// as its room may be one of them, or that was written before its room's
+/// was set; none when it may go.
 fn in_the_clear(command: &Command) -> Option<Event> {
     let (room, body) = match command {
         Command::Send { room, body, .. } | Command::Edit { room, body, .. } => (room, body),
@@ -1421,7 +1422,11 @@ fn in_the_clear(command: &Command) -> Option<Event> {
         } => (target, note),
         _ => return None,
     };
-    let why = crate::security::unsealed_refusal(room, body)?;
+    let gif = matches!(command, Command::Send { options, .. } if options.gif);
+    let why = crate::security::unsealed_refusal(room, body).or_else(|| {
+        let (_, channel) = discord::parse_room(room).filter(|_| !gif)?;
+        crate::security::written_clear(channel, body)
+    })?;
     let room = room.clone();
     Some(match command {
         Command::Edit { item, .. } => Event::EditResult {
@@ -1541,16 +1546,17 @@ fn forward(
             ))),
         };
         if let (Ok(()), Some(note)) = (&result, note) {
-            result = discord
-                .send_forward_note((target_guild, target), &note, silent)
-                .await
-                .map_err(|error| {
+            let sending = discord.send_forward_note((target_guild, target), &note, silent);
+            result = match crate::security::unless_sealed(target, &note, sending).await {
+                Ok(sent) => sent.map_err(|error| {
                     tracing::warn!(
                         error = format!("{error:#}"),
                         "could not send a forward's note"
                     );
                     ForwardFailure::Note(error.to_string())
-                });
+                }),
+                Err(why) => Err(ForwardFailure::Note(why.into())),
+            };
         }
         let _ = events.send(Event::Forwarded { room, result });
     });
@@ -1585,5 +1591,52 @@ fn rpc_ask(ask: &backcord_discord::service::RpcAsk) -> crate::chat::RpcAsk {
         Asked::SelectVoice { channel: None, .. } => RpcAsk::LeaveVoice,
         Asked::Mute(mute) => RpcAsk::Mute(*mute),
         Asked::Deafen(deaf) => RpcAsk::Deafen(*deaf),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Undo Send held one until the chat's password was set, and it went in
+    /// the clear.
+    #[test]
+    fn a_message_written_before_its_chats_password_is_handed_back() {
+        let room = "discord:1:424245";
+        let send = |body: &str, gif| Command::Send {
+            room: room.into(),
+            body: body.into(),
+            reply: None,
+            options: crate::chat::SendOptions {
+                gif,
+                ..Default::default()
+            },
+            files: vec![],
+        };
+        let edit = Command::Edit {
+            room: room.into(),
+            item: "d:5".into(),
+            body: "hi".into(),
+            removed: vec![],
+            added: vec![],
+        };
+        crate::security::test_encrypted_messages(true);
+        assert!(in_the_clear(&send("hi", false)).is_none());
+        crate::security::told_secret_chat(room, Some("a shared secret".into()), true);
+        let refused = in_the_clear(&send("hi", false));
+        let refused_edit = in_the_clear(&edit);
+        let gif = in_the_clear(&send("https://tenor.com/view/1", true));
+        crate::security::told_secret_chat(room, None, false);
+        crate::security::test_encrypted_messages(false);
+        assert!(matches!(
+            refused,
+            Some(Event::SendResult { result: Err(why), body, .. })
+                if why == crate::security::WRITTEN_CLEAR && body == "hi"
+        ));
+        assert!(matches!(
+            refused_edit,
+            Some(Event::EditResult { result: Err(_), .. })
+        ));
+        assert!(gif.is_none(), "a GIF picked shows as one");
     }
 }

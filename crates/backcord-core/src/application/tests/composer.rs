@@ -90,6 +90,7 @@ fn a_reply_mentions_its_author_unless_switched_off() {
             not_before: None,
             report: None,
             replaces: None,
+            gif: false,
         }
     );
 }

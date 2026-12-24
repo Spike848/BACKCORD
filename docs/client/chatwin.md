@@ -64,6 +64,18 @@ its standard output:
   salted hash after them, lock the window: at once, or if it was idle as
   long itself. `unlock` opens it, once the password was written in the main
   window. While locked its title is only BACKCORD;
+- `secret`, with a chat, its password for Encrypted Messages and whether
+  it sends encrypted as JSON, says the main window just set or removed one:
+  the chat window uses it at once, in memory alone (`secret::told`), and what
+  waited there in the clear isn't sent. The password goes on this pipe only,
+  never in an argument, the environment or a log. Encryption Password… in a
+  chat window says to set it in the main one;
+- `guards`, as the window opens and as one changes, carries Security's
+  switches that change what's sent, kept or shown (`chatwin::Guards`):
+  Encrypted Messages, Image Metadata, Anonymous File Names, Invisible
+  Characters, Clean Delete, OPSEC and the like. A `secret` or `guards` line
+  a chat window can't read closes it, and one the main window can't write
+  ends it, rather than have it send in the clear;
 - `close` ends it: the main window is on another Discord account now
   (`chatwin::close_others`), and the chat window is the one's before. What
   it was sending goes first, as when BACKCORD quits. The list of windows open
@@ -111,4 +123,5 @@ as after `ended`, and the main window alone signs out and shows the sign-in.
 
 `tests/chatwin.rs` goes through the menu, the keys, the windows opened again
 at the start, and a chat window's layout, title, place and what it leaves
-alone, with nothing started (`chatwin::SPAWNED` keeps what was asked for).
+alone, with nothing started (`chatwin::SPAWNED` keeps what was asked for, and
+`chatwin::TOLD` the lines written to the windows).

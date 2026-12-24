@@ -718,6 +718,41 @@ pub fn secret_chats() -> Option<std::collections::HashMap<String, crate::secret:
     Some(read.unwrap_or_default())
 }
 
+/// Encrypted Messages' passwords as the login of `token` kept them in the
+/// data folder `root`, in place or set aside, for a program that keeps none
+/// of these files itself (`backcord cli`, headless mode). It only reads. An
+/// error when there are some it can't read.
+pub fn secret_chats_in(
+    root: &Path,
+    token: &str,
+) -> anyhow::Result<std::collections::HashMap<String, crate::secret::Chat>> {
+    const NAME: &str = "discord-secret-chats.json";
+    let login = hash(token);
+    let short: String = login.chars().take(16).collect();
+    for file in [
+        root.join(NAME),
+        root.join("discord-logins").join(short).join(NAME),
+    ] {
+        match sealed::owner(&file) {
+            Ok(owner) if owner == login => {}
+            Err(error) if passing(&error) => return Err(error.into()),
+            // Another login's, or none.
+            _ => continue,
+        }
+        // Asked for only now: with no key there, it would make one.
+        let (_, opening) = sealed::open(&file, &crate::token::cache_key()?)?;
+        let length = opening.length();
+        return Ok(serde_json::from_slice(&packed::read(opening, length)?)?);
+    }
+    Ok(std::collections::HashMap::new())
+}
+
+/// Whether a login's files were asked for yet, so what isn't known of them
+/// isn't there.
+pub fn login_known() -> bool {
+    current_login().is_some()
+}
+
 /// Whether this login kept Encrypted Messages' passwords and they can't be
 /// read, as the key they're encrypted with isn't there.
 pub fn secret_chats_locked() -> bool {
@@ -3427,6 +3462,43 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// `backcord cli` and headless mode knew no chat's password, so they sent
+    /// in the clear where the window sends encrypted.
+    #[test]
+    fn the_encrypted_chats_are_read_from_a_folder_without_a_window() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let chat = crate::secret::Chat {
+            password: "pw".into(),
+            send: true,
+        };
+        let chats = std::collections::HashMap::from([("1".to_owned(), chat)]);
+        let login = hash("one");
+        let write = |file: &Path, key: &Key| {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let mut sealing = sealed::seal(Vec::new(), key, &login).unwrap();
+            sealing
+                .write_all(&serde_json::to_vec(&chats).unwrap())
+                .unwrap();
+            std::fs::write(file, sealing.finish().unwrap()).unwrap();
+        };
+        let key = crate::token::cache_key().unwrap();
+        let none = std::collections::HashMap::new();
+        assert_eq!(secret_chats_in(root, "one").unwrap(), none);
+        let kept = root.join("discord-secret-chats.json");
+        write(&kept, &key);
+        assert_eq!(secret_chats_in(root, "one").unwrap(), chats);
+        assert_eq!(secret_chats_in(root, "two").unwrap(), none, "not theirs");
+        // Another key's can't be read, which isn't none.
+        write(&kept, &[1; 32]);
+        assert!(secret_chats_in(root, "one").is_err());
+        // Set aside while another account is the window's.
+        std::fs::remove_file(&kept).unwrap();
+        let aside = root.join("discord-logins").join(&login[..16]);
+        write(&aside.join("discord-secret-chats.json"), &key);
+        assert_eq!(secret_chats_in(root, "one").unwrap(), chats);
+    }
 
     #[test]
     fn a_large_account_is_saved_less_often() {

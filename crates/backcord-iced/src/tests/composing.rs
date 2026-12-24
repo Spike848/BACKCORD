@@ -303,3 +303,79 @@ fn an_anonli_upload_writes_its_link_only_where_it_was_sent_from() {
     let _ = app.update(done());
     assert_eq!(app.client.state().draft(), "https://anon.example/d/1#key ");
 }
+
+/// Upload with Anon.li Drop and External Upload: a file chosen after the
+/// user went to another conversation still uploads for the one its dialog
+/// was opened in, so its link isn't written in the other's draft.
+#[test]
+fn an_upload_is_for_the_conversation_its_file_dialog_was_opened_in() {
+    let (mut app, _folder) = preview();
+    app.layout.prefs.anonli = Some(true);
+    app.layout.prefs.anonli_api_key = Some("ak_test".into());
+    app.layout.prefs.file_hosts = Some(true);
+    // The uploads themselves are tasks, which don't run here.
+    let _ = app.update(Message::AnonLi(crate::anonli::Event::Chosen(
+        "somewhere else".into(),
+        Some("a.png".into()),
+    )));
+    assert_eq!(app.anonli_uploading.as_deref(), Some("somewhere else"));
+    let _ = app.update(Message::FileHost(crate::file_hosts::Event::Chosen(
+        "somewhere else".into(),
+        Some("b.png".into()),
+    )));
+    assert_eq!(app.file_host_uploading.as_deref(), Some("somewhere else"));
+}
+
+/// Add Attachments: the files chosen join the edit their dialog was opened
+/// from, not one of another message begun meanwhile.
+#[test]
+fn files_chosen_for_an_edit_dont_join_another_messages() {
+    use crate::composing::Event;
+    use backcord_core::{
+        application::Action,
+        chat::{ChatMessage, Event as Told},
+    };
+    use std::sync::Arc;
+    const ROOM: &str = "discord:10:11";
+    let (mut app, folder) = super::server::discord_server(
+        backcord_core::backcord_discord::ready::permission::ATTACH_FILES,
+        |_, _| {},
+    );
+    app.client.dispatch(Action::Navigate(
+        backcord_core::application::Navigation::Server("discord:10".into()),
+    ));
+    app.client.dispatch(Action::SelectRoom(ROOM.into()));
+    app.client.apply(Told::Timeline {
+        room: ROOM.into(),
+        messages: Vec::new(),
+    });
+    change(&mut app, |state| {
+        state.messages = Arc::new(
+            ["d:100", "d:101"]
+                .map(|item| {
+                    Arc::new(ChatMessage {
+                        id: item.into(),
+                        item: item.into(),
+                        author: "Alice".into(),
+                        body: "Notes".into(),
+                        timestamp: 1,
+                        own: true,
+                        can_edit: true,
+                        ..Default::default()
+                    })
+                })
+                .into(),
+        );
+    });
+    let notes = folder.path().join("notes.txt");
+    std::fs::write(&notes, "notes").expect("a file");
+    app.client.dispatch(Action::Edit("d:101".into()));
+    let _ = app.sync();
+    let added = |app: &crate::app::App| app.client.state().edit().expect("an edit").added.len();
+    let chosen =
+        |item: &str| Message::Composing(Event::EditAttached(item.into(), vec![notes.clone()]));
+    let _ = app.update(chosen("d:100"));
+    assert_eq!(added(&app), 0, "chosen for the other message");
+    let _ = app.update(chosen("d:101"));
+    assert_eq!(added(&app), 1);
+}

@@ -152,6 +152,118 @@ pub fn unsealed_refusal(room: &str, body: &str) -> Option<&'static str> {
 #[cfg(feature = "discord")]
 pub const PASSWORDS_UNREAD: &str = "Not sent: your encrypted chats' passwords can't be read now, and this chat may be one of them. Try again in a minute, or turn off Encrypted Messages in Settings.";
 
+/// Why `body` no longer goes to a channel as it is: it's in the clear, and
+/// the channel's chat sends encrypted by now. It was written before its
+/// password was, here or in another window, and waited since.
+#[cfg(feature = "discord")]
+pub fn written_clear(channel: &str, body: &str) -> Option<&'static str> {
+    (encrypted_messages()
+        && !body.trim().is_empty()
+        && !backcord_discord::secret::is_sealed(body)
+        && backcord_discord::secret::chat(channel).is_some_and(|chat| chat.send))
+    .then_some(WRITTEN_CLEAR)
+}
+
+/// Why a message written before its chat's password doesn't go.
+#[cfg(feature = "discord")]
+pub const WRITTEN_CLEAR: &str = "Not sent: this chat's messages go encrypted now, and this one was written before that. Send it again to encrypt it.";
+
+/// What `sending` a `body` to a channel gives, unless the channel's chat
+/// sends encrypted and `body` is in the clear ([`written_clear`]): then it
+/// doesn't start, or stops where it is, as while its files upload.
+#[cfg(feature = "discord")]
+pub async fn unless_sealed<T>(
+    channel: &str,
+    body: &str,
+    sending: impl Future<Output = T>,
+) -> Result<T, &'static str> {
+    const EVERY: std::time::Duration = std::time::Duration::from_millis(250);
+    let refused = async {
+        loop {
+            if let Some(why) = written_clear(channel, body) {
+                return why;
+            }
+            tokio::time::sleep(EVERY).await;
+        }
+    };
+    tokio::select! {
+        biased;
+        why = refused => Err(why),
+        sent = sending => Ok(sent),
+    }
+}
+
+/// Takes a room's password and sending, or that it has none now, as the
+/// main window's changed: a chat window read them as it opened.
+#[cfg(feature = "discord")]
+pub fn told_secret_chat(room: &str, password: Option<String>, send: bool) {
+    if let Some((_, channel)) = crate::discord::parse_room(room) {
+        let chat = password.map(|password| backcord_discord::secret::Chat { password, send });
+        backcord_discord::secret::told(channel, chat);
+    }
+}
+
+/// How a program with no window knows the encrypted chats: [`WINDOW`] in
+/// one that has it, which reads them itself.
+#[cfg(feature = "discord")]
+static WITHOUT_WINDOW: Shared<u8> = Shared::<u8>::new(WINDOW);
+#[cfg(feature = "discord")]
+const WINDOW: u8 = 0;
+#[cfg(feature = "discord")]
+const KNOWN: u8 = 1;
+#[cfg(feature = "discord")]
+const NOT_KNOWN: u8 = 2;
+
+/// Encrypted Messages without the window (`backcord cli`, headless mode),
+/// as `layout` has it: the linked login's chats are read from `root` once,
+/// so [`clear_refusal`] knows them.
+#[cfg(feature = "discord")]
+pub fn know_secret_chats(root: &std::path::Path, layout: &serde_json::Value) {
+    let on = layout["encrypted_messages"].as_bool().unwrap_or(false);
+    set_encrypted_messages(on);
+    if !on {
+        return;
+    }
+    let read = backcord_discord::token::load()
+        .and_then(|token| backcord_discord::cache::secret_chats_in(root, &token));
+    WITHOUT_WINDOW.store(match read {
+        Ok(chats) => {
+            for (channel, chat) in chats {
+                backcord_discord::secret::told(&channel, Some(chat));
+            }
+            KNOWN
+        }
+        Err(error) => {
+            tracing::warn!(%error, "could not read the encrypted chats");
+            NOT_KNOWN
+        }
+    });
+}
+
+/// Why text doesn't go to a channel from what can't encrypt it: IRC Bridge,
+/// Folder Mirror, the headless panel, `backcord cli` and custom plug-ins.
+/// Its chat sends encrypted, or it isn't known whether it does.
+#[cfg(feature = "discord")]
+pub fn clear_refusal(channel: &str) -> Option<&'static str> {
+    if !encrypted_messages() {
+        return None;
+    }
+    if let Some(chat) = backcord_discord::secret::chat(channel) {
+        return chat.send.then_some(ONLY_IN_THE_WINDOW);
+    }
+    let unknown = match WITHOUT_WINDOW.load() {
+        WINDOW => {
+            backcord_discord::secret::unread(channel) || !backcord_discord::cache::login_known()
+        }
+        known => known == NOT_KNOWN,
+    };
+    unknown.then_some(PASSWORDS_UNREAD)
+}
+
+/// Why nothing goes in the clear to a chat that sends encrypted.
+#[cfg(feature = "discord")]
+pub const ONLY_IN_THE_WINDOW: &str = "Not sent: this chat's messages go encrypted, and only BACKCORD's window can encrypt them. Write it there.";
+
 /// `message` as Encrypted Messages shows it: an encrypted one opened with
 /// its channel's password, or emptied when it can't be, and which it was.
 /// None for any other, and while it's off.
@@ -1233,6 +1345,56 @@ mod tests {
             ..Message::default()
         };
         assert_eq!(opened_message(&plain, channel).1, Sealed::No);
+    }
+
+    /// One queued, held or uploading as the chat's password was set, here or
+    /// in the main window, went in the clear.
+    #[cfg(feature = "discord")]
+    #[tokio::test]
+    async fn a_message_on_its_way_stops_as_its_chat_starts_to_send_encrypted() {
+        let (room, channel) = ("discord:1:424243", "424243");
+        test_encrypted_messages(true);
+        let went = unless_sealed(channel, "hi", async { "sent" }).await;
+        assert_eq!(went, Ok("sent"));
+        // Told while its files go.
+        let told = async {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            told_secret_chat(room, Some("a shared secret".into()), true);
+        };
+        let going = unless_sealed(channel, "hi", std::future::pending::<()>());
+        assert_eq!(tokio::join!(going, told).0, Err(WRITTEN_CLEAR));
+        // And one that waited doesn't start.
+        let late = unless_sealed(channel, "hi", async { "sent" }).await;
+        assert_eq!(late, Err(WRITTEN_CLEAR));
+        // Files alone and what's encrypted go; so does all once it's removed.
+        let sealed = Sealing::of(room).expect("it sends encrypted").seal("hi");
+        assert_eq!(written_clear(channel, &sealed), None);
+        assert_eq!(written_clear(channel, " "), None);
+        told_secret_chat(room, None, false);
+        assert_eq!(written_clear(channel, "hi"), None);
+        test_encrypted_messages(false);
+    }
+
+    /// IRC Bridge, Folder Mirror, the panel, the command line and plug-ins
+    /// sent in the clear to a chat that goes encrypted.
+    #[cfg(feature = "discord")]
+    #[test]
+    fn what_cant_encrypt_doesnt_send_to_an_encrypted_chat() {
+        let (room, channel) = ("discord:1:424244", "424244");
+        assert_eq!(clear_refusal(channel), None, "off");
+        test_encrypted_messages(true);
+        WITHOUT_WINDOW.store(KNOWN);
+        assert_eq!(clear_refusal(channel), None);
+        WITHOUT_WINDOW.store(NOT_KNOWN);
+        assert_eq!(clear_refusal(channel), Some(PASSWORDS_UNREAD));
+        told_secret_chat(room, Some("a shared secret".into()), true);
+        assert_eq!(clear_refusal(channel), Some(ONLY_IN_THE_WINDOW));
+        // One that only reads the encrypted messages.
+        told_secret_chat(room, Some("a shared secret".into()), false);
+        assert_eq!(clear_refusal(channel), None);
+        told_secret_chat(room, None, false);
+        WITHOUT_WINDOW.store(WINDOW);
+        test_encrypted_messages(false);
     }
 
     /// The archive's name comes from the file's, which can be anything.

@@ -1264,7 +1264,16 @@ pub(crate) async fn call(
                         None,
                     )));
                 } else {
-                    // Resumed: only the streams that asked in vain meanwhile.
+                    // Resumed: what was muted, deafened or filmed on the
+                    // dead connection may never have reached Discord, and
+                    // the streams that asked in vain meanwhile ask again.
+                    discord.set_self(
+                        guild,
+                        &channel,
+                        state.muted,
+                        state.deafened,
+                        state.camera_phase == CameraPhase::On,
+                    );
                     if let Some(asked) = share
                         .as_mut()
                         .and_then(|going| going.again(discord, guild, &channel, &me, false))

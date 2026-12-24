@@ -202,9 +202,10 @@ pub enum Event {
     /// link's, then a moment later.
     CopyEmbed(String),
     CopiedDone(String),
-    /// A picture's button: the file dialog, then what was chosen.
+    /// A picture's button: the file dialog, then what was chosen and for
+    /// what.
     Pick(ServerPicture),
-    Picked(ServerPicture, PathBuf),
+    Picked(ServerPicture, PictureFor, PathBuf),
     Remove(ServerPicture),
     Undo,
     Save,
@@ -220,8 +221,10 @@ pub enum Event {
     Application(ApplicationInput),
     /// A Server Insights tab, or reading it again.
     Insights(backcord_core::application::InsightsInput),
-    /// Upload a Sound's Browse: the system's dialog for a sound file.
+    /// Upload a Sound's Browse: the system's dialog for a sound file, then
+    /// the server it was opened for and the file's path.
     PickSound,
+    SoundPicked(String, String),
     Ban(BanInput),
     BansScrolled(Scroll),
     Automod(AutomodInput),
@@ -524,8 +527,15 @@ impl Screen {
                 }
                 return Task::none();
             }
-            Event::Pick(kind) => return pick(kind),
-            Event::Picked(kind, path) => {
+            Event::Pick(kind) => {
+                return picture_for(cx.state()).map_or_else(Task::none, |to| pick(kind, to));
+            }
+            Event::Picked(kind, to, path) => {
+                // Another server's settings, role or webhook may be open by
+                // now: it doesn't take the picture.
+                if picture_for(cx.state()) != Some(to) {
+                    return Task::none();
+                }
                 self.icon_colour.set(None);
                 Action::PickServerPicture { kind, path }
             }
@@ -643,6 +653,10 @@ impl Screen {
             Event::Application(input) => Action::Applications(input),
             Event::Insights(input) => Action::Insights(input),
             Event::PickSound => {
+                let Some(settings) = cx.state().server_settings.as_ref() else {
+                    return Task::none();
+                };
+                let server = settings.server.clone();
                 return Task::perform(
                     async {
                         rfd::AsyncFileDialog::new()
@@ -653,11 +667,18 @@ impl Screen {
                             .await
                             .map(|file| file.path().to_string_lossy().into_owned())
                     },
-                    |path| match path {
-                        Some(path) => message(Event::Sound(SoundInput::File(path))),
+                    move |path| match path {
+                        Some(path) => message(Event::SoundPicked(server, path)),
                         None => Message::Nothing,
                     },
                 );
+            }
+            Event::SoundPicked(server, path) => {
+                let open = cx.state().server_settings.as_ref();
+                if open.is_none_or(|settings| settings.server != server) {
+                    return Task::none();
+                }
+                Action::Sounds(SoundInput::File(path))
             }
             Event::Ban(input) => {
                 // Another page, a search or its end starts at the top.
@@ -1207,8 +1228,23 @@ fn section_look(section: SettingsSection) -> (&'static str, Icon) {
     }
 }
 
-/// The system's file dialog for one of the server's pictures.
-fn pick(kind: ServerPicture) -> Task<Message> {
+/// What a picture's file dialog is opened for: the server, and its role or
+/// webhook open then, by their ids.
+pub type PictureFor = (String, Option<String>);
+
+fn picture_for(state: &AppState) -> Option<PictureFor> {
+    let settings = state.server_settings.as_ref()?;
+    let open = match &settings.page {
+        Some(SettingsPage::Roles(page)) => page.open.as_ref().map(|role| role.id.clone()),
+        Some(SettingsPage::Webhooks(page)) => page.open.as_ref().map(|hook| hook.id.clone()),
+        _ => None,
+    };
+    Some((settings.server.clone(), open))
+}
+
+/// The system's file dialog for one of the server's pictures, which goes
+/// `to` what was open.
+fn pick(kind: ServerPicture, to: PictureFor) -> Task<Message> {
     Task::perform(
         async move {
             rfd::AsyncFileDialog::new()
@@ -1237,7 +1273,7 @@ fn pick(kind: ServerPicture) -> Task<Message> {
                 .map(|file| file.path().to_owned())
         },
         move |path| match path {
-            Some(path) => message(Event::Picked(kind, path)),
+            Some(path) => message(Event::Picked(kind, to, path)),
             None => Message::Nothing,
         },
     )

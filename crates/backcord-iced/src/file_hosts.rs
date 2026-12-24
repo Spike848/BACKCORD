@@ -13,8 +13,10 @@ use crate::app::{App, Message};
 
 #[derive(Clone, Debug)]
 pub enum Event {
+    /// The file dialog; the file chosen, for the conversation it was opened
+    /// in.
     Choose,
-    Chosen(Option<PathBuf>),
+    Chosen(String, Option<PathBuf>),
     Done(String, Result<String, String>),
 }
 
@@ -85,6 +87,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 return app.sync();
             }
             let title = label(&app.layout.prefs);
+            // The link goes in this conversation's draft, wherever the
+            // window is once the file is chosen.
+            let room = app.client.state().selected.clone().unwrap_or_default();
             Task::perform(
                 async move {
                     rfd::AsyncFileDialog::new()
@@ -93,11 +98,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                         .await
                         .map(|file| file.path().to_owned())
                 },
-                |path| message(Event::Chosen(path)),
+                move |path| message(Event::Chosen(room, path)),
             )
         }
-        Event::Chosen(None) => Task::none(),
-        Event::Chosen(Some(path)) => {
+        Event::Chosen(_, None) => Task::none(),
+        Event::Chosen(room, Some(path)) => {
             if !app.layout.prefs.file_hosts.unwrap_or(false) || app.file_host_uploading.is_some() {
                 return Task::none();
             }
@@ -107,9 +112,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 .unwrap_or_default();
             let host = host(&app.layout.prefs);
             let own = (host == HOSTS.len()).then(|| custom(&app.layout.prefs));
-            // The link goes in this conversation's draft, wherever the
-            // window is by then.
-            app.file_host_uploading = Some(app.client.state().selected.clone().unwrap_or_default());
+            app.file_host_uploading = Some(room);
             say(
                 app,
                 t(format!(

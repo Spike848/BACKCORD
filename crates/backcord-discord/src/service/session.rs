@@ -509,7 +509,7 @@ async fn connected_session(
         network: crate::network::changes(),
         gateway,
         publisher: Publisher::new(shared.snapshots.clone()),
-        acks: ReadAcks::new(shared.api.clone()),
+        acks: ReadAcks::new(shared.api.clone(), shared.unsent_reads.clone()),
         list_presences: None,
         member_rows: None,
         member_rows_due: Box::pin(tokio::time::sleep(MEMBER_ROWS_STILL)),
@@ -540,14 +540,7 @@ async fn connected_session(
         session.shared.kept = Some(session.tracker.take_kept());
         return Ended::Failed(error);
     }
-    let unsent = session.shared.unsent_reads.take(&session.tracker.me);
-    for (guild, channel, message) in unsent {
-        // One read further on another device meanwhile stays there.
-        let last = session.tracker.unreads.last_read(&guild, &channel);
-        if message.parse().is_ok_and(|read: u64| read >= last) {
-            session.acks.read(channel, message);
-        }
-    }
+    session.resend_reads();
     session.run(requests).await
 }
 
@@ -947,6 +940,11 @@ impl Session<'_> {
                     self.tracker.marks_changed();
                     self.publisher.changed();
                     if sync {
+                        // Held until Discord answers: the connection may be
+                        // lost for longer than its tries.
+                        self.shared
+                            .unsent_reads
+                            .hold(&self.tracker.me, &guild, &channel, &message);
                         self.acks.read(channel, message);
                     }
                 }
@@ -963,6 +961,7 @@ impl Session<'_> {
                 self.publisher.changed();
                 // A read on its way would read it again.
                 self.acks.forget(&channel);
+                self.shared.unsent_reads.forget(&channel);
                 if sync {
                     let api = self.shared.api.clone();
                     tokio::spawn(async move {
@@ -1276,6 +1275,13 @@ impl Session<'_> {
                     );
                 }
             }
+            // Marked unread on another device: a read still held here
+            // would read it again.
+            Event::MessageAck if data["manual"] == true => {
+                if let Some(channel) = data["channel_id"].as_str() {
+                    self.shared.unsent_reads.forget(channel);
+                }
+            }
             Event::ContentInventoryInboxStale => {
                 let _ = self.shared.live.send(Live::ActivityFeedStale {
                     refresh_after_ms: data["refresh_after_ms"].as_u64(),
@@ -1499,6 +1505,8 @@ impl Session<'_> {
         // member list on screen stay live.
         if *event == Event::Resumed {
             self.shared.lists.resumed(&mut self.gateway).await?;
+            // What was missed came before it, the other devices' reads too.
+            self.resend_reads();
         }
         if let Some(before) = nick_before {
             self.keep_nickname(data, before);
@@ -1741,6 +1749,22 @@ impl Session<'_> {
 }
 
 impl Session<'_> {
+    /// Acknowledges again the reads Discord hasn't answered, held on until
+    /// it does.
+    fn resend_reads(&mut self) {
+        let unsent = self.shared.unsent_reads.take(&self.tracker.me);
+        for (guild, channel, message) in unsent {
+            // One read further on another device meanwhile stays there.
+            let last = self.tracker.unreads.last_read(&guild, &channel);
+            if message.parse().is_ok_and(|read: u64| read >= last) {
+                self.shared
+                    .unsent_reads
+                    .hold(&self.tracker.me, &guild, &channel, &message);
+                self.acks.read(channel, message);
+            }
+        }
+    }
+
     /// Waits for the next thread to go quiet or timeout to end, once a
     /// snapshot is out. The wait is set only when its end moves.
     fn quiets_changed(&mut self) {
@@ -2066,6 +2090,140 @@ mod tests {
             let (_socket, line) = asked(&http).await;
             assert!(!line.contains("ack-bulk"), "{line}");
             if line.starts_with("POST /channels/11/messages/900/ack ") {
+                break;
+            }
+        }
+
+        session.abort();
+    }
+
+    /// A read whose two tries fell in an outage the session resumed from
+    /// was never acknowledged: no READY follows a resume.
+    #[tokio::test]
+    async fn a_read_lost_in_an_outage_goes_once_resumed() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let presence = json!({"status": "online", "since": 0, "activities": [], "afk": false});
+        // Channels of its own: the tests share the reads on their way.
+        let ready = json!({
+            "session_id": "mine",
+            "resume_gateway_url": url,
+            "user": {"id": "7", "username": "me"},
+            "guilds": [{
+                "id": "10", "properties": {"name": "Test"},
+                "roles": [{"id": "10", "name": "@everyone", "permissions": "1024"}],
+                "channels": [
+                    {"id": "71", "name": "general", "type": 0, "last_message_id": "900"},
+                    {"id": "72", "name": "unread", "type": 0, "last_message_id": "900"},
+                    {"id": "73", "name": "elsewhere", "type": 0, "last_message_id": "900"},
+                ],
+            }],
+            "read_state": {"entries": [
+                {"id": "71", "last_message_id": "500", "mention_count": 0},
+                {"id": "72", "last_message_id": "500", "mention_count": 0},
+                {"id": "73", "last_message_id": "500", "mention_count": 0},
+            ]},
+        });
+        let hello = json!({"op": 10, "d": {"heartbeat_interval": 45_000}}).to_string();
+        let (connected, mut peer) =
+            tokio::join!(Gateway::connect_at(&url, presence.clone()), async {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut peer = accept_async(stream).await.unwrap();
+                peer.send(Message::text(hello.clone())).await.unwrap();
+                // The identify.
+                peer.next().await.unwrap().unwrap();
+                dispatch(&mut peer, 1, "READY", ready).await;
+                peer
+            });
+        let (gateway, ready) = connected.unwrap();
+        let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut api = Api::anonymous().unwrap();
+        api.base = format!("http://{}", http.local_addr().unwrap());
+        let (live, _) = broadcast::channel(64);
+        let names = Arc::new(RwLock::new(Names::default()));
+        let (_game, activity) = watch::channel(None);
+        let (_music, music) = watch::channel(None);
+        let mut shared = Shared {
+            snapshots: watch::channel(Arc::new(Snapshot::default())).0,
+            live: live.clone(),
+            names: names.clone(),
+            notes: super::super::Notes::default(),
+            api: Arc::new(api),
+            lists: MemberLists::new(vec![], live, names, Presence::Online),
+            presence,
+            activity,
+            game_running: watch::channel(false).1,
+            show_game: watch::channel(true).0,
+            music,
+            spotify: watch::channel(Accounts::default()).0,
+            inactive: None,
+            viewing: None,
+            beside: None,
+            kept: None,
+            unsent_reads: UnsentReads::default(),
+            asked: mpsc::unbounded_channel().1,
+            last: None,
+        };
+        let (requests, mut received) = mpsc::unbounded_channel();
+        let session = tokio::spawn(async move {
+            connected_session(gateway, ready, &mut received, &mut shared).await;
+        });
+
+        // The network drops both tries of each, none answered.
+        let mut lost = 0;
+        for channel in ["71", "72", "73"] {
+            let read = Request::MarkRead {
+                guild: "10".into(),
+                channel: channel.into(),
+                sync: true,
+            };
+            requests.send(read).unwrap();
+            let first = format!("POST /channels/{channel}/messages/900/ack ");
+            // Each alone: the next is read once this one went.
+            loop {
+                let (_, line) = asked(&http).await;
+                lost += usize::from(line.contains("/messages/900/ack "));
+                if line.starts_with(&first) {
+                    break;
+                }
+            }
+        }
+        while lost < 6 {
+            let (_, line) = asked(&http).await;
+            lost += usize::from(line.contains("/messages/900/ack "));
+        }
+        // One is marked unread here meanwhile, another on another device.
+        let unread = Request::MarkUnread {
+            channel: "72".into(),
+            last: 500,
+            mentions: 0,
+            sync: true,
+        };
+        requests.send(unread).unwrap();
+        loop {
+            let (_, line) = asked(&http).await;
+            if line.starts_with("POST /channels/72/messages/500/ack ") {
+                break;
+            }
+        }
+
+        drop(peer);
+        let (stream, _) = timeout(WAIT, listener.accept()).await.unwrap().unwrap();
+        peer = accept_async(stream).await.unwrap();
+        peer.send(Message::text(hello)).await.unwrap();
+        // The resume.
+        let resume = timeout(WAIT, peer.next()).await.unwrap().unwrap().unwrap();
+        let resume: Value = serde_json::from_str(resume.to_text().unwrap()).unwrap();
+        assert_eq!(resume["op"], 6);
+        let elsewhere = json!({"channel_id": "73", "message_id": "500", "mention_count": 0,
+            "manual": true});
+        dispatch(&mut peer, 2, "MESSAGE_ACK", elsewhere).await;
+        dispatch(&mut peer, 3, "RESUMED", json!({})).await;
+        // Alone, not in bulk with those marked unread.
+        loop {
+            let (_, line) = asked(&http).await;
+            assert!(!line.contains("ack-bulk"), "{line}");
+            if line.starts_with("POST /channels/71/messages/900/ack ") {
                 break;
             }
         }

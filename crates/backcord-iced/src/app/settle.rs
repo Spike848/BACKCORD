@@ -186,6 +186,7 @@ impl App {
         };
         let task = settings.update(event, &mut cx);
         self.win.settings_section = settings.section();
+        crate::chatwin::tell_guards();
         Task::batch([task, self.settle()])
     }
 

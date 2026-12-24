@@ -487,6 +487,7 @@ impl Application {
         };
         let options = chat::SendOptions {
             quiet_reply,
+            gif: true,
             ..Default::default()
         };
         effects.extend(self.jump_to_present());

@@ -87,8 +87,9 @@ pub enum Event {
     FolderPage(usize),
     FolderChoose(PathBuf),
     FolderClose,
-    /// GIF Converter: the file chosen, and the GIF made of it for this room.
-    GifPicked(Option<PathBuf>),
+    /// GIF Converter: the file chosen for the room its dialog was opened in,
+    /// and the GIF made of it for that room.
+    GifPicked(String, Option<PathBuf>),
     GifMade(String, Result<PathBuf, String>),
 }
 
@@ -592,19 +593,24 @@ pub fn menu_act(
             Task::batch([focus, app.sync()])
         }
         ROW_FOLDER => update(app, Event::FolderOpen),
-        ROW_GIF => Task::batch([
-            focus,
-            Task::perform(
-                async {
-                    rfd::AsyncFileDialog::new()
-                        .set_title(tr("Convert to GIF"))
-                        .pick_file()
-                        .await
-                        .map(|file| file.path().to_owned())
-                },
-                |file| message(Event::GifPicked(file)),
-            ),
-        ]),
+        ROW_GIF => {
+            // The GIF goes here, wherever the window is once the file is
+            // chosen.
+            let room = app.client.state().selected.clone().unwrap_or_default();
+            Task::batch([
+                focus,
+                Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title(tr("Convert to GIF"))
+                            .pick_file()
+                            .await
+                            .map(|file| file.path().to_owned())
+                    },
+                    move |file| message(Event::GifPicked(room, file)),
+                ),
+            ])
+        }
         _ => focus,
     }
 }
@@ -805,13 +811,12 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.mq2.folder = None;
             crate::composer::refocus(app)
         }
-        Event::GifPicked(None) => Task::none(),
-        Event::GifPicked(Some(source)) => {
+        Event::GifPicked(_, None) => Task::none(),
+        Event::GifPicked(room, Some(source)) => {
             if app.mq2.converting {
                 return Task::none();
             }
             app.mq2.converting = true;
-            let room = app.client.state().selected.clone().unwrap_or_default();
             let prefs = &app.layout.prefs;
             let side = backcord_core::mq2_gif::side(plugins::text_of(prefs, plugins::GIF_SIDE));
             let fps = backcord_core::mq2_gif::fps(plugins::text_of(prefs, plugins::GIF_FPS));

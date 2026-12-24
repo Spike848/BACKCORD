@@ -163,6 +163,67 @@ fn app_lock_locks_and_opens_the_chat_windows_with_the_main_one() {
     chatwin::set_child(None);
 }
 
+/// A chat window kept the passwords and Security's switches it opened with:
+/// it went on in the clear once the main window set a chat's password.
+#[test]
+fn a_password_and_the_security_switches_set_later_reach_the_chat_windows() {
+    use crate::{secret_chat::Event as Dialog, settings::Pref};
+    use backcord_core::{backcord_discord::secret, security};
+    let (mut app, _folder) = preview();
+    app.layout.prefs.chatwin = Some(true);
+    let [(room, _), _] = channels(&app);
+    let _ = app.update(Message::ChatWin(Event::Open(room.clone())));
+    chatwin::TOLD.with_borrow(|told| {
+        assert!(told.iter().any(|line| line.starts_with("guards {")));
+    });
+    chatwin::TOLD.with_borrow_mut(Vec::clear);
+    let _ = app.update(Message::Settings(crate::settings::Event::Open(
+        crate::settings::Section::Extras,
+    )));
+    let turn = |app: &mut App, on| {
+        let _ = app.update(Message::Settings(crate::settings::Event::Pref(
+            Pref::Opsec(on),
+        )));
+    };
+    turn(&mut app, true);
+    let _ = chatwin::sync(&app);
+    chatwin::TOLD.with_borrow(|told| {
+        assert_eq!(told.len(), 1, "once: {told:?}");
+        assert!(told[0].starts_with("guards ") && told[0].contains("\"opsec\":true"));
+    });
+    turn(&mut app, false);
+    chatwin::TOLD.with_borrow_mut(Vec::clear);
+    let _ = app.update(Message::SecretChat(Dialog::Open(room.clone())));
+    let _ = app.update(Message::SecretChat(Dialog::Password("long enough".into())));
+    let _ = app.update(Message::SecretChat(Dialog::Save));
+    let _ = app.update(Message::SecretChat(Dialog::Open(room.clone())));
+    let _ = app.update(Message::SecretChat(Dialog::Remove));
+    chatwin::TOLD.with_borrow(|told| {
+        assert_eq!(told.len(), 2, "{told:?}");
+        assert!(told[0].starts_with("secret ") && told[0].contains("long enough"));
+        assert!(told[1].contains("\"password\":null"));
+    });
+    // The chat window's side: it knows it before anything more is sent.
+    chatwin::set_child(Some(&room));
+    let told = |password: Option<&str>| {
+        Message::ChatWin(Event::Secret(chatwin::Secret {
+            room: "discord:1:chatwin-secret".into(),
+            password: password.map(str::to_owned),
+            send: true,
+        }))
+    };
+    let _ = app.update(told(Some("long enough")));
+    let known = secret::chat("chatwin-secret");
+    assert!(known.is_some_and(|chat| chat.send && chat.password == "long enough"));
+    let _ = app.update(told(None));
+    assert_eq!(secret::chat("chatwin-secret"), None);
+    // It doesn't set one of its own, which the main window wouldn't know.
+    let _ = app.update(Message::SecretChat(Dialog::Open(room)));
+    assert!(app.secret_chat.is_none() && app.client.state().notice.is_some());
+    chatwin::set_child(None);
+    assert!(!security::opsec());
+}
+
 /// A chat window is the account's the main window was on as it opened: it
 /// closes once that one is on another, and isn't opened again for it.
 #[test]
