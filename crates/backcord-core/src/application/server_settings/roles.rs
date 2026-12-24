@@ -89,6 +89,8 @@ pub(super) struct HolderChange {
     pub members: Vec<String>,
     /// The one it was taken from; none when it was given.
     pub taken: Option<TakenHolder>,
+    /// The role's count has it: not once Discord sent the count anew.
+    pub counted: bool,
 }
 
 /// A member a role was taken from, and their places in its lists.
@@ -284,7 +286,9 @@ impl RolesPage {
             return;
         };
         let change = self.changing.remove(at);
-        if let Some(known) = self.original.roles.iter_mut().find(|r| r.id == role) {
+        if change.counted
+            && let Some(known) = self.original.roles.iter_mut().find(|r| r.id == role)
+        {
             known.members = if added {
                 known.members.saturating_sub(members.len() as u64)
             } else {
@@ -314,11 +318,16 @@ impl RolesPage {
     }
 
     /// The page as Discord now has it, keeping what `was` showed: its
-    /// searches, and the role it had open, on its tab, unless Discord's
-    /// answer opens another.
+    /// searches, the role it had open, on its tab, unless Discord's answer
+    /// opens another, and the changes to who holds a role it still waits for.
     pub(super) fn carry(mut self, was: RolesPage) -> Self {
         self.search = was.search;
         self.permission_search = was.permission_search;
+        // The lists carried show them, the counts are Discord's own.
+        self.changing = was.changing;
+        for change in &mut self.changing {
+            change.counted = false;
+        }
         if self.open.is_none()
             && let Some(open) = was.open
             && let Some(role) = self.role(&open.id)

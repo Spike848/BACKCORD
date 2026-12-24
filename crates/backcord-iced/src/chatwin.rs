@@ -19,7 +19,7 @@
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap},
-    io::{BufRead, Write},
+    io::{BufRead, Read, Write},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -30,7 +30,12 @@ use std::{
 
 use backcord_core::{
     application::{Action, DiscordLink},
-    backcord_discord::{kept_file, service::REFUSED_LOGIN},
+    backcord_discord::{
+        kept_file,
+        mr4_rest::is_snowflake,
+        service::{REFUSED_LOGIN, arm_timed_for, disarm_timed_for},
+    },
+    extras::TimedAsk,
 };
 use iced::{Size, Task, window};
 use serde::{Deserialize, Serialize};
@@ -41,11 +46,25 @@ use crate::{
     pictures::Icon,
 };
 
+/// The longest line read from a chat window, in bytes: past any command
+/// written in a composer.
+const LONGEST_LINE: usize = 64 * 1024;
+/// The longest a timed message waits to go, and to be sent, in ms: the most
+/// the plug-in offers, and a day.
+const LONGEST_TIMED: u64 = 7 * 24 * 60 * 60 * 1000;
+const LONGEST_HELD: u64 = 24 * 60 * 60 * 1000;
+/// How long after a chat window ended what it armed still waits for its
+/// message, which it may have sent last.
+#[cfg(not(test))]
+const LAST_SENT: Duration = Duration::from_secs(2);
+
 /// The environment variable a chat window is started with: its
 /// conversation's id.
 pub const ROOM: &str = "BACKCORD_CHAT_WINDOW";
 /// Set with it by the BACKCORD that opens the window, which the window
-/// then follows on its standard input and tells on its standard output.
+/// then follows on its standard input and tells on its standard output. It's
+/// a word made for that window, which what it asks ([`Ask`]) starts with:
+/// without a log file its log goes there too, with what others wrote in it.
 const PARENT: &str = "BACKCORD_CHAT_WINDOW_PARENT";
 /// Where the windows' places and the ones open are kept, in the data folder.
 const FILE: &str = "chatwin.json";
@@ -92,6 +111,65 @@ pub enum Event {
     Secret(Secret),
     /// A chat window: Security's switches as they are in the main window.
     Guards(Guards),
+    /// A chat window: the custom plug-ins' commands, which run in the main
+    /// window.
+    Commands(Vec<String>),
+}
+
+/// What a chat window asks the main one to do, which has the custom plug-ins
+/// and the messages to delete. It goes as JSON, on one line whatever was
+/// typed in it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum Ask {
+    /// The next message in `channel` is a timed one, or it wasn't sent.
+    Timed {
+        channel: String,
+        after_ms: u64,
+        held_ms: u64,
+    },
+    Untimed {
+        channel: String,
+    },
+    /// A custom plug-in's command, as typed in `room`.
+    Command {
+        room: String,
+        text: String,
+    },
+}
+
+impl Ask {
+    /// Whether it's one a chat window asks: a channel is an id, and nothing
+    /// goes at once or waits longer than the plug-in offers.
+    fn sound(&self) -> bool {
+        match self {
+            Self::Timed {
+                channel,
+                after_ms,
+                held_ms,
+            } => {
+                is_snowflake(channel)
+                    && (1..=LONGEST_TIMED).contains(after_ms)
+                    && *held_ms <= LONGEST_HELD
+            }
+            Self::Untimed { channel } => is_snowflake(channel),
+            Self::Command { text, .. } => text.trim_start().starts_with('/'),
+        }
+    }
+
+    /// Does it, for the chat window numbered `window`.
+    fn run(&self, window: u64) {
+        match self {
+            Self::Timed {
+                channel,
+                after_ms,
+                held_ms,
+            } => arm_timed_for(window, channel, *after_ms, Duration::from_millis(*held_ms)),
+            Self::Untimed { channel } => disarm_timed_for(window, Some(channel)),
+            Self::Command { room, text } => {
+                backcord_core::plugins::run_command(text, room);
+            }
+        }
+    }
 }
 
 /// A chat's password as it was just set in the main window, with whether
@@ -273,6 +351,18 @@ pub fn tell_guards() {
     }
 }
 
+/// Tells the chat windows the custom plug-ins' commands when they changed.
+fn tell_commands() {
+    if WINDOWS.with_borrow(HashMap::is_empty) {
+        return;
+    }
+    let now = backcord_core::plugins::commands();
+    if COMMANDS.with_borrow(|told| *told != now) {
+        tell_all(&json_line("commands", &now));
+        COMMANDS.set(now);
+    }
+}
+
 fn tell_all(line: &str) {
     WINDOWS.with_borrow_mut(|windows| {
         for open in windows.values_mut() {
@@ -337,6 +427,7 @@ fn told_line(line: &str) -> Option<Event> {
     match word {
         "secret" => return Some(serde_json::from_str(json).map_or(Event::Close, Event::Secret)),
         "guards" => return Some(serde_json::from_str(json).map_or(Event::Close, Event::Guards)),
+        "commands" => return serde_json::from_str(json).ok().map(Event::Commands),
         _ => {}
     }
     let mut words = line.trim().splitn(3, ' ');
@@ -364,6 +455,8 @@ struct Own {
     on_top: bool,
     /// The place last kept.
     place: Option<Place>,
+    /// The custom plug-ins' commands, as the main window last told them.
+    commands: Vec<String>,
 }
 
 thread_local! {
@@ -379,6 +472,8 @@ thread_local! {
     static RESTORED_ONCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Security's switches as the chat windows were last told them.
     static GUARDS: std::cell::Cell<Option<Guards>> = const { std::cell::Cell::new(None) };
+    /// The custom plug-ins' commands as they were last told them.
+    static COMMANDS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 fn from_environment() -> Option<String> {
@@ -671,6 +766,10 @@ fn open_window(root: &Path, room: &str, preview: bool) -> std::io::Result<()> {
         if GUARDS.get().is_none() {
             GUARDS.set(Some(guards));
         }
+        let commands = backcord_core::plugins::commands();
+        if !commands.is_empty() {
+            open.tell(&json_line("commands", &commands));
+        }
         windows.insert(room.to_owned(), open);
         update_kept(root, |kept| {
             if !kept.open.iter().any(|open| open == room) {
@@ -715,11 +814,12 @@ fn spawn(root: &Path, room: &str, preview: bool) -> std::io::Result<Open> {
         Some((name, network)) => command.env(name, network),
         None => command.env_remove("BACKCORD_WORKER_NETWORK"),
     };
+    let word = word();
     let mut child = command
         .arg("--data-dir")
         .arg(root)
         .env(ROOM, room)
-        .env(PARENT, "1")
+        .env(PARENT, &word)
         .env_remove("BACKCORD_RESTARTED")
         .env_remove("BACKCORD_GPU_FALLBACK_REASON")
         // Its own size, on the test display too.
@@ -733,15 +833,16 @@ fn spawn(root: &Path, room: &str, preview: bool) -> std::io::Result<Open> {
         let focused = focused.clone();
         let heard = std::thread::Builder::new()
             .name("backcord-chatwin".into())
-            .stack_size(64 * 1024)
+            .stack_size(256 * 1024)
             .spawn(move || {
-                for line in std::io::BufReader::new(told).lines() {
-                    let Ok(line) = line else { break };
-                    if let Some(front) = focus_line(&line) {
-                        focused.store(front, Ordering::Relaxed);
-                    }
-                }
+                /// The windows opened, each with a number of its own.
+                static OPENED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                let window = OPENED.fetch_add(1, Ordering::Relaxed);
+                hear(told, &word, window, &focused);
                 focused.store(false, Ordering::Relaxed);
+                // What it armed and never sent mustn't take a later message.
+                std::thread::sleep(LAST_SENT);
+                disarm_timed_for(window, None);
             });
         if let Err(error) = heard {
             tracing::warn!(%error, "a chat window's focus isn't followed");
@@ -791,6 +892,64 @@ fn focus_line(line: &str) -> Option<bool> {
     }
 }
 
+/// A word nobody else knows, for a chat window's [`PARENT`]. Each
+/// `RandomState` hashes with keys the system made at random.
+#[cfg(not(test))]
+fn word() -> String {
+    use std::hash::{BuildHasher, RandomState};
+    let half = |at: u8| RandomState::new().hash_one(at);
+    format!("{:016x}{:016x}", half(0), half(1))
+}
+
+/// Hands `heard` each whole line of `told`, until it ends. One past
+/// [`LONGEST_LINE`] is left out to its end, and so is one cut short.
+fn each_line(told: impl Read, mut heard: impl FnMut(&str)) {
+    let mut told = std::io::BufReader::new(told);
+    let mut line = Vec::new();
+    let mut too_long = false;
+    loop {
+        line.clear();
+        let most = LONGEST_LINE as u64;
+        match told.by_ref().take(most).read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        let whole = line.ends_with(b"\n");
+        if whole && !too_long {
+            heard(&String::from_utf8_lossy(&line));
+        }
+        too_long = !whole;
+    }
+}
+
+/// Follows what the chat window numbered `window` tells until it ends: its
+/// focus, and what it asks with its `word`. The rest, as its log, is let by.
+fn hear(told: impl Read, word: &str, window: u64, focused: &AtomicBool) {
+    each_line(told, |line| {
+        if let Some(front) = focus_line(line) {
+            focused.store(front, Ordering::Relaxed);
+        } else if let Some(ask) = asked_line(word, line) {
+            ask.run(window);
+        }
+    });
+}
+
+/// The line a chat window whose word is `word` asks with.
+fn ask_line(word: &str, ask: &Ask) -> String {
+    json_line(&format!("ask {word}"), ask)
+}
+
+/// What a line of a chat window's output asks; none for one without its
+/// `word`, or that isn't sound.
+fn asked_line(word: &str, line: &str) -> Option<Ask> {
+    let json = line
+        .trim()
+        .strip_prefix("ask ")?
+        .strip_prefix(word)?
+        .strip_prefix(' ')?;
+    serde_json::from_str(json).ok().filter(Ask::sound)
+}
+
 /// Whether `room` is read in a chat window in front.
 pub fn reading(room: &str) -> bool {
     WINDOWS.with_borrow(|windows| {
@@ -834,6 +993,7 @@ pub fn sync(app: &App) -> Task<Message> {
     }
     close_others(app);
     tell_guards();
+    tell_commands();
     if !ready || !on(&app.layout.prefs) || RESTORED_ONCE.replace(true) {
         return Task::none();
     }
@@ -907,6 +1067,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.client.dispatch(Action::RenderAgain);
             app.sync()
         }
+        Event::Commands(commands) if is_child() => {
+            OWN.with_borrow_mut(|own| own.commands = commands);
+            Task::none()
+        }
         Event::Front
         | Event::ParentGone
         | Event::Close
@@ -914,7 +1078,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         | Event::Lock { .. }
         | Event::Unlock
         | Event::Secret(_)
-        | Event::Guards(_) => Task::none(),
+        | Event::Guards(_)
+        | Event::Commands(_) => Task::none(),
         Event::OnTop(on_top) => {
             if !is_child() {
                 return Task::none();
@@ -1102,6 +1267,95 @@ pub fn focused(focused: bool) {
         .ok();
 }
 
+/// Asks the main window to do `ask`; whether it was told.
+#[cfg(not(test))]
+fn ask_main(ask: &Ask) -> bool {
+    let Ok(word) = std::env::var(PARENT) else {
+        return false;
+    };
+    let line = ask_line(&word, ask);
+    if line.len() >= LONGEST_LINE {
+        return false;
+    }
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{line}").and_then(|()| out.flush()).is_ok()
+}
+
+/// The tests keep what's asked, and tell nobody.
+#[cfg(test)]
+fn ask_main(ask: &Ask) -> bool {
+    ASKED.with_borrow_mut(|asked| asked.push(ask.clone()));
+    true
+}
+
+#[cfg(test)]
+thread_local! {
+    static ASKED: RefCell<Vec<Ask>> = const { RefCell::new(Vec::new()) };
+    /// How many times this test's thread started the custom plug-ins.
+    pub static PLUGINS_STARTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Starts the custom plug-ins, in the main window alone: run in each, they
+/// answered a message twice and wrote over each other's
+/// `backcord.store`, and one turned off went on in the chat windows.
+pub fn start_plugins(root: &Path) {
+    if is_child() {
+        return;
+    }
+    #[cfg(test)]
+    PLUGINS_STARTED.set(PLUGINS_STARTED.get() + 1);
+    backcord_core::plugins::start(root.to_owned());
+}
+
+/// Runs a custom plug-in's command typed in `room`, in a chat window through
+/// the main one. None when it isn't one; else whether it was run or handed
+/// on.
+pub fn run_command(typed: &str, room: &str) -> Option<bool> {
+    if !is_child() {
+        return backcord_core::plugins::run_command(typed, room).then_some(true);
+    }
+    let name = typed
+        .trim()
+        .strip_prefix('/')?
+        .split(char::is_whitespace)
+        .next()?;
+    OWN.with_borrow(|own| own.commands.iter().any(|known| known == name))
+        .then(|| {
+            ask_main(&Ask::Command {
+                room: room.to_owned(),
+                text: typed.to_owned(),
+            })
+        })
+}
+
+/// Timed Messages in a chat window go in the main one's queue, which still
+/// deletes them once this window is closed. Whether this is a chat window.
+pub fn hand_timed(ask: TimedAsk<'_>) -> bool {
+    if !is_child() {
+        return false;
+    }
+    let ask = match ask {
+        TimedAsk::Arm {
+            channel,
+            after_ms,
+            held,
+        } => Ask::Timed {
+            channel: channel.to_owned(),
+            after_ms,
+            held_ms: u64::try_from(held.as_millis())
+                .unwrap_or(LONGEST_HELD)
+                .min(LONGEST_HELD),
+        },
+        TimedAsk::Disarm { channel } => Ask::Untimed {
+            channel: channel.to_owned(),
+        },
+    };
+    if !ask_main(&ask) {
+        tracing::warn!("the main window can't be told of a timed message; it stays");
+    }
+    true
+}
+
 /// A chat window's close button: it's no longer one of the windows open,
 /// which the main window opens again at its next start.
 pub fn closing(app: &App) {
@@ -1181,6 +1435,96 @@ mod tests {
         for broken in ["secret", "secret {", "guards", "guards {}"] {
             assert!(matches!(told_line(broken), Some(Event::Close)), "{broken}");
         }
+    }
+
+    /// What's typed can't end the line it goes on and begin another, and
+    /// what isn't a chat window's, or is too much, asks nothing.
+    #[test]
+    fn a_chat_window_asks_on_one_line_that_cant_be_forged() {
+        let timed = Ask::Timed {
+            channel: "5".into(),
+            after_ms: 3_600_000,
+            held_ms: 0,
+        };
+        let forged = Ask::Command {
+            room: "discord:1:2".into(),
+            text: format!("/dado \r\n{}\u{2028}\0", ask_line("word", &timed)),
+        };
+        let line = ask_line("word", &forged);
+        assert!(!line.contains(['\n', '\r']));
+        assert_eq!(asked_line("word", &line), Some(forged));
+        assert_eq!(asked_line("other", &line), None);
+        assert_eq!(asked_line("word", "ask word {\"Later\":{}}"), None);
+        let timed = |channel: &str, after_ms, held_ms| Ask::Timed {
+            channel: channel.into(),
+            after_ms,
+            held_ms,
+        };
+        for unsound in [
+            timed("../1", 5_000, 0),
+            timed("5", 0, 0),
+            timed("5", LONGEST_TIMED + 1, 0),
+            timed("5", 5_000, LONGEST_HELD + 1),
+        ] {
+            assert_eq!(asked_line("word", &ask_line("word", &unsound)), None);
+        }
+        // A line past the most is left out whole, its end too; so is one
+        // the window's end cut short.
+        let told = format!("{}focus 0\nfocus 1\nfocus 0", "a".repeat(LONGEST_LINE));
+        let mut heard = Vec::new();
+        each_line(told.as_bytes(), |line| heard.push(line.to_owned()));
+        assert_eq!(heard, ["focus 1\n"]);
+        let untimed = ask_line(
+            "word",
+            &Ask::Untimed {
+                channel: "5".into(),
+            },
+        );
+        let focused = AtomicBool::new(false);
+        let told = format!("INFO a log's line\n{untimed}\nfocus 1\nask nonsense\n");
+        hear(told.as_bytes(), "word", 98, &focused);
+        assert!(focused.load(Ordering::Relaxed), "the rest is let by");
+    }
+
+    /// Both stayed in the chat window: a timed message whose window was
+    /// closed never went, and the plug-ins ran in each window.
+    #[test]
+    fn a_chat_window_hands_on_timed_messages_and_commands() {
+        let arm = TimedAsk::Arm {
+            channel: "5",
+            after_ms: 3_600_000,
+            held: Duration::ZERO,
+        };
+        assert!(!hand_timed(arm), "the main window's own");
+        set_child(Some("discord:1:5"));
+        assert!(hand_timed(arm));
+        assert!(hand_timed(TimedAsk::Disarm { channel: "5" }));
+        assert_eq!(run_command("/dado 20", "discord:1:5"), None, "not known");
+        let told = told_line(&json_line("commands", &["dado"]));
+        let Some(Event::Commands(commands)) = told else {
+            panic!("not the commands");
+        };
+        OWN.with_borrow_mut(|own| own.commands = commands);
+        assert_eq!(run_command("/dado 20", "discord:1:5"), Some(true));
+        assert_eq!(run_command("dado 20", "discord:1:5"), None);
+        set_child(None);
+        assert_eq!(
+            ASKED.take(),
+            [
+                Ask::Timed {
+                    channel: "5".into(),
+                    after_ms: 3_600_000,
+                    held_ms: 0,
+                },
+                Ask::Untimed {
+                    channel: "5".into(),
+                },
+                Ask::Command {
+                    room: "discord:1:5".into(),
+                    text: "/dado 20".into(),
+                },
+            ]
+        );
     }
 
     #[test]

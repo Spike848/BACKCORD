@@ -50,6 +50,10 @@ copia la cartella in **Apri cartella plugin** e premi **Guarda di nuovo**.
 | `network` | `backcord.http` solo verso i siti elencati in `domains` |
 | `full_access` | `backcord.fs`, `backcord.http`, `backcord.run`, `require` |
 
+I plugin girano solo nella finestra principale: con una chat aperta in una
+finestra sua rispondono una volta sola, e i comandi scritti lì passano alla
+principale.
+
 Senza il permesso giusto la funzione dà errore. `full_access` dà al
 plugin accesso a file, programmi e internet: accendi solo plugin di cui
 ti fidi.

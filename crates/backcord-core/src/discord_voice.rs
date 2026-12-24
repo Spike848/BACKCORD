@@ -981,13 +981,23 @@ pub(crate) async fn call(
                     return Ok(());
                 }
                 // Used once the call connects.
-                Some(Command::Microphone(id)) => state.microphone = Some(id),
+                Some(Command::Microphone(id)) => {
+                    state.microphone = Some(id.clone());
+                    Chosen::change(remembered, |kept| kept.microphone = Some(id));
+                }
                 Some(Command::Speaker(id)) => {
-                    state.speaker = Some(id);
+                    state.speaker = Some(id.clone());
+                    Chosen::change(remembered, |kept| kept.speaker = Some(id));
                     speakers_opening = open_discord_speakers(state, &played);
                 }
-                Some(Command::Camera(id)) => state.camera = Some(id),
-                Some(Command::CameraQuality(quality)) => state.camera_quality = quality,
+                Some(Command::Camera(id)) => {
+                    state.camera = Some(id.clone());
+                    Chosen::change(remembered, |kept| kept.camera = Some(id));
+                }
+                Some(Command::CameraQuality(quality)) => {
+                    state.camera_quality = quality;
+                    Chosen::change(remembered, |kept| kept.camera_quality = quality);
+                }
                 Some(Command::Devices) => { let _ = devices(state); }
                 // As the call then starts.
                 Some(command @ (Command::Mute(_) | Command::Deafen(_) | Command::DeafenUnmuted)) => {
@@ -1123,7 +1133,6 @@ pub(crate) async fn call(
         let mut speakers_retry: Option<tokio::time::Instant> = None;
         // Said once, not at each try.
         let mut no_speakers_said = false;
-        Chosen::write(remembered, state);
         state.can_film = cfg!(any(target_os = "linux", windows));
         state.phase = Phase::Connected;
         noted(Kind::Network, "voice_connection_success", &[("endpoint", server.endpoint.clone())]);
@@ -1594,16 +1603,16 @@ pub(crate) async fn call(
                         }
                         Some(Command::Devices) => { let _ = devices(state); }
                         Some(Command::Microphone(id)) => {
-                            state.microphone = Some(id);
-                            Chosen::write(remembered, state);
+                            state.microphone = Some(id.clone());
+                            Chosen::change(remembered, |kept| kept.microphone = Some(id));
                             if capture.take().is_some() || microphone_opening.is_some() {
                                 switching_microphone = true;
                                 microphone_opening = open_discord_microphone(state, &reverse, &microphone, &track, &microphone_thread);
                             }
                         }
                         Some(Command::Speaker(id)) => {
-                            state.speaker = Some(id);
-                            Chosen::write(remembered, state);
+                            state.speaker = Some(id.clone());
+                            Chosen::change(remembered, |kept| kept.speaker = Some(id));
                             // The old speakers are gone: the mix stops sending to them.
                             speakers = None;
                             hearing.set_output(None);
@@ -1617,8 +1626,8 @@ pub(crate) async fn call(
                             if let Some(filming) = &mut filming {
                                 opening = Some(Box::pin(filming.open(Some(&id))));
                             }
-                            state.camera = Some(id);
-                            Chosen::write(remembered, state);
+                            state.camera = Some(id.clone());
+                            Chosen::change(remembered, |kept| kept.camera = Some(id));
                         }
                         Some(Command::Video(true)) => {
                             noted(Kind::Event, "camera_toggled", &[("on", "true".to_owned())]);
@@ -1632,7 +1641,7 @@ pub(crate) async fn call(
                         // Filming, the camera opens again at the new size.
                         Some(Command::CameraQuality(quality)) => {
                             state.camera_quality = quality;
-                            Chosen::write(remembered, state);
+                            Chosen::change(remembered, |kept| kept.camera_quality = quality);
                             if let Some(going) = &mut filming {
                                 opening = Some(Box::pin(going.requality(&mut call, quality, state.camera.as_deref())));
                             }
@@ -1649,7 +1658,7 @@ pub(crate) async fn call(
                         Some(Command::GoLive(quality, notify)) => {
                             if share.is_none() {
                                 state.quality = quality;
-                                Chosen::write(remembered, state);
+                                Chosen::change(remembered, |kept| kept.quality = quality);
                                 match Share::start(state, quality, notify, false) {
                                     Ok(started) => {
                                         share = Some(started);
@@ -1683,7 +1692,7 @@ pub(crate) async fn call(
                         }
                         Some(Command::StreamQuality(quality)) => {
                             state.quality = quality;
-                            Chosen::write(remembered, state);
+                            Chosen::change(remembered, |kept| kept.quality = quality);
                             if let Some(going) = share.as_mut()
                                 && let Err(error) = going.worker.quality(quality)
                             {

@@ -257,7 +257,10 @@ first, then the role whole, as Discord's client does; opening another role
 or leaving Roles with changes shakes the bar. Create Role, Duplicate Role,
 Delete (after "Delete Role"), Add Members and Remove go at once. A copy is
 named "{name} copy", as Discord names it, takes the role as its draft
-stands, and goes just below it. Created and copied roles open.
+stands, and goes just below it. Created and copied roles open. Discord
+refuses a copy the permissions this account lacks: the copy then stays
+without its settings, and the page says so; one it won't move stays where
+it was made.
 GUILD_ROLE_CREATE, GUILD_ROLE_UPDATE and GUILD_ROLE_DELETE reach the open
 page: a role changed elsewhere shows unless the draft changed the same
 field, and one deleted elsewhere closes if it was open.

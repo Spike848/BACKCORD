@@ -504,7 +504,8 @@ impl App {
         backcord_core::extras::set_split_files(layout.prefs.split_files.unwrap_or(false));
         backcord_core::extras::set_message_preview(layout.prefs.message_preview.unwrap_or(true));
         backcord_core::extras::set_voice_narrator(layout.prefs.voice_narrator.unwrap_or(false));
-        backcord_core::plugins::start(client.root().to_owned());
+        crate::chatwin::start_plugins(client.root());
+        backcord_core::extras::hand_timed(crate::chatwin::hand_timed);
         backcord_core::extras::set_voice_stats(layout.prefs.voice_stats.unwrap_or(false));
         backcord_core::extras::set_auto_zip(
             layout.prefs.auto_zip.unwrap_or(false),

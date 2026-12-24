@@ -1066,10 +1066,47 @@ pub fn timed_messages() -> Option<u64> {
     Some(TIMED_AFTER.load()).filter(|after| *after > 0)
 }
 
+/// What a chat window asks the main one of Timed Messages, whose queue
+/// it is: the message about to come in `channel` goes, or wasn't sent.
+#[cfg(feature = "discord")]
+#[derive(Clone, Copy, Debug)]
+pub enum TimedAsk<'a> {
+    Arm {
+        channel: &'a str,
+        after_ms: u64,
+        held: std::time::Duration,
+    },
+    Disarm {
+        channel: &'a str,
+    },
+}
+
+/// Who may take what's asked of Timed Messages in place of this process.
+#[cfg(feature = "discord")]
+static TIMED_ELSEWHERE: std::sync::OnceLock<fn(TimedAsk<'_>) -> bool> = std::sync::OnceLock::new();
+
+/// Has `take` asked first of each arming: true when another process has it.
+#[cfg(feature = "discord")]
+pub fn hand_timed(take: fn(TimedAsk<'_>) -> bool) {
+    TIMED_ELSEWHERE.set(take).ok();
+}
+
+#[cfg(feature = "discord")]
+fn timed_elsewhere(ask: TimedAsk<'_>) -> bool {
+    TIMED_ELSEWHERE.get().is_some_and(|take| take(ask))
+}
+
 /// Timed Messages: the next message this account sends in Discord's
 /// `channel` is deleted `after_ms` after it's sent.
 #[cfg(feature = "discord")]
 pub fn arm_timed(channel: &str, after_ms: u64, held: std::time::Duration) {
+    if timed_elsewhere(TimedAsk::Arm {
+        channel,
+        after_ms,
+        held,
+    }) {
+        return;
+    }
     backcord_discord::service::arm_timed(channel, after_ms, held);
 }
 
@@ -1077,7 +1114,9 @@ pub fn arm_timed(channel: &str, after_ms: u64, held: std::time::Duration) {
 /// message isn't deleted in its place.
 #[cfg(feature = "discord")]
 pub fn disarm_timed(room: &str) {
-    if let Some((_, channel)) = crate::discord::parse_room(room) {
+    if let Some((_, channel)) = crate::discord::parse_room(room)
+        && !timed_elsewhere(TimedAsk::Disarm { channel })
+    {
         backcord_discord::service::disarm_timed(channel);
     }
 }

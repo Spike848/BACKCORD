@@ -2452,7 +2452,8 @@ message's Delete; one Discord no longer has is as good as deleted. A delete
 that fails is tried again a minute later, and given up after the third
 time. The queue goes to disk as it changes, `discord-auto-delete.json`,
 encrypted for the login as the account is, so the messages due while
-BACKCORD was closed go as it next starts. The queue is one account's: on a
+BACKCORD was closed go as it next starts. A [chat window](../client/chatwin.md)
+queues and deletes nothing: the main window does. The queue is one account's: on a
 switch, what isn't on disk yet goes with that account's files and waits for
 it. Turning Auto Delete off forgets
 the queue: the messages still waiting stay, those due and not yet asked for

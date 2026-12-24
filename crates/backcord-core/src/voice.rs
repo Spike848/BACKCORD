@@ -1189,6 +1189,8 @@ async fn worker(
     while let Some(command) = commands.recv().await {
         match command {
             Command::Join(id) => {
+                // Chosen in another window since, the call uses them here too.
+                Chosen::refresh(remembered.as_deref(), &mut state);
                 state.error = None;
                 state.room = Some(id.clone());
                 state.name.clear();
@@ -1217,25 +1219,25 @@ async fn worker(
                 Err(error) => state.error = Some(error.to_string()),
             },
             Command::Microphone(id) => {
-                state.microphone = Some(id);
-                Chosen::write(remembered.as_deref(), &state);
+                state.microphone = Some(id.clone());
+                Chosen::change(remembered.as_deref(), |kept| kept.microphone = Some(id));
             }
             Command::Speaker(id) => {
-                state.speaker = Some(id);
-                Chosen::write(remembered.as_deref(), &state);
+                state.speaker = Some(id.clone());
+                Chosen::change(remembered.as_deref(), |kept| kept.speaker = Some(id));
             }
             Command::Camera(id) => {
-                state.camera = Some(id);
-                Chosen::write(remembered.as_deref(), &state);
+                state.camera = Some(id.clone());
+                Chosen::change(remembered.as_deref(), |kept| kept.camera = Some(id));
             }
             Command::CameraQuality(quality) => {
                 state.camera_quality = quality;
-                Chosen::write(remembered.as_deref(), &state);
+                Chosen::change(remembered.as_deref(), |kept| kept.camera_quality = quality);
             }
             // Kept for the next stream, out of a call too.
             Command::StreamQuality(quality) => {
                 state.quality = quality;
-                Chosen::write(remembered.as_deref(), &state);
+                Chosen::change(remembered.as_deref(), |kept| kept.quality = quality);
             }
             #[cfg(feature = "matrix")]
             Command::LeaveStale => crate::matrix_voice::leave_stale(&calls.session).await,
@@ -1305,14 +1307,14 @@ pub const DEVICES: &str = "devices.json";
 /// other local files.
 #[derive(Default, serde::Deserialize, serde::Serialize)]
 pub(crate) struct Chosen {
-    microphone: Option<String>,
-    speaker: Option<String>,
+    pub(crate) microphone: Option<String>,
+    pub(crate) speaker: Option<String>,
     #[serde(default)]
-    camera: Option<String>,
+    pub(crate) camera: Option<String>,
     #[serde(default)]
-    quality: StreamQuality,
+    pub(crate) quality: StreamQuality,
     #[serde(default)]
-    camera_quality: CameraQuality,
+    pub(crate) camera_quality: CameraQuality,
 }
 
 impl Chosen {
@@ -1320,15 +1322,30 @@ impl Chosen {
         backcord_discord::kept_file::read(path)
     }
 
-    pub(crate) fn write(path: Option<&Path>, state: &State) {
+    /// Puts in `state` what `path` keeps now, which a chat window or the
+    /// main one may have changed since this one read it. Without a file that
+    /// reads, what `state` has stays.
+    pub(crate) fn refresh(path: Option<&Path>, state: &mut State) {
         let Some(path) = path else { return };
-        let chosen = Self {
-            microphone: state.microphone.clone(),
-            speaker: state.speaker.clone(),
-            camera: state.camera.clone(),
-            quality: state.quality,
-            camera_quality: state.camera_quality,
-        };
+        if let Ok(Some(bytes)) = backcord_discord::kept_file::bytes(path)
+            && let Ok(kept) = serde_json::from_slice::<Self>(&bytes)
+        {
+            state.microphone = kept.microphone;
+            state.speaker = kept.speaker;
+            state.camera = kept.camera;
+            state.quality = kept.quality;
+            state.camera_quality = kept.camera_quality;
+        }
+    }
+
+    /// Changes in the file at `path` only what `set` does: the rest stays as
+    /// it's there, which another window may have changed. Written whole from
+    /// one window's state, a call in a chat window put the old microphone
+    /// back.
+    pub(crate) fn change(path: Option<&Path>, set: impl FnOnce(&mut Self)) {
+        let Some(path) = path else { return };
+        let mut chosen = Self::read(path);
+        set(&mut chosen);
         // Written beside it, then over it, so a crash or a power cut
         // mid-write leaves the old choices whole: written in place, a short
         // file read as none, and every device went back to the default.
@@ -1545,7 +1562,13 @@ mod tests {
             },
             ..Default::default()
         };
-        Chosen::write(Some(&path), &state);
+        Chosen::change(Some(&path), |kept| {
+            kept.microphone.clone_from(&state.microphone);
+            kept.speaker.clone_from(&state.speaker);
+            kept.camera.clone_from(&state.camera);
+            kept.quality = state.quality;
+            kept.camera_quality = state.camera_quality;
+        });
         assert!(
             !path.with_extension("json.tmp").exists(),
             "written beside, then moved over"
@@ -1577,5 +1600,36 @@ mod tests {
         assert!(Chosen::read(&path).quality.cursor);
         std::fs::write(&path, b"not json").unwrap();
         assert!(Chosen::read(&path).speaker.is_none());
+    }
+
+    /// A chat window that opened before the microphone was changed called
+    /// with the old one, and wrote it back for the next start.
+    #[test]
+    fn a_device_chosen_in_another_window_is_used_and_stays() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(DEVICES);
+        let mut chat = State {
+            microphone: Some("old".into()),
+            speaker: Some("headset".into()),
+            ..Default::default()
+        };
+        Chosen::refresh(Some(&path), &mut chat);
+        assert_eq!(chat.microphone.as_deref(), Some("old"), "nothing kept yet");
+        // The main window's choices, then the chat window's camera.
+        Chosen::change(Some(&path), |kept| {
+            kept.microphone = Some("new".into());
+            kept.speaker = Some("headset".into());
+        });
+        Chosen::change(Some(&path), |kept| kept.camera = Some("webcam".into()));
+        let kept = Chosen::read(&path);
+        assert_eq!(kept.microphone.as_deref(), Some("new"));
+        assert_eq!(kept.camera.as_deref(), Some("webcam"));
+        Chosen::refresh(Some(&path), &mut chat);
+        assert_eq!(chat.microphone.as_deref(), Some("new"), "the call's");
+        assert_eq!(chat.speaker.as_deref(), Some("headset"));
+        // One that doesn't read leaves the call's devices as they are.
+        std::fs::write(&path, b"not json").unwrap();
+        Chosen::refresh(Some(&path), &mut chat);
+        assert_eq!(chat.microphone.as_deref(), Some("new"));
     }
 }

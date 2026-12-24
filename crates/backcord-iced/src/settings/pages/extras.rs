@@ -2818,6 +2818,16 @@ impl<'a> Page<'a> {
         let tr = backcord_iced_kit::i18n::tr;
         let t = backcord_iced_kit::i18n::t;
         let settings = |event| Some(Message::Settings(event));
+        // They run in the main window alone (`chatwin::start_plugins`).
+        if crate::chatwin::is_child() {
+            return vec![
+                form::title(theme, tr("Custom Plugins")),
+                form::note(
+                    theme,
+                    tr("Custom plugins are in BACKCORD's main window: turn them on and off there."),
+                ),
+            ];
+        }
         let mut parts: Vec<Element<'a, Message>> = vec![
             form::title(theme, tr("Custom Plugins")),
             form::note(

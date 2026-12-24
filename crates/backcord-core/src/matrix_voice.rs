@@ -333,7 +333,6 @@ async fn connected(
         if let Some(id) = &state.speaker && let Err(error) = use_speakers(&audio, id) {
             tracing::warn!(%error, "using the default speakers");
         }
-        Chosen::write(remembered, state);
         let mut microphone: Option<LocalAudioTrack> = None;
         let mut roster = call.subscribe_participants();
         let mut events = call.subscribe_call_events();
@@ -491,7 +490,7 @@ async fn connected(
                     }
                     Some(Command::Microphone(id)) => {
                         match use_microphone(&audio, &id) {
-                            Ok(()) => { state.microphone = Some(id); state.error = None; Chosen::write(remembered, state); },
+                            Ok(()) => { state.microphone = Some(id.clone()); state.error = None; Chosen::change(remembered, |kept| kept.microphone = Some(id)); },
                             Err(_) => {
                                 set_muted(&call, &audio, &mut microphone, true).await?;
                                 state.muted = true;
@@ -501,7 +500,7 @@ async fn connected(
                     }
                     Some(Command::Speaker(id)) => {
                         match use_speakers(&audio, &id) {
-                            Ok(()) => { state.speaker = Some(id); state.error = None; Chosen::write(remembered, state); },
+                            Ok(()) => { state.speaker = Some(id.clone()); state.error = None; Chosen::change(remembered, |kept| kept.speaker = Some(id)); },
                             Err(_) => state.error = Some("Could not switch speakers. Refresh devices and choose another.".into()),
                         }
                     }
@@ -509,13 +508,13 @@ async fn connected(
                         if state.camera_phase != CameraPhase::Off && let Some(filming) = &mut filming {
                             opening = Some(Box::pin(filming.open(Some(&id), state.camera_quality)));
                         }
-                        state.camera = Some(id);
-                        Chosen::write(remembered, state);
+                        state.camera = Some(id.clone());
+                        Chosen::change(remembered, |kept| kept.camera = Some(id));
                     }
                     // Filming, the camera opens again at the new size.
                     Some(Command::CameraQuality(quality)) => {
                         state.camera_quality = quality;
-                        Chosen::write(remembered, state);
+                        Chosen::change(remembered, |kept| kept.camera_quality = quality);
                         if state.camera_phase != CameraPhase::Off && let Some(filming) = &mut filming {
                             opening = Some(Box::pin(filming.open(state.camera.as_deref(), quality)));
                         }
@@ -546,7 +545,7 @@ async fn connected(
                     // Kept for the next Discord stream.
                     Some(Command::StreamQuality(quality)) => {
                         state.quality = quality;
-                        Chosen::write(remembered, state);
+                        Chosen::change(remembered, |kept| kept.quality = quality);
                     }
                     Some(Command::StopLive | Command::BlurStream(_) | Command::ReceiveLimit(_) | Command::SwitchLive | Command::Watch(_) | Command::StopWatching(_) | Command::Soundboard(_) | Command::PreviewSound(_) | Command::FavoriteSound(..) | Command::React(_) | Command::LeaveStale | Command::Announce | Command::Clip(_) | Command::ClipLength(_)) => {}
                 },

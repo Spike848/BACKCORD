@@ -1369,6 +1369,20 @@ fn a_refused_change_to_a_roles_members_is_undone() {
     assert_eq!(stands(&app).1, 3);
     app.apply(refused("4", true));
     assert_eq!(stands(&app), before);
+
+    // Another change brought the page anew before Discord refused.
+    app.dispatch(Action::Roles(RoleInput::RemoveMember("2".into())));
+    role_action(app.dispatch(Action::Roles(RoleInput::Confirm)));
+    app.dispatch(Action::Roles(RoleInput::Create));
+    let mut anew = roles();
+    anew.roles[2].members = 2;
+    app.apply(Event::ServerSettingsSaved {
+        server: "discord:10".into(),
+        result: Ok(ServerSettingsPage::Roles(anew)),
+    });
+    assert_eq!(stands(&app), (vec!["3".to_owned()], 2));
+    app.apply(refused("2", false));
+    assert_eq!(stands(&app), before, "listed again, counted once");
 }
 
 /// A role Discord made opens though the list after it never came.

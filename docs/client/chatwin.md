@@ -49,8 +49,8 @@ It differs from the main window in what `chatwin.rs` changes at its start:
   plug-ins, Custom Activity, Music Rich Presence, the status cycler, Auto
   Bump, Fake Typing, Questify, BadgeFarmer, scheduled messages, reminders,
   Message Logger's log and ghost pings, Media Only and Text Only,
-  Relationship Notifier, Name History, Presence Lab, Send Trail,
-  Mutual Scanner, Saved Groups, Stalking, Streaks and I Remember You are off in it: they stay the main window's, so nothing runs twice. What
+  Relationship Notifier, Name History, Presence Lab, Send Trail, the custom
+  plug-ins, Auto Delete's queue, Mutual Scanner, Saved Groups, Stalking, Streaks and I Remember You are off in it: they stay the main window's, so nothing runs twice. What
   changes how a message is written or sent (Silent Typing, signatures,
   text replacement and the like) stays as set.
 
@@ -88,6 +88,8 @@ its standard output:
   Characters, Clean Delete, OPSEC and the like. A `secret` or `guards` line
   a chat window can't read closes it, and one the main window can't write
   ends it, rather than have it send in the clear;
+- `commands`, with their names as JSON, says which commands the custom
+  plug-ins have, as the window opens and as they change;
 - `close` ends it: the main window is on another Discord account now
   (`chatwin::close_others`), and the chat window is the one's before. What
   it was sending goes first, as when BACKCORD quits. The list of windows open
@@ -100,7 +102,22 @@ its standard output:
 - the window writes `focus 1` or `focus 0` as it comes to the front or
   leaves it. While a conversation's chat window is in front, its messages
   neither sound nor notify in the main window (`chatwin::hushes`); calls
-  still ring.
+  still ring;
+- the window writes `ask`, a word made for it as it was started and a line of
+  JSON (`chatwin::Ask`) for what only the main window does: a custom
+  plug-in's command typed here (`Command`), and a timed message about to be
+  sent or not sent after all (`Timed`, `Untimed`). A line without the word,
+  past 64 KB, or with anything but a channel's id and a time Timed Messages
+  offers, does nothing.
+
+The custom plug-ins run, and the messages of Auto Delete and Timed Messages
+wait and go, in the main window alone; a chat window never reads or writes
+their files. A timed message sent here goes in its time with this window
+closed. What a chat window announced and hadn't sent as it ended is forgotten
+two seconds later, so no other message goes in its place. If the main window
+ends first, the chat windows end too: the messages already queued are in
+`discord-auto-delete.json` for the next start, and one sent in the moment
+between isn't deleted.
 
 `chatwin.json` also lists the windows open (`open`). A window closed by its
 own close button leaves the list; one that ends with BACKCORD stays in it.

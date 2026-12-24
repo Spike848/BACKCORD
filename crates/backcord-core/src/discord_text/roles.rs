@@ -234,7 +234,11 @@ pub(super) fn command(
                     Ok(Listed::All(page)) => Ok(page),
                     Err(error) => {
                         tracing::warn!(error = format!("{error:#}"), "could not change roles");
-                        Err(format!("That didn't work: {error}"))
+                        Err(if error.is::<BareCopy>() {
+                            error.to_string()
+                        } else {
+                            format!("That didn't work: {error}")
+                        })
                     }
                 };
                 let _ = events.send(Event::ServerSettingsSaved { server, result });
@@ -243,6 +247,20 @@ pub(super) fn command(
     }
     None
 }
+
+/// Discord made a role's copy but refused its settings, as when the role has
+/// a permission this account lacks: said as such, since told that nothing
+/// was copied, somebody would copy it again.
+#[derive(Debug)]
+struct BareCopy(String);
+
+impl std::fmt::Display for BareCopy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for BareCopy {}
 
 /// Makes, copies or deletes a role, as Discord's client does, then gives
 /// the page as it stands, opening the role made; or only that role, when
@@ -290,7 +308,12 @@ async fn act(
             };
             discord
                 .stepping_up(|| discord.save_roles(guild, &[], Some((&copy.id, &body))))
-                .await?;
+                .await
+                .map_err(|error| {
+                    BareCopy(format!(
+                        "The role was copied, but without its permissions and other settings: {error}"
+                    ))
+                })?;
             // Just below the role it copies, as Discord's client puts it;
             // only the places that change go, so roles above this
             // account's stay out of it.
@@ -317,9 +340,16 @@ async fn act(
             order.insert(below, &copy.id);
             let positions = role_moves(&before, &order);
             if !positions.is_empty() {
-                discord
+                let moved = discord
                     .stepping_up(|| discord.save_roles(guild, &positions, None))
-                    .await?;
+                    .await;
+                // The copy is whole all the same, where Discord made it.
+                if let Err(error) = moved {
+                    tracing::info!(
+                        error = format!("{error:#}"),
+                        "could not move a copied role below its own"
+                    );
+                }
             }
             Some(copy)
         }

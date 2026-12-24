@@ -1150,12 +1150,22 @@ pub(crate) fn send(app: &mut App) -> Task<Message> {
     if app.client.state().selected.is_none() {
         return Task::none();
     }
-    // A custom plug-in's command runs here and goes nowhere.
+    // A custom plug-in's command runs here, or from a chat window in the
+    // main one, and goes nowhere.
     let typed = app.composer.draft.text();
     if typed.starts_with('/')
         && let Some(room) = app.client.state().selected.clone()
-        && backcord_core::plugins::run_command(&typed, &room)
+        && let Some(ran) = crate::chatwin::run_command(&typed, &room)
     {
+        if !ran {
+            app.client.app.state.notice = Some(
+                backcord_iced_kit::i18n::tr(
+                    "BACKCORD's main window couldn't be asked to run that command.",
+                )
+                .to_owned(),
+            );
+            return app.sync();
+        }
         app.composer.draft.reset("");
         app.client.dispatch(Action::SetDraft(String::new()));
         app.composer.suggest.clear(&mut app.client);

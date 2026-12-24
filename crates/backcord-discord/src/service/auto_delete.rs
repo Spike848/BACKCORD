@@ -40,30 +40,69 @@ static WAKE: Notify = Notify::const_new();
 
 /// Timed Messages: the next message this account sends in a channel goes
 /// this long after it's sent: (channel, after, until when the arming holds),
-/// in ms.
-static ARMED: Mutex<Vec<(String, u64, u64)>> = Mutex::new(Vec::new());
+/// in ms, and which window armed it ([`HERE`], or a chat window's number).
+static ARMED: Mutex<Vec<(String, u64, u64, u64)>> = Mutex::new(Vec::new());
+/// The window this BACKCORD is, in [`ARMED`].
+const HERE: u64 = 0;
 /// How long an armed channel waits for its message.
 const ARMED_FOR_MS: u64 = 120_000;
 
 /// Timed Messages: the next message this account sends in `channel` is
 /// deleted `after_ms` after it's sent, whether Auto Delete is on or not.
 pub fn arm_timed(channel: &str, after_ms: u64, held: std::time::Duration) {
+    arm_timed_for(HERE, channel, after_ms, held);
+}
+
+/// [`arm_timed`] for the chat window numbered `window`, not 0, which
+/// deletes nothing itself.
+pub fn arm_timed_for(window: u64, channel: &str, after_ms: u64, held: std::time::Duration) {
     let until = super::now_ms()
         .saturating_add(held.as_millis() as u64)
         .saturating_add(ARMED_FOR_MS);
     ARMED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .push((channel.to_owned(), after_ms, until));
+        .push((channel.to_owned(), after_ms, until, window));
 }
 
 /// Timed Messages: `channel`'s armed message wasn't sent.
 pub fn disarm_timed(channel: &str) {
+    disarm_timed_for(HERE, Some(channel));
+}
+
+/// [`disarm_timed`] for the chat window numbered `window`; with no channel,
+/// all it armed: it ended, and what it hadn't sent never comes.
+pub fn disarm_timed_for(window: u64, channel: Option<&str>) {
     ARMED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .retain(|(armed, ..)| armed != channel);
+        .retain(|(armed, _, _, by)| {
+            *by != window || channel.is_some_and(|channel| armed != channel)
+        });
 }
+
+#[cfg(test)]
+thread_local! {
+    /// Makes this test's thread a chat window.
+    static AS_CHAT_WINDOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether this BACKCORD is a chat window (`chatwin::ROOM` in
+/// backcord-iced). The queue and its file are the main window's: a chat
+/// window went on deleting once Auto Delete was turned off there, and the
+/// two wrote over each other's queue.
+fn chat_window() -> bool {
+    #[cfg(test)]
+    if AS_CHAT_WINDOW.get() {
+        return true;
+    }
+    *CHAT_WINDOW
+}
+
+/// What the environment says of it, asked once.
+static CHAT_WINDOW: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+    std::env::var_os("BACKCORD_CHAT_WINDOW").is_some_and(|room| !room.is_empty())
+});
 
 /// The arming of the channel a message of this account came in, taken.
 fn take_armed(data: &Value, me: &str, now: u64) -> Option<u64> {
@@ -74,7 +113,7 @@ fn take_armed(data: &Value, me: &str, now: u64) -> Option<u64> {
     let mut armed = ARMED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    armed.retain(|(_, _, until)| *until > now);
+    armed.retain(|(_, _, until, _)| *until > now);
     let at = armed.iter().position(|(armed, ..)| armed == channel)?;
     Some(armed.remove(at).1)
 }
@@ -222,6 +261,9 @@ fn still_goes(waiting: &Waiting, on: bool, since: u64) -> bool {
 
 /// Takes in a MESSAGE_CREATE, as the session sees it.
 pub(super) fn note(data: &Value, me: &str) {
+    if chat_window() {
+        return;
+    }
     // Another account's session than the queue's, ending late.
     if queue()
         .account
@@ -264,6 +306,9 @@ pub(super) fn take_due(waiting: &mut Vec<Waiting>, now: u64) -> Vec<Waiting> {
 /// of the account before, switched away from, go back to its own files: they
 /// wait for it, rather than being asked of Discord as this one's.
 pub(super) async fn run(api: Arc<Api>) {
+    if chat_window() {
+        return;
+    }
     let owner = Owner::now();
     let account = crate::token::account_id(&api.login());
     let (run, left, switched) = {
@@ -468,6 +513,46 @@ mod tests {
             None,
             "its message never came"
         );
+    }
+
+    /// A chat window queued this account's messages too, by the settings it
+    /// opened with.
+    #[test]
+    fn a_chat_window_queues_nothing() {
+        let sent =
+            json!({"id": "970041", "channel_id": "970040", "author": {"id": "1"}, "type": 0});
+        // Held long, as another test asks what's armed hours from now.
+        arm_timed("970040", 600_000, std::time::Duration::from_secs(604_800));
+        AS_CHAT_WINDOW.set(true);
+        note(&sent, "1");
+        AS_CHAT_WINDOW.set(false);
+        assert!(
+            queue()
+                .waiting
+                .iter()
+                .all(|known| known.message != "970041"),
+            "the main window's to delete"
+        );
+        // Not even looked at: the arming is there still.
+        let now = super::super::now_ms();
+        assert_eq!(take_armed(&sent, "1", now), Some(600_000));
+    }
+
+    /// What a chat window armed and never sent mustn't take the next message
+    /// there, nor its end what another window armed.
+    #[test]
+    fn a_chat_windows_armings_go_with_it() {
+        let sent = json!({"channel_id": "970050", "author": {"id": "1"}});
+        let now = super::super::now_ms();
+        let held = std::time::Duration::from_secs(604_800);
+        arm_timed_for(97, "970050", 5_000, held);
+        disarm_timed("970050");
+        assert_eq!(take_armed(&sent, "1", now), Some(5_000), "not this one's");
+        arm_timed_for(97, "970050", 5_000, held);
+        arm_timed("970050", 9_000, held);
+        disarm_timed_for(97, None);
+        assert_eq!(take_armed(&sent, "1", now), Some(9_000));
+        assert_eq!(take_armed(&sent, "1", now), None);
     }
 
     #[test]

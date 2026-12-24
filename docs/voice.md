@@ -34,7 +34,9 @@ channel selected shows it without joining.
 The native LiveKit audio engine captures and plays audio through system
 devices. Settings › Voice & Video selects the microphone and speakers too.
 BACKCORD remembers the choice in `devices.json` in its data folder; it never
-leaves the machine. A remembered device that is unplugged gives way to the
+leaves the machine. Each choice changes that one alone in the file, which is
+read again as a call is joined, so a chat window calls with the devices
+chosen in the main one. A remembered device that is unplugged gives way to the
 system default until it returns. A device plugged in while BACKCORD runs is
 offered to switch to (see [Devices plugged in](#devices-plugged-in)). No microphone track is created until Unmute. Leaving releases the
 audio handle, and restarting BACKCORD requires joining again. Preview calls are

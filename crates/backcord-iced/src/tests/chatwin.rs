@@ -431,8 +431,11 @@ fn a_chat_window_shows_its_conversation_alone_and_keeps_its_own_place() {
         }),
     );
     let before = std::fs::read(folder.path().join("layout.json")).expect("the layout");
+    let started = chatwin::PLUGINS_STARTED.get();
+    assert!(started > 0, "the main window's custom plug-ins");
     chatwin::set_child(Some(&room));
     let mut app = start(&folder, true);
+    assert_eq!(chatwin::PLUGINS_STARTED.get(), started, "not run here too");
     assert!(chatwin::is_child());
     assert!(!chatwin::on(&app.layout.prefs), "it opens no windows");
     assert_eq!(app.layout.prefs.auto_bump, Some(false), "nor bumps");

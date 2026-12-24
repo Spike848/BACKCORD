@@ -432,6 +432,7 @@ impl Application {
                         role: role.clone(),
                         members: vec![member.id.clone()],
                         taken: Some(taken),
+                        counted: true,
                     });
                     return action(RoleAction::RemoveMember {
                         role,
@@ -501,6 +502,7 @@ impl Application {
                     role: role.clone(),
                     members: members.clone(),
                     taken: None,
+                    counted: true,
                 });
                 return action(RoleAction::AddMembers { role, members });
             }

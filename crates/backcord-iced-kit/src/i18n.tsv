@@ -4263,6 +4263,7 @@ could not open the microphone	impossibile aprire il microfono
 the microphone stopped	il microfono si è fermato
 Discord didn't send the audit log: {}	Discord non ha inviato il registro attività: {}
 That didn't work: {}	Non ha funzionato: {}
+The role was copied, but without its permissions and other settings: {}	Il ruolo è stato copiato, ma senza i permessi e le altre impostazioni: {}
 Couldn't revoke the invite: {}	Impossibile revocare l'invito: {}
 Couldn't save the security actions: {}	Impossibile salvare le azioni di sicurezza: {}
 Discord didn't send the invites: {}	Discord non ha inviato gli inviti: {}
@@ -12376,6 +12377,8 @@ Not sent: this chat's messages go encrypted now, and this one was written before
 Encrypted, this message is too long for Discord. Send it again in shorter parts.	Cifrato, questo messaggio è troppo lungo per Discord. Invialo di nuovo in parti più corte.
 Not sent: this chat's messages go encrypted, and only BACKCORD's window can encrypt them. Write it there.	Non inviato: i messaggi di questa chat vanno cifrati, e solo la finestra di BACKCORD può cifrarli. Scrivilo lì.
 Set encryption passwords in BACKCORD's main window.	Imposta le password di cifratura nella finestra principale di BACKCORD.
+BACKCORD's main window couldn't be asked to run that command.	Impossibile chiedere alla finestra principale di BACKCORD di eseguire quel comando.
+Custom plugins are in BACKCORD's main window: turn them on and off there.	I plugin personali sono nella finestra principale di BACKCORD: accendili e spegnili lì.
 A message with a harmful link was blocked	Un messaggio con un link dannoso è stato bloccato
 Default Discord themes	Temi predefiniti di Discord
 The looks Discord itself comes with.	Gli aspetti che Discord ha di suo.

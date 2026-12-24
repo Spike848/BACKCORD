@@ -1755,6 +1755,84 @@ async fn the_sticker_picker_lists_the_servers_own_stickers() {
     );
 }
 
+/// A role copied without all Discord was asked for is said to be there: told
+/// that it didn't work, somebody would copy it again.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_role_copied_in_part_is_said_to_be_there() {
+    use crate::chat::{RoleAction, RoleChange, ServerSettingsPage};
+    const CREW: &str = "1400000000000000112";
+    const LEADS: &str = "1400000000000000113";
+    let discord = fake_discord().await;
+    let copied = async |role: &str, name: &str, permissions: u64| {
+        let (done, _finished) = tokio::sync::mpsc::unbounded_channel();
+        let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let mut channels = Channels::default();
+        let role = RoleChange {
+            id: role.into(),
+            name: name.into(),
+            permissions,
+            color: 0,
+            secondary_color: None,
+            tertiary_color: None,
+            hoist: false,
+            mentionable: false,
+            icon: None,
+            unicode_emoji: None,
+        };
+        command(
+            Command::Discord(DiscordCommand::RoleAction {
+                server: discord::server_id(FAKE_GUILD),
+                action: RoleAction::Duplicate {
+                    role: Box::new(role),
+                    name: name.into(),
+                },
+            }),
+            Ok(&discord),
+            &mut channels,
+            &done,
+            &events,
+        );
+        let result = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Event::ServerSettingsSaved { result, .. } =
+                    received.recv().await.expect("it answers")
+                {
+                    break result;
+                }
+            }
+        })
+        .await
+        .expect("it ends");
+        // What Discord made, taken away again for the other tests.
+        let page = discord.roles_page(FAKE_GUILD).await.unwrap();
+        let made: Vec<_> = page
+            .roles
+            .into_iter()
+            .filter(|role| role.name == name)
+            .collect();
+        for role in &made {
+            discord.delete_role(FAKE_GUILD, &role.id).await.unwrap();
+        }
+        (result, made)
+    };
+
+    // Administrator isn't Alice's to give: the copy never gets it.
+    let (result, made) = copied(CREW, "Refused copy", 8).await;
+    let why = result.expect_err("its settings were refused");
+    assert!(why.starts_with("The role was copied, but without"), "{why}");
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].permissions, 0);
+
+    // Below Leads is above her: the copy stays where it was made, and opens.
+    let (result, made) = copied(LEADS, "Unmoved copy", 0).await;
+    assert_eq!(made.len(), 1);
+    let Ok(ServerSettingsPage::Roles(page)) = result else {
+        panic!("the roles");
+    };
+    assert_eq!(page.open.as_deref(), Some(made[0].id.as_str()));
+}
+
 /// Delete all DMs passes over a chat Discord refuses, and ends saying which.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]

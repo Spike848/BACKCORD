@@ -60,7 +60,10 @@ mod unnamed;
 mod voice_join;
 
 pub(crate) use auto_delete::Waiting as AutoDeleteWaiting;
-pub use auto_delete::{arm_timed, disarm_timed, set_auto_delete, set_edit_before_delete};
+pub use auto_delete::{
+    arm_timed, arm_timed_for, disarm_timed, disarm_timed_for, set_auto_delete,
+    set_edit_before_delete,
+};
 pub use client_state::ClientState;
 pub use keep_nick::set_keep_nickname;
 pub use new_servers::{NewServerSettings, set_new_server_settings};

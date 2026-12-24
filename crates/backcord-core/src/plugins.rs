@@ -309,6 +309,19 @@ pub fn rescan() {
     ask(Input::Rescan);
 }
 
+/// The names of the running plug-ins' commands, which a chat window hands
+/// the main one rather than send as text.
+pub fn commands() -> Vec<String> {
+    lock(&STATE).as_ref().map_or_else(Vec::new, |shared| {
+        shared
+            .plugins
+            .iter()
+            .filter(|plugin| plugin.running)
+            .flat_map(|plugin| plugin.commands.iter().map(|(name, _)| name.clone()))
+            .collect()
+    })
+}
+
 /// The plug-in that has this command, if one does.
 fn command_owner(name: &str) -> Option<String> {
     lock(&STATE).as_ref().and_then(|shared| {
