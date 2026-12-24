@@ -1,0 +1,56 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Prima di scrivere:** se qualcosa non va, riavvia BACKCORD con **Ctrl + R**. Spesso basta quello.
+  - type: dropdown
+    id: argomento
+    attributes:
+      label: "Di cosa si tratta?"
+      options:
+        - "Audio e microfono"
+        - "Chiamate e dirette"
+        - "Messaggi e server"
+        - "Plug-in"
+        - "Installazione e aggiornamenti"
+        - "Altro"
+    validations:
+      required: true
+  - type: textarea
+    id: domanda
+    attributes:
+      label: "La tua domanda"
+      description: "Cosa vuoi fare e cosa succede invece? Uno screenshot aiuta. Non incollare mai il tuo token."
+    validations:
+      required: true
+  - type: dropdown
+    id: riavvio
+    attributes:
+      label: "Hai riavviato con Ctrl + R?"
+      options:
+        - "Sì, ma non è cambiato nulla"
+        - "Sì, ma poi il problema torna"
+        - "No, la domanda non riguarda un problema"
+    validations:
+      required: true
+  - type: input
+    id: versione
+    attributes:
+      label: "Versione di BACKCORD"
+      placeholder: "1.9.7"
+    validations:
+      required: true
+  - type: input
+    id: sistema
+    attributes:
+      label: "Sistema operativo"
+      placeholder: "Windows 11"
+    validations:
+      required: true
+  - type: input
+    id: plugin
+    attributes:
+      label: "Plug-in attivi"
+      placeholder: "Quelli che potrebbero c'entrare"
+    validations:
+      required: false
