@@ -234,6 +234,7 @@ uncover it, by the filters of the conversation it's from
   `tiktok.com/player/v1/ID?autoplay=1`, `instagram.com/p|reel/ID/embed/`),
   with the site's own controls and sound, from the time the card's link,
   or a link to the same video in the message, gives (`t=`, `start=`).
+  A link the player follows opens in the browser, web pages only.
   With a proxy or tunnel on it loads through that, and a player that can't
   open doesn't hand the video to the browser ([Security](settings.md)).
   TikTok's player starts muted whatever its address says (its `player/v1`
@@ -592,8 +593,10 @@ unless chosen; `translate::LANGUAGES` lists sixteen). "Translating..."
 shows under the text until the answer comes, then the translation, as plain
 text, with "Translated from" the language found and Revert Translation,
 which the menu offers too and which takes it away. Translations are the
-window's own (`Timeline::translations`, by message) while BACKCORD runs. A
-failure says why under the message, with Dismiss: a key refused (DeepL's
+window's own (`Timeline::translations`, by message) while BACKCORD runs,
+each of the text it was asked for: once the message is edited the old one
+goes, the menu offers Translate again, and Auto Translate asks once for the
+new text. A failure says why under the message, with Dismiss: a key refused (DeepL's
 403, Google's "API key not valid"), a quota used up (DeepL's 456), too many
 requests (429), no answer, or what the service said.
 

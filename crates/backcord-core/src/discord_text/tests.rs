@@ -64,7 +64,7 @@ fn answers_discord_commands_while_discord_is_away() {
         DiscordCommand::AddFriend {
             username: "ann".into(),
         },
-        DiscordCommand::SetCustomStatus(None),
+        DiscordCommand::SetCustomStatus(None, crate::chat::StatusFrom::Mode),
         DiscordCommand::Profile {
             room: "discord:10:11".into(),
             user: "2".into(),
@@ -80,7 +80,7 @@ fn answers_discord_commands_while_discord_is_away() {
     ));
     assert!(matches!(
         received.try_recv(),
-        Ok(Event::CustomStatusSet(Err(error))) if error == why
+        Ok(Event::CustomStatusSet(crate::chat::StatusFrom::Mode, Err(error))) if error == why
     ));
     assert!(matches!(
         received.try_recv(),

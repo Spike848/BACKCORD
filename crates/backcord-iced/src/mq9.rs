@@ -66,6 +66,14 @@ pub struct Found {
     pub themes: Vec<(String, String)>,
 }
 
+/// What the file chosen held; none when the dialog was cancelled, which
+/// leaves what was found before.
+fn file_read(found: Option<Vec<Found>>) -> Message {
+    found.map_or(Message::Nothing, |found| {
+        Message::Mq9(Event::Scanned(found))
+    })
+}
+
 /// What Import from Other Mods found last, for its dialog.
 static FOUND: Mutex<Vec<Found>> = Mutex::new(Vec::new());
 
@@ -251,12 +259,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     .pick_file()
                     .await?;
                 let path = file.path().to_owned();
-                tokio::task::spawn_blocking(move || read_file(&path))
+                let found = tokio::task::spawn_blocking(move || read_file(&path))
                     .await
                     .ok()
-                    .flatten()
+                    .flatten();
+                Some(found.into_iter().collect())
             },
-            |found| Message::Mq9(Event::Scanned(found.into_iter().collect())),
+            file_read,
         ),
         Event::Scanned(mut found) => {
             let switches: Vec<String> = crate::settings::plugin_switches(app.ctx())
@@ -1071,6 +1080,15 @@ pub fn css_theme(css: &str, name: &str) -> Option<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cancelled_file_dialog_leaves_what_was_found() {
+        assert!(matches!(file_read(None), Message::Nothing));
+        assert!(matches!(
+            file_read(Some(Vec::new())),
+            Message::Mq9(Event::Scanned(found)) if found.is_empty()
+        ));
+    }
 
     #[test]
     fn menu_rows_fill_in_the_message() {

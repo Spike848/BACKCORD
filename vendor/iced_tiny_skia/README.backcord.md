@@ -228,3 +228,13 @@ iced_tiny_skia and carrying each marked change over.
    nothing differs shares the last one's layers, which stock copied, and any
    other is kept in the room of the oldest, not newly allocated. Regions are
    merged once when the buffer is the one shown.
+36. `raster.rs` `MOST_KEPT`, `blit.rs` `resized_part`: a square-cornered
+   picture that covers more than four times the frame's pixels has only what
+   shows of it scaled, as it's drawn, and no copy kept. With patch 24 the
+   picture viewer's, at eight times its fitted size, was scaled whole at each
+   step of the zoom: hundreds of megabytes. The pixels are the same. A test
+   in `raster.rs`.
+37. `layer.rs` `same_text`: two paragraphs are the same when they're one
+   allocation, as in iced_wgpu's `text.rs`. Stock compared their sizes and
+   not their words, so where rows changed places a name as wide as the one
+   before it wasn't drawn. A test in `layer.rs`.

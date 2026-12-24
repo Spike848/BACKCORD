@@ -1464,6 +1464,45 @@ fn a_chosen_typing_indicator_saves_and_reset_sends_discords_own_line() {
     assert_eq!(saved(app.dispatch(Action::SaveProfile)), Some(None));
 }
 
+/// The connection stopping while the board is saved leaves nothing waiting
+/// for an answer: the order goes back, and the next one is sent.
+#[cfg(feature = "discord")]
+#[test]
+fn a_board_being_saved_as_the_connection_stops_can_be_saved_again() {
+    let mut app = full_profile_with_tabs(true);
+    app.state.discord_online = true;
+    app.state.discord_user = Some("2".into());
+    let view = Arc::make_mut(app.state.profile.as_mut().expect("the profile"));
+    view.profile.widgets[0].games = ["7", "8", "9"]
+        .map(|id| chat::ProfileGame {
+            id: id.into(),
+            ..Default::default()
+        })
+        .into();
+    let carry = |game: &str, to: usize| Action::MoveBoardGame {
+        list: chat::BoardList::WantToPlay,
+        game: game.into(),
+        to,
+    };
+    assert_eq!(app.dispatch(carry("7", 2)).len(), 1);
+    assert!(app.dispatch(carry("9", 0)).is_empty(), "it waits");
+    app.stopped();
+    let view = app.state.profile.as_ref().expect("the profile");
+    let ids: Vec<&str> = view.profile.widgets[0]
+        .games
+        .iter()
+        .map(|game| game.id.as_str())
+        .collect();
+    assert_eq!(ids, ["7", "8", "9"], "as Discord has it");
+    app.state.discord_online = true;
+    assert!(matches!(
+        app.dispatch(carry("7", 2)).as_slice(),
+        [Effect::Backend(Command::Discord(
+            DiscordCommand::SaveProfile { server: None, .. }
+        ))]
+    ));
+}
+
 #[cfg(feature = "discord")]
 #[test]
 fn ones_own_board_is_put_in_another_order_and_saved_one_save_at_a_time() {
@@ -1530,4 +1569,74 @@ fn ones_own_board_is_put_in_another_order_and_saved_one_save_at_a_time() {
         result: Ok(()),
     });
     assert_eq!(sent(&effects), ["9", "7", "8"]);
+}
+
+/// The profile asked for again while it shows came back with the board as it
+/// was before a game was dragged, and undid the drag on screen.
+#[cfg(feature = "discord")]
+#[test]
+fn a_refresh_from_before_ones_board_was_moved_leaves_it_as_moved() {
+    let ids = |app: &Application| -> Vec<String> {
+        let view = app.state.profile.as_ref().expect("the profile");
+        let games = &view.profile.widgets[0].games;
+        games.iter().map(|game| game.id.clone()).collect()
+    };
+    let opened = || {
+        let mut app = full_profile_with_tabs(true);
+        app.state.discord_online = true;
+        app.state.discord_user = Some("2".into());
+        let view = Arc::make_mut(app.state.profile.as_mut().expect("the profile"));
+        view.room = Some("discord:@me:0".into());
+        view.profile.widgets[0].games = ["7", "8", "9"]
+            .map(|id| chat::ProfileGame {
+                id: id.into(),
+                ..Default::default()
+            })
+            .into();
+        let before = view.profile.clone();
+        (app, before)
+    };
+    let refresh = |app: &mut Application| {
+        let view = Arc::make_mut(app.state.profile.as_mut().expect("the profile"));
+        view.asked = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(20));
+        app.apply(Event::ProfileChanged { user: "2".into() });
+        assert!(app.state.profile.as_ref().expect("the profile").refreshing);
+    };
+    let carry = || Action::MoveBoardGame {
+        list: chat::BoardList::WantToPlay,
+        game: "7".into(),
+        to: 2,
+    };
+    let answer = |profile: &Profile| Event::Profile {
+        room: Some("discord:@me:0".into()),
+        user: "2".into(),
+        result: Ok(profile.clone()),
+    };
+    let saved = |result| Event::ProfileSaved {
+        server: None,
+        result,
+    };
+
+    // Asked for before the drag, answered after it was saved.
+    let (mut app, before) = opened();
+    refresh(&mut app);
+    assert_eq!(app.dispatch(carry()).len(), 1);
+    app.apply(saved(Ok(())));
+    app.apply(answer(&before));
+    assert_eq!(ids(&app), ["8", "9", "7"]);
+    // One asked for since says what Discord has.
+    refresh(&mut app);
+    app.apply(answer(&before));
+    assert_eq!(ids(&app), ["7", "8", "9"]);
+
+    // Asked for while it's saved.
+    let (mut app, before) = opened();
+    app.dispatch(carry());
+    refresh(&mut app);
+    app.apply(answer(&before));
+    assert_eq!(ids(&app), ["8", "9", "7"]);
+    // Refused, it's as Discord has it, and is read again.
+    app.apply(saved(Err("No.".into())));
+    assert_eq!(ids(&app), ["7", "8", "9"]);
+    assert!(app.state.profile.as_ref().expect("the profile").changed);
 }

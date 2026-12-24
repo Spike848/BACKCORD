@@ -181,7 +181,7 @@ pub fn apply(
     // Letters: the selection's, or else the whole text's.
     let whole = selected.is_none();
     let range = selected.unwrap_or(0..text.len());
-    let changed = letters(style, &text[range.clone()]);
+    let changed = around_emoji(style, &text[range.clone()]);
     let written = format!("{}{changed}{}", &text[..range.start], &text[range.end..]);
     let end = range.start + changed.len();
     if !whole {
@@ -285,6 +285,30 @@ fn prefix_lines(text: &str, range: Range<usize>, prefix: &str) -> (String, Range
         return (written, caret..caret);
     }
     (written, start..start + changed.len())
+}
+
+/// `text` in `style`'s letters, its custom emoji left as they are: their
+/// tags in other letters are emoji no more. Upside down, they change places
+/// with the text around them.
+fn around_emoji(style: Style, text: &str) -> String {
+    let mut parts = Vec::new();
+    let (mut from, mut at) = (0, 0);
+    while let Some(next) = text[at..].find('<') {
+        at += next;
+        if let Some(length) = backcord_core::emoji::tag_length(&text[at..]) {
+            parts.push(letters(style, &text[from..at]));
+            parts.push(text[at..at + length].to_owned());
+            at += length;
+            from = at;
+        } else {
+            at += 1;
+        }
+    }
+    parts.push(letters(style, &text[from..]));
+    if matches!(style, Style::UpsideDown) {
+        parts.reverse();
+    }
+    parts.concat()
 }
 
 /// `text` in `style`'s letters.
@@ -648,6 +672,24 @@ mod tests {
         assert_eq!(
             apply(Style::Bullets, "milk", None, 2),
             ("- milk".to_owned(), 4..4)
+        );
+    }
+
+    /// A custom emoji's tag was written in the letters too, and went as
+    /// garbled text.
+    #[test]
+    fn letters_leave_custom_emoji_as_they_are() {
+        assert_eq!(
+            apply(Style::Leet, "so <:pog:12> <3 <a:yes:3>es", None, 0).0,
+            "50 <:pog:12> <3 <a:yes:3>35"
+        );
+        assert_eq!(
+            apply(Style::UpsideDown, "hey <:pog:12>", None, 0).0,
+            "<:pog:12> ʎǝɥ"
+        );
+        assert_eq!(
+            apply(Style::Upper, "a <:pog:12> b", Some(2..13), 0),
+            ("a <:pog:12> B".to_owned(), 2..13)
         );
     }
 

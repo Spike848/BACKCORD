@@ -123,9 +123,12 @@ pub enum Shown {
 /// The messages translated, by item, while BACKCORD runs.
 #[derive(Default)]
 pub struct Translations {
-    shown: HashMap<String, Shown>,
-    /// Auto Translate: the messages already asked for, shown or not.
-    auto_asked: std::collections::HashSet<String>,
+    /// Each with the [`digest`] of the text it's of: an edited message
+    /// keeps its item, and its old text's translation isn't the new one's.
+    shown: HashMap<String, (u64, Shown)>,
+    /// Auto Translate: the messages already asked for, shown or not, each
+    /// with the [`digest`] of the text asked for.
+    auto_asked: HashMap<String, u64>,
     /// How often each that failed was tried, and how many are asked for
     /// now.
     auto_tries: HashMap<String, u8>,
@@ -133,9 +136,30 @@ pub struct Translations {
 }
 
 impl Translations {
-    pub fn get(&self, item: &str) -> Option<&Shown> {
-        self.shown.get(item)
+    /// The translation of `item` as it reads now, `body`.
+    pub fn get(&self, item: &str, body: &str) -> Option<&Shown> {
+        self.shown
+            .get(item)
+            .filter(|(of, _)| *of == digest(body))
+            .map(|(_, shown)| shown)
     }
+
+    /// The text of `item` that `of` is the digest of may be asked for
+    /// again; a newer text asked for since stays asked for.
+    fn ask_again(&mut self, item: &str, of: u64) {
+        if self.auto_asked.get(item) == Some(&of) {
+            self.auto_asked.remove(item);
+        }
+    }
+}
+
+/// A text's digest, to tell whether a message still reads as it did without
+/// keeping the text a second time.
+fn digest(body: &str) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::hash::DefaultHasher::new();
+    body.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// The composer's draft being translated before it's sent: its room, the
@@ -153,12 +177,14 @@ pub enum Event {
     Toggle(String),
     /// Revert Translation, or a failure dismissed, under a message.
     Revert(String),
-    Translated(String, Result<Translated, Failure>),
+    /// A message's translation came: the message and the text it was of.
+    Translated(String, String, Result<Translated, Failure>),
     /// Auto Translate's translation came: shown unless it was already in
     /// the language wanted.
     AutoTranslated(String, String, Result<Translated, Failure>),
-    /// One that failed may be asked for again.
-    AutoAgain(String),
+    /// One that failed may be asked for again: the message and the
+    /// [`digest`] of the text it was of.
+    AutoAgain(String, u64),
     /// The draft's translation came: its room and the text it was of.
     Draft(String, String, Result<Translated, Failure>),
     /// The bar over the composer: send the translation, send what was
@@ -171,35 +197,42 @@ pub enum Event {
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Toggle(item) => {
+            let body = app
+                .client
+                .state()
+                .message(&item)
+                .map(|message| message.body.clone());
             let translations = &mut app.timeline.translations.shown;
-            if translations.remove(&item).is_some() {
+            // One of the text before an edit doesn't show: there's nothing
+            // to revert, and the new text is asked for.
+            if let Some((of, _)) = translations.remove(&item)
+                && body.as_deref().is_none_or(|body| digest(body) == of)
+            {
                 return Task::none();
             }
             let Some(service) = service(&app.layout.prefs) else {
                 return Task::none();
             };
-            let Some(body) = app
-                .client
-                .state()
-                .message(&item)
-                .map(|message| message.body.clone())
-                .filter(|body| !body.trim().is_empty())
-            else {
+            let Some(body) = body.filter(|body| !body.trim().is_empty()) else {
                 return Task::none();
             };
-            translations.insert(item.clone(), Shown::Translating);
+            translations.insert(item.clone(), (digest(&body), Shown::Translating));
             let target = target(&app.layout.prefs);
             Task::perform(
-                async move { service::translate(&service, &body, target).await },
-                move |result| Message::Translate(Event::Translated(item, result)),
+                {
+                    let body = body.clone();
+                    async move { service::translate(&service, &body, target).await }
+                },
+                move |result| Message::Translate(Event::Translated(item, body, result)),
             )
         }
         Event::Revert(item) => {
             app.timeline.translations.shown.remove(&item);
             Task::none()
         }
-        Event::Translated(item, result) => {
-            if let Some(shown) = app.timeline.translations.shown.get_mut(&item)
+        Event::Translated(item, body, result) => {
+            if let Some((of, shown)) = app.timeline.translations.shown.get_mut(&item)
+                && *of == digest(&body)
                 && matches!(shown, Shown::Translating)
             {
                 *shown = match result {
@@ -210,6 +243,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
         Event::AutoTranslated(item, body, result) => {
+            let of = digest(&body);
+            // Edited while it was translated: the new text is asked for.
+            let current = app
+                .client
+                .state()
+                .message(&item)
+                .is_none_or(|message| message.body == body);
             let translations = &mut app.timeline.translations;
             translations.auto_waiting = translations.auto_waiting.saturating_sub(1);
             let mut again = Task::none();
@@ -218,25 +258,24 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 let target = target(&app.layout.prefs);
                 let same = translated.from.as_deref() == Some(target)
                     || translated.text.trim() == body.trim();
-                if !same && !app.timeline.translations.shown.contains_key(&item) {
-                    app.timeline
-                        .translations
+                if !same && current && translations.get(&item, &body).is_none() {
+                    translations
                         .shown
-                        .insert(item, Shown::Done(translated));
+                        .insert(item, (of, Shown::Done(translated)));
                 }
-            } else {
+            } else if current && translations.auto_asked.get(&item) == Some(&of) {
                 let tries = translations.auto_tries.entry(item.clone()).or_default();
                 *tries += 1;
                 if *tries < AUTO_TRIES {
                     again = Task::perform(tokio::time::sleep(AUTO_AGAIN), move |()| {
-                        Message::Translate(Event::AutoAgain(item))
+                        Message::Translate(Event::AutoAgain(item, of))
                     });
                 }
             }
             Task::batch([again, auto(app)])
         }
-        Event::AutoAgain(item) => {
-            app.timeline.translations.auto_asked.remove(&item);
+        Event::AutoAgain(item, of) => {
+            app.timeline.translations.ask_again(&item, of);
             auto(app)
         }
         Event::Draft(room, original, result) => {
@@ -275,7 +314,7 @@ const AUTO_TRIES: u8 = 3;
 const AUTO_AGAIN: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Auto Translate: the newest messages of others in the channel open, when
-/// it's on for it, each asked for once.
+/// it's on for it, each asked for once, and one edited since once more.
 pub fn auto(app: &mut App) -> Task<Message> {
     let prefs = &app.layout.prefs;
     if !prefs.auto_translate.unwrap_or(false) {
@@ -307,11 +346,12 @@ pub fn auto(app: &mut App) -> Task<Message> {
     } = &mut app.timeline.translations;
     let mut tasks = Vec::new();
     for message in state.messages.iter().rev().take(AUTO_LATEST) {
-        if message.own
-            || message.body.trim().is_empty()
-            || asked.contains(&message.item)
-            || !(whole_room || chosen(&message.sender))
+        if message.own || message.body.trim().is_empty() || !(whole_room || chosen(&message.sender))
         {
+            continue;
+        }
+        let of = digest(&message.body);
+        if asked.get(&message.item) == Some(&of) {
             continue;
         }
         // The next ones go as these come.
@@ -319,7 +359,7 @@ pub fn auto(app: &mut App) -> Task<Message> {
             break;
         }
         *waiting += 1;
-        asked.insert(message.item.clone());
+        asked.insert(message.item.clone(), of);
         let (item, body, service) = (message.item.clone(), message.body.clone(), service.clone());
         tasks.push(Task::perform(
             {
@@ -394,10 +434,10 @@ fn word_button<'a>(ctx: Ctx<'a>, label: &'a str, size: f32, event: Event) -> Ele
         .into()
 }
 
-/// What shows under a message's text for its translation, if one was asked
-/// for.
-pub fn under<'a>(ctx: Ctx<'a>, item: &str) -> Option<Element<'a, Message>> {
-    let shown = ctx.lanes.timeline.translations.get(item)?;
+/// What shows under a message's text, `body`, for its translation, if one
+/// was asked for.
+pub fn under<'a>(ctx: Ctx<'a>, item: &str, body: &str) -> Option<Element<'a, Message>> {
+    let shown = ctx.lanes.timeline.translations.get(item, body)?;
     let theme = ctx.look.theme;
     let size = crate::message::text_size(ctx);
     let item = item.to_owned();
@@ -521,4 +561,25 @@ pub fn bar<'a>(ctx: Ctx<'a>) -> Option<Element<'a, Message>> {
         .style(move |_| rounded(ground, corners([10.0, 10.0, 0.0, 0.0])))
         .into(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_retry_of_an_edited_messages_old_text_doesnt_ask_for_the_new_one_twice() {
+        let mut translations = Translations::default();
+        translations
+            .auto_asked
+            .insert("item".into(), digest("the new text"));
+        translations.ask_again("item", digest("the old text"));
+        assert_eq!(
+            translations.auto_asked.get("item"),
+            Some(&digest("the new text")),
+            "still asked for"
+        );
+        translations.ask_again("item", digest("the new text"));
+        assert!(translations.auto_asked.is_empty());
+    }
 }

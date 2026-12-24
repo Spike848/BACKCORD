@@ -1589,6 +1589,9 @@ impl Application {
                         new.automod = was.automod;
                         Some(Page::Safety(new))
                     }
+                    (Some(Page::Engagement(new)), Some(Page::Engagement(was))) => {
+                        Some(Page::Engagement(new.carry(&was)))
+                    }
                     (new, _) => new,
                 };
             }

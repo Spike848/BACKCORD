@@ -185,6 +185,126 @@ fn an_unsure_purchase_opened_again_is_the_same_one() {
     assert_eq!(previewed(&mut app, "12", false, 609), id);
 }
 
+/// Discord out of reach on a retry says nothing of the try before it: taken
+/// as a refusal, it gave the checkout a new id, which charged twice.
+#[test]
+fn only_discords_own_refusal_makes_a_retry_a_new_purchase() {
+    let mut app = shop();
+    let answer = |app: &mut Application, load_id: &str, outcome| {
+        input(app, ShopInput::Buy);
+        app.apply(Event::Shop(ShopAnswer::Bought {
+            load_id: load_id.into(),
+            outcome,
+        }));
+    };
+    let id = previewed(&mut app, "12", false, 609);
+    // Never sent, with none before it: nothing to check on.
+    answer(&mut app, &id, ShopOutcome::Unsent("offline".into()));
+    let checkout = app.state.shop.checkout.as_ref().unwrap();
+    assert!(matches!(
+        checkout.stage,
+        CheckoutStage::Failed { unsure: false, .. }
+    ));
+    answer(&mut app, &id, ShopOutcome::Unsure("no answer".into()));
+    answer(&mut app, &id, ShopOutcome::Unsent("offline".into()));
+    let checkout = app.state.shop.checkout.as_ref().unwrap();
+    assert_eq!(checkout.load_id, id);
+    assert!(matches!(
+        checkout.stage,
+        CheckoutStage::Failed { unsure: true, .. }
+    ));
+    // Kept closed, whatever else is left unanswered meanwhile.
+    input(&mut app, ShopInput::CloseCheckout);
+    let other = previewed(&mut app, "21", false, 999);
+    answer(&mut app, &other, ShopOutcome::Unsure("no answer".into()));
+    input(&mut app, ShopInput::CloseCheckout);
+    assert_eq!(previewed(&mut app, "12", false, 609), id);
+    // Discord's own refusal is the last word on that id: a fresh one.
+    answer(&mut app, &id, ShopOutcome::Refused("declined".into()));
+    let checkout = app.state.shop.checkout.as_ref().unwrap();
+    assert_ne!(checkout.load_id, id);
+    assert!(matches!(
+        checkout.stage,
+        CheckoutStage::Failed { unsure: false, .. }
+    ));
+    input(&mut app, ShopInput::CloseCheckout);
+    assert_ne!(previewed(&mut app, "12", false, 609), id);
+}
+
+/// The bank's step may still be finished in the browser after the checkout
+/// closes: bought again, it's the same purchase.
+#[test]
+fn a_payment_left_at_the_bank_opens_again_as_the_same_one() {
+    let mut app = shop();
+    let id = previewed(&mut app, "12", false, 609);
+    input(&mut app, ShopInput::Buy);
+    app.apply(Event::Shop(ShopAnswer::Bought {
+        load_id: id.clone(),
+        outcome: ShopOutcome::Authenticate { url: None },
+    }));
+    input(&mut app, ShopInput::CloseCheckout);
+    assert_eq!(previewed(&mut app, "12", false, 609), id);
+    assert!(matches!(
+        app.state.shop.checkout.as_ref().unwrap().stage,
+        CheckoutStage::Failed { unsure: true, .. }
+    ));
+    assert!(matches!(
+        asked(&input(&mut app, ShopInput::Buy)),
+        Some(ShopAsk::Buy(again)) if again.load_id == id
+    ));
+}
+
+/// The details show Claim with Orbs for a price only Nitro has; its checkout
+/// didn't open.
+#[test]
+fn an_orbs_price_only_nitro_has_opens_its_checkout() {
+    let mut app = super::security::linked(true);
+    let mut catalog = catalog();
+    let bonsai = &mut catalog.categories[0].products[1];
+    bonsai.nitro = Some(ShopTier {
+        orbs: Some(800),
+        ..bonsai.standard.clone()
+    });
+    app.state.shop.catalog.value = Some(catalog);
+    let claim = || ShopInput::Checkout {
+        sku: "12".into(),
+        pay: ShopPay::Orbs,
+        gift: false,
+    };
+    input(&mut app, claim());
+    assert!(app.state.shop.checkout.is_none(), "not without Nitro");
+    let mut snapshot = backcord_discord::service::Snapshot::clone(app.discord.as_ref().unwrap());
+    snapshot.account.as_mut().unwrap().premium_type = 2;
+    app.apply(discord_event(snapshot));
+    input(&mut app, claim());
+    assert!(matches!(
+        asked(&input(&mut app, ShopInput::Buy)),
+        Some(ShopAsk::Redeem { sku, .. }) if sku == "12"
+    ));
+}
+
+/// Orbs a quest just gave can be spent in the Shop at once: it kept the old
+/// balance until its catalog was read again.
+#[test]
+fn a_new_orbs_balance_reaches_the_shop() {
+    let mut app = shop();
+    // Ghost costs 1200 Orbs; Alice has 1000.
+    input(
+        &mut app,
+        ShopInput::Checkout {
+            sku: "11".into(),
+            pay: ShopPay::Orbs,
+            gift: false,
+        },
+    );
+    assert!(input(&mut app, ShopInput::Buy).is_empty());
+    app.apply(Event::Quests(crate::quests::QuestAnswer::Orbs(Ok(1500))));
+    assert!(matches!(
+        asked(&input(&mut app, ShopInput::Buy)),
+        Some(ShopAsk::Redeem { .. })
+    ));
+}
+
 /// A checkout for `sku` with money, its preview answered with `total`.
 fn previewed(app: &mut Application, sku: &str, gift: bool, total: i64) -> String {
     let effects = input(
@@ -509,6 +629,75 @@ fn a_gift_goes_to_a_friend_discord_says_may_have_it() {
         },
     }));
     assert!(asked(&effects).is_none(), "nothing new is this account's");
+}
+
+/// A gift that may have gone through is that friend's alone: the next one's
+/// went with its id, which Discord answers as the first and sends nobody
+/// else.
+#[test]
+fn a_gift_left_unanswered_isnt_the_next_friends() {
+    let mut app = shop();
+    // Chooses a friend, whom Discord lets have it, and the id its price was
+    // asked again with, if it was.
+    let choose = |app: &mut Application, friend: &str| {
+        let effects = input(app, ShopInput::GiftTo(friend.into()));
+        let priced = effects.iter().find_map(|effect| match effect {
+            Effect::Backend(Command::Discord(DiscordCommand::Shop(ShopAsk::Preview {
+                load_id,
+                source,
+                ..
+            }))) => Some((load_id.clone(), source.clone())),
+            _ => None,
+        });
+        if let Some((load_id, source)) = priced {
+            app.apply(Event::Shop(ShopAnswer::Previewed {
+                load_id,
+                source,
+                result: Ok(invoice(399)),
+            }));
+        }
+        app.apply(Event::Shop(ShopAnswer::GiftChecked {
+            recipient: friend.into(),
+            sku: "22".into(),
+            result: Ok(true),
+        }));
+    };
+    let buy = |app: &mut Application| match asked(&input(app, ShopInput::Buy)) {
+        Some(ShopAsk::Buy(purchase)) => (
+            purchase.gift_to.clone().expect("a friend"),
+            purchase.load_id.clone(),
+        ),
+        _ => panic!("a gift is bought"),
+    };
+    let first = previewed(&mut app, "22", true, 399);
+    choose(&mut app, "3");
+    assert_eq!(buy(&mut app), ("3".to_owned(), first.clone()));
+    app.apply(Event::Shop(ShopAnswer::Bought {
+        load_id: first.clone(),
+        outcome: ShopOutcome::Authenticate { url: None },
+    }));
+    input(&mut app, ShopInput::CloseCheckout);
+    assert_eq!(previewed(&mut app, "22", true, 399), first);
+    // Another friend's is another purchase, with nothing to check on.
+    choose(&mut app, "2");
+    let checkout = app.state.shop.checkout.as_ref().unwrap();
+    assert_eq!(checkout.stage, CheckoutStage::Review);
+    assert_ne!(checkout.load_id, first);
+    // The first friend's is still the one that may have gone through.
+    choose(&mut app, "3");
+    assert!(matches!(
+        app.state.shop.checkout.as_ref().unwrap().stage,
+        CheckoutStage::Failed { unsure: true, .. }
+    ));
+    assert_eq!(buy(&mut app), ("3".to_owned(), first.clone()));
+    app.apply(Event::Shop(ShopAnswer::Bought {
+        load_id: first.clone(),
+        outcome: ShopOutcome::Unsure("no answer".into()),
+    }));
+    choose(&mut app, "2");
+    let (friend, second) = buy(&mut app);
+    assert_eq!(friend, "2");
+    assert_ne!(second, first);
 }
 
 #[test]

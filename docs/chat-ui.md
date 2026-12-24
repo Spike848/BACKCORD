@@ -643,7 +643,8 @@ Tab, or Ctrl+Shift+P, pins it, pinned tabs standing first. Ctrl+Tab and
 Ctrl+Shift+Tab go round them. At most 10 open, as Discord's "You can have up
 to 10 tabs open. Close one to open another." says; closing down to one
 unpinned tab leaves none. The + after them opens Recently Closed, the last
-10 tabs closed, a click opening one again. A tab is only its room's id:
+10 tabs closed, a click opening one again; a click outside, Escape or
+closing down to no tabs closes it. A tab is only its room's id:
 nothing loads for it until it's in front. `layout.json` keeps them, under
 `channel_tabs`, and those whose rooms are gone are dropped once Discord's
 lists are in. Each account has its own: switching keeps the others' for when

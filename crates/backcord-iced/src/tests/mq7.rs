@@ -112,6 +112,33 @@ fn camera_image_hands_its_sliders_to_the_camera() {
     set(&mut app, Setting::On(Mq7::CameraImage, false));
 }
 
+/// A preset's sound chosen, then the preset deleted, leaves the file of a
+/// place's own sound, which is in the same folder.
+#[test]
+fn a_preset_changed_leaves_the_files_of_place_sounds() {
+    let (mut app, folder) = preview();
+    let sounds = folder.path().join(backcord_core::sounds::FOLDER);
+    std::fs::create_dir_all(&sounds).unwrap();
+    std::fs::write(sounds.join("chosen-1.mp3"), b"x").unwrap();
+    std::fs::write(sounds.join("chosen-2.mp3"), b"x").unwrap();
+    set(
+        &mut app,
+        Setting::Text("sound:12345".into(), "chosen-1.mp3|ding.mp3".into()),
+    );
+    let _ = app.update(Message::Settings(Event::SoundPicked(
+        6,
+        Some(Ok(crate::layout::ChosenSound {
+            file: "chosen-2.mp3".into(),
+            name: "dong.mp3".into(),
+        })),
+    )));
+    assert!(sounds.join("chosen-1.mp3").exists(), "the place's");
+    assert!(sounds.join("chosen-2.mp3").exists(), "the preset's");
+    let _ = app.settings_apply(Event::Pref(Pref::DeletePreset));
+    assert!(sounds.join("chosen-1.mp3").exists(), "the place's");
+    assert!(!sounds.join("chosen-2.mp3").exists(), "nothing chooses it");
+}
+
 /// Place Sounds lists the sounds chosen in its dialog, and Remove takes
 /// one away with its file.
 #[test]

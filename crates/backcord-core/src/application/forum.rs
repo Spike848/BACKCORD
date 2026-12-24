@@ -333,13 +333,16 @@ impl Application {
     pub(super) fn posts_came(
         &mut self,
         room: String,
+        posts: Vec<String>,
         result: Result<PostStarters, String>,
     ) -> Vec<Effect> {
+        // What an earlier visit asked for says nothing of the posts asked
+        // for now: taken as theirs, it would call them deleted.
         let Some(forum) = self
             .state
             .forum
             .as_mut()
-            .filter(|forum| forum.list.room == room)
+            .filter(|forum| forum.list.room == room && forum.asking == posts)
         else {
             return vec![];
         };

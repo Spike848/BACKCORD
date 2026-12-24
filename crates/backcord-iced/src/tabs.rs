@@ -284,6 +284,7 @@ pub fn follow(app: &mut App) {
         changed |= app.layout.channel_tabs.follow(&room);
     }
     if changed {
+        app.tabs_popout &= app.layout.channel_tabs.shown();
         keep(app);
     }
 }
@@ -302,6 +303,9 @@ fn show(app: &mut App, room: Option<String>) -> Task<Message> {
         app.client
             .dispatch(backcord_core::application::Action::SwitchTo(room));
     }
+    // Recently Closed goes with the bar's tabs, not to come back by itself
+    // with the next ones.
+    app.tabs_popout &= app.layout.channel_tabs.shown();
     keep(app);
     app.sync()
 }

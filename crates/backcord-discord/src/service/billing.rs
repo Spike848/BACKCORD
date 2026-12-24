@@ -296,6 +296,7 @@ fn refused(error: &anyhow::Error) -> Went {
             crate::shop::Outcome::Authenticate { url } => Went::Elsewhere { url },
             crate::shop::Outcome::Unsure(why) => Went::Unsure(why),
             crate::shop::Outcome::Refused(why) => Went::Refused(why),
+            crate::shop::Outcome::Unsent(why) => Went::Unsent(why),
             crate::shop::Outcome::Done { .. } => Went::Done,
         },
         None => Went::Unsure(error.to_string()),

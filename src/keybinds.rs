@@ -265,6 +265,25 @@ impl Matcher {
         }
     }
 
+    /// Before the first key: those `is_down` says are down already were
+    /// pressed for the watcher before this one, as when a toggle's own
+    /// change starts a new one, so their repeats toggle nothing again. The
+    /// keys of a keybind that holds stay out, so a repeat takes the hold
+    /// up again.
+    #[cfg(any(windows, test))]
+    fn already_down(&mut self, is_down: impl Fn(u32) -> bool) {
+        for index in 0..self.codes.len() {
+            let holds = self
+                .bindings
+                .iter()
+                .any(|compiled| compiled.action.holds() && compiled.uses(index));
+            self.held[index] = !holds && is_down(self.codes[index]);
+        }
+        for compiled in &mut self.bindings {
+            compiled.active = !compiled.action.holds() && compiled.satisfied(&self.held);
+        }
+    }
+
     /// Lets go of keys held here that `is_down` says are up, as a key-up
     /// that never came; all but `except`.
     #[cfg_attr(
@@ -1176,11 +1195,14 @@ mod windows {
             let spawned = std::thread::Builder::new()
                 .name("backcord-keybinds".into())
                 .spawn(move || {
+                    let mut matcher = matcher;
+                    let seen = down_now(&matcher.codes);
+                    matcher.already_down(|code| seen.iter().any(|&(down, _)| down == code));
                     HOOKED.set(Some(Hooked {
                         matcher,
                         sink,
                         timer: 0,
-                        seen: Vec::new(),
+                        seen,
                         virtual_keys,
                         logged: 0,
                         stood_in: false,
@@ -1549,6 +1571,20 @@ mod windows {
         };
         // SAFETY: GetAsyncKeyState only reads the key's state.
         unsafe { GetAsyncKeyState(virtual_key as i32) as u16 & 0x8000 != 0 }
+    }
+
+    /// Those of `codes` Windows has down now, each with its virtual key.
+    fn down_now(codes: &[u32]) -> Vec<(u32, u32)> {
+        codes
+            .iter()
+            .map(|&code| match code {
+                MOUSE_4 => (code, u32::from(VK_XBUTTON1)),
+                MOUSE_5 => (code, u32::from(VK_XBUTTON2)),
+                // SAFETY: MapVirtualKeyW only reads its arguments.
+                _ => (code, unsafe { MapVirtualKeyW(code, MAPVK_VSC_TO_VK_EX) }),
+            })
+            .filter(|&key| key.1 != 0 && key_down(&[key], key.0))
+            .collect()
     }
 
     /// A bound key went down or came up, on the hook thread, with the
@@ -2181,6 +2217,26 @@ mod tests {
         assert_eq!(
             done,
             [(Action::PushToTalk, true), (Action::PushToTalk, false)]
+        );
+    }
+
+    /// A toggle whose change starts the watcher anew, its key still down:
+    /// the key's repeats don't toggle it back, and the next press does. A
+    /// key that holds is taken up again by its repeat.
+    #[test]
+    fn keys_down_before_the_watcher_toggle_nothing_until_pressed_again() {
+        let mut matcher = Matcher::new(&[
+            watched(Action::ToggleMute, &[M]),
+            watched(Action::PushToTalk, &[V]),
+        ]);
+        matcher.already_down(|code| code == M || code == V);
+        let mut done = Vec::new();
+        for (code, down) in [(M, true), (V, true), (M, false), (M, true)] {
+            matcher.key(code, down, &mut |action, down| done.push((action, down)));
+        }
+        assert_eq!(
+            done,
+            [(Action::PushToTalk, true), (Action::ToggleMute, true)]
         );
     }
 

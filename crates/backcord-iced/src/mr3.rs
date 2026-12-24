@@ -78,7 +78,7 @@ pub struct State {
     said: String,
     pub play: mr3_play::Play,
     pub nudges: mr3_msn::Seen,
-    shaking: bool,
+    pub(crate) shaking: bool,
 }
 
 /// Whether the dialog is open.
@@ -251,13 +251,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
 }
 
 /// A nudge felt: the buzz, and the window shaken, as the skin's switches
-/// allow.
+/// and [`App::can_shake`] allow.
 fn shake(app: &mut App) -> Task<Message> {
     let prefs = &app.layout.prefs;
     if plugins::text_of(prefs, plugins::MSN_SOUND) != "off" {
         backcord_core::sounds::play_made(mr3_msn::buzz(), 0.6, None);
     }
-    if plugins::text_of(prefs, plugins::MSN_SHAKE) == "off" || app.mr3.shaking {
+    if plugins::text_of(prefs, plugins::MSN_SHAKE) == "off" || app.mr3.shaking || !app.can_shake() {
         return Task::none();
     }
     let Some(id) = app.shell.window else {

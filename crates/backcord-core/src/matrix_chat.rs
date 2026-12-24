@@ -27,8 +27,8 @@ use matrix_sdk::{
                 MediaSource,
                 member::RoomMemberEventContent,
                 message::{
-                    AddMentions, MessageType, ReplyWithinThread, RoomMessageEventContent,
-                    RoomMessageEventContentWithoutRelation,
+                    AddMentions, FormattedBody, MessageType, ReplyWithinThread,
+                    RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
                 },
                 power_levels::UserPowerLevel,
             },
@@ -1528,15 +1528,52 @@ async fn edit(
     item: &str,
     body: &str,
 ) -> Result<(), &'static str> {
-    check_text(body)?;
     let timeline = writable(session, open, room).await?;
     let id = parse_item(item).ok_or("This message can no longer be edited.")?;
-    let mut content = RoomMessageEventContentWithoutRelation::text_markdown(body);
-    content.mentions = Some(mentioned(body));
+    let media = timeline
+        .items()
+        .await
+        .iter()
+        .filter_map(|item| item.as_event())
+        .find(|event| item_key(&event.identifier()) == item)
+        .and_then(|event| event.content().as_message())
+        .is_some_and(|message| is_media(message.msgtype()));
     timeline
-        .edit(&id, EditedContent::RoomMessage(content))
+        .edit(&id, edited_content(media, body)?)
         .await
         .map_err(|_| "This message can no longer be edited.")
+}
+
+/// Whether a message is a file, whose text is its caption.
+fn is_media(kind: &MessageType) -> bool {
+    matches!(
+        kind,
+        MessageType::Image(_)
+            | MessageType::File(_)
+            | MessageType::Video(_)
+            | MessageType::Audio(_)
+    )
+}
+
+/// What an edit to `body` sends. A file's changes only its caption, which
+/// may go: a text in its place would take the file from everyone.
+fn edited_content(media: bool, body: &str) -> Result<EditedContent, &'static str> {
+    let uncaptioned = media && body.trim().is_empty();
+    if !uncaptioned {
+        check_text(body)?;
+    }
+    let mentions = Some(mentioned(body));
+    if media {
+        let caption = (!uncaptioned).then(|| body.to_owned());
+        return Ok(EditedContent::MediaCaption {
+            formatted_caption: caption.as_deref().and_then(FormattedBody::markdown),
+            caption,
+            mentions,
+        });
+    }
+    let mut content = RoomMessageEventContentWithoutRelation::text_markdown(body);
+    content.mentions = mentions;
+    Ok(EditedContent::RoomMessage(content))
 }
 
 /// The people a message's Markdown links to, as the composer's mentions do, so
@@ -2286,6 +2323,39 @@ mod tests {
         let users: Vec<_> = mentions.user_ids.iter().map(|user| user.as_str()).collect();
         assert_eq!(users, ["@riley:test", "@sam:test"]);
         assert!(!mentions.room);
+    }
+
+    #[test]
+    fn editing_a_file_changes_its_caption_and_keeps_the_file() {
+        use matrix_sdk::ruma::{events::room::message::ImageMessageEventContent, owned_mxc_uri};
+        let image = ImageMessageEventContent::plain("a.png".into(), owned_mxc_uri!("mxc://t/a"));
+        assert!(is_media(&MessageType::Image(image)));
+        assert!(!is_media(
+            &RoomMessageEventContent::text_plain("hi").msgtype
+        ));
+
+        assert!(matches!(
+            edited_content(true, "a **cat**"),
+            Ok(EditedContent::MediaCaption {
+                caption: Some(caption),
+                formatted_caption: Some(_),
+                ..
+            }) if caption == "a **cat**"
+        ));
+        assert!(matches!(
+            edited_content(true, " "),
+            Ok(EditedContent::MediaCaption {
+                caption: None,
+                formatted_caption: None,
+                ..
+            })
+        ));
+        assert!(edited_content(true, &"a".repeat(MAX_MESSAGE_BYTES + 1)).is_err());
+        assert!(matches!(
+            edited_content(false, "hi"),
+            Ok(EditedContent::RoomMessage(_))
+        ));
+        assert!(edited_content(false, " ").is_err(), "it says nothing");
     }
 
     async fn receive<T>(
@@ -3405,6 +3475,24 @@ mod tests {
                         .iter()
                         .flat_map(|m| &m.attachments)
                         .all(|a| a.preview.is_none())
+            })
+            .await;
+            // Editing the image's message gives it a caption and keeps it.
+            commands
+                .send(Command::Edit {
+                    room: room.clone(),
+                    item: sent.item.clone(),
+                    body: "a **red** square".into(),
+                    removed: Vec::new(),
+                    added: Vec::new(),
+                })
+                .unwrap();
+            timeline_where(&mut events, |messages| {
+                messages.iter().any(|m| {
+                    m.item == sent.item
+                        && m.body == "a **red** square"
+                        && m.attachments.first().is_some_and(|a| a.image)
+                })
             })
             .await;
             commands.send(Command::Open(other.to_string())).unwrap();

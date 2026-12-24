@@ -2255,6 +2255,33 @@ fn auto_bump_starts_off_warns_and_checks_its_channel() {
     assert_eq!(prefs.auto_bump_last, Some(1_790_000_000_000));
 }
 
+/// Auto-bump is the account's that turned it on or wrote its channel, kept
+/// with it: a switch of account alone doesn't make it the other's.
+#[test]
+fn auto_bump_is_kept_with_the_account_that_set_it_up() {
+    let set = |pref| Message::Settings(Event::Pref(pref));
+    let (mut app, folder) = preview();
+    change(&mut app, |state| state.discord_user = Some("42".into()));
+    open(&mut app, Section::Extras);
+    let _ = app.update(set(crate::settings::Pref::AutoBumpChannel(
+        "1400000000000000102".into(),
+    )));
+    let _ = app.update(set(crate::settings::Pref::AutoBump(true)));
+    let stored = || {
+        crate::layout::Layout::read(folder.path())
+            .prefs
+            .auto_bump_user
+    };
+    assert_eq!(stored().as_deref(), Some("42"));
+    change(&mut app, |state| state.discord_user = Some("43".into()));
+    assert_eq!(app.layout.prefs.auto_bump_user.as_deref(), Some("42"));
+    open(&mut app, Section::Extras);
+    let _ = app.update(set(crate::settings::Pref::AutoBump(false)));
+    assert_eq!(stored().as_deref(), Some("42"), "off is nobody's claim");
+    let _ = app.update(set(crate::settings::Pref::AutoBump(true)));
+    assert_eq!(stored().as_deref(), Some("43"));
+}
+
 /// The voice limiter under the speakers' volume: off as it starts, in dB as
 /// it's dragged, and kept once let go.
 #[test]

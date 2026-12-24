@@ -5013,6 +5013,7 @@ Switch Accounts	Cambia account
 Joining as	Entri come
 Add an Account	Aggiungi un account
 Switching accounts...	Cambio account in corso...
+Switch accounts in BACKCORD's main window.	Cambia account nella finestra principale di BACKCORD.
 Look for a newer BACKCORD.	Cerca una versione più recente di BACKCORD.
 Checking for updates…	Ricerca aggiornamenti…
 BACKCORD is up to date.	BACKCORD è aggiornato.
@@ -5198,6 +5199,7 @@ By clicking 'Claim with Orbs', you agree to Discord's Paid Services Terms. Claim
 Waiting for Discord...	In attesa di Discord...
 Your bank needs to confirm this payment. Finish it on Discord's page in your browser; BACKCORD doesn't charge again.	La tua banca deve confermare questo pagamento. Completalo sulla pagina di Discord nel browser; BACKCORD non addebita di nuovo.
 Open Discord's Page	Apri la pagina di Discord
+An earlier try of this purchase may still have gone through.	Un tentativo precedente di questo acquisto potrebbe comunque essere andato a buon fine.
 Discord didn't answer, so it may have gone through. Check your email or billing history before buying again: a new Buy here is this same purchase, which Discord charges once.	Discord non ha risposto, quindi l'acquisto potrebbe essere andato a buon fine. Controlla l'email o la cronologia di fatturazione prima di comprare di nuovo: un nuovo Compra qui è lo stesso acquisto, che Discord addebita una volta sola.
 You have no saved payment method.	Non hai metodi di pagamento salvati.
 Invalid	Non valido
@@ -5404,6 +5406,7 @@ No server channel you can see has this ID.	Nessun canale di server che puoi vede
 DISBOARD isn't in this channel's server.	DISBOARD non è nel server di questo canale.
 You may not use DISBOARD's /bump in this channel.	Non puoi usare il /bump di DISBOARD in questo canale.
 DISBOARD didn't answer.	DISBOARD non ha risposto.
+Paused: Auto-bump runs only for the account that set it up. Turn it off and on again to use this one.	In pausa: Auto-bump funziona solo per l'account che l'ha impostato. Disattivalo e riattivalo per usare questo.
 Voice limiter	Limitatore voci
 Holds each person's voice under this level, so nobody plays louder however loud they send. Streams, the soundboard and other sounds aren't limited.	Tiene la voce di ogni persona sotto questo livello, così nessuno si sente più forte, per quanto alto trasmetta. Dirette, soundboard e altri suoni non vengono limitati.
 Record a voice message	Registra un messaggio vocale
@@ -5411,6 +5414,8 @@ Attachments are disabled in this channel.	Gli allegati sono disattivati in quest
 Embeds are disabled in this channel.	Gli embed sono disattivati in questo canale.
 External stickers are disabled in this channel.	Gli sticker esterni sono disattivati in questo canale.
 Voice messages are disabled in this channel.	I messaggi vocali sono disattivati in questo canale.
+Another message is still sending. Send your voice message after it.	Un altro messaggio è ancora in invio. Invia il messaggio vocale subito dopo.
+Your voice message can't go now. It's kept here to send later.	Il messaggio vocale non può partire ora. Resta qui, da inviare più tardi.
 Keyboard Combos	Combinazioni di tasti
 Master these to be the greatest Discord Discord Revolution player	Imparale tutte per diventare il miglior giocatore di Discord Discord Revolution
 Navigate between servers	Naviga tra i server
@@ -6265,6 +6270,7 @@ Import settings	Importa le impostazioni
 Settings exported to	Impostazioni esportate in
 Could not export the settings	Impossibile esportare le impostazioni
 Could not restore the settings	Impossibile ripristinare le impostazioni
+BACKCORD couldn't write its settings file. Check that the disk has room, then try again.	BACKCORD non è riuscito a scrivere il file delle impostazioni. Controlla che ci sia spazio sul disco, poi riprova.
 This file isn't a BACKCORD settings backup.	Questo file non è un backup delle impostazioni di BACKCORD.
 This file is too big to be a BACKCORD settings backup.	Questo file è troppo grande per essere un backup delle impostazioni di BACKCORD.
 This backup was made by a newer BACKCORD. Update BACKCORD to restore it.	Questo backup è stato creato da un BACKCORD più recente. Aggiorna BACKCORD per ripristinarlo.
@@ -7157,10 +7163,10 @@ Wear Locally	Indossa solo per me
 Remove Local Decoration	Togli decorazione locale
 Role Colors Everywhere	Colori dei ruoli ovunque
 PORTABLE MODE	MODALITÀ PORTATILE
-Make Portable	Rendi portatile
+Make Portable and Restart	Rendi portatile e riavvia
 BACKCORD is portable: its data is in the BACKCORD-data folder beside the program, so it runs from a USB stick. Delete that folder to go back to AppData.	BACKCORD è portatile: i dati sono nella cartella BACKCORD-data accanto al programma, così funziona da chiavetta USB. Elimina quella cartella per tornare ad AppData.
 BACKCORD becomes portable from its next start.	BACKCORD diventa portatile dal prossimo avvio.
-Keep BACKCORD's data in a BACKCORD-data folder beside the program instead of AppData, to carry it on a USB stick. Your settings are copied there and work from the next start; logins stay in Windows' credential store, so on another PC you sign in again.	Tieni i dati di BACKCORD in una cartella BACKCORD-data accanto al programma invece che in AppData, per portarlo su una chiavetta USB. Le impostazioni vengono copiate lì e valgono dal prossimo avvio; gli accessi restano nell'archivio credenziali di Windows, quindi su un altro PC dovrai accedere di nuovo.
+Keep BACKCORD's data in a BACKCORD-data folder beside the program instead of AppData, to carry it on a USB stick. Your settings are copied there and BACKCORD restarts to use them; logins stay in Windows' credential store, so on another PC you sign in again.	Tieni i dati di BACKCORD in una cartella BACKCORD-data accanto al programma invece che in AppData, per portarlo su una chiavetta USB. Le impostazioni vengono copiate lì e BACKCORD si riavvia per usarle; gli accessi restano nell'archivio credenziali di Windows, quindi su un altro PC dovrai accedere di nuovo.
 Open in Another Window	Apri in un'altra finestra
 Account Windows	Account in più finestre
 Switch Accounts shows a + beside each saved account that opens it in a window of its own, beside this one, each with its own account at the same time.	In Cambia account compare un + accanto a ogni account salvato: lo apre in una finestra separata, così usi più account contemporaneamente.
@@ -11875,6 +11881,7 @@ could not start playing the stream's sound	impossibile riprodurre l'audio della 
 the stream worker ended without saying why	il processo della diretta è terminato senza dire perché
 another BACKCORD process is using this session directory	un altro processo di BACKCORD sta usando questa cartella della sessione
 could not save credentials in the OS credential store	impossibile salvare le credenziali nell'archivio del sistema
+session credentials are unavailable in the OS credential store; unlock it and retry	le credenziali della sessione non sono disponibili nell'archivio del sistema; sbloccalo e riprova
 could not access the OS credential store	impossibile accedere all'archivio delle credenziali del sistema
 could not save an account in the OS credential store	impossibile salvare un account nell'archivio delle credenziali del sistema
 could not remove an account from the OS credential store	impossibile rimuovere un account dall'archivio delle credenziali del sistema

@@ -172,7 +172,7 @@ the tracker's lists. What this account removed itself isn't told of: the
 app notes the id of each friend, request, group or server a command it
 sends removes (Remove Friend, Block, cancelling or ignoring a request,
 Leave Server, Leave Group, Delete Server, closing a group) and lets it go
-once seen gone, or once Discord refuses; a friend now blocked or a request now a friendship went
+once seen gone or on none of those lists, or once Discord refuses; a friend now blocked or a request now a friendship went
 by its own doing too. Done from another device, it can't tell.
 
 Each alert is listed first in the inbox's Friend Alerts, with the person's,
@@ -290,7 +290,8 @@ Right-clicking a DM offers, besides Profile and copying, these:
   it. RELATIONSHIP_UPDATE carries it back, and BACKCORD shows a friend by their
   nickname in the DM list and the friends list, as Discord does.
 - Close DM is `DELETE /channels/{id}`; Discord answers with CHANNEL_DELETE,
-  and the DM returns when either side writes. A Discord DM's row in the list
+  and the DM returns when either side writes. A call going on in it goes on,
+  until it's left as any other. A Discord DM's row in the list
   has an x for it, shown while the row is selected or pointed at, as Discord's
   list has; a group's x is Leave Group, asked first.
 - Remove friend is `DELETE /users/@me/relationships/{id}`, and Block is `PUT`
@@ -1499,7 +1500,11 @@ The editor shows each as its `:name:`, and saving writes a `:name:` back in
 Discord's form: the bio's own emoji first, then any server's this account is
 in. Discord decides whether the account may use it. A custom emoji written
 or picked into the bio is kept with the bio's own, its picture asked for,
-so the card's preview shows it, still or moving, as it will once saved.
+so the card's preview shows it, still or moving, as it will once saved. A
+theme hidden in the bio (Fake Profile Themes' 3y3 code) stays in the field,
+invisible, and counts towards its limit, so saving keeps it; the preview
+leaves it out, as the card does. Another code pasted there takes its place
+(`profile::newest_theme`).
 
 Saving keeps the editor open, as Discord's does. Afterwards BACKCORD asks for
 the profile again, once, for the editor, and drops the profiles it kept of
@@ -1550,7 +1555,9 @@ and 20 to play, Discord's limits. The window offers the games of `GET
 waits for Save Changes with the rest of the profile (`ProfileChange::board`).
 Games drag into another order there, and on one's own full profile, where a
 move shows at once and is saved by itself (`Action::MoveBoardGame`), one save
-at a time; one Discord refuses puts the list back and says why.
+at a time; one Discord refuses puts the list back and says why, and the
+profile is read again. A refresh of the profile asked for before a move, or
+while it's saved, leaves the board as moved (`ProfileView::board_moved`).
 
 Saving is `PUT /users/@me/widgets`, `{widgets: [{id, data}]}`, which replaces
 the whole board. So BACKCORD reads the profile again first and changes only the
@@ -1597,7 +1604,8 @@ a lock in place of the pencil on each of them.
 Change Avatar and Change Banner use the file chooser attachments use. BACKCORD
 reads the picture off the UI thread, as Discord's cropper sends it: the
 middle square of an avatar, at most 1024 pixels, and the middle 17 by 6 of
-a banner, at most 2400 by 848, from a PNG, JPG, GIF or WebP under 10 MB.
+a banner, at most 2400 by 848, from a PNG, JPG, GIF or WebP under 10 MB,
+turned upright as its EXIF says.
 It keeps only that file, a PNG where the picture has transparency and
 otherwise a JPEG, and a preview at the size the card gets everyone's
 pictures in, 128 pixels square and 600 by 212; an

@@ -221,6 +221,37 @@ fn a_video_quest_tells_only_what_played() {
     assert!(app.state.quests.video.is_none());
 }
 
+/// A last report Discord didn't take was never told again: the quest stayed
+/// short of what was watched.
+#[test]
+fn a_video_report_that_failed_goes_again_as_it_stops() {
+    let mut app = opened();
+    input(
+        &mut app,
+        QuestInput::Watch {
+            quest: "1".into(),
+            width: 640,
+            height: 360,
+        },
+    );
+    if let Some((_, watch)) = &mut app.state.quests.video {
+        watch.played(0, 0, 30);
+        assert_eq!(watch.played(30_000, 30_000, 30), Some(30), "the target");
+    }
+    app.apply(Event::Quests(QuestAnswer::VideoFailed {
+        quest: "1".into(),
+        error: "offline".into(),
+    }));
+    let effects = input(&mut app, QuestInput::StopVideo);
+    assert_eq!(
+        asked(&effects),
+        [&QuestAsk::VideoProgress {
+            quest: "1".into(),
+            timestamp: 30
+        }]
+    );
+}
+
 /// A quest for Questify's tests: its id, when it ends, and its status.
 fn questify_quest(
     id: &str,

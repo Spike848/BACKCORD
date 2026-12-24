@@ -801,7 +801,7 @@ pub fn voice_description(app: &App) -> String {
     if present.is_empty() {
         backcord_iced_kit::i18n::t(format!("{join} The channel stays here when empty."))
     } else {
-        backcord_iced_kit::i18n::t(format!("{} here. {join}", super::who_is_here(present)))
+        super::who_is_here(present, "{} is here. {}", "{} are here. {}", join)
     }
 }
 

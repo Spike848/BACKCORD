@@ -1,6 +1,8 @@
 //! A person's Discord profile: who they are across Discord, and in one
 //! server. See <https://docs.discord.food/resources/user#get-user-profile>.
 
+use std::ops::Range;
+
 use serde_json::Value;
 
 use crate::{
@@ -510,7 +512,12 @@ pub fn parse_main(value: &Value) -> Option<OwnProfile> {
     Some(OwnProfile {
         name: user["global_name"].as_str().unwrap_or_default().to_owned(),
         pronouns: profile.pronouns.unwrap_or_default(),
-        bio: profile.bio.unwrap_or_default(),
+        // As Discord has it, a theme hidden in it too: saving sends the
+        // whole bio, so one left out here would be deleted.
+        bio: text(&own["bio"])
+            .or_else(|| text(&user["bio"]))
+            .map(str::to_owned)
+            .unwrap_or_default(),
         avatar: text(&user["avatar"]).map(|hash| ready::avatar(&id, Some(hash))),
         banner: profile.banner,
         accent: color(&own["accent_color"]).or_else(|| color(&user["accent_color"])),
@@ -546,6 +553,48 @@ pub fn to_3y3(text: &str) -> String {
 /// The theme `[#rrggbb,#rrggbb]` written in 3y3 in `bio`, and the bio
 /// without it.
 pub fn hidden_theme(bio: &str) -> Option<([u32; 2], String)> {
+    let (colors, code) = theme_code(bio)?;
+    Some((colors, [&bio[..code.start], &bio[code.end..]].concat()))
+}
+
+/// Where each theme hidden in `bio` is, in bytes.
+fn theme_codes(bio: &str) -> Vec<Range<usize>> {
+    let mut codes = Vec::new();
+    let mut from = 0;
+    while let Some((_, code)) = theme_code(&bio[from..]) {
+        codes.push(from + code.start..from + code.end);
+        from += code.end;
+    }
+    codes
+}
+
+/// `new`, the bio just written over `old` with its caret at byte `caret`,
+/// once a theme's code was pasted beside another: with the pasted one alone,
+/// and its caret. The first in a bio is the one that shows, and nobody sees
+/// the old one to delete it.
+pub fn newest_theme(old: &str, new: &str, caret: usize) -> Option<(String, usize)> {
+    let codes = theme_codes(new);
+    if codes.len() < 2 || codes.len() <= theme_codes(old).len() {
+        return None;
+    }
+    let pasted = codes.iter().position(|code| code.end == caret)?;
+    let (mut written, mut at, mut from) = (String::new(), caret, 0);
+    for (index, code) in codes.iter().enumerate() {
+        if index == pasted {
+            continue;
+        }
+        written.push_str(&new[from..code.start]);
+        from = code.end;
+        if index < pasted {
+            at -= code.len();
+        }
+    }
+    written.push_str(&new[from..]);
+    Some((written, at))
+}
+
+/// The first theme hidden in `bio`, and where its code is, in bytes.
+fn theme_code(bio: &str) -> Option<([u32; 2], Range<usize>)> {
     let decoded: String = bio
         .chars()
         .map(|c| {
@@ -562,9 +611,9 @@ pub fn hidden_theme(bio: &str) -> Option<([u32; 2], String)> {
     let (first, second) = decoded[start + 1..end].split_once(',')?;
     let color = |hex: &str| u32::from_str_radix(hex.trim().strip_prefix('#')?, 16).ok();
     let colors = [color(first)?, color(second)?];
-    let chars: Vec<char> = bio.chars().collect();
-    let shown = chars[..start].iter().chain(&chars[end + 1..]).collect();
-    Some((colors, shown))
+    // A byte of `decoded` for each character of `bio`.
+    let at = |nth: usize| bio.char_indices().nth(nth).map_or(bio.len(), |(at, _)| at);
+    Some((colors, at(start)..at(end + 1)))
 }
 
 /// A profile's theme: `theme_colors`, two colours as numbers.
@@ -1071,6 +1120,43 @@ mod tests {
 #[cfg(test)]
 mod hidden_theme_tests {
     use super::*;
+
+    /// The editor saves the whole bio: it must have the theme to keep it.
+    #[test]
+    fn the_editors_bio_keeps_its_hidden_theme() {
+        let bio = format!("Hi{}", to_3y3("[#112233,#445566]"));
+        let answer = serde_json::json!({
+            "user": {"id": "1", "username": "ann"},
+            "user_profile": {"bio": bio},
+        });
+        assert_eq!(parse_main(&answer).expect("a profile").bio, bio);
+        let card = parse(&answer, None).expect("a profile");
+        assert_eq!(card.bio.as_deref(), Some("Hi"), "the card doesn't show it");
+    }
+
+    #[test]
+    fn a_theme_pasted_beside_another_takes_its_place() {
+        let (old, new) = (to_3y3("[#112233,#445566]"), to_3y3("[#ff0000,#00ff80]"));
+        let kept = format!("Hé{old} there");
+        // After the old one, and before it.
+        let after = format!("{kept}{new}");
+        assert_eq!(
+            newest_theme(&kept, &after, after.len()),
+            Some((format!("Hé there{new}"), "Hé there".len() + new.len()))
+        );
+        let before = format!("H{new}é{old} there");
+        assert_eq!(
+            newest_theme(&kept, &before, 1 + new.len()),
+            Some((format!("H{new}é there"), 1 + new.len()))
+        );
+        // Written on, or the first one pasted, nothing goes.
+        let typed = format!("{kept}!");
+        assert_eq!(newest_theme(&kept, &typed, typed.len()), None);
+        assert_eq!(newest_theme("Hi", &kept, "Hé".len() + old.len()), None);
+        // Nor from a bio that had two already.
+        let typed = format!("{after}!");
+        assert_eq!(newest_theme(&after, &typed, typed.len()), None);
+    }
 
     #[test]
     fn a_theme_hides_in_a_bio_and_comes_back() {

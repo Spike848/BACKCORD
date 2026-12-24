@@ -87,6 +87,15 @@ pub fn may_run_here(app: &App) -> bool {
     may_run(app)
 }
 
+/// What IRC Bridge and Folder Mirror sign in as: they read the login once,
+/// so the same account's new one (a new password) starts them again too.
+pub fn signed_in_as(account: String) -> (String, u64) {
+    (
+        account,
+        backcord_core::backcord_discord::token::login_changes(),
+    )
+}
+
 /// IRC Bridge and Folder Mirror while on, and their dialogs' clock.
 pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
     let prefs = &app.layout.prefs;
@@ -98,7 +107,8 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
         .state()
         .discord_user
         .clone()
-        .filter(|_| may_run(app));
+        .filter(|_| may_run(app))
+        .map(signed_in_as);
     if let Some(account) = account.clone()
         && on(prefs, Mr4::IrcBridge)
     {

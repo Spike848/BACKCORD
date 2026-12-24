@@ -638,6 +638,41 @@ fn a_save_half_taken_leaves_only_the_rest_unsaved() {
     assert!(!settings.changed(), "the notifications were taken");
 }
 
+/// Discord's answer to a save of the rest says nothing of the widget, whose
+/// block would go from the page.
+#[test]
+fn saving_the_rest_of_engagement_keeps_the_widget() {
+    let widget = crate::chat::ServerWidget {
+        enabled: true,
+        channel: Some("11".into()),
+    };
+    let mut app = guild_page(
+        SettingsSection::Engagement,
+        GuildSettings {
+            widget: Some(widget.clone()),
+            ..Default::default()
+        },
+    );
+    app.dispatch(Action::ChooseServerSetting(SettingsChoice::Notifications(
+        1,
+    )));
+    assert_eq!(app.dispatch(Action::SaveServerSettings).len(), 1);
+    app.apply(Event::ServerSettingsSaved {
+        server: "discord:10".into(),
+        result: Ok(ServerSettingsPage::Guild(GuildSettings {
+            default_notifications: 1,
+            ..Default::default()
+        })),
+    });
+    let settings = app.state.server_settings.as_ref().unwrap();
+    assert!(!settings.changed());
+    let Some(SettingsPage::Engagement(page)) = &settings.page else {
+        panic!("Engagement");
+    };
+    assert_eq!(page.widget, Some(widget));
+    assert_eq!(page.default_notifications, 1);
+}
+
 #[test]
 fn boost_perks_unlock_each_picture_at_its_level() {
     let mut app = guild_page(

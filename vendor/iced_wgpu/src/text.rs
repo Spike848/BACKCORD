@@ -370,8 +370,11 @@ impl Upkeep {
         {
             return false;
         }
+        // Letters left out are still to be made: `Pipeline::unfinished` is
+        // asked after this, and forgets them.
         *self = Self {
             version: self.version + 1,
+            unfinished: self.unfinished,
             ..Self::default()
         };
         true
@@ -2149,6 +2152,23 @@ mod tests {
         assert_eq!((0..20).filter(|_| frame(100, false)).count(), 4);
         assert!(frame(1, true));
         assert!(!frame(1, false));
+    }
+
+    /// BACKCORD port: a frame that left letters out and trims the atlas too
+    /// still has the next one asked for, and one that left none doesn't.
+    #[test]
+    fn letters_left_out_of_a_frame_that_trims_are_still_to_come() {
+        let mut upkeep = Upkeep::default();
+        let mut frame = |unfinished: bool| {
+            upkeep.prepared = true;
+            upkeep.full = true;
+            upkeep.unfinished |= unfinished;
+            assert!(upkeep.due());
+            // As `Pipeline::unfinished` asks once the frame is drawn.
+            std::mem::take(&mut upkeep.unfinished)
+        };
+        assert!(frame(true));
+        assert!(!frame(false));
     }
 
     /// What a future that's ready at once gives, or soon.

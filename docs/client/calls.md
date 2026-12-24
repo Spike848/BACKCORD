@@ -46,7 +46,8 @@ The call's views and what they do are in `call/`.
   (`dominant_colour::tile_theme`: saturation at most 81%, lightness 2%
   plus half of it and at most 16.6%, the foot taking a tenth of the top), once a profile of theirs BACKCORD fetched has said
   so (`AppState::profile_themes`). Joining a call, a server's or a DM's, and as
-  people join it, BACKCORD asks Discord for each new person's profile once
+  people join it, BACKCORD asks Discord for each new person's profile once,
+  and again as they change, at least 10 seconds apart
   (`DiscordCommand::CallProfiles`: one at a time, 1.5 s apart, using the
   kept profiles, the one on disk colouring the tile meanwhile, a 429 waiting and trying again up to three times), and the
   tile takes its colours as each comes (`Event::ProfileColours`). In a DM's

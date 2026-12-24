@@ -109,11 +109,11 @@ fn failed(ask: ShopAsk, why: String) -> Option<ShopAnswer> {
         },
         ShopAsk::Buy(purchase) => ShopAnswer::Bought {
             load_id: purchase.load_id,
-            outcome: ShopOutcome::Refused(why),
+            outcome: ShopOutcome::Unsent(why),
         },
         ShopAsk::Redeem { checkout_id, .. } => ShopAnswer::Redeemed {
             checkout_id,
-            outcome: ShopOutcome::Refused(why),
+            outcome: ShopOutcome::Unsent(why),
         },
     })
 }
@@ -216,6 +216,7 @@ pub(super) fn outcome(outcome: shop::Outcome) -> ShopOutcome {
         shop::Outcome::Done { gift_code } => ShopOutcome::Done { gift_code },
         shop::Outcome::Authenticate { url } => ShopOutcome::Authenticate { url },
         shop::Outcome::Refused(why) => ShopOutcome::Refused(why),
+        shop::Outcome::Unsent(why) => ShopOutcome::Unsent(why),
         shop::Outcome::Unsure(why) => ShopOutcome::Unsure(why),
     }
 }
@@ -329,5 +330,48 @@ fn price(price: shop::Price) -> ShopPrice {
         amount: price.amount,
         currency: price.currency,
         exponent: price.exponent,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Taken as Discord's refusal, a retry pressed while offline gave the
+    /// checkout a new id, though the try before it may have been charged.
+    #[test]
+    fn a_purchase_without_discord_is_unsent_not_refused() {
+        let buy = failed(
+            ShopAsk::Buy(Box::new(ShopPurchase {
+                sku: "12".into(),
+                source: "91".into(),
+                amount: 609,
+                currency: "eur".into(),
+                gift_to: None,
+                load_id: "id".into(),
+            })),
+            "offline".into(),
+        );
+        assert_eq!(
+            buy,
+            Some(ShopAnswer::Bought {
+                load_id: "id".into(),
+                outcome: ShopOutcome::Unsent("offline".into()),
+            })
+        );
+        let redeem = failed(
+            ShopAsk::Redeem {
+                sku: "11".into(),
+                checkout_id: "id".into(),
+            },
+            "offline".into(),
+        );
+        assert_eq!(
+            redeem,
+            Some(ShopAnswer::Redeemed {
+                checkout_id: "id".into(),
+                outcome: ShopOutcome::Unsent("offline".into()),
+            })
+        );
     }
 }

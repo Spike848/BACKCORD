@@ -439,6 +439,10 @@ pub enum Outcome {
     Authenticate { url: Option<String> },
     /// Discord refused, with its reason: nothing was charged.
     Refused(String),
+    /// It never went, or was held back before Discord looked at it: nothing
+    /// of this try was charged, but a try before it with the same
+    /// checkout's id may still have been, so that id stays.
+    Unsent(String),
     /// No answer came, such as when the connection dropped: whether Discord
     /// took it is unknown, and the same checkout's id goes with a next try,
     /// so Discord charges it once at most.

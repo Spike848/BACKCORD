@@ -27,12 +27,12 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use reqwest::{Client, Url};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use crate::{api::Api, client};
+use crate::{api::Api, client, music_presence::answer_to};
 
 type Activity = Option<Arc<Value>>;
 
@@ -715,10 +715,6 @@ async fn now_playing(
     local: Option<&LocalTrack>,
 ) -> Result<Option<Media>> {
     let now = crate::service::now_ms();
-    let json = |request: reqwest::RequestBuilder| async move {
-        let body = request.send().await?.error_for_status()?.bytes().await?;
-        serde_json::from_slice::<Value>(&body).context("not JSON")
-    };
     Ok(match source {
         Source::Jellyfin(server) => {
             let Some(base) = server.base() else {
@@ -727,7 +723,7 @@ async fn now_playing(
             let request = http
                 .get(address(base, "/Sessions")?)
                 .header("X-Emby-Token", server.key.trim());
-            jellyfin_now(&json(request).await?, &server.user, now)
+            jellyfin_now(&answer_to(request).await?, &server.user, now)
         }
         Source::Plex(server) => {
             let Some(base) = server.base() else {
@@ -737,7 +733,7 @@ async fn now_playing(
                 .get(address(base, "/status/sessions")?)
                 .header("X-Plex-Token", server.key.trim())
                 .header("Accept", "application/json");
-            plex_now(&json(request).await?, &server.user, now)
+            plex_now(&answer_to(request).await?, &server.user, now)
         }
         Source::Navidrome(server) => {
             let Some(base) = server.base() else {
@@ -753,7 +749,7 @@ async fn now_playing(
                     ("f", "json"),
                 ],
             )?;
-            navidrome_now(&json(http.get(url)).await?, &server.user, now)
+            navidrome_now(&answer_to(http.get(url)).await?, &server.user, now)
         }
         Source::Audiobookshelf(server) => {
             let Some(base) = server.base() else {
@@ -765,7 +761,7 @@ async fn now_playing(
                     "/api/me/listening-sessions?itemsPerPage=1&page=0",
                 )?)
                 .bearer_auth(server.key.trim());
-            audiobookshelf_now(&json(request).await?, now)
+            audiobookshelf_now(&answer_to(request).await?, now)
         }
         Source::StatsFm(user) => {
             let mut url = Url::parse("https://api.stats.fm/api/v1/users/")?;
@@ -775,7 +771,7 @@ async fn now_playing(
                 .push(user.trim())
                 .push("streams")
                 .push("current");
-            statsfm_now(&json(http.get(url)).await?, now)
+            statsfm_now(&answer_to(http.get(url)).await?, now)
         }
         Source::Osu(written) => {
             let written = written.trim();
@@ -789,7 +785,7 @@ async fn now_playing(
             if !local_host {
                 bail!("osu! is only asked on this PC");
             }
-            match json(http.get(url)).await {
+            match answer_to(http.get(url)).await {
                 Ok(answer) => osu_now(&answer),
                 // Neither runs: osu! isn't being played.
                 Err(error)
@@ -838,6 +834,24 @@ mod tests {
             "another source out of reach keeps nothing"
         );
         assert!(!stays(&cloud, &[]));
+    }
+
+    #[tokio::test]
+    async fn a_failed_ask_never_names_the_password() {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let source = Source::Navidrome(Server {
+            url: format!("http://{}", server.local_addr().unwrap()),
+            key: "ab".into(),
+            user: "me".into(),
+        });
+        // It hangs up without an answer.
+        tokio::spawn(async move { drop(server.accept().await) });
+        let http = Client::builder().no_proxy().build().unwrap();
+        let error = now_playing(&http, &source, None).await.unwrap_err();
+        assert!(error.is::<reqwest::Error>(), "{error:?}");
+        let said = format!("{error:#} {error:?}");
+        assert!(!said.contains("enc:") && !said.contains("6162"), "{said}");
     }
 
     #[test]

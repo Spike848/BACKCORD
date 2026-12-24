@@ -136,6 +136,17 @@ fn presence_window() -> Duration {
 /// The longest BACKCORD holds back member requests for a server when Discord
 /// asks it to wait.
 const MEMBERS_HELD: Duration = Duration::from_secs(5 * 60);
+/// As many members as one request may name.
+const MEMBERS_TOGETHER: usize = 100;
+/// The most members kept to ask for once Discord's hold ends, over every
+/// server; those past it are asked for when they come up again.
+const MOST_LATE: usize = 1000;
+/// How long the next [`MEMBERS_TOGETHER`] of a server wait after the ones
+/// before, so that what a hold gathered doesn't draw another at once.
+const LATE_APART: Duration = Duration::from_secs(1);
+/// The most unanswered member requests remembered, in case Discord refuses
+/// them.
+const MOST_ASKED: usize = 50;
 /// How many times a lost connection tries to resume before BACKCORD identifies
 /// again.
 const RESUME_TRIES: u32 = 6;
@@ -288,8 +299,29 @@ pub struct Gateway {
     /// Servers whose members Discord said BACKCORD asked about too often, with
     /// when it may ask again.
     members_held: HashMap<String, Instant>,
+    /// The members nobody waits on whose request Discord refused or holds
+    /// back, by server: whoever asked for them doesn't ask twice.
+    members_late: HashMap<String, Late>,
+    /// The requests for members nobody waits on, oldest first, until Discord
+    /// answers.
+    members_asked: VecDeque<Asked>,
+    /// Counts those requests, for their nonces.
+    members_nonce: u64,
     /// Bot Accounts: the session is a bot's.
     bot: bool,
+}
+
+/// A server's members to ask for later, and when.
+struct Late {
+    users: Vec<String>,
+    at: Instant,
+}
+
+/// A request for members nobody waits on.
+struct Asked {
+    nonce: String,
+    guild: String,
+    users: Vec<String>,
 }
 
 impl Drop for Gateway {
@@ -454,6 +486,9 @@ impl Gateway {
             task,
             lost,
             members_held: HashMap::new(),
+            members_late: HashMap::new(),
+            members_asked: VecDeque::new(),
+            members_nonce: 0,
             bot,
         };
         loop {
@@ -735,20 +770,107 @@ impl Gateway {
     }
 
     /// Asks for these members' server profiles, which arrive as GUILD_MEMBERS_CHUNK.
+    /// Without a `nonce` nobody waits for them: those Discord holds back or
+    /// refuses are asked for once it takes requests again.
     pub async fn request_members(
         &mut self,
         guild_id: &str,
         user_ids: &[String],
         nonce: Option<&str>,
     ) -> Result<()> {
-        if self.members_held(guild_id) {
+        let held = self.members_held(guild_id);
+        let Some(nonce) = nonce else {
+            if held && let Some(until) = self.members_held.get(guild_id).copied() {
+                self.keep_late(guild_id, user_ids, until);
+                return Ok(());
+            }
+            return self.ask_members(guild_id, user_ids).await;
+        };
+        if held {
             return Ok(());
         }
-        let mut request = json!({"guild_id": [guild_id], "user_ids": user_ids, "presences": false});
-        if let Some(nonce) = nonce {
-            request["nonce"] = nonce.into();
-        }
+        let request = json!({
+            "guild_id": [guild_id],
+            "user_ids": user_ids,
+            "presences": false,
+            "nonce": nonce,
+        });
         self.send(REQUEST_GUILD_MEMBERS, request).await
+    }
+
+    /// Sends a request for members nobody waits on, remembered by its nonce,
+    /// which tells it apart if Discord refuses it.
+    async fn ask_members(&mut self, guild_id: &str, user_ids: &[String]) -> Result<()> {
+        self.members_nonce += 1;
+        let nonce = format!("backcord-members-{}", self.members_nonce);
+        let request = json!({
+            "guild_id": [guild_id],
+            "user_ids": user_ids,
+            "presences": false,
+            "nonce": nonce,
+        });
+        if self.members_asked.len() >= MOST_ASKED {
+            self.members_asked.pop_front();
+        }
+        self.members_asked.push_back(Asked {
+            nonce,
+            guild: guild_id.to_owned(),
+            users: user_ids.to_vec(),
+        });
+        self.send(REQUEST_GUILD_MEMBERS, request).await
+    }
+
+    /// Keeps members of a server to ask for at `at`, up to [`MOST_LATE`].
+    fn keep_late(&mut self, guild_id: &str, user_ids: &[String], at: Instant) {
+        let kept: usize = self
+            .members_late
+            .values()
+            .map(|late| late.users.len())
+            .sum();
+        let mut room = MOST_LATE.saturating_sub(kept);
+        let late = self
+            .members_late
+            .entry(guild_id.to_owned())
+            .or_insert_with(|| Late {
+                users: Vec::new(),
+                at,
+            });
+        late.at = at;
+        for user in user_ids {
+            if room == 0 {
+                break;
+            }
+            if !late.users.contains(user) {
+                late.users.push(user.clone());
+                room -= 1;
+            }
+        }
+    }
+
+    /// Asks for the next members of each server whose wait is over.
+    async fn ask_late(&mut self) -> Result<()> {
+        let now = Instant::now();
+        let due: Vec<String> = self
+            .members_late
+            .iter()
+            .filter(|(_, late)| late.at <= now)
+            .map(|(guild, _)| guild.clone())
+            .collect();
+        for guild in due {
+            let Some(mut late) = self.members_late.remove(&guild) else {
+                continue;
+            };
+            let rest = late.users.split_off(late.users.len().min(MEMBERS_TOGETHER));
+            if !rest.is_empty() {
+                let at = now + LATE_APART;
+                self.members_late
+                    .insert(guild.clone(), Late { users: rest, at });
+            }
+            if !late.users.is_empty() {
+                self.ask_members(&guild, &late.users).await?;
+            }
+        }
+        Ok(())
     }
 
     /// Asks for up to `limit` members whose names start with `query`; they arrive as a
@@ -802,12 +924,24 @@ impl Gateway {
 
     /// The next dispatched event; an error ends the session.
     pub async fn next(&mut self) -> Result<Dispatch> {
-        let dispatch = match self.events.recv().await {
-            Some(event) => event?,
-            None => return Err(anyhow!("the Discord gateway connection stopped")),
+        let dispatch = loop {
+            let due = self.members_late.values().map(|late| late.at).min();
+            tokio::select! {
+                event = self.events.recv() => match event {
+                    Some(event) => break event?,
+                    None => return Err(anyhow!("the Discord gateway connection stopped")),
+                },
+                () = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
+                    self.ask_late().await?;
+                }
+            }
         };
         if dispatch.event == Event::RateLimited {
             self.rate_limited(&dispatch.data);
+        } else if dispatch.event == Event::GuildMembersChunk
+            && let Some(nonce) = dispatch.data["nonce"].as_str()
+        {
+            self.members_asked.retain(|asked| asked.nonce != nonce);
         }
         Ok(dispatch)
     }
@@ -830,8 +964,20 @@ impl Gateway {
             return;
         };
         let wait = crate::limits::sent_seconds(wait, Duration::from_secs(1), MEMBERS_HELD);
-        self.members_held
-            .insert(guild.to_owned(), Instant::now() + wait);
+        let until = Instant::now() + wait;
+        self.members_held.insert(guild.to_owned(), until);
+        if let Some(late) = self.members_late.get_mut(guild) {
+            late.at = until;
+        }
+        // The request refused goes again then, if nobody waits on it.
+        let refused = data["meta"]["nonce"].as_str().and_then(|nonce| {
+            self.members_asked
+                .iter()
+                .position(|asked| asked.nonce == nonce)
+        });
+        if let Some(asked) = refused.and_then(|at| self.members_asked.remove(at)) {
+            self.keep_late(&asked.guild, &asked.users, until);
+        }
     }
 
     /// Closes the connection, which ends the session.
@@ -2050,6 +2196,76 @@ mod tests {
         gateway.search_members("a", "bo", 10, "n").await.unwrap();
         gateway.request_members("b", &users, None).await.unwrap();
         assert_eq!(peer.command().await["d"]["guild_id"], json!(["b"]));
+    }
+
+    #[tokio::test]
+    async fn members_refused_or_held_back_are_asked_for_once_the_hold_ends() {
+        let discord = Discord::new().await;
+        let (mut gateway, mut peer) = discord.session(SLOW_HEARTBEAT, limiter()).await;
+        let users = |ids: std::ops::Range<usize>| ids.map(|id| id.to_string()).collect::<Vec<_>>();
+        gateway
+            .request_members("a", &users(1..2), None)
+            .await
+            .unwrap();
+        let refused = peer.command().await;
+        peer.dispatch(
+            "RATE_LIMITED",
+            json!({
+                "opcode": REQUEST_GUILD_MEMBERS,
+                "retry_after": 1.0,
+                "meta": {"guild_id": "a", "nonce": refused["d"]["nonce"]},
+            }),
+        )
+        .await;
+        assert_eq!(next(&mut gateway).await.unwrap().event, Event::RateLimited);
+        let held = Instant::now();
+        gateway
+            .request_members("a", &users(1..3), None)
+            .await
+            .unwrap();
+
+        let asked = tokio::select! {
+            asked = peer.command() => asked,
+            _ = gateway.next() => panic!("Discord sent no event"),
+        };
+        assert!(held.elapsed() >= Duration::from_millis(900), "not before");
+        assert_eq!(asked["d"]["guild_id"], json!(["a"]));
+        assert_eq!(asked["d"]["user_ids"], json!(["1", "2"]), "each once");
+        assert!(gateway.members_late.is_empty());
+
+        // Its answer means it's never asked again.
+        peer.dispatch(
+            "GUILD_MEMBERS_CHUNK",
+            json!({"guild_id": "a", "members": [], "nonce": asked["d"]["nonce"]}),
+        )
+        .await;
+        next(&mut gateway).await.unwrap();
+        assert!(gateway.members_asked.is_empty());
+    }
+
+    #[tokio::test]
+    async fn members_held_back_dont_pile_up_and_go_a_request_at_a_time() {
+        let discord = Discord::new().await;
+        let (mut gateway, mut peer) = discord.session(SLOW_HEARTBEAT, limiter()).await;
+        let users: Vec<String> = (0..MOST_LATE + 500).map(|id| id.to_string()).collect();
+        gateway.keep_late("a", &users, Instant::now());
+        gateway.keep_late("b", &users, Instant::now() + MEMBERS_HELD);
+        let kept: usize = gateway
+            .members_late
+            .values()
+            .map(|late| late.users.len())
+            .sum();
+        assert_eq!(kept, MOST_LATE);
+
+        gateway.ask_late().await.unwrap();
+        let asked = peer.command().await;
+        assert_eq!(
+            asked["d"]["user_ids"].as_array().map(Vec::len),
+            Some(MEMBERS_TOGETHER)
+        );
+        let left = &gateway.members_late["a"];
+        assert_eq!(left.users.len(), MOST_LATE - MEMBERS_TOGETHER);
+        assert!(left.at > Instant::now(), "the rest wait their turn");
     }
 
     #[tokio::test]

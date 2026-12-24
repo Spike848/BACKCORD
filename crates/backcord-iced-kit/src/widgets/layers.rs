@@ -50,7 +50,9 @@ const POINTER_GAP: f32 = 4.0;
 pub enum Anchor {
     /// The child's top left corner, moved in to fit.
     Corner,
-    /// As a menu opens at the pointer: below it if it fits, else above it.
+    /// As a menu opens at the pointer: below it if it fits, else above it,
+    /// else against the window's foot, and then left of a pointer it would
+    /// lie under.
     Pointer,
     /// The child's bottom left corner, as suggestions sit over the composer.
     Bottom,
@@ -138,11 +140,8 @@ impl<M> Widget<M, Theme, Renderer> for Place<'_, M> {
             .as_widget_mut()
             .layout(&mut tree.children[0], renderer, &free);
         let size = node.size();
-        let x = self
-            .at
-            .x
-            .min(room.width - size.width - self.margin)
-            .max(self.margin);
+        let furthest = room.width - size.width - self.margin;
+        let mut x = self.at.x.min(furthest).max(self.margin);
         let y = match self.anchor {
             Anchor::Corner => self
                 .at
@@ -163,6 +162,17 @@ impl<M> Widget<M, Theme, Renderer> for Place<'_, M> {
             Anchor::Span(_) => self.at.y - size.height - SPAN_GAP,
         }
         .max(self.margin);
+        // Moved both up and left to fit, it would open with a row under the
+        // pointer, which the release of the press that opened it could choose.
+        if self.anchor == Anchor::Pointer
+            && x < self.at.x
+            && (y..y + size.height).contains(&self.at.y)
+            && y < self.at.y
+        {
+            x = furthest
+                .min(self.at.x - size.width - POINTER_GAP)
+                .max(self.margin);
+        }
         let mut nodes = vec![node.move_to((x, y))];
         if let Some(beside) = &mut self.beside {
             let sub = beside

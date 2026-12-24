@@ -230,7 +230,7 @@ fn glance(ids: Vec<u64>, windows: Vec<u64>) -> Task<Message> {
                         height,
                         rgba,
                     } => {
-                        let handle = Handle::from_rgba(width, height, rgba);
+                        let handle = crate::paint::straight_handle(width, height, rgba);
                         if sender.unbounded_send((id, window, handle)).is_err() {
                             break;
                         }

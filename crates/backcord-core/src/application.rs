@@ -768,6 +768,9 @@ pub struct ProfileView {
     pub refreshing: bool,
     /// Its person changed since it was asked for.
     pub changed: bool,
+    /// This account's board was put in another order since it was asked for
+    /// again: the answer on its way may have the order before.
+    pub board_moved: bool,
     /// The full profile's Board, Activity or Wishlist tab has been opened,
     /// so a profile that comes later is asked after in turn.
     pub board_open: bool,
@@ -1076,9 +1079,10 @@ pub struct AppState {
     pub app_directory: AppDirectory,
     /// A purchase from an app's store, while its dialog is open.
     pub app_purchase: Option<AppPurchase>,
-    /// The item and checkout of an app purchase closed after no answer came:
-    /// opened again it's the same one, which Discord charges once.
-    pub app_purchase_unsure: Option<(String, String)>,
+    /// The checkouts' ids, by item, of the app purchases closed before
+    /// Discord gave a final answer: opened again each is the same one, which
+    /// Discord charges once.
+    pub app_purchase_unsure: HashMap<String, String>,
     /// The Quests page, from the rail, and the quests while it's shut.
     pub quests: QuestsPage,
     /// BadgeFarmer, from Extra Features.
@@ -1278,8 +1282,9 @@ pub struct AppState {
     /// [`Self::profile_themes`] is.
     pub profile_accents: HashMap<String, u32>,
     /// The people in calls whose profiles were asked for their tiles'
-    /// colours, so none is asked twice while BACKCORD runs.
-    pub call_profiles_asked: HashSet<String>,
+    /// colours: when, and whether they changed since, so each is asked for
+    /// again only then.
+    pub call_profiles_asked: HashMap<String, (std::time::Instant, bool)>,
     pub account_status: Option<String>,
     pub preview: bool,
     pub busy: bool,
@@ -4453,6 +4458,8 @@ pub struct Application {
     /// The message [`Action::Jump`] or [`Action::JumpToUnread`] brings into
     /// view once the timeline has it.
     seeking: Option<Seeking>,
+    /// The last one sought was let go of for the newest messages.
+    seek_left: bool,
     /// Fast PFP: the picture a message's menu set as avatar or banner, by
     /// the file it's downloading to, and whether it came.
     fast_picture: Option<(chat::ProfilePicture, PathBuf, bool)>,
@@ -5108,6 +5115,17 @@ impl Application {
     /// started over.
     pub fn window_shows(&mut self, pictures: Vec<String>) {
         self.window_pictures = pictures.into_iter().collect();
+    }
+
+    /// Whether a message jumped to is still on its way into view.
+    pub fn seeks(&self) -> bool {
+        self.seeking.is_some()
+    }
+
+    /// Whether the last message jumped to was let go of on its way, for the
+    /// newest messages: by [`Action::JumpToPresent`] or a message sent.
+    pub fn seek_left(&self) -> bool {
+        self.seek_left
     }
 
     pub fn dispatch(&mut self, action: Action) -> Vec<Effect> {
@@ -6989,10 +7007,13 @@ impl Application {
                     return vec![];
                 }
                 vec![Effect::Backend(Command::Discord(
-                    DiscordCommand::SetCustomStatus(Some(chat::CustomStatus {
-                        text,
-                        ..chat::CustomStatus::default()
-                    })),
+                    DiscordCommand::SetCustomStatus(
+                        Some(chat::CustomStatus {
+                            text,
+                            ..chat::CustomStatus::default()
+                        }),
+                        chat::StatusFrom::Itself,
+                    ),
                 ))]
             }
             Action::RestoreStatus(status) => {
@@ -7003,6 +7024,7 @@ impl Application {
                 vec![Effect::Backend(Command::Discord(
                     DiscordCommand::SetCustomStatus(
                         status.filter(|status| status.expires_at_ms.is_none_or(|at| at > now)),
+                        chat::StatusFrom::Itself,
                     ),
                 ))]
             }
@@ -8292,7 +8314,11 @@ impl Application {
                 result,
                 starters,
             } => return self.threads_came(room, query, offset, result, starters),
-            Event::Posts { room, result } => return self.posts_came(room, result),
+            Event::Posts {
+                room,
+                posts,
+                result,
+            } => return self.posts_came(room, posts, result),
             Event::ForumTagsSaved { room, result } => self.forum_tags_saved(&room, result),
             Event::ThreadStarted { room, result } => return self.thread_started(room, result),
             Event::ForumPosted { room, result } => return self.forum_posted(room, result),
@@ -8749,8 +8775,10 @@ impl Application {
                     self.state.notice = Some(error);
                 }
             }
-            Event::CustomStatusSet(Ok(())) => {
-                self.state.status_editor = None;
+            // Status Cycler, the lyrics and the like set it too: only the
+            // dialog's own save closes it, not one still being written in.
+            Event::CustomStatusSet(chat::StatusFrom::Dialog, Ok(())) => {
+                self.state.status_editor.take_if(|editor| editor.saving);
             }
             Event::StatusSet(result) => {
                 if let Err(error) = result {
@@ -8820,12 +8848,19 @@ impl Application {
                     ));
                 }
             }
-            Event::CustomStatusSet(Err(error)) => {
-                if let Some(editor) = &mut self.state.status_editor {
+            Event::CustomStatusSet(chat::StatusFrom::Dialog, Err(error)) => {
+                if let Some(editor) = &mut self.state.status_editor
+                    && editor.saving
+                {
                     editor.saving = false;
                     editor.error = Some(error);
                 }
             }
+            // No dialog shows it.
+            Event::CustomStatusSet(chat::StatusFrom::Mode, Err(error)) => {
+                self.state.notice = Some(format!("Couldn't change your status: {error}"));
+            }
+            Event::CustomStatusSet(..) => {}
             Event::DmStarted(Err(error)) => {
                 if let Some(new_dm) = &mut self.state.new_dm {
                     new_dm.starting = false;

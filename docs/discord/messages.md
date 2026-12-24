@@ -545,8 +545,11 @@ BACKCORD is back, rather than showing an error.
   HEVC (H.265), which iPhones record, plays at 8 or 10 bits where BACKCORD
   builds FFmpeg's HEVC decoder for Go Live (`vendor/ffmpeg-src`, Linux and
   Windows on x86-64): libwebrtc's FFmpeg reads the file and `native/hevc.c`
-  decodes its pictures, with the file's `hvcC`. Elsewhere it says there's
-  no decoder. A file is a video by its `content_type` (`video/mp4`,
+  decodes its pictures, with the file's `hvcC`, or each clip's own in a file
+  of joined clips. Elsewhere it says there's
+  no decoder. What an edit list trims off a video's start is decoded for the
+  pictures after it, but never shows. A damaged packet is skipped, whatever
+  the codec. A file is a video by its `content_type` (`video/mp4`,
   `video/quicktime`, `video/webm`, `video/x-matroska`, `video/x-m4v`),
   or, typed as nothing or `application/octet-stream`, by its name's
   `.mp4`, `.m4v`, `.mov`, `.webm` or `.mkv`
@@ -914,7 +917,8 @@ BACKCORD is back, rather than showing an error.
     stay as they are.
 
   Blocked people, message requests and spam come first: nobody notifies
-  through them. Quiet Hours is the window's: see
+  through them. Nor does a message sent with `@silent` (flag `1 << 12`)
+  notify, though it counts as unread. Quiet Hours is the window's: see
   [settings](../client/settings.md).
 - Discord's notices, the message types other than people's and apps'
   messages, show in Discord's words (`message::notice_of`, by the types and
@@ -977,7 +981,9 @@ BACKCORD is back, rather than showing an error.
   the open channel's messages, embeds and topic name with no name known are
   asked of the gateway once a run, up to 100 at a time
   (`service/unnamed.rs`), and show by name once it answers; someone who
-  isn't in the server stays an id.
+  isn't in the server stays an id. Those Discord refuses or holds back
+  (RATE_LIMITED) are asked for once its wait ends, a hundred a second and
+  up to 1000 kept, as are the authors of messages loaded meanwhile.
 - Who else is typing shows above the composer, for ten seconds after Discord
   last said so or until their message arrives. Writing tells Discord Alice is
   typing, at most every eight seconds, unless a setting turns it off.
@@ -2448,6 +2454,11 @@ dialog says so under its switch; it is the person's choice.
   (`CommandIndex::may_use`), stops Auto-bump with the reason, checked as
   soon as Discord is connected (`Discord::bump_target`) and again before
   each bump.
+- It's kept with the account that set it up (`auto_bump_user`: the one
+  connected as it was turned on or its channel written) and bumps as that
+  one alone. With another account it waits, and so does one kept from
+  before accounts were told apart; the dialog says it's paused until it's
+  turned off and on again, which makes it this account's.
 - It runs only while Discord is connected: one task for as long as the
   account is linked (`discord_text/auto_bump.rs`) waits for the gateway to
   be online before checking and before each bump, and sleeps in steps of a

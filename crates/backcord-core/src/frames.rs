@@ -286,14 +286,19 @@ impl Frames {
             .front
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *front = header.middle.swap(*front, Ordering::AcqRel) & !FRESH;
+        // The worker decodes what others send, so what it writes isn't
+        // believed: with a slot there isn't, the frame is passed over.
+        let taken = header.middle.swap(*front, Ordering::AcqRel) & !FRESH;
+        if taken >= SLOTS {
+            return None;
+        }
+        *front = taken;
         let [width, height] = &header.sizes[*front as usize];
         let (width, height) = (
             width.load(Ordering::Relaxed),
             height.load(Ordering::Relaxed),
         );
-        // The worker decodes what others send: a size that doesn't fit its
-        // slot isn't believed, and the frame is passed over.
+        // Nor is a size that doesn't fit its slot.
         let length = u64::from(width)
             .checked_mul(u64::from(height))
             .and_then(|pixels| pixels.checked_mul(4))
@@ -458,6 +463,23 @@ mod tests {
 
         drop((writer, frames));
         assert!(!path.exists(), "gone once both let go");
+    }
+
+    /// Nor does a slot there isn't stop the window.
+    #[test]
+    fn a_frame_in_no_slot_is_passed_over() {
+        let frames = Frames::create(4, 2).unwrap();
+        let mut writer = Writer::open(&frames.path().unwrap()).unwrap();
+        for slot in [SLOTS, !FRESH] {
+            let middle = &frames.mapping.header().middle;
+            middle.store(slot | FRESH, Ordering::Relaxed);
+            assert!(frames.take(|_, _, _| ()).is_none());
+        }
+        writer.write(4, 2, |pixels| pixels.fill(2));
+        assert_eq!(
+            frames.take(|_, _, pixels| pixels.to_vec()),
+            Some(vec![2; 32])
+        );
     }
 
     /// A worker taken over by what it decoded can write any size.

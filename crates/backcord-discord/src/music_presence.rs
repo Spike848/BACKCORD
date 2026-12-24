@@ -330,6 +330,16 @@ fn http_client() -> reqwest::Result<Client> {
         .build()
 }
 
+/// The JSON `request` is answered with. Its address may hold a key or a
+/// password (Last.fm's, Navidrome's) and the errors go to the log, so they
+/// come without it.
+pub(crate) async fn answer_to(request: reqwest::RequestBuilder) -> Result<Value> {
+    let body = async { request.send().await?.error_for_status()?.bytes().await }
+        .await
+        .map_err(reqwest::Error::without_url)?;
+    serde_json::from_slice(&body).context("not JSON")
+}
+
 async fn now_playing(http: &Client, settings: &MusicPresence) -> Result<Option<Track>> {
     let user = settings.username.trim();
     let url = if settings.service == LISTENBRAINZ {
@@ -352,14 +362,7 @@ async fn now_playing(http: &Client, settings: &MusicPresence) -> Result<Option<T
             ],
         )?
     };
-    let body = http
-        .get(url)
-        .send()
-        .await?
-        .error_for_status()?
-        .bytes()
-        .await?;
-    let answer: Value = serde_json::from_slice(&body).context("not JSON")?;
+    let answer = answer_to(http.get(url)).await?;
     Ok(if settings.service == LISTENBRAINZ {
         listenbrainz_now(&answer)
     } else {
@@ -499,6 +502,33 @@ mod tests {
         assert!(settings.ready());
         settings.username = " ".into();
         assert!(!settings.ready());
+    }
+
+    #[tokio::test]
+    async fn a_refused_ask_never_names_the_key() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!(
+            "http://{}/2.0/?api_key=s3cretkey",
+            server.local_addr().unwrap()
+        );
+        tokio::spawn(async move {
+            let (mut asked, _) = server.accept().await.unwrap();
+            let mut head = [0; 4096];
+            assert!(asked.read(&mut head).await.unwrap() > 0);
+            asked
+                .write_all(
+                    b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+        });
+        let http = Client::builder().no_proxy().build().unwrap();
+        let error = answer_to(http.get(address)).await.unwrap_err();
+        let said = format!("{error:#} {error:?}");
+        assert!(said.contains("403"), "{said}");
+        assert!(!said.contains("s3cretkey"), "{said}");
     }
 
     #[tokio::test]

@@ -54,7 +54,7 @@ fn the_custom_status_starts_from_the_one_set_and_saves_whats_written() {
         .rev()
         .find_map(|command| match command {
             backcord_core::chat::Command::Discord(
-                backcord_core::chat::DiscordCommand::SetCustomStatus(status),
+                backcord_core::chat::DiscordCommand::SetCustomStatus(status, _),
             ) => Some(status.clone()),
             _ => None,
         });

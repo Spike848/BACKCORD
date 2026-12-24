@@ -173,7 +173,7 @@ fn play(app: &mut App, item: String, index: usize) -> Task<Message> {
     let page = WebPage {
         html: video.frame_page(),
         folder: app.client.root().join("cache").join("webview"),
-        open: crate::browser::open,
+        open: crate::browser::open_for_page,
     };
     app.playback.web = Some(Playing {
         room,

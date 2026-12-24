@@ -596,6 +596,7 @@ pub fn auto_bump(prefs: &crate::layout::Prefs) {
             .filter(|_| prefs.auto_bump.unwrap_or(false))
             .map(|channel| AutoBump {
                 channel: channel.to_owned(),
+                user: prefs.auto_bump_user.clone(),
                 last_ms: prefs.auto_bump_last,
             }),
     );

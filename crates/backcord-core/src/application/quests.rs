@@ -759,7 +759,14 @@ impl Application {
                 }
             }
             QuestAnswer::Orbs(result) => match result {
-                Ok(orbs) => page.orbs = Some(orbs),
+                Ok(orbs) => {
+                    page.orbs = Some(orbs);
+                    // The Shop's too: what a claim just gave can be spent
+                    // there before its catalog is read again.
+                    if let Some(catalog) = &mut self.state.shop.catalog.value {
+                        catalog.orbs = Some(orbs);
+                    }
+                }
                 Err(error) => tracing::warn!(error, "the Orbs balance wasn't read"),
             },
             QuestAnswer::Code { quest, result } => match result {
@@ -787,6 +794,11 @@ impl Application {
             }
             QuestAnswer::VideoFailed { quest, error } => {
                 page.auto.video_failed(&quest);
+                if let Some((playing, watch)) = &mut page.video
+                    && *playing == quest
+                {
+                    watch.failed();
+                }
                 page.errors.insert(quest, error);
             }
             QuestAnswer::Beat {

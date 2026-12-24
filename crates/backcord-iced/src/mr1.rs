@@ -133,9 +133,14 @@ pub fn vst_kept(listed: &[Listed]) -> String {
 
 /// Sets Voice Relay as Settings say, or turns it off.
 pub fn apply_relay(prefs: &Prefs) {
+    let (mode, server) = relay(prefs);
+    mr1_relay::set(mode, server);
+}
+
+/// Voice Relay's mode and server, as Settings say.
+fn relay(prefs: &Prefs) -> (mr1_relay::Mode, Option<String>) {
     if !on(prefs, Mr1::VoiceRelay) || crate::chatwin::is_child() {
-        mr1_relay::set(mr1_relay::Mode::Off, None);
-        return;
+        return (mr1_relay::Mode::Off, None);
     }
     let mode = if plugins::text_of(prefs, plugins::RELAY_MODE) == "only" {
         mr1_relay::Mode::Only
@@ -143,7 +148,18 @@ pub fn apply_relay(prefs: &Prefs) {
         mr1_relay::Mode::Fallback
     };
     let server = plugins::text_of(prefs, plugins::RELAY_SERVER).to_owned();
-    mr1_relay::set(mode, Some(server));
+    (mode, Some(server))
+}
+
+/// What Voice Relay is set to as the window opens; none to leave it. An
+/// account's own window (`account_window`) with its relay off keeps the one
+/// `tunnel::begin` took from the BACKCORD that opened it: turned off here,
+/// its calls went straight to Discord, Relay only or not.
+fn relay_at_start(
+    prefs: &Prefs,
+    account_window: bool,
+) -> Option<(mr1_relay::Mode, Option<String>)> {
+    (!account_window || on(prefs, Mr1::VoiceRelay)).then(|| relay(prefs))
 }
 
 /// Loads the plug-ins listed and on into the microphone's chain, or
@@ -174,7 +190,9 @@ pub fn start(root: &Path, prefs: &Prefs) {
     if crate::chatwin::is_child() {
         return;
     }
-    apply_relay(prefs);
+    if let Some((mode, server)) = relay_at_start(prefs, is_account_window()) {
+        mr1_relay::set(mode, server);
+    }
     if on(prefs, Mr1::MicVst) {
         apply_vst(root, prefs);
     }
@@ -483,6 +501,28 @@ mod tests {
         assert_eq!(kept, "10 C:\\VST\\Reverb Plus.dll\n01 /vst/eq.so");
         assert_eq!(vst_list(&kept), listed);
         assert!(vst_list("garbage\n1 \n").is_empty());
+    }
+
+    /// An account's own window turned off, as it opened, the relay of the
+    /// BACKCORD that opened it.
+    #[test]
+    fn an_accounts_window_keeps_the_relay_it_was_opened_with() {
+        use mr1_relay::Mode;
+        let mut prefs = Prefs::default();
+        assert_eq!(relay_at_start(&prefs, true), None, "left as it came");
+        assert_eq!(relay_at_start(&prefs, false), Some((Mode::Off, None)));
+        // Its own, once on, goes first.
+        prefs.mr1_on.insert(Mr1::VoiceRelay.key().to_owned(), true);
+        prefs
+            .mr1_text
+            .insert(plugins::RELAY_MODE.to_owned(), "only".to_owned());
+        prefs.mr1_text.insert(
+            plugins::RELAY_SERVER.to_owned(),
+            "127.0.0.1:1080".to_owned(),
+        );
+        let own = Some((Mode::Only, Some("127.0.0.1:1080".to_owned())));
+        assert_eq!(relay_at_start(&prefs, true), own);
+        assert_eq!(relay_at_start(&prefs, false), own);
     }
 
     #[test]

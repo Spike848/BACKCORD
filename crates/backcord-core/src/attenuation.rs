@@ -4,10 +4,12 @@
 //! come back once nobody has talked for a moment.
 //!
 //! The call's audio threads say who talks ([`spoke`]), which only stores a
-//! time. A watched stream's player fades its own sound ([`Fade`]). The
-//! applications' volumes, in Windows' mixer, are moved by a thread started
-//! the first time it's needed in a call; it sleeps while nobody talks, and
-//! ends with the call or after a quiet minute. Windows keeps an
+//! time. A watched stream's player fades its own sound ([`Fade`]), in its
+//! worker's process, which hears none of the call: the call tells it how far
+//! down to go ([`streams_down`]). The applications' volumes, in Windows'
+//! mixer, are moved by a thread started the first time it's needed in a
+//! call; it sleeps while nobody talks, and ends with the call or after a
+//! quiet minute. Windows keeps an
 //! application's volume, so those lowered are written to a file, from which
 //! the next start puts them back if BACKCORD was killed meanwhile; one that
 //! ended while it was low is put back once it plays again.
@@ -91,6 +93,7 @@ pub(crate) fn spoke(mine: bool) {
     }
 }
 
+#[cfg(windows)]
 fn talking() -> bool {
     within_hold(
         SPOKE.load(Ordering::Relaxed),
@@ -101,6 +104,21 @@ fn talking() -> bool {
 /// Whether `spoke`, as [`SPOKE`] has it, still counts at `now`.
 fn within_hold(spoke: u64, now: u64) -> bool {
     spoke != 0 && now.saturating_sub(spoke - 1) < HOLD.as_millis() as u64
+}
+
+/// How far down the streams watched play now, in percent: 0 once nobody has
+/// talked for a moment.
+pub(crate) fn streams_down() -> u8 {
+    down_now(
+        STREAMS_BY.load(Ordering::Relaxed),
+        SPOKE.load(Ordering::Relaxed),
+        START.elapsed().as_millis() as u64,
+    )
+}
+
+/// `by` while `spoke`, as [`SPOKE`] has it, still counts at `now`, else 0.
+fn down_now(by: u8, spoke: u64, now: u64) -> u8 {
+    if within_hold(spoke, now) { by } else { 0 }
 }
 
 /// The gain to play at, `by` percent down while someone talks.
@@ -138,10 +156,10 @@ impl Fade {
         self.0
     }
 
-    /// Moves a watched stream's gain on by `elapsed`, and returns it.
-    pub(crate) fn stream(&mut self, elapsed: Duration) -> f32 {
-        let by = STREAMS_BY.load(Ordering::Relaxed);
-        self.toward(target(by, talking()), elapsed)
+    /// Moves a watched stream's gain on by `elapsed` towards `by` percent
+    /// down, and returns it.
+    pub(crate) fn stream(&mut self, by: u8, elapsed: Duration) -> f32 {
+        self.toward(target(by, true), elapsed)
     }
 }
 
@@ -538,6 +556,8 @@ mod tests {
         assert_eq!(target(60, false), 1.0);
         assert!((target(60, true) - 0.4).abs() < 1e-6);
         assert_eq!(target(100, true), 0.0);
+        assert_eq!(down_now(60, 1001, 1400), 60);
+        assert_eq!(down_now(60, 1001, 1500), 0, "the streams come back");
     }
 
     #[test]

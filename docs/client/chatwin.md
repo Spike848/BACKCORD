@@ -68,6 +68,9 @@ its standard output:
   (`chatwin::close_others`), and the chat window is the one's before. What
   it was sending goes first, as when BACKCORD quits. The list of windows open
   is emptied, so none opens again as the next account's;
+- `ended` ends it too: the account was signed out in the main window
+  (`chatwin::signed_out`). The chat window writes nothing more of it on the
+  way (`cache::let_go`), or it would put back what Log Out deleted;
 - the input closing means the BACKCORD that opened it ended, by any path, and
   the chat window ends too;
 - the window writes `focus 1` or `focus 0` as it comes to the front or
@@ -84,6 +87,11 @@ conversation that has no place kept yet.
 
 Closing the main window does what it always did: to the tray, the chat
 windows stay; quitting ends them.
+
+The login is the main window's. A chat window doesn't switch accounts: Switch
+Accounts there says to do it in the main window. When Discord ends the login
+(a new password, signed out from Devices), a chat window closes by itself,
+as after `ended`, and the main window alone signs out and shows the sign-in.
 
 ## Limits
 

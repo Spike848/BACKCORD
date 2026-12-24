@@ -7,7 +7,7 @@
 //! and the address last copied ([`LinkDialogs`]). Escape or a click outside
 //! closes each.
 
-use backcord_core::application::{Action, AppState};
+use backcord_core::application::{Action, AppState, OAuthPrompt};
 use iced::{
     Element, Length, Task,
     keyboard::key,
@@ -166,6 +166,51 @@ struct View<'a> {
     cx: Ctx<'a>,
 }
 
+/// What an event's card says under its time: where it is and who made it,
+/// both as they're written, and how many are interested.
+fn event_line(place: String, creator: Option<String>, interested: Option<u64>) -> String {
+    use backcord_iced_kit::i18n::{t, tf};
+    let creator = creator.map(|name| tf("by {}", &[name]));
+    let interested = interested.map(|count| t(format!("{count} interested")));
+    let place = Some(place).filter(|place| !place.is_empty());
+    joined([place, creator, interested])
+}
+
+/// What a gift's card says under its name: its plan and who sent it.
+fn gift_line(plan: Option<String>, gifter: Option<String>) -> String {
+    let gifter = gifter.map(|name| backcord_iced_kit::i18n::tf("from {}", &[name]));
+    joined([plan, gifter])
+}
+
+fn joined<const N: usize>(parts: [Option<String>; N]) -> String {
+    parts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
+}
+
+/// What an application asks for, a line each. Each line, and each
+/// permission in its own, is translated apart: the table has no line for
+/// them together.
+fn asks(prompt: &OAuthPrompt) -> String {
+    use backcord_iced_kit::i18n::{t, tf, tr};
+    let mut lines: Vec<String> = prompt
+        .wants
+        .iter()
+        .map(|wants| format!("- {}", tr(wants)))
+        .collect();
+    let mut names: Vec<String> = prompt.permissions.iter().map(t).collect();
+    if let Some(last) = names.pop() {
+        let all = if names.is_empty() {
+            last
+        } else {
+            tf("{} and {}", &[names.join(", "), last])
+        };
+        lines.push(tf("- Bot permissions: {}", &[all]));
+    }
+    if let Some((line, address)) = &prompt.afterward {
+        lines.push(tf(line, std::slice::from_ref(address)));
+    }
+    lines.join("\n")
+}
+
 impl<'a> View<'a> {
     fn view(self) -> Option<Element<'a, Message>> {
         let state = self.cx.state;
@@ -248,13 +293,13 @@ impl<'a> View<'a> {
                 prompt.name,
                 [
                     backcord_iced_kit::i18n::t(prompt.when),
-                    backcord_iced_kit::i18n::t(prompt.detail),
+                    event_line(prompt.place, prompt.creator, prompt.interested),
                 ],
             ));
         }
         if !prompt.description.is_empty() {
             body.push(
-                text(backcord_iced_kit::i18n::t(prompt.description))
+                text(prompt.description)
                     .size(14)
                     .color(theme.text)
                     .width(Length::Fill)
@@ -291,7 +336,7 @@ impl<'a> View<'a> {
             body.push(self.cx.look.found_card(
                 None,
                 prompt.name,
-                [backcord_iced_kit::i18n::t(prompt.detail)],
+                [gift_line(prompt.plan, prompt.gifter)],
             ));
         }
         self.link_dialog_foot(
@@ -315,7 +360,11 @@ impl<'a> View<'a> {
         let prompt = self.cx.state.oauth_prompt()?;
         let theme = self.cx.look.theme;
         let mut body = vec![self.cx.look.dialog_head(
-            backcord_iced_kit::i18n::t(&prompt.title),
+            if prompt.found {
+                backcord_iced_kit::i18n::tf("Authorize {}", std::slice::from_ref(&prompt.name))
+            } else {
+                backcord_iced_kit::i18n::tr("Authorize").to_owned()
+            },
             message(Event::CloseOAuth),
         )];
         if prompt.found {
@@ -325,12 +374,17 @@ impl<'a> View<'a> {
             body.push(self.cx.look.found_card(
                 Some(avatar),
                 prompt.name.clone(),
-                [backcord_iced_kit::i18n::t(prompt.detail)],
+                [prompt.detail.clone()],
             ));
         }
         if !prompt.warning.is_empty() {
+            let warning: Vec<&str> = prompt
+                .warning
+                .iter()
+                .map(|line| backcord_iced_kit::i18n::tr(line))
+                .collect();
             body.push(
-                text(backcord_iced_kit::i18n::t(prompt.warning))
+                text(warning.join("\n"))
                     .size(14)
                     .font(BOLD)
                     .color(theme.danger_text)
@@ -338,9 +392,10 @@ impl<'a> View<'a> {
                     .into(),
             );
         }
-        if !prompt.wants.is_empty() {
+        let wants = asks(&prompt);
+        if !wants.is_empty() {
             body.push(
-                text(backcord_iced_kit::i18n::t(prompt.wants))
+                text(wants)
                     .size(14)
                     .color(theme.text)
                     .width(Length::Fill)

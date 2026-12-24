@@ -42,7 +42,8 @@ frames on efficient cores at a low clock. A
 video file shared as the stream is read from disk as it plays
 (`stream_worker::OnDisk`), not into memory whole first: a 3 GB recording
 took 3 GB for the whole stream. Of a file with more frames a second than
-the stream's, only as many go out. Its
+the stream's, only as many go out. Captured again at another resolution, it
+goes on from where it was (`Captured::place`). Its
 frames carry their time, which the seek bar shows.
 Where the worker can't be started (BACKCORD's file moved, renamed or taken
 by an antivirus while it runs, "file not found"), the job runs on a thread

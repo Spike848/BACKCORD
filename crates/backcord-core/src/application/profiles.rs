@@ -295,7 +295,9 @@ impl Application {
             Arc::make_mut(view).changed = true;
         }
         // In a call, their tile's colours too.
-        self.state.call_profiles_asked.remove(user);
+        if let Some((_, changed)) = self.state.call_profiles_asked.get_mut(user) {
+            *changed = true;
+        }
         if self.state.discord_user.as_deref() == Some(user) {
             self.own_profile_asks.changed = self.state.account_profile.is_some();
         }
@@ -331,6 +333,8 @@ impl Application {
         let looked_at = self.looked_at();
         let (effect, frame) = (self.state.cosmetics.effects, self.state.cosmetics.frames);
         let mut effects = self.refresh_own_profile();
+        let saving = self.board_move.is_some();
+        let me = self.state.discord_user.as_ref();
         for view in [&mut self.state.profile, &mut self.state.panel_profile]
             .into_iter()
             .flatten()
@@ -350,6 +354,8 @@ impl Application {
             let view = Arc::make_mut(view);
             view.refreshing = true;
             view.changed = false;
+            // Its board on its way to Discord, the answer may be from before.
+            view.board_moved = saving && view.large && Some(&view.profile.id) == me;
             view.asked = Some(Instant::now());
             effects.push(Effect::Backend(Command::Discord(DiscordCommand::Profile {
                 room,
@@ -475,7 +481,9 @@ impl Application {
 
     /// The people in a call, a server's or a DM's, whose profiles haven't been asked for
     /// yet: asked for now, for their tiles' colours, as Phoenix's tiles
-    /// show them. Each is asked once in a call, and again as they change.
+    /// show them. Each is asked once in a call, and again as they change, at
+    /// least [`REFRESH_GAP`] apart: a new avatar of this account's comes as
+    /// an event for each of its servers.
     pub(super) fn ask_call_profiles(&mut self) -> Vec<Effect> {
         let Some(room) = self.state.voice.room.clone() else {
             self.state.call_profiles_asked.clear();
@@ -486,13 +494,20 @@ impl Application {
         if crate::discord::parse_room(&room).is_none() {
             return Vec::new();
         }
+        let asked = &mut self.state.call_profiles_asked;
         let users: Vec<String> = self
             .state
             .voice
             .participants
             .iter()
             .filter(|person| !person.person.is_empty())
-            .filter(|person| self.state.call_profiles_asked.insert(person.person.clone()))
+            .filter(|person| match asked.get(&person.person) {
+                Some((at, changed)) if !*changed || at.elapsed() < REFRESH_GAP => false,
+                _ => {
+                    asked.insert(person.person.clone(), (Instant::now(), false));
+                    true
+                }
+            })
             .map(|person| person.person.clone())
             .collect();
         if users.is_empty() {
@@ -747,7 +762,9 @@ fn fill_profile(view: &mut ProfileView, profile: &Profile) {
     let note = std::mem::take(&mut view.profile.note);
     // What a tab already asked for stays, as long as it's the same list.
     let same_place = view.profile.wishlist_place == profile.wishlist_place;
-    let same_board = same_board(&view.profile, profile);
+    // Nor does an answer from before this account moved its games undo that.
+    let moved = std::mem::take(&mut view.board_moved);
+    let same_board = moved || same_board(&view.profile, profile);
     let mut filled = Profile {
         note: if profile.note.is_empty() {
             note

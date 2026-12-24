@@ -252,7 +252,9 @@ out of its history (`copy_secret`).
   doesn't change. In Italian a template's words are fitted to it: 1,234
   reads 1.234, "until" takes the article of its time or day ("fino alle
   21:41", "fino al 5 dicembre"), and "{} members" is only filled by a
-  number, so a name isn't read as one; `i18n::grouped` writes a count with
+  number, so a name isn't read as one, nor is a name with "of" or "and" in
+  it ("League of Legends") taken apart; names from outside go in as they
+  are with `i18n::tf`; `i18n::grouped` writes a count with
   the language's thousands. The tray's menu reads in it as it's next made, after a
   restart at the latest. Under it, Translate Messages: the translation
   service (None until chosen, LibreTranslate, DeepL, Google Translate),
@@ -359,7 +361,7 @@ out of its history (`copy_secret`).
   themes and the person's own, keybinds, Plugins, people's volumes,
   pinned DMs and DM folders, the friends list's groups), `pictures` (the
   background and DM icon, in base64) and `sounds` (the sound presets'
-  files, in base64). This device's use and state stay out (the window's
+  and Place Sounds' files, in base64). This device's use and state stay out (the window's
   place, the last channels and voice channel, tabs, reactions and stickers
   counted, searches, NEW tags, audio devices ignored, updates skipped, the
   GPU switch, the clips' folder), and so does every key named as a
@@ -375,7 +377,8 @@ out of its history (`copy_secret`).
   with Apply and Cancel; what weakens a protection (Encrypted Messages,
   App Lock, the proxy: `ASK` in `settings/backup/rules.rs`) changes only
   where its own switch there is turned on; Apply writes the files and `layout.json` and
-  restarts BACKCORD, which reads them as it starts.
+  restarts BACKCORD, which reads them as it starts, or says it couldn't
+  write them and stays.
 - Themes (`appearance.rs`, the Appearance section in the code): the page's
   sections, each a card
   with its title, a line on what it's for and a Reset of its own, the rarer
@@ -476,8 +479,9 @@ out of its history (`copy_secret`).
     view isn't handed to the browser, and a captcha is only once the person
     says so, in a banner or by opening it again.
   - Plug-ins with Network or full access get an error from `backcord.http`,
-    and Network Diagnostic and Video Download don't run: all go straight. A program a
-    plug-in with full access runs is not held back.
+    and Network Diagnostic and Video Download don't run: all go straight. No
+    plug-in runs before the proxy or tunnel is in place (`net::wait_released`).
+    A program a plug-in with full access runs is not held back.
   - Calls' sound and video go over UDP straight to Discord unless [Voice
     Relay](../discord/voice.md) is on. Matrix, in builds with it, connects
     straight.
@@ -557,7 +561,8 @@ out of its history (`copy_secret`).
     message in `discord-private-bookmarks.json`, encrypted for the login,
     rather than in Discord's saved messages; they list among Discord's, newest
     first, read from there once, before the first is added. A reminder set on one moves it to Discord, which keeps reminders;
-    the copy here goes once Discord took it.
+    the copy here goes once Discord took it. A bookmark of the same message
+    taken away on Discord leaves the one here.
   - OpSec Autocorrect (`opsec`, `backcord_core::opsec`): before a message
     goes, its own English and Italian lists put back accents and
     apostrophes and fix common typos and shorthand; spaces, repeated
@@ -619,7 +624,8 @@ out of its history (`copy_secret`).
     for the animated avatar doesn't open it either. Muted, the microphone is already closed, and
     it closes on leaving a call.
   - LINKS: Block unsafe links (`hardening::link_refusal`, in
-    `browser::open`, which every link goes through) and Open links in, a
+    `browser::open`, which every link goes through; on or off, a web
+    view's page gets only web pages opened) and Open links in, a
     browser found on this computer (`links_browser`,
     `links_browser_path`); one gone keeps links closed, with a notice.
 
@@ -772,7 +778,8 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
   place of its dialog's time, 5 minutes unless chosen): see
   [messages](../discord/messages.md#auto-delete).
   Auto-bump (`auto_bump`, off by default, `auto_bump_channel`, the
-  channel's ID as written, and `auto_bump_last`, when it last bumped, in
+  channel's ID as written, `auto_bump_user`, the account that set it up,
+  which it bumps as alone, and `auto_bump_last`, when it last bumped, in
   Unix ms, kept as the core says): its dialog has the switch with the
   warning that automating commands goes against Discord's and DISBOARD's
   terms under it in red, the channel's ID, with an error under it when it
@@ -1093,7 +1100,8 @@ Seven cards of Plugins live in `settings/pages/mq2_plugins.rs`, kept in
   conversation is left scrolled up is kept (`mq2_places`, the last 200), and
   opening the conversation jumps back to it (`mq2::place_sync`, after each
   message); read to its end, the place is forgotten, as is one whose message
-  is gone.
+  is gone or that's left for the newest messages while it loads. One whose
+  messages wouldn't load stays until others are read.
 - **JSON Tree** (Reading): each `json` block of a message that parses shows
   under it as a tree whose objects and lists fold at a click (`mq2_json.rs`).
 - **LaTeX Preview** (Reading): formulas between `$$` and in `latex` blocks
@@ -1102,7 +1110,8 @@ Seven cards of Plugins live in `settings/pages/mq2_plugins.rs`, kept in
 - **BUZZ!** (People): the + menu of a DM or group chat sends the message
   `BUZZ!!!`, as Buzzcord does; one received there shakes the window
   (`window::move_to`, sixteen moves) with a sound BACKCORD makes, at most
-  every four seconds.
+  every four seconds. With Reduce motion, or while the window is maximized,
+  full screen or minimized (`App::can_shake`), it stays put.
 - **Image Folder** (Media): the + menu opens a dialog of the pictures of a
   folder of this PC, 24 a page, whose tiles are decoded off the window's
   thread for the page showing only; a click stages the file. A picture's menu
@@ -1141,7 +1150,8 @@ in order.
 - **Channel Bridge** (Servers and lists): up to four bridges, each source
   channel ids and a Discord webhook. Each message of a source is posted to
   the webhook with its author's name (Discord refuses "discord" in it) and
-  avatar, its text and its files' links, and its rich embeds; mentions ping
+  avatar, its text and its files' links, and its rich embeds, in more than
+  one post when text and links pass 2,000 characters; mentions ping
   nobody, and no bridge's webhook posts are copied again: two bridges
   feeding each other's channels reposted each other's copies without end.
   Posts go one at a time, in order; one Discord limits goes again after the
@@ -1153,7 +1163,8 @@ in order.
   a button of its own pressed):
   the button with 🎉 or Enter, Join or giveaway on it (or the only one) is
   pressed as a component interaction, or else a 🎉 is added. Each message
-  once.
+  once. Those still waiting as the account is switched aren't entered as the
+  next one.
 - **Import from Other Mods** (Tools): looks in `%APPDATA%` (`~/.config`
   elsewhere) for Vencord, Equicord, Vesktop, Equibop and Legcord's
   `settings/settings.json` and BetterDiscord's `data/*/plugins.json`, or
@@ -1192,7 +1203,8 @@ in order.
   ask for a second click; a request Discord holds back for two-factor
   authentication asks as Discord's client does. A new token is kept in
   memory only, its first characters shown, with Copy and Use in Bot
-  Manager (into the bot form's environment as `DISCORD_TOKEN`).
+  Manager (into the bot form's environment as `DISCORD_TOKEN`, which a
+  bot picked with Edit takes in place of its old one).
 
 ### Window Material
 
@@ -1235,7 +1247,7 @@ the `Mr3` layer, over Settings.
   DM with a friend who has none. The 📳 button sends `📳 **Nudge!** sent you
   a nudge.` in that DM; such a message from someone else in the
   conversation shown, or in a notification, shakes the window (Wayland
-  can't move windows) and plays a short buzz, once per conversation in 5
+  can't move windows, and it stays put when it would for BUZZ!) and plays a short buzz, once per conversation in 5
   seconds, and only for a minute after it was sent. A conversation read in
   its own chat window shakes that window, not the main one. A click on a
   section's heading folds it (kept in `mr3_text`, `msn_folds`); Offline

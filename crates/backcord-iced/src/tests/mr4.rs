@@ -56,6 +56,15 @@ fn they_start_off_and_their_switches_reach_the_command_line() {
     );
 }
 
+/// A new password gives the same account a new login: IRC Bridge and Folder
+/// Mirror, which read it once, start again with it.
+#[test]
+fn a_new_login_of_the_same_account_starts_them_again() {
+    let before = crate::mr4::signed_in_as("1".into());
+    backcord_core::backcord_discord::token::login_changed();
+    assert_ne!(crate::mr4::signed_in_as("1".into()), before);
+}
+
 /// IRC Bridge's settings are kept where headless mode reads them, and
 /// its dialog says which rules it can't read.
 #[test]

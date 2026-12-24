@@ -5,9 +5,10 @@ use backcord_core::{
     application::{EventDialog, GiftDialog, OAuthDialog},
     chat::{EventPreview, GiftPreview, OAuthGuild, OAuthPreview},
 };
+use backcord_iced_kit::i18n;
 use iced::{Point, keyboard::key};
 
-use super::{change, interact, server::discord_server, shows};
+use super::{change, interact, present, server::discord_server, shows};
 use crate::app::{App, Message};
 
 fn press(app: &mut App, named: key::Named) {
@@ -159,13 +160,34 @@ fn authorizing_an_app_says_what_it_asks_for_and_where_it_goes() {
         });
     });
     let prompt = app.client.state().oauth_prompt().expect("open");
-    assert!(prompt.warning.contains("control your Discord client"));
-    assert!(prompt.warning.contains("Administrator"));
-    assert!(
-        prompt.wants.contains("and 1 more permission"),
-        "{}",
-        prompt.wants
+    assert!(prompt.warning[0].contains("control your Discord client"));
+    assert!(prompt.warning[1].contains("Administrator"));
+    let asked = &prompt.permissions;
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    assert_eq!(asked[2], "1 more permission");
+    let wants = format!(
+        "- Add a bot to a server\n- Interface with your Discord client\n\
+         - Bot permissions: {}, {} and {}",
+        asked[0], asked[1], asked[2]
     );
+    assert!(present(&app, &wants), "{wants}");
+    {
+        // Each line and each permission has its own Italian.
+        let _italian = i18n::italian_here();
+        let wants = format!(
+            "- Aggiungere un bot a un server\n- Interagire con il tuo client Discord\n\
+             - Permessi del bot: {}, {} e 1 altro permesso",
+            i18n::t(&asked[0]),
+            i18n::t(&asked[1])
+        );
+        assert!(wants.contains("Amministratore"), "{wants}");
+        assert!(present(&app, &wants), "{wants}");
+        let warning = prompt.warning.iter().map(|line| i18n::tr(line));
+        let warning = warning.collect::<Vec<_>>().join("\n");
+        assert_ne!(warning, prompt.warning.join("\n"));
+        assert!(present(&app, &warning), "{warning}");
+        assert!(present(&app, "Autorizza Alien App"));
+    }
     for words in [
         "Authorize Alien App",
         "ADD TO SERVER",
@@ -175,7 +197,7 @@ fn authorizing_an_app_says_what_it_asks_for_and_where_it_goes() {
     ] {
         assert!(shows(&app, words), "{words}");
     }
-    assert!(shows(&app, &prompt.warning));
+    assert!(shows(&app, &prompt.warning.join("\n")));
     assert!(!prompt.guild_picker);
     // In a short window it stays inside it, its foot a scroll away.
     let frame = app.shell.frame;
@@ -264,6 +286,10 @@ fn a_gift_shows_what_it_grants_and_redeems_on_the_click() {
     for words in ["Nitro", "Nitro Monthly · from Gift Giver", "Redeem Gift"] {
         assert!(shows(&app, words), "{words}");
     }
+    {
+        let _italian = i18n::italian_here();
+        assert!(shows(&app, "Nitro Monthly · da Gift Giver"));
+    }
     interact(&mut app, |ui| {
         ui.click("Redeem Gift").expect("Redeem Gift");
     });
@@ -283,7 +309,7 @@ fn an_event_shows_when_and_where_and_marks_interest() {
                 event: "5".into(),
                 guild: "10".into(),
                 name: "Game night".into(),
-                description: Some("Bring snacks.".into()),
+                description: Some("Bring snacks and drinks.".into()),
                 starts_at: 0,
                 ends_at: None,
                 room: None,
@@ -301,10 +327,20 @@ fn an_event_shows_when_and_where_and_marks_interest() {
         "Event",
         "Game night",
         "The lounge · by Riley · 3 interested",
-        "Bring snacks.",
+        "Bring snacks and drinks.",
         "Interested",
     ] {
         assert!(shows(&app, words), "{words}");
+    }
+    {
+        // The maker's own words stay as they wrote them.
+        let _italian = i18n::italian_here();
+        for words in [
+            "The lounge · di Riley · 3 interessati",
+            "Bring snacks and drinks.",
+        ] {
+            assert!(shows(&app, words), "{words}");
+        }
     }
     interact(&mut app, |ui| {
         ui.click("Interested").expect("Interested");

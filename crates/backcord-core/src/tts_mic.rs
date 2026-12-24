@@ -61,6 +61,8 @@ pub fn voice() -> Voice {
 pub struct Queue {
     waiting: VecDeque<Line>,
     stops: u64,
+    /// The last one taken goes into the call.
+    into_call: bool,
 }
 
 impl Queue {
@@ -72,13 +74,24 @@ impl Queue {
 
     /// The first waiting, and the stops as it starts.
     pub fn take_next(&mut self) -> Option<(Line, u64)> {
-        Some((self.waiting.pop_front()?, self.stops))
+        let line = self.waiting.pop_front()?;
+        self.into_call = line.into_call;
+        Some((line, self.stops))
     }
 
     /// Drops what waits and ends what's being said.
     pub fn stop(&mut self) {
         self.waiting.clear();
         self.stops += 1;
+    }
+
+    /// As [`Self::stop`], for what goes into the call alone: what's only
+    /// heard here goes on.
+    pub fn stop_call(&mut self) {
+        self.waiting.retain(|line| !line.into_call);
+        if self.into_call {
+            self.stops += 1;
+        }
     }
 
     /// Whether Stop came since `stops`.
@@ -98,6 +111,7 @@ impl Queue {
 static QUEUE: Mutex<Queue> = Mutex::new(Queue {
     waiting: VecDeque::new(),
     stops: 0,
+    into_call: false,
 });
 /// The thread that says them runs; it ends once none wait.
 static RUNNING: AtomicBool = AtomicBool::new(false);
@@ -134,6 +148,13 @@ pub fn say(line: Line) {
 /// Ends what's being said and drops what waits.
 pub fn stop() {
     queue().stop();
+    backcord_discord::soundpad::stop_speaking();
+}
+
+/// Ends and drops what goes into the call, as it's muted, deafened or left;
+/// what's only heard here goes on.
+pub(crate) fn stop_call() {
+    queue().stop_call();
     backcord_discord::soundpad::stop_speaking();
 }
 
@@ -174,13 +195,18 @@ fn run() {
 /// it's over or stopped.
 fn say_now(line: &Line, stops: u64) -> Result<()> {
     let samples = synthesize(&line.text)?;
-    if queue().stopped_since(stops) {
-        return Ok(());
-    }
     let length = Duration::from_secs_f64(samples.len() as f64 / (2.0 * f64::from(RATE)));
     let started = Instant::now();
-    if line.into_call {
-        backcord_discord::soundpad::speak(&samples, 1.0);
+    {
+        // Under the lock: a stop comes before the call is handed any of it,
+        // or after, and takes it all back.
+        let queue = queue();
+        if queue.stopped_since(stops) {
+            return Ok(());
+        }
+        if line.into_call {
+            backcord_discord::soundpad::speak(&samples, 1.0);
+        }
     }
     let stopped = || queue().stopped_since(stops);
     if crate::sounds::silenced() || play_here(&samples, line.speaker.as_deref(), &stopped).is_err()
@@ -533,6 +559,52 @@ mod tests {
         assert!(!queue.stopped_since(stops));
     }
 
+    /// Held by the tests of the process's own queue.
+    static QUEUED: Mutex<()> = Mutex::new(());
+
+    /// One only heard here, as while muted.
+    fn here(text: &str) -> Line {
+        Line {
+            into_call: false,
+            ..line(text)
+        }
+    }
+
+    /// Muting, deafening and a call's end drop the sentences that wait too:
+    /// each went into the call, or the next one, at its turn. One only heard
+    /// here stays.
+    #[test]
+    fn silencing_the_call_drops_the_sentences_waiting() {
+        let _queued = QUEUED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        queue().push(line("uno"));
+        queue().push(here("due"));
+        queue().push(line("tre"));
+        backcord_discord::soundpad::speak(&[1; 4], 1.0);
+        crate::discord_voice::silence_played();
+        let left = queue().take_next().map(|(line, _)| line.text);
+        assert_eq!(left.as_deref(), Some("due"));
+        assert_eq!(waiting(), 0);
+        assert!(!backcord_discord::soundpad::speaking());
+    }
+
+    #[test]
+    fn silencing_the_call_ends_what_goes_into_it_alone() {
+        let mut queue = Queue::default();
+        queue.push(line("uno"));
+        queue.push(here("due"));
+        let (_, stops) = queue.take_next().unwrap();
+        queue.stop_call();
+        assert!(queue.stopped_since(stops), "it was going into the call");
+        let (second, stops) = queue.take_next().unwrap();
+        assert_eq!(second.text, "due");
+        queue.push(line("tre"));
+        queue.stop_call();
+        assert!(!queue.stopped_since(stops), "it's only heard here");
+        assert!(queue.is_empty());
+    }
+
     /// A WAV file of `samples` at `rate` with `channels`.
     fn wav(samples: &[i16], rate: u32, channels: u16) -> Vec<u8> {
         let mut data = Vec::new();
@@ -660,6 +732,9 @@ mod tests {
         #[cfg(not(windows))]
         assert_eq!(voice(), Voice::Elsewhere);
         // Blank lines aren't said.
+        let _queued = QUEUED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         say(line("   "));
         assert_eq!(waiting(), 0);
     }

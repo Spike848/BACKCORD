@@ -60,7 +60,41 @@ impl<T> Lasting<T> {
         open: Open<T>,
         endpoint: Endpoint,
     ) -> Result<Self> {
-        let mut lasting = Self {
+        let mut lasting = Self::new(device, output, name, open, endpoint);
+        lasting.reopen(endpoint(device, output))?;
+        Ok(lasting)
+    }
+
+    /// As [`Self::open`], but while nothing opens it's tried again later, as
+    /// for a stream whose device went.
+    fn open_or_wait(
+        device: Option<&str>,
+        output: bool,
+        name: &'static str,
+        open: Open<T>,
+        endpoint: Endpoint,
+    ) -> Self {
+        let mut lasting = Self::new(device, output, name, open, endpoint);
+        if let Err(error) = lasting.reopen(endpoint(device, output)) {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                stream = name,
+                "no device opens yet"
+            );
+            lasting.look = Instant::now() + RETRY;
+        }
+        lasting
+    }
+
+    /// Not open yet.
+    fn new(
+        device: Option<&str>,
+        output: bool,
+        name: &'static str,
+        open: Open<T>,
+        endpoint: Endpoint,
+    ) -> Self {
+        Self {
             device: device.map(str::to_owned),
             output,
             name,
@@ -72,10 +106,7 @@ impl<T> Lasting<T> {
             look: Instant::now() + LOOK,
             failed: None,
             was_on: false,
-        };
-        let should = endpoint(device, output);
-        lasting.reopen(should)?;
-        Ok(lasting)
+        }
     }
 
     /// Opens the device, or the default if it won't, for a stream that
@@ -210,6 +241,22 @@ impl<S: Sample> LastingOutput<S> {
             channels,
             rate,
         })
+    }
+
+    /// As [`Self::open`], but silent while neither opens, until one does.
+    pub fn open_or_wait(
+        speaker: Option<&str>,
+        name: &'static str,
+        rate: u32,
+        channels: u16,
+        queue: Option<Duration>,
+    ) -> Self {
+        let open = move |speaker: Option<&str>| Output::open(speaker, name, rate, channels, queue);
+        Self {
+            lasting: Lasting::open_or_wait(speaker, true, name, Box::new(open), super::endpoint),
+            channels,
+            rate,
+        }
     }
 
     /// Queues interleaved samples to play, as [`Output::write`]; while no
@@ -385,6 +432,24 @@ mod tests {
         lasting.lost(&anyhow::anyhow!("gone"));
         assert_eq!(lasting.stream().copied(), None);
         assert!(lasting.look > Instant::now(), "waits before trying again");
+    }
+
+    #[test]
+    fn one_begun_while_nothing_opens_plays_once_something_does() {
+        static THERE: Mutex<bool> = Mutex::new(false);
+        let open = |_: Option<&str>| -> Result<&'static str> {
+            if *THERE.lock().unwrap() {
+                Ok("speakers")
+            } else {
+                bail!("no speakers")
+            }
+        };
+        let endpoint = |_: Option<&str>, _: bool| String::from("speakers");
+        let mut lasting = Lasting::open_or_wait(None, true, "Test", Box::new(open), endpoint);
+        assert_eq!(lasting.stream().copied(), None);
+        assert_eq!(look_now(&mut lasting), None);
+        *THERE.lock().unwrap() = true;
+        assert_eq!(look_now(&mut lasting), Some("speakers"));
     }
 
     #[test]

@@ -257,8 +257,11 @@ pub fn place_sync(app: &mut App) {
                 app.mq2.place_item = None;
                 place_keep(app);
                 app.dirty = true;
+                return;
             }
-            return;
+            if place_awaited(app, restoring) {
+                return;
+            }
         }
         app.mq2.place_restoring = None;
     }
@@ -273,6 +276,17 @@ pub fn place_sync(app: &mut App) {
     {
         place_keep(app);
     }
+}
+
+/// Whether the place `item` still stands though the timeline isn't there:
+/// its jump is on its way, or its messages wouldn't load and nothing else
+/// was read since. One left for the newest messages, or for others read,
+/// doesn't.
+fn place_awaited(app: &App, item: &str) -> bool {
+    let core = &app.client.app;
+    core.seeks()
+        || core.state.jump.as_ref().is_some_and(|(to, _)| to == item)
+        || (!core.seek_left() && reading(app).is_none())
 }
 
 /// Keeps the place noted for the conversation showing, if it changed.
@@ -363,8 +377,9 @@ fn buzzed(app: &mut App, who: &str) -> Task<Message> {
     let prefs = &app.layout.prefs;
     let sound = plugins::text_of(prefs, plugins::BUZZ_SOUND) != "off";
     let shake = plugins::text_of(prefs, plugins::BUZZ_SHAKE) != "off";
-    // Reduce motion: the taskbar still says so, the window stays put.
-    let moves = moves(prefs);
+    // Reduce motion, or maximized: the taskbar still says so, the window
+    // stays put.
+    let moves = shake && app.can_shake();
     if sound {
         backcord_core::sounds::play_made(buzz_samples(), 0.8, None);
     }
@@ -385,13 +400,6 @@ fn buzzed(app: &mut App, who: &str) -> Task<Message> {
         ]),
         _ => Task::none(),
     }
-}
-
-/// Whether a buzz moves the window: unless its setting's off or motion is
-/// reduced.
-fn moves(prefs: &crate::layout::Prefs) -> bool {
-    plugins::text_of(prefs, plugins::BUZZ_SHAKE) != "off"
-        && !backcord_iced_kit::widgets::motion::reduce_motion()
 }
 
 /// Where the window is at move `step` of a shake that began at `origin`:
@@ -971,17 +979,6 @@ pub fn view<'a>(state: &'a State, ctx: Ctx<'a>) -> Option<Element<'a, Message>> 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_buzz_leaves_the_window_still_with_reduced_motion() {
-        use backcord_iced_kit::widgets::motion::set_reduce_motion;
-        let prefs = crate::layout::Prefs::default();
-        set_reduce_motion(false);
-        assert!(moves(&prefs));
-        set_reduce_motion(true);
-        assert!(!moves(&prefs));
-        set_reduce_motion(false);
-    }
 
     #[test]
     fn a_place_is_set_moved_to_the_end_and_forgotten() {

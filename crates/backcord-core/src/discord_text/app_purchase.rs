@@ -45,7 +45,7 @@ fn failed(ask: AppPurchaseAsk, why: String) -> AppPurchaseAnswer {
         },
         AppPurchaseAsk::Buy(purchase) => AppPurchaseAnswer::Bought {
             load_id: purchase.load_id,
-            outcome: ShopOutcome::Refused(why),
+            outcome: ShopOutcome::Unsent(why),
         },
     }
 }

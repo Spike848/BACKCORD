@@ -1911,22 +1911,27 @@ fn plural(count: u32, one: &'static str, many: &'static str) -> String {
         .replace("{}", &count.to_string())
 }
 
+/// Discord's words: `Message @sam` in a DM, `Message #general` in a
+/// channel, and a group's or thread's own name; each name as it is, as a
+/// channel's ("games") may be a word of the table's.
+pub(crate) fn message_to(header: &crate::header::Header) -> String {
+    let line = match (header.direct, header.one_to_one, header.thread) {
+        (true, true, _) => "Message @{}",
+        (false, _, false) => "Message #{}",
+        _ => "Message {}",
+    };
+    backcord_iced_kit::i18n::tf(line, std::slice::from_ref(&header.name))
+}
+
 /// The box with the field and its buttons, and the suggestions over it.
 fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let header = ctx.header;
     let replying = ctx.state.compose().is_some();
-    // Discord's words: `Message @sam` in a DM, `Message #general` in a
-    // channel, and a group's or thread's own name as it is.
-    let name = &header.name;
     let placeholder = if replying {
         backcord_iced_kit::i18n::tr("Write a reply").to_owned()
     } else {
-        match (header.direct, header.one_to_one, header.thread) {
-            (true, true, _) => backcord_iced_kit::i18n::t(format!("Message @{name}")),
-            (false, _, false) => backcord_iced_kit::i18n::t(format!("Message #{name}")),
-            _ => backcord_iced_kit::i18n::t(format!("Message {name}")),
-        }
+        message_to(header)
     };
     let commanding = ctx.state.command_draft().is_some();
     let placeholder = crate::commands::command_placeholder(ctx).unwrap_or(placeholder);
@@ -1976,7 +1981,7 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
     // Terminal: endcord's prompt before the field, `[channel] > `.
     let lead: Element<'a, Message> = if crate::terminal::on(theme) {
         container(crate::terminal::words(
-            crate::terminal::prompt(name),
+            crate::terminal::prompt(&header.name),
             15.0,
             theme.text,
         ))

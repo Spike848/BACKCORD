@@ -40,10 +40,30 @@ pub fn is_video(name: &str) -> bool {
     .any(|end| name.ends_with(end))
 }
 
-/// A picture as a JPEG of at most `budget` bytes.
+/// `picture` laid on white: a JPEG has no alpha, and the colour its clear
+/// pixels hold, often black, isn't meant to be seen.
+fn on_white(picture: &image::RgbaImage) -> image::RgbImage {
+    let mut laid = image::RgbImage::new(picture.width(), picture.height());
+    for (to, from) in laid.pixels_mut().zip(picture.pixels()) {
+        let alpha = u32::from(from[3]);
+        for (to, from) in to.0.iter_mut().zip(from.0) {
+            let mixed = u32::from(from) * alpha + 255 * (255 - alpha);
+            *to = ((mixed + 127) / 255) as u8;
+        }
+    }
+    laid
+}
+
+/// A picture as a JPEG of at most `budget` bytes, upright, as the JPEG
+/// doesn't say how it's turned.
 pub fn picture(data: &[u8], budget: u64) -> Result<Vec<u8>> {
-    let image = image::load_from_memory(data).context("not a picture BACKCORD can read")?;
-    let image = image::DynamicImage::ImageRgb8(image.to_rgb8());
+    let image = crate::still::upright(data, image::Limits::default())
+        .context("not a picture BACKCORD can read")?;
+    let image = image::DynamicImage::ImageRgb8(if image.color().has_alpha() {
+        on_white(&image.into_rgba8())
+    } else {
+        image.into_rgb8()
+    });
     let (width, height) = (image.width(), image.height());
     // Its sides shrink by this much each round once quality can't help.
     let mut scale = 1.0f64;
@@ -230,6 +250,28 @@ mod tests {
         assert!(made.len() as u64 <= budget);
         assert!(image::load_from_memory(&made).is_ok());
         assert!(picture(&png, 100).is_err(), "never smaller than can be");
+    }
+
+    #[test]
+    fn a_phone_photo_gets_smaller_upright() {
+        let made = picture(&crate::still::tests::phone_photo(), 100_000).expect("made");
+        let made = image::load_from_memory(&made).unwrap().into_rgb8();
+        assert_eq!(made.dimensions(), (32, 64));
+        let (top, bottom) = (made.get_pixel(16, 2), made.get_pixel(16, 61));
+        assert!(top[0] > 200 && top[2] < 60, "{top:?}");
+        assert!(bottom[2] > 200 && bottom[0] < 60, "{bottom:?}");
+    }
+
+    #[test]
+    fn clear_parts_turn_white_not_black() {
+        let mut png = Vec::new();
+        image::RgbaImage::new(32, 32)
+            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let made = picture(&png, 100_000).expect("made");
+        let made = image::load_from_memory(&made).unwrap().into_rgb8();
+        let pixel = made.get_pixel(16, 16);
+        assert!(pixel.0.iter().all(|channel| *channel > 250), "{pixel:?}");
     }
 
     /// Two seconds of moving noise, 640 by 480 at 30 a second, as an MP4.

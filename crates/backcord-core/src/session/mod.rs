@@ -12,6 +12,7 @@ use matrix_sdk::{
 use matrix_sdk_ui::sync_service::SyncService;
 use uuid::Uuid;
 
+pub(crate) use store::StoreLocked;
 use store::{SavedSession, SecretStorage, SessionStore};
 
 pub struct Session {

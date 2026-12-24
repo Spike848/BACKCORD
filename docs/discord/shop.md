@@ -195,19 +195,31 @@ What Discord answers:
 - No answer (network, 5xx): it may have gone through. The checkout says
   so and keeps the same `load_id`, so a Buy pressed again is the same
   purchase, which Discord charges once.
+- Not sent (Discord isn't connected), or held back (a 429, a captcha
+  closed): this try charged nothing, but it says nothing of one before it,
+  so the `load_id` stays.
+
+A checkout closed with no final answer, or while the bank's step waits, is
+kept until Discord gives one: opened again it says so and has the same
+`load_id`. Only Discord's own refusal of that id makes the next Buy a new
+purchase.
 
 ### Orbs
 
 Claim with Orbs shows the Orbs price, the balance and what's left, or Not
 enough Orbs, and sends `POST /virtual-currency/skus/{sku}/redeem` with
 `{checkout_session_id}`, a random UUID per checkout, once per press, as
-for money. Orbs pay only for this account's own items.
+for money. Orbs pay only for this account's own items. A balance the Quests
+page reads, as after a claim, shows here too.
 
 ### Gifts
 
 Buy Gift lists the friends; choosing one asks
 `GET /users/@me/valid-collectibles-gift-recipient?recipient_id&sku_id`,
 and Buy waits for Discord's yes. An item already owned can still be given.
+Each friend's gift is a purchase of its own: with one that may have gone
+through, choosing another friend starts a new checkout with its own
+`load_id`, and choosing the first again takes theirs back.
 
 ### Payment methods
 
@@ -228,9 +240,9 @@ opens a confirmation that says the total, the SKU and its app again, and
 its Confirm Purchase sends the one purchase (`POST
 /store/skus/{sku}/purchase`, the checkout's `load_id`, the expected total),
 once: a second Confirm or a Close while it's sent does nothing, a refusal
-asks for a new preview and a new id, and no answer keeps the id so a
-retry is charged once at most. A captcha or the bank's 3-D Secure opens
-Discord's page, as in the Shop. A subscription (type 5), or a SKU with no
+asks for a new preview and a new id, and no final answer keeps the id,
+closed and opened again too, so a retry is charged once at most. A captcha
+or the bank's 3-D Secure opens Discord's page, as in the Shop. A subscription (type 5), or a SKU with no
 price, isn't bought here: the dialog says so and Open in Discord opens the
 SKU's store page. Every word of the dialog wraps inside it, a long name
 with no spaces too (`an_app_purchase_and_its_confirmation_stay_inside_the_dialog`);

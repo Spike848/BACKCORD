@@ -899,6 +899,129 @@ mod tests {
         assert!(!video.fall_back(), "only once");
     }
 
+    /// The big-endian number at `at` in an MP4.
+    fn number_at(file: &[u8], at: usize) -> u32 {
+        u32::from_be_bytes(file[at..at + 4].try_into().unwrap())
+    }
+
+    fn set_number(file: &mut [u8], at: usize, number: u32) {
+        file[at..at + 4].copy_from_slice(&number.to_be_bytes());
+    }
+
+    /// Where the first box of `kind` starts in an MP4: its size, then its kind.
+    fn box_at(file: &[u8], kind: &[u8; 4]) -> usize {
+        file.windows(4)
+            .position(|bytes| bytes == kind)
+            .expect("the box")
+            - 4
+    }
+
+    /// Where each of an MP4's samples is, all in one chunk.
+    fn samples(file: &[u8]) -> Vec<std::ops::Range<usize>> {
+        let (sizes, chunks) = (box_at(file, b"stsz"), box_at(file, b"stco"));
+        let mut at = number_at(file, chunks + 16) as usize;
+        (0..number_at(file, sizes + 16) as usize)
+            .map(|index| {
+                let start = at;
+                at += number_at(file, sizes + 20 + index * 4) as usize;
+                start..at
+            })
+            .collect()
+    }
+
+    /// The pictures a trimmed file's sender cut off its start are decoded for
+    /// the ones after them, and never show.
+    #[test]
+    fn what_was_trimmed_off_a_video_stays_hidden() {
+        let mut names = vec!["gif-h264.mp4", "gif-av1.mp4"];
+        if cfg!(hevcdec) {
+            names.push("gif-hevc.mp4");
+        }
+        for name in names {
+            let mut data = fixture(name);
+            // Its edit list starts four pictures of 1024 units later.
+            let start = box_at(&data, b"elst") + 20;
+            let later = number_at(&data, start) + 4 * 1024;
+            set_number(&mut data, start, later);
+            let mut video = Video::open(std::io::Cursor::new(&data[..]), false).unwrap();
+            assert_eq!(
+                timeline(&mut video).0,
+                [0, 100, 200, 300, 400, 500],
+                "{name}"
+            );
+            // As many come as an animation has times for.
+            let picture = decode_animation(&data, 32, 32).unwrap();
+            assert_eq!(picture.frames().count(), 6, "{name}");
+            assert_eq!(picture.animation.unwrap().delays.len(), 6, "{name}");
+        }
+    }
+
+    /// HEVC pictures that come with a configuration other than the file's
+    /// first, as in joined clips, are decoded with their own.
+    #[cfg(hevcdec)]
+    #[test]
+    fn joined_hevc_clips_decode_with_their_own_configuration() {
+        let plain = fixture("gif-hevc.mp4");
+        let other = fixture("video-hevc.mov");
+        let configuration = |file: &[u8]| {
+            let at = box_at(file, b"hvcC");
+            at..at + number_at(file, at) as usize
+        };
+        // Before the entry its pictures use goes one with another file's
+        // configuration, as large. The pictures come before the index, so
+        // they don't move.
+        let mut joined = plain.clone();
+        let entry = box_at(&plain, b"hvc1");
+        let size = number_at(&plain, entry);
+        let mut first = plain[entry..entry + size as usize].to_vec();
+        let (ours, theirs) = (configuration(&plain), configuration(&other));
+        assert_eq!(ours.len(), theirs.len());
+        first[ours.start - entry..ours.end - entry].copy_from_slice(&other[theirs]);
+        let entries = box_at(&plain, b"stsd") + 12;
+        set_number(&mut joined, entries, 2);
+        let used = box_at(&plain, b"stsc") + 24;
+        set_number(&mut joined, used, 2);
+        for kind in [b"moov", b"trak", b"mdia", b"minf", b"stbl", b"stsd"] {
+            let at = box_at(&plain, kind);
+            set_number(&mut joined, at, number_at(&plain, at) + size);
+        }
+        joined.splice(entry..entry, first);
+        let drawn = |data: &[u8]| -> Vec<Vec<u8>> {
+            let mut video = Video::open(std::io::Cursor::new(data), false).unwrap();
+            let mut drawn = Vec::new();
+            while let Next::Picture(_) = video.decode().unwrap() {
+                let mut rgba = vec![0; 64 * 36 * 4];
+                video.picture(&mut rgba, 64, 36).unwrap();
+                drawn.push(rgba);
+            }
+            drawn
+        };
+        let expected = drawn(&plain);
+        assert_eq!(expected.len(), 10);
+        assert!(drawn(&joined) == expected, "the same pictures");
+    }
+
+    /// A damaged AV1 packet is skipped, as the other codecs' are; a file of
+    /// nothing else fails rather than going on forever.
+    #[test]
+    fn an_av1_video_goes_on_past_a_damaged_packet() {
+        let whole = fixture("gif-av1.mp4");
+        let samples = samples(&whole);
+        let mut damaged = whole.clone();
+        damaged[samples[7].clone()].fill(0xff);
+        let mut video = Video::open(std::io::Cursor::new(&damaged[..]), false).unwrap();
+        let (pictures, _, _) = timeline(&mut video);
+        assert!(pictures.len() < 10, "one is missing");
+        assert_eq!(pictures.last(), Some(&900), "to the end");
+
+        let mut ruined = whole;
+        for sample in samples {
+            ruined[sample].fill(0xff);
+        }
+        let mut video = Video::open(std::io::Cursor::new(&ruined[..]), false).unwrap();
+        assert!(video.decode().is_err());
+    }
+
     /// Every picture from `from` to the end: its time, and it as RGBA.
     #[cfg(windows)]
     fn pictures(video: &mut Video<'_>, from: Option<u64>) -> Vec<(Option<u64>, Vec<u8>)> {

@@ -345,7 +345,8 @@ turns, flip), so the square shown is the one sent. Upload cuts a still
 picture to 128 by 128 and sends it as a PNG; a moving one (GIF, animated PNG
 or animated WebP, told by its file) shows its first frame in the dialog and
 is cut frame by frame as Finish sends it, on a thread of its own, into a GIF with
-its delays, dropping every other frame up to three times to get under
+its delays, dropping every other frame, whose time goes to the one
+before, up to three times to get under
 256 KB; over that it's refused with "That emoji was too big! Emoji must be
 under 256 KB." and a file that can't be cut says "Failed to crop the animated
 image. Please try again." The dialog has the file's name made valid, where
@@ -383,7 +384,8 @@ and a light ground; Related Emoji, from the emoji picker, a custom one sent
 as its id in `tags`; the Sticker
 Name, 2 to 30 characters; and the Description, empty or 2 to 100. A GIF,
 an APNG, or a PNG of 512 KB or less goes as it is; another picture is made
-a PNG within 320 pixels; over 512 KB is "That sticker was too big!
+a PNG within 320 pixels, a photo turned upright as its EXIF says; over
+512 KB is "That sticker was too big!
 Stickers must be under 512 KB", and an unreadable file "Invalid sticker
 file". Upload sends `POST` as multipart form data with `name`, `tags`,
 `description` and `file`, and Update `PATCH {name, tags, description}`;
@@ -1000,7 +1002,7 @@ Server Widget block shows Discord's "Enable Server Widget" switch and the
 invite channel, any text or voice channel or No Invite, which waits for
 the switch. Save Changes sends `PATCH /guilds/{id}/widget` with `enabled`
 and `channel_id`, after the guild's own PATCH when that changed too; a
-guild change alone sends no widget. While it's on, the server's id, the
+guild change alone sends no widget, and leaves the block as it was. While it's on, the server's id, the
 address of its JSON (`https://discord.com/api/guilds/{id}/widget.json`) and
 the HTML that embeds it (`https://discord.com/widget?id={id}`) can be
 copied; BACKCORD asks neither for anything.

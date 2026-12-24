@@ -8537,7 +8537,7 @@ fn purchase_outcome(answer: Result<Value>) -> crate::shop::Outcome {
             None if crate::api::slow_down(&error).is_some()
                 || error.is::<crate::captcha::Closed>() =>
             {
-                crate::shop::Outcome::Refused(error.to_string())
+                crate::shop::Outcome::Unsent(error.to_string())
             }
             None => crate::shop::Outcome::Unsure(format!("{error:#}")),
         },
@@ -8677,7 +8677,7 @@ mod tests {
         use crate::shop::Outcome;
         assert_eq!(
             purchase_outcome(Err(crate::captcha::Closed.into())),
-            Outcome::Refused("The captcha was closed. Try again.".into())
+            Outcome::Unsent("The captcha was closed. Try again.".into())
         );
         assert_eq!(
             purchase_outcome(Err(anyhow!("Can't reach Discord."))),

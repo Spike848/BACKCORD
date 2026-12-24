@@ -1714,6 +1714,13 @@ pub fn keep_listed(list: &mut Vec<String>, id: &str, listed: bool) -> bool {
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
+    // A DM folder or a category being named keeps its name as its list is left.
+    if matches!(
+        event,
+        Event::Home | Event::Favorites | Event::Server(_) | Event::Dm(_)
+    ) {
+        crate::sidebar::folders::keep_name(app);
+    }
     match event {
         Event::Scrolled(viewport) => {
             app.rail.scroll = Scroll::of(viewport);

@@ -19,14 +19,14 @@ use backcord_core::{
 use iced::{Task, widget::operation};
 
 use crate::{
-    app::{App, Message, NOBODY},
+    app::{App, Message},
     arrange::DmTarget,
     controls::count_badge,
 };
 
 use super::{
     Event, SideRow,
-    folders::RENAME,
+    folders::{RENAME, keep_name},
     rows::{Made, room_row},
 };
 
@@ -165,37 +165,31 @@ pub fn is_category(id: &str) -> bool {
     id.starts_with(FAVORITE_CATEGORY)
 }
 
-/// What's done to the Favorites' categories from the sidebar: one folded
-/// or opened, or its name kept, which makes one being made; nothing for a
-/// DM folder's.
-pub fn update(app: &mut App, event: &Event) -> Option<Task<Message>> {
-    match event {
-        Event::ToggleFolder(id) if is_category(id) => {
-            app.client
-                .dispatch(Action::Favorite(FavoriteChange::Toggle(id.clone())));
-            Some(app.sync())
-        }
-        Event::FolderRenamed
-            if app
-                .sidebar
-                .renaming
-                .as_ref()
-                .is_some_and(|(id, _)| is_category(id)) =>
-        {
-            let (category, name) = app.sidebar.renaming.take()?;
-            let change = if category == NEW_CATEGORY {
-                (!name.trim().is_empty()).then_some(FavoriteChange::NewCategory(name))
-            } else {
-                Some(FavoriteChange::Rename { category, name })
-            };
-            if let Some(change) = change {
-                app.client.dispatch(Action::Favorite(change));
-            }
-            app.lists_shown = None;
-            Some(Task::batch([app.sync(), operation::focus(NOBODY)]))
-        }
-        _ => None,
+/// `category` named `name`, which makes one being made, unless it's given
+/// none.
+pub fn name(app: &mut App, category: String, name: String) {
+    let change = if category == NEW_CATEGORY {
+        (!name.trim().is_empty()).then_some(FavoriteChange::NewCategory(name))
+    } else {
+        Some(FavoriteChange::Rename { category, name })
+    };
+    if let Some(change) = change {
+        app.client.dispatch(Action::Favorite(change));
     }
+}
+
+/// What's done to the Favorites' categories from the sidebar: one folded
+/// or opened; nothing for a DM folder's.
+pub fn update(app: &mut App, event: &Event) -> Option<Task<Message>> {
+    let Event::ToggleFolder(id) = event else {
+        return None;
+    };
+    if !is_category(id) {
+        return None;
+    }
+    app.client
+        .dispatch(Action::Favorite(FavoriteChange::Toggle(id.clone())));
+    Some(app.sync())
 }
 
 /// What conversations dragged in the Favorites onto `target` become: onto
@@ -233,6 +227,7 @@ pub fn choose(app: &mut App, place: String, choice: MenuChoice) -> Task<Message>
         MenuChoice::RemoveFromFavorites => FavoriteChange::Remove(place),
         MenuChoice::DeleteFavoriteCategory => FavoriteChange::Delete(place),
         MenuChoice::RenameFavoriteCategory | MenuChoice::CreateFavoriteCategory => {
+            keep_name(app);
             let mut went = Task::none();
             let renaming = if choice == MenuChoice::CreateFavoriteCategory {
                 // Named in the Favorites, where it shows: taken in first,

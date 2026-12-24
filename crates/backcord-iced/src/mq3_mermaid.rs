@@ -283,7 +283,7 @@ pub fn came(key: u64, address: String, came: Result<Frame, String>) {
         };
         *diagram = match came {
             Ok(frame) => Diagram::Drawn {
-                picture: Handle::from_rgba(frame.width, frame.height, frame.rgba),
+                picture: crate::paint::straight_handle(frame.width, frame.height, frame.rgba),
                 width: frame.width,
                 height: frame.height,
                 address,
@@ -377,6 +377,31 @@ mod tests {
         assert!(blocks("```mermaid\nnever closed").is_empty());
         assert!(blocks("```mermaid\n\n```").is_empty());
         assert!(!may_hold("no code here") && may_hold(body));
+    }
+
+    /// On the CPU, which the tests draw with, a picture is BGRA.
+    #[test]
+    fn a_diagram_keeps_its_colours() {
+        DIAGRAMS.with_borrow_mut(|diagrams| diagrams.known.push_back((7, Diagram::Asking)));
+        let frame = Frame {
+            width: 1,
+            height: 1,
+            rgba: vec![255, 0, 0, 255],
+        };
+        came(7, String::new(), Ok(frame));
+        DIAGRAMS.with_borrow(|diagrams| {
+            let Some((
+                _,
+                Diagram::Drawn {
+                    picture: Handle::Rgba { pixels, .. },
+                    ..
+                },
+            )) = diagrams.known.back()
+            else {
+                panic!("not drawn");
+            };
+            assert_eq!(&pixels[..], &[0, 0, 255, 255]);
+        });
     }
 
     #[test]

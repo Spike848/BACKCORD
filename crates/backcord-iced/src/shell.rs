@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use backcord_core::{
-    application::Action,
+    application::{Action, ChannelInput},
     chat::{Alert, OwnNotice},
     sounds::Sound,
     voice, zoom,
@@ -79,6 +79,9 @@ pub struct Shell {
     /// The window, while open.
     pub window: Option<window::Id>,
     pub focused: bool,
+    /// Whether a screen was over the open conversation as the core last
+    /// heard ([`App::follow_cover`]).
+    pub covered: bool,
     /// Whether the system was told the window shows ([`App::follow_shown`]).
     pub told_shown: bool,
     /// The window is minimized: open, but nothing of it shows, so what
@@ -159,6 +162,13 @@ pub struct Shell {
     /// of the times it was, while Voice's "Leave when alone" is on.
     pub alone: Option<u64>,
     pub alone_count: u64,
+}
+
+/// Whether an alert flashes the taskbar: `wanted` in Settings, the window
+/// isn't in front, and nothing (Focus Mode, Stream Proof, Quiet Hours)
+/// holds notifications back. A call rings instead.
+pub(crate) fn flashes(focused: bool, call: bool, quiet: bool, wanted: bool) -> bool {
+    wanted && !focused && !call && !quiet
 }
 
 /// Something the desktop or the window's frame did.
@@ -383,6 +393,16 @@ impl App {
     /// What only redraws it ticks only then.
     pub fn window_shows(&self) -> bool {
         self.shell.window.is_some() && !self.shell.minimized
+    }
+
+    /// Whether the window may be moved to shake it: not with Reduce motion,
+    /// and only while it's a window of its own size, as moving a maximized
+    /// one restores it.
+    pub fn can_shake(&self) -> bool {
+        self.window_shows()
+            && !self.shell.maximized
+            && !self.shell.full_screen
+            && !backcord_iced_kit::widgets::motion::reduce_motion()
     }
 
     /// Whether a window of BACKCORD's beside the main one is open: the
@@ -708,10 +728,25 @@ impl App {
     }
 
     /// Whether someone reads the open conversation: its newest message is in
-    /// view and the window is in front. A message that comes while this is
-    /// false stays unread.
+    /// view, the window is in front and no screen, as Settings, is over it.
+    /// A message that comes while this is false stays unread.
     pub(crate) fn reads(&self) -> bool {
-        self.timeline.at_end && self.shell.focused && !self.lock.locked
+        self.timeline.at_end
+            && self.shell.focused
+            && !self.lock.locked
+            && !crate::call::dm::screen_over(self)
+    }
+
+    /// A screen opened over the conversation or closed: the core hears
+    /// whether it's read, as with the focus, since the timeline under it
+    /// reports nothing.
+    pub(crate) fn follow_cover(&mut self) {
+        let covered = crate::call::dm::screen_over(self);
+        if std::mem::replace(&mut self.shell.covered, covered) != covered {
+            let reads = self.reads();
+            self.client.dispatch(Action::Reading(reads));
+            self.dirty = true;
+        }
     }
 
     /// The first window opens as the last one was left: at its size and
@@ -935,6 +970,11 @@ impl App {
                     return open;
                 }
                 let closed = self.close_settings();
+                // A server's or a channel's settings cover it as well: they
+                // close as their own button does, so not over changes.
+                self.client.dispatch(Action::CloseServerSettings);
+                self.client
+                    .dispatch(Action::ChannelSettings(ChannelInput::Close));
                 self.client.dispatch(Action::OpenChat(room));
                 Task::batch([open, closed, self.sync()])
             }
@@ -1530,14 +1570,16 @@ impl App {
         let focused = self.shell.focused;
         // A spot that opened up tells even in front of its channel, and so
         // does what a watching plug-in saw.
-        let reading = focused
+        let open = focused
             && !matches!(
                 alert.notice,
                 Some(OwnNotice::Spot | OwnNotice::Watched | OwnNotice::Status)
             )
             && self.client.state().selected.as_ref() == Some(&alert.room);
-        // Auto Jump to Message: what's told of opens.
-        crate::server_plugins::auto_jump(self, &alert, reading);
+        // Under Settings or another screen of its own, nobody sees it.
+        let reading = open && !crate::call::dm::screen_over(self);
+        // Auto Jump to Message: what's told of opens, unless it's open.
+        crate::server_plugins::auto_jump(self, &alert, open);
         // Focus Mode holds back what Do Not Disturb does, but a call rings.
         // Quiet Hours hold back a message's sound, and with Hide
         // notifications too, the notification.
@@ -1630,9 +1672,8 @@ impl App {
             );
         }
         let prefs = &self.layout.prefs;
-        if !focused
-            && !alert.call
-            && prefs.taskbar_flashing.unwrap_or(true)
+        let wanted = prefs.taskbar_flashing.unwrap_or(true);
+        if flashes(focused, alert.call, quiet, wanted)
             && let Some(id) = self.shell.window
         {
             task = window::request_user_attention(id, Some(window::UserAttention::Informational));
@@ -1681,9 +1722,7 @@ impl App {
             return;
         }
         let state = self.client.state();
-        let front = self
-            .shell
-            .focused
+        let front = (self.shell.focused && !crate::call::dm::screen_over(self))
             .then_some(state.selected.as_deref())
             .flatten();
         let notifier = self.shell.notifier.as_deref();
@@ -1705,7 +1744,7 @@ impl App {
     /// Lets go of the in-app card of the conversation in front, however it
     /// was opened: it has been read.
     fn clear_seen_notices(&mut self) -> Task<Message> {
-        if !self.shell.focused {
+        if !self.shell.focused || crate::call::dm::screen_over(self) {
             return Task::none();
         }
         let Some(front) = self.client.state().selected.as_deref() else {

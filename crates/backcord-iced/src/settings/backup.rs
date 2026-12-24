@@ -28,6 +28,7 @@ use std::{
     path::Path,
 };
 
+use backcord_core::backcord_discord::kept_secrets::is_sealed;
 use backcord_iced_kit::i18n::{t, tr};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -68,6 +69,8 @@ pub const LEFT_OUT: &[&str] = &[
     "dismissed_update",
     "announced_update",
     "auto_bump_last",
+    // The account Auto-bump runs for.
+    "auto_bump_user",
     // Turned off by a GPU that failed on this computer.
     "gpu_rendering",
     "gpu_failures",
@@ -192,7 +195,8 @@ fn without_login(key: &str, value: &Value) -> Value {
             };
             Value::String(format!("{scheme}…@{host}"))
         }
-        (_, Some(words)) if has_login(words) => json!("…"),
+        // Sealed as `layout.json` keeps one with a login, or a login itself.
+        (_, Some(words)) if is_sealed(words) || has_login(words) => json!("…"),
         _ => value.clone(),
     }
 }
@@ -313,7 +317,15 @@ fn cleaned(key: &str, mut value: Value) -> Option<Value> {
         return Some(value);
     }
     match key {
-        "proxy" if value.as_str().is_some_and(|proxy| proxy.contains('@')) => None,
+        // One with a login is sealed in the file, with no `@` to tell it by,
+        // and opens on this computer alone.
+        "proxy"
+            if value
+                .as_str()
+                .is_some_and(|proxy| proxy.contains('@') || is_sealed(proxy)) =>
+        {
+            None
+        }
         _ if value.as_str().is_some_and(has_login) => None,
         "clips" => {
             if let Some(clips) = value.as_object_mut() {
@@ -357,8 +369,15 @@ fn plain_name(name: &str) -> bool {
         && Path::new(name).file_name().and_then(|file| file.to_str()) == Some(name)
 }
 
-/// The files the sound presets of `settings` play.
+/// The files the sound presets of `settings` and its Place Sounds play.
 fn sound_files(settings: &Map<String, Value>) -> Vec<String> {
+    let places = settings
+        .get("mq7_text")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| key.starts_with(crate::mq7::SOUND))
+        .filter_map(|(_, kept)| Some(kept.as_str()?.split_once('|')?.0));
     let mut files: Vec<String> = settings
         .get("sound_presets")
         .and_then(Value::as_array)
@@ -367,6 +386,7 @@ fn sound_files(settings: &Map<String, Value>) -> Vec<String> {
         .filter_map(|preset| preset.get("files")?.as_object())
         .flat_map(Map::values)
         .filter_map(|chosen| chosen.get("file")?.as_str())
+        .chain(places)
         .filter(|file| plain_name(file))
         .map(str::to_owned)
         .collect();
@@ -465,7 +485,7 @@ pub struct Restore {
     /// Each picture it sets, by its key: its extension and bytes, or none
     /// for one it takes away; those as they are here are left out.
     pictures: Vec<(&'static str, &'static str, Option<Picture>)>,
-    /// The sound presets' files, by name.
+    /// The sound presets' and Place Sounds' files, by name.
     sounds: Vec<(String, Vec<u8>)>,
     /// What changes, by setting.
     pub changes: Vec<Change>,
@@ -832,7 +852,13 @@ pub fn apply(root: &Path, restore: &Restore, chosen: &BTreeSet<usize>) -> Result
             }
         }
     });
-    layout::flush(root);
+    // Said now: the restart that follows would only show the old settings.
+    if !layout::flush(root) {
+        return Err(tr(
+            "BACKCORD couldn't write its settings file. Check that the disk has room, then try again.",
+        )
+        .to_owned());
+    }
     Ok(())
 }
 
@@ -1367,6 +1393,48 @@ mod tests {
         );
     }
 
+    /// A proxy with a login is sealed in `layout.json` (never in the tests,
+    /// so it's written here as it would be): it doesn't leave in a backup,
+    /// and one an earlier version put there isn't offered.
+    #[test]
+    fn a_sealed_proxy_stays_out_of_a_backup() {
+        let sealed = json!({ "proxy": "bck-sealed-1:AAAA", "proxy_on": true });
+        let from = tempfile::tempdir().expect("a folder");
+        layout_in(from.path(), &sealed);
+        let backup = export(from.path());
+        assert!(!backup.to_string().contains("bck-sealed"), "{backup}");
+        assert_eq!(backup["settings"]["proxy_on"], json!(true));
+
+        let to = tempfile::tempdir().expect("a folder");
+        let file = json!({ "format": FORMAT, "version": 1, "settings": sealed });
+        let restore = read(to.path(), file.to_string().as_bytes()).expect("read");
+        let mut parts = restore.asked.iter().flat_map(|asked| &asked.parts);
+        assert!(parts.all(|part| part.key != "proxy"));
+
+        // Nor does the one here show as it's sealed beside another.
+        let file = json!({ "format": FORMAT, "version": 1, "settings": {
+            "proxy": "http://theirs:8080",
+        } });
+        let restore = read(from.path(), file.to_string().as_bytes()).expect("read");
+        assert_eq!(restore.asked[0].changes[0].was, "…");
+    }
+
+    /// A restore that couldn't be written says so, rather than restart into
+    /// the settings from before.
+    #[test]
+    fn a_restore_that_isnt_written_says_so() {
+        let to = tempfile::tempdir().expect("a folder");
+        let file = json!({ "format": FORMAT, "version": 1, "settings": { "compact": true } });
+        let restore = read(to.path(), file.to_string().as_bytes()).expect("read");
+        // A folder where the new file is written first: no write goes in.
+        let blocked = to.path().join("layout.json.tmp");
+        std::fs::create_dir(&blocked).expect("in the way");
+        assert!(apply(to.path(), &restore, &BTreeSet::new()).is_err());
+        std::fs::remove_dir(&blocked).expect("out of the way");
+        apply(to.path(), &restore, &BTreeSet::new()).expect("applied");
+        assert_eq!(current(to.path())["compact"], json!(true));
+    }
+
     /// What asks is shown whole, with what could hide or turn its words
     /// round marked; one too long for that can't be taken.
     #[test]
@@ -1599,8 +1667,8 @@ mod tests {
         assert_eq!(kept["clips"]["folder"], "/to/clips");
     }
 
-    /// The background and a sound preset's file go with the settings, and
-    /// a sound's name can't climb out of the sounds' folder.
+    /// The background, a sound preset's file and Place Sounds' go with the
+    /// settings, and a sound's name can't climb out of the sounds' folder.
     #[test]
     fn pictures_and_sounds_go_with_them() {
         let from = tempfile::tempdir().expect("a folder");
@@ -1609,6 +1677,7 @@ mod tests {
         let sounds = from.path().join(backcord_core::sounds::FOLDER);
         std::fs::create_dir_all(&sounds).expect("sounds");
         std::fs::write(sounds.join("chosen-1.mp3"), b"a sound").expect("a sound");
+        std::fs::write(sounds.join("chosen-2.mp3"), b"a friend's").expect("a sound");
         layout_in(
             from.path(),
             &json!({
@@ -1617,6 +1686,7 @@ mod tests {
                     "message": { "file": "chosen-1.mp3", "name": "ding.mp3" },
                     "mention": { "file": "../outside.mp3", "name": "x.mp3" },
                 } }],
+                "mq7_text": { "sound:12345": "chosen-2.mp3|friend.mp3" },
             }),
         );
         let backup = export(from.path());
@@ -1647,6 +1717,15 @@ mod tests {
             )
             .expect("the sound"),
             b"a sound"
+        );
+        assert_eq!(
+            std::fs::read(
+                to.path()
+                    .join(backcord_core::sounds::FOLDER)
+                    .join("chosen-2.mp3")
+            )
+            .expect("the friend's sound"),
+            b"a friend's"
         );
         assert!(!to.path().join("outside.mp3").exists());
     }

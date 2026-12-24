@@ -58,6 +58,23 @@ pub fn take_refusal() -> Option<String> {
         .take()
 }
 
+/// Opens a link a web view's page asks for (an Activity's, a video's
+/// player). The page asks by itself, with nothing pressed, so only web pages
+/// open, whatever Block unsafe links says: another scheme would start a
+/// program here.
+pub fn open_for_page(link: &str) {
+    if page_may_open(link) {
+        open(link);
+    } else {
+        tracing::info!("a web view's page asked for a link that isn't a web page");
+    }
+}
+
+/// Whether a web view's page may have `link` opened.
+fn page_may_open(link: &str) -> bool {
+    backcord_core::links::openable(link)
+}
+
 /// Opens `page` in the browser chosen, and logs why if it couldn't. A link
 /// Block unsafe links keeps out, or one for a browser no longer installed,
 /// isn't opened, and says why.
@@ -328,6 +345,22 @@ fn xdg_open(page: &std::ffi::OsStr) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_web_views_page_opens_only_web_pages() {
+        for link in [
+            "steam://run/1",
+            "ms-settings:display",
+            "mailto:a@example.com",
+            "discord://-/channels/@me",
+            "file:///C:/a.exe",
+            "about:blank",
+        ] {
+            assert!(!page_may_open(link), "{link}");
+        }
+        assert!(page_may_open("https://example.com/a?b=c#d"));
+        assert!(page_may_open("http://example.com"));
+    }
 
     #[test]
     fn a_file_shown_is_named_as_each_file_manager_reads_it() {

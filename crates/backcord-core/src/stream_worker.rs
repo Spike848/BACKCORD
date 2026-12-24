@@ -428,6 +428,9 @@ pub enum Control {
     /// Play a watched stream's sound on these speakers from now on, or on
     /// the default ones.
     Speakers(Option<String>),
+    /// Play a watched stream's sound this many percent quieter, as people
+    /// talk in the call, or as loud as before for 0.
+    Lower(u8),
     /// Play the video, from the start once it has ended.
     Play,
     Pause,
@@ -1600,6 +1603,7 @@ fn watch(
         while let Ok(control) = sound.controls.try_recv() {
             match control {
                 Control::Volume(volume) => sound.volume.set(volume),
+                Control::Lower(by) => sound.volume.lower(by),
                 Control::Speakers(speakers) => {
                     if let Some(player) = &player {
                         player.move_to(speakers);
@@ -2002,6 +2006,8 @@ struct Captured {
     size: Option<(u32, u32)>,
     /// Capture stopped for good, or a frame couldn't be sent.
     failed: Option<String>,
+    /// How far into itself a video file is, in milliseconds.
+    place: u64,
 }
 
 fn capture_screen(
@@ -2018,7 +2024,7 @@ fn capture_screen(
     let sink = Arc::new(Mutex::new(sink));
     // What's shared, to capture again at another quality.
     let mut current = source.clone();
-    let mut capture = Capture::start(source, &sink, max_width, max_height)?;
+    let mut capture = Capture::start(source, &sink, max_width, max_height, 0)?;
     // A screen, window or camera to share in its place, until it gives a
     // picture, and what it is.
     let mut switching: Option<(Capture, Source)> = None;
@@ -2095,6 +2101,7 @@ fn capture_screen(
         if let Some(size) = requested {
             (max_width, max_height) = size;
         }
+        let asked = switch.is_some();
         let switch = switch.or_else(|| {
             // What takes its place already, if something does.
             captured_again(&current, resized, repaced, recapture, portal_picks()).then(|| {
@@ -2111,7 +2118,14 @@ fn capture_screen(
             if matches!(source, Source::Camera(_)) && source == current {
                 capture._camera = None;
             }
-            match Capture::start(source.clone(), &sink, max_width, max_height) {
+            // A video file only captured at another size goes on from where
+            // it is: it used to start over for everyone watching.
+            let from = if !asked && source == current {
+                capture.seen().place
+            } else {
+                0
+            };
+            match Capture::start(source.clone(), &sink, max_width, max_height, from) {
                 Ok(next) => switching = Some((next, source)),
                 // With the one filming closed there's nothing to go back to.
                 Err(error) if matches!(current, Source::Camera(_)) && capture._camera.is_none() => {
@@ -2185,12 +2199,13 @@ impl Drop for FilePlayer {
 impl Capture {
     /// Starts capturing `source`, fitting its frames in `max_width` by
     /// `max_height`; where [`portal_picks`], a screen or window the system's
-    /// dialog picks.
+    /// dialog picks. A video file plays from `from`, in milliseconds.
     fn start(
         source: Source,
         sink: &Arc<Mutex<Sink>>,
         max_width: u32,
         max_height: u32,
+        from: u64,
     ) -> Result<Self> {
         let cursor = sink
             .lock()
@@ -2200,7 +2215,7 @@ impl Capture {
             return Self::camera(id, sink, max_width, max_height);
         }
         if let Source::File(path) = &source {
-            return Self::file(path, sink, max_width, max_height);
+            return Self::file(path, sink, max_width, max_height, from);
         }
         use livekit::webrtc::desktop_capturer::{
             CaptureError, DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions,
@@ -2331,12 +2346,14 @@ impl Capture {
 
     /// Plays a video file into the stream: each picture when its time
     /// comes, fitted, and its sound into the stream's own media, which is
-    /// all the stream hears; from the start again at its end.
+    /// all the stream hears; from `from` milliseconds in, then from the
+    /// start again at its end.
     fn file(
         path: &std::path::Path,
         sink: &Arc<Mutex<Sink>>,
         max_width: u32,
         max_height: u32,
+        mut from: u64,
     ) -> Result<Self> {
         // Read from disk as FFmpeg asks, not whole into memory: a film of
         // several gigabytes used to be read in full before it streamed.
@@ -2378,13 +2395,25 @@ impl Capture {
                         crate::video_player::Resampler::new(rate, channels)
                     });
                     video.shown_at(width, height);
-                    let started = Instant::now();
+                    // Only the first time through: it then starts over. A
+                    // file that can't move there plays from its start.
+                    let skipped = std::mem::take(&mut from);
+                    let skipped = if skipped > 0 && video.seek(skipped).is_ok() {
+                        skipped
+                    } else {
+                        0
+                    };
+                    let now = Instant::now();
+                    let started = now
+                        .checked_sub(Duration::from_millis(skipped))
+                        .unwrap_or(now);
                     let mut played_any = false;
                     // The last picture's and sound's time, and the times
-                    // before which they were sent already: the graphics card
-                    // failed, and the processor went back to a keyframe.
+                    // before which they were sent already: it moved to a
+                    // keyframe before where it goes on, or the graphics card
+                    // failed, and the processor went back to one.
                     let (mut last_picture, mut last_sound) = (None, None);
-                    let (mut pictures_from, mut sound_from) = (0, 0);
+                    let (mut pictures_from, mut sound_from) = (skipped, skipped);
                     // The file's sound, resampled, until its time comes: it
                     // can lead or trail its pictures in the file by more than
                     // the 250 ms the mix holds, so it's handed over as it
@@ -2428,6 +2457,11 @@ impl Capture {
                                     }
                                 }
                                 pour(&mut sound);
+                                if let Some(ms) = time {
+                                    seen.lock()
+                                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                        .place = ms;
+                                }
                                 let fps = into
                                     .lock()
                                     .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -2478,8 +2512,9 @@ impl Capture {
                             }
                             Err(_) if video.fall_back() => {
                                 let after = |last: Option<u64>| last.map_or(0, |ms| ms + 1);
-                                pictures_from = after(last_picture);
-                                sound_from = after(last_sound);
+                                // None came yet: still from where it goes on.
+                                pictures_from = after(last_picture).max(pictures_from);
+                                sound_from = after(last_sound).max(sound_from);
                                 let from = if resampler.is_some() {
                                     pictures_from.min(sound_from)
                                 } else {
@@ -2497,6 +2532,17 @@ impl Capture {
                     while !sound.is_empty() && !stopping.load(Ordering::Relaxed) {
                         pour(&mut sound);
                         std::thread::sleep(SOUND_STEP);
+                    }
+                    // Its last picture shows for its time too. A file of one
+                    // picture, started over at once, had none due the next
+                    // time through, and the stream ended as if it couldn't
+                    // play.
+                    while let Some(wait) =
+                        next.and_then(|next: Instant| next.checked_duration_since(Instant::now()))
+                        && !wait.is_zero()
+                        && !stopping.load(Ordering::Relaxed)
+                    {
+                        std::thread::sleep(wait.min(SOUND_STEP));
                     }
                     if !played_any {
                         // It opened, but no picture came: it can't play.
@@ -3164,6 +3210,12 @@ impl Worker {
         self.control(&Control::Speakers(speakers))
     }
 
+    /// Tells a watching worker how many percent quieter the stream plays
+    /// while people talk, 0 once they don't.
+    pub fn lower(&mut self, by: u8) -> Result<()> {
+        self.control(&Control::Lower(by))
+    }
+
     /// Hands the worker the server Discord started the stream on.
     pub fn send(&mut self, server: &StreamServer) -> Result<()> {
         self.control(&Control::Send(server.with_key()))
@@ -3495,7 +3547,7 @@ fn worker_command() -> Result<Command> {
 /// `/proc/self/exe`, which still opens after a rebuild or an update replaced
 /// BACKCORD's file, where its path names a deleted file; it also keeps the worker
 /// the same version as the window it talks to.
-pub(crate) fn running_backcord() -> Result<PathBuf> {
+pub fn running_backcord() -> Result<PathBuf> {
     if cfg!(target_os = "linux") {
         return Ok(PathBuf::from("/proc/self/exe"));
     }
@@ -4066,6 +4118,30 @@ mod tests {
         }
     }
 
+    /// Who talks in the call is heard in BACKCORD's process alone: how far
+    /// the stream goes down is said to the worker.
+    #[test]
+    fn attenuation_goes_to_the_worker() {
+        let (mut reader, writer) = std::io::pipe().unwrap();
+        let mut worker = Worker {
+            child: None,
+            stdin: Some(Box::new(writer)),
+            _media: None,
+            _recorded: None,
+            saving: Arc::default(),
+        };
+        worker.lower(80).unwrap();
+        worker.lower(0).unwrap();
+        drop(worker);
+        let mut said = String::new();
+        std::io::Read::read_to_string(&mut reader, &mut said).unwrap();
+        let said: Vec<Control> = said
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect();
+        assert_eq!(said[..2], [Control::Lower(80), Control::Lower(0)]);
+    }
+
     #[test]
     fn only_a_change_that_needs_it_captures_again() {
         let screen = Source::Screen;
@@ -4539,6 +4615,127 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         };
         assert_eq!(size, (640, 360, 640 * 360 * 4));
+        writeln!(feed, "stop").unwrap();
+        serving.join().unwrap();
+        assert_eq!(reports.recv().unwrap(), Report::Ended { error: None });
+    }
+
+    /// A video file of a picture for each of `colours`, 64 by 36, each
+    /// shown for as many milliseconds as given with it.
+    fn film(folder: &std::path::Path, colours: &[([u8; 3], u32)]) -> PathBuf {
+        let mut gif = Vec::new();
+        {
+            let mut encoder = image::codecs::gif::GifEncoder::new(&mut gif);
+            for &([red, green, blue], shows) in colours {
+                encoder
+                    .encode_frame(image::Frame::from_parts(
+                        image::RgbaImage::from_pixel(64, 36, image::Rgba([red, green, blue, 255])),
+                        0,
+                        0,
+                        image::Delay::from_numer_denom_ms(shows, 1),
+                    ))
+                    .unwrap();
+            }
+        }
+        let picture = crate::chat::decode_picture(&gif, 64, 36).unwrap();
+        let path = folder.join("film.webm");
+        std::fs::write(&path, crate::clip::thumbnail(&picture).unwrap()).unwrap();
+        path
+    }
+
+    /// The job sharing the video file at `path`, shown at `frames`.
+    fn film_job(path: PathBuf, frames: &Frames, fps: u32) -> Job {
+        Job::Share {
+            source: Source::File(path),
+            frames: frames.path().unwrap(),
+            width: PREVIEW_WIDTH,
+            height: PREVIEW_HEIGHT,
+            fps,
+            effort: Effort::Light,
+            hardware: false,
+            cursor: true,
+            media: None,
+            clips: 0,
+            sound: None,
+            bitrate: None,
+            decodes: false,
+        }
+    }
+
+    #[test]
+    fn a_shared_file_goes_on_where_it_was_at_another_size() {
+        let folder = tempfile::tempdir().unwrap();
+        // Red for half a second, then blue for three.
+        let mut colours = vec![([200, 20, 20], 500)];
+        colours.extend((0..15).map(|step| ([20, 20, 150 + step * 5], 200)));
+        let path = film(folder.path(), &colours);
+        let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
+        let job = film_job(path, &frames, 30);
+        let (input, mut feed) = std::io::pipe().unwrap();
+        writeln!(feed, "{}", serde_json::to_string(&job).unwrap()).unwrap();
+        let serving = std::thread::spawn(move || {
+            serve(Box::new(BufReader::new(input)), &mut |_| {});
+        });
+        // The next picture this wide: whether it's blue.
+        let blue = |wide: u32| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                let seen = frames.take(|width, height, pixels| {
+                    let middle = ((height / 2 * width + width / 2) * 4) as usize;
+                    (width, pixels[middle + 2] > pixels[middle])
+                });
+                if let Some((width, blue)) = seen
+                    && width == wide
+                {
+                    break blue;
+                }
+                assert!(Instant::now() < deadline, "no picture {wide} wide");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        assert!(!blue(64), "red at its start");
+        while !blue(64) {}
+        let smaller = Control::Quality {
+            width: 32,
+            height: 18,
+            fps: 30,
+            effort: Effort::Light,
+            cursor: true,
+        };
+        writeln!(feed, "{}", serde_json::to_string(&smaller).unwrap()).unwrap();
+        let went_on = blue(32);
+        writeln!(feed, "stop").unwrap();
+        serving.join().unwrap();
+        assert!(went_on, "it started over");
+    }
+
+    #[test]
+    fn a_shared_file_shorter_than_a_frame_plays_on() {
+        let folder = tempfile::tempdir().unwrap();
+        // Over long before the next picture may go, at two a second.
+        let path = film(folder.path(), &[([200, 20, 20], 50), ([20, 20, 200], 50)]);
+        let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
+        let job = film_job(path, &frames, 2);
+        let (input, mut feed) = std::io::pipe().unwrap();
+        writeln!(feed, "{}", serde_json::to_string(&job).unwrap()).unwrap();
+        let (sender, reports) = std::sync::mpsc::channel();
+        let serving = std::thread::spawn(move || {
+            serve(Box::new(BufReader::new(input)), &mut |report| {
+                let _ = sender.send(report);
+            });
+        });
+        let wait = Duration::from_secs(10);
+        assert_eq!(reports.recv_timeout(wait).unwrap(), Report::Ready);
+        assert_eq!(
+            reports.recv_timeout(wait).unwrap(),
+            Report::Sharing {
+                width: 64,
+                height: 36
+            }
+        );
+        // Several times through, and the stream still goes on.
+        let ended = reports.recv_timeout(Duration::from_secs(3));
+        assert!(ended.is_err(), "{ended:?}");
         writeln!(feed, "stop").unwrap();
         serving.join().unwrap();
         assert_eq!(reports.recv().unwrap(), Report::Ended { error: None });

@@ -651,9 +651,7 @@ pub(super) fn read_shaped(
             )
         })
         .ok_or_else(not_a_picture)?;
-    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(&data), format);
-    reader.limits(crate::decode_limits::sent());
-    let decoded = reader.decode().map_err(|error| {
+    let decoded = crate::still::upright(&data, crate::decode_limits::sent()).map_err(|error| {
         tracing::info!(%error, "could not decode {what}");
         not_a_picture()
     })?;
@@ -843,6 +841,21 @@ mod tests {
         let dir = saved(64, 64, true, ImageFormat::Png);
         let avatar = read_picture(&dir.path().join("picture"), ProfilePicture::Avatar).unwrap();
         assert_eq!(avatar.mime, "image/png", "transparency stays");
+    }
+
+    /// It's written again without its EXIF, so it's turned first.
+    #[test]
+    fn a_phone_photo_is_sent_upright() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        std::fs::write(&path, crate::still::tests::phone_photo()).unwrap();
+        let avatar = read_picture(&path, ProfilePicture::Avatar).unwrap();
+        assert_eq!(avatar.mime, "image/jpeg");
+        let sent = image::load_from_memory(&avatar.data).unwrap().into_rgb8();
+        assert_eq!(sent.dimensions(), (32, 32));
+        let (top, bottom) = (sent.get_pixel(16, 2), sent.get_pixel(16, 29));
+        assert!(top[0] > 200 && top[2] < 60, "{top:?}");
+        assert!(bottom[2] > 200 && bottom[0] < 60, "{bottom:?}");
     }
 
     #[test]

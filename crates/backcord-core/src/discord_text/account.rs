@@ -620,7 +620,7 @@ pub(super) fn command(
         }
         return None;
     }
-    if let Command::Discord(DiscordCommand::SetCustomStatus(custom)) = command {
+    if let Command::Discord(DiscordCommand::SetCustomStatus(custom, from)) = command {
         match discord {
             Ok(discord) => {
                 let events = events.clone();
@@ -641,11 +641,11 @@ pub(super) fn command(
                         );
                         error.to_string()
                     });
-                    let _ = events.send(Event::CustomStatusSet(result));
+                    let _ = events.send(Event::CustomStatusSet(from, result));
                 });
             }
             Err(why) => {
-                let _ = events.send(Event::CustomStatusSet(Err(why.into())));
+                let _ = events.send(Event::CustomStatusSet(from, Err(why.into())));
             }
         }
         return None;
@@ -1306,12 +1306,17 @@ pub(super) fn command(
                             Err(format!("Couldn't load the posts: {error}"))
                         }
                     };
-                    let _ = events.send(Event::Posts { room, result });
+                    let _ = events.send(Event::Posts {
+                        room,
+                        posts,
+                        result,
+                    });
                 });
             }
             (discord, _) => {
                 let _ = events.send(Event::Posts {
                     room,
+                    posts,
                     result: Err(discord.err().unwrap_or(NOT_DISCORD).into()),
                 });
             }

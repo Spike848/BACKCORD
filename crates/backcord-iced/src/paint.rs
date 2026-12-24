@@ -13,7 +13,7 @@
 use backcord_core::chat::Presence;
 use iced::advanced::graphics::text::cosmic_text;
 
-pub use crate::canvas::{Canvas, Ink, finish, to_native};
+pub use crate::canvas::{Canvas, Ink, finish, straight_handle, to_native};
 use crate::{fonts::TWEMOJI, looks::NameLook};
 
 /// Discord's presence dot at 16 px, on a ring of `ring`: online, idle's

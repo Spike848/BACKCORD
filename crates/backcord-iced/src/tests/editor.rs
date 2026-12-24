@@ -154,6 +154,39 @@ fn a_bio_too_long_says_so_and_cant_be_saved() {
     assert!(shows(&app, "Saving..."));
 }
 
+/// New colours pasted from Fake Profile Themes take the place of those the
+/// bio hid: left in, the old code came first and went on showing.
+#[test]
+fn a_theme_pasted_in_the_bio_replaces_the_one_it_had() {
+    use backcord_core::backcord_discord::profile::{hidden_theme, to_3y3};
+    let mut app = open();
+    let kept = format!("Hi{}", to_3y3("[#112233,#445566]"));
+    change(&mut app, |state| {
+        let core = state.profile_editor.as_mut().expect("open");
+        core.bio.clone_from(&kept);
+        core.profile
+            .as_mut()
+            .expect("a profile")
+            .bio
+            .clone_from(&kept);
+    });
+    let _ = app.update(edit(EditorEvent::Edit(Some(
+        crate::profile::editor::Text::Bio,
+    ))));
+    let pasted = format!("{kept}{}", to_3y3("[#ff0000,#00ff80]"));
+    let caret = pasted.len();
+    let _ = app.update(edit(EditorEvent::Bio(crate::field::Event::Edited(
+        pasted, caret,
+    ))));
+    let core = app.client.state().profile_editor.as_ref().expect("open");
+    let sent = core.change().and_then(|change| change.bio).expect("a bio");
+    assert_eq!(
+        hidden_theme(&sent),
+        Some(([0xFF0000, 0x00FF80], "Hi".to_owned())),
+        "the new one alone"
+    );
+}
+
 #[test]
 fn a_banner_colour_that_isnt_one_says_so() {
     let mut app = open();

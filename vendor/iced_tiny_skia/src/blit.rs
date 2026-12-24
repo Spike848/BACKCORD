@@ -8,6 +8,8 @@
 
 use crate::core::Rectangle;
 
+use std::ops::Range;
+
 /// Copies `source`, `width` by `height` premultiplied pixels in the frame's
 /// byte order, onto `pixels` at (`x`, `y`), source over, within
 /// `clip_bounds`, with its corners cut round to `radius` (top left, top
@@ -141,6 +143,21 @@ pub fn resized(
     to_height: u32,
     nearest: bool,
 ) -> Vec<u8> {
+    let whole = (0..to_width, 0..to_height);
+    resized_part(source, width, height, to_width, to_height, nearest, whole)
+}
+
+/// BACKCORD port (patch 36): the columns and rows `part` alone of what
+/// [`resized`] gives, the same pixels.
+pub fn resized_part(
+    source: &[u8],
+    width: u32,
+    height: u32,
+    to_width: u32,
+    to_height: u32,
+    nearest: bool,
+    part: (Range<u32>, Range<u32>),
+) -> Vec<u8> {
     if width == 0 || height == 0 || to_width == 0 || to_height == 0 {
         return Vec::new();
     }
@@ -148,11 +165,11 @@ pub fn resized(
     // the target pixel's centre mapped back, less half a source pixel
     // between centres (the pixel it falls in, for `nearest`): the source
     // pixel before it, the one after and how far towards it, of 256.
-    let samples = |from: u32, to: u32| -> Vec<(usize, usize, u32)> {
+    let samples = |from: u32, to: u32, part: Range<u32>| -> Vec<(usize, usize, u32)> {
         let step = (i64::from(from) << 16) / i64::from(to);
         let start = step / 2 - if nearest { 0 } else { 0x8000 };
         let last = i64::from(from - 1) << 16;
-        (0..i64::from(to))
+        (i64::from(part.start)..i64::from(part.end.min(to)))
             .map(|at| {
                 let at = (start + at * step).clamp(0, last);
                 let index = (at >> 16) as usize;
@@ -161,7 +178,8 @@ pub fn resized(
             })
             .collect()
     };
-    let (columns, rows) = (samples(width, to_width), samples(height, to_height));
+    let columns = samples(width, to_width, part.0);
+    let rows = samples(height, to_height, part.1);
     let pixel = |row: usize, column: usize| {
         let at = (row * width as usize + column) * 4;
         u32::from_le_bytes([source[at], source[at + 1], source[at + 2], source[at + 3]])
@@ -178,11 +196,11 @@ pub fn resized(
                 .map(|&(left, right, across)| lerp(pixel(row, left), pixel(row, right), across)),
         );
     };
-    let room = to_width as usize;
+    let room = columns.len();
     let mut upper = (usize::MAX, Vec::with_capacity(room));
     let mut lower = (usize::MAX, Vec::with_capacity(room));
     let mut mixed: Vec<u32> = Vec::with_capacity(room);
-    let mut pixels = Vec::with_capacity(room * to_height as usize * 4);
+    let mut pixels = Vec::with_capacity(room * rows.len() * 4);
     for &(above, below, down) in &rows {
         if upper.0 != above {
             if lower.0 == above {

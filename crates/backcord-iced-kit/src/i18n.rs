@@ -207,6 +207,12 @@ fn translate(english: &str, depth: u8) -> String {
             if depth > 0 && counts(pieces) && !words[0].contains(|c: char| c.is_ascii_digit()) {
                 continue;
             }
+            // A name of several words ("League of Legends", "Ori and the
+            // Blind Forest") isn't two things joined, unless they're counts
+            // ("3 of 10"): who lists people joins them with `tf`.
+            if depth > 0 && joins(pieces) && !words[0].starts_with(|c: char| c.is_ascii_digit()) {
+                return english.to_owned();
+            }
             let last = words.len() - 1;
             let why = tells_why(pieces);
             let several = lists_reasons(pieces);
@@ -234,6 +240,14 @@ fn counts(pieces: &[&str]) -> bool {
     matches!(pieces, ["", unit] if unit
         .strip_prefix(' ')
         .is_some_and(|unit| !unit.is_empty() && unit.chars().all(char::is_alphabetic)))
+}
+
+/// Whether a template only joins what's in its places, as "{} of {}" does.
+fn joins(pieces: &[&str]) -> bool {
+    matches!(
+        pieces,
+        ["", " of " | " and " | " or " | " left ", ""] | ["", ", ", " and ", ""]
+    )
 }
 
 /// Whether a template's last place is why something failed, as in
@@ -548,6 +562,27 @@ mod tests {
         assert!(!named.contains(&voice) || voice == "Voice", "{named}");
         let worded = translate(&english("today"), 0);
         assert!(worded.contains(&today), "{worded}");
+    }
+
+    /// A game's or a server's name with "of", "and" or "or" in it isn't
+    /// taken apart, while counts and people joined on their own are.
+    #[test]
+    fn a_name_of_several_words_in_a_template_stays_whole() {
+        for (english, italian) in [
+            (
+                "Marco started playing League of Legends!",
+                "Marco ha iniziato a giocare a League of Legends!",
+            ),
+            (
+                "Playing Ori and the Blind Forest",
+                "Sta giocando a Ori and the Blind Forest",
+            ),
+            ("Leave 'Ready or Not'", "Esci da 'Ready or Not'"),
+            ("Expires in 3 of 10", "Scade tra 3 di 10"),
+            ("Ann and Bo", "Ann e Bo"),
+        ] {
+            assert_eq!(translate(english, 0), italian);
+        }
     }
 
     /// Why something failed reads in Italian after what failed, though it

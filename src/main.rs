@@ -115,6 +115,15 @@ fn main() -> Result<()> {
         return backcord_core::preview_worker::run();
     }
     let mut arguments: Vec<_> = std::env::args().skip(1).collect();
+    #[cfg(feature = "desktop")]
+    {
+        let restarted = std::env::var_os(instance::RESTARTED).is_some();
+        instance::set_restarted(restarted);
+        for name in not_for_others(restarted, &arguments) {
+            // SAFETY: BACKCORD has started no other thread yet.
+            unsafe { std::env::remove_var(name) };
+        }
+    }
     // First, so nothing a desktop handed over with the link is read as an option.
     let handed = handed_link(&mut arguments);
     let renderer = renderer_argument(&mut arguments)?;
@@ -479,6 +488,28 @@ fn help() -> String {
 #[cfg(feature = "desktop")]
 const GPU_FALLBACK_REASON: &str = "BACKCORD_GPU_FALLBACK_REASON";
 
+/// The variables to take out of this start's environment, so what it opens,
+/// such as a browser, doesn't hand them on. That it's a restart is noted by
+/// then. The rest say what a chat window, an account's own window or a
+/// software restart is: a start for a link that isn't a restart has them
+/// only from a browser one of those opened. It used to wait 10 seconds for a
+/// BACKCORD that wasn't ending, or to run as that chat window and lose the
+/// link.
+#[cfg(feature = "desktop")]
+fn not_for_others(restarted: bool, arguments: &[String]) -> Vec<&'static str> {
+    let mut names = vec![instance::RESTARTED];
+    if !restarted && arguments.iter().any(|argument| argument == OPEN_LINK) {
+        names.extend([
+            backcord_iced::CHAT_WINDOW,
+            "BACKCORD_CHAT_WINDOW_PARENT",
+            "BACKCORD_WINDOW_ACCOUNT",
+            "BACKCORD_WORKER_NETWORK",
+            GPU_FALLBACK_REASON,
+        ]);
+    }
+    names
+}
+
 /// How BACKCORD starts its window, besides its folder and the preview.
 #[cfg_attr(
     not(feature = "desktop"),
@@ -562,7 +593,7 @@ fn install_quietly(prepared: update::install::Prepared) {
 /// so a restart follows the setting, nor `--background`: the window shows.
 #[cfg(feature = "desktop")]
 fn relaunch(arguments: &[String], gpu_failure: Option<&str>, link: Option<&str>) -> Result<()> {
-    let program = std::env::current_exe().context("could not find BACKCORD to restart it")?;
+    let program = backcord_core::program_path().context("could not find BACKCORD to restart it")?;
     relaunch_program(&program, arguments, gpu_failure, link)
 }
 
@@ -975,6 +1006,26 @@ mod tests {
             account_argument(&mut strings(&["--preview"])).unwrap(),
             None
         );
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn a_link_from_a_browser_backcord_opened_starts_as_any_other() {
+        let link = strings(&[OPEN_LINK, "backcord://channels/@me/20"]);
+        let taken = not_for_others(false, &link);
+        for name in [
+            instance::RESTARTED,
+            backcord_iced::CHAT_WINDOW,
+            "BACKCORD_CHAT_WINDOW_PARENT",
+            "BACKCORD_WINDOW_ACCOUNT",
+        ] {
+            assert!(taken.contains(&name), "{name}");
+        }
+        // A restart, with the link nothing opened yet, and a window started
+        // for a chat or an account keep what they are.
+        assert_eq!(not_for_others(true, &link), [instance::RESTARTED]);
+        let window = strings(&["--data-dir", "folder"]);
+        assert_eq!(not_for_others(false, &window), [instance::RESTARTED]);
     }
 
     #[test]

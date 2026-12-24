@@ -49,6 +49,18 @@ fn window_key(app: &mut crate::app::App, key: keyboard::Key) {
     let _ = app.update(Message::Key(key, keyboard::Modifiers::default()));
 }
 
+/// A channel's name that's also a word of the table's stays a name.
+#[test]
+fn the_composer_names_the_channel_as_it_is_in_italian() {
+    let (mut app, _folder) = preview();
+    app.header.name = "games".into();
+    app.header.direct = false;
+    app.header.thread = false;
+    assert_eq!(crate::composer::message_to(&app.header), "Message #games");
+    let _italian = backcord_iced_kit::i18n::italian_here();
+    assert_eq!(crate::composer::message_to(&app.header), "Scrivi in #games");
+}
+
 #[test]
 fn shift_enter_breaks_the_line_and_enter_sends_both() {
     let (mut app, _folder) = preview();
@@ -1828,6 +1840,56 @@ fn a_sound_file_waits_to_go_as_a_voice_message() {
         Some(VoiceNote::Recorded { path: waiting, clip: made, .. }) if *waiting == path && *made == clip
     ));
     assert!(!crate::voice_note::offers_file(&app), "one at a time");
+}
+
+/// Send while another message is still going, or where nothing can be
+/// written now, threw the recording away and sent nothing.
+#[test]
+fn a_voice_message_that_cant_go_yet_stays() {
+    use crate::voice_note::{Event as Voice, VoiceNote};
+    let (mut app, folder) = preview();
+    let voice = |event| Message::Write(crate::composer::Event::Voice(event));
+    let mut selected = String::new();
+    super::change(&mut app, |state| {
+        selected = state.selected.clone().expect("a room open");
+        for room in state.rooms.iter_mut().map(std::sync::Arc::make_mut) {
+            if room.id == selected {
+                room.voice_messages = true;
+            }
+        }
+        state.sending = Some(selected.clone());
+    });
+    let path = folder.path().join("voice-message.ogg");
+    std::fs::write(&path, b"OggS").expect("written");
+    app.composer.voice = Some(VoiceNote::Recorded {
+        room: selected,
+        path,
+        clip: backcord_core::chat::VoiceClip {
+            duration_ms: 3_000,
+            waveform: vec![100; 150],
+        },
+    });
+    let _ = app.update(voice(Voice::Send));
+    assert!(matches!(
+        app.composer.voice,
+        Some(VoiceNote::Recorded { .. })
+    ));
+    assert_eq!(
+        app.client.state().notice.as_deref(),
+        Some("Another message is still sending. Send your voice message after it.")
+    );
+    super::change(&mut app, |state| {
+        state.sending = None;
+        state.room_ready = false;
+    });
+    let _ = app.update(voice(Voice::Send));
+    assert!(matches!(
+        app.composer.voice,
+        Some(VoiceNote::Recorded { .. })
+    ));
+    super::change(&mut app, |state| state.room_ready = true);
+    let _ = app.update(voice(Voice::Send));
+    assert!(app.composer.voice.is_none(), "it goes once it can");
 }
 
 /// A letter typed with Caps Lock on: the key as the layout has it

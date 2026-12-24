@@ -326,6 +326,7 @@ pub(super) async fn relogin(api: &Api, token: &str) {
                 // (`token::claim`). The other way round, it would start with
                 // the login before, and none of the files.
                 Ok(()) => {
+                    token::login_changed();
                     cache::relogin(&old, &token);
                     return;
                 }
@@ -1401,6 +1402,19 @@ impl Session<'_> {
                 self.ask_previews();
             }
         }
+        // Who can read the channel on screen may have changed, and with it
+        // which member list is the channel's.
+        if matches!(event, Event::ChannelUpdate | Event::GuildRoleUpdate)
+            && let Some(guild) = data["guild_id"].as_str()
+            && self
+                .shared
+                .lists
+                .readers_changed(&self.tracker, &mut self.gateway, guild)
+                .await?
+        {
+            self.show_bot_members().await?;
+            self.publisher.changed();
+        }
         // A server on screen, back from an outage or joined again, says
         // afresh when its busy voice channels' calls started.
         if *event == Event::GuildCreate
@@ -1786,6 +1800,140 @@ mod tests {
         assert_eq!(until(None), year);
         assert_eq!(until(Some(u64::MAX)), year);
         assert_eq!(until(Some(1)), Duration::ZERO, "past");
+    }
+
+    /// Waits until this session asks for the member list of channel 11.
+    async fn list_asked(peer: &mut WebSocketStream<TcpStream>) {
+        loop {
+            let message = timeout(WAIT, peer.next()).await.unwrap().unwrap().unwrap();
+            if let Message::Text(text) = message {
+                let command: Value = serde_json::from_str(text.as_str()).unwrap();
+                if command["op"] == 37
+                    && command["d"]["subscriptions"]["10"]["channels"]["11"].is_array()
+                {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Discord's id for a channel's member list follows who can read it: a
+    /// channel made private while on screen kept its old list, which took in
+    /// no update any more.
+    #[tokio::test]
+    async fn a_channel_made_private_on_screen_shows_its_new_member_list() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let presence = json!({"status": "online", "since": 0, "activities": [], "afk": false});
+        let guild = |channel: &Value| {
+            json!({
+                "id": "10", "properties": {"name": "Test"},
+                "roles": [{"id": "10", "name": "@everyone", "permissions": "1024"}],
+                "channels": [channel],
+            })
+        };
+        let open = json!({"id": "11", "guild_id": "10", "name": "general", "type": 0});
+        let mut private = open.clone();
+        private["permission_overwrites"] = json!([
+            {"id": "10", "type": 0, "allow": "0", "deny": "1024"},
+            {"id": "7", "type": 1, "allow": "1024", "deny": "0"},
+        ]);
+        let ready = json!({
+            "session_id": "mine",
+            "user": {"id": "7", "username": "me"},
+            "guilds": [guild(&open)],
+        });
+        let (connected, mut peer) =
+            tokio::join!(Gateway::connect_at(&url, presence.clone()), async {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut peer = accept_async(stream).await.unwrap();
+                let hello = json!({"op": 10, "d": {"heartbeat_interval": 45_000}});
+                peer.send(Message::text(hello.to_string())).await.unwrap();
+                // The identify.
+                peer.next().await.unwrap().unwrap();
+                dispatch(&mut peer, 1, "READY", ready).await;
+                peer
+            });
+        let (gateway, ready) = connected.unwrap();
+        let mut api = Api::anonymous().unwrap();
+        // Nothing here asks Discord anything; nobody would answer.
+        api.base = "http://127.0.0.1:9".into();
+        let (live, mut shown) = broadcast::channel(64);
+        let names = Arc::new(RwLock::new(Names::default()));
+        let (_game, activity) = watch::channel(None);
+        let (_music, music) = watch::channel(None);
+        let mut shared = Shared {
+            snapshots: watch::channel(Arc::new(Snapshot::default())).0,
+            live: live.clone(),
+            names: names.clone(),
+            notes: super::super::Notes::default(),
+            api: Arc::new(api),
+            lists: MemberLists::new(vec![], live, names, Presence::Online),
+            presence,
+            activity,
+            game_running: watch::channel(false).1,
+            show_game: watch::channel(true).0,
+            music,
+            spotify: watch::channel(Accounts::default()).0,
+            inactive: None,
+            viewing: None,
+            beside: None,
+            kept: None,
+            asked: mpsc::unbounded_channel().1,
+            last: None,
+        };
+        let (requests, mut received) = mpsc::unbounded_channel();
+        let session = tokio::spawn(async move {
+            connected_session(gateway, ready, &mut received, &mut shared).await;
+        });
+        requests
+            .send(Request::View {
+                guild: "10".into(),
+                channel: Some("11".into()),
+            })
+            .unwrap();
+        list_asked(&mut peer).await;
+        let sync = |id: &str, user: &str| {
+            json!({"guild_id": "10", "id": id, "member_count": 1, "online_count": 1,
+            "groups": [{"id": "online", "count": 1}],
+            "ops": [{"op": "SYNC", "range": [0, 99], "items": [
+                {"group": {"id": "online", "count": 1}},
+                {"member": {"user": {"id": user, "username": user}, "roles": []}},
+            ]}]})
+        };
+        let mut listed = async |user: &str| {
+            loop {
+                let live = timeout(WAIT, shown.recv()).await.unwrap().unwrap();
+                if let Live::Members { members, .. } = live
+                    && members.iter().any(|member| member.user_id == user)
+                {
+                    return members.len();
+                }
+            }
+        };
+        dispatch(
+            &mut peer,
+            2,
+            "GUILD_MEMBER_LIST_UPDATE",
+            sync("everyone", "2"),
+        )
+        .await;
+        assert_eq!(listed("2").await, 1);
+
+        let readers = ready::server(&guild(&private)).unwrap().readers("11");
+        assert_ne!(readers, "everyone");
+        dispatch(&mut peer, 3, "CHANNEL_UPDATE", private).await;
+        list_asked(&mut peer).await;
+        dispatch(
+            &mut peer,
+            4,
+            "GUILD_MEMBER_LIST_UPDATE",
+            sync(&readers, "7"),
+        )
+        .await;
+        assert_eq!(listed("7").await, 1, "the new list alone");
+
+        session.abort();
     }
 
     /// Over sockets, from READY's links and the song to what Discord hears.

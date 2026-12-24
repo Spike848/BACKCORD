@@ -184,4 +184,5 @@ Changes, marked `BACKCORD port` in the source:
   GPU and copy every pixel.
 - `src/lib.rs` `LETTERS_A_FRAME`, `on_unfinished`: while frames follow one
   another, letters never drawn before take at most 1.5 ms of each and the
-  others come in the next, which the client is asked for.
+  others come in the next, which the client is asked for, also when the frame
+  that left them out trims the atlas (`Upkeep::due` in `src/text.rs`).

@@ -1792,6 +1792,18 @@ fn someones_menu_folds_moderation_and_its_rows_still_ask() {
         app.client.state().person_dialog.is_some(),
         "Kick asks first"
     );
+    // A name that's also a word of the table's stays a name in Italian.
+    if let Some(dialog) = &mut app.client.app.state.person_dialog {
+        dialog.name = "magical".into();
+    }
+    let _italian = backcord_iced_kit::i18n::italian_here();
+    // The fixture's window is the sign-in screen: the dialog is drawn alone.
+    let mut ui = iced_test::Simulator::with_size(
+        iced::Settings::default(),
+        app.window,
+        crate::person_menu::view(&app.person, app.ctx()).expect("the question"),
+    );
+    assert!(ui.find("Espellere magical?").is_ok());
 }
 
 #[test]

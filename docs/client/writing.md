@@ -58,7 +58,7 @@ touches, or take the marks off when they all have them. The rest write the
 selection, or the whole text when nothing is selected, in other letters,
 which are Unicode and show anywhere: superscript, small caps, fullwidth,
 upside down, varied caps, leet speak, Extra Thicc, upper and lower case,
-and first capitals. Each is one undo step, and the field takes the keys
+and first capitals; custom emoji stay as they are. Each is one undo step, and the field takes the keys
 again with what it changed selected.
 
 Files go with the next message (`uploads.rs`) from the system's file
@@ -88,7 +88,8 @@ pointer says whether it's held, as another app's drag has the keys; on Wayland
 only what the window last heard). With
 Plugins' Compress Large Files or Split Large Files on, those larger than the
 room takes are made smaller or cut in parts first, in the thread beside as in
-the channel (`uploads::split_first`). They wait over the text as
+the channel (`uploads::split_first`); a picture made smaller is a JPEG,
+upright, its clear parts white. They wait over the text as
 tiles: a picture's preview (made off the window's thread at 240 px and
 let go with its file) or a file's icon, either under the SPOILER cover
 once marked, the name and size, the pencil, the spoiler button where the
@@ -120,8 +121,9 @@ than half a second, it goes. It waits there to play first, on the voice
 messages' player (`Action::PlayRecording`, the item
 `chat::recorded_item`), with its waveform filling as it plays, to delete,
 or to send (`Action::SendVoiceMessage`), one message at a time as the
-composer sends: not while another is sending, whose answer it used to take;
-see
+composer sends: not while another is sending, whose answer it used to take.
+One that can't go yet, as while Discord reconnects, stays there, and a
+notice says why (`AppState::voice_message_refusal`); see
 [messages](../discord/messages.md). A microphone that won't open says so
 there instead. Alt+R, Discord's Record Voice Message keybind, wherever the
 keys are in the window (not over Settings), starts a recording where the
@@ -133,8 +135,8 @@ Discord's edit tint: the text becomes a field of its own there, with the
 emoji button beside it and "escape to cancel • enter to save" under it,
 both links. The room's draft and a reply being written stay as they
 were. Starting an edit gives the field the keys and scrolls the row into
-view; Enter saves (the core asks whether to delete a message emptied),
-Escape cancels.
+view; Enter saves (the core asks whether to delete a message emptied
+with no file or sticker), Escape cancels.
 
 In a Discord channel, the edit's + (Add Attachments, always there where
 files may go and fewer than ten are kept) opens the file dialog: the files
@@ -538,7 +540,8 @@ before sending) and the limit is checked.
   encryption have done their part, keeps the `Command::Send`s back and
   takes the text, the reply and the files out of the composer. A bar over
   the composer counts down ("Sending in 5…", a line a message) with Undo,
-  which puts all three back (before anything written since), and Send
+  which puts all three back (before anything written since; with more than
+  ten files then, all stay and sending says the limit), and Send
   Now. The time is 3, 5 (as it starts) or 10 seconds, or one written, up
   to 120. When it ends the window lets it go on its next beat, one message
   at a time; in a slowed channel it waits the slowmode out, or with Send

@@ -1005,6 +1005,7 @@ fn a_forum_shows_its_posts_as_discords_client_does() {
     };
     let effects = app.apply(Event::Posts {
         room: ideas.clone(),
+        posts: asked,
         result: Ok(vec![
             (room("40"), Some(starter("Hello"))),
             (room("45"), Some(starter("Idea"))),
@@ -1056,6 +1057,7 @@ fn a_forum_shows_its_posts_as_discords_client_does() {
     // It failed to come: Show more asks for it again, however short the list.
     app.apply(Event::Posts {
         room: ideas,
+        posts: vec![room("55")],
         result: Err("busy".into()),
     });
     assert!(app.state.forum().unwrap().wants_more(0));
@@ -1072,6 +1074,82 @@ fn a_forum_shows_its_posts_as_discords_client_does() {
         Effect::Backend(Command::Discord(DiscordCommand::CloseThreads))
     )));
     assert!(app.state.forum.is_none());
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn a_forum_opened_again_takes_no_answer_of_its_earlier_visit() {
+    use backcord_discord::{
+        ready::{self, permission},
+        service::{Snapshot, Status},
+    };
+    let threads: Vec<_> = (40..55)
+        .map(|id| {
+            serde_json::json!({
+                "id": id.to_string(), "type": 11, "name": format!("Post {id}"),
+                "parent_id": "15", "guild_id": "10", "last_message_id": id.to_string(),
+                "thread_metadata": {"archived": false, "locked": false},
+            })
+        })
+        .collect();
+    let server = ready::server(&serde_json::json!({
+        "id": "10", "owner_id": "99", "properties": {"name": "Test"},
+        "roles": [{"id": "10", "name": "@everyone", "position": 0, "permissions":
+            (permission::VIEW_CHANNEL | permission::READ_MESSAGE_HISTORY).to_string()}],
+        "channels": [
+            {"id": "11", "type": 0, "name": "general", "position": 0},
+            {"id": "15", "type": 15, "name": "ideas", "position": 1},
+        ],
+        "threads": threads,
+    }))
+    .unwrap();
+    let mut app = Application::default();
+    app.apply(discord_event(Snapshot {
+        status: Status::Online,
+        user_id: Some("1".into()),
+        servers: vec![MarkedServer::marked(server, ServerMarks::default(), |_| {
+            ChannelMarks::default()
+        })],
+        ..Default::default()
+    }));
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    let ideas = "discord:10:15".to_owned();
+    let asked = |effects: &[Effect]| {
+        effects.iter().find_map(|effect| match effect {
+            Effect::Backend(Command::Discord(DiscordCommand::Posts { posts, .. })) => {
+                Some(posts.clone())
+            }
+            _ => None,
+        })
+    };
+    let answer = |posts: &[String]| Event::Posts {
+        room: ideas.clone(),
+        posts: posts.to_vec(),
+        result: Ok(posts
+            .iter()
+            .map(|post| (post.clone(), Some(chat::PostStarter::default())))
+            .collect()),
+    };
+    let first = asked(&app.dispatch(Action::SelectRoom(ideas.clone()))).expect("the first ten");
+    assert_eq!(first.len(), 10);
+    let next = asked(&app.apply(answer(&first))).expect("the rest");
+    assert_eq!(next.len(), 5);
+
+    // Left and opened again before the rest came: the first are asked for
+    // anew, and the late answer calls none of them deleted.
+    app.dispatch(Action::SelectRoom("discord:10:11".into()));
+    let again = asked(&app.dispatch(Action::SelectRoom(ideas.clone())));
+    assert_eq!(again.as_ref(), Some(&first));
+    app.apply(answer(&next));
+    let shown = app.forum_posts().unwrap();
+    assert!(shown.active.iter().all(|post| post.starter.is_none()));
+    // Nor does its failure stop this visit's asking.
+    app.apply(Event::Posts {
+        room: ideas.clone(),
+        posts: next.clone(),
+        result: Err("busy".into()),
+    });
+    assert_eq!(asked(&app.apply(answer(&first))), Some(next));
 }
 
 #[test]

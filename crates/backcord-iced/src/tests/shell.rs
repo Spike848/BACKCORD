@@ -316,6 +316,30 @@ fn a_notification_click_opens_its_conversation_over_settings() {
     assert_eq!(state.selected.as_deref(), Some("riley"));
 }
 
+/// A click on the card of the conversation under a server's or a channel's
+/// settings closed only the card: the settings still covered it.
+#[test]
+fn a_notification_click_closes_the_servers_and_the_channels_settings() {
+    use backcord_core::{application::Action, backcord_discord::ready::permission};
+    let general = "discord:10:11";
+    let (mut app, _folder) = super::server::discord_server(
+        permission::MANAGE_GUILD | permission::MANAGE_CHANNELS,
+        |_, _| {},
+    );
+    app.client.dispatch(Action::OpenChat(general.into()));
+    for open in [
+        Action::OpenServerSettings("discord:10".into()),
+        Action::OpenChannelSettings(general.into()),
+    ] {
+        app.client.dispatch(open);
+        let _ = app.sync();
+        assert!(crate::call::dm::screen_over(&app), "the settings cover it");
+        heard(&mut app, Heard::Opened(general.into()));
+        assert!(!crate::call::dm::screen_over(&app));
+        assert_eq!(app.client.state().selected.as_deref(), Some(general));
+    }
+}
+
 #[test]
 fn the_release_notification_opens_about() {
     let (mut app, _folder) = preview();
@@ -1281,6 +1305,11 @@ fn channel_tabs_open_follow_and_close_in_the_title_bar() {
     let tabs = &app.layout.channel_tabs;
     assert!(tabs.shown());
     assert!(shows(&app, first_name) && shows(&app, second_name));
+    // Escape closes Recently Closed.
+    let _ = app.update(Message::Bar(window_bar::Event::Tabs(Tabs::Popout)));
+    assert!(app.tabs_popout);
+    let _ = app.escape();
+    assert!(!app.tabs_popout);
     // Going somewhere puts it in the tab in front.
     app.client
         .dispatch(backcord_core::application::Action::SwitchTo(third.clone()));
@@ -1293,9 +1322,12 @@ fn channel_tabs_open_follow_and_close_in_the_title_bar() {
             .iter()
             .all(|tab| tab.room != *second)
     );
-    // Ctrl+W closes it; the tab before comes to the front.
+    // Ctrl+W closes it; the tab before comes to the front. Recently Closed,
+    // open over them, goes with the last of them.
+    let _ = app.update(Message::Bar(window_bar::Event::Tabs(Tabs::Popout)));
     let _ = app.update(Message::Bar(window_bar::Event::Tabs(Tabs::CloseActive)));
     assert!(!app.layout.channel_tabs.shown(), "one tab is none");
+    assert!(!app.tabs_popout, "not to come back with the next tabs");
     assert_eq!(app.layout.channel_tabs.closed.first(), Some(third));
     let _ = app.update(Message::Bar(window_bar::Event::Tabs(Tabs::Popout)));
     assert!(!app.tabs_popout || !app.layout.channel_tabs.shown());
@@ -1673,6 +1705,42 @@ fn an_in_app_notification_shows_for_another_conversation_and_opens_it() {
     app.client.notify(message_alert("games"));
     let _ = app.shell_sync();
     assert_eq!(app.shell.notices.rooms(), ["games"]);
+}
+
+/// Under Settings nobody reads the open conversation: its messages show as
+/// cards and stay unread until Settings close.
+#[test]
+fn the_open_conversation_under_settings_is_not_read() {
+    let (mut app, _folder) = preview();
+    app.shell.window = Some(window::Id::unique());
+    app.shell.focused = true;
+    change(&mut app, |state| state.selected = Some("games".into()));
+    app.timeline.at_end = true;
+    assert!(app.reads());
+    app.client
+        .dispatch(backcord_core::application::Action::Reading(true));
+    let _ = app.open_settings(Section::Notifications);
+    assert!(!app.reads());
+    assert!(!app.client.state().reading, "the core heard");
+    app.client.notify(message_alert("games"));
+    let _ = app.shell_sync();
+    assert_eq!(app.shell.notices.rooms(), ["games"]);
+    app.timeline.at_end = true;
+    let _ = app.close_settings();
+    assert!(app.client.state().reading, "read again");
+    assert!(app.shell.notices.rooms().is_empty(), "its card goes");
+}
+
+/// The taskbar flashes for a message behind other windows, but not while
+/// Focus Mode, Stream Proof or Quiet Hours hold notifications back.
+#[test]
+fn the_taskbar_does_not_flash_while_notifications_are_held_back() {
+    use crate::shell::flashes;
+    assert!(flashes(false, false, false, true));
+    assert!(!flashes(false, false, true, true), "held back");
+    assert!(!flashes(true, false, false, true), "in front");
+    assert!(!flashes(false, true, false, true), "a call rings");
+    assert!(!flashes(false, false, false, false), "turned off");
 }
 
 /// Stream Proof's Hide Personal Information: dots for what Hide Personal

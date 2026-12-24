@@ -395,6 +395,7 @@ impl Application {
             checkout.invoice.stopped();
             if checkout.stage == CheckoutStage::Sending {
                 checkout.stage = unsure();
+                checkout.unanswered = true;
             }
         }
         if let Some(purchase) = &mut state.app_purchase {
@@ -402,6 +403,7 @@ impl Application {
             purchase.invoice.stopped();
             if purchase.stage == CheckoutStage::Sending {
                 purchase.stage = unsure();
+                purchase.unanswered = true;
             }
         }
         state.app_directory.categories.stopped();

@@ -15,16 +15,8 @@ struct Still {
 
 impl Still {
     fn read(data: &[u8]) -> image::ImageResult<Self> {
-        let mut limits = decode_limits::sent();
-        let mut reader =
-            image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format()?;
-        reader.limits(limits.clone());
-        let mut decoder = reader.into_decoder()?;
-        // The decoder's own limits don't count the picture made from it.
-        limits.reserve(decoder.total_bytes())?;
-        decoder.set_limits(limits)?;
-        // Either that doesn't read is as if it weren't there.
-        let turn = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+        let (mut decoder, turn) = opened(data, decode_limits::sent())?;
+        // One that doesn't read is as if it weren't there.
         let colours = decoder
             .icc_profile()
             .ok()
@@ -47,6 +39,32 @@ impl Still {
                 | Orientation::Rotate270FlipH
         )
     }
+}
+
+/// The decoder of the picture in `data`, held to `limits`, and how the
+/// picture is turned: not at all when that doesn't read.
+fn opened(
+    data: &[u8],
+    mut limits: image::Limits,
+) -> image::ImageResult<(impl image::ImageDecoder, Orientation)> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format()?;
+    reader.limits(limits.clone());
+    let mut decoder = reader.into_decoder()?;
+    // The decoder's own limits don't count the picture made from it.
+    limits.reserve(decoder.total_bytes())?;
+    decoder.set_limits(limits)?;
+    let turn = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    Ok((decoder, turn))
+}
+
+/// The picture in `data` turned upright, with its colours and its kind of
+/// pixels as the file has them: for one that's written again, as its EXIF
+/// doesn't come along to say how it's turned.
+pub fn upright(data: &[u8], limits: image::Limits) -> image::ImageResult<DynamicImage> {
+    let (decoder, turn) = opened(data, limits)?;
+    let mut picture = DynamicImage::from_decoder(decoder)?;
+    picture.apply_orientation(turn);
+    Ok(picture)
 }
 
 /// The picture in `data`, shrunk to fit `width` by `height` when it's larger.
@@ -94,7 +112,7 @@ fn finished(mut picture: RgbaImage, turn: Orientation, colours: Option<&ToSrgb>)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A JPEG of `picture` with `segments` after its first marker.
@@ -115,14 +133,22 @@ mod tests {
         segment
     }
 
-    /// A photo taken upright, which the phone wrote on its side (6: turn it
-    /// a quarter clockwise), stands up, fitted by its sides as it shows.
+    fn sideways() -> image::RgbImage {
+        image::RgbImage::from_fn(64, 32, |x, _| {
+            image::Rgb(if x < 32 { [250, 10, 10] } else { [10, 10, 250] })
+        })
+    }
+
+    /// A photo taken upright, red over blue and 32 by 64, which the phone
+    /// wrote on its side (6: turn it a quarter clockwise).
+    pub(crate) fn phone_photo() -> Vec<u8> {
+        jpeg(&sideways(), &exif(6))
+    }
+
+    /// It stands up, fitted by its sides as it shows.
     #[test]
     fn a_phone_photo_stands_upright() {
-        let sideways = image::RgbImage::from_fn(64, 32, |x, _| {
-            image::Rgb(if x < 32 { [250, 10, 10] } else { [10, 10, 250] })
-        });
-        let data = jpeg(&sideways, &exif(6));
+        let data = phone_photo();
         for (picture, size) in [
             (whole(&data).expect("decoded"), (32, 64)),
             (fitted(&data, 16, 100).expect("decoded"), (16, 32)),
@@ -133,7 +159,7 @@ mod tests {
             assert!(top[0] > 200 && top[2] < 60, "{top:?}");
             assert!(bottom[2] > 200 && bottom[0] < 60, "{bottom:?}");
         }
-        let plain = whole(&jpeg(&sideways, &[])).expect("decoded");
+        let plain = whole(&jpeg(&sideways(), &[])).expect("decoded");
         assert_eq!(plain.dimensions(), (64, 32));
     }
 

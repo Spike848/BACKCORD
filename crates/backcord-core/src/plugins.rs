@@ -1662,6 +1662,10 @@ impl Host {
     }
 
     fn run(mut self, inputs: &mpsc::Receiver<Input>) {
+        // The host starts while the window still reads how BACKCORD
+        // connects: a plug-in asking as it loads would go around the proxy
+        // or tunnel, and the client it sends with would stay around it.
+        backcord_discord::net::wait_released();
         loop {
             let now = Instant::now();
             let next = self
@@ -2304,6 +2308,55 @@ mod tests {
     fn a_plug_in_never_goes_around_the_proxy() {
         assert!(around_proxy(false).is_ok());
         assert!(around_proxy(true).is_err_and(|why| why.contains("proxy or tunnel")));
+    }
+
+    /// As BACKCORD opens, no plug-in runs until the proxy and the tunnel are
+    /// in place: one asking as it loads went straight, whatever was on.
+    #[test]
+    fn plug_ins_wait_for_the_way_to_the_network() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join(FOLDER).join("early");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("plugin.toml"),
+            "name = \"Early\"\npermissions = [\"full_access\"]\n",
+        )
+        .unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        std::fs::write(
+            folder.join("main.lua"),
+            format!("backcord.http.get(\"{url}\")"),
+        )
+        .unwrap();
+        write_enabled(root.path(), &HashSet::from(["early".to_owned()]));
+        // Whether the plug-in asks within `time`; its request ends there.
+        let asked = |time: Duration| {
+            let until = Instant::now() + time;
+            while Instant::now() < until {
+                if listener.accept().is_ok() {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            false
+        };
+
+        let held = backcord_discord::net::hold();
+        let (sender, inputs) = mpsc::channel();
+        sender.send(Input::Rescan).unwrap();
+        let place = root.path().to_owned();
+        let running = std::thread::spawn(move || Host::new(place).run(&inputs));
+        let early = asked(Duration::from_secs(1));
+        // Released before anything can fail, as dropping it held closes
+        // every test's network.
+        backcord_discord::net::release();
+        drop(held);
+        assert!(!early, "asked before the settings were in place");
+        assert!(asked(Duration::from_secs(20)), "asks once they are");
+        drop(sender);
+        running.join().unwrap();
     }
 
     /// A plug-in may ask before anything else in BACKCORD has: its client is

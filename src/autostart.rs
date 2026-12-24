@@ -59,12 +59,26 @@ pub fn refresh() {
 /// by a link (`discord://…" --data-dir "\\host\share`): the Run key then
 /// started every later sign-in on that folder.
 fn command(root: &Path) -> std::io::Result<Vec<String>> {
-    let program = std::env::current_exe()?;
+    let program = backcord_core::program_path()?;
     #[cfg(target_os = "linux")]
-    let program = crate::desktop_entry::appimage(&program).unwrap_or(program);
+    let program = wrapper(crate::desktop_entry::appimage(&program).unwrap_or(program));
     let mut command = vec![path_text(program)?, "--background".to_owned()];
     command.extend(on_folder(root)?);
     Ok(command)
+}
+
+/// The wrapper beside a program Nix wrapped (`.BACKCORD-wrapped`), or the
+/// program itself. The wrapper names the libraries BACKCORD loads as it runs:
+/// started without it at sign-in, BACKCORD found none of them.
+#[cfg(any(target_os = "linux", test))]
+fn wrapper(program: PathBuf) -> PathBuf {
+    let beside = program
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix('.')?.strip_suffix("-wrapped"))
+        .map(|name| program.with_file_name(name))
+        .filter(|beside| beside.is_file());
+    beside.unwrap_or(program)
 }
 
 /// What a start is given to run on `root`: nothing for the usual folder.
@@ -439,7 +453,18 @@ mod none {
 
 #[cfg(test)]
 mod tests {
-    use super::{command, windows_argument, windows_program};
+    use super::{command, windows_argument, windows_program, wrapper};
+
+    #[test]
+    fn a_program_nix_wrapped_starts_through_its_wrapper() {
+        let folder = tempfile::tempdir().unwrap();
+        let wrapped = folder.path().join(".BACKCORD-wrapped");
+        assert_eq!(wrapper(wrapped.clone()), wrapped, "no wrapper there");
+        let program = folder.path().join("BACKCORD");
+        std::fs::write(&program, "wrapper").unwrap();
+        assert_eq!(wrapper(wrapped), program);
+        assert_eq!(wrapper(program.clone()), program);
+    }
 
     #[test]
     fn the_command_names_the_folder_it_was_given_and_nothing_else() {

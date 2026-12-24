@@ -861,7 +861,11 @@ impl App {
             // next one linked starts another.
             let leaves = matches!(event, Event::AccountSwitched { .. } | Event::LoggedOut)
                 || (!cfg!(feature = "matrix") && matches!(event, Event::DiscordUnlinked));
+            let signed_out = matches!(event, Event::LoggedOut | Event::DiscordUnlinked);
             self.client.apply(event);
+            if signed_out {
+                crate::chatwin::signed_out(self.client.root());
+            }
             if leaves {
                 self.backend_left = true;
                 crate::widgets::ghost::forget();

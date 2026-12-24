@@ -420,7 +420,7 @@ impl Application {
 
     /// Back in its room's composer: its text before what was written
     /// since, its reply unless another is open, its files before those
-    /// added since.
+    /// added since: all of them, sending saying when they're too many.
     fn sendguard_restore(&mut self, held: HeldSend) -> Vec<Effect> {
         let HeldSend {
             room,
@@ -436,7 +436,6 @@ impl Application {
             let waiting = self.state.staged.entry(room.clone()).or_default();
             let added = std::mem::replace(waiting, staged);
             waiting.extend(added);
-            waiting.truncate(chat::MAX_FILES);
         }
         let text = match self.state.drafts.get(&room) {
             Some(written) if !written.trim().is_empty() => format!("{text}\n{written}"),

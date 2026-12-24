@@ -100,6 +100,9 @@ pub enum ShopPay {
     Orbs,
 }
 
+/// Why a purchase opened again isn't a new one.
+pub(super) const UNANSWERED: &str = "An earlier try of this purchase may still have gone through.";
+
 /// Where a checkout is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CheckoutStage {
@@ -129,12 +132,33 @@ pub struct Checkout {
     pub gift_valid: Option<Result<bool, String>>,
     /// This checkout's id, which Discord tells a purchase sent twice by.
     pub load_id: String,
+    /// A try with this id may have gone through: Discord gave no final
+    /// answer for it. The id stays until one comes.
+    pub unanswered: bool,
     /// What Discord would charge, from its preview.
     pub invoice: Loaded<ShopInvoice>,
     pub stage: CheckoutStage,
 }
 
 impl Checkout {
+    /// Whether it's to be kept as it's left: it may have gone through, and
+    /// Discord gave no final answer yet.
+    fn to_keep(&self) -> bool {
+        self.unanswered && !matches!(self.stage, CheckoutStage::Done { .. })
+    }
+
+    /// One kept, opened again. The bank's step may have been left undone:
+    /// it can be bought again, as the same purchase.
+    fn reopened(mut self) -> Self {
+        if matches!(self.stage, CheckoutStage::Authenticate { .. }) {
+            self.stage = CheckoutStage::Failed {
+                why: UNANSWERED.into(),
+                unsure: true,
+            };
+        }
+        self
+    }
+
     /// Whether Buy may be pressed: everything the person must see is there,
     /// and nothing is under way.
     pub fn ready(&self, shop: &ShopCatalog, nitro: bool) -> bool {
@@ -211,9 +235,9 @@ pub struct Shop {
     /// The product it waited for isn't in the catalog, which its screen
     /// says until something else is done there.
     pub not_sold: bool,
-    /// A checkout closed after no answer came: opened again it's the same
-    /// one, which Discord charges once.
-    unsure: Option<Checkout>,
+    /// The checkouts closed before Discord gave a final answer: opened
+    /// again each is the same one, which Discord charges once.
+    unsure: Vec<Checkout>,
     /// The pictures sent to the disk cache ahead this session.
     sent_ahead: std::collections::HashSet<String>,
 }
@@ -672,23 +696,56 @@ impl Application {
                 self.preview_checkout()
             }
             ShopInput::GiftTo(friend) => {
-                let Some(checkout) =
-                    self.state.shop.checkout.as_mut().filter(|checkout| {
-                        checkout.gift && checkout.stage != CheckoutStage::Sending
-                    })
+                let shop = &mut self.state.shop;
+                let Some(checkout) = shop
+                    .checkout
+                    .as_mut()
+                    .filter(|checkout| checkout.gift && checkout.stage != CheckoutStage::Sending)
                 else {
                     return vec![];
                 };
+                // Each friend's gift is a purchase of its own: with the id
+                // of another's that may have gone through, Discord would
+                // answer for that one and send this friend nothing.
+                let mut moved = false;
+                if checkout.gift_to.as_ref() != Some(&friend) {
+                    let kept = shop
+                        .unsure
+                        .iter()
+                        .position(|kept| {
+                            kept.gift
+                                && kept.sku == checkout.sku
+                                && kept.gift_to.as_ref() == Some(&friend)
+                        })
+                        .map(|at| shop.unsure.remove(at).reopened());
+                    let next = kept.or_else(|| {
+                        checkout.unanswered.then(|| Checkout {
+                            load_id: checkout_id(),
+                            unanswered: false,
+                            stage: CheckoutStage::Review,
+                            ..checkout.clone()
+                        })
+                    });
+                    if let Some(next) = next {
+                        let left = std::mem::replace(checkout, next);
+                        shop.unsure.extend(Some(left).filter(Checkout::to_keep));
+                        moved = true;
+                    }
+                }
                 checkout.gift_to = Some(friend.clone());
                 checkout.gift_valid = None;
                 if self.state.preview {
                     checkout.gift_valid = Some(Ok(true));
                     return vec![];
                 }
-                ask(ShopAsk::GiftCheck {
+                let mut effects = ask(ShopAsk::GiftCheck {
                     recipient: friend,
                     sku: checkout.sku.clone(),
-                })
+                });
+                if moved {
+                    effects.extend(self.preview_checkout());
+                }
+                effects
             }
             ShopInput::Buy => self.buy(),
             ShopInput::CloseCheckout => {
@@ -699,12 +756,8 @@ impl Application {
                     .as_ref()
                     .is_some_and(|checkout| checkout.stage != CheckoutStage::Sending)
                 {
-                    let kept = shop.checkout.take().filter(|checkout| {
-                        matches!(checkout.stage, CheckoutStage::Failed { unsure: true, .. })
-                    });
-                    if kept.is_some() {
-                        shop.unsure = kept;
-                    }
+                    let kept = shop.checkout.take().filter(Checkout::to_keep);
+                    shop.unsure.extend(kept);
                 }
                 vec![]
             }
@@ -729,6 +782,7 @@ impl Application {
     }
 
     fn open_checkout(&mut self, sku: String, pay: ShopPay, gift: bool) -> Vec<Effect> {
+        let nitro = self.discord_nitro();
         let shop = &mut self.state.shop;
         let Some(catalog) = shop.catalog.value.as_ref() else {
             return vec![];
@@ -736,10 +790,10 @@ impl Application {
         let Some((_, product)) = catalog.product(&sku) else {
             return vec![];
         };
-        // Orbs pay for this account's own items only.
-        if shop.checkout.is_some()
-            || (pay == ShopPay::Orbs && (gift || product.standard.orbs.is_none()))
-        {
+        // Orbs pay for this account's own items only, at Nitro's own price
+        // where there's one, as the details' button says.
+        let orbs = product.tier(nitro).orbs.or(product.standard.orbs);
+        if shop.checkout.is_some() || (pay == ShopPay::Orbs && (gift || orbs.is_none())) {
             return vec![];
         }
         let source = catalog
@@ -748,11 +802,12 @@ impl Application {
             .find(|method| !method.invalid)
             .map(|method| method.id.clone());
         shop.details = None;
-        if let Some(kept) = shop
+        if let Some(at) = shop
             .unsure
-            .take_if(|kept| kept.sku == sku && kept.pay == pay && kept.gift == gift)
+            .iter()
+            .position(|kept| kept.sku == sku && kept.pay == pay && kept.gift == gift)
         {
-            shop.checkout = Some(kept);
+            shop.checkout = Some(shop.unsure.remove(at).reopened());
             return match pay {
                 ShopPay::Money => self.preview_checkout(),
                 ShopPay::Orbs => vec![],
@@ -766,6 +821,7 @@ impl Application {
             gift_to: None,
             gift_valid: None,
             load_id: checkout_id(),
+            unanswered: false,
             invoice: Loaded::default(),
             stage: CheckoutStage::Review,
         });
@@ -1023,21 +1079,31 @@ impl Application {
             ShopOutcome::Authenticate { url } => {
                 let page = url.clone().unwrap_or_else(|| BILLING_PAGE.to_owned());
                 checkout.stage = CheckoutStage::Authenticate { url };
+                checkout.unanswered = true;
                 vec![Effect::OpenPage(page)]
             }
             ShopOutcome::Refused(why) => {
                 checkout.stage = CheckoutStage::Failed { why, unsure: false };
-                // Discord didn't take it: a next Buy is a new purchase, at
-                // the price it says now.
+                // Discord's own answer for this id, and it didn't take it: a
+                // next Buy is a new purchase, at the price it says now.
                 checkout.load_id = checkout_id();
+                checkout.unanswered = false;
                 match checkout.pay {
                     ShopPay::Money => self.preview_checkout(),
                     ShopPay::Orbs => vec![],
                 }
             }
+            ShopOutcome::Unsent(why) => {
+                // This try charged nothing, but it says nothing of one
+                // before it: the id stays.
+                let unsure = checkout.unanswered;
+                checkout.stage = CheckoutStage::Failed { why, unsure };
+                vec![]
+            }
             ShopOutcome::Unsure(why) => {
                 // The same id goes with a next Buy, so Discord charges once.
                 checkout.stage = CheckoutStage::Failed { why, unsure: true };
+                checkout.unanswered = true;
                 vec![]
             }
         }

@@ -377,7 +377,7 @@ fn open_link(url: &str) {
         }
         *last = Some(std::time::Instant::now());
     }
-    crate::browser::open(url);
+    crate::browser::open_for_page(url);
 }
 
 /// Where the settings keep what `account` allowed `application`.

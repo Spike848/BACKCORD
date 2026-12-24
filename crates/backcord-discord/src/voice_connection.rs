@@ -662,7 +662,10 @@ impl Connection {
                     Incoming::Json(8, hello) => interval = hello["heartbeat_interval"].as_f64(),
                     Incoming::Json(2, data) => ready = Some(data),
                     Incoming::Json(op, data) => early.push((op, data)),
-                    Incoming::Dave(event) => dave_early.push(event),
+                    Incoming::Dave(event) => {
+                        early.extend(departed(&event));
+                        dave_early.push(event);
+                    }
                 }
             }
             let (interval, ready) = (interval.unwrap_or(41_250.0), ready.unwrap_or_default());
@@ -722,7 +725,10 @@ impl Connection {
                 match receive(&mut ws, &mut seq).await? {
                     Incoming::Json(4, session) => break session,
                     Incoming::Json(op, data) => early.push((op, data)),
-                    Incoming::Dave(event) => dave_early.push(event),
+                    Incoming::Dave(event) => {
+                        early.extend(departed(&event));
+                        dave_early.push(event);
+                    }
                 }
             };
             let mut described = session.clone();
@@ -847,6 +853,7 @@ impl Connection {
                     }
                     Incoming::Json(op, data) => self.early.push((op, data)),
                     Incoming::Dave(event) => {
+                        self.early.extend(departed(&event));
                         let out = self.dave.handle(event);
                         send_out(&mut ws, out).await?;
                     }
@@ -904,13 +911,15 @@ impl Connection {
         Some(std::time::Duration::from_millis(now.checked_sub(sent)?))
     }
 
-    /// Answers DAVE; other messages go back to the caller.
+    /// Answers DAVE; other messages go back to the caller, and so does
+    /// someone leaving, which both need.
     pub async fn handle(&mut self, message: Incoming) -> Result<Option<(u64, Value)>> {
         match message {
             Incoming::Dave(event) => {
+                let left = departed(&event);
                 let out = self.dave.handle(event);
                 send_out(&mut self.ws, out).await?;
-                Ok(None)
+                Ok(left)
             }
             Incoming::Json(op, data) => {
                 if op == 6 {
@@ -922,6 +931,15 @@ impl Connection {
                 Ok(Some((op, data)))
             }
         }
+    }
+}
+
+/// Op 13 as it came, when `event` is someone leaving: DAVE's parser takes
+/// it, and the media keeps their sound and camera until it hears too.
+fn departed(event: &Event) -> Option<(u64, Value)> {
+    match event {
+        Event::ClientDisconnect(left) => Some((13, json!({"user_id": left.user_id.0.to_string()}))),
+        _ => None,
     }
 }
 
@@ -1048,6 +1066,83 @@ mod tests {
         let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         udp.connect(server).await.unwrap();
         udp
+    }
+
+    /// Who leaves is told to the call as well as to DAVE, also when it's
+    /// said while the connection opens or resumes.
+    #[tokio::test]
+    async fn who_leaves_is_told_to_the_call() {
+        let (udp, _) = voice_server(0).await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("ws://{}", listener.local_addr().unwrap());
+        let served = tokio::spawn(async move {
+            let mode = Transport::MODES[0];
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut first = tokio_tungstenite::accept_async(stream).await.unwrap();
+            first.next().await.unwrap().unwrap();
+            for message in [
+                json!({"op": 8, "d": {"heartbeat_interval": 41250}}),
+                json!({"op": 13, "d": {"user_id": "6"}}),
+                json!({"op": 2, "d": {
+                    "ssrc": 7, "ip": "127.0.0.1", "port": udp.port(), "modes": [mode], "streams": [],
+                }}),
+            ] {
+                first
+                    .send(Message::text(message.to_string()))
+                    .await
+                    .unwrap();
+            }
+            first.next().await.unwrap().unwrap();
+            for message in [
+                json!({"op": 13, "d": {"user_id": "7"}}),
+                json!({"op": 4, "d": {
+                    "mode": mode, "secret_key": vec![1u8; 32], "dave_protocol_version": 0,
+                }}),
+                json!({"op": 13, "d": {"user_id": "8"}, "seq": 1}),
+            ] {
+                first
+                    .send(Message::text(message.to_string()))
+                    .await
+                    .unwrap();
+            }
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut second = tokio_tungstenite::accept_async(stream).await.unwrap();
+            second.next().await.unwrap().unwrap();
+            for message in [
+                json!({"op": 13, "d": {"user_id": "9"}, "seq": 2}),
+                json!({"op": 9, "d": null}),
+            ] {
+                second
+                    .send(Message::text(message.to_string()))
+                    .await
+                    .unwrap();
+            }
+            (first, second)
+        });
+        let identity = Identity {
+            endpoint,
+            server_id: "1".into(),
+            user_id: "2".into(),
+            session_id: "session".into(),
+            token: "token".into(),
+            streams: json!([]),
+            user: 2,
+            group: 1,
+            dave_key: None,
+        };
+        let mut connection = Connection::open(&identity, json!([]), &[]).await.unwrap();
+        assert_eq!(
+            std::mem::take(&mut connection.early),
+            [(13, json!({"user_id": "6"})), (13, json!({"user_id": "7"})),]
+        );
+        let message = receive(&mut connection.ws, &mut connection.seq)
+            .await
+            .unwrap();
+        let told = connection.handle(message).await.unwrap();
+        assert_eq!(told, Some((13, json!({"user_id": "8"}))));
+        connection.resume(&identity).await.unwrap();
+        assert_eq!(connection.early, [(13, json!({"user_id": "9"}))]);
+        drop(served.await.unwrap());
     }
 
     /// A socket bound to the address the server is reached from hasn't

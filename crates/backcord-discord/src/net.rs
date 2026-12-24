@@ -120,7 +120,7 @@ impl Drop for Held {
 /// Waits, blocking this thread, until the settings connections go by are in
 /// place; at once when nothing holds them. Never on the window's thread,
 /// which puts them there.
-pub(crate) fn wait_released() {
+pub fn wait_released() {
     let held = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     drop(
         RELEASED

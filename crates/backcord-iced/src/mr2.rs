@@ -140,7 +140,7 @@ async fn read(link: String) -> Result<Page, String> {
                 .await
                 .ok()
                 .flatten()
-                .map(|(width, height, rgba)| Handle::from_rgba(width, height, rgba)),
+                .map(|(width, height, rgba)| crate::paint::straight_handle(width, height, rgba)),
             Err(_) => None,
         },
         None => None,

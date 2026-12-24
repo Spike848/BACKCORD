@@ -134,6 +134,48 @@ fn an_app_purchase_goes_once_and_only_from_its_confirmation() {
     );
 }
 
+/// One that may have gone through keeps its id until Discord's own answer:
+/// looked at and closed again, it was forgotten, and a third try charged
+/// again.
+#[test]
+fn an_unanswered_app_purchase_keeps_its_id_until_discord_answers() {
+    let mut app = discord_server();
+    let answer = |app: &mut Application, load_id: &str, outcome| {
+        app.dispatch(Action::AppPurchase(AppPurchaseInput::Buy));
+        app.dispatch(Action::AppPurchase(AppPurchaseInput::Confirm));
+        app.apply(Event::AppPurchase(AppPurchaseAnswer::Bought {
+            load_id: load_id.into(),
+            outcome,
+        }));
+    };
+    let stage = |app: &Application| app.state.app_purchase.as_ref().unwrap().stage.clone();
+    let id = open(&mut app, AppSkuKind::Consumable);
+    answer(&mut app, &id, ShopOutcome::Unsure("no answer".into()));
+    for _ in 0..2 {
+        app.dispatch(Action::AppPurchase(AppPurchaseInput::Close));
+        assert_eq!(open(&mut app, AppSkuKind::Consumable), id);
+        assert!(matches!(
+            stage(&app),
+            CheckoutStage::Failed { unsure: true, .. }
+        ));
+    }
+    // A retry that never went says nothing of the first.
+    answer(&mut app, &id, ShopOutcome::Unsent("offline".into()));
+    assert_eq!(app.state.app_purchase.as_ref().unwrap().load_id, id);
+    assert!(matches!(
+        stage(&app),
+        CheckoutStage::Failed { unsure: true, .. }
+    ));
+    // Discord's own refusal does: a next one is new.
+    answer(&mut app, &id, ShopOutcome::Refused("declined".into()));
+    assert!(matches!(
+        stage(&app),
+        CheckoutStage::Failed { unsure: false, .. }
+    ));
+    app.dispatch(Action::AppPurchase(AppPurchaseInput::Close));
+    assert_ne!(open(&mut app, AppSkuKind::Consumable), id);
+}
+
 #[test]
 fn a_subscription_isnt_bought_here() {
     let mut app = discord_server();

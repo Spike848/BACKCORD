@@ -120,6 +120,41 @@ fn undo_puts_the_text_and_the_reply_back() {
     assert_eq!(app.state.draft(), "Oops\nand more");
 }
 
+/// Files added since the message was held were dropped, unsaid, past the
+/// ten a message carries.
+#[test]
+fn undo_keeps_every_file_and_sending_says_they_are_too_many() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut files: Vec<std::path::PathBuf> = (0..=chat::MAX_FILES)
+        .map(|at| {
+            let path = folder.path().join(format!("{at}.txt"));
+            std::fs::write(&path, "file").unwrap();
+            path
+        })
+        .collect();
+    let added = files.pop().expect("one more than a message carries");
+    let mut app = connected();
+    app.dispatch(Action::Stage(files));
+    hold(&mut app);
+    let id = app.sendguard_held()[0].id;
+    app.dispatch(Action::Stage(vec![added.clone()]));
+    app.dispatch(Action::Sendguard(SendguardAct::Undo(id)));
+    assert_eq!(app.state.staged().len(), chat::MAX_FILES + 1);
+    assert_eq!(app.state.staged()[chat::MAX_FILES].path, added);
+    assert!(sends(&app.dispatch(Action::Send)).is_empty());
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("A message carries up to 10 files.")
+    );
+    assert_eq!(app.state.staged().len(), chat::MAX_FILES + 1, "all wait on");
+    app.dispatch(Action::Unstage(0));
+    let effects = app.dispatch(Action::Send);
+    let [Command::Send { files, .. }] = sends(&effects)[..] else {
+        panic!("it goes");
+    };
+    assert_eq!(files.len(), chat::MAX_FILES);
+}
+
 #[test]
 fn what_is_held_goes_before_another_room_shows_and_comes_back_if_refused() {
     let mut app = connected();

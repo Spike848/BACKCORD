@@ -41,6 +41,46 @@ fn an_avatar_lost_in_a_switch_is_asked_for_again() {
     assert!(asks(app.apply(linked())));
 }
 
+/// A chat window shares the main window's login: it neither switches it nor
+/// keeps it, and signs nothing out when Discord refuses it.
+#[test]
+#[cfg(feature = "discord")]
+fn a_chat_window_leaves_the_login_to_the_main_window() {
+    use backcord_discord::service::{REFUSED_LOGIN, Snapshot, Status};
+    let mut app = connected();
+    app.state.busy = false;
+    app.state.account_name = Some("alice".into());
+    scheduled::AS_CHAT_WINDOW.set(true);
+    let snapshot = |status| {
+        discord_event(Snapshot {
+            status,
+            user_id: Some("1".into()),
+            ..Default::default()
+        })
+    };
+    let online = app.apply(snapshot(Status::Online));
+    assert!(!online.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::Remember(_)))
+    )));
+    for to in [Some("2".to_owned()), None] {
+        app.state.notice = None;
+        assert!(app.dispatch(Action::SwitchAccount(to)).is_empty());
+        assert!(!app.state.busy);
+        assert_eq!(
+            app.state.notice.as_deref(),
+            Some("Switch accounts in BACKCORD's main window.")
+        );
+    }
+    let refused = app.apply(snapshot(Status::Offline(REFUSED_LOGIN.into())));
+    assert!(refused.is_empty(), "the main window signs it out");
+    assert!(matches!(
+        &app.state.discord_link,
+        Some(DiscordLink::Failed(note)) if note == REFUSED_LOGIN
+    ));
+    scheduled::AS_CHAT_WINDOW.set(false);
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn switching_accounts_keeps_the_login_and_connects_the_other() {
@@ -432,7 +472,7 @@ fn adds_friends_by_username_and_sets_the_custom_status() {
         text: " Fixing the bridge ".into(),
         clear_after: ClearAfter::Minutes(30),
     });
-    let [Effect::Backend(Command::Discord(DiscordCommand::SetCustomStatus(Some(status))))] =
+    let [Effect::Backend(Command::Discord(DiscordCommand::SetCustomStatus(Some(status), _)))] =
         effects.as_slice()
     else {
         panic!("the status goes to Discord");
@@ -441,7 +481,7 @@ fn adds_friends_by_username_and_sets_the_custom_status() {
     assert_eq!(status.emoji.as_deref(), Some("🔧"));
     let left = status.expires_at_ms.unwrap() as i64 - chrono::Local::now().timestamp_millis();
     assert!((29 * 60_000..=30 * 60_000).contains(&left));
-    app.apply(Event::CustomStatusSet(Ok(())));
+    app.apply(Event::CustomStatusSet(chat::StatusFrom::Dialog, Ok(())));
     assert!(app.state.status_editor.is_none());
 
     // Nothing to say clears it.
@@ -454,9 +494,97 @@ fn adds_friends_by_username_and_sets_the_custom_status() {
         })
         .as_slice(),
         [Effect::Backend(Command::Discord(
-            DiscordCommand::SetCustomStatus(None)
+            DiscordCommand::SetCustomStatus(None, chat::StatusFrom::Dialog)
         ))]
     ));
+}
+
+/// Status Cycler and the lyrics change the custom status while its dialog
+/// is written in: only the dialog's own save answers it.
+#[test]
+#[cfg(feature = "discord")]
+fn another_custom_status_change_leaves_the_dialog_open() {
+    use backcord_discord::service::{Snapshot, Status};
+    use chat::StatusFrom::{Dialog, Itself};
+    let mut app = Application::default();
+    app.apply(discord_event(Snapshot {
+        status: Status::Online,
+        user_id: Some("1".into()),
+        ..Default::default()
+    }));
+    app.dispatch(Action::OpenStatusEditor);
+    assert!(matches!(
+        app.dispatch(Action::CycleStatus("Next".into())).as_slice(),
+        [Effect::Backend(Command::Discord(
+            DiscordCommand::SetCustomStatus(Some(_), Itself)
+        ))]
+    ));
+    app.apply(Event::CustomStatusSet(Itself, Ok(())));
+    assert!(app.state.status_editor.is_some(), "still written in");
+    app.apply(Event::CustomStatusSet(Itself, Err("busy".into())));
+    let editor = app.state.status_editor.as_ref().expect("still open");
+    assert_eq!(editor.error, None, "not its own failure");
+
+    app.dispatch(Action::SetCustomStatus {
+        emoji: None,
+        text: "Hi".into(),
+        clear_after: ClearAfter::Never,
+    });
+    // Nor does theirs answer the dialog's save, still on its way.
+    app.apply(Event::CustomStatusSet(Itself, Err("busy".into())));
+    app.apply(Event::CustomStatusSet(Itself, Ok(())));
+    let editor = app.state.status_editor.as_ref().expect("still open");
+    assert!(editor.saving && editor.error.is_none());
+    assert_eq!(app.state.notice, None, "nobody waits for theirs");
+    app.apply(Event::CustomStatusSet(Dialog, Ok(())));
+    assert!(app.state.status_editor.is_none());
+}
+
+/// A Mode sets or clears the custom status with its dialog closed.
+#[test]
+#[cfg(feature = "discord")]
+fn the_custom_status_is_set_and_cleared_with_no_dialog_open() {
+    use backcord_discord::service::{Snapshot, Status};
+    let set = |emoji: Option<&str>| Action::SetCustomStatus {
+        emoji: emoji.map(Into::into),
+        text: "Working".into(),
+        clear_after: ClearAfter::Never,
+    };
+    let mut app = Application::default();
+    assert!(app.dispatch(set(None)).is_empty(), "no account yet");
+    app.apply(discord_event(Snapshot {
+        status: Status::Online,
+        user_id: Some("1".into()),
+        ..Default::default()
+    }));
+    assert!(app.state.status_editor.is_none());
+    assert!(matches!(
+        app.dispatch(set(None)).as_slice(),
+        [Effect::Backend(Command::Discord(
+            DiscordCommand::SetCustomStatus(Some(status), chat::StatusFrom::Mode)
+        ))] if status.text == "Working"
+    ));
+    assert!(matches!(
+        app.dispatch(Action::ClearCustomStatus).as_slice(),
+        [Effect::Backend(Command::Discord(
+            DiscordCommand::SetCustomStatus(None, chat::StatusFrom::Mode)
+        ))]
+    ));
+    // Refused, it says so: only the dot changed, with no reason why.
+    app.apply(Event::CustomStatusSet(
+        chat::StatusFrom::Mode,
+        Err("Discord said no.".into()),
+    ));
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("Couldn't change your status: Discord said no.")
+    );
+    // An emoji it can't use is said in the notice, with no dialog to.
+    assert!(app.dispatch(set(Some(":pog:"))).is_empty());
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("A custom emoji in a status needs Discord Nitro.")
+    );
 }
 
 #[test]

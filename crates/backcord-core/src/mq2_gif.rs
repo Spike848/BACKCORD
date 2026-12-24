@@ -68,6 +68,25 @@ pub fn thinned(delays: &[u32], fps: u32) -> Vec<Option<u32>> {
     kept
 }
 
+/// How long a frame meant to show `millis` does in a GIF, which counts in
+/// hundredths of a second: whole ones, with what's `left` carried into the
+/// next frame. Cut off each time, it would play a video too fast.
+pub(crate) fn in_hundredths(millis: u32, left: &mut u32) -> u32 {
+    let due = millis.saturating_add(*left);
+    *left = due % 10;
+    due - *left
+}
+
+/// Makes `image`'s pixels less than half solid wholly clear, before a GIF's
+/// encoder has it: a GIF's pixel is clear or solid, and the encoder makes
+/// solid whatever isn't wholly clear, so a soft edge would grow and a faint
+/// shadow turn solid.
+pub(crate) fn clear_faint(image: &mut RgbaImage) {
+    for pixel in image.pixels_mut().filter(|pixel| pixel[3] < 128) {
+        pixel.0 = [0; 4];
+    }
+}
+
 /// Makes `source` into a GIF at `into`, within `side` pixels each way and
 /// `fps` frames a second. The error is in English, for the window to
 /// translate.
@@ -87,18 +106,19 @@ pub fn convert(source: &Path, into: &Path, side: u32, fps: u32) -> Result<(), St
     encoder.set_repeat(Repeat::Infinite).map_err(failed)?;
     let (width, height) = (picture.width, picture.height);
     let frame = |rgba: Vec<u8>, millis: u32| {
-        RgbaImage::from_raw(width, height, rgba)
-            .map(|image| Frame::from_parts(image, 0, 0, Delay::from_numer_denom_ms(millis, 1)))
-            .ok_or_else(|| failed(()))
+        let mut image = RgbaImage::from_raw(width, height, rgba).ok_or_else(|| failed(()))?;
+        clear_faint(&mut image);
+        let delay = Delay::from_numer_denom_ms(millis, 1);
+        Ok::<_, String>(Frame::from_parts(image, 0, 0, delay))
     };
     match &picture.animation {
         Some(animation) => {
             let shown = thinned(&animation.delays, fps);
+            let mut left = 0;
             for (rgba, millis) in picture.frames().zip(shown) {
                 if let Some(millis) = millis {
-                    encoder
-                        .encode_frame(frame(rgba, millis.max(20))?)
-                        .map_err(failed)?;
+                    let millis = in_hundredths(millis.max(20), &mut left);
+                    encoder.encode_frame(frame(rgba, millis)?).map_err(failed)?;
                 }
             }
         }
@@ -130,9 +150,75 @@ fn decode(data: &[u8], side: u32) -> Option<crate::chat::Picture> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use image::AnimationDecoder;
+
+    /// An animated PNG of 30 frames, 33 ms each.
+    pub(crate) fn thirty_a_second() -> Vec<u8> {
+        let mut data = Vec::new();
+        let mut encoder = png::Encoder::new(&mut data, 32, 32);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_animated(30, 0).unwrap();
+        let mut writer = encoder.write_header().unwrap();
+        for shade in 0..30u8 {
+            writer.set_frame_delay(33, 1000).unwrap();
+            let pixels = [shade * 8, 0, 0, 255].repeat(32 * 32);
+            writer.write_image_data(&pixels).unwrap();
+        }
+        writer.finish().unwrap();
+        data
+    }
+
+    /// How long a GIF plays, in milliseconds.
+    pub(crate) fn length(gif: &[u8]) -> u32 {
+        image::codecs::gif::GifDecoder::new(std::io::Cursor::new(gif))
+            .unwrap()
+            .into_frames()
+            .map(|frame| {
+                let (numer, denom) = frame.unwrap().delay().numer_denom_ms();
+                numer / denom
+            })
+            .sum()
+    }
+
+    #[test]
+    fn a_gif_plays_as_long_as_what_it_was_made_from() {
+        let folder = tempfile::tempdir().unwrap();
+        let (source, made) = (folder.path().join("a.png"), folder.path().join("a.gif"));
+        std::fs::write(&source, thirty_a_second()).unwrap();
+        convert(&source, &made, 32, 50).unwrap();
+        assert_eq!(length(&std::fs::read(&made).unwrap()), 990);
+        // Thinned to 15 a second, each kept frame's 66 ms too.
+        convert(&source, &made, 32, 15).unwrap();
+        assert_eq!(length(&std::fs::read(&made).unwrap()), 990);
+    }
+
+    #[test]
+    fn a_faint_shadow_goes_clear_rather_than_solid() {
+        let folder = tempfile::tempdir().unwrap();
+        let (source, made) = (folder.path().join("a.png"), folder.path().join("a.gif"));
+        // Solid on the left, a faint shadow on the right.
+        RgbaImage::from_fn(32, 32, |x, _| {
+            image::Rgba(if x < 16 {
+                [200, 30, 30, 255]
+            } else {
+                [0, 0, 0, 40]
+            })
+        })
+        .save(&source)
+        .unwrap();
+        convert(&source, &made, 32, 15).unwrap();
+        let file = std::io::BufReader::new(std::fs::File::open(&made).unwrap());
+        let frames = image::codecs::gif::GifDecoder::new(file)
+            .unwrap()
+            .into_frames()
+            .collect_frames()
+            .unwrap();
+        let shown = frames[0].buffer();
+        assert_eq!(shown.get_pixel(4, 16)[3], 255);
+        assert_eq!(shown.get_pixel(28, 16)[3], 0);
+    }
 
     #[test]
     fn frames_too_close_give_their_time_to_the_one_before() {

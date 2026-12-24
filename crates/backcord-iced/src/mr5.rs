@@ -24,6 +24,11 @@ use crate::settings::mr5_plugins::{self as plugins, Mr5};
 /// What their dialogs say, for the moment only.
 pub const BOT_SAID: &str = "~bot_said";
 pub const DEV_SAID: &str = "~dev_said";
+/// "on" while the form holds a new token of Developer Portal's, which goes
+/// along to the bot picked.
+const BOT_HANDED: &str = "~bot_handed";
+/// The token's entry in a bot's environment.
+const TOKEN_ENTRY: &str = "DISCORD_TOKEN=";
 
 /// Developer Portal's reads in `AppState::mr5_dev`, and its last change.
 pub const APPS: &str = "apps";
@@ -320,11 +325,20 @@ fn bot_event(app: &mut App, event: Event) {
             let Some(spec) = find(prefs, &name) else {
                 return;
             };
+            // A new token handed over is for the bot picked: its old one
+            // works no more.
+            let handed = (plugins::text_of(prefs, BOT_HANDED) == "on")
+                .then(|| token_in(plugins::text_of(prefs, plugins::BOT_ENV)))
+                .flatten();
+            let env = match handed {
+                Some(token) => with_token(&spec.env, token),
+                None => spec.env,
+            };
             say(prefs, plugins::BOT_EDITING, spec.name.clone());
             say(prefs, plugins::BOT_NAME, spec.name);
             say(prefs, plugins::BOT_COMMAND, spec.command);
             say(prefs, plugins::BOT_FOLDER, spec.folder);
-            say(prefs, plugins::BOT_ENV, spec.env);
+            say(prefs, plugins::BOT_ENV, env);
             let flag = |on: bool| if on { "on".to_owned() } else { String::new() };
             say(prefs, plugins::BOT_AUTOSTART, flag(spec.autostart));
             say(prefs, plugins::BOT_RESTART, flag(spec.restart));
@@ -350,6 +364,28 @@ fn bot_event(app: &mut App, event: Event) {
     }
 }
 
+/// The entries of a bot's environment as written.
+fn entries(env: &str) -> impl Iterator<Item = &str> {
+    env.split(['\n', ';'])
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+}
+
+/// The token in a bot's environment.
+fn token_in(env: &str) -> Option<&str> {
+    entries(env).find_map(|entry| entry.strip_prefix(TOKEN_ENTRY))
+}
+
+/// A bot's environment with `token` in place of the one it had.
+fn with_token(env: &str, token: &str) -> String {
+    let token = [TOKEN_ENTRY, token].concat();
+    entries(env)
+        .filter(|entry| !entry.starts_with(TOKEN_ENTRY))
+        .chain([token.as_str()])
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
 fn clear_form(prefs: &mut Prefs) {
     for key in [
         plugins::BOT_EDITING,
@@ -359,6 +395,7 @@ fn clear_form(prefs: &mut Prefs) {
         plugins::BOT_ENV,
         plugins::BOT_AUTOSTART,
         plugins::BOT_RESTART,
+        BOT_HANDED,
         BOT_SAID,
     ] {
         prefs.mr5_text.remove(key);
@@ -624,18 +661,9 @@ fn dev_event(app: &mut App, event: Event) {
                 return;
             };
             let prefs = &mut app.layout.prefs;
-            let mut env = plugins::text_of(prefs, plugins::BOT_ENV)
-                .split(['\n', ';'])
-                .map(str::trim)
-                .filter(|entry| !entry.is_empty() && !entry.starts_with("DISCORD_TOKEN="))
-                .collect::<Vec<_>>()
-                .join("; ");
-            if !env.is_empty() {
-                env.push_str("; ");
-            }
-            env.push_str("DISCORD_TOKEN=");
-            env.push_str(&token);
+            let env = with_token(plugins::text_of(prefs, plugins::BOT_ENV), &token);
             say(prefs, plugins::BOT_ENV, env);
+            say(prefs, BOT_HANDED, "on".to_owned());
             say(
                 prefs,
                 DEV_SAID,

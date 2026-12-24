@@ -386,6 +386,10 @@ fn preview(state: &AppState, editor: &ProfileEditor) -> ProfileView {
     } else {
         name
     };
+    // A theme hidden in the bio doesn't show, as on the card once saved.
+    let bio = written(&editor.bio, fallback.map(|own| &own.bio));
+    let bio = backcord_core::backcord_discord::profile::hidden_theme(&bio)
+        .map_or(bio, |(_, shown)| shown);
     let profile = chat::Profile {
         // The account's own while Discord's answer is awaited, so the card
         // keeps its own tabs.
@@ -406,9 +410,7 @@ fn preview(state: &AppState, editor: &ProfileEditor) -> ProfileView {
         accent: accent.or_else(|| fallback.and_then(|own| own.accent)),
         pronouns: written(&editor.pronouns, fallback.map(|own| &own.pronouns)),
         // Its times as the profile shows them, as Discord's preview does.
-        bio: backcord_core::clock::render_timestamps(
-            &chat::named_emoji(&written(&editor.bio, fallback.map(|own| &own.bio))).0,
-        ),
+        bio: backcord_core::clock::render_timestamps(&chat::named_emoji(&bio).0),
         // Its custom emoji, written `:name:`, with their pictures, still or
         // moving, as the profile shows them once saved.
         bio_emoji: editor
@@ -598,7 +600,20 @@ impl Editor {
                 return operation::focus(Id::new(BIO));
             }
             Event::Bio(event) => match event {
-                field::Event::Edited(mut text, caret) => {
+                field::Event::Edited(mut text, mut caret) => {
+                    // A theme's code pasted takes the place of the one the
+                    // bio had, which is as invisible.
+                    let before = cx.state().profile_editor.as_ref();
+                    if let Some((written, at)) =
+                        backcord_core::backcord_discord::profile::newest_theme(
+                            before.map_or("", |core| core.bio.as_str()),
+                            &text,
+                            caret,
+                        )
+                    {
+                        editor.bio.replace(&written, at);
+                        (text, caret) = (written, at);
+                    }
                     // A custom emoji's name closed with its colon becomes
                     // the emoji, as in the composer.
                     if text
@@ -1571,4 +1586,22 @@ fn open_remembered(
         return None;
     }
     open_crop(editor, kind, path, cx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A theme hidden in the bio is kept to be saved, and doesn't show.
+    #[test]
+    fn the_preview_leaves_out_a_bios_hidden_theme() {
+        let code = backcord_core::backcord_discord::profile::to_3y3("[#112233,#445566]");
+        let editor = ProfileEditor {
+            profile: Some(chat::OwnProfile::default()),
+            bio: format!("Hello{code} there"),
+            ..Default::default()
+        };
+        let view = preview(&AppState::default(), &editor);
+        assert_eq!(view.profile.bio, "Hello there");
+    }
 }

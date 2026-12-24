@@ -367,6 +367,40 @@ impl MemberLists {
         sent.map(|()| true)
     }
 
+    /// A channel or role of `guild` changed: when other people can read the
+    /// channel listed since, Discord's id for its list is another, and the
+    /// list on screen would take in none of its updates. Asks for the new
+    /// one; returns whether it did.
+    pub(super) async fn readers_changed(
+        &mut self,
+        tracker: &Tracker,
+        gateway: &mut Gateway,
+        guild: &str,
+    ) -> Result<bool> {
+        if self.on_screen.as_deref() != Some(guild) {
+            return Ok(false);
+        }
+        let Some((listed, channel)) = self.listing.clone().filter(|(listed, _)| listed == guild)
+        else {
+            return Ok(false);
+        };
+        // A channel deleted since has no list to ask for.
+        let known = tracker
+            .servers
+            .iter()
+            .any(|server| server.id == guild && server.channel(&channel).is_some());
+        let readers = tracker.readers(guild, &channel);
+        if !known
+            || self
+                .shown
+                .as_ref()
+                .is_none_or(|list| list.readers() == readers)
+        {
+            return Ok(false);
+        }
+        self.view(tracker, gateway, listed, Some(channel)).await
+    }
+
     /// The list of `guild` on screen is scrolled to the row `first`: asks
     /// Discord for the rows about it, once they're other than those asked
     /// for, so a big server's list goes on past its first rows.
@@ -549,20 +583,38 @@ impl MemberLists {
     }
 
     /// Shows the group DM's members again after an event that may change
-    /// them. Server events, such as presences in a server, don't.
+    /// them. A server's events don't, but for the presences of the group's
+    /// people: Discord tells of those who aren't friends only there.
     pub(super) fn group_event(&self, tracker: &Tracker, event: &Dispatch) {
-        if self.group.is_some()
-            && event.data["guild_id"].is_null()
-            && matches!(
-                event.event,
-                Event::ReadySupplemental
-                    | Event::PresenceUpdate
-                    | Event::UserUpdate
-                    | Event::ChannelUpdate
-                    | Event::ChannelRecipientAdd
-                    | Event::ChannelRecipientRemove
-            )
-        {
+        let Some(group) = self.group.as_deref() else {
+            return;
+        };
+        let data = &event.data;
+        let of_group = |user: &Value| {
+            user["id"]
+                .as_str()
+                .is_some_and(|user| tracker.in_group(group, user))
+        };
+        let changes = match event.event {
+            Event::PresenceUpdate => data["guild_id"].is_null() || of_group(&data["user"]),
+            Event::GuildMemberListUpdate => {
+                data["ops"].as_array().into_iter().flatten().any(|op| {
+                    let items = op["items"].as_array().map_or(&[][..], Vec::as_slice);
+                    items
+                        .iter()
+                        .chain([&op["item"]])
+                        .map(|item| &item["member"])
+                        .any(|member| member["presence"].is_object() && of_group(&member["user"]))
+                })
+            }
+            Event::ReadySupplemental
+            | Event::UserUpdate
+            | Event::ChannelUpdate
+            | Event::ChannelRecipientAdd
+            | Event::ChannelRecipientRemove => data["guild_id"].is_null(),
+            _ => false,
+        };
+        if changes {
             self.publish_group(tracker);
         }
     }
@@ -822,6 +874,54 @@ mod tests {
         let kept = lists.take("10", "12", "3007946959");
         assert!(kept.members(None, &names.read().unwrap()).is_empty());
         assert!(!lists.member_left(&tracker, "10", "2"), "gone already");
+    }
+
+    /// Someone in the group who isn't a friend is told of only by a server
+    /// shared with them: their row kept the presence it opened with.
+    #[tokio::test]
+    async fn a_group_follows_the_presences_a_shared_server_tells_of() {
+        let (live, mut shown) = broadcast::channel(8);
+        let names = Arc::<RwLock<Names>>::default();
+        let ready = json!({
+            "user": {"id": "1", "username": "me"},
+            "users": [{"id": "970041", "username": "bob"}],
+            "private_channels": [{"id": "20", "type": 3, "recipient_ids": ["970041"]}],
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, names.clone());
+        let mut lists = MemberLists::new(Vec::new(), live, names, Presence::Online);
+        lists.group = Some("20".into());
+        let mut after = |event: Event, data: Value| {
+            tracker.apply(&event, &data);
+            lists.group_event(&tracker, &Dispatch { event, data });
+            match shown.try_recv() {
+                Ok(Live::Members { members, .. }) => members
+                    .iter()
+                    .find(|member| member.user_id == "970041")
+                    .map(|member| member.presence),
+                _ => None,
+            }
+        };
+        let presence = |user: &str, status: &str| json!({"guild_id": "10", "user": {"id": user}, "status": status, "activities": []});
+        assert_eq!(
+            after(Event::PresenceUpdate, presence("970041", "idle")),
+            Some(Presence::Idle)
+        );
+        // In a row of the server's member list too.
+        let row = json!({"guild_id": "10", "id": "everyone", "ops": [
+            {"op": "UPDATE", "index": 1, "item": {"member": {
+                "user": {"id": "970041"}, "roles": [],
+                "presence": {"status": "online", "activities": []},
+            }}},
+        ]});
+        assert_eq!(
+            after(Event::GuildMemberListUpdate, row),
+            Some(Presence::Online)
+        );
+        // Anyone else's presence there draws nothing again.
+        assert_eq!(
+            after(Event::PresenceUpdate, presence("970042", "idle")),
+            None
+        );
     }
 
     #[tokio::test]

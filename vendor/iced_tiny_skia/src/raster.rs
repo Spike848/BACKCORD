@@ -127,6 +127,48 @@ impl Pipeline {
                 );
             } else if right > left && bottom > top {
                 let (width, height) = ((right - left) as u32, (bottom - top) as u32);
+                // Patch 36: a picture zoomed far past the frame has only
+                // the part inside the clip scaled, and none of it kept.
+                let frame = u64::from(pixels.width()) * u64::from(pixels.height());
+                if radius == [0.0; 4]
+                    && u64::from(width) * u64::from(height) > MOST_KEPT * frame
+                {
+                    let x0 = left.max(clip_bounds.x.round() as i32).max(0);
+                    let y0 = top.max(clip_bounds.y.round() as i32).max(0);
+                    let x1 = right
+                        .min((clip_bounds.x + clip_bounds.width).round() as i32)
+                        .min(pixels.width() as i32);
+                    let y1 = bottom
+                        .min((clip_bounds.y + clip_bounds.height).round() as i32)
+                        .min(pixels.height() as i32);
+                    if x0 < x1 && y0 < y1 {
+                        let part = crate::blit::resized_part(
+                            image.data(),
+                            image.width(),
+                            image.height(),
+                            width,
+                            height,
+                            filter_method == raster::FilterMethod::Nearest,
+                            (
+                                (x0 - left) as u32..(x1 - left) as u32,
+                                (y0 - top) as u32..(y1 - top) as u32,
+                            ),
+                        );
+                        crate::blit::blit(
+                            &part,
+                            (x1 - x0) as u32,
+                            (y1 - y0) as u32,
+                            x0,
+                            y0,
+                            clip_bounds,
+                            radius,
+                            opacity,
+                            opaque,
+                            pixels,
+                        );
+                    }
+                    return;
+                }
                 let mut resized = self.resized.borrow_mut();
                 let copy = resized.of(
                     (
@@ -288,6 +330,11 @@ struct Resized {
     hits: FxHashSet<Shown>,
 }
 
+/// BACKCORD port (patch 36): how many times the frame's pixels a picture may
+/// cover and still have a copy of all of it kept. The picture viewer's, at
+/// eight times its fitted size, took hundreds of megabytes at each step.
+const MOST_KEPT: u64 = 4;
+
 /// BACKCORD port (patch 24): a picture as drawn: its handle, the whole
 /// pixels it covers across and down, and whether it's sampled nearest.
 pub type Shown = (raster::Id, u32, u32, bool);
@@ -447,5 +494,64 @@ mod tests {
         assert!(opaque.known.contains_key(&drawn));
         assert!(opaque.known.contains_key(&around));
         assert!(!opaque.known.contains_key(&gone));
+    }
+
+    /// BACKCORD port (patch 36): a picture zoomed far past the frame draws
+    /// what its whole copy would, with no such copy made.
+    #[test]
+    fn a_picture_zoomed_past_the_frame_is_scaled_only_where_it_shows() {
+        let source: Vec<u8> = (0..16 * 16_u32)
+            .flat_map(|at| (0xff00_0000 | (at * 0x0003_0507)).to_le_bytes())
+            .collect();
+        let handle = raster::Handle::from_rgba(16, 16, source.clone());
+        let clip = Rectangle {
+            x: 10.0,
+            y: 20.0,
+            width: 60.0,
+            height: 50.0,
+        };
+        let framed = |draw: &mut dyn FnMut(&mut tiny_skia::PixmapMut<'_>)| {
+            let mut frame = vec![0xff20_1d1c_u32; 100 * 100];
+            let mut pixels = tiny_skia::PixmapMut::from_bytes(
+                bytemuck::cast_slice_mut(&mut frame),
+                100,
+                100,
+            )
+            .expect("pixmap");
+            draw(&mut pixels);
+            frame
+        };
+        let mut pipeline = Pipeline::new();
+        let mut drawn = |side: u16| {
+            let frame = framed(&mut |pixels| {
+                pipeline.draw(
+                    &handle,
+                    raster::FilterMethod::Linear,
+                    Rectangle {
+                        x: -50.0,
+                        y: -30.0,
+                        width: f32::from(side),
+                        height: f32::from(side),
+                    },
+                    1.0,
+                    pixels,
+                    tiny_skia::Transform::identity(),
+                    clip,
+                    [0.0; 4],
+                );
+            });
+            (frame, pipeline.resized.borrow().copies.len())
+        };
+        let (zoomed, kept) = drawn(1200);
+        assert_eq!(kept, 0);
+        let whole = crate::blit::resized(&source, 16, 16, 1200, 1200, false);
+        let expected = framed(&mut |pixels| {
+            crate::blit::blit(
+                &whole, 1200, 1200, -50, -30, clip, [0.0; 4], 256, true, pixels,
+            );
+        });
+        assert!(zoomed == expected, "other pixels than the whole copy's");
+        // One about the frame's size is scaled once and kept.
+        assert_eq!(drawn(150).1, 1);
     }
 }

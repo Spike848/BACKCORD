@@ -15,7 +15,11 @@ pub struct EventPrompt {
     pub found: bool,
     pub name: String,
     pub when: String,
-    pub detail: String,
+    /// Where it is, in its maker's words or by its channel; empty while
+    /// that isn't known.
+    pub place: String,
+    pub creator: Option<String>,
+    pub interested: Option<u64>,
     /// What the event says about itself.
     pub description: String,
     /// What the main button does, such as "Interested"; empty for none.
@@ -32,7 +36,8 @@ pub struct GiftPrompt {
     pub title: &'static str,
     pub found: bool,
     pub name: String,
-    pub detail: String,
+    pub plan: Option<String>,
+    pub gifter: Option<String>,
     /// What the main button does, such as "Redeem Gift"; empty for none.
     pub confirm: &'static str,
     /// The main button opens the gift in the browser, for a gift only
@@ -47,16 +52,21 @@ pub struct GiftPrompt {
 /// servers it can be added to, and how authorizing goes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OAuthPrompt {
-    pub title: String,
     pub found: bool,
     pub name: String,
     pub icon: Option<String>,
     /// What it says about itself, or the bot it adds.
     pub detail: String,
-    /// What it asks for, a line each, and what of that can take over the
-    /// account or a server, such as Administrator, in red above it.
-    pub wants: String,
-    pub warning: String,
+    /// What it asks for, a line each, and a bot's permissions, which the
+    /// window translates one by one.
+    pub wants: Vec<&'static str>,
+    pub permissions: Vec<String>,
+    /// Where Discord sends the person afterward: the line, and the address
+    /// in its place.
+    pub afterward: Option<(&'static str, String)>,
+    /// What of that can take over the account or a server, such as
+    /// Administrator, in red above it.
+    pub warning: Vec<&'static str>,
     /// The servers it can be added to, by id and name, and which is
     /// chosen; offered to choose from when `guild_picker`.
     pub guilds: Vec<(String, String)>,
@@ -93,22 +103,13 @@ impl AppState {
                     twelve_hour,
                 )
             });
-        let detail = preview.map(|preview| {
-            let mut parts = Vec::new();
+        let place = preview.and_then(|preview| {
             if let Some(location) = &preview.location {
-                parts.push(location.clone());
-            } else if let Some(room) = &preview.room
-                && let Some(found) = self.rooms.iter().find(|known| &known.id == room)
-            {
-                parts.push(format!("#{}", found.name));
+                return Some(location.clone());
             }
-            if let Some(creator) = &preview.creator {
-                parts.push(format!("by {creator}"));
-            }
-            if let Some(count) = preview.interested_count {
-                parts.push(format!("{count} interested"));
-            }
-            parts.join(" · ")
+            let room = preview.room.as_ref()?;
+            let found = self.rooms.iter().find(|known| &known.id == room)?;
+            Some(format!("#{}", found.name))
         });
         let confirm = match preview {
             Some(preview) if !preview.over && preview.interested => "Remove interest",
@@ -133,7 +134,9 @@ impl AppState {
             found: preview.is_some(),
             name: preview.map_or_else(String::new, |preview| preview.name.clone()),
             when: when.unwrap_or_default(),
-            detail: detail.unwrap_or_default(),
+            place: place.unwrap_or_default(),
+            creator: preview.and_then(|preview| preview.creator.clone()),
+            interested: preview.and_then(|preview| preview.interested_count),
             description: preview
                 .and_then(|preview| preview.description.clone())
                 .unwrap_or_default(),
@@ -148,16 +151,6 @@ impl AppState {
     pub fn gift_prompt(&self) -> Option<GiftPrompt> {
         let gift = self.gift.as_ref()?;
         let preview = gift.preview.as_ref();
-        let detail = preview.map(|preview| {
-            let mut parts = Vec::new();
-            if let Some(plan) = &preview.plan {
-                parts.push(plan.clone());
-            }
-            if let Some(gifter) = &preview.gifter {
-                parts.push(format!("from {gifter}"));
-            }
-            parts.join(" · ")
-        });
         let redeeming = self.redeeming_gifts.contains(&gift.code);
         let redeemable = !gift.redeemed && preview.is_some_and(GiftPreview::redeemable);
         let in_discord = !gift.redeemed && preview.is_some_and(|preview| preview.in_discord);
@@ -180,7 +173,8 @@ impl AppState {
             title: "You've been sent a gift",
             found: preview.is_some(),
             name: preview.map_or_else(String::new, |preview| preview.name.clone()),
-            detail: detail.unwrap_or_default(),
+            plan: preview.and_then(|preview| preview.plan.clone()),
+            gifter: preview.and_then(|preview| preview.gifter.clone()),
             confirm: if redeemable {
                 "Redeem Gift"
             } else if in_discord {
@@ -220,31 +214,23 @@ impl AppState {
                 .filter(|about| !about.is_empty())
                 .or_else(|| preview.bot.clone())
         });
-        let wants = preview.map(|preview| {
-            let mut lines: Vec<String> = preview
-                .wants
-                .iter()
-                .map(|wants| format!("- {wants}"))
-                .collect();
-            if let Some(bits) = preview.permissions.filter(|bits| *bits != 0) {
-                lines.push(format!("- Bot permissions: {}", permission_names(bits)));
-            }
-            match preview.redirect.as_deref() {
-                Some(url) if links::openable(url) => {
+        let afterward = preview
+            .and_then(|preview| preview.redirect.as_deref())
+            .map(|url| {
+                if links::openable(url) {
                     let host = url
                         .split_once("://")
                         .map(|(_, rest)| rest)
                         .and_then(|rest| rest.split(['/', '?', '#']).next())
                         .unwrap_or_default();
-                    lines.push(format!("Afterward, Discord sends you to {host}."));
+                    ("Afterward, Discord sends you to {}.", host.to_owned())
+                } else {
+                    (
+                        "Afterward, Discord hands its answer to {}, which BACKCORD won't open.",
+                        url.to_owned(),
+                    )
                 }
-                Some(url) => lines.push(format!(
-                    "Afterward, Discord hands its answer to {url}, which BACKCORD won't open."
-                )),
-                None => {}
-            }
-            lines.join("\n")
-        });
+            });
         let mut warnings = Vec::new();
         if preview.is_some_and(|preview| preview.controls_client) {
             warnings.push(
@@ -291,16 +277,16 @@ impl AppState {
             ""
         };
         Some(OAuthPrompt {
-            title: match preview {
-                Some(preview) => format!("Authorize {}", preview.name),
-                None => "Authorize".to_owned(),
-            },
             found: preview.is_some(),
             name: preview.map_or_else(String::new, |preview| preview.name.clone()),
             icon: preview.and_then(|preview| preview.icon.clone()),
             detail: detail.unwrap_or_default(),
-            wants: wants.unwrap_or_default(),
-            warning: warnings.join("\n"),
+            wants: preview.map_or_else(Vec::new, |preview| preview.wants.clone()),
+            permissions: preview
+                .and_then(|preview| preview.permissions)
+                .map_or_else(Vec::new, permission_names),
+            afterward,
+            warning: warnings,
             guilds: addable,
             guild_chosen,
             guild_picker,
@@ -319,10 +305,10 @@ impl AppState {
 }
 
 /// A bot's asked-for permissions, by the titles of a role's switches,
-/// and how many more it asks for that no switch shows.
-pub fn permission_names(bits: u64) -> String {
+/// and last how many more it asks for that no switch shows.
+pub fn permission_names(bits: u64) -> Vec<String> {
     let mut named = 0u64;
-    let mut names: Vec<&str> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
     for permission in ROLE_PERMISSIONS
         .iter()
         .flat_map(|group| group.permissions.iter())
@@ -330,7 +316,7 @@ pub fn permission_names(bits: u64) -> String {
         let bit = 1u64 << permission.bit;
         if bits & bit != 0 && named & bit == 0 {
             named |= bit;
-            names.push(permission.title);
+            names.push(permission.title.to_owned());
         }
     }
     let more = (bits & !named).count_ones();
@@ -341,13 +327,6 @@ pub fn permission_names(bits: u64) -> String {
         (1, false) => Some("1 more permission".to_owned()),
         (count, false) => Some(format!("{count} more permissions")),
     };
-    match (names.pop(), more) {
-        (Some(last), Some(more)) => {
-            names.push(last);
-            format!("{} and {more}", names.join(", "))
-        }
-        (Some(last), None) if names.is_empty() => last.to_owned(),
-        (Some(last), None) => format!("{} and {last}", names.join(", ")),
-        (None, more) => more.unwrap_or_default(),
-    }
+    names.extend(more);
+    names
 }

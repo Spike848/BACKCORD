@@ -1652,6 +1652,43 @@ fn a_call_asks_each_new_persons_profile_once_for_their_tiles_colours() {
     assert_eq!(asked(&effects), vec![vec!["4".to_owned()]]);
 }
 
+/// A new avatar of this account's comes as an event for each of its servers:
+/// each asked for its profile again at once.
+#[test]
+fn someone_changing_over_and_over_in_a_call_is_asked_for_once_in_a_while() {
+    use std::time::{Duration, Instant};
+    let asks = |effects: &[Effect]| {
+        effects
+            .iter()
+            .filter(|effect| {
+                matches!(
+                    effect,
+                    Effect::Backend(Command::Discord(DiscordCommand::CallProfiles { .. }))
+                )
+            })
+            .count()
+    };
+    let mut app = connected();
+    let joined = app.apply(call(
+        Phase::Connected,
+        "discord:10:21",
+        vec![in_call("1", true, false)],
+    ));
+    assert_eq!(asks(&joined), 1);
+    let changed = || Event::ProfileChanged { user: "1".into() };
+    for _ in 0..5 {
+        assert_eq!(asks(&app.apply(changed())), 0, "asked just now");
+    }
+    // The change still waits: whatever comes next once it's been a while
+    // asks, and only once.
+    let long_ago = Instant::now().checked_sub(Duration::from_secs(20)).unwrap();
+    app.state.call_profiles_asked.get_mut("1").unwrap().0 = long_ago;
+    let stranger = || Event::ProfileChanged { user: "8".into() };
+    assert_eq!(asks(&app.apply(stranger())), 1);
+    app.state.call_profiles_asked.get_mut("1").unwrap().0 = long_ago;
+    assert_eq!(asks(&app.apply(stranger())), 0, "nothing changed since");
+}
+
 /// A video call refused for a full channel doesn't turn the camera on at
 /// a later join of it.
 #[test]

@@ -520,7 +520,7 @@ impl Frames {
     fn show(&mut self, index: usize, frame: Frame) {
         self.index = index;
         self.shown = Some((
-            Handle::from_rgba(frame.width, frame.height, frame.rgba),
+            crate::paint::straight_handle(frame.width, frame.height, frame.rgba),
             frame.width,
             frame.height,
         ));
@@ -786,6 +786,33 @@ pub fn view<'a>(state: &'a State, ctx: Ctx<'a>) -> Option<Element<'a, Message>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// On the CPU, which the tests draw with, a frame shows in BGRA; the
+    /// one saved as a PNG stays as it was read.
+    #[test]
+    fn a_gifs_frame_keeps_its_colours() {
+        let mut frames = Frames {
+            name: "cat".into(),
+            bytes: None,
+            count: 1,
+            index: 0,
+            shown: None,
+            error: None,
+            opening: 0,
+        };
+        frames.show(
+            0,
+            Frame {
+                width: 1,
+                height: 1,
+                rgba: vec![255, 0, 0, 255],
+            },
+        );
+        let Some((Handle::Rgba { pixels, .. }, ..)) = &frames.shown else {
+            panic!("no frame");
+        };
+        assert_eq!(&pixels[..], &[0, 0, 255, 255]);
+    }
 
     #[test]
     fn a_selection_is_quoted_line_by_line() {

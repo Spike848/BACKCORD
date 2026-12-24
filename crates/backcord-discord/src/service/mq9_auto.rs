@@ -24,6 +24,7 @@ use tokio::sync::Notify;
 
 use crate::api::Api;
 use crate::event::Event;
+use crate::mr4_rest::{MESSAGE_LIMIT, split};
 
 /// Giveaway Joiner's settings: whether it enters, and the servers it
 /// watches. With none it tells of those of every server and enters none:
@@ -305,8 +306,10 @@ fn webhook_name(name: &str) -> String {
 
 /// What a bridge posts for `data`, a message: its text and its files'
 /// links, its rich embeds, with its author's name and avatar; none for a
-/// message with nothing of these.
-pub fn bridged(data: &Value) -> Option<Value> {
+/// message with nothing of these. More than one post, in order, only when
+/// the text and links are longer than a webhook's message may be: cut
+/// short, the links at the end were lost.
+pub fn bridged(data: &Value) -> Vec<Value> {
     let author = &data["author"];
     let name = author["global_name"]
         .as_str()
@@ -321,7 +324,7 @@ pub fn bridged(data: &Value) -> Option<Value> {
             content.push_str(url);
         }
     }
-    let content: String = content.chars().take(2000).collect();
+    let mut parts = split(&content, MESSAGE_LIMIT);
     let embeds: Vec<Value> = data["embeds"]
         .as_array()
         .into_iter()
@@ -330,23 +333,33 @@ pub fn bridged(data: &Value) -> Option<Value> {
         .take(10)
         .cloned()
         .collect();
-    if content.trim().is_empty() && embeds.is_empty() {
-        return None;
+    if parts.is_empty() && !embeds.is_empty() {
+        parts.push(String::new());
     }
-    let mut body = json!({
-        "username": webhook_name(name),
-        "allowed_mentions": {"parse": []},
-    });
-    if !content.trim().is_empty() {
-        body["content"] = json!(content);
+    let avatar = avatar_url(author);
+    let mut bodies: Vec<Value> = parts
+        .into_iter()
+        .map(|part| {
+            let mut body = json!({
+                "username": webhook_name(name),
+                "allowed_mentions": {"parse": []},
+            });
+            if !part.is_empty() {
+                body["content"] = json!(part);
+            }
+            if let Some(avatar) = &avatar {
+                body["avatar_url"] = json!(avatar);
+            }
+            body
+        })
+        .collect();
+    // Under the whole text, as in the message.
+    if !embeds.is_empty()
+        && let Some(last) = bodies.last_mut()
+    {
+        last["embeds"] = json!(embeds);
     }
-    if !embeds.is_empty() {
-        body["embeds"] = json!(embeds);
-    }
-    if let Some(avatar) = avatar_url(author) {
-        body["avatar_url"] = json!(avatar);
-    }
-    Some(body)
+    bodies
 }
 
 /// What to do about a message, as `config` says: `me` is this account,
@@ -378,12 +391,10 @@ pub(crate) fn decide(
         if bridged_here || !bridge.sources.iter().any(|source| source == channel) {
             continue;
         }
-        if let Some(body) = bridged(data) {
-            acts.push(Act::Post {
-                webhook: bridge.webhook.clone(),
-                body,
-            });
-        }
+        acts.extend(bridged(data).into_iter().map(|body| Act::Post {
+            webhook: bridge.webhook.clone(),
+            body,
+        }));
     }
     // Giveaway Joiner.
     if let Some(giveaways) = &config.giveaways
@@ -469,7 +480,21 @@ pub(super) fn note(me: &str, session: Option<&str>, event: &Event, data: &Value)
 /// Does what waits, and Soften Messages' rewriting, for as long as the
 /// service runs.
 pub(super) async fn run(api: Arc<Api>) {
+    begin(&api.login());
     tokio::join!(acts(api.clone()), posts(), rewrites(api));
+}
+
+/// The service starts with `login`. After another one, the giveaways left
+/// aren't this account's to enter, and those the other entered are. Channel
+/// Bridge's posts still go: they need no account.
+fn begin(login: &str) {
+    static LAST: Mutex<Option<String>> = Mutex::new(None);
+    let login = crate::token::fingerprint(login);
+    let last = lock(&LAST).replace(login.clone());
+    if last.is_some_and(|last| last != login) {
+        lock(&QUEUE).retain(|act| matches!(act, Act::Post { .. }));
+        *lock(&ENTERED) = None;
+    }
 }
 
 async fn acts(api: Arc<Api>) {
@@ -903,6 +928,31 @@ mod tests {
     }
 
     #[test]
+    fn the_giveaways_left_arent_entered_as_the_next_account() {
+        begin("one");
+        lock(&QUEUE).extend([
+            Act::React {
+                channel: "20".into(),
+                message: "500".into(),
+            },
+            Act::Post {
+                webhook: "hook".into(),
+                body: json!({}),
+            },
+        ]);
+        *lock(&ENTERED) = Some(HashSet::from(["500".to_owned()]));
+        // Connected again, the same account goes on.
+        begin("one");
+        assert_eq!(lock(&QUEUE).len(), 2);
+        assert!(lock(&ENTERED).is_some());
+        begin("two");
+        let left = std::mem::take(&mut *lock(&QUEUE));
+        assert_eq!(left.len(), 1, "the bridge's post still goes");
+        assert!(matches!(left.front(), Some(Act::Post { .. })));
+        assert!(lock(&ENTERED).is_none());
+    }
+
+    #[test]
     fn a_rewrite_cut_short_or_never_taken_up_lets_another_start() {
         let job = || Rewrite {
             channel: "20".into(),
@@ -1032,6 +1082,36 @@ mod tests {
             assert_eq!(asked(unread), 1000, "{unread}");
         }
         assert_eq!(retry_after(&reqwest::header::HeaderMap::new()).as_secs(), 1);
+    }
+
+    #[test]
+    fn a_long_bridged_message_keeps_its_links() {
+        let text = "a".repeat(1990);
+        let url = "https://cdn.discordapp.com/attachments/1/2/a.png";
+        let mut message = json!({
+            "content": text,
+            "author": {"id": "5", "username": "ann"},
+            "attachments": [{"url": url}],
+            "embeds": [{"type": "rich", "title": "News"}],
+        });
+        let bodies = bridged(&message);
+        assert_eq!(bodies.len(), 2, "{bodies:?}");
+        assert_eq!(bodies[0]["content"], json!(text));
+        assert!(bodies[0].get("embeds").is_none());
+        assert_eq!(bodies[1]["content"], url);
+        assert_eq!(bodies[1]["embeds"][0]["title"], "News");
+        for body in &bodies {
+            assert_eq!(body["username"], "ann");
+            assert_eq!(body["allowed_mentions"]["parse"], json!([]));
+        }
+        // Embeds alone are one post; nothing at all is none.
+        message["content"] = json!("");
+        message["attachments"] = json!([]);
+        let bodies = bridged(&message);
+        assert_eq!(bodies.len(), 1);
+        assert!(bodies[0].get("content").is_none());
+        message["embeds"] = json!([]);
+        assert!(bridged(&message).is_empty());
     }
 
     #[test]

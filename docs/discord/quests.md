@@ -94,7 +94,8 @@ is the page's. It doesn't show while the page is open, in a window under
   jump ahead, a faster speed or a seek adds nothing. Every 10 s watched, at
   the target, and when paused, ended or stopped, the furthest second goes to
   `POST /quests/{id}/video-progress` as `{timestamp}`, as Discord's client
-  does. It starts from the progress Discord already has.
+  does. One Discord didn't take goes again when the video next pauses, ends
+  or stops. It starts from the progress Discord already has.
 - **PLAY_ON_DESKTOP and STREAM_ON_DESKTOP.** Discord counts these from
   `POST /quests/{id}/heartbeat` (`application_id`, or `stream_key` for a
   Go Live stream; `terminal` for the last), adding the time since the last

@@ -489,6 +489,8 @@ pub enum Event {
     /// The name typed for the DM folder being renamed, and Enter.
     FolderName(String),
     FolderRenamed,
+    /// Escape in its field, which leaves the name as it was.
+    FolderNameLeft,
 }
 
 /// Collapse All Categories, from a category's menu: every category of the
@@ -521,6 +523,18 @@ pub fn collapse_all(app: &mut App, category: &str) {
 
 /// What's done in the sidebar.
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
+    // Going somewhere ends the naming of a folder or a category.
+    if matches!(
+        event,
+        Event::Select(_)
+            | Event::Open(_)
+            | Event::Friends
+            | Event::Requests
+            | Event::Shop
+            | Event::Apps
+    ) {
+        folders::keep_name(app);
+    }
     if let Some(task) = favorites::update(app, &event) {
         return task;
     }
@@ -766,7 +780,10 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::CreateIn(category) => {
             return crate::place_menus::choose_place(app, category, MenuChoice::CreateChannel);
         }
-        Event::ToggleFolder(_) | Event::FolderName(_) | Event::FolderRenamed => {}
+        Event::ToggleFolder(_)
+        | Event::FolderName(_)
+        | Event::FolderRenamed
+        | Event::FolderNameLeft => {}
     }
     app.sync()
 }

@@ -223,13 +223,13 @@ impl<'a> Page<'a> {
             backcord_iced_kit::i18n::tr("BACKCORD becomes portable from its next start.")
         } else {
             backcord_iced_kit::i18n::tr(
-                "Keep BACKCORD's data in a BACKCORD-data folder beside the program instead of AppData, to carry it on a USB stick. Your settings are copied there and work from the next start; logins stay in Windows' credential store, so on another PC you sign in again.",
+                "Keep BACKCORD's data in a BACKCORD-data folder beside the program instead of AppData, to carry it on a USB stick. Your settings are copied there and BACKCORD restarts to use them; logins stay in Windows' credential store, so on another PC you sign in again.",
             )
         };
         let make = (portable.is_none()).then(|| {
             action(
                 theme,
-                backcord_iced_kit::i18n::tr("Make Portable"),
+                backcord_iced_kit::i18n::tr("Make Portable and Restart"),
                 Kind::Plain,
                 Some(Message::Settings(Event::Pref(Pref::MakePortable))),
             )

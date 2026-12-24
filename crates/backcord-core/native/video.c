@@ -74,7 +74,8 @@ struct backcord_hevc_planes {
 struct backcord_hevc *backcord_hevc_open(const unsigned char *extradata, int size,
                                          unsigned threads);
 int backcord_hevc_send(struct backcord_hevc *decoder, const unsigned char *data, size_t size,
-                       int64_t pts);
+                       int64_t pts, int hidden, const unsigned char *extradata,
+                       size_t extradata_size);
 int backcord_hevc_receive(struct backcord_hevc *decoder, struct backcord_hevc_planes *planes);
 void backcord_hevc_flush(struct backcord_hevc *decoder);
 void backcord_hevc_free(struct backcord_hevc *decoder);
@@ -92,6 +93,13 @@ enum { MAX_SIDE = 8192 };
 #define MOST_VP9_BYTES ((size_t)2 << 30)
 /* The pictures a VP9 decoder may hold: as many as libvpx's own list. */
 enum { VP9_PICTURES = 16 };
+
+/* What `m.offset` says of an AV1 packet whose picture stays hidden; dav1d
+ * hands it on to the picture, and leaves it -1 for the others. */
+enum { DAV1D_HIDDEN = 1 };
+/* The most hidden pictures and damaged frames passed over before the next
+ * packet: past any dav1d holds back. */
+enum { DAV1D_TURNS = 64 };
 
 /* The memory a VP9 decoder's pictures are in, kept and used again as libvpx
  * would its own, so a file can't claim more than MOST_VP9_BYTES. libvpx asks
@@ -203,6 +211,8 @@ struct backcord_video {
   int vpx_ready;
   vpx_codec_iter_t vpx_iter;
   int64_t vpx_pts;
+  /* The packet's picture is only for others to build on. */
+  int vpx_hidden;
   /* A WebM's transparency is a second video, packet by packet alongside the
    * first, whose brightness is the picture's alpha. */
   vpx_codec_iface_t *vpx_codec;
@@ -216,6 +226,9 @@ struct backcord_video {
   Dav1dData dav1d_pending;
   Dav1dPicture dav1d_picture;
   int dav1d_holds;
+  /* A packet was damaged, and a picture came, since the file opened. */
+  int dav1d_damaged;
+  int dav1d_shown;
 #ifdef BACKCORD_HEVC
   struct backcord_hevc *hevc;
 #endif
@@ -674,7 +687,7 @@ static int receive_picture(struct backcord_video *video, int64_t *time_ms) {
     }
     case DECODER_VPX: {
       vpx_image_t *image = vpx_codec_get_frame(&video->vpx, &video->vpx_iter);
-      if (!image) return 0;
+      if (!image || video->vpx_hidden) return 0;
       *planes = (struct planes){
           .width = (int)image->d_w,
           .height = (int)image->d_h,
@@ -754,19 +767,39 @@ static int receive_picture(struct backcord_video *video, int64_t *time_ms) {
       return 1;
     }
     default: {
-      if (video->dav1d_holds) {
-        dav1d_picture_unref(&video->dav1d_picture);
-        video->dav1d_holds = 0;
-      }
-      if (video->dav1d_pending.sz > 0) {
-        int sent = dav1d_send_data(video->dav1d, &video->dav1d_pending);
-        if (sent < 0 && sent != DAV1D_ERR(EAGAIN)) return FAILED;
-      }
       Dav1dPicture *picture = &video->dav1d_picture;
-      int got = dav1d_get_picture(video->dav1d, picture);
-      if (got == DAV1D_ERR(EAGAIN)) return 0;
-      if (got < 0) return FAILED;
-      video->dav1d_holds = 1;
+      for (int turn = 0;; turn++) {
+        if (video->dav1d_holds) {
+          dav1d_picture_unref(picture);
+          video->dav1d_holds = 0;
+        }
+        if (turn == DAV1D_TURNS) {
+          dav1d_data_unref(&video->dav1d_pending);
+          return 0;
+        }
+        if (video->dav1d_pending.sz > 0) {
+          int sent = dav1d_send_data(video->dav1d, &video->dav1d_pending);
+          if (sent < 0 && sent != DAV1D_ERR(EAGAIN)) {
+            /* A damaged packet is skipped; dav1d leaves it to be let go of. */
+            dav1d_data_unref(&video->dav1d_pending);
+            if (sent != DAV1D_ERR(EINVAL)) return FAILED;
+            video->dav1d_damaged = 1;
+          }
+        }
+        int got = dav1d_get_picture(video->dav1d, picture);
+        if (got == DAV1D_ERR(EAGAIN)) {
+          /* A file with nothing but damage can't play, rather than ending. */
+          return video->sent_all && video->dav1d_damaged && !video->dav1d_shown ? FAILED : 0;
+        }
+        if (got == DAV1D_ERR(EINVAL)) {
+          video->dav1d_damaged = 1;
+          continue;
+        }
+        if (got < 0) return FAILED;
+        video->dav1d_holds = 1;
+        if (picture->m.offset != DAV1D_HIDDEN) break;
+      }
+      video->dav1d_shown = 1;
       const Dav1dSequenceHeader *sequence = picture->seq_hdr;
       *planes = (struct planes){
           .width = picture->p.w,
@@ -907,7 +940,7 @@ static int feed(struct backcord_video *video) {
     video->sent_all = 1;
     if (video->decoder == DECODER_AVCODEC) avcodec_send_packet(video->context, NULL);
 #ifdef BACKCORD_HEVC
-    if (video->decoder == DECODER_HEVC) backcord_hevc_send(video->hevc, NULL, 0, 0);
+    if (video->decoder == DECODER_HEVC) backcord_hevc_send(video->hevc, NULL, 0, 0, 0, NULL, 0);
 #endif
     if (video->decoder == DECODER_CARD &&
         video->cards->send(video->card, NULL, 0, 0, 0, 0, 0) < 0) {
@@ -933,16 +966,24 @@ static int feed(struct backcord_video *video) {
       }
       video->vpx_iter = NULL;
       video->vpx_pts = packet->pts;
+      video->vpx_hidden = (packet->flags & AV_PKT_FLAG_DISCARD) != 0;
       vpx_codec_decode(&video->vpx, packet->data, (unsigned)packet->size, NULL, 0);
       feed_alpha(video, packet);
       break;
 #ifdef BACKCORD_HEVC
-    case DECODER_HEVC:
+    case DECODER_HEVC: {
+      /* Joined clips, each with parameters of its own. */
+      size_t changed = 0;
+      const uint8_t *extradata =
+          av_packet_get_side_data(packet, AV_PKT_DATA_NEW_EXTRADATA, &changed);
       if (packet->size > 0 &&
-          backcord_hevc_send(video->hevc, packet->data, (size_t)packet->size, packet->pts) < 0) {
+          backcord_hevc_send(video->hevc, packet->data, (size_t)packet->size, packet->pts,
+                             (packet->flags & AV_PKT_FLAG_DISCARD) != 0, extradata,
+                             changed) < 0) {
         result = FAILED;
       }
       break;
+    }
 #endif
     case DECODER_CARD: {
       if (packet->size <= 0) break;
@@ -978,6 +1019,7 @@ static int feed(struct backcord_video *video) {
       }
       memcpy(data, packet->data, (size_t)packet->size);
       video->dav1d_pending.m.timestamp = packet->pts;
+      if (packet->flags & AV_PKT_FLAG_DISCARD) video->dav1d_pending.m.offset = DAV1D_HIDDEN;
       break;
     }
   }

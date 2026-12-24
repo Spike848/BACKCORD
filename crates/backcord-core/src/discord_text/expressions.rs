@@ -68,6 +68,18 @@ static CHANGES: Turns = Turns::new();
 const TOO_MANY_EMOJI: [u64; 2] = [30008, 30018];
 const TOO_BIG: u64 = 50045;
 
+/// What a copied emoji's or sticker's picture is, by its address: a moving
+/// emoji comes as an animated WebP, not a GIF as a moving sticker does.
+fn copied_mime(item: &crate::application::Copyable) -> &'static str {
+    if item.url.contains(".webp") {
+        "image/webp"
+    } else if item.animated {
+        "image/gif"
+    } else {
+        "image/png"
+    }
+}
+
 /// Adds emoji and stickers seen in messages to a server, one at a time,
 /// answering with [`Event::ExpressionsCopied`].
 fn copy_expressions(
@@ -99,13 +111,7 @@ fn copy_expressions(
             };
             let result = async {
                 let data = discord.download(&item.url, limit).await?;
-                let mime = if item.animated {
-                    "image/gif"
-                } else if item.url.contains(".webp") {
-                    "image/webp"
-                } else {
-                    "image/png"
-                };
+                let mime = copied_mime(item);
                 if item.sticker {
                     let file = if item.animated {
                         "sticker.gif"
@@ -449,16 +455,23 @@ pub(super) fn read_emoji(path: &Path) -> Result<PickedPicture, String> {
             )
         })
         .ok_or_else(not_a_picture)?;
-    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(&data), format);
-    reader.limits(crate::decode_limits::sent());
-    let decoded = reader.decode().map_err(|error| {
+    let moving =
+        emoji_studio::moves(&data, format).then(|| (Arc::<[u8]>::from(data.as_slice()), format));
+    let limits = crate::decode_limits::sent();
+    let decoded = if moving.is_some() {
+        // As the file has it, like the frames cut when it's sent.
+        let mut reader = image::ImageReader::with_format(std::io::Cursor::new(&data), format);
+        reader.limits(limits);
+        reader.decode()
+    } else {
+        crate::still::upright(&data, limits)
+    }
+    .map_err(|error| {
         tracing::info!(%error, "could not decode an emoji");
         not_a_picture()
     })?;
     let work = emoji_studio::working_copy(&decoded);
     drop(decoded);
-    let moving =
-        emoji_studio::moves(&data, format).then(|| (Arc::<[u8]>::from(data.as_slice()), format));
     let source = EmojiSource::new(work, moving);
     let first = source.cut(&Framing::default());
     let (mime, file): (&'static str, Arc<[u8]>) = match &source.file {
@@ -537,9 +550,7 @@ pub(super) fn read_sticker(path: &Path) -> Result<PickedPicture, String> {
             )
         })
         .ok_or_else(unsupported)?;
-    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(&data), format);
-    reader.limits(crate::decode_limits::sent());
-    let decoded = reader.decode().map_err(|error| {
+    let decoded = crate::still::upright(&data, crate::decode_limits::sent()).map_err(|error| {
         tracing::info!(%error, "could not decode a sticker");
         "Invalid sticker file".to_owned()
     })?;
@@ -570,7 +581,7 @@ pub(super) fn read_sticker(path: &Path) -> Result<PickedPicture, String> {
         });
     }
     drop(data);
-    let fitted = decoded.resize(STICKER, STICKER, FilterType::Lanczos3);
+    let fitted = emoji_studio::fitted(&decoded, STICKER, FilterType::Lanczos3);
     drop(decoded);
     let mut file = std::io::Cursor::new(Vec::new());
     fitted
@@ -750,6 +761,24 @@ mod tests {
     }
 
     #[test]
+    fn a_copied_picture_is_sent_as_what_it_is() {
+        let copied = |url: String, sticker, animated| {
+            copied_mime(&crate::application::Copyable {
+                name: "wave".into(),
+                picture: url.clone(),
+                url,
+                sticker,
+                animated,
+            })
+        };
+        let emoji = |animated| backcord_discord::ready::custom_emoji("7", animated, 128);
+        assert_eq!(copied(emoji(true), false, true), "image/webp");
+        assert_eq!(copied(emoji(false), false, false), "image/png");
+        let gif = "https://media.discordapp.net/stickers/7.gif?size=320";
+        assert_eq!(copied(gif.into(), true, true), "image/gif");
+    }
+
+    #[test]
     fn a_sound_file_is_read_as_discord_takes_it() {
         let dir = std::env::temp_dir().join(format!("backcord-sound-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -766,6 +795,21 @@ mod tests {
         let large = vec![0xff; 512 * 1024 + 1];
         assert!(read_sound(&write("d.mp3", &large)).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_phone_photo_makes_an_upright_emoji_and_sticker() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.jpg");
+        std::fs::write(&path, crate::still::tests::phone_photo()).unwrap();
+        for made in [read_emoji(&path).unwrap(), read_sticker(&path).unwrap()] {
+            let sent = image::load_from_memory(&made.data).unwrap().into_rgb8();
+            let (width, height) = sent.dimensions();
+            let top = sent.get_pixel(width / 2, height / 8);
+            let bottom = sent.get_pixel(width / 2, height - 1 - height / 8);
+            assert!(top[0] > 200 && top[2] < 60, "{top:?}");
+            assert!(bottom[2] > 200 && bottom[0] < 60, "{bottom:?}");
+        }
     }
 
     #[test]

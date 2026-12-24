@@ -152,3 +152,23 @@ fn a_card_at_the_pointer_opens_below_it_while_it_fits() {
     let card = ui.find("card").expect("the card");
     assert_eq!(card.visible_bounds().expect("shown").y, 90.0);
 }
+
+#[test]
+fn a_card_that_fits_neither_below_nor_above_a_pointer_at_the_edge_opens_beside_it() {
+    use crate::widgets::{Anchor, Place};
+    // 150 px tall in a 200 px window, the pointer half way down: under it,
+    // the release of the press that opened a menu could choose a row.
+    for at in [280.0, 298.0] {
+        let card: iced::widget::Container<'_, Message> =
+            container(text("card")).width(200).height(150);
+        let place = Place::new(card, Point::new(at, 100.0), 8.0).anchor(Anchor::Pointer);
+        let mut ui = Simulator::with_size(Settings::default(), Size::new(300.0, 200.0), place);
+        let card = ui.find("card").expect("the card");
+        let left = card.visible_bounds().expect("shown").x;
+        assert!(left + 200.0 < at, "clear of the pointer at {at}: {left}");
+        assert!(
+            left >= 8.0 && left + 200.0 <= 292.0,
+            "inside the window: {left}"
+        );
+    }
+}

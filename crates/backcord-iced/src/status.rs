@@ -1547,7 +1547,7 @@ pub(crate) fn account_folder(root: &std::path::Path, id: &str) -> std::path::Pat
 /// Call (`mr1.rs`) opens one too.
 pub(crate) fn open_window(root: &std::path::Path, id: &str) -> std::io::Result<()> {
     let folder = account_folder(root, id);
-    let started = std::env::current_exe().and_then(|program| {
+    let started = backcord_core::program_path().and_then(|program| {
         tracing::info!(program = %program.display(), folder = %folder.display(), "opening an account in another window");
         std::process::Command::new(program)
             .arg("--data-dir")

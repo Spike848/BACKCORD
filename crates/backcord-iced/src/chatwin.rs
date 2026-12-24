@@ -28,7 +28,10 @@ use std::{
     time::Duration,
 };
 
-use backcord_core::{application::Action, backcord_discord::kept_file};
+use backcord_core::{
+    application::{Action, DiscordLink},
+    backcord_discord::{kept_file, service::REFUSED_LOGIN},
+};
 use iced::{Size, Task, window};
 use serde::{Deserialize, Serialize};
 
@@ -70,6 +73,8 @@ pub enum Event {
     ParentGone,
     /// A chat window: the main window is on another account now.
     Close,
+    /// A chat window: its account was signed out, or Discord ended its login.
+    Ended,
     /// A chat window's Stay on Top, or Remove From Top.
     OnTop(bool),
     /// A chat window: App Lock locked the main window, with its settings as
@@ -173,10 +178,22 @@ fn close_others(app: &App) {
             account.replace(user.clone())
         }
     });
-    if before.is_none() {
-        return;
+    if before.is_some() {
+        close_all(app.client.root(), "close");
     }
-    tell_all("close");
+}
+
+/// The main window's account was signed out: its chat windows close, and
+/// keep nothing more of it.
+pub fn signed_out(root: &Path) {
+    if !is_child() {
+        close_all(root, "ended");
+    }
+}
+
+/// Ends the chat windows, told `why`, and forgets they were open.
+fn close_all(root: &Path, why: &str) {
+    tell_all(why);
     let windows = WINDOWS.with_borrow_mut(std::mem::take);
     for (child, pipe) in windows.into_values().filter_map(|open| open.process) {
         // Its pipe closed, it ends whether or not it read that. Waited for,
@@ -193,7 +210,7 @@ fn close_others(app: &App) {
             tracing::warn!(%error, "a chat window's end isn't waited for");
         }
     }
-    update_kept(app.client.root(), |kept| kept.open.clear());
+    update_kept(root, |kept| kept.open.clear());
 }
 
 /// What a line from the main window asks of a chat window.
@@ -203,6 +220,7 @@ fn told_line(line: &str) -> Option<Event> {
         "front" => Some(Event::Front),
         "unlock" => Some(Event::Unlock),
         "close" => Some(Event::Close),
+        "ended" => Some(Event::Ended),
         word @ ("lock" | "idle") => Some(Event::Lock {
             idle: word == "idle",
             after: words.next()?.parse().ok()?,
@@ -217,6 +235,8 @@ fn told_line(line: &str) -> Option<Event> {
 struct Own {
     /// Its conversation was opened.
     shown: bool,
+    /// Its login ended, so it closes.
+    ended: bool,
     on_top: bool,
     /// The place last kept.
     place: Option<Place>,
@@ -529,7 +549,10 @@ fn open_window(root: &Path, room: &str, preview: bool) -> std::io::Result<()> {
 #[cfg(not(test))]
 fn spawn(root: &Path, room: &str, preview: bool) -> std::io::Result<Open> {
     use std::process::{Command, Stdio};
-    let program = std::env::current_exe()?;
+    // The version that's running, though an upgrade replaced its file: the
+    // two talk over the pipes and share the folder.
+    let program =
+        backcord_core::stream_worker::running_backcord().map_err(std::io::Error::other)?;
     tracing::info!(room, "opening a chat window");
     let mut command = Command::new(program);
     if preview {
@@ -652,6 +675,16 @@ pub fn sync(app: &App) -> Task<Message> {
     let state = app.client.state();
     let ready = crate::signin::workspace(app) && (state.preview || state.discord_online);
     if is_child() {
+        // Discord ended its login: signed out in the main window, or a new
+        // password there. It can't connect again, and the sign-in is the
+        // main window's.
+        let refused = matches!(
+            &state.discord_link,
+            Some(DiscordLink::Failed(note)) if note == REFUSED_LOGIN
+        );
+        if refused && !OWN.with_borrow_mut(|own| std::mem::replace(&mut own.ended, true)) {
+            return Task::done(Message::ChatWin(Event::Ended));
+        }
         if ready
             && app.shell.window.is_some()
             && !OWN.with_borrow_mut(|own| std::mem::replace(&mut own.shown, true))
@@ -701,6 +734,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             tracing::info!("the main window is on another account; this chat window closes");
             app.quit()
         }
+        Event::Ended if is_child() => {
+            tracing::info!("this chat window's login ended; it closes");
+            // The tests' threads share the files' state.
+            if !cfg!(test) {
+                backcord_core::backcord_discord::cache::let_go();
+            }
+            app.quit()
+        }
         Event::Lock { idle, after, hash } if is_child() => {
             // This window's settings are those of when it opened.
             let prefs = &mut app.layout.prefs;
@@ -715,9 +756,12 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             crate::app_lock::update(app, event)
         }
         Event::Unlock if is_child() => crate::app_lock::open(app),
-        Event::Front | Event::ParentGone | Event::Close | Event::Lock { .. } | Event::Unlock => {
-            Task::none()
-        }
+        Event::Front
+        | Event::ParentGone
+        | Event::Close
+        | Event::Ended
+        | Event::Lock { .. }
+        | Event::Unlock => Task::none(),
         Event::OnTop(on_top) => {
             if !is_child() {
                 return Task::none();
@@ -951,6 +995,7 @@ mod tests {
         assert!(matches!(told_line("front\r"), Some(Event::Front)));
         assert!(matches!(told_line("unlock"), Some(Event::Unlock)));
         assert!(matches!(told_line("close"), Some(Event::Close)));
+        assert!(matches!(told_line("ended"), Some(Event::Ended)));
         assert!(matches!(
             told_line("idle 2 a$b"),
             Some(Event::Lock { idle: true, after: 2, hash }) if hash == "a$b"

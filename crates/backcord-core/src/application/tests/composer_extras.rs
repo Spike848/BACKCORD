@@ -139,6 +139,56 @@ fn an_edit_adds_files_after_those_it_keeps() {
     let _ = std::fs::remove_dir_all(folder);
 }
 
+/// A link's picture counted as a file of the message's, so emptying the text
+/// sent an edit Discord refuses, and took a place from the files added.
+#[test]
+fn a_links_picture_is_no_file_of_an_edited_message() {
+    let mut app = discord_channel();
+    let pictures = vec![
+        crate::chat::Attachment {
+            name: "link.png".into(),
+            ..Default::default()
+        };
+        crate::chat::MAX_FILES
+    ];
+    let mut own = message("d:6", true);
+    own.attachments = pictures;
+    app.state.messages = Arc::new(timeline(vec![own]));
+
+    let file = std::env::temp_dir().join(format!("backcord-link-edit-{}.txt", std::process::id()));
+    std::fs::write(&file, "more").unwrap();
+    app.dispatch(Action::Edit("d:6".into()));
+    app.dispatch(Action::AddEditFiles(vec![file.clone()]));
+    let _ = std::fs::remove_file(file);
+    assert_eq!(app.state.edit().expect("editing").added.len(), 1);
+    app.dispatch(Action::RemoveEditAdded(0));
+
+    app.dispatch(Action::SetEditText(String::new()));
+    assert!(app.dispatch(Action::SaveEdit).is_empty(), "nothing is sent");
+    assert_eq!(app.state.confirm_delete.as_deref(), Some("d:6"));
+}
+
+/// A sticker isn't among a message's own files, so emptying the text beside
+/// one asked to delete the message, sticker and all.
+#[test]
+fn emptying_the_text_beside_a_sticker_keeps_the_message() {
+    let mut app = discord_channel();
+    let mut own = message("d:6", true);
+    own.attachments = vec![crate::chat::Attachment {
+        name: "Wave".into(),
+        placement: crate::chat::Placement::Sticker,
+        ..Default::default()
+    }];
+    app.state.messages = Arc::new(timeline(vec![own]));
+    app.dispatch(Action::Edit("d:6".into()));
+    app.dispatch(Action::SetEditText(String::new()));
+    assert!(matches!(
+        app.dispatch(Action::SaveEdit).as_slice(),
+        [Effect::Backend(Command::Edit { item, body, .. })] if item == "d:6" && body.is_empty()
+    ));
+    assert!(app.state.confirm_delete.is_none());
+}
+
 #[test]
 fn a_scheduled_message_waits_for_its_time_then_goes() {
     let mut app = discord_channel();

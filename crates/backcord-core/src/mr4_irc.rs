@@ -36,6 +36,8 @@ pub const DEFAULT_PORT: u16 = 6667;
 pub const DEFAULT_HISTORY: usize = 20;
 /// The server's name in its replies.
 const SERVER: &str = "backcord";
+/// How long until Discord is asked again who this account is.
+const RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 /// The most bytes of text in one IRC line, leaving room for its prefix.
 const LINE_TEXT: usize = 400;
 /// The most read of a client's line, so one that never ends one can't fill
@@ -640,8 +642,6 @@ struct Shared {
     listed: AtomicBool,
     /// This account's id.
     me: String,
-    /// Messages the bridge sent, so their echo isn't shown again.
-    sent: Mutex<VecDeque<String>>,
 }
 
 /// Runs the bridge until dropped: listens, and serves each client.
@@ -657,17 +657,21 @@ pub async fn serve(config: Config) {
             return;
         }
     };
+    // Before it listens: a client let in now would wait for nobody.
+    let Some(me) = mr4_rest::until_answered(
+        RETRY,
+        |error| set_status(format!("Discord didn't answer: {error}")),
+        || api.current_user(),
+    )
+    .await
+    else {
+        return;
+    };
+    let me = me["id"].as_str().unwrap_or_default().to_owned();
     let listener = match TcpListener::bind(("127.0.0.1", config.port)).await {
         Ok(listener) => listener,
         Err(error) => {
             set_status(format!("Port {} isn't free: {error}", config.port));
-            return;
-        }
-    };
-    let me = match api.current_user().await {
-        Ok(me) => me["id"].as_str().unwrap_or_default().to_owned(),
-        Err(error) => {
-            set_status(format!("Discord didn't answer: {error:#}"));
             return;
         }
     };
@@ -677,7 +681,6 @@ pub async fn serve(config: Config) {
         directory: tokio::sync::Mutex::new(Directory::default()),
         listed: AtomicBool::new(false),
         me,
-        sent: Mutex::new(VecDeque::new()),
     });
     if let Err(error) = shared.load_lists().await {
         tracing::warn!(error = %format!("{error:#}"), "IRC Bridge: could not list servers and DMs");
@@ -814,24 +817,6 @@ impl Shared {
             }
         }
     }
-
-    fn sent_by_bridge(&self, id: &str) -> bool {
-        self.sent
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .contains(&id.to_owned())
-    }
-
-    fn note_sent(&self, id: &str) {
-        let mut sent = self
-            .sent
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        sent.push_back(id.to_owned());
-        while sent.len() > 200 {
-            sent.pop_front();
-        }
-    }
 }
 
 /// An author's nick.
@@ -863,6 +848,9 @@ struct Client {
     session: Session,
     writer: tokio::net::tcp::OwnedWriteHalf,
     shared: Arc<Shared>,
+    /// Messages this client sent, so their echo isn't shown to it again;
+    /// the other clients see them.
+    sent: VecDeque<String>,
 }
 
 /// A client counted while it's served, also when the bridge stops first.
@@ -890,6 +878,7 @@ async fn client(stream: TcpStream, shared: Arc<Shared>) {
         session: Session::new(&shared.config.password),
         writer,
         shared,
+        sent: VecDeque::new(),
     };
     loop {
         tokio::select! {
@@ -918,6 +907,13 @@ async fn client(stream: TcpStream, shared: Arc<Shared>) {
 }
 
 impl Client {
+    fn note_sent(&mut self, id: &str) {
+        self.sent.push_back(id.to_owned());
+        while self.sent.len() > 200 {
+            self.sent.pop_front();
+        }
+    }
+
     async fn send(&mut self, lines: &[String]) -> bool {
         for line in lines {
             if self.writer.write_all(line.as_bytes()).await.is_err()
@@ -986,7 +982,7 @@ impl Client {
         lines
     }
 
-    async fn say(&self, target: &str, text: &str) -> Vec<String> {
+    async fn say(&mut self, target: &str, text: &str) -> Vec<String> {
         let channel = if target.starts_with('#') {
             self.shared.resolve(target).await.map(|place| place.id)
         } else {
@@ -1013,7 +1009,7 @@ impl Client {
             Ok(sent) => {
                 for message in &sent {
                     if let Some(id) = message["id"].as_str() {
-                        self.shared.note_sent(id);
+                        self.note_sent(id);
                     }
                 }
                 Vec::new()
@@ -1111,12 +1107,15 @@ impl Client {
             return true;
         };
         let lines = match event.name {
+            // Discord also sends a whole MESSAGE_UPDATE for a link's embed
+            // or a pin, which aren't edits: an edit has its time.
+            "MESSAGE_UPDATE" if !data["edited_timestamp"].is_string() => Vec::new(),
             "MESSAGE_CREATE" | "MESSAGE_UPDATE" => {
                 if data["author"].is_null() || data["content"].is_null() {
                     return true;
                 }
                 let id = data["id"].as_str().unwrap_or_default();
-                if self.shared.sent_by_bridge(id) {
+                if self.sent.iter().any(|sent| sent == id) {
                     return true;
                 }
                 let mine = data["author"]["id"].as_str() == Some(self.shared.me.as_str());
@@ -1376,6 +1375,82 @@ mod tests {
         assert_eq!(directory.dm_of_nick("bob_x_6789"), Some("56789"));
         let group = json!({"id": "50", "type": 3, "name": "Friends"});
         assert_eq!(directory.add_dm(&group).as_deref(), Some("#dm.friends"));
+    }
+
+    /// A client in #home.general, and its program's end of the connection.
+    async fn joined_client(shared: &Arc<Shared>) -> (Client, TcpStream) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bound");
+        let address = listener.local_addr().expect("an address");
+        let program = TcpStream::connect(address).await.expect("connected");
+        let (stream, _) = listener.accept().await.expect("accepted");
+        let (mut session, _) = registered("secret");
+        session.joined.insert("#home.general".to_owned());
+        let client = Client {
+            session,
+            writer: stream.into_split().1,
+            shared: shared.clone(),
+            sent: VecDeque::new(),
+        };
+        (client, program)
+    }
+
+    /// What a client's program was sent, once the client is gone.
+    async fn shown(client: Client, mut program: TcpStream) -> String {
+        drop(client);
+        let mut text = String::new();
+        program.read_to_string(&mut text).await.expect("read");
+        text
+    }
+
+    #[tokio::test]
+    async fn clients_see_each_others_messages_and_only_real_edits() {
+        let mut directory = Directory::default();
+        directory.add_guild("10", "Home");
+        let channel = json!({"id": "20", "guild_id": "10", "type": 0, "name": "general"});
+        assert_eq!(
+            directory.add_channel(&channel).as_deref(),
+            Some("#home.general")
+        );
+        let shared = Arc::new(Shared {
+            api: Api::new("a-token".to_owned()).expect("an API"),
+            config: Config::of("", "", ""),
+            directory: tokio::sync::Mutex::new(directory),
+            listed: AtomicBool::new(true),
+            me: "8".to_owned(),
+        });
+        let (mut sender, sender_program) = joined_client(&shared).await;
+        let (mut other, other_program) = joined_client(&shared).await;
+        sender.note_sent("1");
+        let event = |name, id: &str, content: &str, edited: Value| mr4_feed::FeedEvent {
+            name,
+            data: Arc::new(json!({
+                "id": id, "channel_id": "20", "guild_id": "10", "content": content,
+                "author": {"id": "8", "username": "ann"}, "attachments": [],
+                "edited_timestamp": edited,
+            })),
+        };
+        for event in [
+            event("MESSAGE_CREATE", "1", "from irc", Value::Null),
+            event("MESSAGE_CREATE", "2", "a link", Value::Null),
+            // Its embed, then a real edit.
+            event("MESSAGE_UPDATE", "2", "a link", Value::Null),
+            event(
+                "MESSAGE_UPDATE",
+                "2",
+                "a better link",
+                json!("2026-12-10T10:00:00+00:00"),
+            ),
+        ] {
+            assert!(sender.heard(&event).await);
+            assert!(other.heard(&event).await);
+        }
+        let start = ":ann!ann@discord PRIVMSG #home.general :";
+        let both = format!("{start}a link\r\n{start}(edited) a better link\r\n");
+        assert_eq!(shown(sender, sender_program).await, both);
+        assert_eq!(
+            shown(other, other_program).await,
+            format!("{start}from irc\r\n{both}")
+        );
     }
 
     #[test]

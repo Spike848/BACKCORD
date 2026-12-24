@@ -5,7 +5,12 @@
 //! beside the lock, which carries the desktop's activation token, or on
 //! Windows a named event. See docs/tray.md.
 
-use std::{fs::File, path::Path, time::Duration};
+use std::{
+    fs::File,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 const LOCK: &str = "instance.lock";
 #[cfg(unix)]
@@ -64,6 +69,15 @@ pub fn claim(root: &Path, alone: bool, background: bool, link: Option<String>) -
 /// handing itself to it.
 pub const RESTARTED: &str = "BACKCORD_RESTARTED";
 
+/// Whether [`RESTARTED`] was set, which `main` takes out of the environment
+/// so no program BACKCORD opens inherits it.
+static WAITS: AtomicBool = AtomicBool::new(false);
+
+/// Notes whether this start is a restart's or an update's.
+pub fn set_restarted(restarted: bool) {
+    WAITS.store(restarted, Ordering::Relaxed);
+}
+
 fn claim_with(root: &Path, alone: bool, background: bool, launch: Launch) -> Start {
     let lock = std::fs::create_dir_all(root).and_then(|()| {
         File::options()
@@ -80,7 +94,7 @@ fn claim_with(root: &Path, alone: bool, background: bool, launch: Launch) -> Sta
         }
     };
     let mut held = lock.try_lock();
-    if std::env::var_os(RESTARTED).is_some() {
+    if WAITS.load(Ordering::Relaxed) {
         // Up to 10 seconds for the BACKCORD before to let go.
         for _ in 0..100 {
             if !matches!(held, Err(std::fs::TryLockError::WouldBlock)) {

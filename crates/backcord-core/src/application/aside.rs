@@ -180,6 +180,24 @@ impl AppState {
             Some("Couldn't send your reply: you can't send messages there now.")
         }
     }
+
+    /// Why a voice message recorded in `room` can't go now; none when it
+    /// can. The window keeps the recording until it can.
+    pub fn voice_message_refusal(&self, room: &str) -> Option<&'static str> {
+        if self.sending.is_some() {
+            Some("Another message is still sending. Send your voice message after it.")
+        } else if !self.can_write_in(room) {
+            Some("Your voice message can't go now. It's kept here to send later.")
+        } else if !self
+            .rooms
+            .iter()
+            .any(|known| known.id == room && known.voice_messages)
+        {
+            Some(Disabled::VOICE_MESSAGES)
+        } else {
+            None
+        }
+    }
 }
 
 impl Application {

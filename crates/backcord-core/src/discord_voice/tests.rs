@@ -105,6 +105,7 @@ fn a_watched_stream_cut_off_keeps_its_tile() {
         user: "2".into(),
         opening: Some(Box::pin(std::future::pending::<Result<StreamServer>>())),
         worker: None,
+        lowered: 0,
         liveness: Liveness::default(),
     };
     watch.interrupted(&mut state);
@@ -148,6 +149,16 @@ fn the_audience_and_the_invited_are_silenced() {
     assert!(silent(&mut snapshot, member(false, Some(1))), "invited");
     assert!(!silent(&mut snapshot, member(false, None)), "a speaker");
     assert!(!silenced(&snapshot, "14", "1"), "elsewhere");
+}
+
+/// A sound Discord refuses after this account deafened doesn't go through
+/// the microphone instead.
+#[test]
+fn no_soundboard_sound_plays_while_deafened() {
+    let mut state = State::default();
+    assert!(plays_sounds(&state));
+    state.deafened = true;
+    assert!(!plays_sounds(&state));
 }
 
 /// A blip of the connection says nothing; one that lasts says the call is

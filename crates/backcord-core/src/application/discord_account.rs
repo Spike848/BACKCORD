@@ -76,6 +76,9 @@ impl Application {
                 Err(error) => {
                     if let Some(editor) = &mut self.state.status_editor {
                         editor.error = Some(error.into());
+                    } else {
+                        // No dialog shows it, as from a Mode.
+                        self.state.notice = Some(error.into());
                     }
                     return vec![];
                 }
@@ -511,20 +514,23 @@ impl Application {
         }
     }
 
-    /// Sends the custom status to Discord from its dialog.
+    /// Sends the custom status to Discord from its dialog, or from a Mode.
     pub(super) fn save_status(&mut self, status: Option<chat::CustomStatus>) -> Vec<Effect> {
-        let Some(editor) = self
-            .state
-            .status_editor
-            .as_mut()
-            .filter(|editor| !editor.saving)
-        else {
+        let from = if let Some(editor) = &mut self.state.status_editor {
+            if editor.saving {
+                return vec![];
+            }
+            editor.saving = true;
+            editor.error = None;
+            chat::StatusFrom::Dialog
+        } else if self.state.discord_user.is_none() || self.state.preview {
+            // A Mode sets it with no dialog open: only an account can.
             return vec![];
+        } else {
+            chat::StatusFrom::Mode
         };
-        editor.saving = true;
-        editor.error = None;
         vec![Effect::Backend(Command::Discord(
-            DiscordCommand::SetCustomStatus(status),
+            DiscordCommand::SetCustomStatus(status, from),
         ))]
     }
 
@@ -1276,6 +1282,10 @@ impl Application {
             return vec![];
         }
         self.remembered = Some(account.clone());
+        // The main window keeps it, for both.
+        if scheduled::chat_window() {
+            return vec![];
+        }
         vec![Effect::Backend(Command::Discord(DiscordCommand::Remember(
             account,
         )))]
@@ -1288,6 +1298,12 @@ impl Application {
             return vec![];
         }
         if to.is_some() && to == self.state.discord_user {
+            return vec![];
+        }
+        // The login is the main window's too, which would stay on the
+        // account left while the next start signs in to the other.
+        if scheduled::chat_window() {
+            self.state.notice = Some("Switch accounts in BACKCORD's main window.".into());
             return vec![];
         }
         let current = self
@@ -1340,8 +1356,15 @@ impl Application {
         if !refused || noted || self.state.preview {
             return None;
         }
-        tracing::warn!("Discord refused the saved login: signing out, to sign in again");
         self.state.discord_link = Some(DiscordLink::Failed(REFUSED_LOGIN.into()));
+        // A chat window only closes (`chatwin::sync` in backcord-iced): the
+        // saved login is the main window's to forget, and by now may be one
+        // it signed in to again.
+        if scheduled::chat_window() {
+            tracing::warn!("Discord refused this chat window's login");
+            return Some(vec![]);
+        }
+        tracing::warn!("Discord refused the saved login: signing out, to sign in again");
         // The account is kept before unlinking, which forgets the saved
         // entries holding the linked login and what each signs in with:
         // after it, the email to type was already gone.
@@ -1510,6 +1533,7 @@ impl Application {
         state.profile_editor = None;
         state.report = None;
         state.app_purchase = None;
+        state.app_purchase_unsure.clear();
         // The inbox, and the channels shown lately, were the old account's.
         state.inbox = Inbox::default();
         state.keyword_hits.retain(|hit| other(&hit.room));

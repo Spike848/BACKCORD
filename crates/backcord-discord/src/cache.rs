@@ -2824,6 +2824,14 @@ fn unlinked() {
     *lock(&LOGIN) = None;
 }
 
+/// Another BACKCORD on this folder signed the login out, or Discord ended
+/// it: this one writes nothing more of it, or its last save would put back
+/// what the other deleted.
+pub fn let_go() {
+    let _swapping = lock(&SWAPPING);
+    unlinked();
+}
+
 fn delete_kept(file: &Path) {
     match std::fs::remove_file(file) {
         Ok(()) => {}
@@ -4099,6 +4107,13 @@ mod tests {
         assert_eq!(back.snapshot.account.unwrap().name, "Alice");
         let bobs = set_aside_folder(&hash("bob")).unwrap();
         assert!(bobs.join("discord-account.json").exists());
+
+        // A login another window signed out: this one keeps nothing more.
+        keep_drafts(&secret("5", "before"));
+        let_go();
+        keep_drafts(&secret("5", "after"));
+        load("token", Some(KEY));
+        assert_eq!(drafts(), secret("5", "before"));
 
         // Forgetting a saved account takes what it left.
         forget_aside(&hash("bob"));

@@ -110,9 +110,11 @@ While people talk in a Discord call, other applications (on Windows) and the
 streams watched play quieter, by the percentages in Settings › Voice & Video,
 both 0 unless changed (`attenuation.rs`; `attenuation` and
 `stream_attenuation` in `layout.json`). When others speak (on) and When I
-speak (off) choose whose talking counts; music bots' doesn't. The sound goes
+speak (off) choose whose talking counts; music bots' doesn't, nor that of
+someone not heard here. The sound goes
 down in 0.15 s, stays down half a second after the last word, and comes back
-over 0.8 s.
+over 0.8 s. A watched stream plays in its worker's process, which the call
+tells how far down to go (`Control::Lower`).
 
 Applications are turned down in Windows' volume mixer, on the default output
 and the call's, but for BACKCORD and virtual mixers it may play through. One moved
@@ -357,7 +359,7 @@ place of some of Discord's: choosing a file for a sound while Discord's play
 makes a new preset, named Preset 1 and so on, and New preset copies the one
 playing. A file chosen, MP3, Ogg or WAV up to 4 MB that BACKCORD can decode, is
 copied into `sounds/` as `chosen-<time>`, so moving the original changes
-nothing; a copy no preset chooses any more, after a preset is deleted or a
+nothing; a copy neither a preset nor Place Sounds chooses any more, after a preset is deleted or a
 sound goes back to Discord's, is deleted. A chosen file that won't play falls
 back to Discord's. `layout.json` keeps the presets (`sound_presets`, each a
 name and its files with the names they had) and the one playing
@@ -393,7 +395,8 @@ devices, so BACKCORD puts "Default (…)", with the default's name now, first
 in its lists (`voice::default_first`); choosing it goes back to following
 the default. Speakers chosen in a call play the watched streams' sound too,
 at once. While nothing opens, the
-stream keeps time with silence and tries again every half second. Settings
+stream keeps time with silence and tries again every half second, a watched
+stream begun before any opened too (`LastingOutput::open_or_wait`). Settings
 show a chosen device that isn't connected last in its list, as "(not
 connected)", by the name it was last listed with; the call plays on the
 default meanwhile. Each picker's selection is bound both ways, since a
@@ -429,8 +432,9 @@ harsh. It adds no delay, and leaves what fits as it is. A music bot plays near
 full scale already, where that would give all of a volume over 100% straight
 back: over 100% its loudest samples bend towards full scale instead
 (`voice_limiter::driven`), so it gets louder up to 400%. A watched stream's
-worker scales its sound, going to a new gain over one packet, and holds it at
-full scale the same way. BACKCORD calls play remote audio inside WebRTC, which LiveKit's
+worker scales its sound, going to a new gain over one packet, and bends it
+over 100% as a music bot's, a stream's music or game being as loud. BACKCORD
+calls play remote audio inside WebRTC, which LiveKit's
 Rust API can't adjust per track, so BACKCORD's patch to `webrtc-sys` sets each
 track's volume through WebRTC's `SetVolume` by track id.
 

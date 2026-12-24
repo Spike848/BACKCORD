@@ -290,6 +290,10 @@ impl Application {
             return vec![];
         }
         let sent = games.clone();
+        if let Some(view) = &mut self.state.profile {
+            let view = std::sync::Arc::make_mut(view);
+            view.board_moved = view.refreshing;
+        }
         if let Some(saving) = &mut self.board_move {
             match saving.next.iter_mut().find(|(known, ..)| *known == list) {
                 Some((.., wanted)) => *wanted = sent,
@@ -336,6 +340,10 @@ impl Application {
             if let Some(games) = self.state.shown_games(moved.list).filter(|_| own) {
                 *games = moved.before;
             }
+            // Read again too: it may have changed elsewhere meanwhile.
+            if let Some(view) = self.state.profile.as_mut().filter(|_| own) {
+                std::sync::Arc::make_mut(view).changed = true;
+            }
             self.state.notice = Some(error);
         }
         if moved.next.is_empty() {
@@ -347,6 +355,35 @@ impl Application {
             saving.next = moved.next;
         }
         effects
+    }
+
+    /// No answer to the board's save can come any more: left waiting, it
+    /// kept every later save of the profile from going. The lists go back
+    /// as they were.
+    pub(super) fn board_move_stopped(&mut self) {
+        let Some(moved) = self.board_move.take() else {
+            return;
+        };
+        let own = self.state.discord_user.is_some()
+            && self.state.profile.as_ref().map(|view| &view.profile.id)
+                == self.state.discord_user.as_ref();
+        if !own {
+            return;
+        }
+        // The one on its way goes last: it was as it is before any since.
+        let lists = moved
+            .next
+            .into_iter()
+            .map(|(list, before, _)| (list, before));
+        for (list, before) in lists.chain([(moved.list, moved.before)]) {
+            if let Some(games) = self.state.shown_games(list) {
+                *games = before;
+            }
+        }
+        // Discord may have taken it before the stop: read again once back.
+        if let Some(view) = &mut self.state.profile {
+            std::sync::Arc::make_mut(view).changed = true;
+        }
     }
 
     /// Opens the avatar's menu: the last avatars are asked for the first

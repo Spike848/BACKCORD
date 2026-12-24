@@ -809,6 +809,20 @@ pub fn refreshed(old: &str, new: &str) -> Result<()> {
     Ok(())
 }
 
+/// How many times this run's login was replaced by a new one.
+static LOGIN_CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Goes up as [`load`] gives a new login for the same account (a new
+/// password, say): what signed in by itself with the one before starts again.
+pub fn login_changes() -> u64 {
+    LOGIN_CHANGES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The login [`refreshed`] kept is the one to sign in with from now on.
+pub fn login_changed() {
+    LOGIN_CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// The login [`check`] read and when, for [`load_checked`] to take.
 static CHECKED: Mutex<Option<(std::time::Instant, String)>> = Mutex::new(None);
 /// How long after [`check`] its login is taken rather than read again.

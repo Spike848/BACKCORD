@@ -276,6 +276,33 @@ fn developer_portal_lists_opens_and_changes_applications_and_teams() {
     assert!(!kept.contains("secret-part"), "nothing kept the token");
     mr5(&mut app, Mr5Event::DevForgetToken);
     assert_eq!(mr5::token_for("501"), None);
+    // A bot picked there takes it in place of its old one, and nothing is
+    // kept until it's saved; picked again later, it has its own.
+    set(&mut app, Setting::On(Mr5::BotManager, true));
+    type_in(
+        &mut app,
+        mr5_plugins::BOTS,
+        &mr5_bots::kept(&[mr5_bots::Spec {
+            name: "Handed r5".into(),
+            command: "node index.js".into(),
+            env: "DISCORD_TOKEN=old; LEVEL=1".into(),
+            ..Default::default()
+        }]),
+    );
+    mr5(&mut app, Mr5Event::BotEdit(Some("Handed r5".into())));
+    assert_eq!(
+        said(&app, mr5_plugins::BOT_ENV),
+        "LEVEL=1; DISCORD_TOKEN=MTIzNDU2.abcdef.secret-part"
+    );
+    let kept = stored(&folder).to_string();
+    assert!(!kept.contains("secret-part"), "nothing kept the token");
+    mr5(&mut app, Mr5Event::BotEdit(None));
+    mr5(&mut app, Mr5Event::BotEdit(Some("Handed r5".into())));
+    assert_eq!(
+        said(&app, mr5_plugins::BOT_ENV),
+        "DISCORD_TOKEN=old; LEVEL=1"
+    );
+    mr5(&mut app, Mr5Event::BotEdit(None));
 
     // A refusal says why.
     type_in(&mut app, mr5_plugins::APP_NAME, "Renamed r5");

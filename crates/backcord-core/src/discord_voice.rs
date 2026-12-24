@@ -655,6 +655,8 @@ struct Watch {
     user: String,
     opening: Starting,
     worker: Option<(Worker, mpsc::UnboundedReceiver<Report>)>,
+    /// How many percent quieter its worker was last told to play.
+    lowered: u8,
     liveness: Liveness,
 }
 
@@ -682,6 +684,24 @@ impl Watch {
                     crate::volume::Kind::Stream,
                     &watching.user,
                 ))
+            {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "could not tell the stream worker"
+                );
+            }
+        }
+    }
+
+    /// Attenuation: tells the workers, whose processes hear none of the
+    /// call, how far down their streams play now, as it changes.
+    fn lower(watches: &mut [Self], by: u8) {
+        for watching in watches {
+            let Some((worker, _)) = watching.worker.as_mut() else {
+                continue;
+            };
+            if std::mem::replace(&mut watching.lowered, by) != by
+                && let Err(error) = worker.lower(by)
             {
                 tracing::warn!(
                     error = format!("{error:#}"),
@@ -742,6 +762,7 @@ impl Watch {
                 discord.watch(&asked).await
             })),
             worker: None,
+            lowered: 0,
             liveness: Liveness::default(),
         }
     }
@@ -804,6 +825,8 @@ impl Watch {
                 "could not tell the stream worker"
             );
         }
+        // A new one plays as loud as ever until told.
+        self.lowered = 0;
         if let Some((before, reports)) = self.worker.replace((worker, reports)) {
             stop_worker(before, reports);
         }
@@ -1289,6 +1312,9 @@ pub(crate) async fn call(
             backcord_discord::soundpad::set_muted(
                 state.muted || state.deafened || server_muted(state),
             );
+            // Looked at every tick, so the streams come back up once nobody
+            // has talked for a moment, which no event says.
+            Watch::lower(&mut watches, crate::attenuation::streams_down());
             crate::push_to_talk::set_required(push_required(
                 &discord_states.borrow(),
                 &me,
@@ -1518,10 +1544,7 @@ pub(crate) async fn call(
                         Some(Command::Mute(true)) => {
                             capture = None;
                             microphone_opening = None;
-                            // Parla con Loquendo's speech and SoundPad's
-                            // sound stop going out too.
-                            backcord_discord::soundpad::stop_speaking();
-                            backcord_discord::soundpad::stop();
+                            silence_played();
                             state.muted = true;
                             state.unmute_on_undeafen = false;
                         }
@@ -1554,8 +1577,7 @@ pub(crate) async fn call(
                             state.unmute_on_undeafen |= !state.muted || matches!(command, Command::DeafenUnmuted);
                             capture = None;
                             microphone_opening = None;
-                            backcord_discord::soundpad::stop_speaking();
-                            backcord_discord::soundpad::stop();
+                            silence_played();
                             state.muted = true;
                             state.deafened = true;
                             // Watched streams play on: deafening silences the call's voices only.
@@ -1699,20 +1721,19 @@ pub(crate) async fn call(
                         // Played here at once, as Discord's client does,
                         // which leaves out the effect Discord sends back.
                         Some(Command::Soundboard(id)) => {
-                            let server_muted = server_muted(state);
                             let found = soundboard.find(&discord_states.borrow(), &me, guild, &channel, &id);
                             let through_mic = found.as_ref().is_some_and(|sound| {
                                 (refused_natively && crate::extras::soundboard_everywhere())
                                     || crate::soundboard::Soundboard::through_mic(&discord_states.borrow(), &me, guild, &channel, sound)
                             });
-                            if let Some(sound) = found.as_ref().filter(|_| through_mic && !server_muted) {
+                            if let Some(sound) = found.as_ref().filter(|_| through_mic && plays_sounds(state)) {
                                 // Discord wouldn't play it: it goes as if spoken.
                                 let gain = crate::soundboard::gain(&discord_states.borrow());
                                 soundboard.play_through_mic(discord, &hearing, &sound.id, sound.volume * gain, true);
                                 soundboard.counted(&sound.id, crate::clock::now_ms());
                                 continue;
                             }
-                            if let Some(sound) = found.filter(|_| !state.deafened && !server_muted) {
+                            if let Some(sound) = found.filter(|_| plays_sounds(state)) {
                                 let gain = crate::soundboard::gain(&discord_states.borrow());
                                 soundboard.play(discord, &hearing, &sound.id, sound.volume * gain, me.parse().ok());
                                 if let Some(choice) = soundboard.describe(&sound.id) {
@@ -2085,8 +2106,8 @@ pub(crate) async fn call(
                         }
                         SoundEvent::ThroughMic(sound) => {
                             refused_natively = true;
-                            let server_muted = server_muted(state);
-                            if !server_muted {
+                            // Deafened or muted by the server since the click.
+                            if plays_sounds(state) {
                                 let gain = crate::soundboard::gain(&discord_states.borrow());
                                 soundboard.play_through_mic(discord, &hearing, &sound.id, sound.volume * gain, false);
                             }
@@ -2442,8 +2463,9 @@ pub(crate) async fn call(
     drop(cameras);
     hearing.set_output(None);
     call.leave();
-    // What's left of a SoundPad sound would play into the next call.
-    backcord_discord::soundpad::stop();
+    // What's left of a SoundPad sound, or of the sentences waiting for
+    // Loquendo, would play into the next call.
+    silence_played();
     backcord_discord::soundpad::set_muted(false);
     discord.leave(guild);
     result
@@ -2459,6 +2481,21 @@ const SPEAKERS_NOT_SWITCHED: &str =
 
 /// How long connecting to the voice server a call moved to may take.
 const MOVE_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// What's played through the microphone ends: SoundPad's sound, and Parla con
+/// Loquendo's speech with the sentences still waiting to go into the call,
+/// each of which would at its turn, muted or not. Those only heard here go
+/// on.
+pub(crate) fn silence_played() {
+    crate::tts_mic::stop_call();
+    backcord_discord::soundpad::stop();
+}
+
+/// Whether the soundboard's sounds play into the call: not while deafened,
+/// nor muted by the server, as in Discord's client.
+fn plays_sounds(state: &State) -> bool {
+    !state.deafened && !server_muted(state)
+}
 
 /// Whether a server has muted this account in the call.
 fn server_muted(state: &State) -> bool {

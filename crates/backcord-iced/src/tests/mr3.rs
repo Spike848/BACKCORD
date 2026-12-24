@@ -62,6 +62,36 @@ fn the_mr3_plugins_start_off_and_keep_their_switches() {
     );
 }
 
+/// A nudge shakes the window, but not one maximized, full screen or
+/// minimized, which a move would restore, nor with Reduce motion on.
+#[test]
+fn a_nudge_shakes_only_a_window_free_to_move() {
+    use backcord_iced_kit::widgets::motion::set_reduce_motion;
+    let (mut app, _folder) = preview();
+    set(&mut app, Setting::On(Mr3::Messenger, true));
+    app.shell.window = Some(iced::window::Id::unique());
+    set_reduce_motion(false);
+    // Each in a conversation of its own, as one nudges once in 5 seconds.
+    let shakes = |app: &mut App, room: &str| {
+        let _ = crate::mr3::alerted(app, room, &crate::mr3_msn::nudge_words());
+        std::mem::take(&mut app.mr3.shaking)
+    };
+    assert!(shakes(&mut app, "a"));
+    app.shell.maximized = true;
+    assert!(!app.can_shake() && !shakes(&mut app, "b"), "maximized");
+    app.shell.maximized = false;
+    app.shell.full_screen = true;
+    assert!(!shakes(&mut app, "c"), "full screen");
+    app.shell.full_screen = false;
+    app.shell.minimized = true;
+    assert!(!shakes(&mut app, "d"), "minimized");
+    app.shell.minimized = false;
+    set_reduce_motion(true);
+    assert!(!shakes(&mut app, "e"), "Reduce motion");
+    set_reduce_motion(false);
+    assert!(shakes(&mut app, "f"));
+}
+
 /// Animated Background makes the grounds see-through and draws under the
 /// window; off, the grounds are solid again.
 #[test]

@@ -23,21 +23,25 @@ use super::REACTION_EMOJI;
 
 /// What a reaction's tooltip says, worded as Discord's client words it.
 pub fn reaction_words(emoji: &str, names: &[String], count: usize) -> String {
+    use backcord_iced_kit::i18n::{t, tf, tr};
     let others = count.saturating_sub(names.len());
-    let more = match others {
-        1 => "1 other".to_owned(),
-        others => format!("{others} others"),
+    // The names go in as they are, and the count of the rest translated.
+    let mut words = vec![emoji.to_owned()];
+    words.extend(names.iter().take(3).cloned());
+    if names.is_empty() {
+        words.push(t(format!("{count} people")));
+    } else if others == 1 {
+        words.push(tr("1 other").to_owned());
+    } else if others > 0 || names.len() > 3 {
+        words.push(t(format!("{others} others")));
+    }
+    let line = match words.len() {
+        ..=2 => "{} reacted by {}",
+        3 => "{} reacted by {} and {}",
+        4 => "{} reacted by {}, {}, and {}",
+        _ => "{} reacted by {}, {}, {}, and {}",
     };
-    let people = match (names, others) {
-        ([one], 0) => one.clone(),
-        ([one], _) => format!("{one} and {more}"),
-        ([one, two], 0) => format!("{one} and {two}"),
-        ([one, two], _) => format!("{one}, {two}, and {more}"),
-        ([one, two, three], 0) => format!("{one}, {two}, and {three}"),
-        ([one, two, three, ..], _) => format!("{one}, {two}, {three}, and {more}"),
-        _ => format!("{count} people"),
-    };
-    backcord_iced_kit::i18n::t(format!("{emoji} reacted by {people}"))
+    tf(line, &words)
 }
 
 /// A reaction's emoji as Discord's client names it: `:name:` for a custom
@@ -428,6 +432,19 @@ mod tests {
             reaction_words(":tada:", &names(&["Alice", "Bob", "Carol"]), 4),
             ":tada: reacted by Alice, Bob, Carol, and 1 other"
         );
+        assert_eq!(
+            reaction_words(":tada:", &names(&["Alice", "Bob"]), 5),
+            ":tada: reacted by Alice, Bob, and 3 others"
+        );
         assert_eq!(emoji_shortcode("🎉"), ":tada:");
+        let _italian = backcord_iced_kit::i18n::italian_here();
+        assert_eq!(
+            reaction_words(":tada:", &names(&["games", "Knights of Ni"]), 2),
+            "Reazione :tada: di games e Knights of Ni"
+        );
+        assert_eq!(
+            reaction_words(":tada:", &names(&["Alice"]), 2),
+            "Reazione :tada: di Alice e un'altra persona"
+        );
     }
 }

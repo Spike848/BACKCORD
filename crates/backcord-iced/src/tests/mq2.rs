@@ -232,6 +232,43 @@ fn a_conversation_left_scrolled_up_is_gone_back_to() {
     assert_eq!(app.client.state().jump, None);
 }
 
+/// A place whose messages wouldn't load stays; one left for the newest
+/// messages while they loaded doesn't bring the conversation back to it.
+#[test]
+fn a_place_left_for_the_newest_messages_is_forgotten() {
+    use backcord_core::chat::{Direction, Event as CoreEvent, History};
+    let (mut app, _folder) = preview();
+    let (direct, channel) = rooms(&app);
+    go(&mut app, &direct);
+    set(&mut app, Setting::On(Mq2::ReadingPlace, true));
+    settle(&mut app);
+    let far = vec![(channel.clone(), "far".to_owned())];
+    app.layout.prefs.mq2_places.clone_from(&far);
+    // Its messages are asked for, as the preview alone never does.
+    let opens = |app: &mut App| {
+        app.client.dispatch(Action::Open(channel.clone()));
+        app.client.app.state.preview = false;
+        settle(app);
+        assert!(app.client.app.seeks(), "on its way");
+    };
+    opens(&mut app);
+    app.client.apply(CoreEvent::HistoryLoaded {
+        room: channel.clone(),
+        direction: Direction::Around,
+        history: History::Failed,
+    });
+    settle(&mut app);
+    app.client.app.state.preview = true;
+    go(&mut app, &direct);
+    assert_eq!(app.layout.prefs.mq2_places, far, "they wouldn't load");
+    opens(&mut app);
+    app.client.dispatch(Action::JumpToPresent);
+    settle(&mut app);
+    app.client.app.state.preview = true;
+    go(&mut app, &direct);
+    assert!(app.layout.prefs.mq2_places.is_empty(), "left at the end");
+}
+
 /// JSON Tree shows a message's json block as a tree under it, whose
 /// objects fold and unfold at a click.
 #[test]

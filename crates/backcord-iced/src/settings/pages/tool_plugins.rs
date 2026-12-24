@@ -491,15 +491,32 @@ pub const SOCKET_PORT: u16 = 7171;
 /// must be `token`; each line after it is a message.
 fn listen(port: u16, token: String) -> impl iced::futures::Stream<Item = String> {
     iced::stream::channel(16, async move |out| {
-        let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
-            Ok(listener) => listener,
-            Err(error) => {
-                tracing::warn!(%error, port, "Socket couldn't listen");
-                return;
+        // Tried until it opens: with a new token, the listener before may
+        // still hold the port as this one starts.
+        let mut told = false;
+        let listener = loop {
+            match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+                Ok(listener) => break listener,
+                Err(error) if !told => {
+                    tracing::warn!(%error, port, "Socket couldn't listen yet");
+                    told = true;
+                }
+                Err(_) => {}
             }
+            tokio::time::sleep(Duration::from_secs(2)).await;
         };
-        while let Ok((stream, _)) = listener.accept().await {
-            tokio::spawn(connection(stream, token.clone(), out.clone()));
+        loop {
+            match listener.accept().await {
+                Ok((stream, _)) => {
+                    tokio::spawn(connection(stream, token.clone(), out.clone()));
+                }
+                // One connection that failed, or too many open for now: the
+                // next ones are still taken.
+                Err(error) => {
+                    tracing::warn!(%error, "Socket couldn't take a connection");
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+            }
         }
     })
 }
@@ -1935,6 +1952,39 @@ mod tests {
         assert!(listens_with("0123456789abcdef"));
         assert!(!listens_with("  short  "));
         assert!(!listens_with("bck-sealed-1:AAAAAAAAAAAAAAAA"));
+    }
+
+    /// As with a new token, while the listener before still has the port.
+    #[test]
+    fn socket_listens_once_its_port_is_free() {
+        use iced::futures::{StreamExt, future::join};
+        use tokio::{io::AsyncWriteExt, net::TcpStream, time::timeout};
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        runtime.block_on(async {
+            let before = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a port");
+            let port = before.local_addr().expect("its address").port();
+            let mut lines = Box::pin(listen(port, "secret-token-0123".into()));
+            let early = timeout(Duration::from_millis(200), lines.next()).await;
+            assert!(early.is_err(), "it goes on while the port is taken");
+            drop(before);
+            let send = async {
+                loop {
+                    if let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)).await {
+                        let words = b"secret-token-0123\nhello\n";
+                        stream.write_all(words).await.expect("sent");
+                        return stream;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            };
+            let (_stream, line) = timeout(Duration::from_secs(20), join(send, lines.next()))
+                .await
+                .expect("it listens in the end");
+            assert_eq!(line.as_deref(), Some("hello"));
+        });
     }
 
     #[test]

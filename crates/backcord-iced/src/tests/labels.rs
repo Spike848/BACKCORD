@@ -151,19 +151,15 @@ fn template(literal: &str) -> Option<String> {
 /// Templates with no line of their own: joined from parts that have theirs,
 /// or whose words are only known as they're made (a plural's "s", a kind of
 /// place), which other lines of the table cover whole.
-const JOINED: [&str; 30] = [
+const JOINED: [&str; 26] = [
     "{} {}",
     "{} {}{}",
     "{} user{}",
     "{} ({})",
     "{}% · {}",
     "{} in {}",
-    "{} here. {}",
     "{} Volume",
     "{} Device",
-    "{} calling",
-    "{} calling you.",
-    "{} in the call.",
     "You're already in {}. Leave it and join {} to watch {}'s stream?{}",
     "You're already in {}. Leave it and join {}?{}",
     "Loading {} messages...",

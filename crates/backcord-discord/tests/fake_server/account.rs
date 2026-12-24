@@ -985,6 +985,7 @@ async fn changes_the_username_email_and_password() {
         short.to_string(),
         "New password: Must be between 8 and 72 in length."
     );
+    let changes = token::login_changes();
     discord
         .change_password("password", "a much longer password")
         .await
@@ -995,6 +996,14 @@ async fn changes_the_username_email_and_password() {
         token::load().unwrap(),
         format!("{}.new1", client::TEST_TOKEN)
     );
+    // Told a moment later, to what signed in by itself.
+    for _ in 0..100 {
+        if token::login_changes() > changes {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(token::login_changes() > changes);
     let changes: serde_json::Value =
         serde_json::from_str(&control(server, "GET", "/_control/account-changes", "")).unwrap();
     assert_eq!(

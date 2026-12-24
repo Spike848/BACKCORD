@@ -90,7 +90,7 @@ impl NewPoll {
 }
 
 /// The message flag of `@silent`: no push or desktop notifications.
-const SUPPRESS_NOTIFICATIONS: u64 = 1 << 12;
+pub(crate) const SUPPRESS_NOTIFICATIONS: u64 = 1 << 12;
 /// An invite's flag that lets whoever takes it only into its voice
 /// channel, for as long as they stay: Discord's `IS_GUEST_INVITE`.
 const GUEST_INVITE: u64 = 1;

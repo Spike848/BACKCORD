@@ -28,6 +28,11 @@ use serde_json::Value;
 const EVERY: Duration = Duration::from_secs(2);
 /// How often the servers and channels are listed again.
 const RELIST: Duration = Duration::from_secs(30 * 60);
+/// How long until the first listing is tried again: longer than one
+/// request's, as it asks for every server's channels.
+const RETRY: Duration = Duration::from_secs(60);
+/// How many messages wait for their new channel's folder.
+const WAITING: usize = 500;
 /// The largest file sent, as Discord takes without Nitro.
 const LARGEST: u64 = 10 * 1024 * 1024;
 /// A folder's `messages.log` or `errors.log` past this starts again, the
@@ -276,6 +281,35 @@ fn append(path: &Path, text: &str) {
     }
 }
 
+/// Adds a new message to its channel's log. One in a channel with no folder
+/// waits in `waiting` while the channels are about to be listed again: a
+/// new DM comes just before its first message.
+fn log_message(
+    places: &Places,
+    relist: bool,
+    waiting: &mut Vec<(String, String)>,
+    message: &Value,
+) {
+    let Some(channel) = message["channel_id"].as_str() else {
+        return;
+    };
+    if let Some(place) = places.get(channel) {
+        append(&place.join("messages.log"), &log_line(message));
+    } else if relist && waiting.len() < WAITING {
+        waiting.push((channel.to_owned(), log_line(message)));
+    }
+}
+
+/// Writes the lines that waited for their channel's folder; those of
+/// channels not mirrored, as threads, are let go.
+fn log_waiting(places: &Places, waiting: &mut Vec<(String, String)>) {
+    for (channel, line) in waiting.drain(..) {
+        if let Some(place) = places.get(&channel) {
+            append(&place.join("messages.log"), &line);
+        }
+    }
+}
+
 /// Sends one file to its channel.
 async fn send(api: &Api, file: &Found) -> anyhow::Result<()> {
     let name = file
@@ -311,16 +345,20 @@ pub async fn run(folder: PathBuf) {
         "Listing servers and channels into {}…",
         folder.display()
     ));
-    let mut places = match build(&api, &folder).await {
-        Ok(places) => places,
-        Err(error) => {
-            set_status(format!("Could not make the folders: {error:#}"));
-            return;
-        }
+    let Some(mut places) = mr4_rest::until_answered(
+        RETRY,
+        |error| set_status(format!("Could not make the folders: {error}")),
+        || build(&api, &folder),
+    )
+    .await
+    else {
+        return;
     };
     let mut listed = tokio::time::Instant::now();
     // Whether to list again at the next look, whenever that last was.
     let mut relist = false;
+    // Lines of new channels, by channel id, until those have a folder.
+    let mut waiting: Vec<(String, String)> = Vec::new();
     let mut last: Vec<Found> = Vec::new();
     // Files handled that couldn't be moved, as when another program holds
     // them open: left alone until they change.
@@ -338,10 +376,7 @@ pub async fn run(folder: PathBuf) {
             event = feed.recv() => {
                 match event {
                     Ok(event) if event.name == "MESSAGE_CREATE" => {
-                        let data = &event.data;
-                        if let Some(place) = data["channel_id"].as_str().and_then(|id| places.get(id)) {
-                            append(&place.join("messages.log"), &log_line(data));
-                        }
+                        log_message(&places, relist, &mut waiting, &event.data);
                     }
                     Ok(event) if event.name == "CHANNEL_CREATE" => {
                         relist = true;
@@ -356,6 +391,7 @@ pub async fn run(folder: PathBuf) {
             relist = false;
             if let Ok(fresh) = build(&api, &folder).await {
                 places = fresh;
+                log_waiting(&places, &mut waiting);
             }
             listed = tokio::time::Instant::now();
         }
@@ -493,6 +529,34 @@ mod tests {
             std::fs::read_dir(moved.join("sent")).expect("sent").count(),
             1
         );
+    }
+
+    #[test]
+    fn a_new_dms_first_message_waits_for_its_folder() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let said = |channel: &str, text: &str| {
+            json!({
+                "id": "1", "channel_id": channel, "content": text,
+                "author": {"username": "ann"}, "attachments": [],
+            })
+        };
+        let mut waiting = Vec::new();
+        let mut places = Places::new();
+        // A thread's, with no new channel to list: never mirrored.
+        log_message(&places, false, &mut waiting, &said("8", "thread"));
+        assert!(waiting.is_empty());
+        log_message(&places, true, &mut waiting, &said("7", "first"));
+        log_message(&places, true, &mut waiting, &said("8", "thread"));
+        let dm = place(folder.path(), "ann", "7").expect("placed");
+        places.insert("7".to_owned(), dm.clone());
+        log_waiting(&places, &mut waiting);
+        assert!(waiting.is_empty());
+        log_message(&places, false, &mut waiting, &said("7", "second"));
+        let log = std::fs::read_to_string(dm.join("messages.log")).expect("a log");
+        let lines: Vec<&str> = log.lines().collect();
+        assert_eq!(lines.len(), 2, "{log}");
+        assert!(lines[0].ends_with("ann: first"), "{log}");
+        assert!(lines[1].ends_with("ann: second"), "{log}");
     }
 
     #[test]

@@ -38,7 +38,10 @@ changing a live topic with the stage.
 - Set a custom status (`status.rs`): an emoji from the picker (opened over
   the dialog, beside its button; its badge takes it off), the words, and
   Clear After; it starts from the status set, and Save, Clear status and
-  Cancel go to the core, which says while it saves and why it couldn't.
+  Cancel go to the core, which says while it saves and why it couldn't. Only
+  its own save closes it: Status Cycler or the lyrics changing the status
+  meanwhile leave it open (`chat::StatusFrom`). A Mode's custom status, set
+  with no dialog open, says in a notice why it couldn't.
 - The quick switcher (`switcher.rs`), from Ctrl+K wherever the keys are
   (the key in K's place where the layout has no Latin letters, as every
   shortcut's letter the window takes):
@@ -220,7 +223,8 @@ with a close button, what it found on the sunken ground, how it goes, why
 it couldn't, and Close, or Cancel beside its main button.
 
 - An event: its name, when and where it is, who made it and how many are
-  interested, what it says, and Interested or Remove interest.
+  interested, what it says, in its maker's own words, and Interested or
+  Remove interest.
 - A gift: what it grants, its plan and who sent it, and Redeem Gift, or
   Open in Browser for one only Discord redeems.
 - An application's authorization: the application with its picture, in

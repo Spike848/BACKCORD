@@ -7,7 +7,7 @@
 //! says so and offers Discord's store page. See "App purchases" in
 //! docs/discord/shop.md.
 
-use super::shop::{BILLING_PAGE, CheckoutStage, checkout_id};
+use super::shop::{BILLING_PAGE, CheckoutStage, UNANSWERED, checkout_id};
 use super::*;
 use crate::chat::{
     AppPurchaseAnswer, AppPurchaseAsk, AppSku, PaymentMethod, ShopInvoice, ShopOutcome,
@@ -28,6 +28,9 @@ pub struct AppPurchase {
     pub source: Option<String>,
     /// This checkout's id, which Discord tells a purchase sent twice by.
     pub load_id: String,
+    /// A try with this id may have gone through: Discord gave no final
+    /// answer for it. The id stays until one comes.
+    pub unanswered: bool,
     pub invoice: Loaded<ShopInvoice>,
     pub stage: CheckoutStage,
     /// Buy was pressed: the confirmation, with the total, shows.
@@ -107,18 +110,27 @@ impl Application {
                 {
                     return vec![];
                 }
-                let kept = self
-                    .state
-                    .app_purchase_unsure
-                    .take_if(|(kept, _)| *kept == sku);
+                // Another left open is closed, its id kept if it may have
+                // gone through.
+                self.app_purchase_input(AppPurchaseInput::Close);
+                let kept = self.state.app_purchase_unsure.remove(&sku);
+                let unanswered = kept.is_some();
                 let mut purchase = AppPurchase {
                     sku: sku.clone(),
                     app,
                     listing: Loaded::default(),
                     source: None,
-                    load_id: kept.map_or_else(checkout_id, |(_, load_id)| load_id),
+                    load_id: kept.unwrap_or_else(checkout_id),
+                    unanswered,
                     invoice: Loaded::default(),
-                    stage: CheckoutStage::Review,
+                    stage: if unanswered {
+                        CheckoutStage::Failed {
+                            why: UNANSWERED.into(),
+                            unsure: true,
+                        }
+                    } else {
+                        CheckoutStage::Review
+                    },
                     confirming: false,
                 };
                 if self.state.preview {
@@ -186,9 +198,12 @@ impl Application {
                     .as_ref()
                     .is_some_and(|purchase| purchase.stage != CheckoutStage::Sending)
                     && let Some(purchase) = self.state.app_purchase.take()
-                    && matches!(purchase.stage, CheckoutStage::Failed { unsure: true, .. })
+                    && purchase.unanswered
+                    && !matches!(purchase.stage, CheckoutStage::Done { .. })
                 {
-                    self.state.app_purchase_unsure = Some((purchase.sku, purchase.load_id));
+                    self.state
+                        .app_purchase_unsure
+                        .insert(purchase.sku, purchase.load_id);
                 }
                 vec![]
             }
@@ -303,17 +318,27 @@ impl Application {
                     ShopOutcome::Authenticate { url } => {
                         let page = url.clone().unwrap_or_else(|| BILLING_PAGE.to_owned());
                         purchase.stage = CheckoutStage::Authenticate { url };
+                        purchase.unanswered = true;
                         vec![Effect::OpenPage(page)]
                     }
                     ShopOutcome::Refused(why) => {
                         purchase.stage = CheckoutStage::Failed { why, unsure: false };
-                        // A next Buy is a new purchase, at the price now.
+                        // Discord's own answer for this id: a next Buy is a
+                        // new purchase, at the price now.
                         purchase.load_id = checkout_id();
+                        purchase.unanswered = false;
                         self.preview_app_purchase()
+                    }
+                    ShopOutcome::Unsent(why) => {
+                        // It says nothing of a try before it: the id stays.
+                        let unsure = purchase.unanswered;
+                        purchase.stage = CheckoutStage::Failed { why, unsure };
+                        vec![]
                     }
                     ShopOutcome::Unsure(why) => {
                         // The same id goes with a next try: charged once.
                         purchase.stage = CheckoutStage::Failed { why, unsure: true };
+                        purchase.unanswered = true;
                         vec![]
                     }
                 }

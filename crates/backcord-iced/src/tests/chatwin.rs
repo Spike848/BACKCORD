@@ -194,6 +194,35 @@ fn the_chat_windows_close_as_the_main_window_changes_account() {
     assert_eq!(asked().len(), before + 1);
 }
 
+/// Log Out in the main window ends its chat windows, told not to keep
+/// anything more of the account; a chat window whose login Discord ended
+/// closes by itself, once.
+#[test]
+fn the_chat_windows_end_with_their_login() {
+    use backcord_core::{application::DiscordLink, backcord_discord::service::REFUSED_LOGIN, chat};
+    for left in [chat::Event::LoggedOut, chat::Event::DiscordUnlinked] {
+        let (mut app, folder) = preview();
+        app.layout.prefs.chatwin = Some(true);
+        let _ = chatwin::sync(&app);
+        let [(room, _), _] = channels(&app);
+        let _ = app.update(Message::ChatWin(Event::Open(room)));
+        assert_eq!(chatwin::read_kept(folder.path()).open.len(), 1);
+        chatwin::TOLD.with_borrow_mut(Vec::clear);
+        let generation = app.backend_generation;
+        app.take_in(generation, vec![left]);
+        chatwin::TOLD.with_borrow(|told| assert_eq!(*told, ["ended"]));
+        assert!(chatwin::read_kept(folder.path()).open.is_empty());
+    }
+
+    let (mut app, _folder) = preview();
+    chatwin::set_child(Some("riley"));
+    while chatwin::sync(&app).units() > 0 {}
+    app.client.app.state.discord_link = Some(DiscordLink::Failed(REFUSED_LOGIN.into()));
+    assert_eq!(chatwin::sync(&app).units(), 1, "it closes");
+    assert_eq!(chatwin::sync(&app).units(), 0, "once");
+    chatwin::set_child(None);
+}
+
 #[test]
 fn ctrl_shift_click_and_shift_middle_click_open_a_chat_window() {
     let (mut app, _folder) = preview();

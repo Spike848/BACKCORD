@@ -1554,9 +1554,13 @@ impl Settings {
             }
             Pref::MakePortable => {
                 crate::layout::flush(cx.client.root());
-                match backcord_core::make_portable(cx.client.root()) {
+                let made = backcord_core::make_portable(cx.client.root());
+                if let Some(request) = once_portable(&made) {
+                    cx.request(request);
+                }
+                match made {
                     Ok(folder) => {
-                        tracing::info!(folder = %folder.display(), "BACKCORD is portable from its next start");
+                        tracing::info!(folder = %folder.display(), "BACKCORD restarts as portable");
                     }
                     Err(error) => {
                         tracing::warn!(
@@ -2409,12 +2413,25 @@ impl Settings {
             }
             Pref::AutoBump(on) => {
                 prefs.auto_bump = Some(on);
+                // It's this account's from now on, whichever had it.
+                if on {
+                    prefs
+                        .auto_bump_user
+                        .clone_from(&cx.client.state().discord_user);
+                }
                 crate::settings::auto_bump(prefs);
+                let user = prefs.auto_bump_user.clone();
+                cx.keep("auto_bump_user", user);
                 cx.keep("auto_bump", on);
             }
             Pref::AutoBumpChannel(text) => {
                 prefs.auto_bump_channel = Some(text.clone());
+                prefs
+                    .auto_bump_user
+                    .clone_from(&cx.client.state().discord_user);
                 crate::settings::auto_bump(prefs);
+                let user = prefs.auto_bump_user.clone();
+                cx.keep("auto_bump_user", user);
                 cx.keep("auto_bump_channel", text);
             }
             Pref::AutoVoiceStatus(on) => {
@@ -2656,6 +2673,13 @@ impl Settings {
 /// A preset's name, at its longest.
 pub(super) const PRESET_NAME: usize = 40;
 
+/// What follows Make Portable: a restart at once. Until it, another start
+/// took the new folder, where nothing ran yet, and two BACKCORDs were on
+/// one login.
+fn once_portable<T, E>(made: &Result<T, E>) -> Option<Request> {
+    made.is_ok().then_some(Request::Restart)
+}
+
 /// A new preset, a copy of the one playing (empty for Discord's), named
 /// after its place, which then plays. Its place.
 fn new_preset(cx: &mut Cx<'_>) -> usize {
@@ -2683,7 +2707,7 @@ fn new_preset(cx: &mut Cx<'_>) -> usize {
 }
 
 /// Keeps the presets and the one playing, and lets go of the files no
-/// preset chooses any more.
+/// preset, nor Place Sounds, chooses any more.
 fn keep_presets(cx: &Cx<'_>) {
     let voice = &cx.layout.voice;
     cx.keep("sound_presets", &voice.sound_presets);
@@ -2692,18 +2716,21 @@ fn keep_presets(cx: &Cx<'_>) {
     let Ok(files) = std::fs::read_dir(&folder) else {
         return;
     };
+    // Place Sounds' copies are in the same folder, under the same names.
+    let places = crate::mq7::place_sounds(&cx.layout.prefs);
     for file in files.flatten() {
         let name = file.file_name();
         let name = name.to_string_lossy();
         let chosen = voice
             .sound_presets
             .iter()
-            .any(|preset| preset.files.values().any(|kept| kept.file == name));
+            .any(|preset| preset.files.values().any(|kept| kept.file == name))
+            || places.iter().any(|(_, kept, _)| **kept == *name);
         if name.starts_with(CHOSEN)
             && !chosen
             && let Err(error) = std::fs::remove_file(file.path())
         {
-            tracing::warn!(%error, "could not delete a sound no preset chooses");
+            tracing::warn!(%error, "could not delete a sound nothing chooses");
         }
     }
 }
@@ -3024,5 +3051,19 @@ impl TcSwitch {
             ),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Request, once_portable};
+
+    #[test]
+    fn a_portable_backcord_restarts_before_another_can_start() {
+        assert!(matches!(
+            once_portable(&Ok::<(), ()>(())),
+            Some(Request::Restart)
+        ));
+        assert!(once_portable(&Err::<(), ()>(())).is_none(), "nothing made");
     }
 }

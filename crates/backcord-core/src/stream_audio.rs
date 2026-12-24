@@ -11,7 +11,7 @@ use std::{
     collections::{HashMap, VecDeque},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering},
     },
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -26,7 +26,7 @@ use backcord_discord::{
 use crate::{
     audio_io::{Heard, LastingOutput, RATE},
     stream_media,
-    voice_limiter::Peaks,
+    voice_limiter::driven,
 };
 
 const CHANNELS: usize = 2;
@@ -284,29 +284,48 @@ type Moving = Arc<std::sync::Mutex<Option<Option<String>>>>;
 
 /// How loud a watched stream plays, which BACKCORD can change while it does.
 #[derive(Debug)]
-pub struct Volume(std::sync::atomic::AtomicU32);
+pub struct Volume {
+    volume: AtomicU32,
+    /// Attenuation: how far down from there while people talk, in percent.
+    lowered: AtomicU8,
+}
 
 impl Volume {
     pub fn new(volume: f32) -> Self {
-        Self(std::sync::atomic::AtomicU32::new(volume.to_bits()))
+        Self {
+            volume: AtomicU32::new(volume.to_bits()),
+            lowered: AtomicU8::new(0),
+        }
     }
 
     pub fn set(&self, volume: f32) {
-        self.0.store(volume.to_bits(), Ordering::Relaxed);
+        self.volume.store(volume.to_bits(), Ordering::Relaxed);
     }
 
     pub fn get(&self) -> f32 {
-        f32::from_bits(self.0.load(Ordering::Relaxed))
+        f32::from_bits(self.volume.load(Ordering::Relaxed))
+    }
+
+    /// Plays `by` percent quieter from now on, reached softly; 0 for as
+    /// loud as it was.
+    pub fn lower(&self, by: u8) {
+        self.lowered.store(by, Ordering::Relaxed);
+    }
+
+    fn lowered(&self) -> u8 {
+        self.lowered.load(Ordering::Relaxed)
     }
 }
 
-/// Sets `pcm` to `volume`, clipping at full scale.
+/// Sets `pcm` to `volume`. Over 100 % its loudest samples bend towards full
+/// scale ([`driven`]): a stream's music or game is near it already, where
+/// turning the whole down to fit gave all of the volume straight back.
 fn scale(pcm: &mut [i16], volume: f32) {
     if volume == 1.0 {
         return;
     }
     for sample in pcm {
-        *sample = (f32::from(*sample) * volume)
+        *sample = driven(f32::from(*sample), volume)
             .round()
             .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16;
     }
@@ -314,37 +333,14 @@ fn scale(pcm: &mut [i16], volume: f32) {
 
 /// Sets `pcm`, stereo, to a volume that goes from `from` to `to` over it,
 /// so a fade makes no steps.
-/// Over 100 %, `peaks` holds it at full scale.
-fn fade(pcm: &mut [i16], from: f32, to: f32, peaks: &mut Peaks) {
-    let frames = (pcm.len() / CHANNELS).max(1);
-    let gain = |index: usize| {
-        if from == to {
-            to
-        } else {
-            from + (to - from) * (index + 1) as f32 / frames as f32
-        }
-    };
-    // Turned up no further than 100 %, it fits as it came.
-    let peak = if from.max(to) > 1.0 {
-        pcm.chunks_exact(CHANNELS)
-            .enumerate()
-            .flat_map(|(index, frame)| {
-                let gain = gain(index);
-                frame
-                    .iter()
-                    .map(move |sample| f32::from(*sample).abs() * gain)
-            })
-            .fold(0.0, f32::max)
-    } else {
-        0.0
-    };
-    let turn = peaks.take(peak, frames);
-    if turn.is_none() && from == to {
+fn fade(pcm: &mut [i16], from: f32, to: f32) {
+    if from == to {
         scale(pcm, to);
         return;
     }
+    let frames = (pcm.len() / CHANNELS).max(1) as f32;
     for (index, frame) in pcm.chunks_exact_mut(CHANNELS).enumerate() {
-        scale(frame, gain(index) * turn.map_or(1.0, |turn| turn.at(index)));
+        scale(frame, from + (to - from) * (index + 1) as f32 / frames);
     }
 }
 
@@ -401,28 +397,19 @@ fn play(
     (stop, moving): (Arc<AtomicBool>, Moving),
 ) -> Result<JoinHandle<()>> {
     use std::sync::mpsc;
-    let (ready, started) = mpsc::sync_channel(1);
-    let thread = std::thread::Builder::new()
+    std::thread::Builder::new()
         .name("backcord-stream-player".into())
         .spawn(move || {
-            // About 100 ms queued, which rides out the network's jitter.
-            let output = LastingOutput::<i16>::open(
+            // About 100 ms queued, which rides out the network's jitter. With
+            // no speakers yet, as while a headset connects, it plays once
+            // some open: it used to stay silent until watched again.
+            let mut output = LastingOutput::<i16>::open_or_wait(
                 speakers.as_deref(),
                 "Stream sound",
                 RATE,
                 CHANNELS as u16,
                 Some(Duration::from_millis(100)),
             );
-            let mut output = match output {
-                Ok(output) => {
-                    let _ = ready.send(Ok(()));
-                    output
-                }
-                Err(error) => {
-                    let _ = ready.send(Err(error.context("could not open the speakers")));
-                    return;
-                }
-            };
             let mut decoder = match opus::Decoder::new(2) {
                 Ok(decoder) => decoder,
                 Err(error) => {
@@ -437,7 +424,6 @@ fn play(
             // The volume the last sound played at, which a new one is
             // reached from over the next.
             let mut played = volume.get();
-            let mut peaks = Peaks::default();
             while !stop.load(Ordering::Relaxed) {
                 let opus = match sounds.recv_timeout(Duration::from_millis(100)) {
                     Ok(opus) => opus,
@@ -461,18 +447,15 @@ fn play(
                             Duration::from_micros(samples as u64 * 1_000_000 / u64::from(RATE));
                         let from = played * lowered.gain();
                         played = volume.get();
-                        fade(pcm, from, played * lowered.stream(length), &mut peaks);
+                        let lowered = lowered.stream(volume.lowered(), length);
+                        fade(pcm, from, played * lowered);
                         output.write(pcm);
                     }
                     Err(error) => tracing::debug!(%error, "a stream sound frame didn't decode"),
                 }
             }
         })
-        .context("could not start playing the stream's sound")?;
-    started
-        .recv()
-        .context("the stream's sound stopped before it started")??;
-    Ok(thread)
+        .context("could not start playing the stream's sound")
 }
 
 #[cfg(test)]
@@ -630,27 +613,53 @@ mod tests {
         volume.set(2.0);
         let mut scaled = pcm;
         scale(&mut scaled, volume.get());
-        assert_eq!(
-            scaled,
-            [2000, -2000, i16::MAX],
-            "louder clips at full scale"
-        );
+        assert_eq!(scaled[..2], [2000, -2000]);
+        assert!(scaled[2] > 32_000, "louder, and within full scale");
         // Fading, each stereo frame a step further.
         let mut faded = [1000i16; 8];
-        let mut peaks = Peaks::default();
-        fade(&mut faded, 1.0, 0.6, &mut peaks);
+        fade(&mut faded, 1.0, 0.6);
         assert_eq!(faded, [900, 900, 800, 800, 700, 700, 600, 600]);
-        // Turned up past full scale it all goes down together: what's half
-        // as loud stays half as loud, rather than the top being cut flat.
-        let loud: [i16; 8] = [30_000, 15_000, -30_000, -15_000, 30_000, 15_000, 0, 0];
-        let mut first = loud;
-        fade(&mut first, 2.0, 2.0, &mut peaks);
-        let mut held = loud;
-        fade(&mut held, 2.0, 2.0, &mut peaks);
-        for (sample, whole) in held.iter().zip(loud) {
-            let expected = f32::from(whole) * 32_767.0 / 30_000.0;
-            assert!((f32::from(*sample) - expected).abs() < 40.0, "{held:?}");
+    }
+
+    /// The top of the volume's slider did nothing for a stream of music: it
+    /// was turned down again by as much as it was turned up.
+    #[test]
+    fn a_loud_stream_follows_its_volume_all_the_way() {
+        let song: Vec<i16> = (0..960)
+            .flat_map(|at| [((at as f32 * 0.05).sin() * 32_000.0) as i16; 2])
+            .collect();
+        let played = |slider: f32| {
+            let gain = crate::volume::from_slider(slider);
+            let mut pcm = song.clone();
+            fade(&mut pcm, gain, gain);
+            pcm
+        };
+        assert_eq!(played(100.0), song, "as it came");
+        let levels = [50.0, 100.0, 150.0, 200.0, 300.0, 400.0].map(|slider| {
+            let squares = played(slider)
+                .iter()
+                .map(|sample| f64::from(*sample).powi(2))
+                .sum::<f64>();
+            (squares / song.len() as f64).sqrt()
+        });
+        for two in levels.windows(2) {
+            assert!(two[1] > two[0] * 1.02, "{levels:?}");
         }
+    }
+
+    /// The player's process hears none of the call: it goes down as it's
+    /// told to, and comes back up.
+    #[test]
+    fn a_watched_stream_goes_down_as_told_and_comes_back() {
+        let volume = Volume::new(0.5);
+        let mut lowered = crate::attenuation::Fade::default();
+        let second = Duration::from_secs(1);
+        assert_eq!(lowered.stream(volume.lowered(), second), 1.0);
+        volume.lower(80);
+        assert!((lowered.stream(volume.lowered(), second) - 0.2).abs() < 1e-6);
+        assert_eq!(volume.get(), 0.5, "its own volume stays");
+        volume.lower(0);
+        assert_eq!(lowered.stream(volume.lowered(), second), 1.0);
     }
 
     /// With `BACKCORD_TEST_AUDIO=1`, on a private PulseAudio.

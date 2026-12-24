@@ -544,10 +544,12 @@ impl Application {
                         list[at] = saved;
                     }
                     (Some(saved), None) => list.insert(0, saved),
-                    (None, Some(at)) => {
+                    // Discord's went; a private one is only kept here, and
+                    // stays.
+                    (None, Some(at)) if !self.state.bookmarks.private.contains(&item) => {
                         list.remove(at);
                     }
-                    (None, None) => {}
+                    (None, _) => {}
                 }
                 vec![]
             }

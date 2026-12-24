@@ -185,6 +185,94 @@ fn the_new_divider_waits_for_the_newest_page_when_kept_messages_show_first() {
     assert_eq!(app.state.first_unread.as_deref(), Some("d:104"));
 }
 
+/// A jump into a channel whose kept messages don't reach the one asked for
+/// said it was deleted, while the newest page was still on its way.
+#[test]
+#[cfg(feature = "discord")]
+fn a_jump_waits_for_the_newest_page_when_kept_messages_lack_its_message() {
+    let general = "discord:10:21";
+    let show = |app: &mut Application, ids: std::ops::RangeInclusive<u64>| {
+        app.apply(Event::Timeline {
+            room: general.into(),
+            messages: timeline(discord_messages(ids, &[])),
+        })
+    };
+    let open = || {
+        let mut app = connected();
+        app.apply(unread_channel(false, 106));
+        app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+        app.dispatch(Action::JumpInRoom {
+            room: general.into(),
+            item: "d:120".into(),
+        });
+        app.apply(window(general, chat::Direction::Kept, true));
+        show(&mut app, 95..=106);
+        assert!(app.state.notice.is_none(), "it may still come");
+        assert!(app.state.jump.is_none());
+        app
+    };
+    let jumped = |app: &Application| app.state.jump.as_ref().map(|(item, _)| item.clone());
+
+    let mut app = open();
+    show(&mut app, 95..=130);
+    app.apply(window(general, chat::Direction::Latest, true));
+    assert_eq!(jumped(&app).as_deref(), Some("d:120"));
+
+    // A newest page past it asks for the messages around it.
+    let mut app = open();
+    show(&mut app, 200..=249);
+    let effects = app.apply(window(general, chat::Direction::Latest, true));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Backend(Command::Around { room, item })] if room == general && item == "d:120"
+    ));
+    app.apply(window(general, chat::Direction::Around, false));
+    show(&mut app, 110..=130);
+    assert_eq!(jumped(&app).as_deref(), Some("d:120"));
+    assert!(app.state.detached && app.state.notice.is_none());
+}
+
+/// An unread channel opened by a jump asked for the messages around the last
+/// read one too, whose answer from what was kept ended the jump: its window
+/// then showed as if it were the newest messages.
+#[test]
+#[cfg(feature = "discord")]
+fn a_jump_into_an_unread_channel_asks_only_for_its_own_message() {
+    let general = "discord:10:21";
+    let mut app = connected();
+    app.apply(unread_channel(true, 103));
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    let effects = app.dispatch(Action::JumpInRoom {
+        room: general.into(),
+        item: "d:50".into(),
+    });
+    let around: Vec<&str> = effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Backend(Command::Around { item, .. }) => Some(item.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(around, ["d:50"]);
+    // Opened again, the channel says what it kept before the window comes.
+    app.apply(window(general, chat::Direction::Kept, true));
+    app.apply(Event::Timeline {
+        room: general.into(),
+        messages: timeline(discord_messages(95..=106, &[])),
+    });
+    app.apply(window(general, chat::Direction::Around, false));
+    app.apply(Event::Timeline {
+        room: general.into(),
+        messages: timeline(discord_messages(40..=60, &[])),
+    });
+    assert!(app.state.notice.is_none());
+    assert!(app.state.detached, "Jump to present is offered");
+    assert_eq!(
+        app.state.jump.as_ref().map(|(item, _)| item.as_str()),
+        Some("d:50")
+    );
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn mark_as_read_on_the_unread_banner_reads_the_channel_and_takes_the_banner_away() {
@@ -969,6 +1057,13 @@ fn a_private_bookmark_stays_here_and_among_discords_bookmarks() {
         .map(|b| b.item.as_str())
         .collect();
     assert_eq!(items, ["d:103", "d:42"]);
+    // The same message's bookmark on Discord, made and taken away elsewhere,
+    // leaves it.
+    app.apply(Event::SavedMessage {
+        item: "d:103".into(),
+        saved: None,
+    });
+    assert!(app.state.bookmarked("d:103"));
     // A reminder on it goes to Discord, and the private copy stays until
     // Discord has it: refused, it's the bookmark it was.
     let remind = |app: &mut Application| {

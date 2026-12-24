@@ -330,6 +330,18 @@ impl App {
                 _ => None,
             }));
         }
+        // The field a DM folder or a category is named in keeps Escape too.
+        if self.sidebar.renaming.is_some() && !self.keys_held() {
+            subscriptions.push(iced::event::listen_with(|event, status, _| match event {
+                iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                    key: keyboard::Key::Named(key::Named::Escape),
+                    ..
+                }) if status == iced::event::Status::Captured => {
+                    Some(Message::Side(crate::sidebar::Event::FolderNameLeft))
+                }
+                _ => None,
+            }));
+        }
         // Themes: the preview of what's changed goes a beat after it last
         // changed.
         let glimpsed = self.win.settings.get().is_some_and(|settings| {

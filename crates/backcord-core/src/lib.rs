@@ -368,6 +368,24 @@ pub fn reset_if_asked(root: &std::path::Path) -> Option<Reset> {
     Some(reset)
 }
 
+/// BACKCORD's program as a path to start again. Linux names one that a
+/// package's upgrade replaced while it ran `/usr/bin/backcord (deleted)`,
+/// which nothing can start: a restart after an upgrade used to close
+/// BACKCORD for good. The file in its place is the new version.
+pub fn program_path() -> std::io::Result<std::path::PathBuf> {
+    std::env::current_exe().map(replaced)
+}
+
+/// `program`, or the file that took its place when it was deleted.
+fn replaced(program: std::path::PathBuf) -> std::path::PathBuf {
+    let new = program
+        .to_str()
+        .and_then(|name| name.strip_suffix(" (deleted)"))
+        .map(std::path::PathBuf::from)
+        .filter(|new| !program.exists() && new.is_file());
+    new.unwrap_or(program)
+}
+
 /// The portable data folder beside the program, while there is one.
 pub fn portable_directory() -> Option<std::path::PathBuf> {
     let program = std::env::current_exe().ok()?;
@@ -551,6 +569,23 @@ fn test_data_directory() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join(".local")
+}
+
+#[cfg(test)]
+mod program_tests {
+    #[test]
+    fn a_program_an_upgrade_replaced_is_the_file_in_its_place() {
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("backcord");
+        let deleted = folder.path().join("backcord (deleted)");
+        assert_eq!(super::replaced(deleted.clone()), deleted, "none took it");
+        std::fs::write(&program, "new").unwrap();
+        assert_eq!(super::replaced(deleted.clone()), program);
+        assert_eq!(super::replaced(program.clone()), program);
+        // A file that really has that name is itself.
+        std::fs::write(&deleted, "odd").unwrap();
+        assert_eq!(super::replaced(deleted.clone()), deleted);
+    }
 }
 
 #[cfg(test)]

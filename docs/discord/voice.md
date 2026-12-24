@@ -1347,7 +1347,9 @@ account Priority Speaker (permission bit 8, as `discord_voice.rs` reads it
 from the channel's overwrites each beat of the call); a DM's call never
 does. While someone, this account or another whose op 5 carries the flag, is
 speaking with priority, the others play at a quarter of their volume
-(`backcord_discord::priority::DUCK`) on top of their own volume.
+(`backcord_discord::priority::DUCK`) on top of their own volume. Someone not
+heard here, muted for this account or silenced by Solo Audio or Stereo Guard,
+turns nobody down.
 
 ## Call tools in Plugins (`mr1`)
 
@@ -1383,7 +1385,8 @@ Four plug-ins in Plugins → Voice, each off until turned on
   goes through it too. When the relay can't be set up or discovery gets no
   answer through it within 6 s, the call connects straight, unless Relay
   only is on. Go Live's worker is told the proxy, the encrypted DNS and the
-  relay as it starts (`net::for_worker`).
+  relay as it starts (`net::for_worker`). So is an account's own window,
+  which keeps that relay unless it has its own relay, proxy or tunnel on.
 
 ## Troubleshooting
 
@@ -1453,7 +1456,8 @@ waits up to 15 seconds for Discord to tell of it with this account in it,
 and opens its page in a window of its own (the root crate's
 `activity_window.rs`), with `backcord_core::activity_host` answering the
 SDK. The page is its maker's, so what it asks is held to bounds: four
-sign-ins under way at once, a link opened a second, and of its
+sign-ins under way at once, a link opened a second, web pages only
+(`browser::open_for_page`, whatever Block unsafe links says), and of its
 `SET_ACTIVITY` only the fields Discord takes, texts cut to 128 characters.
 Its `AUTHORIZE`, which signs it in and adds its application to the account
 or to the call's server, waits for the person: a question in the window

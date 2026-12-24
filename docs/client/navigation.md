@@ -250,8 +250,9 @@ On the DM home (`sidebar/folders.rs`), DMs pinned from their menu (Pin,
 Unpin) come first, then the DM folders, each a heading (a chevron, a folder,
 its name or "New folder", how many DMs it lists, their mentions) over its
 DMs, set in 12 px, then the rest. A click on a folder's heading folds it,
-keeping the open DM (a search finds its others all the same); its menu renames it, in a field in its place (Enter
-keeps the name), or deletes it, its DMs staying. A DM's menu offers New
+keeping the open DM (a search finds its others all the same); its menu renames it, in a field in its place (Enter,
+or going to a conversation or another place, keeps the name; Escape leaves
+the one it had), or deletes it, its DMs staying. A DM's menu offers New
 folder after Pin while it's in none, and Remove from folder while it's in
 one. A DM is in one place at a time: pinned, in one folder, or loose.
 A box dragged with Ctrl held, from anywhere on the sidebar list

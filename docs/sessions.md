@@ -41,7 +41,10 @@ Each directory has one active session and an exclusive process lock. Since
 that lock keeps the stores to one process, the SDK's own cross-process store
 lock is off; it would rewrite a lease in the crypto store every 50 ms. Corrupt
 metadata, missing credentials and a missing crypto store stop restoration. They
-never silently create a replacement device or reset its identity.
+never silently create a replacement device or reset its identity. A
+credential store that's locked, or not up yet as the system starts, isn't a
+missing credential: the desktop keeps the session and tries again, first
+after two seconds and at most a minute apart, rather than showing the sign-in.
 
 The OS credential store holds the access token and a randomly generated SDK
 store password. Linux uses Secret Service; Windows uses Credential Manager.

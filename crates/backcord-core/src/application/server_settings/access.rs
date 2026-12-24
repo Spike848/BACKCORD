@@ -30,6 +30,17 @@ pub struct AccessPage {
     pub draft: AccessSettings,
 }
 
+/// Rules as Discord's client would send them: trimmed, without the empty
+/// ones.
+fn kept(rules: &[String]) -> Vec<String> {
+    rules
+        .iter()
+        .map(|rule| rule.trim())
+        .filter(|rule| !rule.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 impl AccessPage {
     pub(super) fn new(original: AccessSettings) -> Self {
         Self {
@@ -38,24 +49,18 @@ impl AccessPage {
         }
     }
 
-    /// The draft's rules as Discord would keep them: trimmed, without the
-    /// empty ones.
+    /// The draft's rules as they'd be sent.
     fn rules(&self) -> Vec<String> {
-        self.draft
-            .rules
-            .iter()
-            .map(|rule| rule.trim())
-            .filter(|rule| !rule.is_empty())
-            .map(str::to_owned)
-            .collect()
+        kept(&self.draft.rules)
     }
 
     pub fn change(&self) -> Option<ServerSettingsChange> {
         let (was, draft) = (&self.original, &self.draft);
-        // Rules written while they're off change nothing.
+        // Rules written while they're off change nothing, nor do the spaces
+        // around those another client wrote.
         let rules = (draft.rules_on != was.rules_on
-            || (draft.rules_on && self.rules() != was.rules))
-            .then(|| (draft.rules_on, self.rules()));
+            || (draft.rules_on && self.rules() != kept(&was.rules)))
+        .then(|| (draft.rules_on, self.rules()));
         let age_restricted =
             (draft.age_restricted != was.age_restricted).then_some(draft.age_restricted);
         (rules.is_some() || age_restricted.is_some()).then_some(ServerSettingsChange::Access {
@@ -165,6 +170,14 @@ mod tests {
         // Off again as it was: nothing to save, whatever was written.
         page.input(ServerAccessInput::Rules(false));
         assert!(page.change().is_none() && page.problem().is_none());
+    }
+
+    #[test]
+    fn spaces_around_a_rule_discord_has_are_no_change() {
+        let mut page = page(true, &["Be kind \n", "", " No spam"]);
+        assert!(page.change().is_none());
+        page.input(ServerAccessInput::Rule(0, "Be kinder".into()));
+        assert!(page.change().is_some());
     }
 
     #[test]

@@ -350,7 +350,7 @@ impl<'a> View<'a> {
                         theme,
                         tr("Create Event"),
                         Kind::Primary,
-                        Some(act(EventsAction::New))
+                        (!dialog.busy).then(|| act(EventsAction::New))
                     ),
                 ]
                 .spacing(12)

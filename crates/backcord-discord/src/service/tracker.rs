@@ -1226,7 +1226,12 @@ impl Tracker {
                 // A group left during its call hears no more of the call,
                 // CALL_DELETE included.
                 if *event == Event::ChannelDelete {
-                    if self.calls.remove(id).is_some() {
+                    // A DM closed during this client's call goes on with it:
+                    // its voice state is what has leaving tell Discord.
+                    let calling = data["type"] != 3
+                        && self.in_voice_here(PRIVATE)
+                        && self.voice_channel(PRIVATE) == Some(id);
+                    if !calling && self.calls.remove(id).is_some() {
                         self.voice_mut()
                             .retain(|(guild, _), entry| guild != PRIVATE || entry.channel != id);
                     }
@@ -1797,6 +1802,13 @@ impl Tracker {
             .iter()
             .find(|private| private.id == channel)
             .and_then(|private| private.owner.as_deref())
+    }
+
+    /// Whether `user` is one of the others in the group DM `channel`.
+    pub(super) fn in_group(&self, channel: &str, user: &str) -> bool {
+        self.private.iter().any(|private| {
+            private.id == channel && private.recipients.iter().any(|known| known == user)
+        })
     }
 
     /// The voice channel `user` is in, in `guild`.
@@ -2392,7 +2404,8 @@ impl Tracker {
     /// without the mentions Anti Ping takes away, and One Ping per DM holds
     /// back a DM's messages while it's unread. A keyword of Keyword Notify
     /// notifies as a mention, and is told even when nothing notifies, for
-    /// its list.
+    /// its list. One sent with `@silent` notifies nobody, but still counts
+    /// as unread.
     pub(super) fn verdict(&self, message: &Value) -> Verdict {
         let rules = crate::notify_rules::current();
         let channel = message["channel_id"].as_str().unwrap_or_default();
@@ -2419,6 +2432,10 @@ impl Tracker {
             ..Verdict::default()
         };
         if author == self.me {
+            return told;
+        }
+        let flags = message["flags"].as_u64().unwrap_or_default();
+        if flags & crate::api::SUPPRESS_NOTIFICATIONS != 0 {
             return told;
         }
         let server = guild.and_then(|guild| self.servers.iter().find(|server| server.id == guild));
@@ -3770,6 +3787,44 @@ mod tests {
         assert!(tracker.calls.is_empty());
     }
 
+    /// Closing a DM during its call doesn't end the call: with this
+    /// account's voice state forgotten, leaving told Discord nothing, and it
+    /// stayed in the call for the others.
+    #[test]
+    fn a_dm_closed_during_its_call_can_still_be_left() {
+        let ready = json!({
+            "session_id": "mine",
+            "user": {"id": "1", "username": "me"},
+            "users": [{"id": "2", "username": "ann"}],
+            "private_channels": [{"id": "20", "type": 1, "recipient_ids": ["2"]}],
+        });
+        let call = |session: &str| {
+            json!({"channel_id": "20", "ringing": [], "voice_states": [
+                {"user_id": "1", "channel_id": "20", "session_id": session},
+                {"user_id": "2", "channel_id": "20", "session_id": "hers"},
+            ]})
+        };
+        let closed = json!({"id": "20", "type": 1});
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        tracker.apply(&Event::CallCreate, &call("mine"));
+        tracker.apply(&Event::ChannelDelete, &closed);
+        assert!(tracker.private.is_empty());
+        assert!(
+            tracker.in_voice_here(PRIVATE),
+            "leaving still tells Discord"
+        );
+        tracker.apply(
+            &Event::VoiceStateUpdate,
+            &json!({"user_id": "1", "channel_id": null, "session_id": "mine"}),
+        );
+        assert!(!tracker.in_voice_here(PRIVATE));
+        // In the call on another client, nothing here is left to end.
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        tracker.apply(&Event::CallCreate, &call("other"));
+        tracker.apply(&Event::ChannelDelete, &closed);
+        assert!(tracker.voice.is_empty() && tracker.calls.is_empty());
+    }
+
     /// Someone unfriended is told of no more: their DM showed them as they
     /// were then, for good.
     #[test]
@@ -4571,6 +4626,34 @@ mod tests {
         );
         assert_eq!(presence(&mut tracker), Some(Presence::Online));
         assert!(!tracker.presences.contains_key("3"));
+    }
+
+    /// `@silent` keeps a message from notifying, a mention too, while its
+    /// conversation still turns unread.
+    #[test]
+    fn a_silent_message_is_unread_but_does_not_notify() {
+        let ready = json!({
+            "user": {"id": "1", "username": "me"},
+            "guilds": [],
+            "private_channels": [
+                {"id": "20", "type": 1, "recipient_ids": ["5"], "last_message_id": "100"},
+            ],
+            "read_state": {"entries": [
+                {"id": "20", "last_message_id": "100", "mention_count": 0},
+            ], "partial": false},
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let said = |flags: u64| {
+            json!({"id": "200", "channel_id": "20", "type": 0, "flags": flags,
+                "author": {"id": "5"}, "content": "hi", "mentions": [{"id": "1"}]})
+        };
+        assert!(tracker.notifies(&said(0)));
+        // Another flag, a link's previews hidden, changes nothing.
+        assert!(tracker.notifies(&said(1 << 2)));
+        let silent = said(1 << 12);
+        assert!(!tracker.notifies(&silent));
+        tracker.apply(&Event::MessageCreate, &silent);
+        assert!(tracker.unreads.private_marks("20").1, "still unread");
     }
 
     #[test]

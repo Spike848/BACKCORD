@@ -102,10 +102,26 @@ pub(super) struct Hold {
 #[cfg(feature = "discord")]
 const HOLD_AGAIN: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Set in a chat window (`chatwin::ROOM` in backcord-iced): Scheduled
-/// Messages are the main window's.
-#[cfg(feature = "discord")]
+/// Set in a chat window (`chatwin::ROOM` in backcord-iced).
 const CHAT_WINDOW: &str = "BACKCORD_CHAT_WINDOW";
+
+#[cfg(test)]
+thread_local! {
+    /// Makes this test's thread a chat window.
+    pub(super) static AS_CHAT_WINDOW: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// Whether this BACKCORD is a chat window. Scheduled Messages are the main
+/// window's, and so is the login they share: switching accounts, the saved
+/// ones, and signing out.
+pub(super) fn chat_window() -> bool {
+    #[cfg(test)]
+    if AS_CHAT_WINDOW.get() {
+        return true;
+    }
+    std::env::var_os(CHAT_WINDOW).is_some_and(|room| !room.is_empty())
+}
 
 /// Why nothing can be scheduled here.
 const ELSEWHERE: &str = "Scheduled messages are open in another BACKCORD window.";
@@ -219,7 +235,7 @@ impl Application {
     #[cfg(feature = "discord")]
     fn hold_scheduled(&mut self) -> bool {
         use backcord_discord::cache::{ScheduledHold, hold_scheduled};
-        if std::env::var_os(CHAT_WINDOW).is_some_and(|room| !room.is_empty()) {
+        if chat_window() {
             self.state.scheduled.elsewhere = true;
             return false;
         }

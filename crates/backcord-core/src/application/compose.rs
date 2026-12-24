@@ -295,10 +295,21 @@ impl Application {
         }
         if edit.text.trim().is_empty()
             && edit.added.is_empty()
-            && !self
-                .state
-                .message(&edit.item)
-                .is_some_and(|message| message.attachments.len() > edit.removed.len())
+            && !self.state.message(&edit.item).is_some_and(|message| {
+                // A link's picture isn't a file of the message's own,
+                // which Matrix doesn't tell apart; a sticker isn't either,
+                // but stays when the text goes.
+                let stickers = message
+                    .attachments
+                    .iter()
+                    .filter(|file| file.placement == chat::Placement::Sticker)
+                    .count();
+                let files = match Network::of(&edit.room) {
+                    Network::Discord => message.own_files + stickers,
+                    Network::Matrix => message.attachments.len(),
+                };
+                files > edit.removed.len()
+            })
         {
             return self.request_delete(edit.item);
         }
@@ -468,7 +479,7 @@ impl Application {
             return vec![];
         };
         let kept = self.state.message(&edit.item).map_or(0, |message| {
-            message.attachments.len().saturating_sub(edit.removed.len())
+            message.own_files.saturating_sub(edit.removed.len())
         });
         let Some(edit) = &mut self.state.edit else {
             return vec![];
@@ -921,6 +932,19 @@ impl Application {
             self.state.notice = Some("Keep messages under 16 KB.".into());
             return vec![];
         }
+        // Undo Send may put files back beside those added since.
+        if self
+            .state
+            .staged
+            .get(&id)
+            .is_some_and(|staged| staged.len() > chat::MAX_FILES)
+        {
+            self.state.notice = Some(format!(
+                "A message carries up to {} files.",
+                chat::MAX_FILES
+            ));
+            return vec![];
+        }
         // Message Burst, in Plugins: soon after your last message, this one
         // joins it, which is edited, rather than going on its own.
         if !silent
@@ -1237,19 +1261,10 @@ impl Application {
         path: std::path::PathBuf,
         clip: chat::VoiceClip,
     ) -> Vec<Effect> {
-        let allowed = self
-            .state
-            .rooms
-            .iter()
-            .any(|known| known.id == room && known.voice_messages);
         // One message at a time, as the composer sends: a voice message's
         // answer used to take a text's still going, its draft and files
         // kept for its answer, so the text's draft stayed after it went.
-        if self.state.preview
-            || !allowed
-            || !self.state.can_write_in(&room)
-            || self.state.sending.is_some()
-        {
+        if self.state.preview || self.state.voice_message_refusal(&room).is_some() {
             return vec![];
         }
         let reply = match self.state.compose.get(&room) {

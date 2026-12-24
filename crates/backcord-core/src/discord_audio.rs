@@ -182,6 +182,30 @@ impl Hearing {
     }
 }
 
+/// Those of `voices` who speak and are heard here: someone muted for this
+/// account, silenced by Solo Audio or held by Stereo Guard turns nobody down.
+fn audible_speakers(voices: &[(u64, &[i16])], loud: &[bool], guarded: &[u64]) -> Vec<u64> {
+    voices
+        .iter()
+        .zip(loud)
+        .filter(|(_, loud)| **loud)
+        .map(|((user, _), _)| *user)
+        .filter(|user| {
+            !guarded.contains(user)
+                && crate::volume::heard(
+                    crate::volume::Kind::Voice,
+                    &crate::volume::IdText::new(*user),
+                ) > 0.0
+        })
+        .collect()
+}
+
+/// Whether one of `audible`, those who speak and are heard here, turns the
+/// rest down by speaking with priority.
+fn priority_ducks(audible: &[u64], is_priority: impl Fn(u64) -> bool) -> bool {
+    audible.iter().any(|user| is_priority(*user))
+}
+
 impl Listener for Hearing {
     fn tick(&self, voices: &[(u64, &[i16])]) {
         let now = Instant::now();
@@ -211,26 +235,6 @@ impl Listener for Hearing {
         let Some(output) = output.as_ref() else {
             return;
         };
-        // Attenuation: someone heard talks, music bots aside.
-        if crate::attenuation::follows(false)
-            && voices.iter().zip(&loud).any(|((user, _), loud)| {
-                *loud
-                    && !backcord_discord::message::known_bot(*user)
-                    && crate::volume::heard(
-                        crate::volume::Kind::Voice,
-                        &crate::volume::IdText::new(*user),
-                    ) > 0.0
-            })
-        {
-            crate::attenuation::spoke(false);
-        }
-        // Someone speaking with Priority Speaker, this account or another,
-        // turns down the rest, as Discord's clients do.
-        let ducking = backcord_discord::priority::transmitting()
-            || voices
-                .iter()
-                .zip(&loud)
-                .any(|((user, _), loud)| *loud && backcord_discord::priority::is_priority(*user));
         // Stereo Guard: who sent stereo lately stays silent for 3 s.
         let guarded = {
             let mut guarded = self
@@ -252,20 +256,27 @@ impl Listener for Hearing {
             }
             guarded.keys().copied().collect::<Vec<u64>>()
         };
+        let audible = audible_speakers(voices, &loud, &guarded);
+        // Attenuation: someone heard talks, music bots aside.
+        if crate::attenuation::follows(false)
+            && audible
+                .iter()
+                .any(|user| !backcord_discord::message::known_bot(*user))
+        {
+            crate::attenuation::spoke(false);
+        }
+        // Someone speaking with Priority Speaker, this account or another
+        // heard here, turns down the rest, as Discord's clients do.
+        let ducking = backcord_discord::priority::transmitting()
+            || priority_ducks(&audible, backcord_discord::priority::is_priority);
         // Voice Priority Ducking: those under the highest priority
         // speaking play lower.
         let mq6_ducked = if crate::mq6_duck::on() {
             let heard: Vec<u64> = voices.iter().map(|(user, _)| *user).collect();
-            let loud: Vec<u64> = voices
-                .iter()
-                .zip(&loud)
-                .filter(|(_, loud)| **loud)
-                .map(|((user, _), _)| *user)
-                .collect();
             self.mq6_duck
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .frame(&heard, &loud, now)
+                .frame(&heard, &audible, now)
         } else {
             Vec::new()
         };
@@ -3315,6 +3326,32 @@ mod tests {
         let hiss = vec![10i16; FRAME * 2];
         hearing.tick(&[(1, &speech), (2, &hiss)]);
         assert_eq!(hearing.speaking(), vec![1]);
+    }
+
+    #[test]
+    fn a_speaker_nobody_hears_here_turns_nobody_down() {
+        // Ids no other test uses: who is muted is the whole process's.
+        let (muted, guarded, heard, quiet) = (990_071, 990_072, 990_073, 990_074);
+        let voice: &[i16] = &[];
+        let voices = [
+            (muted, voice),
+            (guarded, voice),
+            (heard, voice),
+            (quiet, voice),
+        ];
+        let loud = [true, true, true, false];
+        crate::volume::mute("990071", true);
+        let speakers = audible_speakers(&voices, &loud, &[guarded]);
+        crate::volume::mute("990071", false);
+        assert_eq!(speakers, [heard]);
+        // Nor with Priority Speaker.
+        let priority = |user: u64| user == muted || user == guarded;
+        assert!(!priority_ducks(&speakers, priority));
+        assert!(priority_ducks(&[heard, muted], priority));
+        assert_eq!(
+            audible_speakers(&voices, &loud, &[]),
+            [muted, guarded, heard]
+        );
     }
 
     const MS: Duration = Duration::from_millis(1);

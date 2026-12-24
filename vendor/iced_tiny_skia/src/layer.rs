@@ -244,8 +244,10 @@ impl Layer {
             &previous.text,
             &current.text,
             |a, b| {
+                let (one, other) = (a.as_slice(), b.as_slice());
                 a.transformation() == b.transformation()
-                    && a.as_slice() == b.as_slice()
+                    && one.len() == other.len()
+                    && one.iter().zip(other).all(|(a, b)| same_text(a, b))
             },
             text_reach,
             regions,
@@ -415,6 +417,25 @@ fn text_reach(item: &Item<Text>, regions: &mut Vec<Rectangle>) {
             // A slanted letter or an emoji leans past its line's ends.
             .map(|bounds| bounds.expand(2.0) * transformation),
     );
+}
+
+/// BACKCORD port (patch 37): whether two texts draw the same words in the same
+/// way. `Text`'s own `==` won't do alone: two paragraphs of the same size are
+/// equal to it whatever they say, so where rows changed places a name as wide
+/// as the one before it wasn't drawn. A paragraph that changes is another
+/// allocation, so here it's the same one or it isn't equal.
+fn same_text(a: &Text, b: &Text) -> bool {
+    a == b
+        && match (a, b) {
+            (
+                Text::Paragraph { paragraph: a, .. },
+                Text::Paragraph { paragraph: b, .. },
+            ) => a
+                .upgrade()
+                .zip(b.upgrade())
+                .is_some_and(|(a, b)| std::ptr::eq(a.buffer(), b.buffer())),
+            _ => true,
+        }
 }
 
 /// Where a text shows. BACKCORD port (patch 30): one laid out as it's drawn
@@ -674,6 +695,7 @@ mod tests {
     use super::*;
     use crate::core::Size;
     use crate::core::image::Handle;
+    use crate::core::text::{LineHeight, Paragraph as _, Shaping, Wrapping};
 
     const WINDOW: Rectangle = Rectangle {
         x: 0.0,
@@ -756,5 +778,43 @@ mod tests {
         assert!(!same_image(&drawn, &picture(&handle, 0.0, 0.5)));
         // The same pixels under another id: a moving picture's next frame.
         assert!(!same_image(&drawn, &picture(&twin, 0.0, 1.0)));
+    }
+
+    /// BACKCORD port (patch 37): rows that change places are drawn again
+    /// though their words are as wide, and one that stays isn't.
+    #[test]
+    fn other_words_of_the_same_size_differ() {
+        // As wide as their first line, whatever the font.
+        let words = |content: &str| {
+            Paragraph::with_text(core::Text {
+                content,
+                bounds: Size::new(300.0, 100.0),
+                size: core::Pixels(14.0),
+                line_height: LineHeight::default(),
+                font: core::Font::DEFAULT,
+                align_x: core::text::Alignment::Default,
+                align_y: core::alignment::Vertical::Top,
+                shaping: Shaping::Basic,
+                wrapping: Wrapping::None,
+            })
+        };
+        let shown = |paragraph: &Paragraph| Text::Paragraph {
+            paragraph: paragraph.downgrade(),
+            position: Point::new(10.0, 20.0),
+            color: Color::WHITE,
+            clip_bounds: WINDOW,
+            transformation: Transformation::IDENTITY,
+        };
+        let frame = |paragraph: &Paragraph| {
+            [Layer {
+                bounds: WINDOW,
+                text: vec![Item::Live(shown(paragraph))],
+                ..Layer::default()
+            }]
+        };
+        let (one, other) = (words("the widest line\nold"), words("the widest line\nnew"));
+        assert!(shown(&one) == shown(&other), "equal to iced");
+        assert!(!damage(&frame(&one), &frame(&other)).is_empty());
+        assert!(damage(&frame(&one), &frame(&one)).is_empty());
     }
 }

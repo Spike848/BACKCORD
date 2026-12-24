@@ -554,7 +554,14 @@ impl Application {
                 EventsCommand::Users { guild, event }
             }
             EventsAction::New => {
-                if !self.may_create_events(&server) {
+                // The answer to a change on its way puts the list back, and
+                // would take the form with it.
+                let busy = self
+                    .state
+                    .events_dialog
+                    .as_ref()
+                    .is_some_and(|dialog| dialog.busy);
+                if busy || !self.may_create_events(&server) {
                     return vec![];
                 }
                 let form = new_form(chrono::Utc::now().timestamp());

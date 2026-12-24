@@ -10,7 +10,7 @@ use crate::chat::{
 
 /// `discord_server` with Alice's account, its email verified or not, and
 /// this device's session "this".
-fn linked(verified: bool) -> Application {
+pub(super) fn linked(verified: bool) -> Application {
     let mut app = discord_server();
     let mut snapshot = backcord_discord::service::Snapshot::clone(app.discord.as_ref().unwrap());
     snapshot.account = Some(backcord_discord::service::Account {

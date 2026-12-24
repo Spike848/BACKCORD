@@ -136,9 +136,10 @@ pub fn open_person_menu(
         );
     }
     choices.sort_by_key(|choice| discord_rank(*choice));
-    let name = state
+    // As it is: a name like a word of the table's mustn't turn Italian.
+    let name = &[state
         .person(user)
-        .map_or_else(|| "them".to_owned(), |person| person.name);
+        .map_or_else(|| "them".to_owned(), |person| person.name)];
     let in_call = state
         .rooms
         .iter()
@@ -159,11 +160,9 @@ pub fn open_person_menu(
         .filter(|choice| developer || *choice != MenuChoice::CopyId)
         .map(|choice| {
             let label: Cow<'static, str> = match choice {
-                MenuChoice::Timeout => {
-                    backcord_iced_kit::i18n::t(format!("Time out {name}")).into()
-                }
-                MenuChoice::Kick => backcord_iced_kit::i18n::t(format!("Kick {name}")).into(),
-                MenuChoice::Ban => backcord_iced_kit::i18n::t(format!("Ban {name}")).into(),
+                MenuChoice::Timeout => backcord_iced_kit::i18n::tf("Time out {}", name).into(),
+                MenuChoice::Kick => backcord_iced_kit::i18n::tf("Kick {}", name).into(),
+                MenuChoice::Ban => backcord_iced_kit::i18n::tf("Ban {}", name).into(),
                 MenuChoice::Call if in_call => backcord_iced_kit::i18n::tr("Join call").into(),
                 // A profile's More menu, as Phoenix words it.
                 MenuChoice::ReportUser if location == PROFILE_OVERFLOW => {
@@ -863,11 +862,11 @@ struct Prompt {
 }
 
 fn prompt(state: &AppState, dialog: &backcord_core::application::PersonDialog) -> Prompt {
-    let name = &dialog.name;
+    let name = std::slice::from_ref(&dialog.name);
     let me = state.relation(&dialog.user) == backcord_core::application::Relation::Me;
     let (title, text, field, confirm, danger) = match dialog.ask {
         PersonAsk::Note => (
-            backcord_iced_kit::i18n::t(format!("Note on {name}")),
+            backcord_iced_kit::i18n::tf("Note on {}", name),
             backcord_iced_kit::i18n::tr("Only you see your note, in Discord too.").to_owned(),
             backcord_iced_kit::i18n::tr("Note"),
             backcord_iced_kit::i18n::tr("Save"),
@@ -882,14 +881,14 @@ fn prompt(state: &AppState, dialog: &backcord_core::application::PersonDialog) -
             false,
         ),
         PersonAsk::NameHistory => (
-            backcord_iced_kit::i18n::t(format!("Names {name} went by")),
+            backcord_iced_kit::i18n::tf("Names {} went by", name),
             name_history(&dialog.user),
             "",
             backcord_iced_kit::i18n::tr("Close"),
             false,
         ),
         PersonAsk::LocalName => (
-            backcord_iced_kit::i18n::t(format!("Local nickname for {name}")),
+            backcord_iced_kit::i18n::tf("Local nickname for {}", name),
             backcord_iced_kit::i18n::tr(
                 "Shown in place of their name everywhere in BACKCORD, only to you: Discord isn't told. Leave it empty to remove it.",
             )
@@ -899,7 +898,7 @@ fn prompt(state: &AppState, dialog: &backcord_core::application::PersonDialog) -
             false,
         ),
         PersonAsk::LocalNote => (
-            backcord_iced_kit::i18n::t(format!("Local note on {name}")),
+            backcord_iced_kit::i18n::tf("Local note on {}", name),
             backcord_iced_kit::i18n::tr(
                 "Kept only on this PC and shown on their profile, as long as you like: Discord isn't told. Leave it empty to remove it.",
             )
@@ -909,7 +908,7 @@ fn prompt(state: &AppState, dialog: &backcord_core::application::PersonDialog) -
             false,
         ),
         PersonAsk::LocalFlag => (
-            backcord_iced_kit::i18n::t(format!("Local label for {name}")),
+            backcord_iced_kit::i18n::tf("Local label for {}", name),
             backcord_iced_kit::i18n::tr(
                 "Shown beside their name on their messages, only to you: Discord isn't told. Leave it empty to remove it.",
             )
@@ -918,9 +917,9 @@ fn prompt(state: &AppState, dialog: &backcord_core::application::PersonDialog) -
             backcord_iced_kit::i18n::tr("Save"),
             false,
         ),
-        PersonAsk::LocalLook(look) => crate::people_plus::prompt(look, name),
+        PersonAsk::LocalLook(look) => crate::people_plus::prompt(look, &dialog.name),
         PersonAsk::Nickname => (
-            backcord_iced_kit::i18n::t(format!("Nickname for {name}")),
+            backcord_iced_kit::i18n::tf("Nickname for {}", name),
             backcord_iced_kit::i18n::tr(
                 "Only you see the nickname you give a friend. Leave it empty to remove it.",
             )
@@ -930,19 +929,21 @@ fn prompt(state: &AppState, dialog: &backcord_core::application::PersonDialog) -
             false,
         ),
         PersonAsk::Unfriend => (
-            backcord_iced_kit::i18n::t(format!("Remove {name} as a friend?")),
-            backcord_iced_kit::i18n::t(format!(
-                "You'll need to send {name} a friend request to be friends again."
-            )),
+            backcord_iced_kit::i18n::tf("Remove {} as a friend?", name),
+            backcord_iced_kit::i18n::tf(
+                "You'll need to send {} a friend request to be friends again.",
+                name,
+            ),
             "",
             backcord_iced_kit::i18n::tr("Remove friend"),
             true,
         ),
         PersonAsk::Block => (
-            backcord_iced_kit::i18n::t(format!("Block {name}?")),
-            backcord_iced_kit::i18n::t(format!(
-                "Blocking {name} also removes them as a friend. Their messages show collapsed, and they can't message you."
-            )),
+            backcord_iced_kit::i18n::tf("Block {}?", name),
+            backcord_iced_kit::i18n::tf(
+                "Blocking {} also removes them as a friend. Their messages show collapsed, and they can't message you.",
+                name,
+            ),
             "",
             backcord_iced_kit::i18n::tr("Block"),
             true,
@@ -958,7 +959,7 @@ fn prompt(state: &AppState, dialog: &backcord_core::application::PersonDialog) -
             false,
         ),
         PersonAsk::ServerNickname => (
-            backcord_iced_kit::i18n::t(format!("Change {name}'s nickname")),
+            backcord_iced_kit::i18n::tf("Change {}'s nickname", name),
             backcord_iced_kit::i18n::tr(
                 "Everyone in this server sees it. Leave it empty to reset it to their name.",
             )
@@ -968,28 +969,31 @@ fn prompt(state: &AppState, dialog: &backcord_core::application::PersonDialog) -
             false,
         ),
         PersonAsk::Timeout => (
-            backcord_iced_kit::i18n::t(format!("Time out {name}")),
-            backcord_iced_kit::i18n::t(format!(
-                "Until it ends, {name} can read the server but can't send messages, react, or join voice. The reason goes in the server's audit log."
-            )),
+            backcord_iced_kit::i18n::tf("Time out {}", name),
+            backcord_iced_kit::i18n::tf(
+                "Until it ends, {} can read the server but can't send messages, react, or join voice. The reason goes in the server's audit log.",
+                name,
+            ),
             backcord_iced_kit::i18n::tr("Reason (optional)"),
             backcord_iced_kit::i18n::tr("Time out"),
             true,
         ),
         PersonAsk::Kick => (
-            backcord_iced_kit::i18n::t(format!("Kick {name}?")),
-            backcord_iced_kit::i18n::t(format!(
-                "{name} can join again with a new invite. The reason goes in the server's audit log."
-            )),
+            backcord_iced_kit::i18n::tf("Kick {}?", name),
+            backcord_iced_kit::i18n::tf(
+                "{} can join again with a new invite. The reason goes in the server's audit log.",
+                name,
+            ),
             backcord_iced_kit::i18n::tr("Reason (optional)"),
             backcord_iced_kit::i18n::tr("Kick"),
             true,
         ),
         PersonAsk::Ban => (
-            backcord_iced_kit::i18n::t(format!("Ban {name}?")),
-            backcord_iced_kit::i18n::t(format!(
-                "{name} can't join again until unbanned. The reason goes in the server's audit log."
-            )),
+            backcord_iced_kit::i18n::tf("Ban {}?", name),
+            backcord_iced_kit::i18n::tf(
+                "{} can't join again until unbanned. The reason goes in the server's audit log.",
+                name,
+            ),
             backcord_iced_kit::i18n::tr("Reason (optional)"),
             backcord_iced_kit::i18n::tr("Ban"),
             true,

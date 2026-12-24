@@ -157,10 +157,13 @@ struct backcord_hevc *backcord_hevc_open(const unsigned char *extradata, int siz
 }
 
 /* Hands the decoder a file's packet with its time, or with no data, the
- * end of the file. 0, or -1 when the decoder can't go on; a damaged packet
- * is skipped. */
+ * end of the file. A `hidden` packet's picture is only for others to build
+ * on, and never comes. `extradata` is the configuration that starts with it,
+ * in a file of joined clips, or NULL. 0, or -1 when the decoder can't go on;
+ * a damaged packet is skipped. */
 int backcord_hevc_send(struct backcord_hevc *decoder, const unsigned char *data, size_t size,
-                       int64_t pts) {
+                       int64_t pts, int hidden, const unsigned char *extradata,
+                       size_t extradata_size) {
   if (!data) {
     int sent = avcodec_send_packet(decoder->context, NULL);
     return sent < 0 && sent != AVERROR_EOF ? -1 : 0;
@@ -179,6 +182,13 @@ int backcord_hevc_send(struct backcord_hevc *decoder, const unsigned char *data,
   decoder->packet->data = decoder->padded;
   decoder->packet->size = (int)size;
   decoder->packet->pts = pts;
+  decoder->packet->flags = hidden ? AV_PKT_FLAG_DISCARD : 0;
+  if (extradata && extradata_size > 0) {
+    uint8_t *kept =
+        av_packet_new_side_data(decoder->packet, AV_PKT_DATA_NEW_EXTRADATA, extradata_size);
+    if (!kept) return -1;
+    memcpy(kept, extradata, extradata_size);
+  }
   int sent = avcodec_send_packet(decoder->context, decoder->packet);
   return sent < 0 && sent != AVERROR_INVALIDDATA ? -1 : 0;
 }

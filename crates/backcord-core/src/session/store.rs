@@ -37,6 +37,35 @@ struct ActiveSession {
     storage: SecretStorage,
 }
 
+/// The OS credential store holding the session couldn't be opened: locked,
+/// or not running yet as the system starts. The login is kept, and a later
+/// try may read it, unlike with a credential that's gone.
+#[derive(Debug)]
+pub struct StoreLocked;
+
+/// Said of credentials that can't be read, locked away or gone.
+const UNREADABLE: &str =
+    "session credentials are unavailable in the OS credential store; unlock it and retry";
+
+impl std::fmt::Display for StoreLocked {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(UNREADABLE)
+    }
+}
+
+impl std::error::Error for StoreLocked {}
+
+/// Why the session's credentials couldn't be read, telling a store that may
+/// open later apart from the rest.
+fn unreadable(error: &keyring::Error) -> anyhow::Error {
+    match error {
+        keyring::Error::PlatformFailure(_)
+        | keyring::Error::NoStorageAccess(_)
+        | keyring::Error::NoDefaultStore => StoreLocked.into(),
+        _ => anyhow::anyhow!(UNREADABLE),
+    }
+}
+
 // Deliberately no Debug implementation: this contains authentication secrets.
 #[derive(Serialize, Deserialize)]
 pub struct SavedSession {
@@ -85,7 +114,9 @@ impl SessionStore {
             bail!("this session was written by an unsupported BACKCORD version")
         }
         let bytes = match active.storage {
-            SecretStorage::Keyring => entry(active.id)?.get_secret().map_err(|_| anyhow::anyhow!("session credentials are unavailable in the OS credential store; unlock it and retry"))?,
+            SecretStorage::Keyring => Entry::new(SERVICE, &active.id.to_string())
+                .and_then(|entry| entry.get_secret())
+                .map_err(|error| unreadable(&error))?,
             SecretStorage::PrivateFile => {
                 #[cfg(not(target_os = "linux"))]
                 bail!("private-file credentials are supported only on Linux");
@@ -345,6 +376,13 @@ mod tests {
             fs::read_to_string(store.sdk_path(id).join("store-key.secret")).unwrap(),
             saved.passphrase
         );
+    }
+    #[test]
+    fn only_a_credential_store_that_may_open_later_counts_as_locked() {
+        let locked = |error: keyring::Error| unreadable(&error).is::<StoreLocked>();
+        assert!(locked(keyring::Error::NoStorageAccess("locked".into())));
+        assert!(locked(keyring::Error::PlatformFailure("starting".into())));
+        assert!(!locked(keyring::Error::NoEntry), "the login is gone");
     }
     #[test]
     fn damaged_metadata_never_becomes_a_new_session() {

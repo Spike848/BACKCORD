@@ -1011,6 +1011,7 @@ impl Application {
     /// timeline has it, else once the messages around it, which the backend
     /// loads in place of the timeline, come.
     pub(super) fn jump(&mut self, item: String, unread: bool) -> Vec<Effect> {
+        self.seek_left = false;
         self.seeking = Some(Seeking {
             item: item.clone(),
             unread,
@@ -1065,6 +1066,12 @@ impl Application {
             effects = self.open(room.clone(), true);
         }
         if self.state.selected.as_ref() == Some(&room) {
+            // The messages around this one show, not those around the last
+            // read, which an unread room opening asks for: the answer to
+            // both would be taken for this one's.
+            effects.retain(|effect| {
+                !matches!(effect, Effect::Backend(Command::Around { room: around, .. }) if *around == room)
+            });
             effects.extend(self.jump(item, false));
         } else if self.pending_open.as_ref() == Some(&room) {
             // A thread asked for: it opens on the message once it's listed.
@@ -1134,7 +1141,7 @@ impl Application {
         };
         self.state.detached = false;
         self.focusing = false;
-        self.seeking = None;
+        self.seek_left = self.seeking.take().is_some();
         self.state.loading_later = false;
         self.state.later_failed = false;
         self.state.loading_history = false;
@@ -1154,8 +1161,13 @@ impl Application {
             chat::Direction::Latest => return self.latest_loaded(history),
             chat::Direction::Earlier => self.state.loading_history = false,
             chat::Direction::Later => self.state.loading_later = false,
-            // The window comes next, as a timeline.
-            chat::Direction::Around if !self.focusing => return vec![],
+            // The window comes next, as a timeline. A room opening again may
+            // say what it kept first, and the jump waits on for its own.
+            chat::Direction::Around
+                if !self.focusing && !(self.divider_waits && self.seeking.is_some()) =>
+            {
+                return vec![];
+            }
             chat::Direction::Around => {
                 self.focusing = false;
                 self.divider_waits = false;
@@ -1196,13 +1208,18 @@ impl Application {
     /// hidden as blocked, there's no divider to wait for: the channel
     /// reads like any other once its newest message is in view, as in
     /// Discord's client. A divider that waited for them is placed now, or
-    /// without them, from what's kept.
+    /// without them, from what's kept. A message sought that didn't come with
+    /// them is asked for with those around it.
     fn latest_loaded(&mut self, history: chat::History) -> Vec<Effect> {
-        let mut effects = if std::mem::take(&mut self.divider_waits) {
-            self.place_unread()
-        } else {
-            vec![]
-        };
+        let mut effects = vec![];
+        if std::mem::take(&mut self.divider_waits) {
+            if history == chat::History::Failed {
+                self.seeking = None;
+            } else if let Some(item) = self.seeking.as_ref().map(|seeking| seeking.item.clone()) {
+                effects = self.focus(item);
+            }
+            effects.extend(self.place_unread());
+        }
         if history == chat::History::Failed
             || self.state.detached
             || self.focusing
@@ -1217,7 +1234,8 @@ impl Application {
 
     /// Brings the message being sought into view once the timeline has it.
     /// One that isn't there once the messages around it came, as when it
-    /// was deleted, is noted.
+    /// was deleted, is noted; one missing from what was kept may still come
+    /// with the newest page.
     pub(super) fn seek(&mut self) -> Vec<Effect> {
         if self.focusing {
             return vec![];
@@ -1250,6 +1268,8 @@ impl Application {
                 let count = self.state.jump.as_ref().map_or(0, |(_, count)| count + 1);
                 self.state.jump = Some((seeking.item, count));
             }
+        } else if !seeking.unread && self.divider_waits {
+            self.seeking = Some(seeking);
         } else if !seeking.unread {
             self.state.notice =
                 Some("BACKCORD couldn't find that message. It may have been deleted.".into());

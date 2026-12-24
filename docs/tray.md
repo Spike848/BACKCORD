@@ -91,7 +91,9 @@ The desktop hands BACKCORD a link after `--open-link`: Windows runs
 comes, quotes included, so one link can split into several arguments. Nothing
 after `--open-link` is read as an option, and when more than one argument
 follows it, BACKCORD starts, or shows the running one's window, without the
-link (`src/main.rs`). A link given on its own, as in
+link (`src/main.rs`). Such a start, unless it's a restart, also drops the
+environment that marks a chat window or an account's own window, which a
+browser opened from one hands on. A link given on its own, as in
 `backcord https://discord.com/channels/…`, opens too. Every argument under
 `discord:` or `backcord:` counts as a link; one naming no place BACKCORD has,
 such as Discord's library or settings, only starts BACKCORD or shows its
@@ -149,7 +151,8 @@ working. The entry names the data folder this BACKCORD runs on with
 `--data-dir` when it isn't the usual one, taken from the folder it started on,
 not from the raw command line, which a link handed after `--open-link` could
 add to; an AppImage's entry
-names the AppImage, not its temporary mount. The preview, and platforms
+names the AppImage, not its temporary mount, and one of a Nix package its
+wrapper, which finds the libraries BACKCORD loads. The preview, and platforms
 without either, don't show the switch. The Windows installer's "Start BACKCORD
 automatically when Windows starts" writes the same value, and uninstalling removes it.
 

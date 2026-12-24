@@ -298,6 +298,9 @@ pub enum ShopOutcome {
     Authenticate { url: Option<String> },
     /// Discord refused, with its reason: nothing was charged.
     Refused(String),
+    /// It never went, or was held back before Discord looked at it: a try
+    /// before it with the same id may still have gone through.
+    Unsent(String),
     /// No answer came: whether Discord took it is unknown.
     Unsure(String),
 }

@@ -562,6 +562,7 @@ impl Application {
 
     /// The profile being edited waits for no answer any more.
     pub(super) fn profile_editor_stopped(&mut self) {
+        self.board_move_stopped();
         if let Some(editor) = self.state.edited_profile() {
             editor.stopped();
         }

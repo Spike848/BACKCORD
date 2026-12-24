@@ -258,9 +258,75 @@ pub fn has_messages(channel: &Value) -> bool {
     )
 }
 
+/// What `ask` gets, asked again after `wait` for as long as it fails, as
+/// with no network yet when BACKCORD starts with the PC; `say` tells why
+/// each time. None once Discord refuses the login: asking again won't help.
+pub async fn until_answered<T, Asked>(
+    wait: std::time::Duration,
+    say: impl Fn(String),
+    mut ask: impl FnMut() -> Asked,
+) -> Option<T>
+where
+    Asked: Future<Output = Result<T>>,
+{
+    loop {
+        match ask().await {
+            Ok(answer) => return Some(answer),
+            Err(error) => {
+                say(format!("{error:#}"));
+                if error
+                    .downcast_ref::<crate::api::Refused>()
+                    .is_some_and(|refused| refused.0 == reqwest::StatusCode::UNAUTHORIZED)
+                {
+                    return None;
+                }
+            }
+        }
+        tokio::time::sleep(wait).await;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn what_failed_is_asked_again_until_the_login_is_refused() {
+        let wait = std::time::Duration::ZERO;
+        let said = std::cell::RefCell::new(Vec::new());
+        let mut asked = 0;
+        let answer = until_answered(
+            wait,
+            |error| said.borrow_mut().push(error),
+            || {
+                asked += 1;
+                let turn = asked;
+                async move {
+                    if turn < 3 {
+                        bail!("no network {turn}");
+                    }
+                    Ok(turn)
+                }
+            },
+        )
+        .await;
+        assert_eq!(answer, Some(3));
+        assert_eq!(*said.borrow(), ["no network 1", "no network 2"]);
+        let mut asked = 0;
+        let refused: Option<()> = until_answered(
+            wait,
+            |_| {},
+            || {
+                asked += 1;
+                async {
+                    let status = reqwest::StatusCode::UNAUTHORIZED;
+                    Err(anyhow::Error::from(crate::api::Refused(status)))
+                }
+            },
+        )
+        .await;
+        assert_eq!((refused, asked), (None, 1));
+    }
 
     #[test]
     fn long_text_is_cut_where_it_breaks() {

@@ -84,6 +84,16 @@ impl EngagementPage {
         self.original = settings;
     }
 
+    /// Keeps the widget of the page saved, `was`, which Discord's answer to
+    /// a save without it leaves out.
+    pub(super) fn carry(mut self, was: &Self) -> Self {
+        if self.original.widget.is_none() {
+            self.original.widget.clone_from(&was.original.widget);
+            self.widget.clone_from(&was.original.widget);
+        }
+        self
+    }
+
     /// What saving would change; none when nothing does.
     pub fn change(&self) -> Option<ServerSettingsChange> {
         let old = &self.original;

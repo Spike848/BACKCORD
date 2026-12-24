@@ -36,6 +36,8 @@ pub enum Layer {
     /// it, as the two never open together.
     ScheduleMessage,
     Inbox,
+    /// Recently Closed, under the title bar's tabs (`tabs.rs`).
+    TabsClosed,
     Mfa,
     ConfirmDelete,
     /// The question before removing a message's reactions or embeds.
@@ -157,13 +159,14 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 80] = [
+const LAYERS: [Layer; 81] = [
     Layer::TtsPanel,
     // Over Schedule Message and Forward To, which it may ask about.
     Layer::Sendguard,
     Layer::CustomReminder,
     Layer::ScheduleMessage,
     Layer::Inbox,
+    Layer::TabsClosed,
     Layer::Mfa,
     Layer::ConfirmDelete,
     Layer::AskMessage,
@@ -424,6 +427,7 @@ impl Layer {
         !matches!(
             self,
             Layer::Inbox
+                | Layer::TabsClosed
                 | Layer::SelectMenu
                 | Layer::Forwarding
                 | Layer::CallPopup
@@ -488,6 +492,7 @@ impl Layer {
                 | Layer::TagCard
                 | Layer::CallPopup
                 | Layer::Inbox
+                | Layer::TabsClosed
                 | Layer::SelectMenu
                 | Layer::BackyActivity
                 | Layer::FullCall
@@ -558,6 +563,7 @@ impl App {
             Layer::CustomReminder => state.bookmarks.custom.is_some(),
             Layer::ScheduleMessage => crate::composing::schedule_open(self) || self.stamp.is_some(),
             Layer::Inbox => self.inbox.is_some(),
+            Layer::TabsClosed => self.tabs_popout && self.layout.channel_tabs.shown(),
             Layer::Mfa => self.client.app.mfa_prompt().is_some(),
             Layer::ConfirmDelete => state.confirm_delete.is_some(),
             Layer::AskMessage => state.asked.is_some(),
@@ -1276,6 +1282,13 @@ impl App {
             return Task::none();
         }
         let first = self.layers().find(|layer| layer.closes_on_escape());
+        // With nothing over the list, a folder or a category being named
+        // keeps the name it had.
+        if first.is_none_or(|layer| !layer.floats())
+            && let Some(left) = self.leave_name()
+        {
+            return left;
+        }
         // A role's card over the profile it was opened from goes first.
         let first = match first {
             Some(Layer::Card) if self.cards.role_over && self.is_open(Layer::RoleCard) => {
@@ -1312,6 +1325,10 @@ impl App {
                 crate::quick_tools::update(self, crate::quick_tools::Event::Close)
             }
             Layer::ScheduleMessage => crate::composing::schedule_escape(self),
+            Layer::TabsClosed => {
+                self.tabs_popout = false;
+                Task::none()
+            }
             // A Snooze Reminder's menu over it goes first.
             Layer::Inbox if self.win.menu.is_some() => {
                 self.win.menu = None;

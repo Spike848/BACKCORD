@@ -107,6 +107,32 @@ fn favorites_are_added_from_a_menu_and_open_from_the_rail() {
     ));
 }
 
+/// A category being made goes with Escape, row and all, and is made by
+/// opening a conversation once it has a name.
+#[test]
+fn a_category_being_made_goes_with_escape_and_is_kept_by_a_click() {
+    let (mut app, _folder, _channel, dm) = account();
+    menu(&mut app, &dm);
+    choose(&mut app, "Add to Favorites");
+    let _ = app.update(Message::Rail(crate::rail::Event::Favorites));
+    let _ = app.update(Message::Side(Event::Header));
+    choose(&mut app, "Create Category");
+    assert_eq!(listed(&app).len(), 2, "the DM and the row being named");
+    let _ = app.update(Message::Side(Event::FolderNameLeft));
+    assert_eq!(listed(&app), std::slice::from_ref(&dm));
+
+    let _ = app.update(Message::Side(Event::Header));
+    choose(&mut app, "Create Category");
+    let _ = app.update(Message::Side(Event::FolderName("Games".into())));
+    let _ = app.update(Message::Side(Event::Select(dm)));
+    assert_eq!(app.sidebar.renaming, None);
+    let made = &app.client.state().favorites;
+    assert!(
+        made.iter()
+            .any(|item| item.category && item.name == "Games")
+    );
+}
+
 #[test]
 fn a_category_is_named_in_place_filled_by_dragging_and_deleted() {
     let (mut app, _folder, channel, dm) = account();

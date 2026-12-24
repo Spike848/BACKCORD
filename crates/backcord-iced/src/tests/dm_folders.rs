@@ -129,6 +129,36 @@ fn dms_picked_with_ctrl_go_in_a_folder_named_in_place() {
     assert_eq!(app.layout.dm_folders, *folders);
 }
 
+/// A name being typed is kept by going to a DM or to another place, as by
+/// Enter; Escape leaves the one there was, and marks nothing read.
+#[test]
+fn a_folders_name_is_kept_by_going_elsewhere_and_let_go_by_escape() {
+    let (mut app, _folder, dms) = dm_home();
+    drop_on(&mut app, &dms[0], DmTarget::Room(dms[1].clone()));
+    let id = app.client.state().dm_folders[0].id.clone();
+    let name = |app: &App| app.client.state().dm_folders[0].name.clone();
+    let _ = app.update(Message::Side(Event::FolderName("Amici".into())));
+    let _ = app.update(Message::Side(Event::Select(dms[2].clone())));
+    assert_eq!(app.sidebar.renaming, None);
+    assert_eq!(name(&app), "Amici");
+    assert_eq!(app.layout.dm_folders, app.client.state().dm_folders);
+
+    app.sidebar.renaming = Some((id.clone(), "Scuola".into()));
+    let _ = app.update(Message::Rail(crate::rail::Event::Favorites));
+    assert_eq!(app.sidebar.renaming, None);
+    assert_eq!(name(&app), "Scuola");
+    let _ = app.update(Message::Rail(crate::rail::Event::Home));
+
+    // The field's own Escape, then one no field took.
+    app.sidebar.renaming = Some((id.clone(), "x".into()));
+    let _ = app.update(Message::Side(Event::FolderNameLeft));
+    assert_eq!(app.sidebar.renaming, None);
+    app.sidebar.renaming = Some((id, "x".into()));
+    let _ = app.escape();
+    assert_eq!(app.sidebar.renaming, None);
+    assert_eq!(name(&app), "Scuola");
+}
+
 /// A DM dropped onto another out of any folder makes a folder named in
 /// place, even when it empties the folder it came from.
 #[test]

@@ -1555,16 +1555,29 @@ pub fn ringing(
         .filter(|room| room.incoming && !(voice.active() && voice.room.as_ref() == Some(&room.id)))
 }
 
-/// Who is in a call, as a sentence's start: "Ann is", "Ann and Bo are".
-pub fn who_is_here(people: &[VoicePerson]) -> String {
-    let names: Vec<&str> = people.iter().map(|person| person.name.as_str()).collect();
-    match names.as_slice() {
-        [one] => format!("{one} is"),
-        [first, second] => format!("{first} and {second} are"),
-        [first, second, third] => format!("{first}, {second} and {third} are"),
-        [first, second, rest @ ..] => format!("{first}, {second} and {} others are", rest.len()),
-        [] => String::new(),
-    }
+/// Who is in a call, in the place of `one`'s line for one person ("{} is
+/// calling") or `many`'s for more, their names as they are; `more` goes in
+/// the line's second place, where it has one.
+pub fn who_is_here(
+    people: &[VoicePerson],
+    one: &'static str,
+    many: &'static str,
+    more: &str,
+) -> String {
+    use backcord_iced_kit::i18n::tf;
+    let names: Vec<String> = people.iter().map(|person| person.name.clone()).collect();
+    let (line, who) = match names.as_slice() {
+        [] => return String::new(),
+        [name] => (one, name.clone()),
+        [_, _] => (many, tf("{} and {}", &names)),
+        [_, _, _] => (many, tf("{}, {} and {}", &names)),
+        [first, second, rest @ ..] => {
+            let rest = rest.len().to_string();
+            let words = [first.clone(), second.clone(), rest];
+            (many, tf("{}, {} and {} others", &words))
+        }
+    };
+    tf(line, &[who, more.to_owned()])
 }
 
 /// The signal's bars by how good the connection is, as Discord grades it.

@@ -143,15 +143,22 @@ fn elapsed(seconds: u64) -> String {
     )
 }
 
-/// "A", "A and B", "A, B, and 1 other", "A, B, and 4 others".
+/// "A", "A and B", "A, B, and 1 other", "A, B, and 4 others", the names as
+/// they are.
 fn names(names: &[&str]) -> String {
+    use backcord_iced_kit::i18n::tf;
     match names {
         [] => String::new(),
         [one] => (*one).to_owned(),
-        [one, two] => format!("{one} and {two}"),
+        [one, two] => tf("{} and {}", &[(*one).to_owned(), (*two).to_owned()]),
         [one, two, rest @ ..] => {
-            let others = if rest.len() == 1 { "other" } else { "others" };
-            format!("{one}, {two}, and {} {others}", rest.len())
+            let line = if rest.len() == 1 {
+                "{}, {}, and 1 other"
+            } else {
+                "{}, {}, and {} others"
+            };
+            let more = rest.len().to_string();
+            tf(line, &[(*one).to_owned(), (*two).to_owned(), more])
         }
     }
 }
@@ -420,7 +427,7 @@ fn card(
     let first = friends[0];
     let names: Vec<&str> = friends.iter().map(|friend| friend.name.as_str()).collect();
     Card {
-        title: backcord_iced_kit::i18n::t(self::names(&names)),
+        title: self::names(&names),
         doing,
         start,
         face: someone(&first.id, &first.name, first.avatar.as_deref()),
@@ -746,6 +753,15 @@ mod tests {
         assert_eq!(names(&["A", "B"]), "A and B");
         assert_eq!(names(&["A", "B", "C"]), "A, B, and 1 other");
         assert_eq!(names(&["A", "B", "C", "D", "E"]), "A, B, and 3 others");
+    }
+
+    /// A friend named as a colour of the table's keeps their name.
+    #[test]
+    fn a_cards_names_stay_as_they_are_in_italian() {
+        let _italian = backcord_iced_kit::i18n::italian_here();
+        assert_eq!(names(&["Silver"]), "Silver");
+        assert_eq!(names(&["Silver", "games"]), "Silver e games");
+        assert_eq!(names(&["A", "B", "C", "D"]), "A, B e altri 2");
     }
 
     /// Discord's NowPlayingViewStore: a card per party or per person, never

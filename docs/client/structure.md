@@ -73,7 +73,9 @@ what costs is kept out of the view:
   kept from a longer list would otherwise build only rows out of view.
 - Pictures are the core's own buffers in tiny-skia's format, premultiplied
   BGRA (`pictures.rs`, `chat::set_pixel_buffers`), handed to iced without a
-  copy. Copies at other sizes are made once and go when the core lets go of
+  copy. Pixels the window decodes itself (straight RGBA) go through
+  `paint::straight_handle`, or the CPU draws them with red and blue swapped.
+  Copies at other sizes are made once and go when the core lets go of
   the picture (`Converted`). A copy for a box of another shape (`paint::fitted`)
   either covers the box, cut about its middle (avatars, banners), or fits
   inside it keeping its shape, see-through around it, as a tall custom

@@ -298,6 +298,19 @@ pub fn removals(
             });
         }
     }
+    // Someone blocked who was on no list never goes from one: kept, their
+    // id would hide it when they unfriend this account later on.
+    mine.retain(|id| {
+        [
+            &now.friends,
+            &now.sent,
+            &now.received,
+            &now.groups,
+            &now.servers,
+        ]
+        .iter()
+        .any(|list| list.contains_key(id))
+    });
     // A request that came, from someone who wasn't a friend already.
     for (id, who) in &now.received {
         if was.received.contains_key(id) || was.friends.contains_key(id) {
@@ -389,6 +402,26 @@ mod tests {
             servers: servers.iter().map(|id| ((*id).into(), who(id))).collect(),
             ..Known::default()
         }
+    }
+
+    /// Blocked while on no list, then unblocked and befriended: their
+    /// removal later is told of all the same.
+    #[test]
+    fn someone_blocked_before_being_a_friend_is_told_of_as_they_go() {
+        let blocked = Known {
+            blocked: ["5".into()].into(),
+            ..known(&["2"], &[])
+        };
+        let friends = known(&["2", "5"], &[]);
+        // 2 is being unfriended here, and hasn't gone yet.
+        let mut mine: HashSet<String> = ["2".into(), "5".into()].into();
+        assert!(removals(&known(&["2"], &[]), &blocked, &mut mine, 1, false).is_empty());
+        assert!(mine.len() == 1 && mine.contains("2"));
+        assert!(removals(&blocked, &friends, &mut mine, 2, false).is_empty());
+        let told = removals(&friends, &known(&[], &[]), &mut mine, 3, false);
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].removal, Removal::Unfriended);
+        assert_eq!(told[0].id, "5");
     }
 
     #[test]

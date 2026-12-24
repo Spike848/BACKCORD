@@ -71,6 +71,7 @@ fn translate_waits_for_a_service_then_shows_the_translation_under_the_message() 
     assert!(shows(&app, "Translating..."));
     let _ = app.update(Message::Translate(Event::Translated(
         item.clone(),
+        RILEYS.into(),
         Ok(Translated {
             text: "Sì. Dovrei essere libero dopo cena.".into(),
             from: Some("en".into()),
@@ -95,12 +96,93 @@ fn translate_waits_for_a_service_then_shows_the_translation_under_the_message() 
     let _asked = app.update(Message::Translate(Event::Toggle(item.clone())));
     let _ = app.update(Message::Translate(Event::Translated(
         item.clone(),
+        RILEYS.into(),
         Err(Failure::Key),
     )));
     let refused = "The translation service refused the API key. Check it in Settings, Language.";
     assert!(shows(&app, refused));
     let _ = app.update(Message::Translate(Event::Revert(item)));
     assert!(!shows(&app, refused));
+}
+
+/// Riley's message edited, as Discord tells of it: the same message with
+/// another text.
+fn edit_rileys(app: &mut App, item: &str, body: &str) {
+    super::change(app, |state| {
+        for message in std::sync::Arc::make_mut(&mut state.messages) {
+            if message.item == item {
+                std::sync::Arc::make_mut(message).body = body.into();
+            }
+        }
+    });
+}
+
+#[test]
+fn an_edited_messages_old_translation_goes_and_its_new_text_can_be_translated() {
+    const EDITED: &str = "Sorry, I'm busy after dinner.";
+    let said = |text: &str| {
+        Ok(Translated {
+            text: text.into(),
+            from: Some("en".into()),
+        })
+    };
+    let (mut app, _folder) = preview();
+    with_google(&mut app);
+    let item = rileys_item(&app);
+    let _asked = app.update(Message::Translate(Event::Toggle(item.clone())));
+    let _ = app.update(Message::Translate(Event::Translated(
+        item.clone(),
+        RILEYS.into(),
+        said("Libero dopo cena."),
+    )));
+    assert!(shows(&app, "Libero dopo cena."));
+
+    edit_rileys(&mut app, &item, EDITED);
+    assert!(shows(&app, EDITED));
+    assert!(!shows(&app, "Libero dopo cena."), "it's of the old text");
+    interact(&mut app, |ui| right_click(ui, EDITED));
+    assert!(
+        labels(&app).contains(&"Translate".to_owned()),
+        "{:?}",
+        labels(&app)
+    );
+    app.win.menu = None;
+
+    // The new text is asked for; an answer for the old one, late, isn't it.
+    let _asked = app.update(Message::Translate(Event::Toggle(item.clone())));
+    assert!(shows(&app, "Translating..."));
+    let _ = app.update(Message::Translate(Event::Translated(
+        item.clone(),
+        RILEYS.into(),
+        said("Libero dopo cena."),
+    )));
+    assert!(!shows(&app, "Libero dopo cena."));
+    let _ = app.update(Message::Translate(Event::Translated(
+        item,
+        EDITED.into(),
+        said("Occupato dopo cena."),
+    )));
+    assert!(shows(&app, "Occupato dopo cena."));
+}
+
+#[test]
+fn auto_translates_answer_for_a_text_edited_meanwhile_doesnt_show() {
+    let (mut app, _folder) = preview();
+    let item = rileys_item(&app);
+    let answer = |body: &str| {
+        Message::Translate(Event::AutoTranslated(
+            item.clone(),
+            body.into(),
+            Ok(Translated {
+                text: "Libero dopo cena.".into(),
+                from: Some("it".into()),
+            }),
+        ))
+    };
+    let _ = app.update(answer("What it said before."));
+    assert!(!shows(&app, "Libero dopo cena."));
+    let _ = app.update(answer(RILEYS));
+    assert!(shows(&app, "Libero dopo cena."), "of the text it has");
 }
 
 #[test]

@@ -705,6 +705,8 @@ pub struct VideoWatch {
     last: Option<(u64, u64)>,
     /// The last progress told to Discord.
     pub sent_s: u64,
+    /// Discord didn't take it: it goes again once playing stops.
+    untaken: bool,
 }
 
 /// How much a stretch may run ahead of the clock, for the frames' and
@@ -719,7 +721,13 @@ impl VideoWatch {
             watched_s: progress_s,
             last: None,
             sent_s: progress_s,
+            untaken: false,
         }
+    }
+
+    /// Discord didn't take the last progress told.
+    pub fn failed(&mut self) {
+        self.untaken = true;
     }
 
     /// The video showed `at_ms` into it at `now_ms`; whether a new progress
@@ -737,16 +745,18 @@ impl VideoWatch {
         let done = target_s > 0 && self.watched_s >= target_s;
         let due = self.watched_s >= self.sent_s + REPORT_EVERY_S;
         ((done && self.watched_s > self.sent_s) || due).then(|| {
+            self.untaken = false;
             self.sent_s = self.watched_s;
             self.watched_s
         })
     }
 
-    /// Playing stopped (paused, closed, ended): what's not yet told, if
-    /// anything.
+    /// Playing stopped (paused, closed, ended): what's not yet told, or
+    /// wasn't taken, if anything.
     pub fn flush(&mut self) -> Option<u64> {
         self.last = None;
-        (self.watched_s > self.sent_s).then(|| {
+        let untaken = std::mem::take(&mut self.untaken);
+        (untaken || self.watched_s > self.sent_s).then(|| {
             self.sent_s = self.watched_s;
             self.watched_s
         })

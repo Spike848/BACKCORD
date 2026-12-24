@@ -15,13 +15,27 @@ use tokio::sync::{mpsc::UnboundedSender, watch};
 use super::Done;
 use crate::{chat::AutoBumpStatus, clock::now_ms};
 
-/// What the person set: the channel, by id, and when it was last bumped,
-/// in Unix milliseconds, as the window keeps it.
+/// What the person set: the channel, by id, the account that set it, and
+/// when it was last bumped, in Unix milliseconds, as the window keeps it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AutoBump {
     pub channel: String,
+    /// The Discord account that set it up, by its id: it bumps as that one
+    /// alone. None for one kept from before accounts were told apart, which
+    /// waits until it's set again.
+    pub user: Option<String>,
     pub last_ms: Option<u64>,
 }
+
+impl AutoBump {
+    /// Whether it bumps while `user` is the account connected.
+    fn runs_for(&self, user: Option<&str>) -> bool {
+        self.user.is_some() && self.user.as_deref() == user
+    }
+}
+
+/// Why it waits while another account is connected than the one it's for.
+const NOT_THIS_ACCOUNT: &str = "Paused: Auto-bump runs only for the account that set it up. Turn it off and on again to use this one.";
 
 /// Auto-bump as the window last set it: none while it's off, as it starts.
 static WANTED: LazyLock<watch::Sender<Option<AutoBump>>> =
@@ -40,6 +54,21 @@ pub fn set(wanted: Option<AutoBump>) {
         let changed = *now != wanted;
         *now = wanted;
         changed
+    });
+}
+
+/// Notes in `wanted` when `setup` last bumped, so the task a switch of
+/// account starts waits from it. Nobody is woken: the task that bumped goes
+/// on with its own time.
+fn remember(wanted: &watch::Sender<Option<AutoBump>>, setup: &AutoBump, last_ms: Option<u64>) {
+    wanted.send_if_modified(|now| {
+        if let Some(now) = now
+            && now.channel == setup.channel
+            && now.user == setup.user
+        {
+            now.last_ms = last_ms;
+        }
+        false
     });
 }
 
@@ -139,6 +168,16 @@ async fn keep(discord: &Discord, setup: Option<AutoBump>, done: &UnboundedSender
     // Checked as soon as Discord is connected, so a channel it can't go to
     // says so at once rather than when it's due.
     online(&mut snapshots).await;
+    // Each account has a task of its own, so whose this is stays the same.
+    let this_account = setup.runs_for(snapshots.borrow().user_id.as_deref());
+    if !this_account {
+        report(&AutoBumpStatus {
+            last_ms: setup.last_ms,
+            error: Some(NOT_THIS_ACCOUNT.to_owned()),
+            ..AutoBumpStatus::default()
+        });
+        return;
+    }
     if let Err(outcome @ Outcome::Unusable(_)) = discord.bump_target(&setup.channel).await {
         report(&after(outcome, status.last_ms, now_ms(), 0));
         return;
@@ -155,6 +194,7 @@ async fn keep(discord: &Discord, setup: Option<AutoBump>, done: &UnboundedSender
         let outcome = discord.bump(&setup.channel).await;
         tracing::info!(?outcome, "auto-bump");
         status = after(outcome, status.last_ms, now_ms(), jitter());
+        remember(&WANTED, &setup, status.last_ms);
         report(&status);
     }
 }
@@ -199,6 +239,45 @@ mod tests {
     fn off_unless_turned_on() {
         assert_eq!(*WANTED.borrow(), None);
         assert_eq!(AutoBumpStatus::default().next_ms, None);
+    }
+
+    #[test]
+    fn it_bumps_only_as_the_account_that_set_it_up() {
+        let mut setup = AutoBump {
+            channel: "1400000000000000102".into(),
+            user: Some("1".into()),
+            last_ms: None,
+        };
+        assert!(setup.runs_for(Some("1")));
+        assert!(!setup.runs_for(Some("2")), "another account");
+        assert!(!setup.runs_for(None));
+        // Kept from before accounts were told apart.
+        setup.user = None;
+        assert!(!setup.runs_for(Some("1")));
+        assert!(!setup.runs_for(None));
+    }
+
+    #[test]
+    fn a_bump_is_remembered_for_the_next_task_and_wakes_none() {
+        let setup = AutoBump {
+            channel: "1400000000000000102".into(),
+            user: Some("1".into()),
+            last_ms: None,
+        };
+        let wanted = watch::Sender::new(Some(setup.clone()));
+        let running = wanted.subscribe();
+        remember(&wanted, &setup, Some(HOUR));
+        assert!(!running.has_changed().expect("the sender is here"));
+        let next = wanted.borrow().clone().expect("still on");
+        assert_eq!(next.last_ms, Some(HOUR));
+        // Set for another account meanwhile: that one's time isn't this.
+        let other = AutoBump {
+            user: Some("2".into()),
+            ..setup.clone()
+        };
+        wanted.send_replace(Some(other.clone()));
+        remember(&wanted, &setup, Some(HOUR));
+        assert_eq!(*wanted.borrow(), Some(other));
     }
 
     #[test]

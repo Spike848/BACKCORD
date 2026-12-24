@@ -559,6 +559,37 @@ fn a_new_events_kind_lets_go_of_a_channel_of_the_other_kind() {
 }
 
 #[test]
+fn a_new_event_waits_for_a_change_on_its_way() {
+    let mut app = hosting(false);
+    change_server(&mut app, |server| {
+        server.put_role(
+            &serde_json::json!({"id": "20", "name": "Mods", "position": 2,
+            "permissions": (backcord_discord::ready::permission::CREATE_EVENTS
+                | backcord_discord::ready::permission::MANAGE_EVENTS).to_string()}),
+        );
+    });
+    app.dispatch(Action::Events(EventsAction::Open("discord:10".into())));
+    let effects = app.dispatch(Action::Events(EventsAction::Start("50".into())));
+    assert_eq!(effects.len(), 1);
+    // The answer puts the list back: a form opened before it would go.
+    let form = |app: &Application| {
+        matches!(
+            app.state.events_dialog.as_ref().unwrap().page,
+            EventsPage::Form(_)
+        )
+    };
+    app.dispatch(Action::Events(EventsAction::New));
+    assert!(!form(&app));
+    app.apply(Event::Events(EventsAnswer::Changed {
+        guild: "10".into(),
+        event: Some("50".into()),
+        result: Ok(()),
+    }));
+    app.dispatch(Action::Events(EventsAction::New));
+    assert!(form(&app));
+}
+
+#[test]
 fn a_new_event_goes_through_location_info_and_review() {
     let mut app = hosting(false);
     app.dispatch(Action::Events(EventsAction::Open("discord:10".into())));

@@ -198,12 +198,19 @@ impl Crop {
     }
 }
 
+/// The picture at `path`, upright, whatever its name says it is; its kind of
+/// pixels stays, as a photo goes on as a JPEG and one with alpha as a PNG.
+fn open(path: &std::path::Path) -> Option<image::DynamicImage> {
+    let data = std::fs::read(path).ok()?;
+    backcord_core::still::upright(&data, image::Limits::default()).ok()
+}
+
 /// Reads the picture at `path` for the framing, in the background.
 fn load(path: PathBuf, round: u32) -> Task<Event> {
     Task::perform(
         async move {
             tokio::task::spawn_blocking(move || {
-                let picture = image::open(&path).ok()?;
+                let picture = open(&path)?;
                 let full = (picture.width(), picture.height());
                 if full.0 == 0 || full.1 == 0 {
                     return None;
@@ -266,7 +273,7 @@ fn cut(
     zoom: f32,
     center: (f32, f32),
 ) -> Option<PathBuf> {
-    let picture = image::open(path).ok()?;
+    let picture = open(path)?;
     let (aspect, most) = match kind {
         ProfilePicture::Avatar => (1.0, AVATAR_OUT),
         ProfilePicture::Banner => (BANNER, BANNER_OUT),
@@ -580,6 +587,38 @@ mod tests {
             true,
         );
         assert_eq!((other.zoom, other.center), (1.0, (0.5, 0.5)));
+    }
+
+    /// A photo the phone wrote on its side, under a name of another kind.
+    #[test]
+    fn a_phone_photo_is_cut_upright() {
+        let sideways = image::RgbImage::from_fn(64, 32, |x, _| {
+            image::Rgb(if x < 32 { [250, 10, 10] } else { [10, 10, 250] })
+        });
+        let mut photo = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut photo, 100)
+            .encode_image(&sideways)
+            .unwrap();
+        // EXIF that only says to turn it a quarter clockwise.
+        let mut exif = vec![0xFF, 0xE1, 0, 34];
+        exif.extend(b"Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01");
+        exif.extend([0, 6, 0, 0, 0, 0, 0, 0]);
+        photo.splice(2..2, exif);
+        let dir = std::env::temp_dir().join(format!("backcord-crop-photo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("photo.webp");
+        std::fs::write(&source, photo).unwrap();
+        let made = cut(&source, ProfilePicture::Banner, 1.0, (0.5, 0.5)).expect("cut");
+        let picture = image::open(&made).unwrap();
+        assert!(!picture.color().has_alpha(), "a photo stays one");
+        let picture = picture.into_rgb8();
+        assert_eq!(picture.width(), 32, "as wide as it stands");
+        let top = picture.get_pixel(16, 0);
+        let bottom = picture.get_pixel(16, picture.height() - 1);
+        assert!(top[0] > 200 && top[2] < 60, "{top:?}");
+        assert!(bottom[2] > 200 && bottom[0] < 60, "{bottom:?}");
+        let _ = std::fs::remove_file(made);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

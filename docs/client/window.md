@@ -241,16 +241,20 @@ own, which a stream hands to the event loop as messages; nothing polls.
   away; the tray's dot stays.
 - The window's focus: the core hears each time it's gained or lost, and
   that there's none while BACKCORD is in the tray. The open conversation
-  counts as read only with its newest message in view and the window in
-  front (`App::reads`), said with each of the timeline's reports and as
-  the focus changes, so what comes while BACKCORD is behind stays unread.
+  counts as read only with its newest message in view, the window in
+  front and no screen over it, as Settings (`App::reads`), said with each
+  of the timeline's reports, as the focus changes and as such a screen
+  opens or closes, so what comes while BACKCORD is behind stays unread.
 - New messages: a sound unless it's
-  the conversation in front; while BACKCORD isn't in front the taskbar
+  the conversation in front, with no screen over it; while BACKCORD isn't
+  in front the taskbar
   flashes (winit's user attention: `FlashWindowEx` on Windows, the
   urgency hint on X11, an activation request on Wayland) unless Enable
-  Taskbar Flashing (`taskbar_flashing`, on unless turned off) is off,
+  Taskbar Flashing (`taskbar_flashing`, on unless turned off) is off or
+  Focus Mode, Stream Proof or Quiet Hours hold notifications back,
   and a notification shows, as Settings › Notifications allows. A click on the
-  notification opens its conversation, closing Settings, and brings the
+  notification or the in-app card opens its conversation, closing Settings
+  and a server's or a channel's unless they hold changes, and brings the
   window back. A message's notification has a Reply field (Windows' toast,
   and KDE's inline reply where the notification service offers it) whose
   words go to that conversation without opening it
@@ -327,7 +331,8 @@ own, which a stream hands to the event loop as messages; nothing polls.
   vendored). The keyboard's own hold on the controls (`widgets::press`) is
   there already.
 - Focus Mode, Phoenix's (`focus_mode`, off unless turned on): no desktop
-  notifications, in-app cards or message sounds, as Do Not Disturb, whatever
+  notifications, in-app cards, message sounds or taskbar flashes, as Do Not
+  Disturb, whatever
   the status; a call still rings. Settings › Notifications and the account's
   popover turn it on and off. Turned on from the popover in Do Not Disturb,
   it asks first, with Phoenix's words, whether to switch to Online: Okay

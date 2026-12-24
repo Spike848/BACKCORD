@@ -116,7 +116,7 @@ impl Shown {
         let sheet = small.turned(self.turn).with(&drawn_marks(&self.marks));
         let (width, height) = sheet.size();
         self.drawn = Some((
-            Handle::from_rgba(width, height, sheet.rgba()),
+            crate::paint::straight_handle(width, height, sheet.rgba()),
             Size::new(width as f32, height as f32),
         ));
     }
@@ -798,6 +798,37 @@ mod tests {
         assert!(!one.exists() && other.exists(), "the other stays");
         discard(&other);
         assert!(!made.exists());
+    }
+
+    /// On the CPU, which the tests draw with, a picture is BGRA.
+    #[test]
+    fn the_marked_copy_keeps_its_colours() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("red.png");
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255]))
+            .save(&path)
+            .expect("written");
+        let mut shown = Shown {
+            aside: false,
+            index: 0,
+            name: "red.png".into(),
+            spoiler: false,
+            description: String::new(),
+            small: Sheet::open(&path).map(Arc::new),
+            path,
+            drawn: None,
+            marks: Vec::new(),
+            turn: Turn::default(),
+            tool: Mark::Frame,
+            colour: COLOURS[0],
+            note: None,
+            saving: false,
+        };
+        shown.redraw();
+        let Some((Handle::Rgba { pixels, .. }, _)) = &shown.drawn else {
+            panic!("not drawn");
+        };
+        assert_eq!(&pixels[..4], &[0, 0, 255, 255]);
     }
 
     #[test]

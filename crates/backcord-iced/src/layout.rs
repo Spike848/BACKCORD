@@ -1338,10 +1338,12 @@ pub struct Prefs {
     pub auto_delete: Option<bool>,
     pub auto_delete_after: Option<usize>,
     /// Auto-bump (off unless turned on): DISBOARD's /bump in the channel
-    /// with this id, and when it last bumped, in Unix ms, so a restart
-    /// waits from it.
+    /// with this id, the Discord account that set it up, which it bumps as
+    /// alone, and when it last bumped, in Unix ms, so a restart waits from
+    /// it.
     pub auto_bump: Option<bool>,
     pub auto_bump_channel: Option<String>,
+    pub auto_bump_user: Option<String>,
     pub auto_bump_last: Option<u64>,
     /// Message Link Previews: a card of each Discord message a message
     /// links to under it (on unless turned off).
@@ -2717,12 +2719,14 @@ fn writer() -> &'static mpsc::Sender<()> {
     })
 }
 
-/// Writes `root`'s waiting changes now.
-pub fn flush(root: &Path) {
+/// Writes `root`'s waiting changes now; whether none is left waiting, as
+/// a full disk leaves them.
+pub fn flush(root: &Path) -> bool {
     // One being written stays among those waiting until it's in its place.
     if pending().contains_key(root) {
         write_waiting(Some(root));
     }
+    !pending().contains_key(root)
 }
 
 /// Writes every waiting change now, as the window ends.

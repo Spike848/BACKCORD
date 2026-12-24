@@ -24,7 +24,7 @@ use crate::settings::mq7_plugins::{self as plugins, Mq7};
 pub const PACK_SAID: &str = "~pack_said";
 /// What a place's sound is kept under, before its id: the file's name in
 /// the data folder's sounds, a bar, and the name it was chosen by.
-const SOUND: &str = "sound:";
+pub const SOUND: &str = "sound:";
 /// A pack's mark, and the most one may weigh.
 const PACK_MARK: &str = "backcord_sound_pack";
 const PACK_LARGEST: u64 = 96 * 1024 * 1024;

@@ -154,6 +154,13 @@ pub fn handle(mut canvas: Canvas) -> Handle {
     Handle::from_rgba(canvas.width, canvas.height, canvas.pixels)
 }
 
+/// A handle on decoded pixels (straight RGBA), in the renderer's format:
+/// given to iced as they are, the CPU draws them with red and blue swapped.
+pub fn straight_handle(width: u32, height: u32, mut rgba: Vec<u8>) -> Handle {
+    to_native(&mut rgba);
+    Handle::from_rgba(width, height, rgba)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

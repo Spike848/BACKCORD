@@ -321,7 +321,7 @@ fn icon(path: &str) -> Option<Handle> {
                     .resize_exact(ICON_SIDE, ICON_SIDE, image::imageops::FilterType::Triangle)
                     .into_rgba8()
                     .into_raw();
-                Some(Handle::from_rgba(ICON_SIDE, ICON_SIDE, pixels))
+                Some(crate::paint::straight_handle(ICON_SIDE, ICON_SIDE, pixels))
             })
             .clone()
     })
@@ -561,6 +561,21 @@ mod tests {
 
     fn ids(members: &[ChatMember]) -> Vec<&str> {
         members.iter().map(|member| member.id.as_str()).collect()
+    }
+
+    /// On the CPU, which the tests draw with, a picture is BGRA: a red one
+    /// was drawn blue.
+    #[test]
+    fn a_folders_picture_keeps_its_colours() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("red.png");
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255]))
+            .save(&path)
+            .unwrap();
+        let Some(Handle::Rgba { pixels, .. }) = icon(path.to_str().unwrap()) else {
+            panic!("no picture");
+        };
+        assert_eq!(&pixels[..4], &[0, 0, 255, 255]);
     }
 
     #[test]

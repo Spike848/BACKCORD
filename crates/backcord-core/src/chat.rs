@@ -401,6 +401,17 @@ pub struct CustomStatus {
     pub expires_at_ms: Option<u64>,
 }
 
+/// What asked for a change of the custom status, which is told how it went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusFrom {
+    /// Its dialog, open until it's saved.
+    Dialog,
+    /// A Mode picked, with no dialog open.
+    Mode,
+    /// Status Cycler or the lyrics, which nobody waits for.
+    Itself,
+}
+
 /// The game the Discord account shows it plays.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Playing {
@@ -5643,7 +5654,7 @@ pub enum DiscordCommand {
     },
     /// Set the Discord custom status, or clear it with `None`;
     /// [`Event::CustomStatusSet`] follows.
-    SetCustomStatus(Option<CustomStatus>),
+    SetCustomStatus(Option<CustomStatus>, StatusFrom),
     /// Set the Discord status: `online`, `idle`, `dnd` or `invisible`,
     /// until a time in Unix milliseconds, or until changed with `None`;
     /// [`Event::StatusSet`] follows.
@@ -8821,8 +8832,9 @@ pub enum Event {
     /// Whether [`DiscordCommand::SetNote`] or [`DiscordCommand::SetNickname`]
     /// saved it, or why not.
     PersonSaved(Result<(), String>),
-    /// Whether [`DiscordCommand::SetCustomStatus`] changed it, or why not.
-    CustomStatusSet(Result<(), String>),
+    /// Whether [`DiscordCommand::SetCustomStatus`] changed it, or why not,
+    /// for what asked for it.
+    CustomStatusSet(StatusFrom, Result<(), String>),
     /// Whether [`DiscordCommand::SetStatus`] changed it, or why not.
     StatusSet(Result<(), String>),
     /// Whether [`DiscordCommand::ShowGame`] changed it, or why not.
@@ -8899,9 +8911,10 @@ pub enum Event {
         starters: PostStarters,
     },
     /// [`DiscordCommand::Posts`]'s first messages in the forum `room`, or
-    /// why they didn't come.
+    /// why they didn't come, with the `posts` it asked for.
     Posts {
         room: String,
+        posts: Vec<String>,
         result: Result<PostStarters, String>,
     },
     /// What [`DiscordCommand::Search`] came to, or why it couldn't search.
@@ -9780,7 +9793,7 @@ pub(crate) fn shrunk(picture: image::DynamicImage, width: u32, height: u32) -> i
 }
 
 /// Multiplies each RGBA pixel's colour by its alpha.
-fn premultiply(rgba: &mut [u8]) {
+pub(crate) fn premultiply(rgba: &mut [u8]) {
     for pixel in rgba.chunks_exact_mut(4) {
         let alpha = u16::from(pixel[3]);
         for channel in &mut pixel[..3] {
@@ -9790,7 +9803,7 @@ fn premultiply(rgba: &mut [u8]) {
 }
 
 /// Divides each premultiplied RGBA pixel's colour by its alpha again.
-fn unpremultiply(rgba: &mut [u8]) {
+pub(crate) fn unpremultiply(rgba: &mut [u8]) {
     for pixel in rgba.chunks_exact_mut(4) {
         let alpha = u16::from(pixel[3]);
         for channel in &mut pixel[..3] {
@@ -10620,6 +10633,18 @@ pub enum Ended {
 pub const VOICE_DOWN: &str =
     "Voice couldn't start on this device. Try again in a moment, or restart BACKCORD.";
 
+/// How a run ends whose Matrix session didn't open. A saved one whose
+/// credential store is locked, as while the system starts, is kept and
+/// tried again, as Discord's login is; any other goes to the sign-in.
+#[cfg(feature = "matrix")]
+fn matrix_ended(restoring: bool, error: &anyhow::Error) -> Ended {
+    if restoring && error.is::<crate::session::StoreLocked>() {
+        Ended::Failed(error.to_string())
+    } else {
+        Ended::SignedOut
+    }
+}
+
 /// One run of the chat actor: it starts the networks from `start`, then
 /// carries out `commands` and sends what happens as `events` until it
 /// ends, saying why. The commands are shared with the runs after it, so
@@ -10634,11 +10659,16 @@ pub(crate) async fn run_once(
     let mut commands = commands.lock_owned().await;
     let remembered = root.join(voice::DEVICES);
     #[cfg(feature = "matrix")]
+    let restoring = matches!(start, Start::Restore);
+    #[cfg(feature = "matrix")]
     let session = match crate::matrix_chat::open(root, start).await {
         Ok(session) => session,
         Err(error) => {
-            let _ = events.send(Event::Error(error.to_string()));
-            return Ended::SignedOut;
+            let ended = matrix_ended(restoring, &error);
+            if ended == Ended::SignedOut {
+                let _ = events.send(Event::Error(error.to_string()));
+            }
+            return ended;
         }
     };
     // Discord connects when this device has a linked account; see docs/discord/README.md.
@@ -11128,6 +11158,19 @@ fn unlink_discord(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "matrix")]
+    #[test]
+    fn a_saved_matrix_session_behind_a_locked_store_is_tried_again() {
+        let locked = || anyhow::Error::from(crate::session::StoreLocked);
+        assert!(matches!(
+            matrix_ended(true, &locked()),
+            Ended::Failed(why) if why.contains("unlock it")
+        ));
+        assert_eq!(matrix_ended(false, &locked()), Ended::SignedOut);
+        let missing = anyhow::anyhow!("no saved session in this directory; sign in first");
+        assert_eq!(matrix_ended(true, &missing), Ended::SignedOut);
+    }
 
     /// A server in Discovery that asks for applications too is the former.
     #[test]

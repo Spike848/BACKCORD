@@ -178,12 +178,18 @@ fn call_invite<'a>(app: &'a App, room: &'a ChatRoom) -> Element<'a, Message> {
     let incoming = room.incoming;
     let note = match (incoming, room.people.is_empty()) {
         (true, true) => backcord_iced_kit::i18n::tr("Incoming call.").to_owned(),
-        (true, false) => {
-            backcord_iced_kit::i18n::t(format!("{} calling you.", who_is_here(&room.people)))
-        }
-        (false, _) => {
-            backcord_iced_kit::i18n::t(format!("{} in the call.", who_is_here(&room.people)))
-        }
+        (true, false) => who_is_here(
+            &room.people,
+            "{} is calling you.",
+            "{} are calling you.",
+            "",
+        ),
+        (false, _) => who_is_here(
+            &room.people,
+            "{} is in the call.",
+            "{} are in the call.",
+            "",
+        ),
     };
     let can_join = app.client.state().can_join_voice(&room.id);
     let mut buttons = row![].spacing(16);
@@ -262,7 +268,7 @@ pub fn incoming_view(app: &App) -> Option<Element<'_, Message>> {
     let detail = if room.person.is_some() || room.people.is_empty() {
         backcord_iced_kit::i18n::tr("Incoming call").to_owned()
     } else {
-        backcord_iced_kit::i18n::t(format!("{} calling", who_is_here(&room.people)))
+        who_is_here(&room.people, "{} is calling", "{} are calling", "")
     };
     // A ring that pulses while it rings.
     let ring = Pulse::new(

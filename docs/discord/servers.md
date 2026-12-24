@@ -155,7 +155,9 @@ them, or without an `online_count` the sizes of its `groups` other than
 `offline` added up (`MemberList::online`). They reach the core as
 `Snapshot::listed`, a `Listed` with the channel, and the room as
 `ChatRoom::members` and `ChatRoom::online`; a change in either publishes the
-rooms again.
+rooms again. Discord names a list by who can read its channel, so when a
+CHANNEL_UPDATE or GUILD_ROLE_UPDATE changes that for the channel on screen,
+BACKCORD asks for its new list (`MemberLists::readers_changed`).
 
 The list asks for its first 300 rows. Scrolled further, the window says
 which row is first in view (`Action::ScrollMembers`) and, as Discord's
@@ -679,7 +681,7 @@ server with none.
 - Share copies `https://discord.com/events/{server}/{event}`.
 
 Create Event shows for those with Create Events (or Administrator), as the
-row does. Edit, Start Event or End Event, Cancel Event and Delete show on
+row does, and waits while a change to an event is on its way. Edit, Start Event or End Event, Cancel Event and Delete show on
 an event for those with Manage Events, and on their own events for those
 with Create Events, as Discord allows. On a recurring event Edit is Edit
 this Event and Edit all Events in this Series, and Cancel Event is Cancel

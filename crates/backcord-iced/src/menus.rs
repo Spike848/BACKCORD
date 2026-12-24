@@ -842,7 +842,11 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
     }
     // With a translation service chosen in Settings' Language.
     if !message.body.trim().is_empty() && crate::translate::service(&app.layout.prefs).is_some() {
-        let translated = app.timeline.translations.get(&message.item).is_some();
+        let translated = app
+            .timeline
+            .translations
+            .get(&message.item, &message.body)
+            .is_some();
         rows.push(row(
             MenuAct::Translate,
             if translated {

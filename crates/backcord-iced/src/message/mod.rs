@@ -446,7 +446,9 @@ pub fn message_content<'a>(
     if !message.scam_links.is_empty() {
         content = content.push(scam_warning(ctx, &message.scam_links));
     }
-    if !editing && let Some(translation) = crate::translate::under(ctx, &message.item) {
+    if !editing
+        && let Some(translation) = crate::translate::under(ctx, &message.item, &message.body)
+    {
         content = content.push(translation);
     }
     // Mermaid Diagrams, in Plugins: its code blocks drawn.

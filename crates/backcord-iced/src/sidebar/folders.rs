@@ -26,7 +26,7 @@ use crate::{
     widgets::{Drags, RightPress},
 };
 
-use super::{DM_FOLDER, Event, ROW_RADIUS, SideRow, dm_tall};
+use super::{DM_FOLDER, Event, ROW_RADIUS, SideRow, dm_tall, favorites};
 
 /// The field a folder is renamed in.
 pub const RENAME: &str = "dm-folder-name";
@@ -214,6 +214,9 @@ pub fn drop_dms(app: &mut App, rooms: Vec<String>, target: DmTarget) -> Task<Mes
 /// Carries out `actions`, keeps what they changed in `layout.json`, ends
 /// the picking, and, for a new folder, starts naming it.
 fn finish(app: &mut App, actions: Vec<Action>, named: bool) -> Task<Message> {
+    if named {
+        keep_name(app);
+    }
     // The folders there were, by id: a DM moved out can empty one, so
     // the count alone can stay the same as a folder is made.
     let before: Vec<String> = if named {
@@ -261,6 +264,7 @@ pub fn choose(app: &mut App, place: String, choice: MenuChoice) -> Task<Message>
         MenuChoice::RemoveFromDmFolder => Action::DmFolder(DmFolderChange::Remove(vec![place])),
         MenuChoice::DeleteDmFolder => Action::DmFolder(DmFolderChange::Delete(place)),
         MenuChoice::RenameDmFolder => {
+            keep_name(app);
             let name = app
                 .client
                 .state()
@@ -277,8 +281,30 @@ pub fn choose(app: &mut App, place: String, choice: MenuChoice) -> Task<Message>
     finish(app, vec![action], false)
 }
 
-/// What's done to the folders from the sidebar: a folder folded or opened,
-/// its name typed, and the name kept.
+/// Ends the naming of a folder, or of one of the Favorites' categories,
+/// keeping what's typed, as Enter does: going to a conversation or another
+/// place, or naming another, doesn't lose it. A new category given no name
+/// isn't made.
+pub fn keep_name(app: &mut App) {
+    let Some((place, name)) = app.sidebar.renaming.take() else {
+        return;
+    };
+    app.lists_shown = None;
+    if favorites::is_category(&place) {
+        favorites::name(app, place, name);
+        return;
+    }
+    app.client
+        .dispatch(Action::DmFolder(DmFolderChange::Rename {
+            folder: place,
+            name,
+        }));
+    crate::person_menu::keep_pins(app);
+}
+
+/// What's done to the folders from the sidebar, and to the Favorites'
+/// categories named as they are: a folder folded or opened, a name typed,
+/// kept, or let go of.
 pub fn update(app: &mut App, event: &Event) -> Option<Task<Message>> {
     match event {
         Event::ToggleFolder(folder) => {
@@ -293,16 +319,26 @@ pub fn update(app: &mut App, event: &Event) -> Option<Task<Message>> {
             return Some(Task::none());
         }
         Event::FolderRenamed => {
-            if let Some((folder, name)) = app.sidebar.renaming.take() {
-                app.client
-                    .dispatch(Action::DmFolder(DmFolderChange::Rename { folder, name }));
-                crate::person_menu::keep_pins(app);
-            }
+            keep_name(app);
             return Some(Task::batch([app.sync(), operation::focus(NOBODY)]));
+        }
+        Event::FolderNameLeft => {
+            return Some(app.leave_name().unwrap_or_else(Task::none));
         }
         _ => return None,
     }
     Some(app.sync())
+}
+
+impl App {
+    /// Escape while a folder or a category is named: the field goes and the
+    /// name stays as it was. None while none is.
+    pub fn leave_name(&mut self) -> Option<Task<Message>> {
+        self.sidebar.renaming.take()?;
+        // A category being made has a row only while it's named.
+        self.lists_shown = None;
+        Some(self.sync())
+    }
 }
 
 /// A click on a DM: with Ctrl, picks it or lets it go; without, the

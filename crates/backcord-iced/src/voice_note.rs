@@ -313,6 +313,14 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
         Event::Send => {
+            // Refused, the recording stays: the core would send nothing of
+            // it, and it would be lost.
+            if let Some(VoiceNote::Recorded { room, .. }) = &app.composer.voice
+                && let Some(why) = app.client.state().voice_message_refusal(room)
+            {
+                app.client.app.state.notice = Some(why.to_owned());
+                return Task::none();
+            }
             if let Some(VoiceNote::Recorded { room, path, clip }) = app.composer.voice.take() {
                 app.client
                     .dispatch(Action::SendVoiceMessage { room, path, clip });

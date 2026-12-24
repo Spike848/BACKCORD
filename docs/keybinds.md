@@ -154,6 +154,11 @@ that's up. `BACKCORD_LOG=debug` logs a few key events that might be a bound key
 heard as another (a scan code of 0, or a bound key's virtual key with another
 scan code); other keys are never logged.
 
+A changed keybind or voice mode starts a new hook. It asks
+`GetAsyncKeyState` which bound keys are down already, so that a toggle's key
+still held doesn't toggle again as it repeats; the keys of push to talk and the
+others that hold are left out, and their next repeat takes the hold up.
+
 BACKCORD says so when it happens. The hook's thread asks Windows to tell it as
 another program comes to the front (`SetWinEventHook`,
 `EVENT_SYSTEM_FOREGROUND`: nothing is polled) and reads whether that program's

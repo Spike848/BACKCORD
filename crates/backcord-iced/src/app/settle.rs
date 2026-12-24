@@ -223,6 +223,7 @@ impl App {
         // A sync may close a screen the core closed, whose close asks
         // more; a few passes are enough for any chain the screens make.
         for _ in 0..PASSES {
+            self.follow_cover();
             if self.requests.is_empty() && !self.dirty {
                 break;
             }
