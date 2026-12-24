@@ -637,6 +637,36 @@ struct Session<'a> {
     deletes_due: Pin<Box<Sleep>>,
 }
 
+/// Takes in what a chat window on this folder wrote of the account's own
+/// notes, names, tags and Local Edits: looked for off this thread every few
+/// seconds at most, as the account is published, and published again with
+/// what's found.
+fn follow_own_files() {
+    static LOOKED: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    const EVERY: Duration = Duration::from_secs(2);
+    // The tests share these, and run together.
+    if cfg!(test) {
+        return;
+    }
+    {
+        let mut looked = LOOKED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if looked.is_some_and(|at| at.elapsed() < EVERY) {
+            return;
+        }
+        *looked = Some(Instant::now());
+    }
+    tokio::task::spawn_blocking(|| {
+        crate::local_notes::follow();
+        let names = crate::local_names::follow();
+        let people = crate::people_plus::follow();
+        if crate::localedit::follow() || names || people {
+            crate::localedit::touched();
+        }
+    });
+}
+
 impl Session<'_> {
     /// Asks which of each unsynced server's channels, roles, emoji and
     /// stickers exist; DELETED_ENTITY_IDS answers.
@@ -721,6 +751,7 @@ impl Session<'_> {
                 () = self.publisher.due(), if self.publisher.stale() => {
                     self.publisher.publish(&mut self.tracker, &self.shared.lists);
                     self.quiets_changed();
+                    follow_own_files();
                     Ok(())
                 }
                 request = requests.recv() => match request {

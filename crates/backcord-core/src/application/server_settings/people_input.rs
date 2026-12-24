@@ -11,7 +11,7 @@ use super::soundboard::{SoundInput, SoundsPage};
 use super::webhooks::{WebhookInput, WebhooksPage};
 use super::*;
 use crate::chat::{
-    AppCommands, ApplicationStatus, BulkAction, InvitesAction, JoinRequest, ListedMember,
+    AppCommands, ApplicationStatus, BulkAction, InvitesAction, JoinRequest, ListedMember, Made,
     MemberLookup, MembersQuery, RoleAction, RoleMember, ServerApp, ServerInvite, ServerSound,
     Webhook, WebhooksAction,
 };
@@ -918,6 +918,30 @@ impl Application {
     ) {
         if let Some(page) = self.sounds_page(&server) {
             page.loaded(result);
+        }
+    }
+
+    /// Takes in what Discord made at `place`, a server or a channel's room,
+    /// when it didn't list the rest after: the page is as after a success.
+    pub(in crate::application) fn made(&mut self, place: &str, made: Made) {
+        match made {
+            Made::Sound(sound) => {
+                self.call_sound_loaded(place, &Ok(vec![]));
+                if let Some(page) = self.sounds_page(place) {
+                    page.made(sound);
+                }
+            }
+            Made::Webhook(hook) => {
+                if let Some(screen) = self.state.channel_settings.as_mut()
+                    && screen.room == place
+                    && let Some(page) = screen.webhooks.as_mut()
+                {
+                    page.made(hook);
+                } else if let Some(page) = self.webhooks_page(place) {
+                    page.made(hook);
+                }
+            }
+            Made::Role(role) => self.role_made(place, role),
         }
     }
 

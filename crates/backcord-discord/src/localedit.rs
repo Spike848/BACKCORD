@@ -87,7 +87,7 @@ pub fn rgb(written: &str) -> Option<u32> {
         .flatten()
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Kept {
     servers: BTreeMap<String, Edit>,
@@ -110,6 +110,20 @@ impl Kept {
             Kind::Channel => &mut self.channels,
             Kind::Role => &mut self.roles,
         }
+    }
+}
+
+/// Has the file changed by this edit alone, or without it with none: another
+/// window on the folder may have written others.
+fn keep(kind: Kind, id: &str, edit: Option<&Edit>) {
+    let part = match kind {
+        Kind::Server => "servers",
+        Kind::Channel => "channels",
+        Kind::Role => "roles",
+    };
+    if let Some(file) = file() {
+        let edit = edit.and_then(|edit| serde_json::to_value(edit).ok());
+        crate::cache::change_own(&file, Some(part), id, edit);
     }
 }
 
@@ -143,11 +157,47 @@ fn loaded() {
         return;
     }
     if let Some(earlier) = kept.take() {
+        for kind in [Kind::Server, Kind::Channel, Kind::Role] {
+            for (id, edit) in earlier.of(kind) {
+                keep(kind, id, Some(edit));
+            }
+        }
         read.servers.extend(earlier.servers);
         read.channels.extend(earlier.channels);
         read.roles.extend(earlier.roles);
     }
     *kept = Some(read);
+}
+
+/// Takes in the edits another window on this folder wrote, whether any; it
+/// reads the disk.
+pub(crate) fn follow() -> bool {
+    static SEEN: crate::cache::OwnSeen = crate::cache::OwnSeen::new();
+    let Some(file) = file().filter(|_| READ.load(Ordering::Relaxed)) else {
+        return false;
+    };
+    let mut was = None;
+    let news = SEEN.follow(&file, &KEPT, |data, before| {
+        was = Some(before.clone());
+        serde_json::from_slice(data).ok()
+    });
+    let Some(was) = was.filter(|_| news) else {
+        return false;
+    };
+    let now = KEPT
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+        .unwrap_or_default();
+    // What a changed one showed is noted again as the servers publish.
+    if let Some(shown) = SHOWN
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_mut()
+    {
+        shown.retain(|(kind, id), _| was.of(*kind).get(id) == now.of(*kind).get(id));
+    }
+    true
 }
 
 pub(crate) fn touched() {
@@ -221,16 +271,18 @@ pub fn set(kind: Kind, id: &str, edit: Edit) {
         return;
     }
     loaded();
-    let json = {
+    {
         let mut kept = KEPT.write().unwrap_or_else(PoisonError::into_inner);
         let kept = kept.get_or_insert_with(Kept::default);
+        // With the edits held, so reading them again doesn't miss it.
         if edit.is_empty() {
+            keep(kind, id, None);
             kept.of_mut(kind).remove(id);
         } else {
+            keep(kind, id, Some(&edit));
             kept.of_mut(kind).insert(id.to_owned(), edit);
         }
-        serde_json::to_vec_pretty(kept)
-    };
+    }
     // What it showed is noted again as the servers publish.
     if let Some(shown) = SHOWN
         .write()
@@ -238,11 +290,6 @@ pub fn set(kind: Kind, id: &str, edit: Edit) {
         .as_mut()
     {
         shown.remove(&(kind, id.to_owned()));
-    }
-    if let Some(file) = file()
-        && let Ok(json) = json
-    {
-        crate::cache::keep_own(&file, json);
     }
     touched();
 }

@@ -441,7 +441,8 @@ underlined. Under a dialog that takes the keys none fires.
   place after it in the rail's order (the DMs, then every server), round to
   where they started, and open the one found where it is listed. In the
   other servers, a muted server's channels and those the channel list leaves
-  out count only when they mention this account, as on the rail.
+  out count only when they mention this account, as on the rail; where
+  Muted Badges shows a muted server's unread dot, its channels count too.
 - Ctrl+Alt+Up and Down: the server above or below on the rail, the DMs
   first, then those Server Pinner pins, passing over those Hide Servers
   hides; Ctrl+Alt+Right goes from a server to the DMs, and from the DMs back

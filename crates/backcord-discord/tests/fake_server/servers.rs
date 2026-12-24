@@ -1268,7 +1268,7 @@ async fn changes_roles_as_discords_client_does() {
     let body = json!({"name": "new role", "color": 0,
         "colors": {"primary_color": 0, "secondary_color": null, "tertiary_color": null},
         "permissions": "0"});
-    let made = discord.create_role(guild, &body).await.unwrap();
+    let made = discord.create_role(guild, &body).await.unwrap().id;
     live_where(&mut live, |live| match live {
         Live::ServerRole { role, .. } if role.id == made => Some(()),
         _ => None,

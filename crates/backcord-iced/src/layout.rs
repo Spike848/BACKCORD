@@ -2526,6 +2526,10 @@ fn recover(root: &Path) -> Option<serde_json::Value> {
 /// toggle's two keys) write it once.
 const WRITE_AFTER: Duration = Duration::from_millis(1000);
 
+/// The longest a change waits while others keep coming, which a crash
+/// would lose with them.
+const WRITE_BY: Duration = Duration::from_secs(5);
+
 /// Where a `layout.json` that wasn't one is kept, rather than lost under
 /// the one key written next.
 const SET_ASIDE: &str = "layout.json.unread";
@@ -2716,8 +2720,9 @@ fn writer() -> &'static mpsc::Sender<()> {
             .name("backcord-layout".into())
             .spawn(move || {
                 while changes.recv().is_ok() {
-                    // Each change waits out the next.
-                    while changes.recv_timeout(WRITE_AFTER).is_ok() {}
+                    // Each change waits out the next, up to a point.
+                    let first = std::time::Instant::now();
+                    while first.elapsed() < WRITE_BY && changes.recv_timeout(WRITE_AFTER).is_ok() {}
                     flush_all();
                 }
             });

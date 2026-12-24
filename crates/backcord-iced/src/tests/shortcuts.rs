@@ -134,9 +134,9 @@ fn unread_and_mentioning_channels_are_stepped_to_across_servers_and_escape_reads
 fn a_muted_servers_and_unlisted_channels_are_stepped_to_only_for_a_mention() {
     let (mut app, _folder) = preview();
     // Whether the next unread is looking-for-group, in the next server.
-    let mut reached = |server_muted: bool, unlisted: bool, mentions: u64| {
+    let reached = |app: &mut App, server_muted: bool, unlisted: bool, mentions: u64| {
         app.client.dispatch(Action::Open("general".into()));
-        change(&mut app, |state| {
+        change(app, |state| {
             for room in state.rooms.iter_mut().map(std::sync::Arc::make_mut) {
                 room.unread = 0;
                 room.mentions = 0;
@@ -146,15 +146,23 @@ fn a_muted_servers_and_unlisted_channels_are_stepped_to_only_for_a_mention() {
                 server.muted = server_muted && server.id == "coop";
             }
         });
-        unread(&mut app, "looking-for-group", mentions);
-        press(&mut app, arrow(true), Modifiers::ALT | Modifiers::SHIFT);
-        selected(&app).as_deref() == Some("looking-for-group")
+        unread(app, "looking-for-group", mentions);
+        press(app, arrow(true), Modifiers::ALT | Modifiers::SHIFT);
+        selected(app).as_deref() == Some("looking-for-group")
     };
-    assert!(reached(false, false, 0));
-    assert!(!reached(true, false, 0), "its server is muted");
-    assert!(!reached(false, true, 0), "the list leaves it out");
-    assert!(reached(true, false, 1), "a mention counts all the same");
-    assert!(reached(false, true, 1));
+    assert!(reached(&mut app, false, false, 0));
+    assert!(!reached(&mut app, true, false, 0), "its server is muted");
+    assert!(!reached(&mut app, false, true, 0), "the list leaves it out");
+    assert!(reached(&mut app, true, false, 1), "a mention counts anyway");
+    assert!(reached(&mut app, false, true, 1));
+    // Muted Badges shows a muted server's dot on the rail.
+    use crate::settings::mp3_plugins::Mp3;
+    let prefs = &mut app.layout.prefs;
+    prefs.mp3_on.insert(Mp3::MutedBadges.key().into(), true);
+    prefs
+        .mp3_text
+        .insert("muted_server_unread".into(), "1".into());
+    assert!(reached(&mut app, true, false, 0), "its dot shows");
 }
 
 #[test]

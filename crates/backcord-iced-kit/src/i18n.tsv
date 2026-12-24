@@ -12355,6 +12355,7 @@ Some Share Permissions grants no longer work: each must now say what it allows, 
 Tells you of each giveaway a bot posts in your servers and, in the servers you choose, enters it: its 🎉, Enter or Join button pressed, or a 🎉 added.	Ti avvisa di ogni giveaway che un bot pubblica nei tuoi server e, nei server che scegli, partecipa: preme il suo pulsante 🎉, Enter o Join, oppure aggiunge una 🎉.
 With no server here you're told of those in every server, and none is entered: choose servers whose bots you trust, as entering presses the button their bot made.	Senza server qui vieni avvisato di quelli di ogni server, senza partecipare a nessuno: scegli server dei cui bot ti fidi, perché partecipare preme il pulsante creato dal loro bot.
 Discord didn't send the webhooks: {}	Discord non ha inviato i webhook: {}
+Discord didn't send the sounds: {}	Discord non ha inviato i suoni: {}
 Discord didn't send the apps: {}	Discord non ha inviato le app: {}
 Discord didn't send the command permissions: {}	Discord non ha inviato i permessi dei comandi: {}
 Discord didn't send the applications: {}	Discord non ha inviato le candidature: {}

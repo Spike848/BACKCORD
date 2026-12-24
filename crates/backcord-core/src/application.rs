@@ -8586,6 +8586,7 @@ impl Application {
                 self.call_sound_loaded(&server, &result);
                 self.sounds_loaded(server, result);
             }
+            Event::Made { place, made } => self.made(&place, *made),
             Event::ApplicationsLoaded {
                 server,
                 status,
@@ -8642,6 +8643,13 @@ impl Application {
                 result,
                 count,
             } => self.role_holders(server, role, result, count),
+            Event::RoleMembersRefused {
+                server,
+                role,
+                members,
+                added,
+                why,
+            } => self.role_members_refused(&server, &role, &members, added, why),
             Event::RoleLinks {
                 server,
                 role,

@@ -222,6 +222,15 @@ impl WebhooksPage {
         }
     }
 
+    /// Takes in a webhook just made, without the list Discord didn't send.
+    pub(in crate::application) fn made(&mut self, hook: Webhook) {
+        let mut webhooks = self.webhooks.clone();
+        if !webhooks.iter().any(|known| known.id == hook.id) {
+            webhooks.push(hook);
+        }
+        self.loaded(Ok(webhooks));
+    }
+
     /// What an input asks of Discord, given the channel a new one posts in.
     pub(in crate::application) fn input(
         &mut self,
@@ -358,6 +367,16 @@ mod tests {
         );
         page.loaded(Ok(vec![hook("1", "Captain Hook")]));
         assert!(page.open.is_none() && !page.deleting);
+    }
+
+    #[test]
+    fn a_webhook_made_without_a_list_joins_those_known_and_opens() {
+        let mut page = WebhooksPage::new(vec![hook("1", "Captain Hook")]);
+        page.input(WebhookInput::Create, Some("12".into()));
+        page.made(hook("2", "Spidey Bot"));
+        assert!(!page.busy && page.error.is_none());
+        assert_eq!(page.webhooks.len(), 2);
+        assert_eq!(page.open.as_ref().unwrap().id, "2");
     }
 
     #[test]

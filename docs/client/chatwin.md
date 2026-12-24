@@ -49,10 +49,22 @@ It differs from the main window in what `chatwin.rs` changes at its start:
   plug-ins, Custom Activity, Music Rich Presence, the status cycler, Auto
   Bump, Fake Typing, Questify, BadgeFarmer, scheduled messages, reminders,
   Message Logger's log and ghost pings, Media Only and Text Only,
-  Relationship Notifier, Name History, Presence Lab,
-  Stalking, Streaks and I Remember You are off in it: they stay the main window's, so nothing runs twice. What
+  Relationship Notifier, Name History, Presence Lab, Send Trail,
+  Mutual Scanner, Saved Groups, Stalking, Streaks and I Remember You are off in it: they stay the main window's, so nothing runs twice. What
   changes how a message is written or sent (Silent Typing, signatures,
   text replacement and the like) stays as set.
+
+## Files both write
+
+User Notes and Flags, Local Nicknames and Mark User, Friend Tags, local
+avatars, banners and disguises, Local Edits and Private Bookmarks can change
+in either window. Each writes only the entry changed: it reads the file
+again and writes it holding a lock (`own-files.lock`,
+`discord-private-bookmarks.lock`) in the data folder
+(`cache::change_own`, `cache::change_private_bookmarks`). A file that can't
+be read isn't written over; the change waits and is tried again. The other
+window shows it within a few seconds as the account next updates, a private
+bookmark as the inbox's Bookmarks opens.
 
 ## The two processes
 

@@ -18,7 +18,8 @@ restarts: Matrix's in the session store, Discord's in
 `discord-drafts.json` beside the account, encrypted for the login as
 its cached messages are, written a second after typing rests, at most five
 after it began (or as BACKCORD closes, Windows signs out or the account
-changes, for what was typed last) and
+changes, for what was typed last), tried again every five seconds while
+that fails, until the account changes, and
 cleared once the message is sent (the quick switcher reads them all
 the first time it opens, for its Drafts). Two BACKCORDs on one folder and
 login each write only the drafts they changed, one at a time

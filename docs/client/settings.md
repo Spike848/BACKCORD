@@ -576,7 +576,9 @@ out of its history (`copy_secret`).
   - Private Bookmarks (`private_bookmarks`): Bookmark Privately keeps the
     message in `discord-private-bookmarks.json`, encrypted for the login,
     rather than in Discord's saved messages; they list among Discord's, newest
-    first, read from there once, before the first is added. A reminder set on one moves it to Discord, which keeps reminders;
+    first, read from there before the first is added and again as Discord's
+    list comes. Each change is made to what's on disk then, so a chat
+    window's and the main one's are both kept. A reminder set on one moves it to Discord, which keeps reminders;
     the copy here goes once Discord took it. A bookmark of the same message
     taken away on Discord leaves the one here.
   - OpSec Autocorrect (`opsec`, `backcord_core::opsec`): before a message

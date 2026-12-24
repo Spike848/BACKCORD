@@ -58,6 +58,9 @@ pub struct Bookmarks {
     pub private: std::collections::HashSet<String>,
     /// Those kept on disk were read into `list`.
     private_read: bool,
+    /// Those of `private` on disk as this window last read or wrote them: one
+    /// gone from there since was taken away in another window.
+    private_kept: std::collections::HashSet<String>,
 }
 
 impl Bookmarks {
@@ -67,6 +70,22 @@ impl Bookmarks {
         if std::mem::take(&mut self.loading) {
             self.asked = false;
         }
+    }
+
+    /// Takes in the Private Bookmarks on disk now, which another window may
+    /// have added to or taken from.
+    #[cfg(feature = "discord")]
+    pub(super) fn follow_private(&mut self, kept: Vec<Bookmark>) {
+        let on_disk = kept.iter().map(|kept| kept.item.clone()).collect();
+        let before = std::mem::replace(&mut self.private_kept, on_disk);
+        for item in before.difference(&self.private_kept) {
+            if self.private.remove(item) {
+                // One with a reminder went to Discord, and stays listed.
+                self.list
+                    .retain(|listed| listed.item != *item || listed.due_at.is_some());
+            }
+        }
+        self.take_private(kept);
     }
 
     /// Takes in the Private Bookmarks kept on disk, among those listed.
@@ -256,20 +275,19 @@ impl Application {
         self.save_message(item, saved, None)
     }
 
-    /// Reads Private Bookmarks' messages from disk, once: before the first
-    /// is kept, too, as keeping writes the whole list, and one saved before
-    /// Discord's bookmarks came would replace all those kept earlier.
-    fn read_private_bookmarks(&mut self) {
-        if self.state.preview || std::mem::replace(&mut self.state.bookmarks.private_read, true) {
+    /// Reads Private Bookmarks' messages from disk, before the first is saved
+    /// or taken away, so it's known which are, and `again` as Discord's list
+    /// comes: another window on this folder may have changed them.
+    fn read_private_bookmarks(&mut self, again: bool) {
+        let read = std::mem::replace(&mut self.state.bookmarks.private_read, true);
+        if self.state.preview || (read && !again) {
             return;
         }
         #[cfg(feature = "discord")]
-        self.state.bookmarks.take_private(
-            backcord_discord::cache::private_bookmarks()
-                .into_iter()
-                .map(private_bookmark)
-                .collect(),
-        );
+        if let Some(kept) = backcord_discord::cache::read_private_bookmarks() {
+            let kept = kept.into_iter().map(private_bookmark).collect();
+            self.state.bookmarks.follow_private(kept);
+        }
     }
 
     /// Saves the message `item` as a bookmark, or with `due_at` (Unix
@@ -278,7 +296,7 @@ impl Application {
     /// other, as Discord keeps one save a message. A saved message the
     /// inbox lists knows its room, even with the message no longer there.
     fn save_message(&mut self, item: String, saved: bool, due_at: Option<u64>) -> Vec<Effect> {
-        self.read_private_bookmarks();
+        self.read_private_bookmarks(false);
         let list = &mut self.state.bookmarks.list;
         let listed = list.iter().position(|bookmark| bookmark.item == item);
         // Private Bookmarks: a bookmark kept here only, or one kept so
@@ -367,12 +385,12 @@ impl Application {
                         message,
                     },
                 );
-                self.state.bookmarks.private.insert(item);
+                self.state.bookmarks.private.insert(item.clone());
             }
             (false, Some(at), _) => {
                 let gone = self.state.bookmarks.list.remove(at);
                 self.state.bookmarks.private.remove(&item);
-                self.keep_private_bookmarks();
+                self.keep_private_bookmark(&item);
                 // Its reminder went to Discord, which hasn't answered yet.
                 if gone.due_at.is_some() && !self.state.preview {
                     return vec![Effect::Backend(Command::Discord(
@@ -406,17 +424,43 @@ impl Application {
             }
             _ => return vec![],
         }
-        self.keep_private_bookmarks();
+        self.keep_private_bookmark(&item);
         vec![]
     }
 
-    /// Keeps Private Bookmarks' messages on disk, encrypted for the login.
-    fn keep_private_bookmarks(&self) {
+    /// Keeps the Private Bookmark `item` on disk, encrypted for the login, or
+    /// takes it from there when it isn't one any more. The rest stays as the
+    /// disk has it, which another window may have changed, but for those of
+    /// here an earlier write couldn't keep.
+    fn keep_private_bookmark(&mut self, item: &str) {
         if self.state.preview {
             return;
         }
+        #[cfg(not(feature = "discord"))]
+        self.state.bookmarks.private_kept.remove(item);
         #[cfg(feature = "discord")]
-        backcord_discord::cache::keep_private_bookmarks(&private_kept(&self.state.bookmarks));
+        {
+            let bookmarks = &mut self.state.bookmarks;
+            let unkept: Vec<_> = bookmarks
+                .list
+                .iter()
+                .filter(|bookmark| {
+                    bookmarks.private.contains(&bookmark.item)
+                        && (bookmark.item == item
+                            || !bookmarks.private_kept.contains(&bookmark.item))
+                })
+                .map(private_kept)
+                .collect();
+            let items: Vec<_> = unkept.iter().map(|kept| kept.item.clone()).collect();
+            let written = backcord_discord::cache::change_private_bookmarks(|kept| {
+                kept.retain(|kept| kept.item != item && !items.contains(&kept.item));
+                kept.extend(unkept);
+            });
+            if written {
+                bookmarks.private_kept.remove(item);
+                bookmarks.private_kept.extend(items);
+            }
+        }
     }
 
     /// Remind Me and what follows it: a reminder set, moved, completed, or
@@ -575,7 +619,7 @@ impl Application {
         match event {
             Event::Bookmarks(result) => {
                 // Private Bookmarks' own, from disk, among Discord's.
-                self.read_private_bookmarks();
+                self.read_private_bookmarks(true);
                 let bookmarks = &mut self.state.bookmarks;
                 bookmarks.loading = false;
                 match result {
@@ -625,7 +669,7 @@ impl Application {
                 result: Ok(()),
             } => {
                 if self.state.bookmarks.private.remove(&item) {
-                    self.keep_private_bookmarks();
+                    self.keep_private_bookmark(&item);
                 }
                 vec![]
             }
@@ -688,29 +732,22 @@ fn inbox_line(room: &str, message: &ChatMessage) -> chat::InboxMessage {
     }
 }
 
-/// Private Bookmarks' messages as they're kept on disk.
+/// A Private Bookmark as it's kept on disk.
 #[cfg(feature = "discord")]
-fn private_kept(bookmarks: &Bookmarks) -> Vec<backcord_discord::cache::PrivateBookmark> {
-    bookmarks
-        .list
-        .iter()
-        .filter(|bookmark| bookmarks.private.contains(&bookmark.item))
-        .map(|bookmark| {
-            let message = bookmark.message.clone().unwrap_or_default();
-            backcord_discord::cache::PrivateBookmark {
-                room: bookmark.room.clone(),
-                item: bookmark.item.clone(),
-                saved_at: bookmark.saved_at,
-                id: message.id,
-                author: message.author,
-                author_id: message.author_id,
-                avatar: message.avatar,
-                at: message.at,
-                text: message.text,
-                files: message.files,
-            }
-        })
-        .collect()
+fn private_kept(bookmark: &Bookmark) -> backcord_discord::cache::PrivateBookmark {
+    let message = bookmark.message.clone().unwrap_or_default();
+    backcord_discord::cache::PrivateBookmark {
+        room: bookmark.room.clone(),
+        item: bookmark.item.clone(),
+        saved_at: bookmark.saved_at,
+        id: message.id,
+        author: message.author,
+        author_id: message.author_id,
+        avatar: message.avatar,
+        at: message.at,
+        text: message.text,
+        files: message.files,
+    }
 }
 
 /// A Private Bookmark read from disk, as the inbox lists it.

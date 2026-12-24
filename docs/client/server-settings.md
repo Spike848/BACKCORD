@@ -93,7 +93,8 @@ nothing. A page or list Discord didn't send says why with Try Again
   locked with why, Discord's dangerous-permissions warning over it), Links
   (the Linked Roles requirements in their groups, Clear all) and Manage Members (search, among
   all its holders for a role with more than are listed, Add Members,
-  remove, the others staying listed while Discord takes it) tabs. Delete Role's and Remove member's question, and Add
+  remove, the others staying listed while Discord takes it, and the list and
+  count going back when it refuses) tabs. Delete Role's and Remove member's question, and Add
   members (search, up to 30 ticked), open over the settings; Escape closes
   the More menu, then them. What may change is the core's `RoleRules`.
 - Members (`people.rs`): the search,
@@ -247,7 +248,9 @@ nothing. A page or list Discord didn't send says why with Try Again
   Edit and Delete under the pointer for one this account may change; or No
   Sounds with Upload Sound under it; Upload a Sound's and Edit Sound's form
   over the settings (Browse opens the system's dialog for MP3 and Ogg
-  files, Sound Volume is the kit's slider), and Delete's question.
+  files, Sound Volume is the kit's slider), and Delete's question. A new
+  sound, webhook, role or template that Discord made without listing the
+  rest after (asked for twice) shows as made, from Discord's own answer.
 - Community (`community.rs`), after a line: Enable Community's intro (a
   picture made of the icons, the button and three cards) and its
   three-step form over the settings, its steps as bars, what the server

@@ -34,15 +34,16 @@ impl Discord {
         self.api.guild_templates(guild).await
     }
 
-    /// Makes a server's template, with its title and description.
+    /// Makes a server's template, with its title and description, giving
+    /// it as Discord answers.
     pub async fn create_guild_template(
         &self,
         guild: &str,
         name: &str,
         description: &str,
-    ) -> Result<()> {
+    ) -> Result<Value> {
         let body = json!({"name": name, "description": description});
-        self.api.create_guild_template(guild, &body).await.map(drop)
+        self.api.create_guild_template(guild, &body).await
     }
 
     /// Changes a template's title and description.

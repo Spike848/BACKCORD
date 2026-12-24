@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::{channels::SEARCH_PAUSE, commands::NOT_DISCORD, own_profile::picture, *};
 use crate::chat::{
-    MembersFilter, MembersQuery, RoleAction, RoleChange, RoleDetail, RoleManager, RoleMember,
+    Made, MembersFilter, MembersQuery, RoleAction, RoleChange, RoleDetail, RoleManager, RoleMember,
     ServerRoles, ServerSettingsPage, role_moves,
 };
 
@@ -51,13 +51,20 @@ pub(super) fn command(
                 result: Err(why),
             }),
             // Manage Members waits for who holds it, not for a save.
-            RoleAction::AddMembers { role, .. } | RoleAction::RemoveMember { role, .. } => events
-                .send(Event::RoleHolders {
-                    server,
-                    role,
-                    result: Err(why),
-                    count: None,
-                }),
+            RoleAction::AddMembers { role, members } => events.send(Event::RoleMembersRefused {
+                server,
+                role,
+                members,
+                added: true,
+                why,
+            }),
+            RoleAction::RemoveMember { role, member } => events.send(Event::RoleMembersRefused {
+                server,
+                role,
+                members: vec![member],
+                added: false,
+                why,
+            }),
             RoleAction::Links(role) | RoleAction::ClearLinks(role) => {
                 events.send(Event::RoleLinks {
                     server,
@@ -181,7 +188,18 @@ pub(super) fn command(
                 let added = discord
                     .stepping_up(|| discord.add_role_members(&guild, &role, &members))
                     .await;
-                changed_holders(&discord, &guild, server, role, added, &events).await;
+                match added {
+                    Ok(()) => changed_holders(&discord, &guild, server, role, &events).await,
+                    Err(error) => {
+                        let _ = events.send(Event::RoleMembersRefused {
+                            server,
+                            role,
+                            members,
+                            added: true,
+                            why: kept_holders(&error),
+                        });
+                    }
+                }
             });
         }
         RoleAction::RemoveMember { role, member } => {
@@ -189,15 +207,36 @@ pub(super) fn command(
                 let removed = discord
                     .stepping_up(|| discord.remove_role_member(&guild, &role, &member))
                     .await;
-                changed_holders(&discord, &guild, server, role, removed, &events).await;
+                match removed {
+                    Ok(()) => changed_holders(&discord, &guild, server, role, &events).await,
+                    Err(error) => {
+                        let _ = events.send(Event::RoleMembersRefused {
+                            server,
+                            role,
+                            members: vec![member],
+                            added: false,
+                            why: kept_holders(&error),
+                        });
+                    }
+                }
             });
         }
         action => {
             tokio::spawn(async move {
-                let result = act(&discord, &guild, action).await.map_err(|error| {
-                    tracing::warn!(error = format!("{error:#}"), "could not change roles");
-                    format!("That didn't work: {error}")
-                });
+                let result = match act(&discord, &guild, action).await {
+                    Ok(Listed::Only(role)) => {
+                        let _ = events.send(Event::Made {
+                            place: server,
+                            made: Box::new(Made::Role(role)),
+                        });
+                        return;
+                    }
+                    Ok(Listed::All(page)) => Ok(page),
+                    Err(error) => {
+                        tracing::warn!(error = format!("{error:#}"), "could not change roles");
+                        Err(format!("That didn't work: {error}"))
+                    }
+                };
                 let _ = events.send(Event::ServerSettingsSaved { server, result });
             });
         }
@@ -206,13 +245,14 @@ pub(super) fn command(
 }
 
 /// Makes, copies or deletes a role, as Discord's client does, then gives
-/// the page as it stands, opening the role made.
+/// the page as it stands, opening the role made; or only that role, when
+/// Discord won't list them.
 async fn act(
     discord: &Discord,
     guild: &str,
     action: RoleAction,
-) -> anyhow::Result<ServerSettingsPage> {
-    let open = match action {
+) -> anyhow::Result<Listed<ServerSettingsPage, RoleDetail>> {
+    let made = match action {
         RoleAction::Create => {
             let body = json!({
                 "name": "new role",
@@ -220,11 +260,10 @@ async fn act(
                 "colors": {"primary_color": 0, "secondary_color": null, "tertiary_color": null},
                 "permissions": "0",
             });
-            Some(
-                discord
-                    .stepping_up(|| discord.create_role(guild, &body))
-                    .await?,
-            )
+            let made = discord
+                .stepping_up(|| discord.create_role(guild, &body))
+                .await?;
+            Some(detail(made, 0))
         }
         RoleAction::Duplicate { role, name } => {
             let made = json!({
@@ -236,17 +275,31 @@ async fn act(
             let copy = discord
                 .stepping_up(|| discord.create_role(guild, &made))
                 .await?;
-            let body = role_body(&RoleChange {
+            let change = RoleChange {
                 name,
                 ..(*role).clone()
-            });
+            };
+            let body = role_body(&change);
+            let copy = RoleDetail {
+                name: change.name,
+                permissions: change.permissions,
+                hoist: change.hoist,
+                mentionable: change.mentionable,
+                unicode_emoji: change.unicode_emoji,
+                ..detail(copy, 0)
+            };
             discord
-                .stepping_up(|| discord.save_roles(guild, &[], Some((&copy, &body))))
+                .stepping_up(|| discord.save_roles(guild, &[], Some((&copy.id, &body))))
                 .await?;
             // Just below the role it copies, as Discord's client puts it;
             // only the places that change go, so roles above this
             // account's stay out of it.
-            let now = discord.roles_page(guild).await?.roles;
+            let listed = listed_after(Some(()), LIST_AGAIN, || discord.roles_page(guild));
+            let now = match listed.await? {
+                Listed::All(now) => now.roles,
+                // Made, but where it goes isn't known.
+                Listed::Only(()) => return Ok(Listed::Only(copy)),
+            };
             let before: Vec<(&str, i64)> = now
                 .iter()
                 .filter(|known| known.id != guild)
@@ -255,13 +308,13 @@ async fn act(
             let mut order: Vec<&str> = before
                 .iter()
                 .map(|(id, _)| *id)
-                .filter(|id| *id != copy)
+                .filter(|id| *id != copy.id)
                 .collect();
             let below = order
                 .iter()
                 .position(|id| *id == role.id)
                 .map_or(order.len(), |at| at + 1);
-            order.insert(below, &copy);
+            order.insert(below, &copy.id);
             let positions = role_moves(&before, &order);
             if !positions.is_empty() {
                 discord
@@ -284,9 +337,16 @@ async fn act(
         | RoleAction::AddMembers { .. }
         | RoleAction::RemoveMember { .. } => None,
     };
-    let mut page = page(discord.roles_page(guild).await?);
-    page.open = open;
-    Ok(ServerSettingsPage::Roles(page))
+    let open = made.as_ref().map(|role| role.id.clone());
+    let listed = listed_after(made, LIST_AGAIN, || discord.roles_page(guild));
+    Ok(match listed.await? {
+        Listed::All(roles) => {
+            let mut page = page(roles);
+            page.open = open;
+            Listed::All(ServerSettingsPage::Roles(page))
+        }
+        Listed::Only(role) => Listed::Only(role),
+    })
 }
 
 /// A role's Linked Roles requirements, as its Links tab lists them.
@@ -453,38 +513,35 @@ async fn holders(discord: &Discord, guild: &str, role: &str) -> Result<Vec<RoleM
 }
 
 /// Sends a role's members after giving it to some or taking it from one,
-/// and how many hold it now; or why the change didn't go.
+/// and how many hold it now.
 async fn changed_holders(
     discord: &Discord,
     guild: &str,
     server: String,
     role: String,
-    changed: anyhow::Result<()>,
     events: &UnboundedSender<Event>,
 ) {
-    let (result, count) = match changed {
-        Ok(()) => {
-            let count = discord
-                .role_member_counts(guild)
-                .await
-                .ok()
-                .map(|counts| counts.get(&role).copied().unwrap_or_default());
-            (holders(discord, guild, &role).await, count)
-        }
-        Err(error) => {
-            tracing::warn!(
-                error = format!("{error:#}"),
-                "could not change a role's members"
-            );
-            (Err(format!("That didn't work: {error}")), None)
-        }
-    };
+    let count = discord
+        .role_member_counts(guild)
+        .await
+        .ok()
+        .map(|counts| counts.get(&role).copied().unwrap_or_default());
+    let result = holders(discord, guild, &role).await;
     let _ = events.send(Event::RoleHolders {
         server,
         role,
         result,
         count,
     });
+}
+
+/// Why Discord didn't change who holds a role, as the page says it.
+fn kept_holders(error: &anyhow::Error) -> String {
+    tracing::warn!(
+        error = format!("{error:#}"),
+        "could not change a role's members"
+    );
+    format!("That didn't work: {error}")
 }
 
 #[cfg(test)]

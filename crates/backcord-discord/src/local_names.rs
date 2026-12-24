@@ -16,6 +16,8 @@ use std::{
     },
 };
 
+use crate::cache::OwnSeen;
+
 /// The names, by user id. Each is leaked once set, so lookups can lend it
 /// for as long as the names they stand in for; a person renames rarely.
 static NAMES: RwLock<Option<HashMap<u64, &'static str>>> = RwLock::new(None);
@@ -54,6 +56,43 @@ fn read(file: Option<std::path::PathBuf>, into: &Names) {
 pub fn load() {
     read(file(), &NAMES);
     read(marked_file(), &MARKED);
+}
+
+/// Takes in the names and marks another window on this folder wrote,
+/// whether any; it reads the disk.
+pub(crate) fn follow() -> bool {
+    static NAMES_SEEN: OwnSeen = OwnSeen::new();
+    static MARKED_SEEN: OwnSeen = OwnSeen::new();
+    let mut news = false;
+    for (seen, file, names) in [
+        (&NAMES_SEEN, file(), &NAMES),
+        (&MARKED_SEEN, marked_file(), &MARKED),
+    ] {
+        if let Some(file) = file {
+            news |= seen.follow(&file, names, read_again);
+        }
+    }
+    if news {
+        GENERATION.fetch_add(1, Ordering::Relaxed);
+    }
+    news
+}
+
+/// The names `data` keeps, those `before` has the same not leaked anew.
+fn read_again(
+    data: &[u8],
+    before: &HashMap<u64, &'static str>,
+) -> Option<HashMap<u64, &'static str>> {
+    let read: HashMap<String, String> = serde_json::from_slice(data).ok()?;
+    let names = read.into_iter().filter_map(|(user, name)| {
+        let user = user.parse::<u64>().ok()?;
+        let name = match before.get(&user) {
+            Some(known) if **known == *name => *known,
+            _ => &*Box::leak(name.into_boxed_str()),
+        };
+        Some((user, name))
+    });
+    Some(names.collect())
 }
 
 fn lookup(names: &Names, user: u64) -> Option<&'static str> {
@@ -140,26 +179,22 @@ pub fn set(user: &str, name: &str) {
     change(&NAMES, file(), id, name);
 }
 
-/// Sets or removes `id`'s entry in `names` and keeps them in `file`.
+/// Sets or removes `id`'s entry in `names` and in `file`: that one alone, as
+/// another window on the folder may have written others.
 fn change(names: &Names, file: Option<std::path::PathBuf>, id: u64, name: Option<&str>) {
-    let kept: HashMap<String, String> = {
+    {
         let mut names = names.write().unwrap_or_else(PoisonError::into_inner);
         let names = names.get_or_insert_with(HashMap::new);
         match name {
             None => names.remove(&id),
             Some(name) => names.insert(id, Box::leak(name.to_owned().into_boxed_str())),
         };
-        names
-            .iter()
-            .map(|(user, name)| (user.to_string(), (*name).to_owned()))
-            .collect()
-    };
-    GENERATION.fetch_add(1, Ordering::Relaxed);
-    if let Some(file) = file
-        && let Ok(json) = serde_json::to_vec_pretty(&kept)
-    {
-        crate::cache::keep_own(&file, json);
+        // With the names held, so reading them again doesn't miss it.
+        if let Some(file) = file {
+            crate::cache::change_own(&file, None, &id.to_string(), name.map(Into::into));
+        }
     }
+    GENERATION.fetch_add(1, Ordering::Relaxed);
 }
 
 #[cfg(test)]

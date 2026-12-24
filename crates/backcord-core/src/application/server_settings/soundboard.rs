@@ -166,6 +166,14 @@ impl SoundsPage {
         }
     }
 
+    /// Takes in a sound just made, without the list Discord didn't send.
+    pub(in crate::application) fn made(&mut self, sound: ServerSound) {
+        let mut sounds = std::mem::take(&mut self.sounds);
+        sounds.retain(|known| known.id != sound.id);
+        sounds.push(sound);
+        self.loaded(Ok(sounds));
+    }
+
     /// What an input asks of Discord; `may_change` says whether this
     /// account may change a sound, by who added it, and `may_upload`
     /// whether it may add one.
@@ -332,6 +340,20 @@ mod tests {
             page.input(SoundInput::Confirm, true, mine),
             Some(SoundsAction::Delete("1".into()))
         );
+    }
+
+    /// A sound Discord made closes its form though the list never came: the
+    /// form left open would make it twice.
+    #[test]
+    fn a_sound_made_without_a_list_joins_those_known() {
+        let mut page = SoundsPage::new(vec![sound("1", "me")]);
+        page.input(SoundInput::Upload, true, |_| true);
+        page.input(SoundInput::File("/tmp/Bell.ogg".into()), true, |_| true);
+        assert!(page.input(SoundInput::Save, true, |_| true).is_some());
+        page.made(sound("2", "me"));
+        assert!(page.form.is_none() && !page.busy && page.error.is_none());
+        let ids: Vec<&str> = page.sounds.iter().map(|sound| sound.id.as_str()).collect();
+        assert_eq!(ids, ["1", "2"]);
     }
 
     /// A sound keeps its custom emoji as it's renamed or made quieter, and

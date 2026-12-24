@@ -21,6 +21,8 @@ use std::{
 pub struct Texts {
     name: &'static str,
     texts: RwLock<Option<HashMap<u64, String>>>,
+    /// The file as another BACKCORD's changes were last taken in.
+    seen: crate::cache::OwnSeen,
 }
 
 /// User PFP's and Edit Users' avatars, Edit Users' banners: picture links.
@@ -36,6 +38,7 @@ impl Texts {
         Self {
             name,
             texts: RwLock::new(None),
+            seen: crate::cache::OwnSeen::new(),
         }
     }
 
@@ -92,14 +95,15 @@ impl Texts {
     }
 
     /// Keeps `text` on `user`, or forgets theirs with an empty one, and
-    /// writes the file; what's shown with them is out of date.
+    /// writes it to the file, alone, as another window on the folder may
+    /// have written others; what's shown with them is out of date.
     pub fn set(&self, user: &str, text: &str) {
         let Ok(id) = user.parse::<u64>() else {
             return;
         };
         self.loaded();
         let text = text.trim();
-        let kept: BTreeMap<String, String> = {
+        {
             let mut texts = self.texts.write().unwrap_or_else(PoisonError::into_inner);
             let texts = texts.get_or_insert_with(HashMap::new);
             if text.is_empty() {
@@ -107,18 +111,37 @@ impl Texts {
             } else {
                 texts.insert(id, text.to_owned());
             }
-            texts
-                .iter()
-                .map(|(user, text)| (user.to_string(), text.clone()))
-                .collect()
-        };
-        changed();
-        if let Some(file) = self.file()
-            && let Ok(json) = serde_json::to_vec_pretty(&kept)
-        {
-            crate::cache::keep_own(&file, json);
+            // With the texts held, so reading them again doesn't miss it.
+            if let Some(file) = self.file() {
+                let text = (!text.is_empty()).then(|| text.into());
+                crate::cache::change_own(&file, None, &id.to_string(), text);
+            }
         }
+        changed();
     }
+}
+
+/// Takes in what another window on this folder wrote of the avatars,
+/// banners, disguises and tags, whether anything; it reads the disk.
+pub(crate) fn follow() -> bool {
+    let mut news = false;
+    for texts in [&AVATARS, &BANNERS, &DISGUISES, &TAGS] {
+        let Some(file) = texts.file() else {
+            continue;
+        };
+        news |= texts.seen.follow(&file, &texts.texts, |data, _| {
+            let read: HashMap<String, String> = serde_json::from_slice(data).ok()?;
+            Some(
+                read.into_iter()
+                    .filter_map(|(user, text)| Some((user.parse().ok()?, text)))
+                    .collect(),
+            )
+        });
+    }
+    if news {
+        changed();
+    }
+    news
 }
 
 /// Which of them are on.

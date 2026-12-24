@@ -2,6 +2,7 @@
 //! order, the editor's tabs and fields, and what Discord's client does at
 //! once, making, copying and deleting roles and giving them to members.
 
+use super::roles::{HolderChange, TakenHolder};
 use super::*;
 use crate::chat::{RoleAction, RoleChange, RoleDetail, RoleLink, RoleMember};
 
@@ -404,19 +405,34 @@ impl Application {
                     };
                     // The others stay listed, in place, until Discord's
                     // answer lists them anew or says why not.
+                    let mut taken = TakenHolder {
+                        member: member.clone(),
+                        listed: None,
+                        searched: None,
+                    };
                     if let Some(Ok(listed)) = &mut draft.members {
+                        taken.listed = listed.iter().position(|known| known.id == member.id);
                         listed.retain(|known| known.id != member.id);
                     } else {
                         draft.members = None;
                     }
                     // The search's own list loses them too.
-                    if let Some((_, Ok(found))) = &mut draft.searched {
+                    if let Some((text, Ok(found))) = &mut draft.searched {
+                        taken.searched = found
+                            .iter()
+                            .position(|known| known.id == member.id)
+                            .map(|at| (text.clone(), at));
                         found.retain(|known| known.id != member.id);
                     }
                     let role = draft.id.clone();
                     if let Some(known) = page.original.roles.iter_mut().find(|r| r.id == role) {
                         known.members = known.members.saturating_sub(1);
                     }
+                    page.changing.push(HolderChange {
+                        role: role.clone(),
+                        members: vec![member.id.clone()],
+                        taken: Some(taken),
+                    });
                     return action(RoleAction::RemoveMember {
                         role,
                         member: member.id,
@@ -470,7 +486,8 @@ impl Application {
                 draft.member_search.clear();
                 draft.searched = None;
                 let role = draft.id.clone();
-                let members = adding.chosen.iter().map(|added| added.id.clone()).collect();
+                let members: Vec<String> =
+                    adding.chosen.iter().map(|added| added.id.clone()).collect();
                 let count = adding.chosen.len() as u64;
                 if let Some(Ok(listed)) = &mut draft.members {
                     listed.extend(adding.chosen);
@@ -480,6 +497,11 @@ impl Application {
                 if let Some(known) = page.original.roles.iter_mut().find(|r| r.id == role) {
                     known.members += count;
                 }
+                page.changing.push(HolderChange {
+                    role: role.clone(),
+                    members: members.clone(),
+                    taken: None,
+                });
                 return action(RoleAction::AddMembers { role, members });
             }
             RoleInput::CloseAdding => page.adding = None,
@@ -505,8 +527,11 @@ impl Application {
         else {
             return;
         };
-        // Without a count, no fewer than those listed: a change Discord
-        // refused was counted as it was asked for.
+        // What Discord says stands: a refusal after it has nothing to undo.
+        if result.is_ok() || count.is_some() {
+            page.changing.retain(|change| change.role != role);
+        }
+        // Without a count, no fewer than those listed.
         let least = result.as_ref().map_or(0, |listed| listed.len() as u64);
         if let Some(known) = page
             .original
@@ -518,6 +543,54 @@ impl Application {
         }
         if let Some(draft) = page.open.as_mut().filter(|draft| draft.id == role) {
             draft.members = Some(result);
+        }
+    }
+
+    /// Discord refused to give a role to members (`added`), or to take it
+    /// from one: they and the count are as before, and the page says why.
+    pub(crate) fn role_members_refused(
+        &mut self,
+        server: &str,
+        role: &str,
+        members: &[String],
+        added: bool,
+        why: String,
+    ) {
+        let Some(settings) = self
+            .state
+            .server_settings
+            .as_mut()
+            .filter(|settings| settings.server == server)
+        else {
+            return;
+        };
+        let Some(Page::Roles(page)) = settings.page.as_mut() else {
+            return;
+        };
+        page.holders_kept(role, members, added);
+        // Without a list to go back to, it would load for good.
+        if let Some(draft) = page.open.as_mut().filter(|draft| draft.id == role)
+            && draft.members.is_none()
+        {
+            draft.members = Some(Err(why.clone()));
+        }
+        settings.error = Some(why);
+    }
+
+    /// Discord made a role but didn't list the others after: it opens among
+    /// those known.
+    pub(crate) fn role_made(&mut self, server: &str, role: RoleDetail) {
+        let Some(settings) = self
+            .state
+            .server_settings
+            .as_mut()
+            .filter(|settings| settings.saving && settings.server == server)
+        else {
+            return;
+        };
+        settings.saving = false;
+        if let Some(Page::Roles(page)) = settings.page.as_mut() {
+            page.made(role);
         }
     }
 

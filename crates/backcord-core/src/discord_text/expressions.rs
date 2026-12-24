@@ -13,7 +13,7 @@ use image::{ImageFormat, imageops::FilterType};
 
 use super::{commands::NOT_DISCORD, own_profile::picture, *};
 use crate::chat::{
-    EmojiAction, PickedPicture, Picture, Pixels, RoleMember, ServerEmoji, ServerPreview,
+    EmojiAction, Made, PickedPicture, Picture, Pixels, RoleMember, ServerEmoji, ServerPreview,
     ServerSound, ServerSticker, SoundsAction, StickerAction, StickerForm, TagServer,
     TagServerAnswer, file_size,
 };
@@ -685,35 +685,55 @@ pub(super) fn sounds(
                             emoji,
                             emoji_id,
                             ..
-                        } => {
-                            discord
-                                .save_guild_sound(
-                                    guild,
-                                    id.as_deref(),
-                                    name,
-                                    f32::from(*volume) / 100.0,
-                                    (emoji_id.as_deref(), emoji.as_deref()),
-                                    file.as_deref(),
-                                )
-                                .await
+                        } => discord
+                            .save_guild_sound(
+                                guild,
+                                id.as_deref(),
+                                name,
+                                f32::from(*volume) / 100.0,
+                                (emoji_id.as_deref(), emoji.as_deref()),
+                                file.as_deref(),
+                            )
+                            .await
+                            .map(|sound| sound.filter(|_| id.is_none())),
+                        SoundsAction::Delete(id) => {
+                            discord.delete_guild_sound(guild, id).await.map(|()| None)
                         }
-                        SoundsAction::Delete(id) => discord.delete_guild_sound(guild, id).await,
                     }
                 }
             })
             .await;
         let result = match done {
-            Ok(()) => guild_sounds(&discord, &guild).await,
-            Err(error) => Err(error),
-        }
-        .map_err(|error| {
-            tracing::info!(
-                error = format!("{error:#}"),
-                "Discord didn't change a sound"
-            );
-            format!("Couldn't change the sounds: {error}")
+            Ok(made) => listed_after(made.map(server_sound), LIST_AGAIN, || {
+                guild_sounds(&discord, &guild)
+            })
+            .await
+            .map_err(|error| {
+                tracing::info!(error = format!("{error:#}"), "could not list the sounds");
+                format!("Discord didn't send the sounds: {error}")
+            }),
+            Err(error) => {
+                tracing::info!(
+                    error = format!("{error:#}"),
+                    "Discord didn't change a sound"
+                );
+                Err(format!("Couldn't change the sounds: {error}"))
+            }
+        };
+        let _ = events.send(match result {
+            Ok(Listed::Only(sound)) => Event::Made {
+                place: server,
+                made: Box::new(Made::Sound(sound)),
+            },
+            Ok(Listed::All(sounds)) => Event::SoundsLoaded {
+                server,
+                result: Ok(sounds),
+            },
+            Err(why) => Event::SoundsLoaded {
+                server,
+                result: Err(why),
+            },
         });
-        let _ = events.send(Event::SoundsLoaded { server, result });
     });
 }
 
@@ -726,16 +746,21 @@ pub(super) async fn guild_sounds(
         .guild_sounds(guild)
         .await?
         .into_iter()
-        .map(|sound| ServerSound {
-            id: sound.id,
-            name: sound.name,
-            volume: (sound.volume * 100.0).round() as u8,
-            emoji: sound.emoji_name,
-            emoji_id: sound.emoji_id,
-            user_id: sound.user_id,
-            user: sound.user.map(uploader),
-        })
+        .map(server_sound)
         .collect())
+}
+
+/// A sound as Soundboard lists it.
+fn server_sound(sound: backcord_discord::service::GuildSound) -> ServerSound {
+    ServerSound {
+        id: sound.id,
+        name: sound.name,
+        volume: (sound.volume * 100.0).round() as u8,
+        emoji: sound.emoji_name,
+        emoji_id: sound.emoji_id,
+        user_id: sound.user_id,
+        user: sound.user.map(uploader),
+    }
 }
 
 #[cfg(test)]

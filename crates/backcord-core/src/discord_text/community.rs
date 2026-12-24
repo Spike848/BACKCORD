@@ -420,15 +420,16 @@ pub(super) async fn template(
     guild: &str,
     action: TemplateAction,
 ) -> anyhow::Result<ServerSettingsPage> {
-    discord
+    let made = discord
         .stepping_up(|| {
             let action = &action;
             async move {
                 match action {
                     TemplateAction::Create { name, description } => {
-                        discord
+                        return discord
                             .create_guild_template(guild, name, description)
                             .await
+                            .map(Some);
                     }
                     TemplateAction::Edit {
                         code,
@@ -444,10 +445,20 @@ pub(super) async fn template(
                         discord.delete_guild_template(guild, code).await
                     }
                 }
+                .map(|()| None)
             }
         })
-        .await?;
-    load(discord, guild, SettingsSection::Template).await
+        .await?
+        // Without its code it's nothing to show.
+        .filter(|made: &Value| made["code"].is_string());
+    let listed = listed_after(made, LIST_AGAIN, || {
+        load(discord, guild, SettingsSection::Template)
+    });
+    Ok(match listed.await? {
+        Listed::All(page) => page,
+        // A server has one at most, so the one made is the whole list.
+        Listed::Only(made) => ServerSettingsPage::Templates(templates(&Value::Array(vec![made]))),
+    })
 }
 
 /// Saves a Community change: @everyone's risky permissions first, when

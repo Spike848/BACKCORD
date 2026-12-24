@@ -16,8 +16,9 @@ use serde_json::{Map, Value, json};
 use super::{commands::NOT_DISCORD, *};
 use crate::chat::{
     AppCommand, AppCommands, ApplicationStatus, ApplicationsAction, BulkAction, CommandOverwrite,
-    InvitesAction, JoinMethod, JoinRequest, ListedMember, MemberLookup, MemberSignal, MembersQuery,
-    ModViewMessage, ModViewMessages, RoleMember, ServerApp, ServerInvite, Webhook, WebhooksAction,
+    InvitesAction, JoinMethod, JoinRequest, ListedMember, Made, MemberLookup, MemberSignal,
+    MembersQuery, ModViewMessage, ModViewMessages, RoleMember, ServerApp, ServerInvite, Webhook,
+    WebhooksAction,
 };
 
 /// How many values Discord takes in one of a search's queries.
@@ -829,30 +830,57 @@ fn channel_webhooks(
                     .stepping_up(|| change_webhook(&discord, action))
                     .await
             }
-            None => Ok(()),
+            None => Ok(None),
         };
-        let result = match done {
-            Ok(()) => discord
-                .channel_webhooks(&channel)
-                .await
-                .map(|hooks| hooks.into_iter().map(webhook).collect())
-                .map_err(|error| {
-                    logged(&error);
-                    format!("Discord didn't send the webhooks: {error}")
-                }),
-            Err(error) => {
-                logged(&error);
-                Err(format!("Couldn't change the webhooks: {error}"))
+        let result = match webhooks_after(done, || discord.channel_webhooks(&channel)).await {
+            Ok(Listed::Only(hook)) => {
+                let _ = events.send(Event::Made {
+                    place: room,
+                    made: Box::new(Made::Webhook(hook)),
+                });
+                return;
             }
+            Ok(Listed::All(hooks)) => Ok(hooks),
+            Err(why) => Err(why),
         };
         let _ = events.send(Event::ChannelWebhooksLoaded { room, result });
     });
 }
 
-/// What Webhooks or a channel's Integrations asks of Discord.
-async fn change_webhook(discord: &Discord, action: &WebhooksAction) -> anyhow::Result<()> {
+/// The webhooks `list` gives after a change, or the one made when it's
+/// refused; or why the change or the list was.
+async fn webhooks_after<F>(
+    done: anyhow::Result<Option<Webhook>>,
+    list: impl FnMut() -> F,
+) -> Result<Listed<Vec<Webhook>, Webhook>, String>
+where
+    F: Future<Output = anyhow::Result<Vec<backcord_discord::service::Webhook>>>,
+{
+    let made = done.map_err(|error| {
+        logged(&error);
+        format!("Couldn't change the webhooks: {error}")
+    })?;
+    match listed_after(made, LIST_AGAIN, list).await {
+        Ok(Listed::All(hooks)) => Ok(Listed::All(hooks.into_iter().map(webhook).collect())),
+        Ok(Listed::Only(hook)) => Ok(Listed::Only(hook)),
+        Err(error) => {
+            logged(&error);
+            Err(format!("Discord didn't send the webhooks: {error}"))
+        }
+    }
+}
+
+/// What Webhooks or a channel's Integrations asks of Discord, giving the
+/// webhook it made.
+async fn change_webhook(
+    discord: &Discord,
+    action: &WebhooksAction,
+) -> anyhow::Result<Option<Webhook>> {
     match action {
-        WebhooksAction::Create { channel, name } => discord.create_webhook(channel, name).await,
+        WebhooksAction::Create { channel, name } => discord
+            .create_webhook(channel, name)
+            .await
+            .map(|made| made.map(webhook)),
         WebhooksAction::Edit {
             id,
             name,
@@ -869,13 +897,14 @@ async fn change_webhook(discord: &Discord, action: &WebhooksAction) -> anyhow::R
             discord
                 .edit_webhook(id, name.as_deref(), channel.as_deref(), avatar.as_ref())
                 .await
+                .map(|()| None)
         }
-        WebhooksAction::Delete(id) => discord.delete_webhook(id).await,
+        WebhooksAction::Delete(id) => discord.delete_webhook(id).await.map(|()| None),
         // A server's; see `webhooks`.
         WebhooksAction::LoadApps
         | WebhooksAction::RemoveApp(_)
         | WebhooksAction::LoadCommands(_)
-        | WebhooksAction::SaveCommandPermissions { .. } => Ok(()),
+        | WebhooksAction::SaveCommandPermissions { .. } => Ok(None),
     }
 }
 
@@ -994,19 +1023,16 @@ fn webhooks(
         let done = discord
             .stepping_up(|| change_webhook(&discord, &action))
             .await;
-        let result = match done {
-            Ok(()) => discord
-                .webhooks(&guild)
-                .await
-                .map(|hooks| hooks.into_iter().map(webhook).collect())
-                .map_err(|error| {
-                    logged(&error);
-                    format!("Discord didn't send the webhooks: {error}")
-                }),
-            Err(error) => {
-                logged(&error);
-                Err(format!("Couldn't change the webhooks: {error}"))
+        let result = match webhooks_after(done, || discord.webhooks(&guild)).await {
+            Ok(Listed::Only(hook)) => {
+                let _ = events.send(Event::Made {
+                    place: server,
+                    made: Box::new(Made::Webhook(hook)),
+                });
+                return;
             }
+            Ok(Listed::All(hooks)) => Ok(hooks),
+            Err(why) => Err(why),
         };
         let _ = events.send(Event::WebhooksLoaded { server, result });
     });

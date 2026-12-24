@@ -29,7 +29,7 @@ static OPEN: Mutex<Vec<Weak<Pending>>> = Mutex::new(Vec::new());
 pub fn flush() {
     let open: Vec<_> = lock(&OPEN).iter().filter_map(Weak::upgrade).collect();
     for pending in open {
-        write(&pending, None);
+        write(&pending, None, false);
     }
 }
 
@@ -49,26 +49,67 @@ pub(super) struct Drafts {
     typed: Arc<Mutex<Option<std::time::Instant>>>,
 }
 
+/// What a write leaves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Left {
+    Nothing,
+    /// Drafts typed meanwhile.
+    Newer,
+    /// Those it couldn't write, to be tried again.
+    Unwritten,
+}
+
 /// Writes the `pending` drafts into the drafts file, one write at a time.
-/// They're taken in this write's turn, not before it: a load before that
-/// would find a draft neither waiting nor written yet, and closing wouldn't
-/// wait for the write that has it. Only these change on disk, as another
-/// BACKCORD may have written others; `known` then has them.
-fn write(pending: &Pending, known: Option<&Pending>) {
-    let _writing = lock(&WRITING);
-    let changed = std::mem::take(&mut *lock(pending));
-    if changed.is_empty() {
-        return;
-    }
-    let written = backcord_discord::cache::change_drafts(|kept| {
-        for (room, body) in &changed {
-            if body.trim().is_empty() {
-                kept.remove(room);
-            } else {
-                kept.insert(room.clone(), body.clone());
+/// Only these change on disk, as another BACKCORD may have written others;
+/// `known` then has them.
+fn write(pending: &Pending, known: Option<&Pending>, last: bool) -> Left {
+    use backcord_discord::cache;
+    write_by(pending, known, last, |changed| {
+        let written = cache::change_drafts(|kept| {
+            for (room, body) in changed {
+                if body.trim().is_empty() {
+                    kept.remove(room);
+                } else {
+                    kept.insert(room.clone(), body.clone());
+                }
             }
+        });
+        // Without files to keep them in, as with no key, there's nothing to
+        // try again.
+        written || !cache::keeps_files()
+    })
+}
+
+/// [`write`], as `keep` keeps them, which says whether they need no other
+/// try. They stay in `pending` until they're kept: a load meanwhile would
+/// find a draft neither waiting nor written, closing wouldn't wait for the
+/// write that has it, and a full disk would lose it. The `last` write leaves
+/// none, kept or not: what comes after is another account's file.
+fn write_by(
+    pending: &Pending,
+    known: Option<&Pending>,
+    last: bool,
+    keep: impl FnOnce(&HashMap<String, String>) -> bool,
+) -> Left {
+    let _writing = lock(&WRITING);
+    let changed = lock(pending).clone();
+    if changed.is_empty() {
+        return Left::Nothing;
+    }
+    let written = keep(&changed);
+    let left = {
+        let mut pending = lock(pending);
+        if last {
+            pending.clear();
+        } else if written {
+            pending.retain(|room, body| changed.get(room) != Some(&*body));
         }
-    });
+        match (pending.is_empty(), written) {
+            (true, _) => Left::Nothing,
+            (false, true) => Left::Newer,
+            (false, false) => Left::Unwritten,
+        }
+    };
     if let Some(known) = known {
         let mut known = lock(known);
         for (room, body) in changed {
@@ -80,6 +121,7 @@ fn write(pending: &Pending, known: Option<&Pending>) {
             }
         }
     }
+    left
 }
 
 /// Says `room`'s draft on disk, `body`, empty for none: as
@@ -108,7 +150,7 @@ fn tell(
 /// changes, is written then rather than lost.
 impl Drop for Drafts {
     fn drop(&mut self) {
-        write(&self.pending, None);
+        write(&self.pending, None, true);
     }
 }
 
@@ -137,20 +179,31 @@ impl Drafts {
         }
         let (pending, typed) = (self.pending.clone(), self.typed.clone());
         let known = self.known.clone();
-        let by = std::time::Instant::now() + SAVE_WITHIN;
         tokio::spawn(async move {
-            // Each key waits the rest anew: one write once typing rests, or
-            // a few seconds in, so a crash takes no more than those.
+            // Until none waits: `save` starts another only then. Dropped, as
+            // the account changes, they leave none, which ends this.
             loop {
-                let since = lock(&typed).map_or(SAVE_AFTER, |at| at.elapsed());
-                let left = by.saturating_duration_since(std::time::Instant::now());
-                let wait = SAVE_AFTER.saturating_sub(since).min(left);
-                if wait.is_zero() {
-                    break;
+                let by = std::time::Instant::now() + SAVE_WITHIN;
+                // Each key waits the rest anew: one write once typing rests, or
+                // a few seconds in, so a crash takes no more than those.
+                loop {
+                    let since = lock(&typed).map_or(SAVE_AFTER, |at| at.elapsed());
+                    let left = by.saturating_duration_since(std::time::Instant::now());
+                    let wait = SAVE_AFTER.saturating_sub(since).min(left);
+                    if wait.is_zero() {
+                        break;
+                    }
+                    tokio::time::sleep(wait).await;
                 }
-                tokio::time::sleep(wait).await;
+                let (pending, known) = (pending.clone(), known.clone());
+                let written =
+                    tokio::task::spawn_blocking(move || write(&pending, Some(&known), false));
+                match written.await {
+                    Ok(Left::Newer) => {}
+                    Ok(Left::Unwritten) | Err(_) => tokio::time::sleep(SAVE_WITHIN).await,
+                    Ok(Left::Nothing) => return,
+                }
             }
-            let _ = tokio::task::spawn_blocking(move || write(&pending, Some(&known))).await;
         });
     }
 
@@ -201,6 +254,35 @@ impl Drafts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A full disk lost what was typed: it was taken out before the write,
+    /// and never written again.
+    #[test]
+    fn a_draft_that_isnt_written_waits_for_the_next_try() {
+        let draft = |room: &str, body: &str| (room.to_owned(), body.to_owned());
+        let pending = Pending::default();
+        lock(&pending).extend([draft("1", "hi"), draft("2", "there")]);
+        // Typed over while the failed write goes: the newer stays.
+        let left = write_by(&pending, None, false, |_| {
+            lock(&pending).extend([draft("2", "there!")]);
+            false
+        });
+        assert_eq!(left, Left::Unwritten);
+        let both = HashMap::from([draft("1", "hi"), draft("2", "there!")]);
+        assert_eq!(*lock(&pending), both);
+        let left = write_by(&pending, None, false, |changed| {
+            assert_eq!(*changed, both);
+            lock(&pending).extend([draft("1", "hi again")]);
+            true
+        });
+        assert_eq!(left, Left::Newer);
+        assert_eq!(*lock(&pending), HashMap::from([draft("1", "hi again")]));
+        // As the account changes, none stays to go in the next one's file.
+        let left = write_by(&pending, None, true, |_| false);
+        assert_eq!(left, Left::Nothing);
+        assert!(lock(&pending).is_empty());
+        write_by(&pending, None, false, |_| unreachable!("nothing waits"));
+    }
 
     #[test]
     fn a_draft_changed_by_another_window_is_told_apart() {

@@ -3929,3 +3929,37 @@ fn a_servers_lottie_sticker_has_its_picture_as_the_others_do() {
     assert!(ready::lottie_sticker(&picture(3)), "drawn as Lottie");
     assert!(!ready::lottie_sticker(&picture(1)));
 }
+
+/// Discord took what was made: a refusal of the list after it is asked over
+/// once, and never told as a refusal of the change.
+#[tokio::test]
+async fn a_refused_list_leaves_what_was_made() {
+    let asked = std::cell::Cell::new(0);
+    // Refused until the `from`th time.
+    let list = |from: u32| {
+        asked.set(asked.get() + 1);
+        let refused = asked.get() < from;
+        async move {
+            if refused {
+                Err(anyhow::anyhow!("no"))
+            } else {
+                Ok("all")
+            }
+        }
+    };
+    let after = |made: Option<&'static str>, from| {
+        asked.set(0);
+        listed_after(made, Duration::ZERO, move || list(from))
+    };
+    assert!(matches!(
+        after(Some("new"), 9).await,
+        Ok(Listed::Only("new"))
+    ));
+    assert_eq!(asked.get(), 2);
+    assert!(matches!(
+        after(Some("new"), 2).await,
+        Ok(Listed::All("all"))
+    ));
+    assert!(after(None, 9).await.is_err(), "nothing was made");
+    assert_eq!(asked.get(), 1);
+}

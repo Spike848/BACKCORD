@@ -485,6 +485,13 @@ fn chat_layout(layout: &mut Layout) {
     prefs.name_history = Some(false);
     prefs.presence_lab = Some(false);
     prefs.stalking = Some(false);
+    // The main window sees the same of these: messages sent, groups left,
+    // and the profiles kept on disk.
+    prefs.send_trail = Some(false);
+    prefs.mutual_scanner = Some(false);
+    prefs
+        .mq3_on
+        .remove(crate::settings::mq3_plugins::Mq3::SavedGroups.key());
     {
         use crate::settings::people_plus::Switch;
         for switch in [Switch::Streaks, Switch::RememberYou] {
@@ -1211,7 +1218,15 @@ mod tests {
         layout.prefs.secret_guard = Some(true);
         layout.prefs.undo_send = Some(true);
         layout.prefs.confirm_mentions = Some(true);
+        layout.prefs.send_trail = Some(true);
+        layout.prefs.mutual_scanner = Some(true);
+        let saved_groups = crate::settings::mq3_plugins::Mq3::SavedGroups.key();
+        layout.prefs.mq3_on.insert(saved_groups.into(), true);
         chat_layout(&mut layout);
+        // Each would write its whole file over the main window's.
+        assert_eq!(layout.prefs.send_trail, Some(false));
+        assert_eq!(layout.prefs.mutual_scanner, Some(false));
+        assert!(!layout.prefs.mq3_on.contains_key(saved_groups));
         assert_eq!(layout.prefs.status_alerts, Some(false));
         assert_eq!(crate::sysplus_awake::wanted(&layout.prefs, true), None);
         // What a message passes as it's sent is the chat window's too.

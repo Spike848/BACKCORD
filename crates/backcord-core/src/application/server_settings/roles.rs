@@ -76,6 +76,28 @@ pub struct RolesPage {
     pub confirm: Option<RoleConfirm>,
     /// Add Members, while it's open.
     pub adding: Option<AddMembers>,
+    /// Who was given a role or lost it, shown already, until Discord
+    /// answers.
+    pub(super) changing: Vec<HolderChange>,
+}
+
+/// A role given to members or taken from one, shown before Discord answers
+/// and undone if it refuses.
+#[derive(Clone, Debug)]
+pub(super) struct HolderChange {
+    pub role: String,
+    pub members: Vec<String>,
+    /// The one it was taken from; none when it was given.
+    pub taken: Option<TakenHolder>,
+}
+
+/// A member a role was taken from, and their places in its lists.
+#[derive(Clone, Debug)]
+pub(super) struct TakenHolder {
+    pub member: RoleMember,
+    pub listed: Option<usize>,
+    /// The search that found them, and where.
+    pub searched: Option<(String, usize)>,
 }
 
 /// The role open in the editor, as its draft stands.
@@ -241,6 +263,53 @@ impl RolesPage {
             permission_search: String::new(),
             confirm: None,
             adding: None,
+            changing: Vec::new(),
+        }
+    }
+
+    /// Opens a role just made, among those known.
+    pub(super) fn made(&mut self, role: RoleDetail) {
+        let open = RoleDraft::new(&role, RoleTab::Display);
+        self.follow(role);
+        self.open = Some(open);
+    }
+
+    /// Undoes giving `role` to `members` (`added`), or taking it from one,
+    /// which Discord refused: the count and the lists are as before. Nothing
+    /// when Discord's own list came since.
+    pub(super) fn holders_kept(&mut self, role: &str, members: &[String], added: bool) {
+        let Some(at) = self.changing.iter().rposition(|change| {
+            change.role == role && change.taken.is_none() == added && change.members == members
+        }) else {
+            return;
+        };
+        let change = self.changing.remove(at);
+        if let Some(known) = self.original.roles.iter_mut().find(|r| r.id == role) {
+            known.members = if added {
+                known.members.saturating_sub(members.len() as u64)
+            } else {
+                known.members + 1
+            };
+        }
+        let Some(draft) = self.open.as_mut().filter(|draft| draft.id == role) else {
+            return;
+        };
+        let Some(taken) = change.taken else {
+            if let Some(Ok(listed)) = &mut draft.members {
+                listed.retain(|known| !members.contains(&known.id));
+            }
+            return;
+        };
+        if let Some(at) = taken.listed
+            && let Some(Ok(listed)) = &mut draft.members
+        {
+            put_back(listed, at, &taken.member);
+        }
+        if let Some((text, at)) = &taken.searched
+            && let Some((searched, Ok(found))) = &mut draft.searched
+            && searched == text
+        {
+            put_back(found, *at, &taken.member);
         }
     }
 
@@ -491,6 +560,13 @@ impl RolesPage {
             })
             .chain(past)
             .collect()
+    }
+}
+
+/// Lists `member` at `at` again, unless they're listed.
+fn put_back(list: &mut Vec<RoleMember>, at: usize, member: &RoleMember) {
+    if !list.iter().any(|known| known.id == member.id) {
+        list.insert(at.min(list.len()), member.clone());
     }
 }
 

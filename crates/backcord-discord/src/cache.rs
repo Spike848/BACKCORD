@@ -577,19 +577,25 @@ pub fn change_drafts(change: impl FnOnce(&mut std::collections::HashMap<String, 
 /// Waits for the drafts to be this process's to change, until the file it
 /// returns is dropped.
 fn hold_drafts() -> Option<std::fs::File> {
+    hold_file(&drafts_file()?.with_extension("lock"), DRAFTS_WAIT).ok()
+}
+
+/// Takes the lock `file` for this process, waiting at most `wait` for
+/// another BACKCORD that has it, until the file it returns is dropped.
+fn hold_file(file: &Path, wait: Duration) -> Result<std::fs::File, std::fs::TryLockError> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(false);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let lock = open_in_folder(&options, &drafts_file()?.with_extension("lock")).ok()?;
-    let by = std::time::Instant::now() + DRAFTS_WAIT;
+    let lock = open_in_folder(&options, file).map_err(std::fs::TryLockError::Error)?;
+    let by = std::time::Instant::now() + wait;
     loop {
         match lock.try_lock() {
-            Ok(()) => return Some(lock),
+            Ok(()) => return Ok(lock),
             Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < by => {
                 std::thread::sleep(Duration::from_millis(10));
             }
-            Err(_) => return None,
+            Err(error) => return Err(error),
         }
     }
 }
@@ -675,28 +681,65 @@ fn private_bookmarks_file() -> Option<PathBuf> {
 }
 
 /// Private Bookmarks' messages for this login, as
-/// [`keep_private_bookmarks`] kept them.
+/// [`change_private_bookmarks`] kept them.
 pub fn private_bookmarks() -> Vec<PrivateBookmark> {
     private_bookmarks_file()
         .and_then(|file| read_sealed(&file, "the private bookmarks"))
         .unwrap_or_default()
 }
 
+/// [`private_bookmarks`], or none when there may be some that can't be read
+/// now, so what's missing isn't taken for removed.
+pub fn read_private_bookmarks() -> Option<Vec<PrivateBookmark>> {
+    let file = private_bookmarks_file().filter(|_| keeps_files())?;
+    let read = read_sealed(&file, "the private bookmarks");
+    let place = mine(&file);
+    if unread(&place) || (read.is_none() && place.exists()) {
+        return None;
+    }
+    Some(read.unwrap_or_default())
+}
+
+/// How long changing the private bookmarks waits for another BACKCORD that
+/// is: the window's thread changes them.
+const PRIVATE_BOOKMARKS_WAIT: Duration = Duration::from_millis(300);
+
+/// Changes the Private Bookmarks kept for this login: read, changed and kept
+/// again with no other BACKCORD on this folder doing so in between, as
+/// [`change_drafts`]. Whether what's on disk is now these.
+pub fn change_private_bookmarks(change: impl FnOnce(&mut Vec<PrivateBookmark>)) -> bool {
+    let Some(file) = private_bookmarks_file().filter(|_| keeps_files()) else {
+        return false;
+    };
+    // Until this returns; without the lock, they're changed all the same.
+    let _held = hold_file(&file.with_extension("lock"), PRIVATE_BOOKMARKS_WAIT);
+    let read = read_sealed(&file, "the private bookmarks");
+    let place = mine(&file);
+    // One that doesn't decrypt is kept under another name, not written over.
+    if read.is_none() && !unread(&place) && place.exists() && !set_damaged_aside(&place) {
+        return false;
+    }
+    let mut kept = read.unwrap_or_default();
+    change(&mut kept);
+    keep_private_bookmarks(&kept)
+}
+
 /// Keeps Private Bookmarks' messages for this login, encrypted; none
-/// deletes the file.
-pub fn keep_private_bookmarks(bookmarks: &[PrivateBookmark]) {
+/// deletes the file. Whether what's on disk is now these.
+fn keep_private_bookmarks(bookmarks: &[PrivateBookmark]) -> bool {
     let Some(file) = private_bookmarks_file() else {
-        return;
+        return false;
     };
     if bookmarks.is_empty() {
         // Only a login whose files are read: without its key nothing was
         // read, and "none" would delete what it kept.
-        let _ = delete_mine(&file);
-        return;
+        return delete_mine(&file).is_ok() && keeps_files();
     }
-    if let Err(error) = write_sealed(&file, &bookmarks) {
+    let kept = write_sealed(&file, &bookmarks);
+    if let Err(error) = &kept {
         tracing::warn!(%error, "could not keep the private bookmarks");
     }
+    kept.is_ok() && keeps_files()
 }
 
 fn secret_chats_file() -> Option<PathBuf> {
@@ -2226,6 +2269,7 @@ impl Drop for Keeping {
 /// save that takes longer stops, and the file stays as it was.
 pub fn finish_saving(within: Duration) {
     write_waiting();
+    write_changes(true);
     CLOSING.send_replace(true);
     let (keeping, _) = KEPT
         .wait_timeout_while(lock(&KEEPING), within, |keeping| *keeping > 0)
@@ -3288,15 +3332,23 @@ pub(crate) fn read_own(file: &Path) -> Option<Vec<u8>> {
     if let Some(waiting) = lock(&OWN_WAITING).get(file) {
         return Some(waiting.clone());
     }
+    // Before the disk: one written meanwhile is there or here.
+    let changes = lock(&OWN_CHANGES).get(file).cloned();
+    let kept = read_own_disk(file);
+    match changes {
+        Some(changes) => with_changes(kept.as_deref(), &changes).or(kept),
+        None => kept,
+    }
+}
+
+/// [`read_own`], of what's on disk alone.
+fn read_own_disk(file: &Path) -> Option<Vec<u8>> {
     let mut waits = [50, 150].into_iter().map(Duration::from_millis);
     loop {
         match std::fs::read(file) {
             Ok(data) => {
                 if serde_json::from_slice::<serde::de::IgnoredAny>(&data).is_err() {
-                    let mut name = file.file_name()?.to_owned();
-                    name.push(format!(".unreadable-{}", now()));
-                    tracing::warn!(file = %file.display(), "a kept file is damaged; it's set aside");
-                    if !move_file(file, &file.with_file_name(name)) {
+                    if !set_damaged_aside(file) {
                         lock(&UNREAD_OWN).insert(file.to_owned());
                         return None;
                     }
@@ -3324,6 +3376,17 @@ pub(crate) fn read_own(file: &Path) -> Option<Vec<u8>> {
     }
 }
 
+/// Puts one's own `file`, damaged, under another name; whether it did.
+fn set_damaged_aside(file: &Path) -> bool {
+    let Some(name) = file.file_name() else {
+        return false;
+    };
+    let mut name = name.to_owned();
+    name.push(format!(".unreadable-{}", now()));
+    tracing::warn!(file = %file.display(), "a kept file is damaged; it's set aside");
+    move_file(file, &file.with_file_name(name))
+}
+
 /// Writes `file` as [`write_bytes`] does, but not over one [`read_own`]
 /// couldn't read: what it holds would be lost.
 pub(crate) fn write_own(file: &Path, data: &[u8]) -> anyhow::Result<()> {
@@ -3342,14 +3405,37 @@ static OWN_WAITING: Mutex<BTreeMap<PathBuf, Vec<u8>>> = Mutex::new(BTreeMap::new
 /// and the session. Of several waiting for one file the last is written;
 /// [`read_own`] gives what waits, and BACKCORD's end writes it first.
 pub(crate) fn keep_own(file: &Path, data: Vec<u8>) {
+    lock(&OWN_WAITING).insert(file.to_owned(), data);
+    wake_keeper();
+}
+
+/// How long until changes to one's own files that couldn't be written are
+/// tried again.
+const OWN_AGAIN: Duration = Duration::from_secs(5);
+
+/// Has the thread that writes one's own files write those waiting.
+fn wake_keeper() {
     static KEEPER: std::sync::OnceLock<std::sync::mpsc::Sender<()>> = std::sync::OnceLock::new();
     let keeper = KEEPER.get_or_init(|| {
         let (sender, asked) = std::sync::mpsc::channel();
         let spawned = std::thread::Builder::new()
             .name("backcord-own".into())
             .spawn(move || {
-                while asked.recv().is_ok() {
+                loop {
+                    let idle = lock(&OWN_CHANGES).is_empty();
+                    let asked_to = if idle {
+                        asked.recv().is_ok()
+                    } else {
+                        !matches!(
+                            asked.recv_timeout(OWN_AGAIN),
+                            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+                        )
+                    };
+                    if !asked_to {
+                        return;
+                    }
                     write_waiting();
+                    write_changes(false);
                 }
             });
         if let Err(error) = spawned {
@@ -3357,9 +3443,165 @@ pub(crate) fn keep_own(file: &Path, data: Vec<u8>) {
         }
         sender
     });
-    lock(&OWN_WAITING).insert(file.to_owned(), data);
     if keeper.send(()).is_err() {
         write_waiting();
+        write_changes(false);
+    }
+}
+
+/// Changes to one of one's own files, a JSON object: by the object in it
+/// they're in (none for the file itself) and the key, what's there now, or
+/// none for one taken away.
+type OwnChanges = BTreeMap<(Option<&'static str>, String), Option<serde_json::Value>>;
+
+/// The changes waiting to be written, by file.
+static OWN_CHANGES: Mutex<BTreeMap<PathBuf, OwnChanges>> = Mutex::new(BTreeMap::new());
+
+/// Has one entry of `file` changed soon, on the thread [`keep_own`] writes
+/// on: `key`, in the object `part` or in the file itself, is `value` now, or
+/// goes with none. The rest stays as the disk has it, which another BACKCORD
+/// on this folder (a chat window) may have changed since it was read here.
+pub(crate) fn change_own(
+    file: &Path,
+    part: Option<&'static str>,
+    key: &str,
+    value: Option<serde_json::Value>,
+) {
+    lock(&OWN_CHANGES)
+        .entry(file.to_owned())
+        .or_default()
+        .insert((part, key.to_owned()), value);
+    wake_keeper();
+}
+
+/// `data`, one's own file as it's kept (none without one), with `changes`
+/// made. None when it isn't the object it should be.
+fn with_changes(data: Option<&[u8]>, changes: &OwnChanges) -> Option<Vec<u8>> {
+    use serde_json::{Map, Value};
+    let mut kept: Map<String, Value> = match data {
+        Some(data) => serde_json::from_slice(data).ok()?,
+        None => Map::new(),
+    };
+    for ((part, key), value) in changes {
+        let entries = match part {
+            None => &mut kept,
+            Some(part) => kept
+                .entry(*part)
+                .or_insert_with(|| Value::Object(Map::new()))
+                .as_object_mut()?,
+        };
+        match value {
+            Some(value) => {
+                entries.insert(key.clone(), value.clone());
+            }
+            None => {
+                entries.remove(key);
+            }
+        }
+    }
+    serde_json::to_vec_pretty(&kept).ok()
+}
+
+/// Writes every change [`change_own`] was given that isn't written yet. One
+/// that can't be stays for the next try; the `last`, as BACKCORD ends, is
+/// written without waiting further for another BACKCORD.
+pub(crate) fn write_changes(last: bool) {
+    /// Held by the one writing, so an older one never lands last.
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _writing = lock(&WRITING);
+    let waiting = lock(&OWN_CHANGES).clone();
+    for (file, changes) in waiting {
+        if let Err(error) = write_changed(&file, &changes, last) {
+            tracing::warn!(%error, file = %file.display(), "could not change one's own file yet");
+            continue;
+        }
+        // One that came meanwhile waits for its own turn.
+        let mut waiting = lock(&OWN_CHANGES);
+        if let Some(left) = waiting.get_mut(&file) {
+            left.retain(|key, value| changes.get(key) != Some(&*value));
+            if left.is_empty() {
+                waiting.remove(&file);
+            }
+        }
+    }
+}
+
+/// Makes `changes` in `file` as it's on disk now, with no other BACKCORD on
+/// this folder changing it in between.
+fn write_changed(file: &Path, changes: &OwnChanges, last: bool) -> anyhow::Result<()> {
+    let held = hold_file(&file.with_file_name("own-files.lock"), DRAFTS_WAIT);
+    // A folder that can't be locked is written all the same.
+    if !last && matches!(held, Err(std::fs::TryLockError::WouldBlock)) {
+        anyhow::bail!("another BACKCORD is changing one");
+    }
+    let kept = read_own_disk(file);
+    let unread = || anyhow::anyhow!("the one kept couldn't be read, so it stays");
+    if lock(&UNREAD_OWN).contains(file) {
+        return Err(unread());
+    }
+    let data = match with_changes(kept.as_deref(), changes) {
+        Some(data) => data,
+        // JSON, but not what's kept there.
+        None if set_damaged_aside(file) => with_changes(None, changes).ok_or_else(unread)?,
+        None => return Err(unread()),
+    };
+    write_own(file, &data)
+}
+
+/// One of one's own files as it was last read again, by its time and size,
+/// to take in what another BACKCORD on this folder changed.
+pub(crate) struct OwnSeen(Mutex<Option<(Option<std::time::SystemTime>, u64)>>);
+
+impl OwnSeen {
+    pub(crate) const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    /// Puts in `held` what `file` keeps now, as `parse` reads it given what's
+    /// held, if the file changed since the last time; whether that's
+    /// something else. What was never read stays so until it's asked for,
+    /// and a file that can't be read now is no news. It reads the disk.
+    pub(crate) fn follow<T: PartialEq>(
+        &self,
+        file: &Path,
+        held: &RwLock<Option<T>>,
+        parse: impl FnOnce(&[u8], &T) -> Option<T>,
+    ) -> bool {
+        let look = || {
+            let found = std::fs::metadata(file).ok()?;
+            Some((found.modified().ok(), found.len()))
+        };
+        let stamp = look();
+        if stamp.is_none() || *lock(&self.0) == stamp {
+            return false;
+        }
+        // Read before it's held: the window draws from what's held, and a
+        // busy disk takes its time.
+        let Ok(data) = std::fs::read(file) else {
+            return false;
+        };
+        let mut held = held
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(before) = held.as_ref() else {
+            return false;
+        };
+        // A change made here meanwhile waits among these, or was written
+        // since, and the file is read again the next time.
+        let changes = lock(&OWN_CHANGES).get(file).cloned().unwrap_or_default();
+        if look() != stamp {
+            return false;
+        }
+        let read = with_changes(Some(&data), &changes).and_then(|data| parse(&data, before));
+        let Some(now) = read else {
+            return false;
+        };
+        *lock(&self.0) = stamp;
+        if now == *before {
+            return false;
+        }
+        *held = Some(now);
+        true
     }
 }
 
@@ -3916,6 +4158,39 @@ mod tests {
         load("refreshed", Some(KEY));
         assert_eq!(texts(), ["", "new"]);
         assert!(beside(&kept).is_empty());
+        // Two windows adding one at once: neither's is lost.
+        let adds = ["main", "chat"].map(|text| {
+            std::thread::spawn(move || {
+                change_private_bookmarks(|kept| {
+                    std::thread::sleep(Duration::from_millis(50));
+                    kept.push(PrivateBookmark {
+                        text: text.into(),
+                        ..Default::default()
+                    });
+                })
+            })
+        });
+        for add in adds {
+            assert!(add.join().unwrap());
+        }
+        assert_eq!(texts().len(), 4);
+        assert_eq!(read_private_bookmarks().map(|kept| kept.len()), Some(4));
+        // One that doesn't decrypt isn't taken for empty and written over.
+        std::fs::write(&kept, b"damaged").unwrap();
+        assert_eq!(read_private_bookmarks(), None);
+        assert!(change_private_bookmarks(|kept| {
+            kept.push(PrivateBookmark::default());
+        }));
+        assert_eq!(texts(), [""]);
+        let aside: Vec<PathBuf> = std::fs::read_dir(kept.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.to_string_lossy().contains(".unreadable-"))
+            .collect();
+        assert_eq!(aside.len(), 1);
+        assert_eq!(std::fs::read(&aside[0]).unwrap(), b"damaged");
+        std::fs::remove_file(&aside[0]).unwrap();
         keep_private_bookmarks(&[]);
         assert!(!kept.exists());
         assert!(load("token", Some(KEY)).snapshot.servers.is_empty());
@@ -4353,6 +4628,61 @@ mod tests {
         write_waiting();
         assert_eq!(std::fs::read(&file).unwrap(), b"50");
         assert!(!lock(&OWN_WAITING).contains_key(&file), "written");
+    }
+
+    /// A chat window and the main one each wrote their whole copy, erasing
+    /// what the other had kept since.
+    #[test]
+    fn a_change_to_ones_own_file_keeps_what_another_window_wrote() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("edits.json");
+        let read = || -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap()
+        };
+        change_own(&file, Some("servers"), "1", Some(json!({"name": "Mine"})));
+        assert!(read_own(&file).is_some(), "it reads at once");
+        write_changes(false);
+        // Another window's, written since this one read the file.
+        std::fs::write(
+            &file,
+            br#"{"servers": {"1": {"name": "Mine"}, "2": {"name": "Theirs"}}, "roles": {"3": {}}}"#,
+        )
+        .unwrap();
+        change_own(&file, Some("servers"), "1", None);
+        change_own(&file, Some("channels"), "4", Some(json!({"emoji": "x"})));
+        write_changes(false);
+        let both = json!({
+            "servers": {"2": {"name": "Theirs"}},
+            "channels": {"4": {"emoji": "x"}},
+            "roles": {"3": {}},
+        });
+        assert_eq!(read(), both);
+        // While another window writes one, it waits, and isn't lost.
+        let held =
+            hold_file(&folder.path().join("own-files.lock"), DRAFTS_WAIT).expect("nobody has it");
+        change_own(&file, Some("roles"), "3", None);
+        write_changes(false);
+        assert_eq!(read(), both);
+        drop(held);
+        write_changes(false);
+        assert_eq!(read()["roles"], json!({}));
+        assert!(!lock(&OWN_CHANGES).contains_key(&file), "written");
+        // One that won't read, here a folder in its place, isn't taken for
+        // empty: the change waits until it does.
+        let aside = folder.path().join("aside");
+        std::fs::rename(&file, &aside).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        change_own(&file, Some("roles"), "5", Some(json!({})));
+        write_changes(true);
+        // Not between the two, which would find no file.
+        let held =
+            hold_file(&folder.path().join("own-files.lock"), DRAFTS_WAIT).expect("nobody has it");
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::rename(&aside, &file).unwrap();
+        drop(held);
+        write_changes(true);
+        assert_eq!(read()["servers"], both["servers"]);
+        assert_eq!(read()["roles"], json!({"5": {}}));
     }
 
     #[test]

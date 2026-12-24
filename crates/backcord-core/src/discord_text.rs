@@ -996,6 +996,46 @@ fn in_words(error: &anyhow::Error) -> String {
     error.to_string()
 }
 
+/// How long until a list Discord refused, right after it made something for
+/// it, is asked for once more.
+const LIST_AGAIN: Duration = Duration::from_secs(2);
+
+/// What a list holds after a change: all Discord sent, or only what it
+/// made.
+enum Listed<T, M> {
+    All(T),
+    Only(M),
+}
+
+/// Lists again after a change Discord took. A refusal of the list isn't one
+/// of what it `made`, which would then be made twice: the list is asked for
+/// once more after `pause`, and what was made stands without it.
+async fn listed_after<T, M, F, Work>(
+    made: Option<M>,
+    pause: Duration,
+    mut list: Work,
+) -> anyhow::Result<Listed<T, M>>
+where
+    Work: FnMut() -> F,
+    F: Future<Output = anyhow::Result<T>>,
+{
+    let first = list().await;
+    let Some(made) = made.filter(|_| first.is_err()) else {
+        return first.map(Listed::All);
+    };
+    tokio::time::sleep(pause).await;
+    Ok(match list().await {
+        Ok(all) => Listed::All(all),
+        Err(error) => {
+            tracing::info!(
+                error = format!("{error:#}"),
+                "Discord made something but didn't list it"
+            );
+            Listed::Only(made)
+        }
+    })
+}
+
 /// Answers a command for Discord while Discord isn't running, which `why`
 /// explains: it fails, so nothing waits on it.
 pub(crate) fn without(command: Command, why: &str, events: &UnboundedSender<Event>) {

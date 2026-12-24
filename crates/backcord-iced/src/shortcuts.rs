@@ -433,6 +433,8 @@ impl App {
         let mut places: Vec<Option<&str>> = vec![None];
         places.extend(state.servers.iter().map(|server| Some(server.id.as_str())));
         let start = places.iter().position(|place| *place == here).unwrap_or(0);
+        // Muted Badges can have the rail show a muted server's dot.
+        let dots = crate::mp3::MutedBadges::of(&self.layout.prefs).server_unread;
         let mut order: Vec<(String, bool)> = Vec::new();
         for step in 0..places.len() {
             let place = places[(start + step) % places.len()];
@@ -459,10 +461,11 @@ impl App {
             };
             // As on the rail, a muted server's channels and those the list
             // leaves out count only once they mention this account.
-            let quiet = state
-                .servers
-                .iter()
-                .any(|server| server.muted && place == Some(server.id.as_str()));
+            let quiet = !dots
+                && state
+                    .servers
+                    .iter()
+                    .any(|server| server.muted && place == Some(server.id.as_str()));
             for id in ids {
                 if let Some(room) = rooms.get(id)
                     && !room.voice

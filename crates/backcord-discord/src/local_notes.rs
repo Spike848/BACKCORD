@@ -6,6 +6,7 @@
 
 use std::{
     collections::HashMap,
+    path::Path,
     sync::{PoisonError, RwLock},
 };
 
@@ -14,6 +15,8 @@ pub struct Store {
     /// Its file's name beside the cache.
     name: &'static str,
     texts: RwLock<Option<HashMap<u64, String>>>,
+    /// The file as another BACKCORD's changes were last taken in.
+    seen: crate::cache::OwnSeen,
 }
 
 /// User Notes' notes.
@@ -26,6 +29,7 @@ impl Store {
         Self {
             name,
             texts: RwLock::new(None),
+            seen: crate::cache::OwnSeen::new(),
         }
     }
 
@@ -72,30 +76,51 @@ impl Store {
     }
 
     /// Keeps `text` on `user`, or forgets theirs with an empty one, and
-    /// writes the file.
+    /// writes it to the file.
     pub fn set(&self, user: &str, text: &str) {
         let Ok(id) = user.parse::<u64>() else {
             return;
         };
         self.loaded();
-        let text = text.trim();
-        let kept: HashMap<String, String> = {
-            let mut texts = self.texts.write().unwrap_or_else(PoisonError::into_inner);
-            let texts = texts.get_or_insert_with(HashMap::new);
-            if text.is_empty() {
-                texts.remove(&id);
-            } else {
-                texts.insert(id, text.to_owned());
-            }
-            texts
-                .iter()
-                .map(|(user, text)| (user.to_string(), text.clone()))
-                .collect()
-        };
-        if let Some(file) = self.file()
-            && let Ok(json) = serde_json::to_vec_pretty(&kept)
-        {
-            crate::cache::keep_own(&file, json);
+        self.put(self.file().as_deref(), id, text.trim());
+    }
+
+    /// [`Self::set`], in `file`: this one alone, as another window on the
+    /// folder may have written others.
+    fn put(&self, file: Option<&Path>, id: u64, text: &str) {
+        let mut texts = self.texts.write().unwrap_or_else(PoisonError::into_inner);
+        let texts = texts.get_or_insert_with(HashMap::new);
+        if text.is_empty() {
+            texts.remove(&id);
+        } else {
+            texts.insert(id, text.to_owned());
+        }
+        // With the texts held, so reading them again doesn't miss it.
+        if let Some(file) = file {
+            let text = (!text.is_empty()).then(|| text.into());
+            crate::cache::change_own(file, None, &id.to_string(), text);
+        }
+    }
+
+    /// Takes in what another window wrote in `file`.
+    fn follow(&self, file: &Path) -> bool {
+        self.seen.follow(file, &self.texts, |data, _| {
+            let read: HashMap<String, String> = serde_json::from_slice(data).ok()?;
+            Some(
+                read.into_iter()
+                    .filter_map(|(user, text)| Some((user.parse().ok()?, text)))
+                    .collect(),
+            )
+        })
+    }
+}
+
+/// Takes in the notes and flags another window on this folder wrote; it
+/// reads the disk.
+pub(crate) fn follow() {
+    for store in [&NOTES, &FLAGS] {
+        if let Some(file) = store.file() {
+            store.follow(&file);
         }
     }
 }
@@ -125,5 +150,38 @@ mod tests {
         assert_eq!(FLAGS.of("4242").as_deref(), Some("Trusted"));
         FLAGS.set("4242", "");
         assert_eq!(FLAGS.of("not a number"), None);
+    }
+
+    /// A chat window's note was erased by the main window's next one, which
+    /// wrote only what it had read as it started.
+    #[test]
+    fn another_windows_note_stays_and_shows_here() {
+        static MAIN: Store = Store::new("notes-of-two-windows.json");
+        static CHAT: Store = Store::new("notes-of-two-windows.json");
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("notes-of-two-windows.json");
+        let kept = || -> HashMap<String, String> {
+            crate::cache::write_changes(false);
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap()
+        };
+        MAIN.put(Some(&file), 1, "before");
+        assert_eq!(kept().len(), 1);
+        CHAT.put(None, 1, "before");
+        CHAT.put(Some(&file), 2, "from the chat window");
+        assert_eq!(kept().len(), 2);
+        MAIN.put(Some(&file), 3, "from the main one");
+        assert_eq!(kept().len(), 3);
+        assert_eq!(kept()["2"], "from the chat window");
+        assert!(CHAT.follow(&file) && MAIN.follow(&file));
+        for store in [&MAIN, &CHAT] {
+            assert_eq!(store.texts.read().unwrap().as_ref().unwrap().len(), 3);
+        }
+        // Taken away in one, it doesn't come back from the other.
+        CHAT.put(Some(&file), 1, "");
+        MAIN.put(Some(&file), 3, "again");
+        assert_eq!(kept().len(), 2);
+        assert!(MAIN.follow(&file));
+        assert!(!MAIN.follow(&file), "nothing new");
+        assert_eq!(kept()["3"], "again");
     }
 }

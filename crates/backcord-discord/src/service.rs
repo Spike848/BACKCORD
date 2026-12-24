@@ -4513,14 +4513,11 @@ impl Discord {
         Ok(())
     }
 
-    /// Makes a role with `body`'s fields, giving its id; GUILD_ROLE_CREATE
-    /// follows.
-    pub async fn create_role(&self, guild: &str, body: &Value) -> Result<String> {
+    /// Makes a role with `body`'s fields, giving it as Discord made it;
+    /// GUILD_ROLE_CREATE follows.
+    pub async fn create_role(&self, guild: &str, body: &Value) -> Result<server_settings::Role> {
         let role = self.api.create_role(guild, body).await?;
-        role["id"]
-            .as_str()
-            .map(str::to_owned)
-            .context("Discord gave no id for the role")
+        server_settings::parse_role(&role).context("Discord gave no id for the role")
     }
 
     /// Deletes a role; GUILD_ROLE_DELETE follows.
@@ -6393,9 +6390,11 @@ impl Discord {
         Ok(hooks)
     }
 
-    /// Makes a webhook named `name` posting in `channel`.
-    pub async fn create_webhook(&self, channel: &str, name: &str) -> Result<()> {
-        self.api.create_webhook(channel, name).await.map(drop)
+    /// Makes a webhook named `name` posting in `channel`, giving it when
+    /// Discord's answer says what it made.
+    pub async fn create_webhook(&self, channel: &str, name: &str) -> Result<Option<Webhook>> {
+        let made = self.api.create_webhook(channel, name).await?;
+        Ok(Webhook::of(&made))
     }
 
     /// Changes a webhook's name, the channel it posts in and its avatar (a
@@ -6513,7 +6512,7 @@ impl Discord {
 
     /// Adds a sound (`sound` none, `file` its data URI) or changes one:
     /// its name, volume from 0 to 1, and emoji: a custom one's id, else a
-    /// Unicode one or none.
+    /// Unicode one or none. Gives the sound when Discord's answer has it.
     pub async fn save_guild_sound(
         &self,
         guild: &str,
@@ -6522,7 +6521,7 @@ impl Discord {
         volume: f32,
         (emoji_id, emoji): (Option<&str>, Option<&str>),
         file: Option<&str>,
-    ) -> Result<()> {
+    ) -> Result<Option<GuildSound>> {
         let mut body = json!({
             "name": name,
             "volume": volume,
@@ -6532,10 +6531,8 @@ impl Discord {
         if let Some(file) = file {
             body["sound"] = Value::String(file.to_owned());
         }
-        self.api
-            .save_guild_sound(guild, sound, &body)
-            .await
-            .map(drop)
+        let saved = self.api.save_guild_sound(guild, sound, &body).await?;
+        Ok(GuildSound::of(&saved))
     }
 
     pub async fn delete_guild_sound(&self, guild: &str, sound: &str) -> Result<()> {

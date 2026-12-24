@@ -7814,6 +7814,15 @@ pub struct ServerSound {
     pub user: Option<RoleMember>,
 }
 
+/// Something made in a server's settings, as Discord's answer has it; see
+/// [`Event::Made`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Made {
+    Sound(ServerSound),
+    Webhook(Webhook),
+    Role(RoleDetail),
+}
+
 /// What Soundboard asks of Discord.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SoundsAction {
@@ -9213,6 +9222,12 @@ pub enum Event {
         server: String,
         result: Result<Vec<ServerSound>, String>,
     },
+    /// What Discord made, when it wouldn't list the rest after: the page
+    /// that asked, by its server or a channel's room id, adds it.
+    Made {
+        place: String,
+        made: Box<Made>,
+    },
     /// A server's invites again, or why not.
     InvitesLoaded {
         server: String,
@@ -9311,6 +9326,15 @@ pub enum Event {
         result: Result<Vec<RoleMember>, String>,
         /// How many hold it, after a change to them.
         count: Option<u64>,
+    },
+    /// Discord refused to give a role to members (`added`), or to take it
+    /// from one, and why.
+    RoleMembersRefused {
+        server: String,
+        role: String,
+        members: Vec<String>,
+        added: bool,
+        why: String,
     },
     /// A role's Linked Roles requirements, in their groups (a member meets
     /// any one group in full), or why not.

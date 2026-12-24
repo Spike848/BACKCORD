@@ -1312,6 +1312,85 @@ fn manage_members_lists_adds_and_removes_members() {
     assert_eq!(count(&app), 2);
 }
 
+/// Discord refusing to take a role from a member, or to give it, puts the
+/// list and the count back and says why.
+#[test]
+fn a_refused_change_to_a_roles_members_is_undone() {
+    let mut app = roles_page();
+    app.dispatch(Action::Roles(RoleInput::Open(Some("30".into()))));
+    app.dispatch(Action::Roles(RoleInput::Tab(RoleTab::Members)));
+    let member = |id: &str| RoleMember {
+        id: id.into(),
+        name: format!("Member {id}"),
+        username: None,
+        avatar: String::new(),
+    };
+    app.apply(Event::RoleHolders {
+        server: "discord:10".into(),
+        role: "30".into(),
+        result: Ok(vec![member("2"), member("3")]),
+        count: Some(2),
+    });
+    let stands = |app: &Application| {
+        let page = roles_of(app);
+        let ids: Vec<String> = page
+            .shown_members()
+            .iter()
+            .map(|member| member.id.clone())
+            .collect();
+        (ids, page.role("30").expect("the role").members)
+    };
+    let before = (vec!["2".to_owned(), "3".to_owned()], 2);
+    let refused = |members: &str, added| Event::RoleMembersRefused {
+        server: "discord:10".into(),
+        role: "30".into(),
+        members: vec![members.into()],
+        added,
+        why: "That didn't work: 403".into(),
+    };
+
+    app.dispatch(Action::Roles(RoleInput::RemoveMember("2".into())));
+    role_action(app.dispatch(Action::Roles(RoleInput::Confirm)));
+    assert_eq!(stands(&app), (vec!["3".to_owned()], 1));
+    app.apply(refused("2", false));
+    assert_eq!(stands(&app), before, "back in their place");
+    assert!(app.state.server_settings.as_ref().unwrap().error.is_some());
+    app.apply(refused("2", false));
+    assert_eq!(stands(&app), before, "undone once");
+
+    role_action(app.dispatch(Action::Roles(RoleInput::AddMembers)));
+    app.apply(Event::RoleCandidates {
+        server: "discord:10".into(),
+        query: String::new(),
+        members: vec![member("4")],
+    });
+    app.dispatch(Action::Roles(RoleInput::Pick("4".into())));
+    role_action(app.dispatch(Action::Roles(RoleInput::AddPicked)));
+    assert_eq!(stands(&app).1, 3);
+    app.apply(refused("4", true));
+    assert_eq!(stands(&app), before);
+}
+
+/// A role Discord made opens though the list after it never came.
+#[test]
+fn a_role_made_without_a_list_opens_among_those_known() {
+    let mut app = roles_page();
+    assert!(matches!(
+        role_action(app.dispatch(Action::Roles(RoleInput::Create))),
+        RoleAction::Create
+    ));
+    app.apply(Event::Made {
+        place: "discord:10".into(),
+        made: Box::new(crate::chat::Made::Role(detail("50", "new role", 1, 0))),
+    });
+    let settings = app.state.server_settings.as_ref().unwrap();
+    assert!(!settings.saving && settings.error.is_none());
+    let page = roles_of(&app);
+    assert_eq!(page.open.as_ref().expect("the new role").id, "50");
+    assert!(page.order.iter().any(|id| id == "50"));
+    assert!(page.change().is_none(), "nothing left to save");
+}
+
 /// A role held by more than Discord lists is searched whole.
 #[test]
 fn a_roles_member_search_reaches_those_not_listed() {

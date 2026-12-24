@@ -1018,6 +1018,36 @@ fn private_bookmarks_kept_on_disk_join_those_listed() {
     assert_eq!(bookmarks.private.len(), 2);
 }
 
+/// The main window and a chat window each showed, and wrote back, only what
+/// they had read first.
+#[test]
+#[cfg(feature = "discord")]
+fn private_bookmarks_follow_what_another_window_did() {
+    let bookmark = |item: &str, saved_at| chat::Bookmark {
+        room: "discord:10:21".into(),
+        item: item.into(),
+        saved_at,
+        due_at: None,
+        message: None,
+    };
+    let mut bookmarks = Bookmarks::default();
+    bookmarks.follow_private(vec![bookmark("d:1", 10), bookmark("d:2", 20)]);
+    // One whose write failed is only here yet.
+    bookmarks.list.push(bookmark("d:3", 30));
+    bookmarks.private.insert("d:3".into());
+    // The other took away one and added another.
+    bookmarks.follow_private(vec![bookmark("d:2", 20), bookmark("d:4", 40)]);
+    let mut items: Vec<&str> = bookmarks
+        .list
+        .iter()
+        .map(|kept| kept.item.as_str())
+        .collect();
+    items.sort_unstable();
+    assert_eq!(items, ["d:2", "d:3", "d:4"]);
+    assert_eq!(bookmarks.private.len(), 3);
+    assert!(!bookmarks.private.contains("d:1"));
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn a_private_bookmark_stays_here_and_among_discords_bookmarks() {
