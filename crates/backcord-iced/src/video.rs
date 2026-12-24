@@ -1437,6 +1437,15 @@ impl<M> Widget<M, Theme, Renderer> for Video {
     }
 }
 
+/// Whether a frame drawn as a picture is upscaled on the CPU first: never
+/// while the GPU draws, where this is the video without Upscale for as long
+/// as its passes are being compiled, or paused after an error. The CPU's
+/// picture is in tiny-skia's BGRA, which the GPU would show with its red and
+/// blue swapped.
+fn upscaled_on_cpu(upscale: bool, cut: bool, gpu: bool) -> bool {
+    upscale && !cut && !gpu
+}
+
 impl Video {
     /// The frame drawn as a picture over `picture`, cut at `clip`, on a
     /// layer cut at `cut` while zoomed or cropped: on the CPU, upscaled
@@ -1458,7 +1467,11 @@ impl Video {
         opacity: f32,
     ) {
         use iced::advanced::{Renderer as _, image::Renderer as _};
-        let handle = if self.upscale.is_some() && cut.is_none() {
+        let handle = if upscaled_on_cpu(
+            self.upscale.is_some(),
+            cut.is_some(),
+            crate::renderer::gpu(),
+        ) {
             let drawn = (
                 (picture.width * self.scale).round() as u32,
                 (picture.height * self.scale).round() as u32,
@@ -1757,6 +1770,16 @@ mod frame_tests {
             "a jump in the source's clock starts it over"
         );
         assert_eq!(jumped.filmed, start + ms(200));
+    }
+
+    /// Its red and blue swapped for the tenth of a second Upscale's passes
+    /// took to compile.
+    #[test]
+    fn a_frame_the_gpu_draws_is_never_upscaled_on_the_cpu() {
+        assert!(upscaled_on_cpu(true, false, false));
+        assert!(!upscaled_on_cpu(true, false, true), "BGRA on the GPU");
+        assert!(!upscaled_on_cpu(true, true, false), "a cut one is as it is");
+        assert!(!upscaled_on_cpu(false, false, false));
     }
 
     #[test]

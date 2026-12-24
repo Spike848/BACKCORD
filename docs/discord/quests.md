@@ -152,11 +152,11 @@ auto-enroll), the window's `questify.rs` and `settings/pages/questify.rs`.
 - **Video focus.** With Questify on, a quest's video pauses when the window
   loses its focus, as Discord's does; Prevent Video Quests from pausing
   keeps it playing. Only what really plays counts either way.
-- **Auto-enroll** (on by default): `POST /quests/{quest.id}/enroll` for
+- **Auto-enroll** (off by default): `POST /quests/{quest.id}/enroll` for
   each quest that counts, isn't accepted, ignored or expired, one at a time,
   stopping at the first error or while enrollment is blocked. The first goes 15 to 30 seconds after the
   list is read, and each next one 45 to 90 seconds after the last.
-- **Auto-complete** (on by default, `application/questify_auto.rs`): with
+- **Auto-complete** (off by default, `application/questify_auto.rs`): with
   *Automatically complete Quests* on, Questify reports progress that wasn't
   made. Every five seconds, each accepted, unfinished video quest gets
   `video-progress` 7 seconds further on, never more than 10 seconds past the

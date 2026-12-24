@@ -558,7 +558,10 @@ validation error stops Upscale on the GPU for the run
 memory (or the GPU's own error) lets go of every source's textures and
 pauses Upscale 2 s (4, 8... up to 64 s after more), video drawn without it
 meanwhile; it used to stop Upscale, or AI Upscale, for the run. The log
-says which, with the error. A source drawn at a new size lets go of its
+says which, with the error. Without it means as it comes, also while the
+passes are first compiled: the CPU's Upscale never stands in on the GPU
+(`video::upscaled_on_cpu`), its picture being BGRA, which showed the video
+with its red and blue swapped. A source drawn at a new size lets go of its
 textures at the window's last one (`upscale::gpu::stays`), keeping
 those another window drew in the last 250 ms or this frame drew: a tile
 zoomed or resized frame by frame used to keep a set per size it passed

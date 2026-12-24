@@ -221,7 +221,13 @@ mod tests {
         assert!(all_went(&summary(PacedKind::Move, 3, 3, &[], false)));
         assert!(!all_went(&summary(PacedKind::Move, 2, 3, &[], true)));
         let failures = ["Missing Permissions".to_owned()];
-        assert!(!all_went(&summary(PacedKind::Delete, 2, 3, &failures, false)));
+        assert!(!all_went(&summary(
+            PacedKind::Delete,
+            2,
+            3,
+            &failures,
+            false
+        )));
         assert!(!all_went("Unknown Message"));
     }
 

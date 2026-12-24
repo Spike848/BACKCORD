@@ -23,33 +23,51 @@
 
 ---
 
-<h2 align="center">Tutto Discord. Zero browser.</h2>
+<h2 align="center">(DISCORD SENZA FARE SCHIFO)</h2>
 
 <p align="center">
-  <img src="docs/images/readme/tour.webp" width="100%" alt="BACKCORD in uso: si passa da una DM a un server, si apre #meme con le sue GIF, si scrive in #generale e si apre il profilo di nyx"><br>
-  <sub>È l'app vera, non un disegno. Persone, server e messaggi sono inventati.</sub>
+  <img src="docs/images/readme/tour.webp" width="100%" alt="BACKCORD in uso: le GIF di #meme, il profilo di nyx, un messaggio in #generale, la chiamata del Salotto e la diretta di nyx">
 </p>
 
 <p align="center">
   <b>⚡ Chat pronta in 0,15 s</b> &nbsp;·&nbsp; <b>🦀 100% nativo in Rust</b> &nbsp;·&nbsp; <b>🧰 <a href="docs/FUNZIONI.md">658 funzioni</a></b> &nbsp;·&nbsp; <b>🪟 Windows</b> &nbsp;·&nbsp; <b>🐧 Linux</b>
 </p>
 
-<h2 align="center">🎬 Dirette a tutto schermo</h2>
+<h2 align="center">✨ Dirette rifatte dall'I.A.</h2>
 
 <p align="center">
-  Voce, webcam e condivisione dello schermo. La diretta si allarga con un clic, e la chiamata ti segue mentre leggi altro.<br><br>
-  <img src="docs/images/readme/diretta.webp" width="100%" alt="Una diretta in un canale vocale che passa a schermo intero e torna indietro">
+  L'amico trasmette a 240p e 30 FPS? La tua scheda video rifà ogni fotogramma, mentre guardi.<br><br>
+  <img src="docs/images/readme/ia-upscale.webp" width="100%" alt="La stessa diretta divisa in due: a sinistra come arriva, a 240p, a destra ricostruita dall'I.A. di BACKCORD">
 </p>
+
+<table>
+  <tr>
+    <td width="50%" align="center"><b>Upscale I.A.</b><br><sub>Una rete neurale ridisegna bordi e dettagli.</sub></td>
+    <td width="50%" align="center"><b>Fluidità I.A.</b><br><sub>Da 20 o 30 FPS verso i 60. Qui rallentato 3 volte.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/readme/ia-menu.webp" width="100%" alt="Dal menu della diretta si accendono Upscale IA e Fluidità IA"></td>
+    <td><img src="docs/images/readme/ia-fluidita.webp" width="100%" alt="La stessa scena rallentata: a 30 FPS e con i fotogrammi aggiunti dall'I.A."></td>
+  </tr>
+</table>
 
 <h2 align="center">🔥 Quello che Discord non ti fa fare</h2>
 
 <table>
   <tr>
-    <td width="50%" align="center"><b>Sposta tutti insieme</b><br><sub>Ctrl + clic su chi vuoi, un solo menu per tutti.</sub></td>
-    <td width="50%" align="center"><b>Cartelle tra i DM</b><br><sub>Trascina una persona sull'altra. Fatto.</sub></td>
+    <td width="50%" align="center"><b>Sposta tutti insieme</b><br><sub>Ctrl e trascina un riquadro: li prendi tutti, un solo menu.</sub></td>
+    <td width="50%" align="center"><b>Missioni che si fanno da sole</b><br><sub>Tu fai altro, poi riscatti. Parte spento: viola i termini di Discord.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/images/readme/sposta.webp" width="100%" alt="Tre persone selezionate in vocale e spostate insieme in un altro canale"></td>
+    <td><img src="docs/images/readme/sposta.webp" width="100%" alt="Un riquadro trascinato sul canale vocale seleziona sette persone, poi spostate insieme in un altro canale"></td>
+    <td><img src="docs/images/readme/missioni.webp" width="100%" alt="Le barre delle missioni si riempiono da sole fino a Riscatta ricompensa"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Audio da studio</b><br><sub>Fino a 510 kbit/s, con filtri, gate, compressore e via il rumore.</sub></td>
+    <td align="center"><b>Cartelle tra i DM</b><br><sub>Trascina una persona sull'altra. Fatto.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/readme/audio.webp" width="100%" alt="Il Microfono da studio: modalità studio, bitrate portato a 510, riduzione del rumore, gate e compressore"></td>
     <td><img src="docs/images/readme/cartella.webp" width="100%" alt="Una chat privata trascinata su un'altra: nasce la cartella Ciurma"></td>
   </tr>
 </table>
@@ -57,13 +75,13 @@
 <h2 align="center">🎨 La tua app, la tua faccia</h2>
 
 <p align="center">
-  Colori, icone, caratteri e sfondo cambiano al volo. Parti da un tema pronto o fanne uno tuo.<br><br>
-  <img src="docs/images/readme/temi.webp" width="100%" alt="La stessa chat che cambia tema: BACKDOOR, Y2K, Frutiger Aero, Cyberpunk Purple, Premium Gold">
+  15 temi pronti. Oppure fanne uno tuo: colori, icone, caratteri, tutto al volo.<br><br>
+  <img src="docs/images/readme/temi.webp" width="100%" alt="La stessa chat che passa per tutti i 15 temi, da Frutiger Aero a Windows XP, fino a BACKDOOR">
 </p>
 
 <p align="center">
   <b>Lo sfondo può essere un video.</b> Un MP4 o una GIF, avanti e indietro, senza stacchi.<br><br>
-  <img src="docs/images/readme/sfondo.webp" width="100%" alt="Nuvole che scorrono dietro la chat mentre si sceglie una GIF">
+  <img src="docs/images/readme/sfondo.webp" width="100%" alt="Un mare di nuvole che scorre dietro la chat">
 </p>
 
 <h2 align="center">E poi…</h2>
@@ -131,7 +149,7 @@ Documentazione tecnica in [`docs/`](docs/). Per proporre modifiche leggi
 
 - Nelle immagini qui sopra: [**Charge**](https://studio.blender.org/films/charge/) e [**Spring**](https://studio.blender.org/films/spring/)
   (CC BY 4.0) e [**Caminandes: Llamigos**](https://studio.blender.org/films/caminandes-3/) (CC BY 3.0),
-  © Blender Foundation | Blender Studio. Tagliati e rimpiccioliti.
+  © Blender Foundation | Blender Studio. Tagliati, ridimensionati e, dove si vede, accelerati o passati dall'I.A.
 - Il Narratore vocale parla con **Loquendo TTS** e la voce **Roberto**, © Loquendo S.p.A. (oggi Nuance), quando
   Windows ce l'ha già; altrimenti usa le voci di Windows. BACKCORD non include né installa Loquendo: una voce di
   Windows vale per tutti i programmi del PC, quindi i suoi file devono stare dove scrive solo un amministratore.

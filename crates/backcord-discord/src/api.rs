@@ -6800,20 +6800,25 @@ mod tests {
         let url = format!("http://{}/a.png", listener.local_addr().unwrap());
         let api = super::Api::anonymous().unwrap();
         tokio::spawn(async move {
-            // Hangs up on the first request, and then nobody listens.
+            // Hangs up on the first request.
             let (socket, _) = listener.accept().await.unwrap();
             drop(listener);
             drop(socket);
         });
-        let request = || async {
-            anyhow::Context::context(
-                api.http.now().get(&url).send().await,
-                "Can't reach Discord.",
-            )
-            .unwrap_err()
+        // A port held but never listened on: the listener's, once let go,
+        // could be another test's by the second request.
+        let held = tokio::net::TcpSocket::new_v4().unwrap();
+        held.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let nobody = format!("http://{}/a.png", held.local_addr().unwrap());
+        let request = async |url: &str| {
+            anyhow::Context::context(api.http.now().get(url).send().await, "Can't reach Discord.")
+                .unwrap_err()
         };
-        assert_eq!(super::lost(&request().await), Some(super::Lost::Unsure));
-        assert_eq!(super::lost(&request().await), Some(super::Lost::Unreached));
+        assert_eq!(super::lost(&request(&url).await), Some(super::Lost::Unsure));
+        assert_eq!(
+            super::lost(&request(&nobody).await),
+            Some(super::Lost::Unreached)
+        );
         let slow = super::SlowDown(std::time::Duration::from_secs(1));
         assert_eq!(super::lost(&anyhow::Error::new(slow)), None);
         assert_eq!(super::lost(&anyhow::anyhow!("Missing Permissions")), None);

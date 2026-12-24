@@ -553,14 +553,20 @@ fn parse_reward(quest: &str, reward: &Value) -> QuestReward {
 
 /// A quest's asset on Discord's CDN: a whole address as it is, a path
 /// (`quests/{id}/{file}`) under the assets, or else a file of the quest's.
+/// With a test server, the assets are its own.
 pub fn picture(quest: &str, asset: Option<&str>) -> Option<String> {
     let asset = asset.filter(|asset| !asset.is_empty())?;
-    Some(if asset.starts_with("https://") {
-        asset.to_owned()
-    } else if asset.contains('/') {
-        format!("{CDN}{}", asset.trim_start_matches('/'))
+    if asset.starts_with("https://") {
+        return Some(asset.to_owned());
+    }
+    let assets = match backcord_discord::client::test_server() {
+        Some(server) => format!("{server}/assets/"),
+        None => CDN.to_owned(),
+    };
+    Some(if asset.contains('/') {
+        format!("{assets}{}", asset.trim_start_matches('/'))
     } else {
-        format!("{CDN}quests/{quest}/{asset}")
+        format!("{assets}quests/{quest}/{asset}")
     })
 }
 
