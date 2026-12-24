@@ -380,12 +380,8 @@ impl<'a> View<'a> {
     /// A preview's dialog, which scrolls in a low window.
     pub(super) fn preview_panel(self, body: Element<'a, Message>) -> Element<'a, Message> {
         let look = self.cx.look;
-        let body = container(
-            scroll_view(body)
-                .width(Length::Fill)
-                .style(crate::style::scrollbar(look.theme)),
-        )
-        .max_height((look.window.height - 48.0).max(200.0));
+        let body = container(scroll_view(body).width(Length::Fill))
+            .max_height((look.window.height - 48.0).max(200.0));
         dialog::panel(
             look.theme,
             body.into(),

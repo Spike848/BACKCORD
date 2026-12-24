@@ -671,7 +671,6 @@ fn tray_of<'a>(
         .across()
         .width(Length::Fill)
         .height(TRAY)
-        .style(crate::style::scrollbar(ctx.look.theme))
         .into(),
     )
 }

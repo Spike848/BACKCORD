@@ -162,8 +162,7 @@ pub fn command_list_view<'a>(
             .height(view)
             .on_scroll(|viewport| {
                 Message::Write(Event::CommandsScrolled(viewport.absolute_offset().y))
-            })
-            .style(crate::style::scrollbar(theme)),
+            }),
     )
 }
 

@@ -18,7 +18,7 @@ use crate::{
     form,
     pictures::Icon,
     popover::{Popover, Side, Width},
-    style::{faded, rounded, scrollbar},
+    style::{faded, rounded},
 };
 
 use super::{Editor, Event, Pop, TAG_SEARCH, message, server_id};
@@ -354,9 +354,7 @@ pub(super) fn tag_list<'a>(ctx: crate::ctx::Ctx<'a>, editor: &'a Editor) -> Elem
                 .size(14)
                 .padding(7)
                 .on_input(|query| message(Event::TagQuery(query))),
-                scroll_view(rows)
-                    .height(Length::Shrink)
-                    .style(scrollbar(theme)),
+                scroll_view(rows).height(Length::Shrink),
             ]
             .spacing(6),
         )
@@ -486,15 +484,11 @@ fn profiles_popover<'a>(
         }
         opaque(backcord_iced_kit::widgets::frost::Frost::new(
             [8.0; 4],
-            container(
-                scroll_view(rows)
-                    .height(Length::Shrink)
-                    .style(scrollbar(theme)),
-            )
-            .padding(6)
-            .max_height(360)
-            .width(Length::Fill)
-            .style(controls::menu_panel(theme)),
+            container(scroll_view(rows).height(Length::Shrink))
+                .padding(6)
+                .max_height(360)
+                .width(Length::Fill)
+                .style(controls::menu_panel(theme)),
         ))
     });
     Popover::new(face, list, Side::Below)

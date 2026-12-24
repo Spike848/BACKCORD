@@ -748,7 +748,7 @@ impl App {
         let away = crate::away::watch_away();
         // App Lock: with a password, BACKCORD starts locked.
         let lock = crate::app_lock::shut(&mut app);
-        let backdrop = crate::backdrop::load(&mut app);
+        let backdrop = crate::backdrop::start(&mut app);
         (
             app,
             Task::batch([sync, frames, focus, away, talk, backdrop, lock]),
@@ -758,6 +758,7 @@ impl App {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let (name, start) = (crate::perf::name(&message), std::time::Instant::now());
         let task = self.take_message(message);
+        crate::call::stage::follow_chat(self);
         crate::perf::handled(name, start.elapsed());
         task
     }
@@ -1139,6 +1140,7 @@ impl App {
             }
             Message::Forum(event) => crate::forum::update(self, event),
             Message::BrowseChannels(event) => crate::browse_channels::update(self, event),
+            Message::Boosts(event) => crate::boosts_page::update(self, event),
             // Over a file's whole text, Ctrl+F finds in it.
             Message::Search(crate::search::Event::Focus { .. }) if self.file_view.is_some() => {
                 crate::file_view::update(self, crate::file_view::Event::Find(true))

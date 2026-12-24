@@ -115,3 +115,40 @@ fn its_effects_clock_runs_only_while_their_tile_shows() {
     assert!(!app.pointed.shop_effect.running());
     assert!(app.pointed.wishlist.pictures().is_empty());
 }
+
+#[test]
+fn ones_own_items_drag_into_another_order_that_stays() {
+    let (mut app, _folder) = wishlist();
+    let shown = |app: &App| -> Vec<String> { crate::profile::wishlist::skus(app.ctx()) };
+    let before = shown(&app);
+    let _ = app.update(Message::Profile(Event::WishLifted(Some(0))));
+    assert_eq!(app.pointed.wishlist.lifted, Some(0));
+    let _ = app.update(Message::Profile(Event::WishMoved(0, 2)));
+    assert_eq!(app.pointed.wishlist.lifted, None);
+    let after = shown(&app);
+    assert_eq!(
+        after[..3],
+        [&before[1], &before[2], &before[0]].map(Clone::clone)
+    );
+    assert_eq!(after[3..], before[3..]);
+    let kept = crate::layout::Layout::read(app.client.root());
+    let own = app
+        .client
+        .state()
+        .discord_user
+        .clone()
+        .expect("this account");
+    assert_eq!(kept.wishlist_order[&own], after);
+    // Someone else's stays as Discord lists it.
+    change(&mut app, |state| {
+        state.discord_user = Some("78".into());
+        state.discord_friends = vec!["77".into()].into();
+        profile(state).wishlist_place = Some(WishlistPlace {
+            id: "90".into(),
+            private: false,
+        });
+    });
+    assert_eq!(shown(&app), before);
+    let _ = app.update(Message::Profile(Event::WishMoved(0, 1)));
+    assert_eq!(shown(&app), before);
+}

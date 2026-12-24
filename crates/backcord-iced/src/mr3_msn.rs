@@ -15,7 +15,7 @@ use backcord_core::{
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{
     Alignment, Color, Element, Length,
-    widget::{button, column, container, row, scrollable, text},
+    widget::{button, column, container, row, text},
 };
 
 use crate::{
@@ -368,14 +368,17 @@ pub fn buddy_list(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
     .padding([10, 12])
     .align_y(Alignment::Center);
     Some(
-        container(column![header, scrollable(list).height(Length::Fill)])
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .style(move |_| container::Style {
-                background: Some(ground.into()),
-                ..Default::default()
-            })
-            .into(),
+        container(column![
+            header,
+            crate::widgets::scroll_view(list).height(Length::Fill)
+        ])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(ground.into()),
+            ..Default::default()
+        })
+        .into(),
     )
 }
 

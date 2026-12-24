@@ -16,7 +16,7 @@ use crate::{
     controls::bar,
     fonts::{BOLD, MEDIUM, SEMIBOLD},
     pictures::{Face, Icon},
-    style::{corners, rounded, scrollbar},
+    style::{corners, rounded},
     widgets::{Corner, Pointed, RightPress, Rows, Settle, Watch},
 };
 
@@ -89,8 +89,7 @@ pub(crate) fn timeline<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         .id(TIMELINE)
         .on_scroll(|viewport| Message::Timeline(Event::Scrolled(viewport)))
         .width(Length::Fill)
-        .height(Length::Fill)
-        .style(scrollbar(ctx.look.theme));
+        .height(Length::Fill);
     // Its scroll reports build the view again only when they matter, and
     // the rows that pass under the pointer meanwhile not at all.
     let list = Settle::with(
@@ -132,7 +131,7 @@ pub(crate) fn timeline<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         layers = layers.push(typing);
     }
     // Discord's banner runs across the top, 7 px in from the left and 17
-    // from the scrollbar's side.
+    // from the right.
     let unread = unread_bar(ctx);
     let barred = unread.is_some();
     if let Some(bar) = unread {

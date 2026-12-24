@@ -39,6 +39,12 @@ pub enum BoardEdit {
         list: BoardList,
         game: String,
     },
+    /// Put a game at another place in its list, counted without it.
+    Move {
+        list: BoardList,
+        game: String,
+        to: usize,
+    },
     /// What's said of the favourite game; empty for nothing.
     Comment(String),
     /// Give a game one of [`BOARD_TAGS`], or take it off.
@@ -63,23 +69,48 @@ pub struct FriendSuggestions {
 /// The longest comment on the favourite game the editor takes.
 pub const COMMENT_LIMIT: usize = 100;
 
+/// Said when the profile is saved while the board's order is.
+pub(super) const BOARD_BUSY: &str = "Your Board is still being saved. Try again in a moment.";
+
+/// The board of this account's own full profile being put in another order,
+/// while it's saved.
+#[derive(Clone, Debug)]
+pub(super) struct BoardMove {
+    list: BoardList,
+    /// The games as they were before.
+    before: Vec<ProfileGame>,
+    /// The lists put in another order since, as they were and as they are
+    /// now: each is sent once the one on its way is saved.
+    next: Vec<(BoardList, Vec<ProfileGame>, Vec<ProfileGame>)>,
+}
+
+/// Puts `game` at `to` in `games`, counted without it.
+fn move_game(games: &mut Vec<ProfileGame>, game: &str, to: usize) {
+    if let Some(from) = games.iter().position(|known| known.id == game) {
+        let game = games.remove(from);
+        games.insert(to.min(games.len()), game);
+    }
+}
+
 /// A list's games as Discord is sent them, on `board`.
 fn listed(board: &[ProfileWidget], list: BoardList) -> Vec<ListedGame> {
     board
         .iter()
         .filter(|widget| BoardList::of(widget) == Some(list))
         .flat_map(|widget| &widget.games)
-        .map(|game| {
-            let comment = game.comment.as_deref().map(str::trim);
-            ListedGame {
-                id: game.id.clone(),
-                comment: comment
-                    .filter(|comment| !comment.is_empty())
-                    .map(str::to_owned),
-                tags: game.tags.clone(),
-            }
-        })
+        .map(listed_game)
         .collect()
+}
+
+fn listed_game(game: &ProfileGame) -> ListedGame {
+    let comment = game.comment.as_deref().map(str::trim);
+    ListedGame {
+        id: game.id.clone(),
+        comment: comment
+            .filter(|comment| !comment.is_empty())
+            .map(str::to_owned),
+        tags: game.tags.clone(),
+    }
 }
 
 impl ProfileEditor {
@@ -166,6 +197,12 @@ impl ProfileEditor {
                     board.remove(at);
                 }
             }
+            BoardEdit::Move { list, game, to } => {
+                let Some(at) = at(&board, list) else {
+                    return;
+                };
+                move_game(&mut board[at].games, &game, to);
+            }
             BoardEdit::Comment(comment) => {
                 let Some(game) =
                     at(&board, BoardList::Favorite).and_then(|at| board[at].games.first_mut())
@@ -204,7 +241,114 @@ impl ProfileEditor {
     }
 }
 
+impl AppState {
+    /// Whether the full profile that shows is this account's own, with its
+    /// board as Discord has it, whose games may be put in another order.
+    pub fn sorts_board(&self) -> bool {
+        self.discord_online
+            && self.profile.as_ref().is_some_and(|view| {
+                view.large
+                    && !view.loading
+                    && !view.kept
+                    && view.note.is_none()
+                    && Some(&view.profile.id) == self.discord_user.as_ref()
+                    && (!view.profile.board_asked || view.profile.board_named)
+            })
+    }
+
+    /// The games of one of the shown profile's lists.
+    fn shown_games(&mut self, list: BoardList) -> Option<&mut Vec<ProfileGame>> {
+        let view = std::sync::Arc::make_mut(self.profile.as_mut()?);
+        let mut widgets = view.profile.widgets.iter_mut();
+        widgets
+            .find(|widget| BoardList::of(widget) == Some(list))
+            .map(|widget| &mut widget.games)
+    }
+}
+
 impl Application {
+    /// Puts a game at another place in its list on this account's own
+    /// profile: it shows at once, and is saved, one save at a time.
+    pub(super) fn move_board_game(
+        &mut self,
+        list: BoardList,
+        game: &str,
+        to: usize,
+    ) -> Vec<Effect> {
+        // Not while the editor saves the same profile: Discord's answers
+        // don't say which save they're for.
+        let saving = |editor: &mut ProfileEditor| editor.saving && editor.main();
+        if !self.state.sorts_board() || self.state.edited_profile().is_some_and(saving) {
+            return vec![];
+        }
+        let Some(games) = self.state.shown_games(list) else {
+            return vec![];
+        };
+        let before = games.clone();
+        move_game(games, game, to);
+        if *games == before {
+            return vec![];
+        }
+        let sent = games.clone();
+        if let Some(saving) = &mut self.board_move {
+            match saving.next.iter_mut().find(|(known, ..)| *known == list) {
+                Some((.., wanted)) => *wanted = sent,
+                None => saving.next.push((list, before, sent)),
+            }
+            return vec![];
+        }
+        self.save_board_order(list, before, sent)
+    }
+
+    fn save_board_order(
+        &mut self,
+        list: BoardList,
+        before: Vec<ProfileGame>,
+        sent: Vec<ProfileGame>,
+    ) -> Vec<Effect> {
+        let games = sent.iter().map(listed_game).collect();
+        self.board_move = Some(BoardMove {
+            list,
+            before,
+            next: Vec::new(),
+        });
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::SaveProfile {
+                server: None,
+                change: Box::new(crate::chat::ProfileChange {
+                    board: vec![BoardChange { list, games }],
+                    ..Default::default()
+                }),
+            },
+        ))]
+    }
+
+    /// The order was saved: one changed since goes next. Refused, the list
+    /// goes back as it was.
+    pub(super) fn board_move_saved(
+        &mut self,
+        mut moved: BoardMove,
+        result: Result<(), String>,
+    ) -> Vec<Effect> {
+        if let Err(error) = result {
+            moved.next.retain(|(list, ..)| *list != moved.list);
+            let own = self.state.sorts_board();
+            if let Some(games) = self.state.shown_games(moved.list).filter(|_| own) {
+                *games = moved.before;
+            }
+            self.state.notice = Some(error);
+        }
+        if moved.next.is_empty() {
+            return vec![];
+        }
+        let (list, before, wanted) = moved.next.remove(0);
+        let effects = self.save_board_order(list, before, wanted);
+        if let Some(saving) = &mut self.board_move {
+            saving.next = moved.next;
+        }
+        effects
+    }
+
     /// Opens the avatar's menu: the last avatars are asked for the first
     /// time, and again after a failure. Only the main profile keeps them.
     pub(super) fn open_recent_avatars(&mut self) -> Vec<Effect> {

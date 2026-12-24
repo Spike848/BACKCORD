@@ -120,7 +120,8 @@ member list, the DMs, and the lists still to come build on it.
   mutual friend it leads with the first three mutual servers' icons, 16 px
   and overlapping, then the servers' count), the bio cut to three lines,
   here and beside a DM,
-  with View full bio, the roles (a gradient or holographic one's dot in all
+  with View full bio, the roles (two and a "+N", which uncovers the rest
+  as the card grows; a gradient or holographic one's dot in all
   its colours), and a box that messages them. Where this
   account has Manage Roles in the open channel's server and Discord's profile
   says they're a member, a role it may take away shows an X in its dot under
@@ -232,7 +233,8 @@ member list, the DMs, and the lists still to come build on it.
   one chosen alone are asked for, and they play every frame;
   the preview's effect has a clock of its own (`EffectClock::editor`);
   Apply, for one owned, asks before Discord saves it, Go to Shop opens
-  one of the shop's in Discord's; the Badges tile opens their window
+  one of the shop's in BACKCORD's own Shop, the editor closing first unless
+  it holds changes; the Badges tile opens their window
   (`profile/editor/badges.rs`): the badges owned, each picked to see it,
   hidden or shown, and with Nitro dragged to a new place, those
   to unlock, the row others see, and Save, which asks first; with Nitro the
@@ -251,7 +253,7 @@ member list, the DMs, and the lists still to come build on it.
   stands as a card of its own, 24 px from the styles and the tabs, wearing
   its frame (see docs/discord/people.md), and shows its Board and Activity
   tabs where the card is 880 px or wider, the games' covers on the
-  board, an icon without a tile behind it where a game has none, in the editor's words ("Your Widgets", "N Items", "Current
+  board, which drag into another order, an icon without a tile behind it where a game has none, in the editor's words ("Your Widgets", "N Items", "Current
   activity" and the board's
   note while the profile loads or after it failed to). The Board tab's lists are
   edited there (`profile/editor/board.rs`): an X on each game, a tile that

@@ -178,6 +178,13 @@ impl App {
         let navigation: Element<'_, Message> = navigation.into();
         // Collapsible UI may hide the channel list in Focus View.
         let conversation = crate::conversation::conversation(self);
+        // It comes back softly from under the call full screen.
+        let back = &self.call.screen_back;
+        let conversation = crate::widgets::come::enters(
+            conversation,
+            back.get().is_some().then_some(back),
+            crate::widgets::come::How::Grow(0.98),
+        );
         let base: Element<'_, Message> = if crate::conversation::hides_channels(layout) {
             row![conversation]
         } else {

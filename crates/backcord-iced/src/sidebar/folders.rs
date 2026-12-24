@@ -130,16 +130,13 @@ impl<'a> super::View<'a> {
 
     /// A row of the DM home that takes part in dragging DMs: a DM's,
     /// clicked or dragged; a folder's, clicked to fold; and the heading's.
-    /// While DMs are dragged, each says when the pointer comes onto it.
+    /// What a DM dragged is over, its own row says (`dm_motion.rs`).
     pub(super) fn dm_drags(
         self,
         row: &'a SideRow,
         inset: Element<'a, Message>,
     ) -> Element<'a, Message> {
         let dragging = self.s.dm_moving.is_some();
-        let onto = move |target: DmTarget| {
-            move |over| Message::Arrange(crate::arrange::Event::OntoDm(target.clone(), over))
-        };
         match row {
             SideRow::Room(room) => {
                 let id = room.id.clone();
@@ -147,7 +144,7 @@ impl<'a> super::View<'a> {
                     .click(Message::Side(Event::Select(room.id.clone())))
                     .head(dm_tall())
                     .dropped(Message::Arrange(crate::arrange::Event::Drop))
-                    .tracking(dragging, onto(DmTarget::Room(room.id.clone())));
+                    .busy(dragging);
                 // With Ctrl held a press starts the list's selection box.
                 if self.cx.modifiers.control() {
                     drags.into()
@@ -159,11 +156,9 @@ impl<'a> super::View<'a> {
             }
             SideRow::DmFolder { id, .. } => Drags::new(inset)
                 .click(Message::Side(Event::ToggleFolder(id.clone())))
-                .tracking(dragging, onto(DmTarget::Folder(id.clone())))
+                .busy(dragging)
                 .into(),
-            SideRow::DmHeading => Drags::new(inset)
-                .tracking(dragging, onto(DmTarget::Loose))
-                .into(),
+            SideRow::DmHeading => Drags::new(inset).busy(dragging).into(),
             _ => inset,
         }
     }

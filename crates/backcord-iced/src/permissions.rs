@@ -22,7 +22,6 @@ use crate::{
     fonts::{BOLD, MEDIUM},
     form,
     pictures::Icon,
-    style::scrollbar,
 };
 
 /// The window's width and its most height, less the room around it.
@@ -193,6 +192,5 @@ fn list<'a>(shown: &'a PermissionsView, cx: Ctx<'a>) -> Element<'a, Message> {
     scroll_view(list)
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(scrollbar(theme))
         .into()
 }

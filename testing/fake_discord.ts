@@ -4902,7 +4902,9 @@ function accountLinks(req: Request, method: string, path: string): Promise<Respo
 // `user_premium_guild_subscription_slot_ids` puts them on a server she is
 // in, from wherever they were, and starts their 7-day cooldown; one on
 // cooldown is refused. POST .../subscription-slots/{id}/cancel and /uncancel
-// cancel one and keep it again. GET /users/@me/entitlements/gifts lists the
+// cancel one and keep it again. GET /guilds/{id}/premium/subscriptions and
+// /powerups list the server's boosts and what they're spent on. GET
+// /users/@me/entitlements/gifts lists the
 // gifts she bought, two months of Nitro and a year of it, and GET
 // /users/@me/entitlements/gift-codes the links made for them, one to begin
 // with; POST makes another while she has a gift of that kind without one,
@@ -4923,6 +4925,21 @@ const boostSlots: BoostSlot[] = [
   { id: "1500000000000000002", subscription_id: "1500000000000000000", canceled: false, cooldown_ends_at: null, premium_guild_subscription: null },
   { id: "1500000000000000003", subscription_id: "1500000000000000000", canceled: false, cooldown_ends_at: new Date(Date.now() + BOOST_COOLDOWN).toISOString(), premium_guild_subscription: appliedBoost(GUILD) },
 ];
+// Each boost of "Server", by turns of those in it, a day apart, and what
+// they're spent on: a level at 2 boosts and a perk at 3.
+const boostId = (at: number, index: number) => String((BigInt(at - 1_420_070_400_000) << 22n) + BigInt(index));
+const guildBoosts = Array.from({ length: 40 }, (_, index) => {
+  const user = [users.bob, users.carol, users.alice][index % 3]!;
+  const at = Date.now() - (index + 1) * DAY;
+  const ended = index >= 31;
+  const ends = ended ? new Date(at + DAY / 2) : index === 0 ? new Date(Date.now() + 2 * DAY) : null;
+  return { id: boostId(at, index), guild_id: GUILD, user_id: user.id, user, ended, pause_ends_at: null, ...(ends && { ends_at: ends.toISOString() }) };
+});
+const powerup = (id: string, category_type: string, boost_price: number) => ({
+  id, type: 13, sku_id: `9${id}`, guild_id: GUILD, deleted: false,
+  sku: { id: `9${id}`, product_line: 13, powerup_metadata: { boost_price, purchase_limit: 1, category_type } },
+});
+const powerups = [powerup("1530000000000000001", "level", 2), powerup("1530000000000000002", "perk", 3)];
 const giftable = (id: string, plan: string, interval: number) => ({
   id, type: 6, sku_id: NITRO_SKU, application_id: "521842831262875670", user_id: ALICE, deleted: false, consumed: false,
   starts_at: null, ends_at: null, promotion_id: null, gift_code_flags: 0,
@@ -4949,6 +4966,13 @@ function inventory(req: Request, method: string, path: string): Promise<Response
     slot.canceled = found[2] === "cancel";
     return json(slot);
   }
+  // The server's boosts: 31 that last, Bob's one that ends soon, and older
+  // ones that ended, which only `include_ended` lists.
+  if (method === "GET" && path === `/guilds/${GUILD}/premium/subscriptions`) {
+    const ended = new URL(req.url).searchParams.get("include_ended") === "true";
+    return json(guildBoosts.filter((boost) => ended || !boost.ended));
+  }
+  if (method === "GET" && path === `/guilds/${GUILD}/powerups`) return json(powerups);
   if (method === "PUT" && (found = path.match(/^\/guilds\/(\d+)\/premium\/subscriptions$/))) {
     const guild = found[1]!;
     if (guild !== GUILD && !fillers.some((filler) => filler.id === guild)) return notFound("Unknown Guild", 10004);

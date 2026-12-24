@@ -27,7 +27,7 @@ use crate::{
     elide::elide,
     fonts::BOLD,
     pictures::Icon,
-    style::{faded, scrollbar},
+    style::faded,
     widgets::{
         Hover,
         press::{Role, key_button, press},
@@ -1546,7 +1546,6 @@ pub fn inbox_view<'a>(app: &'a App) -> Option<Element<'a, Message>> {
     let scrolled = |cards: iced::widget::Column<'a, Message>| -> Element<'a, Message> {
         scroll_view(cards)
             .id(INBOX_LIST)
-            .style(scrollbar(theme))
             .height(Length::Fill)
             .into()
     };
@@ -1802,13 +1801,7 @@ fn friend_alerts(app: &App) -> Option<Element<'_, Message>> {
             .style(move |_| crate::style::outlined(ground, edge, 10.0)),
         );
     }
-    Some(
-        scroll_view(list)
-            .id(INBOX_LIST)
-            .style(scrollbar(theme))
-            .height(Length::Fill)
-            .into(),
-    )
+    Some(scroll_view(list).id(INBOX_LIST).height(Length::Fill).into())
 }
 
 /// Keyword Notify's Keywords, the newest first: each message's author's
@@ -1868,13 +1861,7 @@ fn keyword_hits(app: &App) -> Option<Element<'_, Message>> {
             .style(lit_style(Some(ground), theme.wash(0.06), 10.0)),
         ));
     }
-    Some(
-        scroll_view(list)
-            .id(INBOX_LIST)
-            .style(scrollbar(theme))
-            .height(Length::Fill)
-            .into(),
-    )
+    Some(scroll_view(list).id(INBOX_LIST).height(Length::Fill).into())
 }
 
 /// A channel's or conversation's card: its picture, name and place, its

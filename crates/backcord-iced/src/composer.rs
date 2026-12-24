@@ -190,8 +190,7 @@ fn preview_bar<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 bottom: 8.0,
                 left: 14.0,
             }))
-            .height(Length::Shrink)
-            .style(crate::style::scrollbar(theme)),
+            .height(Length::Shrink),
         )
         .max_height(200.0)
         .width(Length::Fill)

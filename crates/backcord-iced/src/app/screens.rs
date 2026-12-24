@@ -158,11 +158,32 @@ impl App {
     }
 
     pub fn editor_event(&mut self, event: crate::profile::editor::Event) -> Task<Message> {
+        if let crate::profile::editor::Event::Shop(product) = event {
+            return self.shop_from_editor(product);
+        }
         let mut cx = cx!(self);
         let Some(editor) = self.profiles.editor.get_mut() else {
             return Task::none();
         };
         editor.update(event, &mut cx)
+    }
+
+    /// Go to Shop in the editor: the editor and Settings close, unless they
+    /// hold changes, and the Shop opens, on `product` when there's one.
+    fn shop_from_editor(&mut self, product: Option<String>) -> Task<Message> {
+        use crate::profile::editor::Event;
+        // The choice's window goes first: the changes held are under it.
+        let window = self.editor_event(Event::Wardrobe(None));
+        let closed = self.editor_event(Event::Close);
+        if self.client.state().profile_editor.is_some() {
+            return Task::batch([window, closed]);
+        }
+        let settings = self.close_settings();
+        if self.win.settings.is_open() {
+            return Task::batch([window, closed, settings]);
+        }
+        let shop = crate::profile::wishlist::open_shop(self, product);
+        Task::batch([window, closed, settings, shop, self.sync()])
     }
 
     /// Escape in the editor: the name style window's first, then what's
@@ -343,6 +364,14 @@ impl App {
             }
             Event::Editor(event) => self.editor_event(event),
             Event::OpenShop(sku) => crate::profile::wishlist::open_shop(self, sku),
+            Event::WishLifted(place) => {
+                self.pointed.wishlist.lifted = place;
+                Task::none()
+            }
+            Event::WishMoved(from, to) => {
+                crate::profile::wishlist::reorder(self, from, to);
+                self.sync()
+            }
             Event::WishlistScrolled(viewport) => {
                 self.pointed.wishlist.scrolled(viewport);
                 Task::none()

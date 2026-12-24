@@ -794,15 +794,11 @@ impl<'a, M: Clone + 'a> Dropdown<'a, M> {
                 );
             }
             let list: Element<'a, M> = iced::widget::opaque(
-                container(
-                    scroll_view(rows)
-                        .style(crate::style::scrollbar(theme))
-                        .height(Length::Shrink),
-                )
-                .padding(8)
-                .max_height(LIST)
-                .width(Length::Fill)
-                .style(controls::menu_panel(theme)),
+                container(scroll_view(rows).height(Length::Shrink))
+                    .padding(8)
+                    .max_height(LIST)
+                    .width(Length::Fill)
+                    .style(controls::menu_panel(theme)),
             );
             crate::widgets::motion::pop(list, 0, None)
         });

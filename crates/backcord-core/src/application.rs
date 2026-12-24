@@ -27,6 +27,7 @@ mod backy;
 mod badge_directory;
 mod billing;
 mod bookmarks;
+mod boosts;
 mod browse;
 mod bulk;
 mod call_sound;
@@ -136,6 +137,7 @@ pub use badge_directory::{BadgeDirectory, BadgesOpen};
 pub use badge_farm::{BadgeFarmState, FarmInput};
 pub use billing::{Billing, BillingInput, BillingNotice, BillingQuestion, OrderDialog, OrderStage};
 pub use bookmarks::{Bookmarks, CustomReminder, ReminderAction, ReminderChoice};
+pub use boosts::BoostsPage;
 pub use browse::{BrowseChannels, BrowsedChannel, BrowsedKind};
 pub use bulk::{ClosedHit, MassActions, MassInput, MassKind, MassStep, user_ids_in};
 pub use call_sound::{CallSound, CallSoundInput};
@@ -799,6 +801,8 @@ pub enum HistoryPlace {
     Dm(DmScreen),
     /// Browse Channels, for the server with this id.
     Browse(String),
+    /// Server Boosts, for the server with this id.
+    Boosts(String),
 }
 
 /// A role someone clicked in a message: its name and the members known to have it.
@@ -1144,6 +1148,8 @@ pub struct AppState {
     pub dm_screen: Option<DmScreen>,
     /// Browse Channels, open in place of a server's conversation.
     pub browse: Option<BrowseChannels>,
+    /// Server Boosts, open in place of a server's conversation.
+    pub boosts_page: Option<BoostsPage>,
     /// Whether a one-to-one DM shows its other person's profile beside it.
     pub profile_panel: bool,
     /// That profile, for the open DM. Shared, so a client can tell a
@@ -1766,6 +1772,8 @@ impl AppState {
             Some(HistoryPlace::Dm(screen))
         } else if let Some(browse) = &self.browse {
             Some(HistoryPlace::Browse(browse.server.clone()))
+        } else if let Some(page) = &self.boosts_page {
+            Some(HistoryPlace::Boosts(page.server.clone()))
         } else {
             self.selected.clone().map(HistoryPlace::Room)
         }
@@ -1778,6 +1786,7 @@ impl AppState {
             HistoryPlace::Room(id) => self.rooms.iter().any(|room| &room.id == id),
             HistoryPlace::Dm(_) => true,
             HistoryPlace::Browse(server) => self.offers_browse(server),
+            HistoryPlace::Boosts(server) => self.offers_boosts(server),
         }
     }
 
@@ -3015,6 +3024,9 @@ pub enum Action {
     /// Show Browse Channels for the Discord server navigated to in place
     /// of its conversation.
     BrowseChannels,
+    /// Show Server Boosts for the Discord server navigated to in place of
+    /// its conversation, or with it open read its boosts again.
+    OpenBoosts,
     /// Tick a channel's box in Browse Channels, by its room id, or a
     /// category's switch, or clear it with `follow` false.
     BrowseFollow {
@@ -4041,6 +4053,13 @@ pub enum Action {
     /// with the profile.
     FindBoardGames(String),
     EditBoard(BoardEdit),
+    /// Put a game at another place, counted without it, in a list of this
+    /// account's own board, on its full profile.
+    MoveBoardGame {
+        list: crate::chat::BoardList,
+        game: String,
+        to: usize,
+    },
     /// The profile editor's badges opened: they're asked for each time.
     OpenBadges,
     /// Show the main profile's badges in `order`, with `hidden` hidden.
@@ -4239,6 +4258,8 @@ pub struct Application {
     /// Where each account was left, to switch back to.
     account_places: account_places::AccountPlaces,
     feed_asks: activity_panel::FeedAsks,
+    /// This account's board put in another order, while it's saved.
+    board_move: Option<own_people::BoardMove>,
     /// The lists from Matrix; `state` shows them with Discord's.
     matrix_rooms: Vec<Arc<ChatRoom>>,
     matrix_servers: Vec<Arc<ChatServer>>,
@@ -5808,6 +5829,8 @@ impl Application {
             Action::Navigate(navigation) => self.navigate(navigation),
             Action::OpenDmScreen(screen) => self.open_dm_screen(screen),
             Action::BrowseChannels => self.open_browse(),
+            Action::OpenBoosts if self.state.boosts_page.is_some() => self.ask_boosts(),
+            Action::OpenBoosts => self.open_boosts(),
             Action::BrowseFollow { room, follow } => self.browse_follow(room, follow),
             Action::MessagePerson(user) => self.message_person(user),
             Action::MessageById(user) => self.message_by_id(user),
@@ -7256,6 +7279,7 @@ impl Application {
             }
             Action::DeleteRecentAvatar(id) => self.delete_recent_avatar(id),
             Action::FindBoardGames(query) => self.find_board_games(&query),
+            Action::MoveBoardGame { list, game, to } => self.move_board_game(list, &game, to),
             Action::EditBoard(edit) => {
                 self.edit_board(edit);
                 vec![]
@@ -8152,6 +8176,11 @@ impl Application {
                 self.application_withdrawn(server, result);
             }
             Event::ServerGuide { server, result } => self.server_guide_loaded(server, result),
+            Event::ServerBoosts { server, result } => {
+                self.boosts_loaded(&server, result);
+                #[cfg(feature = "discord")]
+                return self.refresh_boosts();
+            }
             Event::Worn { kind, result } => {
                 self.shop_worn(kind, &result);
                 return self.worn(kind, result);

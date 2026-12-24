@@ -21,7 +21,7 @@ use crate::{
     controls::{self, Kind},
     ctx::Ctx,
     fonts::{BOLD, SEMIBOLD},
-    style::{outlined, scrollbar},
+    style::outlined,
     widgets::scroll_view,
 };
 
@@ -310,9 +310,7 @@ pub fn view<'a>(ctx: Ctx<'a>, open: &'a Launcher, call_here: bool) -> Element<'a
         ]
         .align_y(Alignment::Center),
         search,
-        scroll_view(list)
-            .height(Length::Shrink)
-            .style(scrollbar(theme)),
+        scroll_view(list).height(Length::Shrink),
     ]
     .spacing(12)
     .padding(20)

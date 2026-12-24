@@ -58,6 +58,13 @@ pub fn voice_chat_shown(app: &App) -> bool {
     app.client.state().voice_chat && voice_selected(app)
 }
 
+/// The chat beside a call closed: it slides in as it next opens.
+pub fn follow_chat(app: &App) {
+    if app.call.chat_since.get().is_some() && !voice_chat_shown(app) && !theatre_chat(app) {
+        app.call.chat_since.set(None);
+    }
+}
+
 /// The chat's width beside a voice channel's call: Discord's 400 px, less
 /// where the window leaves the call under 320.
 pub fn voice_chat_width(app: &App) -> f32 {
@@ -71,6 +78,8 @@ pub fn voice_chat_beside(column: f32) -> f32 {
 }
 
 const VOICE_CHAT: f32 = 400.0;
+/// How far the chat slides as it opens and closes.
+const SLIDES: f32 = 48.0;
 
 /// The open room's call is the one this account is in.
 pub fn voice_here(app: &App) -> bool {
@@ -532,11 +541,10 @@ pub fn call_view(app: &App) -> Element<'_, Message> {
         .width(Length::Fill)
         .height(Length::Fill)
         .style(move |_| stage.map(fill).unwrap_or_default());
-    if voice_chat_shown(app) {
-        row![call, voice_chat_view(app)].into()
-    } else {
-        call.into()
-    }
+    // In a row either way, so the call keeps its state as the chat opens.
+    row![call]
+        .extend(voice_chat_shown(app).then(|| voice_chat_view(app)))
+        .into()
 }
 
 /// The voice channel's call over the whole screen: only its tiles, with
@@ -592,7 +600,8 @@ pub fn theatre_view(app: &App) -> Option<Element<'_, Message>> {
             .width(Length::Fill)
             .height(Length::Fill),
     );
-    Some(Rest::new(screen, controls_away(app)).into())
+    let screen = Rest::new(screen, controls_away(app));
+    Some(crate::call::over_screen(app, screen))
 }
 
 /// The button that puts the voice channel's call over the whole screen,
@@ -658,7 +667,7 @@ fn voice_chat_view(app: &App) -> Element<'_, Message> {
         crate::composer::view(ctx),
     ]
     .height(Length::Fill);
-    row![
+    let panel = row![
         bar(theme.line, 1, Length::Fill),
         container(body)
             .width(Length::Fill)
@@ -666,8 +675,14 @@ fn voice_chat_view(app: &App) -> Element<'_, Message> {
             .style(move |_| fill(ground)),
     ]
     .width(voice_chat_width(app))
-    .height(Length::Fill)
-    .into()
+    .height(Length::Fill);
+    // It slides in as it opens, and back out over the call as it closes, as
+    // the member list does beside a chat.
+    use crate::widgets::{come, ghost};
+    // Once, though full screen builds it anew.
+    let since = Some(&app.call.chat_since);
+    let panel = come::enters(panel, since, come::How::Slide(SLIDES));
+    ghost::leaves(panel, "voice-chat", 0, 0, ghost::Leave::Slide(SLIDES))
 }
 
 /// The call this account is in: the line over the stage, the stage

@@ -32,7 +32,7 @@ use crate::{
     fonts::{BOLD, MEDIUM},
     found::Found,
     pictures::Icon,
-    style::{fill, scrollbar},
+    style::fill,
     widgets::{At, Hooks, Stateless, Wrap},
 };
 
@@ -1317,8 +1317,7 @@ pub fn view<'a>(searching: &'a Searching, cx: Ctx<'a>) -> Option<Element<'a, Mes
     body = body.push(
         scroll_view(list)
             .id(iced::widget::Id::new(RESULTS))
-            .height(Length::Fill)
-            .style(scrollbar(theme)),
+            .height(Length::Fill),
     );
     let ground = theme.sidebar;
     Some(

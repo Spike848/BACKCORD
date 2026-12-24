@@ -166,8 +166,10 @@ the pointer or while selected, which opens the chat beside the call
 (`call/stage`) without joining, as Discord's: a panel at the window's
 right, 400 px (less where the call would keep under 320), with the
 channel's name, a close button, its messages and its composer, the stage
-narrower beside it. The header's chat button opens and closes it, lit
-while it shows. A right click on
+narrower beside it. It slides in and back out over the call, as the member
+list does. The header's chat button opens and closes it, lit while it shows. Who joins a voice channel pops in under it, who leaves
+shrinks out as the others close up, and who goes to another flies there over
+the list (`sidebar/unfold.rs`), with Phoenix animations. A right click on
 a row opens its menu (`place_menus.rs`), built from the core's
 `menu_choices`, at the pointer, each row with its icon, folded into
 sections as [the kit](kit.md) says: a server's keeps Mark as read and
@@ -259,8 +261,13 @@ without Ctrl, or a right click on one not picked, ends the picking. A
 right click on one of several picked opens their menu: how many, then Mark
 as read, Pin, Unpin, New folder and Remove from folder, as they fit. A DM
 pressed and moved 4 px drags, the others picked with it if it's one of
-them, its face and how many more following the pointer; what it would land
-on is outlined in green. Let go on a folder's heading, they go in it; on a
+them (`sidebar/dm_motion.rs`), on the rail's springs: its row lifts and
+follows the pointer by itself on a soft shadow, with how many more come
+along; what it would land on lights, swells and wobbles, and again as it's
+let go there; the list scrolls near its ends. Let go over nothing, or with
+Escape, it springs home. A folder made pops in and every row springs to its
+place, as on any change of the list; a folder folded takes its DMs back one
+after another. It doesn't tilt: the renderers turn only pictures. Let go on a folder's heading, they go in it; on a
 DM in a folder, in that one; on a pinned DM, pinned; on another DM, in a
 new folder with it, as servers dropped on each other; on the "Direct
 Messages" heading, out of their folders and unpinned. A new folder opens
@@ -268,7 +275,8 @@ its name's field. Pins and folders are the core's (`dm_folders.rs`), kept
 in `layout.json` as `pinned` and `dm_folders`.
 
 A server's top: with a banner, the picture with a
-shade over its top and the name and chevron in white on it, the banner
+shade over its top and the name and chevron in white on it (nothing lights
+behind them, pointed at or open: the user's choice), the banner
 asked for only while the server is open; Invite people beside the name for
 those who may invite. The banner
 stays behind the header and the list's top, and as the list scrolls its
@@ -283,13 +291,14 @@ it, a 24 px pill filled as far as its boosts are to the next level's need,
 and a line; then, each as tall as a channel's, the "N Events" row on a
 server with events or one where this account may create them, Server
 Guide, Channels & Roles where the server has onboarding or Browse Channels
-in a Community server without it, Members (that page of the server's
-settings) for those who may open it, and Server Boosts; and a line before
-the channels. The bar and Server Boosts open Settings' Server Boost. The
+in a Community server without it, and "Members: 900", as many as Discord
+counts (that page of the server's settings), for those who may open it;
+and a line before
+the channels. The bar opens the server's Server Boosts page. The
 bar fills from nothing once as its server opens, and goes on from where it
 is when the server is boosted; at once with Reduce motion or without
 Phoenix animations. The preview's servers have none of these rows, and
-Terminal's tree leaves out the bar, the lines, Members and Server Boosts.
+Terminal's tree leaves out the bar, the lines and Members.
 The events row opens the server's Events
 dialog, its events as cards (see [scheduled
 events](../discord/servers.md#scheduled-events)). A verified
@@ -392,6 +401,17 @@ gets Confirm Age in Continue's place, which opens Discord's age check. A
 spoiler channel asks likewise, "Spoiler Channel", and Continue keeps that
 channel alone (`spoiler_channels`); see [Channels and
 categories](../discord/servers.md#channels-and-categories).
+
+Server Boosts (`boosts_page.rs`), from the Boost Goal bar, takes the
+conversation's place: the three levels, each with what it unlocks and a
+line that fills as far as the server has come; the perks boosts buy one by
+one, dimmed until unlocked, then with Configure under the pointer for who
+may open that page of the server's settings; and beside them, or after
+them in a narrow window, the boosts available, spent and in all, Boost
+This Server (Settings' Server Boost), how boosts work, until it's put away
+(`boost_help_hidden`), and Recent Activity, whose names open profiles. Its
+pictures are BACKCORD's own; see [the server's
+list](../discord/servers.md).
 
 Browse Channels (`browse_channels.rs`),
 from the top of a Community server's list, takes the conversation's place:

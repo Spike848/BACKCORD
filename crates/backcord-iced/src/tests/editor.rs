@@ -292,6 +292,21 @@ fn the_choice_of_a_decoration_plays_what_is_pointed_at_and_what_it_previews() {
     assert!(!shows(&app, "No results found") && !shows(&app, "See What's in Shop"));
 }
 
+/// Go to Shop leaves the editor for BACKCORD's own Shop, on the item, once
+/// no change is held back by it.
+#[test]
+fn go_to_shop_opens_the_shop_here_on_the_item() {
+    use backcord_core::application::{Action, DmScreen, Navigation};
+    let mut app = open();
+    app.client
+        .dispatch(Action::Navigate(Navigation::DirectMessages));
+    let _ = app.update(edit(EditorEvent::Shop(Some("8".into()))));
+    let state = app.client.state();
+    assert!(state.profile_editor.is_none(), "the editor closes");
+    assert!(!app.win.settings.is_open());
+    assert_eq!(state.dm_screen, Some(DmScreen::Shop));
+}
+
 /// A name of characters that draw nothing would leave its style's tile
 /// empty: the username shows there instead.
 #[test]

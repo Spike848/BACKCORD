@@ -26,7 +26,7 @@ use crate::{
     markdown::{Body, FIRST_PART, Look},
     pictures::Icon,
     popover::{Popover, Side, Width},
-    style::{rounded, scrollbar},
+    style::rounded,
     theme::rgb,
 };
 
@@ -208,14 +208,9 @@ impl<'a> View<'a> {
                 ),
             ));
         }
-        let mut body = column![
-            head,
-            scroll_view(fields)
-                .height(Length::Shrink)
-                .style(scrollbar(theme)),
-        ]
-        .spacing(20)
-        .padding(20);
+        let mut body = column![head, scroll_view(fields).height(Length::Shrink),]
+            .spacing(20)
+            .padding(20);
         if let Some(error) = &modal.error {
             body = body.push(crate::form::error(theme, backcord_iced_kit::i18n::t(error)));
         }

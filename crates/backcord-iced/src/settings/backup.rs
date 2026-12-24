@@ -382,7 +382,11 @@ pub fn export(root: &Path) -> Value {
     for (key, _) in PICTURES {
         let picture = layout.get(key).and_then(Value::as_str).and_then(|file| {
             let path = Path::new(file);
-            let extension = backdrop::picture_extension(path).ok()?;
+            let extension = backdrop::background_extension(path).ok()?;
+            // One larger isn't taken in again.
+            if std::fs::metadata(path).ok()?.len() > backdrop::MOST_PICTURE {
+                return None;
+            }
             let bytes = std::fs::read(path).ok()?;
             Some(json!({ "type": extension, "data": backdrop::base64(&bytes) }))
         });
@@ -708,6 +712,11 @@ pub fn read(root: &Path, bytes: &[u8]) -> Result<Restore, String> {
         if given.as_ref().map(|(_, bytes)| bytes) == had.as_ref() {
             continue;
         }
+        // Too large for a backup to carry: it stays.
+        let large = |had: &Vec<u8>| had.len() as u64 > backdrop::MOST_PICTURE;
+        if given.is_none() && had.as_ref().is_some_and(large) {
+            continue;
+        }
         let label = if key == "backdrop" {
             tr("Background picture")
         } else {
@@ -750,7 +759,7 @@ pub fn read(root: &Path, bytes: &[u8]) -> Result<Restore, String> {
 /// BACKCORD reads and not too big.
 fn picture(item: &Value) -> Option<Picture> {
     let extension = item.get("type")?.as_str()?.to_ascii_lowercase();
-    backdrop::picture_extension(Path::new(&format!("x.{extension}"))).ok()?;
+    backdrop::background_extension(Path::new(&format!("x.{extension}"))).ok()?;
     let bytes = backdrop::unbase64(item.get("data")?.as_str()?)?;
     (bytes.len() as u64 <= backdrop::MOST_PICTURE).then_some((extension, bytes))
 }

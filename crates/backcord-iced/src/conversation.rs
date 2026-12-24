@@ -94,7 +94,9 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
         .height(Length::Fill)
         .into();
     }
-    if let Some(screen) = crate::browse_channels::view(app.ctx()) {
+    if let Some(screen) =
+        crate::browse_channels::view(app.ctx()).or_else(|| crate::boosts_page::view(app.ctx()))
+    {
         return screen;
     }
     let mut chat = column(crate::forum::post_bar_view(app.ctx()))

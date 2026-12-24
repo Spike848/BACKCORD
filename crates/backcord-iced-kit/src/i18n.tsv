@@ -327,7 +327,7 @@ Display Name Style	Stile del nome visualizzato
 Display role members separately from online members	Mostra i membri dei ruoli separati dai membri online
 Do Not Disturb	Non disturbare
 Done	Fatto
-Drop-down lists and scroll bars draw dark to match.	Gli elenchi a discesa e le barre di scorrimento diventano scuri per abbinarsi.
+Drop-down lists draw dark to match.	Gli elenchi a discesa diventano scuri per abbinarsi.
 Duplicate Role	Duplica ruolo
 View Server As Role	Visualizza server come ruolo
 You are viewing this server as @everyone.	Stai visualizzando questo server come @everyone.
@@ -5497,6 +5497,9 @@ Themes	Temi
 Performance	Performance
 Corner roundness	Arrotondamento degli angoli
 How round the corners of every window, panel and button are: 0 square, 100 as BACKCORD draws them, 200 rounder. Avatars, dots and pills stay round.	Quanto sono arrotondati gli angoli di finestre, pannelli e pulsanti: 0 squadrati, 100 come li disegna BACKCORD, 200 più tondi. Avatar, pallini e pillole restano tondi.
+Your Board is still being saved. Try again in a moment.	La tua bacheca si sta ancora salvando. Riprova tra un momento.
+Pictures and videos	Immagini e video
+A GIF or a video plays forth and back.	Una GIF o un video va avanti e indietro.
 Choose a background	Scegli uno sfondo
 Choose image	Scegli immagine
 Background	Sfondo
@@ -5508,7 +5511,7 @@ Voice pitch (semitones)	Tono della voce (semitoni)
 All Sounds	Tutti i suoni
 Choose an icon	Scegli un'icona
 DIRECT MESSAGES ICON	ICONA DEI MESSAGGI DIRETTI
-The picture at the top left, over your direct messages: any picture, cut square and fitted to its size.	L'immagine in alto a sinistra, sopra i messaggi diretti: qualsiasi immagine, ritagliata quadrata e adattata alla sua misura.
+The picture at the top left, over your direct messages: any picture, GIF or video, cut square and fitted to its size. One that moves plays forth and back.	L'immagine in alto a sinistra, sopra i messaggi diretti: qualsiasi immagine, GIF o video, ritagliata quadrata e adattata alla sua misura. Se si muove, va avanti e indietro.
 Roundness of avatars and icons	Arrotondamento di avatar e icone
 Avatars, server icons, status dots and switches: 0 square, 100 round.	Avatar, icone dei server, pallini di stato e interruttori: 0 squadrati, 100 tondi.
 Panels, cards, buttons and menus: 0 square, 100 as drawn, 200 rounder.	Pannelli, schede, pulsanti e menu: 0 squadrati, 100 come disegnati, 200 più tondi.
@@ -5621,10 +5624,6 @@ Words and numbers on red buttons and counts.	Scritte e numeri sui pulsanti rossi
 Destructive menu items	Voci distruttive dei menu
 The words of Delete, Leave and the like in right-click menus.	Le scritte di Elimina, Esci e simili nei menu del tasto destro.
 Between the window's parts, in menus, and the day lines in the chat.	Tra le parti della finestra, nei menu e le linee dei giorni nella chat.
-Scroll bars	Barre di scorrimento
-The bar you drag to scroll a list.	La barra che trascini per scorrere un elenco.
-Scroll bars under the pointer	Barre di scorrimento sotto il puntatore
-A scroll bar with the pointer over it.	Una barra di scorrimento con il puntatore sopra.
 Colours	Colori
 Shapes and rounding	Forme e arrotondamenti
 How square or round the window's parts are.	Quanto sono squadrate o tonde le parti della finestra.
@@ -12672,3 +12671,39 @@ You need the Timeout Members permission to choose this.	Ti serve il permesso Met
 Late while moving:	In ritardo durante il movimento:
 Minimize	Riduci a icona
 Maximize	Ingrandisci
+Levels	Livelli
+Your server will automatically “level up” once it has enough available Boosts.	Il server sale di livello da solo quando ha abbastanza potenziamenti disponibili.
+Additional Perks	Vantaggi aggiuntivi
+Individual perks that can be unlocked using available Boosts. No level required.	Vantaggi singoli da sbloccare con i potenziamenti disponibili. Non serve un livello.
+100 Emoji Slots	100 slot emoji
+24 Soundboard Slots	24 slot soundboard
+Animated Server Icon	Icona del server animata
+Better Quality Audio	Audio di qualità migliore
+HD Streaming	Streaming in HD
+50MB File Uploads	Caricamento di file da 50 MB
+Custom Role Icons	Icone dei ruoli personalizzate
+Server Banner	Banner del server
+Custom Server Invite Link	Link d'invito personalizzato
+100MB File Uploads	Caricamento di file da 100 MB
+Highest Quality Audio	Audio di qualità massima
+Animated Server Banner	Banner del server animato
+…and more!	…e altro ancora!
+Let your members represent your server everywhere on Discord.	Permetti ai membri di rappresentare il server ovunque su Discord.
+Server Tag Badge Packs	Pacchetti di badge per il tag
+Stand out with special, themed badge packs for your Server Tag.	Distinguiti con pacchetti di badge speciali a tema per il tag del server.
+Enhanced Role Styles	Stili dei ruoli avanzati
+Make certain roles stand out with animated, vibrant gradients.	Fai risaltare alcuni ruoli con sfumature vivaci e animate.
+Game Servers	Server di gioco
+Hosting made easy. Spin up a server for Minecraft, Hytale, and more in seconds.	Hosting facile. Avvia in pochi secondi un server per Minecraft, Hytale e altri giochi.
+Configure	Configura
+Available	Disponibili
+Spent	Usati
+Boost This Server	Potenzia questo server
+Notices	Avvisi
+Nobody has boosted this server yet.	Nessuno ha ancora potenziato questo server.
+How do Boosts work?	Come funzionano i potenziamenti?
+Members of this server can pay to Boost it, and admins use those Boosts to unlock new features.	I membri del server possono pagare per potenziarlo e gli admin usano i potenziamenti per sbloccare nuove funzioni.
+gave 1 boost.	ha dato 1 potenziamento.
+1 boost expired.	1 potenziamento scaduto.
+boost expiring	potenziamento in scadenza
+Couldn't read this server's Boosts: {}	Impossibile leggere i potenziamenti di questo server: {}

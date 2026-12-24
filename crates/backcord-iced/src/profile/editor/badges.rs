@@ -14,7 +14,7 @@ use crate::{
     controls::{self, Kind, action, placed},
     fonts::SEMIBOLD,
     pictures::Icon,
-    style::{rounded, scrollbar},
+    style::rounded,
     widgets::{Pic, scroll_view},
 };
 
@@ -375,14 +375,10 @@ pub(super) fn view<'a>(ctx: crate::ctx::Ctx<'a>, draft: &'a Draft) -> Element<'a
         ),
     ]
     .padding(16);
-    let list = container(
-        scroll_view(container(body).padding([0, 20]))
-            .height(Length::Fill)
-            .style(scrollbar(theme)),
-    )
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .clip(true);
+    let list = container(scroll_view(container(body).padding([0, 20])).height(Length::Fill))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .clip(true);
     let ground = theme.sidebar;
     let card = container(column![
         head,

@@ -35,7 +35,7 @@ use crate::{
     form,
     pictures::Icon,
     popover::{Popover, Side, Width},
-    style::{faded, rounded, scrollbar, seen},
+    style::{faded, rounded, seen},
     sync::Scroll,
     theme::Theme,
     widgets::{
@@ -1039,7 +1039,6 @@ impl<'a> View<'a> {
                 scroll_view(rows)
                     .id(iced::widget::Id::new(BANS_LIST))
                     .on_scroll(|viewport| message(Event::BansScrolled(Scroll::of(viewport))))
-                    .style(scrollbar(theme))
                     .height(Length::Fill),
             )
             .padding(8)
@@ -1417,7 +1416,6 @@ impl<'a> View<'a> {
             let wants = page.older && !fetching && !page.older_failed;
             let ask = wants.then(|| audit(AuditInput::More));
             scroll_view(Wrap::new(rows, NearEnd { ask }))
-                .style(scrollbar(theme))
                 .height(Length::Fill)
                 .into()
         };
@@ -1592,13 +1590,7 @@ impl<'a> View<'a> {
             );
             iced::widget::opaque(
                 container(
-                    column![
-                        field,
-                        scroll_view(rows)
-                            .style(scrollbar(theme))
-                            .height(Length::Shrink)
-                    ]
-                    .spacing(form::TIGHT),
+                    column![field, scroll_view(rows).height(Length::Shrink)].spacing(form::TIGHT),
                 )
                 .padding(8)
                 .max_height(PICKS_TALL)

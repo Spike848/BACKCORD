@@ -23,7 +23,7 @@ use crate::{
     elide::elide,
     fonts::{BOLD, MEDIUM, SEMIBOLD},
     media::{Fit, Shot},
-    style::{rounded, scrollbar},
+    style::rounded,
     theme::Theme,
     widgets::Place,
 };
@@ -620,7 +620,7 @@ impl<'a> View<'a> {
                 ));
             }
             let tall = (members.len() as f32 * ROLE_ROW).min(ROLE_LIST);
-            card = card.push(scroll_view(list).height(tall).style(scrollbar(theme)));
+            card = card.push(scroll_view(list).height(tall));
         }
         // Permissions Viewer: what the role gives.
         if self.cx.layout.prefs.permissions_viewer.unwrap_or(true)

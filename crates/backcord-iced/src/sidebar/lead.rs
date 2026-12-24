@@ -64,10 +64,12 @@ impl BoostGoal {
 }
 
 impl<'a> super::View<'a> {
-    /// The Boost Goal bar, which opens Server Boost.
+    /// The Boost Goal bar, which opens the server's Server Boosts page.
     pub(super) fn goal_row(self, goal: BoostGoal) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
-        let pointed = self.cx.pointed.side.as_deref() == Some(GOAL_ID);
+        // Lit too while its page shows.
+        let pointed =
+            self.cx.pointed.side.as_deref() == Some(GOAL_ID) || self.cx.state.boosts_page.is_some();
         let label = backcord_iced_kit::i18n::tr("Boost Goal");
         let counted = goal.said();
         let said = format!("{label}: {counted}");
@@ -144,6 +146,29 @@ fn fades(dark: bool) -> [Color; 2] {
             Color::from_rgb8(0xf6, 0x9a, 0xd8),
         ]
     }
+}
+
+/// A line `tall` high filled with `ink` as far as `share` over `track`,
+/// which grows from nothing since `opened`, as the bar does.
+pub fn boost_line<'a>(
+    share: f32,
+    opened: Instant,
+    track: Color,
+    ink: Color,
+    tall: f32,
+) -> Element<'a, Message> {
+    let room = iced::widget::Space::new().width(Length::Fill).height(tall);
+    Wrap::new(
+        room,
+        Filling {
+            share,
+            opened,
+            track,
+            line: Color::TRANSPARENT,
+            fades: [ink, ink],
+        },
+    )
+    .into()
 }
 
 /// How long the bar takes to fill now: at once without Phoenix
@@ -425,8 +450,8 @@ mod tests {
         };
         assert!(lead_rows(&bare).is_empty(), "nor a line over the channels");
         let plain = SideHeader {
-            boosts: true,
-            ..bare
+            members: true,
+            ..bare.clone()
         };
         assert!(!lead_rows(&plain).contains(&SideRow::Banner));
         let banner = SideHeader {
@@ -438,6 +463,7 @@ mod tests {
         // The bar, then a line, the rows, and a line before the channels.
         let boosted = SideHeader {
             goal: Some(BoostGoal::of(7)),
+            member_count: Some(1234),
             ..plain
         };
         assert_eq!(
@@ -445,9 +471,20 @@ mod tests {
             [
                 SideRow::Goal(BoostGoal::of(7)),
                 SideRow::LeadLine,
-                SideRow::Boosts,
+                SideRow::Members {
+                    label: "Members: 1,234".into()
+                },
                 SideRow::LeadEnd,
             ]
+        );
+        // With nothing under the bar, its own line is all there is.
+        let bar = SideHeader {
+            goal: Some(BoostGoal::of(7)),
+            ..bare
+        };
+        assert_eq!(
+            lead_rows(&bar),
+            [SideRow::Goal(BoostGoal::of(7)), SideRow::LeadLine]
         );
     }
 
@@ -459,7 +496,6 @@ mod tests {
             channels_roles: true,
             browse: Some(false),
             members: true,
-            boosts: true,
             ..Default::default()
         };
         let keys = |head: &SideHeader| -> Vec<String> {
@@ -472,7 +508,6 @@ mod tests {
                 "events",
                 "channels-roles",
                 "server-members",
-                "server-boosts",
                 "lead-end",
             ]
         );

@@ -36,12 +36,15 @@ use crate::{
     ctx::Ctx,
     fonts::SEMIBOLD,
     pictures::Icon,
-    style::{faded, rounded, scrollbar},
+    style::{faded, rounded},
     sync::{MARGIN, Scroll},
     theme::rgb,
     widgets::{
-        At, Hooks, Inner, Pic, PlateRow, Renderer, Rows, Wrap, motion, press::key_button,
-        scroll_view, skeleton::bone,
+        At, Hooks, Inner, Pic, PlateRow, Renderer, Wrap, motion,
+        press::key_button,
+        scroll_view,
+        skeleton::bone,
+        sorted::{Slots, Sorted},
     },
 };
 
@@ -52,7 +55,7 @@ const RADIUS: f32 = 10.0;
 /// the least.
 const ACROSS: usize = 3;
 const LEAST: f32 = 96.0;
-/// The room the scrollbar keeps beside them, and what a lifted tile takes
+/// The room kept beside them, and what a lifted tile takes
 /// above the first row.
 const BAR: f32 = 8.0;
 const TOP: f32 = 4.0;
@@ -67,6 +70,9 @@ pub struct Shelf {
     of: Option<String>,
     scroll: Option<Scroll>,
     pictures: Vec<String>,
+    /// The place of the item being dragged, which is built wherever the
+    /// list is scrolled.
+    pub lifted: Option<usize>,
 }
 
 impl Shelf {
@@ -108,15 +114,17 @@ impl Grid {
         Self { columns, side }
     }
 
+    fn slots(self) -> Slots {
+        Slots {
+            columns: self.columns,
+            step: Size::new(self.side + GAP, self.side + GAP),
+            tile: Size::new(self.side, self.side),
+            top: TOP,
+        }
+    }
+
     pub fn tile(self, index: usize) -> Rectangle {
-        let step = self.side + GAP;
-        Rectangle::new(
-            Point::new(
-                (index % self.columns) as f32 * step,
-                TOP + (index / self.columns) as f32 * step,
-            ),
-            Size::new(self.side, self.side),
-        )
+        Rectangle::new(self.slots().at(index), Size::new(self.side, self.side))
     }
 
     pub fn height(self, count: usize) -> f32 {
@@ -133,8 +141,52 @@ fn grid(ctx: Ctx<'_>) -> Grid {
     Grid::new(width - super::full::side_width(width) - around - BAR)
 }
 
+/// A wishlist as it shows: this account's own in the order it was dragged
+/// into here (`wishlist_order` in `layout.json`), as no documented route
+/// gives Discord one; what was wished for since comes first, as Discord
+/// lists it.
+fn arranged<'a>(ctx: Ctx<'a>, person: &str, items: &'a [WishlistItem]) -> Vec<&'a WishlistItem> {
+    let mut items: Vec<&WishlistItem> = items.iter().collect();
+    let own = ctx.state.discord_user.as_deref() == Some(person);
+    let Some(order) = ctx.layout.wishlist_order.get(person).filter(|_| own) else {
+        return items;
+    };
+    let places: std::collections::HashMap<&str, usize> = order
+        .iter()
+        .enumerate()
+        .map(|(place, sku)| (sku.as_str(), place + 1))
+        .collect();
+    items.sort_by_key(|item| places.get(item.product.sku.as_str()).copied().unwrap_or(0));
+    items
+}
+
+/// The items shown, by SKU, in their order.
+#[cfg(test)]
+pub fn skus(ctx: Ctx<'_>) -> Vec<String> {
+    listed(ctx)
+        .map(|(_, items)| items.iter().map(|item| item.product.sku.clone()).collect())
+        .unwrap_or_default()
+}
+
+/// Puts this account's own item at `from` at `to`, and keeps the order.
+pub fn reorder(app: &mut App, from: usize, to: usize) {
+    app.pointed.wishlist.lifted = None;
+    let ctx = app.ctx();
+    let (person, mut order): (String, Vec<String>) = match listed(ctx) {
+        Some((person, items)) if ctx.state.discord_user.as_deref() == Some(person) => {
+            let items = items.iter().map(|item| item.product.sku.clone());
+            (person.to_owned(), items.collect())
+        }
+        _ => return,
+    };
+    crate::widgets::sorted::moved(&mut order, from, to);
+    app.layout.wishlist_order.insert(person, order);
+    let orders = &app.layout.wishlist_order;
+    crate::layout::store(app.client.root(), "wishlist_order", orders);
+}
+
 /// The wishlist on screen, with whose it is.
-fn listed(ctx: Ctx<'_>) -> Option<(&str, &[WishlistItem])> {
+fn listed(ctx: Ctx<'_>) -> Option<(&str, Vec<&WishlistItem>)> {
     let shown = ctx
         .profiles
         .shown
@@ -144,7 +196,9 @@ fn listed(ctx: Ctx<'_>) -> Option<(&str, &[WishlistItem])> {
         || super::bump::standing(ctx, shown, ctx.profiles.revealed.as_ref()).is_some();
     let profile = shown.look.profile();
     match &profile.wishlist {
-        Wishlist::Loaded(items) if !hidden => Some((profile.id.as_str(), items.as_slice())),
+        Wishlist::Loaded(items) if !hidden => {
+            Some((profile.id.as_str(), arranged(ctx, &profile.id, items)))
+        }
         _ => None,
     }
 }
@@ -247,6 +301,7 @@ pub fn follow(app: &mut App) -> Task<Message> {
             ));
         }
         shelf.scroll = None;
+        shelf.lifted = None;
         shelf.of = of;
     }
     if shelf.pictures != pictures {
@@ -349,36 +404,52 @@ pub(super) fn page<'a>(ctx: Ctx<'a>, shown: &'a Shown, inks: &Inks) -> Element<'
                 .color(inks.ink3),
         );
     }
+    let items = arranged(ctx, &profile.id, items);
     let grid = grid(ctx);
     let total = grid.height(items.len());
     let scroll = ctx
         .pointed
         .wishlist
         .place(&profile.id, total, ctx.look.window.height);
-    let mut rows = Rows::new(total);
-    for (index, item) in items.iter().enumerate() {
+    let carried = ctx.pointed.wishlist.lifted;
+    let mut rows = Sorted::new(grid.slots(), items.len());
+    // On one's own, the items drag into another order.
+    if ctx.state.discord_user.as_deref() == Some(profile.id.as_str()) {
+        rows = rows
+            .on_move(items.len(), |from, to| {
+                Message::Profile(Event::WishMoved(from, to))
+            })
+            .on_lift(|place| Message::Profile(Event::WishLifted(place)));
+    }
+    for (index, item) in items.into_iter().enumerate() {
         let at = grid.tile(index);
-        if at.y + at.height < scroll.offset - MARGIN
+        if carried == Some(index) {
+            // Built wherever its place is.
+        } else if at.y + at.height < scroll.offset - MARGIN
             || at.y > scroll.offset + scroll.height + MARGIN
         {
             continue;
         }
-        rows.place(
-            crate::app::key(&format!("{index}:{}", item.product.sku)),
-            at,
+        rows.push(
+            crate::app::key(&item.product.sku),
+            index,
             tile(ctx, item, grid.side, inks, look.own),
         );
     }
-    page.push(crate::widgets::Settle::new(
+    let rows = container(rows).padding(Padding::ZERO.bottom(GAP));
+    let list = crate::widgets::Settle::new(
         scroll_view(rows)
             .id(iced::widget::Id::new(LIST))
             .on_scroll(|viewport| Message::Profile(Event::WishlistScrolled(viewport)))
-            .height(Length::Fill)
-            .style(scrollbar(theme)),
+            .height(Length::Fill),
         |message| match message {
             Message::Profile(Event::WishlistScrolled(viewport)) => Some(viewport),
             _ => None,
         },
+    );
+    page.push(backcord_iced_kit::widgets::marquee::edge_scroll(
+        list,
+        carried.is_some(),
     ))
     .into()
 }

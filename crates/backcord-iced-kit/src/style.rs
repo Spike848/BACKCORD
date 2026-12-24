@@ -4,8 +4,6 @@
 
 use iced::{Background, Border, Color, border, widget::container};
 
-use crate::theme::Theme;
-
 /// What is drawn in the same colour whatever the theme:
 /// Discord's grey for a member list's headings, its wash for a member row
 /// under the pointer (`#97979f1f`) or whose card is open (`#97979f33`),
@@ -336,13 +334,5 @@ pub fn hover_bar_shadow() -> iced::Shadow {
         color: Color::from_rgba8(0, 0, 0, 0x59 as f32 / 255.0),
         offset: iced::Vector::new(0.0, 2.0),
         blur_radius: 10.0,
-    }
-}
-
-/// A list's scroll bar's inks, the theme's: at rest and under the pointer.
-pub fn scrollbar(theme: &Theme) -> crate::widgets::Scroller {
-    crate::widgets::Scroller {
-        rest: theme.scrollbar,
-        pointed: theme.scrollbar_hover,
     }
 }

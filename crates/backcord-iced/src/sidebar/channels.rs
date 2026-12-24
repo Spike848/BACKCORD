@@ -16,7 +16,7 @@ use crate::{
     pictures::Icon,
     style::{corners, faded, rounded},
     widgets::{
-        Drags, RightPress, Rows,
+        Drags, Passing, RightPress, Rows,
         press::{Listed, Press, Role, press},
     },
 };
@@ -206,26 +206,11 @@ impl<'a> super::View<'a> {
                 Message::Side(Event::Browse),
                 false,
             ),
-            SideRow::Members => self.link_row(
-                (
-                    "screen:server-members",
-                    Icon::Users,
-                    backcord_iced_kit::i18n::tr("Members"),
-                ),
+            SideRow::Members { label } => self.link_row(
+                ("screen:server-members", Icon::Users, label.as_str()),
                 false,
                 "",
                 Message::Side(Event::Members),
-                false,
-            ),
-            SideRow::Boosts => self.link_row(
-                (
-                    "screen:server-boosts",
-                    Icon::Gem,
-                    backcord_iced_kit::i18n::tr("Server Boosts"),
-                ),
-                false,
-                "",
-                Message::Side(Event::Boosts),
                 false,
             ),
             SideRow::Pinned | SideRow::Suggested => container(
@@ -295,9 +280,8 @@ impl<'a> super::View<'a> {
             }
             None => inset.into(),
         };
-        // Where someone dragged from a voice channel would drop, or DMs
-        // dragged would land: outlined in the drop line's green; a DM picked
-        // with Ctrl, in the accent.
+        // Where someone dragged from a voice channel would drop: outlined in
+        // the drop line's green; a DM picked with Ctrl, in the accent.
         // DMs on the DM home, and any conversation in the Favorites.
         let favorites =
             self.cx.state.navigation == backcord_core::application::Navigation::Favorites;
@@ -311,12 +295,6 @@ impl<'a> super::View<'a> {
         };
         let outline = match row {
             SideRow::Room(room) if self.s.move_aimed(&room.id) => Some(theme.live),
-            _ if dm_target
-                .as_ref()
-                .is_some_and(|target| self.s.dm_aimed(target)) =>
-            {
-                Some(theme.live)
-            }
             SideRow::Room(room) if self.s.dm_picked.contains(&room.id) => Some(theme.accent),
             _ => None,
         };
@@ -831,7 +809,7 @@ impl<'a> super::View<'a> {
             .s
             .unfold
             .playing()
-            .and_then(|moves| Some((moves.start, moves.people(&room.id)?)));
+            .and_then(|moves| Some((moves, moves.people(&room.id)?)));
         if room.people.is_empty() && moving.is_none() {
             return line;
         }
@@ -865,7 +843,7 @@ impl<'a> super::View<'a> {
             self.s.viewport().range(listed.len(), PERSON, top)
         };
         let keys: Vec<u64> = listed.iter().map(|(_, person)| key(&person.id)).collect();
-        let ways = moving.map(|(start, moved)| (start, moved.ways(&keys)));
+        let ways = moving.map(|(moves, moved)| (moves, moved.ways(&keys)));
         let glides = ways.as_ref().map(|(_, (glides, _))| glides);
         self.s.unfold.drew(&room.id, &keys, glides);
         let mut people = Rows::new(listed.len() as f32 * PERSON);
@@ -875,19 +853,29 @@ impl<'a> super::View<'a> {
             let face = self.voice_person(&room.id, person, live);
             match glides {
                 Some(glides) => {
-                    let glide = glides.get(&id).copied().unwrap_or_default();
+                    let mut glide = glides.get(&id).copied().unwrap_or_default();
+                    // Drawn over the list, on their way from another.
+                    if moving.is_some_and(|(moves, _)| moves.awaits(&room.id, &person.id)) {
+                        glide.passing = Passing::Awaited;
+                    }
                     people.push_gliding(id, top, PERSON, glide, face);
                 }
+                // Gone from a channel that went with them: drawn on the way.
+                None if self
+                    .s
+                    .unfold
+                    .playing()
+                    .is_some_and(|moves| moves.flown(&room.id, &person.id)) => {}
                 None => people.push(id, top, PERSON, face),
             }
         }
-        // Those who left, fading as the others close over their place.
-        if let Some((start, (_, leaving))) = &ways {
+        // Those who left, shrinking as the others close over their place.
+        if let Some((moves, (_, leaving))) = &ways {
             for &(person, top, glide) in leaving {
                 let face = self.voice_person(&room.id, person, None);
                 people.push_gliding(key(&person.id), top, PERSON, glide, face);
             }
-            people = people.since(*start);
+            people = people.since(moves.start).lasting(moves.lasts).popping();
         }
         let people = container(people).padding(Padding {
             left: 32.0,
@@ -899,6 +887,9 @@ impl<'a> super::View<'a> {
 
     /// Where the people under `room`'s row start in the list.
     fn people_top(self, room: &Room) -> f32 {
+        if let Some(top) = self.s.unfold.playing().and_then(|moves| moves.leaves(room)) {
+            return top + room.people_offset();
+        }
         let above: f32 = self
             .s
             .rows
@@ -906,7 +897,7 @@ impl<'a> super::View<'a> {
             .take_while(|row| !matches!(row, SideRow::Room(at) if std::ptr::eq(&**at, room)))
             .map(SideRow::height)
             .sum();
-        above + room.row_height() + room.lines_height() + GAP
+        above + room.people_offset()
     }
 
     /// A voice channel's status, as Discord's list shows it: one line with

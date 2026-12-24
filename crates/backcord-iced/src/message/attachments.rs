@@ -889,7 +889,7 @@ fn file_preview<'a>(
                 backcord_iced_kit::i18n::t(format!("{total} pages"))
             };
             return column![
-                iced::widget::scrollable(shown).height(520.0),
+                crate::widgets::scroll_view(shown).height(520.0),
                 text(note).size(12).color(theme.muted),
             ]
             .spacing(6)
@@ -921,8 +921,8 @@ fn file_preview<'a>(
     let mut body = column![
         iced::widget::scrollable(container(code).padding(8))
             .direction(iced::widget::scrollable::Direction::Both {
-                vertical: Default::default(),
-                horizontal: Default::default(),
+                vertical: crate::widgets::no_bar(),
+                horizontal: crate::widgets::no_bar(),
             })
             .height((lines.min(PREVIEW_ROWS) as f32 * 18.0 + 16.0 + 10.0).min(296.0))
     ];

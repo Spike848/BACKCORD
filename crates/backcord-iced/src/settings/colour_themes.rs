@@ -495,7 +495,6 @@ impl<'a> Page<'a> {
             bottom: SIDE,
             ..iced::Padding::ZERO
         }))
-        .style(crate::style::scrollbar(theme))
         .height(Length::Fill);
         let panel = container(row![
             bar(edge, 1, Length::Fill),

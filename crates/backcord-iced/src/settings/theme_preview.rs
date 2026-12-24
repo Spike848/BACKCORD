@@ -395,7 +395,8 @@ fn text_colours<'a>(t: &Theme) -> Element<'a, Message> {
 /// them: the servers' side wider when it's what changes.
 fn lists<'a>(ctx: Ctx<'a>, t: &Theme, servers: bool) -> Element<'a, Message> {
     let prefs = &ctx.layout.prefs;
-    let home: Element<'a, Message> =
+    let moving = ctx.backdrop.moving_icon(ICON, ctx.plays);
+    let home: Element<'a, Message> = moving.unwrap_or_else(|| {
         match crate::rail::home_face(prefs, ctx.themes.chosen_id(), crate::rail::TILE as u32) {
             Some(handle) => image(handle).width(ICON).height(ICON).into(),
             None => container(ctx.look.glyph(Icon::Logo, 16, t.on_accent))
@@ -405,7 +406,8 @@ fn lists<'a>(ctx: Ctx<'a>, t: &Theme, servers: bool) -> Element<'a, Message> {
                     move |_| crate::style::rounded(accent, ICON / 2.0)
                 })
                 .into(),
-        };
+        }
+    });
     let server = |letter: &'a str, lit: bool| -> Element<'a, Message> {
         let colour = if lit { t.accent } else { t.raised };
         let letter_ink = if lit { t.on_accent } else { t.text };
@@ -995,7 +997,7 @@ fn danger<'a>(t: &Theme) -> Element<'a, Message> {
 }
 
 /// The window small: the server list, the channel list and the chat with
-/// the lines between them and the scroll bars, at rest and pointed at;
+/// the lines between them;
 /// over the custom background as the window draws it, and with its own
 /// corners when they're what changes.
 fn window<'a>(ctx: Ctx<'a>, t: &Theme, corners: Option<f32>) -> Element<'a, Message> {
@@ -1014,7 +1016,6 @@ fn window<'a>(ctx: Ctx<'a>, t: &Theme, corners: Option<f32>) -> Element<'a, Mess
         }
         list.into()
     };
-    let thumb = |colour: Color| blob(4.0, 40.0, colour, 2.0);
     let window = row![
         container(column![face(24.0, t.accent, None), face(24.0, t.raised, None)].spacing(8))
             .padding(8)
@@ -1022,23 +1023,15 @@ fn window<'a>(ctx: Ctx<'a>, t: &Theme, corners: Option<f32>) -> Element<'a, Mess
             .height(Length::Fill)
             .style(move |_| crate::style::fill(rail)),
         blob(1.0, HEIGHT, t.line, 0.0),
-        container(row![
-            lines(7, 70.0, t.muted),
-            column![Space::new().height(12), thumb(t.scrollbar)]
-        ])
-        .width(96)
-        .height(Length::Fill)
-        .style(move |_| crate::style::fill(sidebar)),
+        container(lines(7, 70.0, t.muted))
+            .width(96)
+            .height(Length::Fill)
+            .style(move |_| crate::style::fill(sidebar)),
         blob(1.0, HEIGHT, t.line, 0.0),
-        container(row![
-            lines(7, 130.0, t.text),
-            Space::new().width(Length::Fill),
-            column![Space::new().height(50), thumb(t.scrollbar_hover)]
-        ])
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .padding(iced::Padding::ZERO.right(3))
-        .style(move |_| crate::style::fill(chat)),
+        container(lines(7, 130.0, t.text))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(move |_| crate::style::fill(chat)),
     ]
     .height(HEIGHT);
     let mut layers = stack![];

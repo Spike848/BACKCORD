@@ -24,7 +24,7 @@ use crate::{
     fonts::{BOLD, SEMIBOLD},
     media::Shot,
     pictures::Icon,
-    style::{outlined, rounded, scrollbar},
+    style::{outlined, rounded},
     widgets::scroll_view,
 };
 
@@ -144,8 +144,7 @@ pub fn screen(ctx: Ctx<'_>) -> Element<'_, Message> {
             scroll_view(container(body).padding(16).width(Length::Fill))
                 .id(PAGE)
                 .on_scroll(Message::AppDirectoryScrolled)
-                .height(Length::Fill)
-                .style(scrollbar(theme)),
+                .height(Length::Fill),
             |message| match message {
                 Message::AppDirectoryScrolled(viewport) => Some(viewport),
                 _ => None,

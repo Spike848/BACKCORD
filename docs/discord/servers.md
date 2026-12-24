@@ -609,6 +609,21 @@ the last reached it reads "31 Boosts", full. Discord's client can show a
 goal over 14 that the owner chose; no documented field carries it, so
 BACKCORD doesn't.
 
+The pill opens the server's Server Boosts page
+(`backcord-discord/src/boosts.rs`, `application/boosts.rs`), read as it opens
+and again when the count or level changes. `GET
+/guilds/{id}/premium/subscriptions?include_ended=true` gives who gave each
+boost, when (its snowflake) and when it ended or will (`ends_at`), for
+Recent Activity's latest 100 lines, named and coloured as the server's
+members. `GET /guilds/{id}/powerups` gives what boosts are spent on, whose
+`sku.powerup_metadata.boost_price` add up to Spent; when one doesn't say, the
+levels' (2, 5, 7), the Server Tag's and Enhanced Role Styles' (3 each) known
+prices count instead, and with a perk whose price varies Spent and Available
+show a dash. `GET /guilds/{id}`'s `features` say what's unlocked: `GUILD_TAGS`,
+`GUILD_TAGS_BADGE_PACK_…`, `ENHANCED_ROLE_COLORS`, `GAME_SERVERS`. Unlocking a
+perk stays on Discord: no documentation lists the SKUs it takes. Discord's
+explainer video and its cards' art aren't shown; BACKCORD draws its own.
+
 Under the header, in a server with events, or one where this account may
 create them (Create Events, or Administrator; Manage Events alone isn't
 enough in Discord's client, and a plain member sees no row), a row reads

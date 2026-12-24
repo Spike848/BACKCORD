@@ -602,8 +602,8 @@ pub fn view<'a>(shown: Option<&'a Shown>, ctx: Ctx<'a>) -> Option<Element<'a, Me
         scrollable(container(rows).width(across))
             .id(LINES)
             .direction(scrollable::Direction::Both {
-                vertical: Default::default(),
-                horizontal: Default::default(),
+                vertical: crate::widgets::no_bar(),
+                horizontal: crate::widgets::no_bar(),
             })
             .on_scroll(|viewport| message(Event::Scrolled(viewport.absolute_offset().y)))
             .width(Length::Fill)

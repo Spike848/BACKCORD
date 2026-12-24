@@ -22,7 +22,6 @@ use crate::{
     fonts::{BOLD, MEDIUM, SEMIBOLD},
     form,
     pictures::Icon,
-    style::scrollbar,
     widgets::{
         RightPress,
         press::{Role, key_button, press},
@@ -288,7 +287,6 @@ impl<'a> View<'a> {
                         .spacing(6)
                         .wrap(),
                 )
-                .style(scrollbar(theme))
                 .width(Length::Fill),
             )
             .max_height(CHIPS)
@@ -312,11 +310,7 @@ impl<'a> View<'a> {
         ]
         .push(chips)
         .push(form::heading(theme, tr("Members").to_uppercase()))
-        .push(
-            scroll_view(list)
-                .style(scrollbar(theme))
-                .height(Length::Fill),
-        )
+        .push(scroll_view(list).height(Length::Fill))
         .push(
             row![
                 Space::new().width(Length::Fill),

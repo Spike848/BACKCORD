@@ -333,6 +333,52 @@ fn who_leaves_a_voice_channel_goes_on_their_way_out() {
     crate::widgets::motion::set_phoenix(false);
 }
 
+/// Someone who goes from a voice channel to another flies there, rather
+/// than leave the one and come in the other.
+#[test]
+fn who_changes_voice_channel_flies_there() {
+    let (mut app, _folder) = preview();
+    crate::widgets::motion::set_phoenix(true);
+    change(&mut app, |state| {
+        let lounge = state.rooms.iter().find(|room| room.id == "lounge");
+        let mut other = (**lounge.expect("Lounge")).clone();
+        other.id = "den".into();
+        other.name = "Den".into();
+        state.rooms.push(Arc::new(other));
+        let mut servers = state.servers.iter_mut();
+        let server = servers.find(|server| server.id == "friends");
+        Arc::make_mut(server.expect("the server"))
+            .channels
+            .push("den".into());
+    });
+    let people = |app: &mut App, rooms: [(&str, &[&str]); 2]| {
+        change(app, |state| {
+            for (id, people) in rooms {
+                let room = state.rooms.iter_mut().find(|room| room.id == id);
+                Arc::make_mut(room.expect("a voice channel")).people = people
+                    .iter()
+                    .map(|id| backcord_core::chat::VoicePerson {
+                        id: (*id).into(),
+                        name: format!("Guest {id}"),
+                        ..Default::default()
+                    })
+                    .collect();
+            }
+        });
+        let _ = app.view();
+    };
+    people(&mut app, [("lounge", &["1", "2"]), ("den", &[])]);
+    people(&mut app, [("lounge", &["1"]), ("den", &["2"])]);
+    let unfold = &app.sidebar.unfold;
+    assert_eq!(unfold.flew(), [("2".to_owned(), "den".to_owned())]);
+    assert!(unfold.left("lounge").is_empty(), "drawn once");
+    // Back at once, and someone new: only the one flies.
+    people(&mut app, [("lounge", &["1", "2", "3"]), ("den", &[])]);
+    let unfold = &app.sidebar.unfold;
+    assert_eq!(unfold.flew(), [("2".to_owned(), "lounge".to_owned())]);
+    crate::widgets::motion::set_phoenix(false);
+}
+
 #[test]
 fn a_category_folds_with_its_channels_on_their_way_out() {
     let (mut app, _folder) = preview();

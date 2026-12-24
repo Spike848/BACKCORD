@@ -160,6 +160,8 @@ pub struct Call {
     /// A DM's chat beside its call over the whole screen; a voice
     /// channel's is the core's `voice_chat`.
     pub theatre_chat: bool,
+    /// Since when the chat is beside the call, which it slides in from.
+    pub chat_since: std::cell::Cell<Option<std::time::Instant>>,
     /// How far the stage is scrolled, and the tile the pointer is on, by its
     /// place.
     pub scrolled: f32,
@@ -254,6 +256,10 @@ pub struct Call {
     /// Whether that window was maximized as it went full screen, to be
     /// maximized again on leaving.
     pub screen_maximized: bool,
+    /// Since when the call full screen comes in, and since when what's
+    /// under it comes back.
+    pub screen_since: std::cell::Cell<Option<std::time::Instant>>,
+    pub screen_back: std::cell::Cell<Option<std::time::Instant>>,
     /// Whose face is held on room mode's square, by Discord user id.
     pub room_drag: Option<String>,
     /// When the pointer last moved over the call full screen, whose
@@ -1402,6 +1408,25 @@ pub fn toggle_on_join(app: &mut App, deafen: bool) {
     play(app, sound);
 }
 
+/// When what the screen shows next starts coming in: once the desktop has
+/// changed the window's size, unless it keeps it, so that isn't seen.
+fn softly(kept: bool) -> std::time::Instant {
+    let waits = if kept { 0 } else { 90 };
+    crate::widgets::motion::moment() + std::time::Duration::from_millis(waits)
+}
+
+/// The call full screen, which grows softly over the whole screen and
+/// fades as it goes.
+pub fn over_screen<'a>(
+    app: &'a App,
+    screen: impl Into<iced::Element<'a, Message>>,
+) -> iced::Element<'a, Message> {
+    use crate::widgets::{come, ghost};
+    let since = Some(&app.call.screen_since);
+    let screen = come::enters(screen, since, come::How::Grow(0.95));
+    ghost::leaves(screen, "call-screen", 0, 0, ghost::Leave::Fade)
+}
+
 /// The large tile full screen takes the whole screen: the window goes
 /// full screen as it shows and back as it goes, by whichever path (the
 /// button, a double click, Escape, the tile or the call gone). A window
@@ -1424,6 +1449,7 @@ pub fn fit_screen(app: &mut App) -> Task<Message> {
         (_, Some(id)) => {
             let already = app.shell.full_screen;
             app.call.screen = Some((id, already));
+            app.call.screen_since.set(Some(softly(already)));
             // Over the taskbar: kept on top while it has the keys (see
             // `App::shell_event`), so the taskbar can't draw into it.
             let on_top = window::set_level(id, window::Level::AlwaysOnTop);
@@ -1442,6 +1468,7 @@ pub fn fit_screen(app: &mut App) -> Task<Message> {
         }
         (Some((made, already)), None) => {
             app.call.screen = None;
+            app.call.screen_back.set(Some(softly(already)));
             let maximized = std::mem::take(&mut app.call.screen_maximized);
             if window != Some(made) {
                 return Task::none();

@@ -5253,6 +5253,32 @@ impl Discord {
         ))
     }
 
+    /// A server's boosts: who gave them, and how many are spent. Without
+    /// the perks' prices, those Discord's page gives count.
+    pub async fn guild_boosts(&self, guild: &str) -> Result<crate::boosts::GuildBoosts> {
+        let (given, perks, settings) = tokio::join!(
+            self.api.guild_boosts(guild),
+            self.api.guild_powerups(guild),
+            self.guild_settings(guild)
+        );
+        let settings = settings?;
+        let spent = perks
+            .ok()
+            .and_then(|perks| crate::boosts::spent(&perks))
+            .filter(|spent| *spent > 0)
+            .or_else(|| crate::boosts::spent_on(settings.premium_tier, &settings.features));
+        let (given, refused) = match given {
+            Ok(given) => (crate::boosts::boosts(&given), None),
+            Err(error) => (Vec::new(), Some(error.to_string())),
+        };
+        Ok(crate::boosts::GuildBoosts {
+            given,
+            refused,
+            features: settings.features,
+            spent,
+        })
+    }
+
     /// Puts the boost `slot` on the server `guild`, moving it from the
     /// one it boosted.
     pub async fn apply_boost(&self, guild: &str, slot: &str) -> Result<()> {

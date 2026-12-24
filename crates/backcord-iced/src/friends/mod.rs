@@ -25,7 +25,7 @@ use crate::{
     people::StatusInk,
     people::{Person, voice_spots},
     pictures::{Face, Icon},
-    style::{rounded, scrollbar},
+    style::rounded,
     sync::Scroll,
     theme::rgb,
     widgets::{RightPress, Rows},
@@ -919,8 +919,7 @@ fn friends_list<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let search = row![search, customize]
         .spacing(8)
         .align_y(Alignment::Center);
-    // Discord's list runs to the Active Now divider, so its scroll bar
-    // sits there; the field, note and heading keep 16 px off it themselves.
+    // Discord's list runs to the Active Now divider; the field, note and heading keep 16 px off it themselves.
     let mut page = column![].spacing(8).padding(Padding {
         top: 16.0,
         left: 24.0,
@@ -980,8 +979,7 @@ fn friends_list<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         scroll_view(rows)
             .id(iced::widget::Id::new(LIST))
             .on_scroll(|viewport| Message::Friends(Event::Scrolled(viewport)))
-            .height(Length::Fill)
-            .style(scrollbar(theme)),
+            .height(Length::Fill),
         |message| match message {
             Message::Friends(Event::Scrolled(viewport)) => Some(viewport),
             _ => None,
@@ -1280,7 +1278,6 @@ fn add_friend_page<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     // It scrolls where the suggestions are longer than the window.
     scroll_view(page.width(Length::Fill))
         .height(Length::Fill)
-        .style(scrollbar(theme))
         .into()
 }
 

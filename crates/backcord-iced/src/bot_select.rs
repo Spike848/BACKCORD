@@ -20,7 +20,6 @@ use crate::{
     fonts::MEDIUM,
     pictures::Icon,
     popover::{Popover, Side, Width},
-    style::scrollbar,
     widgets::press::{Role, press},
 };
 
@@ -174,7 +173,7 @@ pub fn dropdown<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             .align_y(Alignment::Center),
         );
     }
-    panel = panel.push(scroll_view(list).style(scrollbar(theme)));
+    panel = panel.push(scroll_view(list));
     let (raised, edge) = (theme.raised, theme.edge);
     iced::widget::opaque(
         container(panel)

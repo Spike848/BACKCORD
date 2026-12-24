@@ -17,7 +17,7 @@ use crate::{
     controls,
     fonts::{BOLD, MEDIUM},
     pictures::Icon,
-    style::{rounded, scrollbar},
+    style::rounded,
 };
 
 use super::Event;
@@ -238,10 +238,7 @@ pub fn requests_screen<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             }
         }
     }
-    scroll_view(list)
-        .height(Length::Fill)
-        .style(scrollbar(ctx.look.theme))
-        .into()
+    scroll_view(list).height(Length::Fill).into()
 }
 
 /// Someone waiting for an answer: their friend request, answered here, and

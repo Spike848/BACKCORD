@@ -180,3 +180,49 @@ fn a_dms_menu_pins_it_over_the_folders_and_starts_one() {
     assert!(app.client.state().dm_folders.is_empty());
     assert!(app.layout.dm_folders.is_empty());
 }
+
+/// A DM carried says what its row's middle is over; let go on another, both
+/// go in a new folder that pops in, and one folded takes its own back.
+#[test]
+fn a_dm_carried_onto_another_makes_a_folder_that_moves_as_the_rails() {
+    use crate::{app::key, sidebar::target_at, widgets::motion::set_phoenix};
+    let (mut app, _folder, dms) = dm_home();
+    let _ = app.sync();
+    set_phoenix(true);
+    let middle = |app: &App, id: &str| {
+        let mut top = 0.0;
+        for row in &app.sidebar.rows {
+            if row.key() == id {
+                return top + row.height() / 2.0;
+            }
+            top += row.height();
+        }
+        panic!("{id} is listed");
+    };
+    let held = [dms[0].clone()];
+    let over = |app: &App, id: &str| target_at(&app.sidebar.rows, &held, middle(app, id));
+    assert_eq!(over(&app, &dms[1]), Some(DmTarget::Room(dms[1].clone())));
+    assert_eq!(over(&app, &dms[0]), None, "its own place");
+    let _ = app.update(Message::Arrange(Drag::TakeDm(dms[0].clone())));
+    let onto = DmTarget::Room(dms[1].clone());
+    let _ = app.update(Message::Arrange(Drag::OntoDm(onto.clone(), true)));
+    assert!(app.sidebar.dm_aimed(&onto));
+    // The preview has the workspace to draw.
+    change(&mut app, |state| state.preview = true);
+    assert!(shows(&app, "Friday crew"), "drawn while it's carried");
+    change(&mut app, |state| state.preview = false);
+    let _ = app.update(Message::Arrange(Drag::Drop));
+    let made = app.client.state().dm_folders[0].id.clone();
+    let (came, went) = app.sidebar.dms.changed();
+    assert_eq!((came, went.len()), (vec![key(&made)], 0));
+    // Escape leaves everything as it was.
+    let _ = app.update(Message::Arrange(Drag::TakeDm(dms[2].clone())));
+    let _ = app.update(Message::Arrange(Drag::OntoDm(onto, true)));
+    let _ = app.update(Message::Arrange(Drag::Cancel));
+    assert!(app.sidebar.dm_moving.is_none());
+    assert_eq!(app.client.state().dm_folders[0].rooms.len(), 2);
+    let _ = app.update(Message::Side(Event::ToggleFolder(made)));
+    let (_, went) = app.sidebar.dms.changed();
+    set_phoenix(false);
+    assert!(!went.is_empty(), "they go into it");
+}

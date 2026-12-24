@@ -452,16 +452,13 @@ pub fn leaving_view<'a>(
         lookalike,
         // A long address scrolls, rather than push the buttons out of the
         // window.
-        container(
-            crate::widgets::scroll_view(
-                text(link)
-                    .size(14)
-                    .color(theme.secondary)
-                    .wrapping(text::Wrapping::Glyph)
-                    .width(Length::Fill),
-            )
-            .style(crate::style::scrollbar(theme)),
-        )
+        container(crate::widgets::scroll_view(
+            text(link)
+                .size(14)
+                .color(theme.secondary)
+                .wrapping(text::Wrapping::Glyph)
+                .width(Length::Fill),
+        ),)
         .padding([8, 10])
         .max_height(160)
         .width(Length::Fill)

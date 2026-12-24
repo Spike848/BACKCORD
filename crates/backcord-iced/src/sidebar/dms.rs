@@ -250,6 +250,22 @@ impl<'a> super::View<'a> {
         if !room.badge.is_empty() {
             face = face.push(count_pill(theme, &room.badge, ROW_COUNT, None));
         }
+        // Those picked along with it while it's carried.
+        if let Some(more) = self
+            .s
+            .dm_moving
+            .as_ref()
+            .filter(|moving| moving.held == room.id)
+            .map(|moving| moving.rooms.len() - 1)
+            .filter(|more| *more > 0)
+        {
+            face = face.push(
+                text(format!("+{more}"))
+                    .size(14)
+                    .font(BOLD)
+                    .color(theme.text),
+            );
+        }
         // A click is its `Drags`' (`folders::dm_drags`), which a drag isn't.
         let select = None;
         let Some((url, palette)) = &room.nameplate else {

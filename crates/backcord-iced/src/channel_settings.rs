@@ -46,7 +46,7 @@ use crate::{
     },
     sheet::{Nav, sheet},
     slot::{Closes, Slot, Why},
-    style::{rounded, scrollbar},
+    style::rounded,
 };
 
 /// How long Copy Webhook URL says it copied.
@@ -558,11 +558,9 @@ impl<'a> View<'a> {
             )
         }))
         .width(Length::Fill);
-        parts = parts.push(invite_headings(theme)).push(
-            scroll_view(list)
-                .style(scrollbar(theme))
-                .height(Length::Fill),
-        );
+        parts = parts
+            .push(invite_headings(theme))
+            .push(scroll_view(list).height(Length::Fill));
         parts.into()
     }
 
@@ -1232,10 +1230,7 @@ impl<'a> View<'a> {
         let list: Element<'a, Message> = if low {
             list.into()
         } else {
-            scroll_view(list)
-                .style(scrollbar(theme))
-                .height(Length::Fill)
-                .into()
+            scroll_view(list).height(Length::Fill).into()
         };
         let mut right = column![list].spacing(form::TIGHT).width(Length::Fill);
         if !everyone {
@@ -1303,10 +1298,7 @@ impl<'a> View<'a> {
         let rows: Element<'a, Message> = if self.low() {
             rows.into()
         } else {
-            scroll_view(rows)
-                .style(scrollbar(theme))
-                .height(Length::Fill)
-                .into()
+            scroll_view(rows).height(Length::Fill).into()
         };
         column![head, rows].spacing(4)
     }
@@ -1581,9 +1573,7 @@ impl<'a> View<'a> {
             .size(14)
             .padding([10.9, 12.0])
             .on_input(|text| input(ChannelInput::FindMembers(text))),
-            scroll_view(list)
-                .style(scrollbar(theme))
-                .height(Length::Fill),
+            scroll_view(list).height(Length::Fill),
             row![
                 Space::new().width(Length::Fill),
                 action(

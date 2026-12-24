@@ -250,7 +250,6 @@ fn welcome_panel(app: &App) -> Element<'_, Message> {
         .padding([8, 16])
         .spacing(6),
     )
-    .style(crate::style::scrollbar(theme))
     .height(Length::Fill);
     container(page)
         .height(AUDIENCE)
@@ -633,9 +632,8 @@ pub fn audience_row(app: &App) -> Option<Element<'_, Message>> {
         container(
             column![
                 head,
-                scrollable(list).direction(scrollable::Direction::Horizontal(
-                    scrollable::Scrollbar::new().width(4).scroller_width(4),
-                )),
+                scrollable(list)
+                    .direction(scrollable::Direction::Horizontal(crate::widgets::no_bar(),)),
             ]
             .spacing(6),
         )

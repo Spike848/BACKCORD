@@ -133,7 +133,6 @@ use crate::{
     form,
     pictures::Icon,
     slot::{Closes, Why},
-    style::scrollbar,
     theme::Theme,
 };
 
@@ -2381,7 +2380,6 @@ impl<'a> Page<'a> {
                 .center_x(Length::Fill),
         )
         .id(iced::widget::Id::new(PAGE))
-        .style(scrollbar(theme))
         .height(Length::Fill);
         // Settings Theme's gradient behind the card, its grounds over it.
         let themed = crate::mq10::settings_ground(self.cx);
@@ -2574,16 +2572,12 @@ impl<'a> Page<'a> {
             // A group folds under its name with a click; a search shows
             // every group's sections that match, with no names.
             let key = nav_key(group);
+            let at = crate::app::key(&key);
             let folded = query.is_empty() && folded_groups.contains(&key);
             if query.is_empty() {
-                let chevron = if folded {
-                    Icon::ChevronRight
-                } else {
-                    Icon::ChevronDown
-                };
                 let name = button(
                     row![
-                        self.cx.look.glyph(chevron, 12, theme.muted),
+                        self.cx.look.chevron(!folded, 12, theme.muted),
                         crate::elide::elide(backcord_iced_kit::i18n::tr(group))
                             .size(12)
                             .color(theme.muted),
@@ -2608,11 +2602,9 @@ impl<'a> Page<'a> {
                         .align_y(Alignment::Center),
                 );
             }
-            if folded {
-                continue;
-            }
+            let mut rows = column![];
             if index == 0 {
-                entries = entries.push(self.account_rows(&query));
+                rows = rows.push(self.account_rows(&query));
             }
             for &section in *sections {
                 // Account's own are under its row.
@@ -2623,12 +2615,14 @@ impl<'a> Page<'a> {
                     continue;
                 }
                 found += 1;
-                entries = entries.push(self.nav_row(section, settings.section() == section));
+                rows = rows.push(self.nav_row(section, settings.section() == section));
                 let leaves = self.found_rows(section);
                 if !leaves.is_empty() {
-                    entries = entries.push(crate::sheet::nav_leaves(theme, leaves));
+                    rows = rows.push(crate::sheet::nav_leaves(theme, leaves));
                 }
             }
+            // They go in and out of sight under the name.
+            entries = entries.push(crate::widgets::unroll::fold(rows, !folded, at));
         }
         if found == 0 && !query.is_empty() && self.account_found(&query).is_empty() {
             entries = entries.push(
@@ -2658,7 +2652,6 @@ impl<'a> Page<'a> {
             bottom: 16.0,
             ..iced::Padding::ZERO
         }))
-        .style(scrollbar(theme))
         .height(Length::Fill);
         let mut nav = column![head, search, list];
         if let Some(notice) = self.update_notice() {
@@ -2780,28 +2773,28 @@ impl<'a> Page<'a> {
             ACCOUNT_PAGES.contains(&shown),
             NAV_ROW,
             Message::Settings(Event::FoldAccount),
-        )]
-        .spacing(2);
-        if open {
-            let leaves = pages
-                .into_iter()
-                .flat_map(|page| {
-                    let mut rows = vec![crate::sheet::nav_leaf(
-                        look,
-                        page.title(),
-                        shown == page,
-                        NAV_LEAF,
-                        Message::Settings(Event::Open(page)),
-                    )];
-                    let found = self.found_rows(page);
-                    if !found.is_empty() {
-                        rows.push(crate::sheet::nav_leaves(look.theme, found));
-                    }
-                    rows
-                })
-                .collect();
-            rows = rows.push(crate::sheet::nav_leaves(look.theme, leaves));
-        }
+        )];
+        let leaves = pages
+            .into_iter()
+            .flat_map(|page| {
+                let mut rows = vec![crate::sheet::nav_leaf(
+                    look,
+                    page.title(),
+                    shown == page,
+                    NAV_LEAF,
+                    Message::Settings(Event::Open(page)),
+                )];
+                let found = self.found_rows(page);
+                if !found.is_empty() {
+                    rows.push(crate::sheet::nav_leaves(look.theme, found));
+                }
+                rows
+            })
+            .collect();
+        let leaves = container(crate::sheet::nav_leaves(look.theme, leaves))
+            .padding(iced::Padding::ZERO.top(2.0));
+        let at = crate::app::key("account");
+        rows = rows.push(crate::widgets::unroll::fold(leaves, open, at));
         rows.into()
     }
 

@@ -31,7 +31,7 @@ use crate::{
     form,
     pictures::Icon,
     popover::{Popover, Side},
-    style::{corners, rounded, scrollbar},
+    style::{corners, rounded},
     sync::MARGIN,
     timeline::{ASIDE, Edge, Marks, RowLook},
     widgets::{Found, Rows, Watch},
@@ -1082,8 +1082,7 @@ fn aside_list<'a>(ctx: crate::ctx::Ctx<'a>, aside: &'a Aside) -> Element<'a, Mes
         .id(LIST)
         .on_scroll(|viewport| Message::Thread(Event::Scrolled(viewport)))
         .width(Length::Fill)
-        .height(Length::Fill)
-        .style(scrollbar(theme));
+        .height(Length::Fill);
     // As the timeline's: a report builds the view again only when it
     // matters.
     let list = crate::widgets::Settle::with(
@@ -1250,9 +1249,7 @@ fn new_thread_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>>
     .view(ctx);
     let body: Element<'a, Message> = column![
         panel_head(ctx, head),
-        scroll_view(fields)
-            .height(Length::Fill)
-            .style(scrollbar(theme)),
+        scroll_view(fields).height(Length::Fill),
         composer,
     ]
     .into();

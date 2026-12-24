@@ -24,8 +24,8 @@ use crate::{
         full::{self, cover, widget_card},
         look::Inks,
     },
-    style::{rounded, scrollbar},
-    widgets::scroll_view,
+    style::rounded,
+    widgets::{scroll_view, sorted::Sorted},
 };
 
 use super::{Editor, message};
@@ -42,7 +42,6 @@ const TYPED: std::time::Duration = std::time::Duration::from_millis(400);
 const COVER: Size = Size::new(72.0, 96.0);
 const FAVORITE: Size = Size::new(96.0, 128.0);
 const ROW_COVER: Size = Size::new(36.0, 48.0);
-const COVERS_IN_ROW: usize = 4;
 
 /// What's done on the board.
 #[derive(Clone, Debug)]
@@ -59,6 +58,8 @@ pub enum Event {
     /// Enter in the search: the first game found.
     First,
     Remove(BoardList, String),
+    /// One let go at another place in its list.
+    Move(BoardList, String, usize),
     Comment(String),
     /// A game's tags show under its list to change, or go.
     Tags(BoardList, String),
@@ -172,6 +173,9 @@ pub(super) fn update(editor: &mut Editor, event: Event, cx: &mut Cx<'_>) -> Task
         }
         Event::Remove(list, game) => {
             cx.dispatch(Action::EditBoard(BoardEdit::Remove { list, game }));
+        }
+        Event::Move(list, game, to) => {
+            cx.dispatch(Action::EditBoard(BoardEdit::Move { list, game, to }));
         }
         Event::Comment(comment) => {
             cx.dispatch(Action::EditBoard(BoardEdit::Comment(comment)));
@@ -396,8 +400,10 @@ fn list_card<'a>(
                 let face = removable(ctx, editor, list, game, COVER, inks, enabled);
                 // Its tags, where Discord shows them.
                 let face = if enabled && list.detailed() {
-                    iced::widget::mouse_area(face)
-                        .interaction(iced::mouse::Interaction::Pointer)
+                    // Pressed and let go on it: a drag isn't a click.
+                    iced::widget::button(face)
+                        .padding(0)
+                        .style(|_, _| iced::widget::button::Style::default())
                         .on_press(message(super::Event::Board(Event::Tags(
                             list,
                             game.id.clone(),
@@ -417,15 +423,19 @@ fn list_card<'a>(
         if enabled && games.len() < list.most() {
             tiles.push(add_tile(ctx, list, COVER, inks));
         }
-        let mut rows = column![].spacing(8);
-        let mut line = row![].spacing(8);
-        for (index, tile) in tiles.into_iter().enumerate() {
-            if index > 0 && index % COVERS_IN_ROW == 0 {
-                rows = rows.push(std::mem::replace(&mut line, row![].spacing(8)));
-            }
-            line = line.push(tile);
+        let mut covers = Sorted::new(full::COVERS, tiles.len());
+        if enabled {
+            covers = covers.on_move(games.len(), move |from, to| {
+                games.get(from).map_or(Message::Nothing, |game| {
+                    message(super::Event::Board(Event::Move(list, game.id.clone(), to)))
+                })
+            });
         }
-        card = card.push(rows.push(line));
+        for (index, tile) in tiles.into_iter().enumerate() {
+            let id = games.get(index).map_or("add", |game| game.id.as_str());
+            covers.push(crate::app::key(id), index, tile);
+        }
+        card = card.push(covers);
         if list.detailed() && !games.is_empty() {
             card = card.push(
                 text(backcord_iced_kit::i18n::tr(
@@ -469,7 +479,7 @@ pub(in crate::profile) fn cards<'a>(
         .iter()
         .filter(|widget| BoardList::of(widget).is_none())
     {
-        page = page.push(widget_card(ctx, &editor.shown, inks, widget));
+        page = page.push(widget_card(ctx, &editor.shown, inks, widget, false));
     }
     page
 }
@@ -598,9 +608,7 @@ pub(super) fn view<'a>(
                 .font(SEMIBOLD)
                 .color(theme.text),
             search,
-            scroll_view(rows)
-                .height(Length::Fill)
-                .style(scrollbar(theme)),
+            scroll_view(rows).height(Length::Fill),
             foot,
         ]
         .spacing(12)

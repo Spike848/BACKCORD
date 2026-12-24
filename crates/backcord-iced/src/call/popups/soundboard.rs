@@ -215,7 +215,6 @@ pub(crate) fn sound_board<'a>(
         // It scrolls with no bar showing.
         scroll_view(rows)
             .id(iced::widget::Id::new(BOARD_LIST))
-            .barless()
             .height(if listed > room {
                 Length::Fixed(room)
             } else {
@@ -1161,15 +1160,11 @@ fn rail<'a>(
         let on = shown.as_ref() == Some(&key);
         column = column.push(entry(face, label, on, Some(key)));
     }
-    container(
-        scroll_view(column.padding([12, 0]))
-            .barless()
-            .height(Length::Fixed(SOUNDBOARD_TALLEST - 20.0)),
-    )
-    .width(BOARD_RAIL)
-    .height(Length::Shrink)
-    .align_x(Alignment::Center)
-    .into()
+    container(scroll_view(column.padding([12, 0])).height(Length::Fixed(SOUNDBOARD_TALLEST - 20.0)))
+        .width(BOARD_RAIL)
+        .height(Length::Shrink)
+        .align_x(Alignment::Center)
+        .into()
 }
 
 /// The soundboard's top right: Upload a Sound, where this account may add

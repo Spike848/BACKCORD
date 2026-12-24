@@ -21,13 +21,13 @@ use crate::{
     form,
     pictures::Icon,
     popover::{Popover, Side, Width},
-    style::{corners, rounded, scrollbar},
+    style::{corners, rounded},
     widgets::{Hover, Pic},
 };
 
 use super::{
-    AVATAR, BIO, CONNECTIONS, Editor, Event, NAME, PRONOUNS, Pop, SHOP, Text, heading, hover_edit,
-    item, message,
+    AVATAR, BIO, CONNECTIONS, Editor, Event, NAME, PRONOUNS, Pop, Text, heading, hover_edit, item,
+    message,
 };
 
 /// The card's middle: the banner and avatar, then each text, then the
@@ -119,9 +119,8 @@ pub(super) fn editor_middle<'a>(
     if let Some(error) = &core.error {
         body = body.push(form::error(theme, backcord_iced_kit::i18n::t(error)));
     }
-    let scroll = scroll_view(column![editor_top(ctx, editor, core, inks, pad), body])
-        .height(Length::Fill)
-        .style(scrollbar(theme));
+    let scroll =
+        scroll_view(column![editor_top(ctx, editor, core, inks, pad), body]).height(Length::Fill);
     // A click on the card that nothing on it takes ends the editing and
     // closes the banner colour's box.
     let scroll: Element<'a, Message> = if editor.editing.is_some() || editor.colour_open {
@@ -671,7 +670,7 @@ pub(super) fn own_actions<'a>(
         square(
             Icon::Shop,
             backcord_iced_kit::i18n::tr("Shop"),
-            Message::Link(SHOP.into(), Point::ORIGIN)
+            message(Event::Shop(None))
         ),
         more,
     ]
@@ -871,7 +870,7 @@ pub(super) fn editor_bio<'a>(
             bio = bio.push(container(count).width(Length::Fill).align_x(Alignment::End));
         }
         if main {
-            // The body's right padding is 8 px for its scrollbar; the box
+            // The body's right padding is 8 px; the box
             // keeps its left's 32.
             bio = bio.padding(Padding::ZERO.right(24));
         }

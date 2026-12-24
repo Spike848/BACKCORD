@@ -295,6 +295,7 @@ impl Application {
     /// Puts the open server's tag, as Discord has it, on this account's
     /// profile: once, until Discord answers.
     pub(super) fn adopt_server_tag(&mut self) -> Vec<Effect> {
+        let board = self.board_move.is_some();
         let preview = self.state.preview;
         let Some(settings) = self.state.server_settings.as_mut() else {
             return vec![];
@@ -309,6 +310,10 @@ impl Application {
             return vec![];
         }
         page.adopt_error = None;
+        if board {
+            page.adopt_error = Some(crate::application::own_people::BOARD_BUSY.to_owned());
+            return vec![];
+        }
         if preview {
             page.adopt_error = Some(PREVIEW.to_owned());
             return vec![];

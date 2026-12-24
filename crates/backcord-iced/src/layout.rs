@@ -125,6 +125,8 @@ pub struct Layout {
     pub mention_filters: MentionFilters,
     /// The DM list's folders, in order.
     pub dm_folders: Vec<backcord_core::application::DmFolder>,
+    /// Each account's wishlist in the order it was dragged into, by SKU.
+    pub wishlist_order: std::collections::BTreeMap<String, Vec<String>>,
     /// The friends list's order, sections folded and friend groups; see
     /// [`crate::friends::sections`].
     pub friends_list: crate::friends::sections::FriendsList,
@@ -396,6 +398,8 @@ pub struct Prefs {
     /// `message_display_compact`; else Default.
     pub compact: bool,
     pub boost_gems: Option<bool>,
+    /// Server Boosts' "How do Boosts work?" was put away.
+    pub boost_help_hidden: Option<bool>,
     pub reply_ping: Option<bool>,
     pub strip_tracking: Option<bool>,
     pub share_typing: Option<bool>,

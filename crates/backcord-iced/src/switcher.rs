@@ -27,7 +27,7 @@ use crate::{
     fonts::{BOLD, MEDIUM, SEMIBOLD},
     form,
     pictures::Icon,
-    style::{rounded, scrollbar},
+    style::rounded,
 };
 
 /// The fields, for focus.
@@ -877,7 +877,7 @@ impl<'a> View<'a> {
         let mut body = column![field].spacing(12).padding(16);
         let mut list = column![];
         // Only the rows in view, and a few either side, are made: the rest
-        // keep their room as space, so scrolling and the scrollbar are as
+        // keep their room as space, so scrolling is as
         // with all of them, and no picture is asked for a row out of view.
         let height = list_height(self.cx.look.window.height);
         let total: f32 = places
@@ -951,8 +951,7 @@ impl<'a> View<'a> {
             scroll_view(list.padding(Padding::ZERO.right(12)))
                 .id(LIST)
                 .on_scroll(|viewport| message(Event::Scrolled(viewport.absolute_offset().y)))
-                .height(height)
-                .style(scrollbar(theme)),
+                .height(height),
         );
         body = body.push(
             text(backcord_iced_kit::i18n::tr(if commands {
@@ -1228,9 +1227,7 @@ impl<'a> View<'a> {
         let mut body = column![
             head,
             field,
-            scroll_view(list.padding(Padding::ZERO.right(12)))
-                .height(height)
-                .style(scrollbar(theme)),
+            scroll_view(list.padding(Padding::ZERO.right(12))).height(height),
         ]
         .spacing(12)
         .padding(20);
@@ -1411,8 +1408,8 @@ impl<'a> View<'a> {
                 theme,
                 &DURATIONS.map(backcord_iced_kit::i18n::tr),
                 draft.duration.min(POLL_HOURS.len() - 1),
-                // The dialog's width inside its padding and the scrollbar's
-                // room.
+                // The dialog's width inside its padding and the room
+                // at its right.
                 500.0_f32.min(self.cx.look.window.width - 48.0) - 40.0 - 12.0,
                 move |index| edit(PollEdit::Duration(index)),
             ));
@@ -1488,8 +1485,7 @@ impl<'a> View<'a> {
                 right: 12.0,
                 ..Padding::ZERO
             }))
-            .height(Length::Shrink)
-            .style(scrollbar(theme)),
+            .height(Length::Shrink),
             foot,
         ]
         .padding(20);

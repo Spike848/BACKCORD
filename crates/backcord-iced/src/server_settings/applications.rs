@@ -203,7 +203,6 @@ impl<'a> View<'a> {
                 )
                 .padding([4, 8]),
             )
-            .style(crate::style::scrollbar(theme))
             .height(Length::Fill)
             .into()
         };
@@ -388,14 +387,9 @@ impl<'a> View<'a> {
             );
         }
         card = card.push(self.applicant_account(request));
-        people::card(
-            theme,
-            scroll_view(card)
-                .style(crate::style::scrollbar(theme))
-                .height(Length::Fill),
-        )
-        .height(Length::Fill)
-        .into()
+        people::card(theme, scroll_view(card).height(Length::Fill))
+            .height(Length::Fill)
+            .into()
     }
 
     /// Approve and Reject, each its mark over its word.

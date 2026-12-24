@@ -18,7 +18,6 @@ use crate::{
     field::{self, Draft, Field},
     fonts::{BOLD, SEMIBOLD},
     pictures::Icon,
-    style::scrollbar,
     sync::MARGIN,
     theme::Theme,
     widgets::Rows,
@@ -384,7 +383,7 @@ pub fn rail<'a>(
         );
     }
     // It scrolls when its sections outgrow it, with no bar.
-    container(scroll_view(rail).barless())
+    container(scroll_view(rail))
         .width(RAIL)
         .height(Length::Fill)
         .style(move |_| crate::style::fill(panel))
@@ -486,15 +485,14 @@ pub fn ring<'a>(radius: f32, theme: &Theme) -> Element<'a, Message> {
 }
 
 /// The grid's scrollable, reporting where it's scrolled to.
-pub fn grid<'a>(rows: Rows<'a, Message>, theme: &Theme) -> Element<'a, Message> {
+pub fn grid<'a>(rows: Rows<'a, Message>) -> Element<'a, Message> {
     // Tiles that only pass under the pointer say nothing.
     crate::widgets::Settle::with(
         scroll_view(rows)
             .id(Id::new(GRID))
             .on_scroll(|viewport| Message::Picker(Event::Scrolled(viewport)))
             .width(Length::Fill)
-            .height(Length::Fill)
-            .style(scrollbar(theme)),
+            .height(Length::Fill),
         |message| match message {
             Message::Picker(Event::Scrolled(viewport)) => Some(viewport),
             _ => None,

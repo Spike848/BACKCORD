@@ -18,7 +18,7 @@ use crate::{
     elide::elide,
     fonts::{BOLD, SEMIBOLD},
     pictures::Icon,
-    style::{corners, hex, rounded, scrollbar},
+    style::{corners, hex, rounded},
     widgets::{Pic, PlateRow},
 };
 
@@ -378,9 +378,7 @@ pub(super) fn customize<'a>(
                 let line = theme.line;
                 move |_| rounded(line, 0)
             }),
-        scroll_view(list)
-            .height(Length::Fill)
-            .style(scrollbar(theme)),
+        scroll_view(list).height(Length::Fill),
     ];
     if !core.nitro() && super::editor_card_height(ctx, editor, true) >= super::OFFER_LEAST {
         side = side.push(nitro_offer(ctx, core));

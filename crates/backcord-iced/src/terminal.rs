@@ -205,8 +205,7 @@ pub fn tree(state: &AppState, rows: Vec<SideRow>) -> (Vec<SideRow>, HashMap<Stri
                     | SideRow::LeadLine
                     | SideRow::LeadSpace
                     | SideRow::LeadEnd
-                    | SideRow::Members
-                    | SideRow::Boosts
+                    | SideRow::Members { .. }
                     | SideRow::DmHeading
                     | SideRow::Pinned
                     | SideRow::PinnedEnd

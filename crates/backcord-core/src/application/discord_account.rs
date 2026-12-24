@@ -1188,6 +1188,7 @@ impl Application {
         effects.extend(self.follow_game());
         effects.extend(watched);
         self.refresh_browse();
+        effects.extend(self.refresh_boosts());
         effects.extend(self.follow_server_settings());
         effects.extend(self.follow_channel_settings());
         effects.extend(self.mark_discord_read());
@@ -1408,6 +1409,7 @@ impl Application {
         self.state.server_settings = None;
         self.state.channel_settings = None;
         self.state.browse = None;
+        self.state.boosts_page = None;
         self.state.mfa.clear();
         self.state.linked = Linked::default();
         self.state.family = Family::default();

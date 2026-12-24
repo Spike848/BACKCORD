@@ -24,7 +24,6 @@ use crate::{
     fonts::{BOLD, MEDIUM},
     message::emoji_shortcode,
     pictures::Icon,
-    style::scrollbar,
     sync::Scroll,
     widgets::Pic,
 };
@@ -200,10 +199,7 @@ impl<'a> View<'a> {
         }
         let side = if window.poll { 220.0 } else { 98.0 };
         let pills = row![
-            scroll_view(pills)
-                .width(side - 1.0)
-                .height(Length::Fill)
-                .style(scrollbar(theme)),
+            scroll_view(pills).width(side - 1.0).height(Length::Fill),
             bar(theme.line, 1, Length::Fill),
         ];
         // Who reacted with the chosen one.
@@ -305,8 +301,7 @@ impl<'a> View<'a> {
             .id(iced::widget::Id::new(PEOPLE))
             .width(Length::Fill)
             .height(Length::Fill)
-            .on_scroll(|viewport| Message::Reactions(Event::Scrolled(Scroll::of(viewport))))
-            .style(scrollbar(theme));
+            .on_scroll(|viewport| Message::Reactions(Event::Scrolled(Scroll::of(viewport))));
         let body = column![
             head,
             bar(theme.line, Length::Fill, 1),

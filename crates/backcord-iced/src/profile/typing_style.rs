@@ -500,9 +500,7 @@ pub(super) fn typing_style_view<'a>(
             "Pick an option that shows after your name instead of \"is typing...\".",
         )))
         .push(words);
-    let body = crate::widgets::scroll_view(body.padding(24))
-        .height(Length::Fill)
-        .style(crate::style::scrollbar(theme));
+    let body = crate::widgets::scroll_view(body.padding(24)).height(Length::Fill);
     let foot = row![
         action(
             theme,

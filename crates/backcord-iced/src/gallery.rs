@@ -4,7 +4,7 @@
 
 use iced::{
     Element, Length, Size, Task,
-    widget::{button, column, row, scrollable, text},
+    widget::{button, column, row, text},
 };
 
 use crate::{
@@ -108,7 +108,9 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
         .color(theme.muted)
         .into()
     } else {
-        scrollable(grid).height(Length::Fixed(440.0)).into()
+        crate::widgets::scroll_view(grid)
+            .height(Length::Fixed(440.0))
+            .into()
     };
     Some(crate::dialog::dialog(
         theme,

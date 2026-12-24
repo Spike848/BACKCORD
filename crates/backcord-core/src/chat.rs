@@ -5885,6 +5885,11 @@ pub enum DiscordCommand {
     ServerGuide {
         server: String,
     },
+    /// A server's boosts, for its Server Boosts page; [`Event::ServerBoosts`]
+    /// follows, again once Discord names those who gave them.
+    ServerBoosts {
+        server: String,
+    },
     /// Mark one of a Server Guide's tasks done, by its channel's Discord
     /// id; nothing follows.
     GuideTaskDone {
@@ -6618,6 +6623,43 @@ pub enum LinkedAnswer {
         id: String,
         result: Result<(), String>,
     },
+}
+
+/// A server's boosts, as its Server Boosts page shows them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerBoosts {
+    /// How many are spent on its level and perks, when that's known.
+    pub spent: Option<u32>,
+    /// Discord's features of it, which say what's unlocked.
+    pub features: Vec<String>,
+    /// Those ending first, then what happened, the latest first.
+    pub activity: Vec<BoostEvent>,
+    /// Why Recent Activity didn't come, when the rest did.
+    pub refused: Option<String>,
+    /// When it was read, in Unix milliseconds: an older one arriving late
+    /// doesn't take its place.
+    pub read: u64,
+}
+
+/// A line of Server Boosts' Recent Activity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoostEvent {
+    /// Whose boost, by Discord id, their name, and its role's colours.
+    pub user: String,
+    pub name: String,
+    pub color: Option<u32>,
+    pub gradient: Option<(u32, Option<u32>)>,
+    pub what: BoostWhat,
+    /// When, in Unix seconds.
+    pub at: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoostWhat {
+    Gave,
+    Expired,
+    /// It ends then.
+    Expiring,
 }
 
 /// One of the account's Server Boosts, as Server Boost shows it.
@@ -8632,6 +8674,11 @@ pub enum Event {
     ApplicationWithdrawn {
         server: String,
         result: Result<(), String>,
+    },
+    /// A server's boosts, or why they didn't come.
+    ServerBoosts {
+        server: String,
+        result: Result<ServerBoosts, String>,
     },
     /// A server's Server Guide, none when it has none.
     ServerGuide {

@@ -113,8 +113,10 @@ mod select;
 mod settle;
 pub mod skeleton;
 mod smooth;
+pub mod sorted;
 pub mod tile_motion;
-mod turn;
+pub mod turn;
+pub mod unroll;
 mod zoom;
 
 pub use self::{

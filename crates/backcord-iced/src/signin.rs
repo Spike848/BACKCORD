@@ -22,7 +22,7 @@ use crate::{
     ctx::{Ctx, Cx},
     fonts::BOLD,
     pictures::Icon,
-    style::{card_shadow, fill, rounded, scrollbar},
+    style::{card_shadow, fill, rounded},
     theme::Theme,
     widgets::Pic,
 };
@@ -910,7 +910,6 @@ fn screen<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
             .center_x(Length::Fill)
             .center_y(Length::Fixed((cx.look.window.height - 64.0).max(0.0))),
     )
-    .style(scrollbar(theme))
     .height(Length::Fill);
     let wordmark = container(
         text(backcord_iced_kit::i18n::tr("BACKCORD"))
@@ -1064,7 +1063,6 @@ fn backcord_view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         .width(Length::Fill)
         .center_x(Length::Fill),
     )
-    .style(scrollbar(theme))
     .height(Length::Fill);
     let top = container(
         row![

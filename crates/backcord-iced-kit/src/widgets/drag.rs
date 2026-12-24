@@ -486,6 +486,12 @@ impl<'a, M: Clone> Wrap<'a, Drags<'a, M>, M> {
         self
     }
 
+    /// A drag it doesn't follow itself is on: it takes no click.
+    pub fn busy(mut self, busy: bool) -> Self {
+        self.hooks.tracking = busy;
+        self
+    }
+
     pub fn tracking(mut self, tracking: bool, over: impl Fn(bool) -> M + 'a) -> Self {
         self.hooks.tracking = tracking;
         self.hooks.over = Some(Box::new(over));

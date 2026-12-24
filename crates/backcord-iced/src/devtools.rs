@@ -953,9 +953,7 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
     let mut body = scrollable(container(page).padding(iced::Padding::ZERO.right(12)))
         .width(Length::Fill)
         .height(Length::Fill)
-        .direction(scrollable::Direction::Vertical(
-            scrollable::Scrollbar::new().width(4).scroller_width(4),
-        ));
+        .direction(scrollable::Direction::Vertical(crate::widgets::no_bar()));
     if !matches!(shown, Tab::Stores | Tab::Playground) {
         body = body.anchor_bottom();
     }

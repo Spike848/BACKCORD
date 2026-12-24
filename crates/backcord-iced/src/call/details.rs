@@ -778,13 +778,10 @@ fn debug_card<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     .padding([5, 8])
     .width(Length::Fill)
     .on_input(|filter| Message::Call(Event::Link(LinkEvent::Filter(filter))));
-    // Room on the right for the scrollbar, so it doesn't lie over the page.
     let body = scrollable(container(page).padding(iced::Padding::ZERO.right(12)))
         .width(Length::Fill)
         .height(Length::Shrink)
-        .direction(scrollable::Direction::Vertical(
-            scrollable::Scrollbar::new().width(4).scroller_width(4),
-        ));
+        .direction(scrollable::Direction::Vertical(crate::widgets::no_bar()));
     let card = column![
         header,
         search,
@@ -1746,7 +1743,7 @@ fn peers<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             .font(BOLD)
             .color(theme.text),
         detail_note(tr(PEERS_NOTE).to_owned(), theme.secondary),
-        container(scrollable(list)).max_height(PEERS_HEIGHT),
+        container(crate::widgets::scroll_view(list)).max_height(PEERS_HEIGHT),
     ]
     .spacing(10)
     .into()

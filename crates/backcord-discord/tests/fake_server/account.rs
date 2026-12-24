@@ -1423,6 +1423,13 @@ async fn moves_and_cancels_boosts_and_makes_gift_links() {
     let moved = discord.boost_slots().await.unwrap();
     assert_eq!(moved[1].guild.as_deref(), Some(SERVER));
 
+    // Everyone's on the server, those ended too, and what they pay for.
+    let boosts = discord.guild_boosts(SERVER).await.unwrap();
+    assert_eq!(boosts.given.len(), 40);
+    assert_eq!(boosts.given.iter().filter(|one| one.ended).count(), 9);
+    assert!(boosts.given[0].ends.is_some() && boosts.given[0].name.is_some());
+    assert_eq!(boosts.spent, Some(5));
+
     let gifts = discord.gifts().await.unwrap();
     assert_eq!(gifts.len(), 2, "a month of Nitro and a year of it");
     assert_eq!(gifts[0].name.as_deref(), Some("Nitro"));

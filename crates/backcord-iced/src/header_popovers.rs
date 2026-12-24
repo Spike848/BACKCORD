@@ -27,7 +27,7 @@ use crate::{
     found::Found,
     markdown::{self, Body},
     pictures::{Face, Icon},
-    style::{hex, raised_shadow, scrollbar},
+    style::{hex, raised_shadow},
     theme::rgb,
 };
 
@@ -842,9 +842,7 @@ impl<'a> View<'a> {
                     list = list
                         .push(self.foot(backcord_iced_kit::i18n::tr("Show more"), Event::MorePins));
                 }
-                scroll_view(list)
-                    .style(scrollbar(self.cx.look.theme))
-                    .into()
+                scroll_view(list).into()
             }
         };
         self.frame(
@@ -875,8 +873,7 @@ impl<'a> View<'a> {
             ink: theme.text,
         };
         let body =
-            scroll_view(container(self.cx.body_view(&topic.body, usize::MAX, 0, look)).padding(16))
-                .style(scrollbar(theme));
+            scroll_view(container(self.cx.body_view(&topic.body, usize::MAX, 0, look)).padding(16));
         let name = self.name;
         let panel = self.frame(
             false,
@@ -1020,7 +1017,6 @@ impl<'a> View<'a> {
                         viewport.content_bounds().height,
                     ))
                 })
-                .style(scrollbar(theme))
                 .into()
         };
         self.frame(true, Icon::Thread, heading.into(), None, create, body)
@@ -1252,9 +1248,7 @@ impl<'a> View<'a> {
         }
         let mut body = column![
             field,
-            scroll_view(list.padding(Padding::ZERO.right(12)))
-                .height(Length::Fill)
-                .style(scrollbar(theme)),
+            scroll_view(list.padding(Padding::ZERO.right(12))).height(Length::Fill),
         ]
         .spacing(8)
         .padding(12);

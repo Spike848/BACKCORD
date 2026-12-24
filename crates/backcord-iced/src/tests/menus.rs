@@ -586,7 +586,7 @@ fn a_servers_top_shows_its_boost_goal_and_events_as_discords_does() {
         .dispatch(Action::Navigate(Navigation::Server(SERVER.into())));
     let _ = app.sync();
     assert!(shows(&app, "Boost Goal") && shows(&app, "7/14 Boosts"));
-    assert!(shows(&app, "1 Event") && shows(&app, "Server Boosts"));
+    assert!(shows(&app, "1 Event") && !shows(&app, "Server Boosts"));
     interact(&mut app, |ui| {
         ui.click("1 Event").expect("the events row");
     });
@@ -780,9 +780,10 @@ fn a_servers_top_lists_what_this_account_may_open() {
         (app, folder)
     };
     let (plain, _plain_folder) = open(0, false, false);
-    assert_eq!(lead(&plain), ["lead-space", "server-boosts"]);
+    let bare = &plain.sidebar.rows;
+    assert!(!bare.contains(&crate::sidebar::SideRow::LeadEnd), "nothing");
     let (community, _community_folder) = open(0, true, false);
-    assert_eq!(lead(&community), ["lead-space", "browse", "server-boosts"]);
+    assert_eq!(lead(&community), ["lead-space", "browse"]);
     let (mut full, _full_folder) = open(
         permission::BAN_MEMBERS | permission::CREATE_EVENTS,
         true,
@@ -790,17 +791,11 @@ fn a_servers_top_lists_what_this_account_may_open() {
     );
     assert_eq!(
         lead(&full),
-        [
-            "lead-space",
-            "events",
-            "channels-roles",
-            "server-members",
-            "server-boosts"
-        ]
+        ["lead-space", "events", "channels-roles", "server-members"]
     );
     // The keys reach them as they do the channels.
     let keyed = super::keyed(&full);
-    assert!(keyed.iter().any(|(words, ..)| words == "Server Boosts"));
+    assert!(keyed.iter().any(|(words, ..)| words.starts_with("Members")));
     // Members opens on its page of the server's settings.
     let _ = full.update(Message::Side(crate::sidebar::Event::Members));
     let settings = full.client.state().server_settings.as_ref();
@@ -845,11 +840,16 @@ fn a_narrow_sidebar_keeps_its_tops_labels_on_one_line() {
 }
 
 #[test]
-fn the_boost_goal_opens_server_boost_and_the_preview_has_none() {
-    let (mut app, _folder) = discord_server(0, |server, _| {
+fn the_boost_goal_opens_the_servers_boosts_and_the_preview_has_none() {
+    use backcord_core::chat::{BoostEvent, BoostWhat, Event, ServerBoosts, SettingsSection};
+    let (mut app, _folder) = discord_server(ready::permission::MANAGE_GUILD, |server, _| {
         server.boost_bar = true;
         server.boosts = 31;
+        server.premium_tier = 3;
+        server.guild_tags = true;
     });
+    app.shell.frame = iced::Size::new(1600.0, 2400.0);
+    crate::window_bar::fit_window(&mut app);
     app.client
         .dispatch(Action::Navigate(Navigation::Server(SERVER.into())));
     let _ = app.sync();
@@ -857,12 +857,68 @@ fn the_boost_goal_opens_server_boost_and_the_preview_has_none() {
     interact(&mut app, |ui| {
         ui.click("Boost Goal").expect("the bar");
     });
+    let page = |app: &App| app.client.state().boosts_page.clone();
+    assert!(page(&app).is_some_and(|page| page.loading));
+    assert!(shows(&app, "Levels") && shows(&app, "Loading..."));
+    let line = |name: &str, what| BoostEvent {
+        user: "7".into(),
+        name: name.into(),
+        color: None,
+        gradient: None,
+        what,
+        at: 1_797_000_000,
+    };
+    app.client.apply(Event::ServerBoosts {
+        server: SERVER.into(),
+        result: Ok(ServerBoosts {
+            refused: None,
+            read: 0,
+            spent: Some(20),
+            features: vec!["GUILD_TAGS".into()],
+            activity: vec![
+                line("Ann", BoostWhat::Gave),
+                line("Ben", BoostWhat::Expired),
+            ],
+        }),
+    });
+    let _ = app.sync();
+    for words in [
+        "Level 3",
+        "Game Servers",
+        "11",
+        "20",
+        "31",
+        "Boost This Server",
+        "How do Boosts work?",
+        "Ann",
+        "gave 1 boost.",
+        "1 boost expired.",
+    ] {
+        assert!(shows(&app, words), "{words}");
+    }
+    let boosts = |event| Message::Boosts(event);
+    let _ = app.update(boosts(crate::boosts_page::Event::PutAway));
+    assert!(!shows(&app, "How do Boosts work?"), "put away");
+    // A perk's page of the server's settings, then the account's boosts.
+    let _ = app.update(boosts(crate::boosts_page::Event::Configure(
+        SettingsSection::ServerTag,
+    )));
+    let section = |app: &App| {
+        let settings = app.client.state().server_settings.as_ref();
+        settings.map(|settings| settings.section)
+    };
+    assert_eq!(section(&app), Some(SettingsSection::ServerTag));
+    app.client.dispatch(Action::CloseServerSettings);
+    let _ = app.update(boosts(crate::boosts_page::Event::Give));
     assert_eq!(
         app.win.settings_section,
         crate::settings::Section::ServerBoost
     );
+    // A channel takes the page's place.
+    app.client.dispatch(Action::SelectRoom(GENERAL.into()));
+    assert!(page(&app).is_none());
     let (preview, _preview_folder) = preview();
-    assert!(!shows(&preview, "Boost Goal") && !shows(&preview, "Server Boosts"));
+    assert!(!shows(&preview, "Boost Goal"));
 }
 
 #[test]

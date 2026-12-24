@@ -583,7 +583,7 @@ impl<'a> View<'a> {
                 self.gif_tile(picker, index, item, size, pictures)
             });
         let body: Element<'a, Message> = if tab.note.is_empty() {
-            kit::grid(rows, theme)
+            kit::grid(rows)
         } else {
             // The home keeps its first tiles when the terms don't come: why
             // is said under them, not behind.
@@ -594,7 +594,7 @@ impl<'a> View<'a> {
             };
             let note =
                 container(kit::note(tab.note.clone(), theme)).padding(Padding::ZERO.top(over));
-            stack![note, kit::grid(rows, theme)].into()
+            stack![note, kit::grid(rows)].into()
         };
         column![header, body].height(Length::Fill).into()
     }

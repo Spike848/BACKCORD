@@ -71,7 +71,7 @@ pub struct Part {
 }
 
 /// Every colour the editor shows, by area.
-pub const PARTS: [Part; 53] = [
+pub const PARTS: [Part; 51] = [
     Part {
         name: "accent",
         area: Area::Main,
@@ -378,18 +378,6 @@ pub const PARTS: [Part; 53] = [
         label: "Lines",
         about: "Between the window's parts, in menus, and the day lines in the chat.",
     },
-    Part {
-        name: "scrollbar",
-        area: Area::Window,
-        label: "Scroll bars",
-        about: "The bar you drag to scroll a list.",
-    },
-    Part {
-        name: "scrollbar_hover",
-        area: Area::Window,
-        label: "Scroll bars under the pointer",
-        about: "A scroll bar with the pointer over it.",
-    },
 ];
 
 /// The colour named `name` in `Theme::NAMES`, if the editor shows it.
@@ -401,13 +389,14 @@ pub fn part(name: &str) -> Option<&'static Part> {
 mod tests {
     use super::*;
 
-    /// Every colour a theme has but `avatar` (which nothing paints) is
-    /// shown, once, and its area is among the editor's.
+    /// Every colour a theme has but those nothing paints (`avatar`, and
+    /// the scroll bars', which don't show) is shown, once, and its area is among the editor's.
     #[test]
     fn every_colour_has_its_words() {
         for name in backcord_core::theme::Theme::NAMES {
             let found = PARTS.iter().filter(|part| part.name == *name).count();
-            assert_eq!(found, usize::from(*name != "avatar"), "{name}");
+            let painted = !["avatar", "scrollbar", "scrollbar_hover"].contains(name);
+            assert_eq!(found, usize::from(painted), "{name}");
         }
         for part in &PARTS {
             assert!(Area::ALL.contains(&part.area), "{}", part.name);

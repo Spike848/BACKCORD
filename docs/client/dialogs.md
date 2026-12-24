@@ -34,7 +34,7 @@ changing a live topic with the stage.
   that shows Discord's For 15 Minutes, For 1 Hour, For 8 Hours, For 24
   Hours, For 3 Days and Forever under it), Set or Change custom status,
   Copy User ID and User Settings. Tab goes among its rows. Taller than the
-  window leaves it, the popover scrolls by the wheel, a thin scrollbar over its right edge.
+  window leaves it, the popover scrolls by the wheel.
 - Set a custom status (`status.rs`): an emoji from the picker (opened over
   the dialog, beside its button; its badge takes it off), the words, and
   Clear After; it starts from the status set, and Save, Clear status and

@@ -5,10 +5,7 @@
 
 use backcord_core::badge_farm::AltNote;
 use backcord_iced_kit::i18n::{t, tr};
-use iced::{
-    Element,
-    widget::{column, scrollable},
-};
+use iced::{Element, widget::column};
 
 use crate::call::Event;
 use crate::{
@@ -160,6 +157,7 @@ pub(super) fn henchmen_menu<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message
             None,
         ));
     }
-    rows = rows.push(iced::widget::container(scrollable(list)).max_height(LIST_HEIGHT));
+    rows = rows
+        .push(iced::widget::container(crate::widgets::scroll_view(list)).max_height(LIST_HEIGHT));
     rows.padding(6).into()
 }

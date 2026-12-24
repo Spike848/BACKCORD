@@ -7,9 +7,8 @@
 //! [`flick::Flick`]; a `Claim` round what it holds marks those events,
 //! after what's inside had them, in place of the scrollable's own handling.
 //!
-//! iced's scroll bar is as wide all the time and has a rail. The `Smooth`
-//! draws and drags the list's own instead ([`bar`]), over what the list
-//! holds, and iced's is left without width.
+//! No list shows a scroll bar (the user's choice): iced's is left without
+//! width ([`no_bar`]).
 
 use std::{
     cell::Cell,
@@ -21,9 +20,9 @@ use std::{
 };
 
 use iced::{
-    Border, Element, Length, Point, Rectangle, Size, Vector,
+    Element, Length, Point, Rectangle, Size, Vector,
     advanced::{
-        Shell, layout, mouse, renderer,
+        Shell, layout, mouse,
         widget::{Id, Operation, operation},
     },
     widget::scrollable::{self, AbsoluteOffset, Scrollable, Viewport},
@@ -37,10 +36,8 @@ use super::{
     motion::{frame_time, moment, next_frame},
 };
 
-mod bar;
 pub mod flick;
 
-pub use bar::Scroller;
 use flick::{Flick, Phase, Room, Rooms};
 
 thread_local! {
@@ -86,8 +83,7 @@ fn onto_pixels(moved: f32, part: f32, scale: f32) -> f32 {
 
 /// A list that scrolls: iced's scrollable, whose wheel moves it over a
 /// moment, faster spun fast, and whose touchpad follows the fingers and
-/// flings as they lift, with a bar over its edge that takes no room from
-/// what it holds. It scrolls down unless it's said to scroll
+/// flings as they lift, with no bar. It scrolls down unless it's said to scroll
 /// [`across`](ScrollView::across).
 pub fn scroll_view<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> ScrollView<'a, M> {
     ScrollView {
@@ -96,7 +92,6 @@ pub fn scroll_view<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> ScrollView<
         smooth: Smooth {
             across: false,
             anchored: false,
-            bar: Some(Scroller::default()),
             held: None,
         },
     }
@@ -143,7 +138,7 @@ impl Floor {
 
 /// iced's own bar, without width: nothing of it shows or takes the
 /// pointer.
-fn no_bar() -> scrollable::Scrollbar {
+pub fn no_bar() -> scrollable::Scrollbar {
     scrollable::Scrollbar::new().width(0).scroller_width(0)
 }
 
@@ -166,20 +161,6 @@ impl<'a, M> ScrollView<'a, M> {
 
     pub fn height(mut self, height: impl Into<Length>) -> Self {
         self.inner = self.inner.height(height);
-        self
-    }
-
-    /// Its bar's inks: the theme's (`style::scrollbar`).
-    pub fn style(mut self, scroller: Scroller) -> Self {
-        if self.smooth.bar.is_some() {
-            self.smooth.bar = Some(scroller);
-        }
-        self
-    }
-
-    /// Without a bar: it scrolls all the same.
-    pub fn barless(mut self) -> Self {
-        self.smooth.bar = None;
         self
     }
 
@@ -218,8 +199,6 @@ struct Smooth {
     across: bool,
     /// Held to its foot, so iced counts its offset from there.
     anchored: bool,
-    /// Its bar's inks; `None` for a list without one.
-    bar: Option<Scroller>,
     /// Held down ([`held_scroll_view`]): the [`Floor`] told the height
     /// it's laid out at, which what it holds ([`Hold`]) reads.
     held: Option<Floor>,
@@ -230,7 +209,6 @@ pub struct SmoothState {
     flick: Flick,
     phases: Phases,
     shift: bool,
-    bar: bar::BarState,
     /// How far past the whole pixel iced put it on the list is.
     part: Vector,
 }
@@ -395,79 +373,6 @@ impl Smooth {
     }
 }
 
-impl Smooth {
-    /// The bar's part in an event: the pointer over the list's edge
-    /// thickens it, a press there takes its thumb, and the thumb follows
-    /// the pointer until the button lifts. True when the event was the
-    /// bar's alone.
-    fn bar_event<M>(
-        &self,
-        state: &mut SmoothState,
-        event: &iced::Event,
-        at: At,
-        shell: &mut Shell<'_, M>,
-        child: &mut Inner<'_, '_, M>,
-    ) -> bool {
-        if self.bar.is_none() {
-            return false;
-        }
-        let iced::Event::Mouse(event) = event else {
-            return false;
-        };
-        let tracks = |rooms| bar::tracks(at.bounds, rooms, !self.across, self.across);
-        let pointer = at.cursor.position_over(at.bounds);
-        let mut taken = false;
-        match event {
-            mouse::Event::ButtonPressed(mouse::Button::Left) => {
-                let over = pointer.and_then(|pointer| {
-                    let rooms = self.rooms(child);
-                    state.bar.rooms = rooms;
-                    Some((state.bar.under(pointer, &tracks(rooms))?, pointer))
-                });
-                if let Some((track, pointer)) = over
-                    && !shell.is_event_captured()
-                {
-                    state.flick.stop();
-                    let by = state.bar.press(track, pointer);
-                    self.move_by(&mut state.part, child, by);
-                    shell.capture_event();
-                    shell.request_redraw();
-                    taken = true;
-                }
-            }
-            mouse::Event::CursorMoved { .. } if state.bar.held.is_some() => {
-                // What the list holds may have grown since the press.
-                let rooms = self.rooms(child);
-                state.bar.rooms = rooms;
-                // The pointer in the space the press took it in, not the
-                // window's, off the list too.
-                let by = at.cursor.land().position().map_or(Vector::ZERO, |pointer| {
-                    state.bar.drag(pointer, &tracks(rooms))
-                });
-                self.move_by(&mut state.part, child, by);
-                shell.capture_event();
-                shell.request_redraw();
-                taken = true;
-            }
-            mouse::Event::ButtonReleased(mouse::Button::Left) => state.bar.held = None,
-            mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft => {}
-            _ => return false,
-        }
-        let over = pointer
-            .and_then(|pointer| state.bar.under(pointer, &tracks(state.bar.rooms)))
-            .is_some();
-        if state.bar.point(over || state.bar.held.is_some(), moment()) {
-            shell.request_redraw();
-        }
-        if over && !taken {
-            // What's under the bar's edge doesn't light for a pointer that
-            // would take the bar.
-            child.cursor = child.cursor.levitate();
-        }
-        taken
-    }
-}
-
 impl<M> Hooks<M> for Smooth {
     type State = SmoothState;
 
@@ -494,9 +399,6 @@ impl<M> Hooks<M> for Smooth {
         shell: &mut Shell<'_, M>,
         child: &mut Inner<'_, '_, M>,
     ) {
-        if self.bar_event(state, event, at, shell, child) {
-            return;
-        }
         match event {
             iced::Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
                 // Every list hears of every event, to tell the phases.
@@ -521,13 +423,6 @@ impl<M> Hooks<M> for Smooth {
                         next_frame(shell, event);
                     }
                 }
-                if self.bar.is_some() {
-                    // Where the frame about to be drawn has the list.
-                    state.bar.rooms = self.rooms(child);
-                    if state.bar.frame(now) {
-                        next_frame(shell, event);
-                    }
-                }
             }
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
                 if at.cursor.is_over(at.bounds) =>
@@ -542,21 +437,7 @@ impl<M> Hooks<M> for Smooth {
         child.update(shell);
     }
 
-    /// The pointer over the bar's edge is the bar's, whatever is under it.
-    fn interaction(
-        &self,
-        state: &SmoothState,
-        _at: At,
-        child: mouse::Interaction,
-    ) -> mouse::Interaction {
-        if state.bar.hot {
-            mouse::Interaction::default()
-        } else {
-            child
-        }
-    }
-
-    /// The list, then its bar over it.
+    /// The list, told where it's drawn ([`DRAWN`]).
     fn draw(
         &self,
         state: &SmoothState,
@@ -564,7 +445,6 @@ impl<M> Hooks<M> for Smooth {
         at: At,
         child: &mut dyn FnMut(&mut super::Renderer),
     ) {
-        use iced::advanced::Renderer as _;
         DRAWN.set(
             at.bounds
                 .intersection(&at.viewport)
@@ -572,31 +452,6 @@ impl<M> Hooks<M> for Smooth {
         );
         child(renderer);
         DRAWN.set(None);
-        let Some(scroller) = self.bar else {
-            return;
-        };
-        let tracks = bar::tracks(at.bounds, state.bar.rooms, !self.across, self.across);
-        let Some(shown) = at.bounds.intersection(&at.viewport) else {
-            return;
-        };
-        if tracks.iter().all(Option::is_none) {
-            return;
-        }
-        let grown = state.bar.grown;
-        // A layer of its own: over the list's text and pictures.
-        renderer.with_layer(shown, |renderer| {
-            for track in tracks.iter().flatten() {
-                let thumb = track.thumb(grown);
-                renderer.fill_quad(
-                    renderer::Quad {
-                        bounds: thumb,
-                        border: Border::default().rounded(thumb.width.min(thumb.height) / 2.0),
-                        ..renderer::Quad::default()
-                    },
-                    scroller.ink(grown),
-                );
-            }
-        });
     }
 
     /// Put somewhere (`scroll_to`, `snap_to`), the list stops its motion;
@@ -847,7 +702,6 @@ impl<M> Hooks<M> for Claim {
         if shell.is_event_captured() {
             return;
         }
-        // Over its scrollbar the pointer floats above what it holds.
         let pointer = match at.cursor {
             mouse::Cursor::Available(at) | mouse::Cursor::Levitating(at) => at,
             mouse::Cursor::Unavailable => return,
@@ -969,33 +823,6 @@ mod tests {
         ui.simulate([frame(lifted + Duration::from_millis(100))]);
         let seen = offsets(ui);
         assert_eq!(seen.last(), Some(&100.0), "{seen:?}");
-    }
-
-    #[test]
-    fn the_bars_thumb_drags_the_list() {
-        let mut ui = Simulator::with_size(Settings::default(), Size::new(300.0, 400.0), list());
-        let start = Instant::now();
-        let left = mouse::Button::Left;
-        // The thumb is the top 40 px of the list's right edge: held 10 px
-        // down it and taken 36 px further, a tenth of its way.
-        ui.point_at(Point::new(295.0, 10.0));
-        ui.simulate([Event::Mouse(mouse::Event::ButtonPressed(left))]);
-        let position = Point::new(295.0, 46.0);
-        ui.point_at(position);
-        ui.simulate([
-            Event::Mouse(mouse::Event::CursorMoved { position }),
-            frame(start + Duration::from_millis(16)),
-        ]);
-        // Let go, it stays where the pointer left it.
-        let position = Point::new(150.0, 300.0);
-        ui.point_at(position);
-        ui.simulate([
-            Event::Mouse(mouse::Event::ButtonReleased(left)),
-            Event::Mouse(mouse::Event::CursorMoved { position }),
-            frame(start + Duration::from_millis(32)),
-        ]);
-        let seen = offsets(ui);
-        assert_eq!(seen, [360.0]);
     }
 
     #[test]

@@ -616,9 +616,7 @@ pub(super) fn share_menu<'a>(ctx: crate::ctx::Ctx<'a>, share: &'a Share) -> Elem
             None => row![first],
         });
     }
-    let grid = scroll_view(grid.padding(Padding::ZERO.right(12)))
-        .height(Length::Fill)
-        .style(crate::style::scrollbar(theme));
+    let grid = scroll_view(grid.padding(Padding::ZERO.right(12))).height(Length::Fill);
     // The foot: the stream's mode and quality, the gear, Go Live.
     let mut foot = row![].spacing(12).align_y(Alignment::Center);
     if share.switching {

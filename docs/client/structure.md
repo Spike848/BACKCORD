@@ -206,7 +206,7 @@ Each part of the window has its module:
 
 - signing in: `signin`, `mfa`;
 - the sides: `rail`, `sidebar` (with `arrange`), `account`, `members`,
-  `browse_channels`, `place_menus`;
+  `browse_channels`, `boosts_page`, `place_menus`;
 - the conversation: `conversation` (what takes the timeline's place),
   `header`, `banners`, `age_gate`, `timeline` (with `view`, `keys`, `selection`), `message`, `media`,
   `polls`, `components`, `found`, `header_popovers`, `search`, `thread`, `forum`,

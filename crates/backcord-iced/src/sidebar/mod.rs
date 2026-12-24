@@ -8,19 +8,20 @@
 use crate::widgets::scroll_view;
 use backcord_core::application::{Action, DmScreen, MenuChoice, Navigation};
 use iced::{
-    Element, Length, Point, Rectangle, Task,
+    Element, Length, Padding, Point, Rectangle, Task,
     widget::{column, container, scrollable::Viewport, stack},
 };
 
 use crate::{
     app::{App, Message, key},
     controls::{self},
-    style::{corners, rounded, scrollbar},
+    style::{corners, rounded},
     sync::Scroll,
     widgets::Rows,
 };
 
 mod channels;
+mod dm_motion;
 mod dms;
 pub mod favorites;
 pub mod folders;
@@ -33,6 +34,9 @@ mod top;
 mod unfold;
 pub(crate) mod voice;
 
+#[cfg(test)]
+pub(crate) use dm_motion::target_at;
+pub use lead::boost_line;
 pub use rows::{
     EventPrompt, Extras, Room, SideHeader, SideRow, awaits_prompt, channel_name, lead_rows,
     room_icon, side_header, sidebar,
@@ -83,6 +87,8 @@ pub struct Sidebar {
     pub opened: std::time::Instant,
     /// The rows gliding as a category folds or opens.
     pub(crate) unfold: unfold::Unfold,
+    /// The DM home's and the Favorites' rows on their springs.
+    pub(crate) dms: dm_motion::DmMotion,
 }
 
 /// The sidebar beside the rail.
@@ -136,7 +142,26 @@ impl Sidebar {
             tree: std::collections::HashMap::new(),
             opened: std::time::Instant::now(),
             unfold: Default::default(),
+            dms: Default::default(),
         }
+    }
+
+    /// DMs dragged were let go: what they go into wobbles.
+    pub(crate) fn dm_landed(&mut self, moving: &crate::arrange::DmMoving) {
+        use crate::arrange::DmTarget;
+        let into = match &moving.hovered {
+            Some(DmTarget::Folder(folder)) => folder.clone(),
+            Some(DmTarget::Room(onto)) => self
+                .rows
+                .iter()
+                .find_map(|row| match row {
+                    SideRow::Room(room) if room.id == *onto => room.folder.clone(),
+                    _ => None,
+                })
+                .unwrap_or_else(|| onto.clone()),
+            Some(DmTarget::Loose) | None => return,
+        };
+        self.dms.knock(into, moving.rooms.clone());
     }
 
     /// Another place opened: its top plays anew.
@@ -436,7 +461,7 @@ pub enum Event {
     ServerGuide,
     /// Members: that page of the server's settings.
     Members,
-    /// The Boost Goal bar and Server Boosts: Settings' Server Boost.
+    /// The Boost Goal bar: the server's Server Boosts page.
     Boosts,
     /// A right click on a row, by its room id, where the pointer is.
     Menu(String, Point),
@@ -620,7 +645,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 ));
             }
         }
-        Event::Boosts => return app.open_settings(crate::settings::Section::ServerBoost),
+        Event::Boosts => app.client.dispatch(Action::OpenBoosts),
         Event::Header => {
             let Some(server) = app.sidebar.header.server.clone() else {
                 return Task::none();
@@ -747,6 +772,27 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
 }
 
 impl<'a> View<'a> {
+    /// Where someone on their way to another voice channel will be.
+    fn flight_ends(self, flight: &unfold::Flight) -> Option<f32> {
+        let mut top = 0.0;
+        for row in &self.s.rows {
+            if let SideRow::Room(room) = row
+                && room.id == flight.room
+            {
+                // Out of view its people aren't built: where they're listed.
+                let place = self.s.unfold.place_in(&room.id, &flight.person.id);
+                let place = place.or_else(|| {
+                    let mut people = room.people.iter();
+                    let at = people.position(|person| person.id == flight.person.id)?;
+                    Some(at as f32 * PERSON)
+                })?;
+                return Some(top + room.people_offset() + place);
+            }
+            top += row.height();
+        }
+        None
+    }
+
     pub fn sidebar_view(self) -> Element<'a, Message> {
         // Messenger Skin's buddy list, in place of the DMs (`mr3_msn.rs`).
         if let Some(buddies) = crate::mr3_msn::buddy_list(self.cx) {
@@ -758,7 +804,12 @@ impl<'a> View<'a> {
         let mut rows = Rows::new(total);
         let mut top = 0.0;
         let moves = self.s.unfold.playing();
-        for (index, row) in self.s.rows.iter().enumerate() {
+        let drifts = dm_motion::drifts(&self.cx.state.navigation);
+        if drifts {
+            rows = self.dm_rows(rows);
+        }
+        let listed = if drifts { &[][..] } else { &self.s.rows[..] };
+        for (index, row) in listed.iter().enumerate() {
             let height = row.height();
             let at = top;
             top += height;
@@ -782,13 +833,22 @@ impl<'a> View<'a> {
                 let face = self.side_row(row, None);
                 rows.push_gliding(key(&row.key()), *at, row.height(), *glide, face);
             }
-            rows = rows.since(moves.start);
+            // Those who went to another voice channel, over all of them.
+            for flight in &moves.flights {
+                let Some(to) = self.flight_ends(flight) else {
+                    continue;
+                };
+                let face = container(self.voice_person(&flight.room, &flight.person, None))
+                    .padding(Padding::ZERO.left(32.0));
+                let id = key(&format!("flight:{}", flight.person.id));
+                rows.push_gliding(id, to, PERSON, flight.glide(to), face);
+            }
+            rows = rows.since(moves.start).lasting(moves.lasts);
         }
         let list = scroll_view(rows)
             .id(LIST)
             .on_scroll(|viewport| Message::Side(Event::Scrolled(viewport)))
-            .height(Length::Fill)
-            .style(scrollbar(theme));
+            .height(Length::Fill);
         // A report builds the view again only when it matters; a server's
         // banner fades with each of the list's first pixels.
         let fading = if self.s.header.banner.is_some() {
@@ -811,6 +871,9 @@ impl<'a> View<'a> {
             },
             fading,
         );
+        // A DM carried to the list's ends scrolls it.
+        let list =
+            backcord_iced_kit::widgets::marquee::edge_scroll(list, self.s.dm_moving.is_some());
         // A box dragged with Ctrl held, from anywhere on the list, picks
         // the DMs and the people in voice it touches, as Ctrl and a click
         // does; without Ctrl a press drags people, DMs and channels.
@@ -827,9 +890,6 @@ impl<'a> View<'a> {
         // as a drag starts and ends.
         let mut list = stack![list];
         if let Some((ghost, y)) = self.moving_view() {
-            list = list.push(controls::placed(ghost, 40.0, y));
-        }
-        if let Some((ghost, y)) = self.dm_moving_view() {
             list = list.push(controls::placed(ghost, 40.0, y));
         }
         if let Some((ghost, y)) = self.arranged_view() {

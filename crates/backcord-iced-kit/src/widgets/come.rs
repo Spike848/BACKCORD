@@ -112,6 +112,9 @@ pub enum How {
     Slide(f32),
     /// Growing from this part of its size, once a little past it.
     Pop(f32),
+    /// Growing from this part of its size, slowly and never past it: what
+    /// takes the whole screen.
+    Grow(f32),
     /// A count going up (from below) or down (from above), cut to its line.
     Roll { up: bool },
 }
@@ -136,6 +139,10 @@ fn come(how: How, t: f32, renderer: &mut Renderer, at: At, child: &mut dyn FnMut
         }
         How::Pop(from) => {
             let scale = from + (1.0 - from) * bounce(t);
+            renderer.with_transformation(about(bounds, scale), |renderer| child(renderer));
+        }
+        How::Grow(from) => {
+            let scale = 1.0 - (1.0 - from) * left;
             renderer.with_transformation(about(bounds, scale), |renderer| child(renderer));
         }
         How::Slide(from) => cut(
@@ -382,6 +389,8 @@ impl<M> Hooks<M> for Part<'_> {
 
 /// How long something that [`enters`] or [`appear`]s takes.
 pub const ENTER: Duration = Duration::from_millis(240);
+/// The same for what takes the whole screen ([`How::Grow`]).
+const GROW: Duration = Duration::from_millis(420);
 
 /// `child`, coming in as `how` says since it was first drawn, which
 /// `since` keeps (empty until then); as it is with none.
@@ -406,7 +415,11 @@ impl Enter<'_> {
         let since = *kept.get().get_or_insert(now);
         kept.set(Some(since));
         // Its first frame is already on its way, never bare.
-        along(since, now, ENTER).max(0.01)
+        let length = match self.how {
+            How::Grow(_) => GROW,
+            _ => ENTER,
+        };
+        along(since, now, length).max(0.01)
     }
 }
 

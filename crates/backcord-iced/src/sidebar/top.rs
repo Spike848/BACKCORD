@@ -150,8 +150,8 @@ impl<'a> super::View<'a> {
     }
 
     /// A server's name at the top of its channels: its Community badge,
-    /// the name and a chevron, lit under the pointer or while its menu is
-    /// open, when the chevron turns.
+    /// the name and a chevron, which turns while its menu is open; nothing
+    /// lights behind it.
     pub(super) fn server_name_button(self) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let head = &self.s.header;
@@ -198,7 +198,6 @@ impl<'a> super::View<'a> {
             ]
             .align_y(Alignment::Center),
         );
-        let hover = theme.hover;
         button(
             container(face)
                 .height(Length::Fill)
@@ -216,7 +215,8 @@ impl<'a> super::View<'a> {
         .height(32)
         .width(Length::Fill)
         .on_press(Message::Side(Event::Header))
-        .style(lit_style(open.then_some(hover), hover, 6.0))
+        // No box behind it, pointed at or open (the user's choice).
+        .style(lit_style(None, Color::TRANSPARENT, 6.0))
         .into()
     }
 }

@@ -2373,8 +2373,7 @@ impl<'a> View<'a> {
             scroll_view(panel)
                 .id(ROWS)
                 .height(Length::Shrink)
-                .on_scroll(|viewport| Message::Menu(Event::Scrolled(viewport.absolute_offset().y)))
-                .style(crate::style::scrollbar(theme)),
+                .on_scroll(|viewport| Message::Menu(Event::Scrolled(viewport.absolute_offset().y))),
         )
         .max_height(self.cx.look.window.height - 2.0 * MENU_MARGIN);
         // Another place is another menu, which opens anew.
@@ -2455,8 +2454,7 @@ impl<'a> View<'a> {
             ))
             .id(SUB_ROWS)
             .height(Length::Shrink)
-            .on_scroll(|viewport| Message::Menu(Event::SubScrolled(viewport.absolute_offset().y)))
-            .style(crate::style::scrollbar(theme)),
+            .on_scroll(|viewport| Message::Menu(Event::SubScrolled(viewport.absolute_offset().y))),
         )
         .max_height(self.cx.look.window.height - 2.0 * MENU_MARGIN)
         .into()

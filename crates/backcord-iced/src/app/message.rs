@@ -365,6 +365,8 @@ pub enum Message {
     Modal(crate::bot_modal::Event),
     Forum(crate::forum::Event),
     BrowseChannels(crate::browse_channels::Event),
+    /// A server's Server Boosts page (`boosts_page.rs`).
+    Boosts(crate::boosts_page::Event),
     Search(crate::search::Event),
     /// The keys go to the field with this id.
     Focus(&'static str),

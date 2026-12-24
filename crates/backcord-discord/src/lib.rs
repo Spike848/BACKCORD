@@ -12,6 +12,7 @@ pub mod auto_bump;
 pub mod badge_farm;
 pub mod badges;
 pub mod billing;
+pub mod boosts;
 pub mod botlogin;
 pub mod cache;
 mod call_connection;

@@ -7,7 +7,7 @@ use backcord_core::mr3_playground::{self as playground, Fake, Kind as LineKind, 
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{
     Alignment, Element, Length, Task,
-    widget::{column, container, row, scrollable, text, text_editor},
+    widget::{column, container, row, text, text_editor},
 };
 
 use crate::{
@@ -391,15 +391,19 @@ pub fn view<'a>(ctx: Ctx<'a>, play: &'a Play) -> Vec<Element<'a, Message>> {
     ];
     body.extend(state);
     body.push(
-        container(scrollable(console).width(Length::Fill).anchor_bottom())
-            .height(170)
-            .padding(8)
-            .style(move |_| container::Style {
-                background: Some(ground.into()),
-                border: iced::Border::default().rounded(6.0),
-                ..Default::default()
-            })
-            .into(),
+        container(
+            crate::widgets::scroll_view(console)
+                .width(Length::Fill)
+                .anchor_bottom(),
+        )
+        .height(170)
+        .padding(8)
+        .style(move |_| container::Style {
+            background: Some(ground.into()),
+            border: iced::Border::default().rounded(6.0),
+            ..Default::default()
+        })
+        .into(),
     );
     body
 }

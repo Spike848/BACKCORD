@@ -16,7 +16,6 @@ use crate::{
     controls::{Kind, action, field, lit_style},
     dialog::dialog,
     fonts::BOLD,
-    style::scrollbar,
 };
 
 use super::Event;
@@ -118,9 +117,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
         .font(BOLD)
         .color(theme.text),
         name,
-        crate::widgets::scroll_view(list.padding(iced::Padding::ZERO.right(12)))
-            .height(tall)
-            .style(scrollbar(theme)),
+        crate::widgets::scroll_view(list.padding(iced::Padding::ZERO.right(12))).height(tall),
         buttons,
     ]
     .spacing(14)

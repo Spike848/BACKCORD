@@ -145,6 +145,7 @@ pub use backcord_discord::platforms;
 #[cfg(feature = "discord")]
 pub mod activity_host;
 pub mod badge_farm;
+pub mod boomerang;
 #[cfg(feature = "discord")]
 pub mod botlogin;
 #[cfg(feature = "discord")]

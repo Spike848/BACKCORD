@@ -23,7 +23,6 @@ use crate::{
     fonts::{BOLD, MEDIUM},
     form,
     pictures::Face,
-    style::scrollbar,
 };
 
 /// The dialog's width, a group's row, and how tall the list gets before
@@ -112,7 +111,6 @@ impl<'a> View<'a> {
                 .height(Length::Fixed(
                     (dialog.groups.len().min(SHOWN) as f32 * (ROW + 2.0)).min(LIST_HEIGHT),
                 ))
-                .style(scrollbar(theme))
                 .into(),
         );
         if let Some(error) = &dialog.error {

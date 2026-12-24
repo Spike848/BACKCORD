@@ -22,7 +22,7 @@ use crate::{
     dialog::dialog,
     fonts::{BOLD, MEDIUM},
     pictures::Icon,
-    style::{rounded, scrollbar},
+    style::rounded,
 };
 
 /// The dialog's fields, for focus.
@@ -209,7 +209,7 @@ impl<'a> View<'a> {
             };
             list = list.push(container(text(empty).size(14).color(theme.secondary)).padding(8));
         }
-        let list = scroll_view(list).height(LIST).style(scrollbar(theme));
+        let list = scroll_view(list).height(LIST);
         let line = theme.line;
         let quote = row![
             container(Space::new())

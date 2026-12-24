@@ -1326,3 +1326,71 @@ fn a_chosen_typing_indicator_saves_and_reset_sends_discords_own_line() {
     );
     assert_eq!(saved(app.dispatch(Action::SaveProfile)), Some(None));
 }
+
+#[cfg(feature = "discord")]
+#[test]
+fn ones_own_board_is_put_in_another_order_and_saved_one_save_at_a_time() {
+    let mut app = full_profile_with_tabs(true);
+    app.state.discord_online = true;
+    let ids = |app: &Application| -> Vec<String> {
+        let view = app.state.profile.as_ref().expect("the profile");
+        let games = &view.profile.widgets[0].games;
+        games.iter().map(|game| game.id.clone()).collect()
+    };
+    let view = Arc::make_mut(app.state.profile.as_mut().expect("the profile"));
+    view.profile.widgets[0].games = ["7", "8", "9"]
+        .map(|id| chat::ProfileGame {
+            id: id.into(),
+            ..Default::default()
+        })
+        .into();
+    let carry = |game: &str, to: usize| Action::MoveBoardGame {
+        list: chat::BoardList::WantToPlay,
+        game: game.into(),
+        to,
+    };
+    let sent = |effects: &[Effect]| -> Vec<String> {
+        let [
+            Effect::Backend(Command::Discord(DiscordCommand::SaveProfile {
+                server: None,
+                change,
+            })),
+        ] = effects
+        else {
+            panic!("it should save the board");
+        };
+        assert_eq!(change.board.len(), 1);
+        let games = change.board[0].games.iter();
+        games.map(|game| game.id.clone()).collect()
+    };
+    assert!(app.dispatch(carry("7", 2)).is_empty(), "someone else's");
+    app.state.discord_user = Some("2".into());
+    assert!(app.dispatch(carry("7", 0)).is_empty(), "where it was");
+    let effects = app.dispatch(carry("7", 2));
+    assert_eq!(sent(&effects), ["8", "9", "7"]);
+    assert_eq!(ids(&app), ["8", "9", "7"], "it shows at once");
+    // Another waits for the first to be saved.
+    assert!(app.dispatch(carry("9", 0)).is_empty());
+    let effects = app.apply(Event::ProfileSaved {
+        server: None,
+        result: Ok(()),
+    });
+    assert_eq!(sent(&effects), ["9", "8", "7"]);
+    // Refused, it goes back as Discord has it.
+    let effects = app.apply(Event::ProfileSaved {
+        server: None,
+        result: Err("No.".into()),
+    });
+    assert!(effects.is_empty());
+    assert_eq!(ids(&app), ["8", "9", "7"]);
+    assert_eq!(app.state.notice.as_deref(), Some("No."));
+    // One made while another is saved goes, with the profile closed by then.
+    app.dispatch(carry("7", 0));
+    assert!(app.dispatch(carry("9", 0)).is_empty());
+    app.state.profile = None;
+    let effects = app.apply(Event::ProfileSaved {
+        server: None,
+        result: Ok(()),
+    });
+    assert_eq!(sent(&effects), ["9", "7", "8"]);
+}

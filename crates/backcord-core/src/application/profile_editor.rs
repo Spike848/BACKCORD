@@ -1144,6 +1144,15 @@ impl Application {
     }
 
     pub(super) fn save_profile(&mut self) -> Vec<Effect> {
+        // Discord's answers don't say which save they're for: one at a time.
+        let main = self
+            .state
+            .edited_profile()
+            .is_some_and(|editor| editor.main());
+        if main && self.board_move.is_some() {
+            self.state.notice = Some(own_people::BOARD_BUSY.to_owned());
+            return vec![];
+        }
         // A bio's `:name:` goes out as Discord has custom emoji, as a
         // message's does: the bio's own first, then any server's.
         let known: Vec<crate::chat::CustomEmoji> = self
@@ -1210,6 +1219,11 @@ impl Application {
         else {
             // A server's tag put on from its settings, with no editor open.
             return match server {
+                // This account's board put in another order, on its profile.
+                None if self.board_move.is_some() => match self.board_move.take() {
+                    Some(moved) => self.board_move_saved(moved, result),
+                    None => vec![],
+                },
                 None => self.server_tag_adopted(result),
                 Some(_) => vec![],
             };

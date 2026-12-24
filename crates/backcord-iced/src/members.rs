@@ -26,7 +26,7 @@ use crate::{
     people::{NameInk, Person},
     pictures::{Face, Icon},
     profile,
-    style::{CHIP, CROWN, MEMBER_HOVER, MEMBER_OPEN, faded, fill, hex, rounded, scrollbar},
+    style::{CHIP, CROWN, MEMBER_HOVER, MEMBER_OPEN, faded, fill, hex, rounded},
     sync::Scroll,
     theme::rgb,
     widgets::{
@@ -779,8 +779,7 @@ impl<'a> View<'a> {
             scroll_view(rows)
                 .id(LIST)
                 .on_scroll(|viewport| Message::Members(Event::Scrolled(viewport)))
-                .height(Length::Fill)
-                .style(scrollbar(self.cx.look.theme)),
+                .height(Length::Fill),
             |message| match message {
                 Message::Members(Event::Scrolled(viewport)) => Some(viewport),
                 _ => None,

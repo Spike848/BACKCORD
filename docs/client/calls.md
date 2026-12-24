@@ -108,7 +108,11 @@ The call's views and what they do are in `call/`.
   the tile or the call going (`call::fit_screen`, after every update). A
   window the desktop had full screen already stays so after. Closed to
   the tray meanwhile, the tile is back in the call and the next window
-  opens as a window; brought forward while full screen, it stays so. A
+  opens as a window; brought forward while full screen, it stays so. With
+  Phoenix animations on it grows softly from 95% of the screen, fading in
+  over 420 ms, once the desktop has changed the window (`come::How::Grow`,
+  `call::over_screen`); it fades as it goes, and the conversation comes
+  back from 98% the same way. The call full screen, below, does the same. A
   right click opens the person's voice menu.
 - How the tiles move, as Discord's Phoenix client (kit
   `widgets/tile_motion.rs`): a camera whose first frame hasn't come is a

@@ -722,6 +722,7 @@ impl Application {
         self.state.dm_screen = None;
         self.state.add_friend = None;
         self.state.browse = None;
+        self.state.boosts_page = None;
         effects
     }
 
@@ -848,7 +849,8 @@ impl Application {
             .selected_room()
             .is_some_and(|room| room.id == id && state.in_scope(room))
             && state.dm_screen.is_none()
-            && state.browse.is_none();
+            && state.browse.is_none()
+            && state.boosts_page.is_none();
         if showing {
             return vec![];
         }
@@ -1329,6 +1331,11 @@ impl Application {
                 effects.extend(self.open_browse());
                 effects
             }
+            HistoryPlace::Boosts(server) => {
+                let mut effects = self.navigate(Navigation::Server(server));
+                effects.extend(self.open_boosts());
+                effects
+            }
         }
     }
 
@@ -1398,6 +1405,7 @@ impl Application {
         self.state.dm_screen = None;
         self.state.add_friend = None;
         self.state.browse = None;
+        self.state.boosts_page = None;
         // Showing another room forgets a stream to watch in another call.
         self.state.pending_watch.take_if(|(room, _)| *room != id);
         // Discord's client counts each conversation opened.
@@ -1725,6 +1733,13 @@ impl Application {
                 return vec![];
             }
             Some(_) => self.state.browse = None,
+            None => {}
+        }
+        match &self.state.boosts_page {
+            Some(page) if Navigation::Server(page.server.clone()) == self.state.navigation => {
+                return vec![];
+            }
+            Some(_) => self.state.boosts_page = None,
             None => {}
         }
         if !self

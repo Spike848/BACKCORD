@@ -43,7 +43,7 @@ use crate::{
     ctx::{Cx, Focus, Request},
     looks, paint,
     pictures::shared,
-    style::{card_shadow, scrollbar},
+    style::card_shadow,
     widgets::{
         Place,
         come::{self, Arrivals, How},
@@ -144,6 +144,12 @@ pub enum Event {
     OpenShop(Option<String>),
     /// Try Again, when a wishlist didn't load.
     WishlistRetry,
+    /// A wishlist's item picked up, by its place, or let go.
+    WishLifted(Option<usize>),
+    /// It was let go in another's place: from where to where.
+    WishMoved(usize, usize),
+    /// A game on this account's own board let go at another place.
+    MoveGame(chat::BoardList, String, usize),
     /// A wishlist's tiles were scrolled.
     WishlistScrolled(iced::widget::scrollable::Viewport),
     /// A mutual friend's profile: in full from the full profile.
@@ -640,10 +646,15 @@ impl Profiles {
                     });
                 }
             }
+            Event::MoveGame(list, game, to) => {
+                cx.dispatch(Action::MoveBoardGame { list, game, to });
+            }
             Event::WishlistRetry => cx.dispatch(Action::OpenProfileTab(ProfileTab::Wishlist)),
             Event::ActivityMenu(_)
             | Event::OpenShop(_)
             | Event::WishlistScrolled(_)
+            | Event::WishLifted(_)
+            | Event::WishMoved(..)
             | Event::AddRole(_)
             | Event::CopyMenu(_)
             | Event::BioMenu(_)
@@ -916,19 +927,16 @@ pub fn card_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
     let limit = ctx.look.window.height - 16.0;
     // The Terminal theme's: plain lines, no decoration, frame or glass.
     if crate::terminal::on(ctx.look.theme) {
-        let content = container(
-            scroll_view(crate::terminal::profile(ctx, shown, true))
-                .style(scrollbar(ctx.look.theme)),
-        )
-        .id(tabs())
-        .width(WIDTH)
-        .max_height(limit);
+        let content = container(scroll_view(crate::terminal::profile(ctx, shown, true)))
+            .id(tabs())
+            .width(WIDTH)
+            .max_height(limit);
         return Some(card.place(opaque(content)));
     }
     // Its decoration and its effect play while it's open.
     let body = crate::profile::body::profile_body(ctx, shown, Mode::Card, WIDTH);
     let inks = inks(ctx, &shown.look, Mode::Card);
-    let content = container(scroll_view(body).style(scrollbar(ctx.look.theme)))
+    let content = container(scroll_view(body))
         .id(tabs())
         .width(WIDTH)
         .max_height(limit)
@@ -992,7 +1000,6 @@ pub fn profile_panel_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Me
         return Some(
             scroll_view(crate::terminal::profile(ctx, shown, false))
                 .height(Length::Fill)
-                .style(scrollbar(theme))
                 .into(),
         );
     }
@@ -1001,9 +1008,7 @@ pub fn profile_panel_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Me
     let room = cosmetic::docked_room(ctx, shown, PANEL_WIDTH, PANEL_INSET);
     let width = PANEL_WIDTH - room.left - room.right;
     let body = crate::profile::body::profile_body(ctx, shown, Mode::Docked, width);
-    let scroll = scroll_view(body)
-        .height(Length::Fill)
-        .style(scrollbar(theme));
+    let scroll = scroll_view(body).height(Length::Fill);
     let foot = container(
         action(
             theme,

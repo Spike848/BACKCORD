@@ -20,7 +20,7 @@ use backcord_core::{
 use backcord_iced_kit::i18n::{t, tr};
 use iced::{
     Element, Length, Task,
-    widget::{column, container, scrollable, text},
+    widget::{column, container, text},
 };
 
 use crate::{
@@ -817,7 +817,7 @@ pub fn view<'a>(state: &'a State, ctx: Ctx<'a>) -> Option<Element<'a, Message>> 
     }
     let body: Vec<Element<'a, Message>> = vec![
         ctx.look.dialog_head(title, message(Event::Close)),
-        container(scrollable(list).width(Length::Fill))
+        container(crate::widgets::scroll_view(list).width(Length::Fill))
             .max_height(TALLEST)
             .into(),
         crate::dialog::buttons(vec![

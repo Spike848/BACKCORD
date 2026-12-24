@@ -25,7 +25,7 @@ use crate::{
     dialog::dialog,
     fonts::{BOLD, MEDIUM, SEMIBOLD},
     pictures::Icon,
-    style::{outlined, rounded, scrollbar},
+    style::{outlined, rounded},
     widgets::{Pic, scroll_view},
 };
 
@@ -251,8 +251,7 @@ fn list<'a>(directory: &'a BadgeDirectory, cx: Ctx<'a>) -> Element<'a, Message> 
         right: 24.0,
         bottom: 16.0,
     }))
-    .height(Length::Fill)
-    .style(scrollbar(theme));
+    .height(Length::Fill);
     let mut part = column![top, scroll];
     if !directory.own_profile {
         let label = if directory.own {
@@ -435,9 +434,7 @@ fn details<'a>(directory: &'a BadgeDirectory, cx: Ctx<'a>) -> Element<'a, Messag
             right: 12.0,
             ..Padding::ZERO
         }),
-        scroll_view(part)
-            .height(Length::Fill)
-            .style(scrollbar(theme)),
+        scroll_view(part).height(Length::Fill),
     ]
     .width(Length::Fill)
     .into()

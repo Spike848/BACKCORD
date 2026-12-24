@@ -7,7 +7,7 @@ use std::{
 };
 
 use iced::{
-    Element, Length, Rectangle, Size, Theme, Vector,
+    Element, Length, Point, Rectangle, Size, Theme, Transformation, Vector,
     advanced::{
         Clipboard, Layout, Shell, Widget, layout, mouse, renderer,
         widget::{Operation, Tree, tree},
@@ -47,10 +47,26 @@ pub struct Rows<'a, M> {
     since: Option<Instant>,
     glides: Vec<Glide>,
     leaving: usize,
+    /// How long that takes, and whether those that come and leave pop.
+    lasts: Duration,
+    pops: bool,
 }
 
 /// How long a list's rows take to glide to their places.
 pub const GLIDE: Duration = Duration::from_millis(160);
+
+/// How much is left at `now` of a way started at `since` that `lasts` so
+/// long: rows are there in [`GLIDE`], and a longer way is on a soft spring.
+pub fn way_left(since: Instant, now: Instant, lasts: Duration) -> f32 {
+    1.0 - if lasts > GLIDE {
+        super::come::spring(super::come::along(since, now, lasts))
+    } else {
+        super::motion::shown(since, now, lasts)
+    }
+}
+
+/// How much of its size one lacks that pops in, before it does.
+const SMALL: f32 = 0.4;
 
 /// Whether a gliding row was in the list before, is new in it, or is gone
 /// from it and only drawn on its way out.
@@ -60,6 +76,11 @@ pub enum Passing {
     Stays,
     Comes,
     Leaves,
+    /// New in it, and drawn only once there: it comes from another list,
+    /// whose way here something else draws.
+    Awaited,
+    /// Not in it, only drawn over it on the way from a list to another.
+    Flies,
 }
 
 /// A row's way to its place, as a category folds or opens over it.
@@ -122,6 +143,8 @@ impl<'a, M> Rows<'a, M> {
             since: None,
             glides: Vec::new(),
             leaving: 0,
+            lasts: GLIDE,
+            pops: false,
         }
     }
 
@@ -163,7 +186,7 @@ impl<'a, M> Rows<'a, M> {
     ) {
         self.glides.resize(self.children.len(), Glide::default());
         self.glides.push(glide);
-        self.leaving += usize::from(glide.passing == Passing::Leaves);
+        self.leaving += usize::from(matches!(glide.passing, Passing::Leaves | Passing::Flies));
         self.push(key, top, height, child);
     }
 
@@ -171,6 +194,29 @@ impl<'a, M> Rows<'a, M> {
     pub fn since(mut self, start: Instant) -> Self {
         self.since = Some(start);
         self
+    }
+
+    /// They're there after `lasts` instead.
+    pub fn lasting(mut self, lasts: Duration) -> Self {
+        self.lasts = lasts;
+        self
+    }
+
+    /// Those that come grow into their places, and those that leave shrink
+    /// out of them.
+    pub fn popping(mut self) -> Self {
+        self.pops = true;
+        self
+    }
+
+    /// How a row's drawn with `left` of its way to go: its size, about the
+    /// start of its line.
+    fn sized(&self, passing: Passing, left: f32) -> f32 {
+        match passing {
+            Passing::Comes if self.pops => 1.0 - SMALL * left,
+            Passing::Leaves if self.pops => 1.0 - SMALL * (1.0 - left),
+            _ => 1.0,
+        }
     }
 
     /// How many of its rows are in the list, before those leaving it.
@@ -186,7 +232,7 @@ impl<'a, M> Rows<'a, M> {
     /// before the first, for a list looked at outside a window.
     fn left(&self, now: Option<Instant>) -> f32 {
         match (self.since, now) {
-            (Some(since), Some(now)) => 1.0 - super::motion::shown(since, now, GLIDE),
+            (Some(since), Some(now)) => way_left(since, now, self.lasts),
             _ => 0.0,
         }
     }
@@ -355,7 +401,7 @@ impl<M> Widget<M, Theme, Renderer> for Rows<'_, M> {
             && let Some(now) = redraw(event)
         {
             tree.state.downcast_mut::<RowsState>().now = Some(now);
-            if now.saturating_duration_since(since) < GLIDE {
+            if now.saturating_duration_since(since) < self.lasts {
                 next_frame(shell, event);
             }
         }
@@ -416,7 +462,14 @@ impl<M> Widget<M, Theme, Renderer> for Rows<'_, M> {
                 if !(places[index].bounds() + shift).intersects(seen) {
                     return;
                 }
-                renderer.with_translation(shift, |renderer| {
+                let bounds = places[index].bounds();
+                let size = self.sized(self.glide(index).passing, left);
+                let start = Point::new(bounds.x + bounds.height / 2.0, bounds.center_y());
+                let sized = Transformation::translate(
+                    shift.x + start.x * (1.0 - size),
+                    shift.y + start.y * (1.0 - size),
+                ) * Transformation::scale(size);
+                renderer.with_transformation(sized, |renderer| {
                     self.children[index].as_widget().draw(
                         &tree.children[index],
                         renderer,
@@ -431,6 +484,15 @@ impl<M> Widget<M, Theme, Renderer> for Rows<'_, M> {
             let mut index = 0;
             while index < places.len() {
                 let glide = self.glide(index);
+                if glide.passing == Passing::Awaited {
+                    index += 1;
+                    continue;
+                }
+                if glide.passing == Passing::Flies {
+                    renderer.with_layer(*viewport, |renderer| row(renderer, index, viewport));
+                    index += 1;
+                    continue;
+                }
                 let Some([start, end]) = glide.within else {
                     row(renderer, index, viewport);
                     index += 1;
@@ -456,7 +518,7 @@ impl<M> Widget<M, Theme, Renderer> for Rows<'_, M> {
                     continue;
                 };
                 let alpha = match glide.passing {
-                    Passing::Stays => 1.0,
+                    Passing::Stays | Passing::Awaited | Passing::Flies => 1.0,
                     Passing::Comes => 1.0 - left,
                     Passing::Leaves => left,
                 };

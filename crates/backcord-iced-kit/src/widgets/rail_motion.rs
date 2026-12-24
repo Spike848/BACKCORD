@@ -17,7 +17,8 @@
 use std::{cell::Cell, time::Instant};
 
 use iced::{
-    Border, Color, Element, Length, Point, Rectangle, Shadow, Size, Transformation, Vector,
+    Border, Color, Element, Length, Padding, Point, Rectangle, Shadow, Size, Transformation,
+    Vector,
     advanced::{
         Renderer as _, Shell,
         image::{self as raster, Handle},
@@ -73,13 +74,13 @@ pub struct Pace {
 }
 
 /// A row to its place, in pixels.
-const PLACE: Pace = Pace::new(21.0, 0.8, 0.1);
+pub(super) const PLACE: Pace = Pace::new(21.0, 0.8, 0.1);
 /// A tile's size, of its own.
-const GROW: Pace = Pace::new(25.0, 0.55, 0.002);
+pub(super) const GROW: Pace = Pace::new(25.0, 0.55, 0.002);
 /// The same while something is held over it, or was just let go into it.
 const WOBBLE: Pace = Pace::new(27.0, 0.28, 0.002);
 /// What only comes and goes.
-const FADE: Pace = Pace::new(26.0, 1.0, 0.004);
+pub(super) const FADE: Pace = Pace::new(26.0, 1.0, 0.004);
 /// The held tile's tilt, in radians, and its give to the sides.
 const TILT: Pace = Pace::new(18.0, 0.55, 0.002);
 const SWAY: Pace = Pace::new(24.0, 0.7, 0.1);
@@ -126,12 +127,12 @@ impl Pace {
 
 /// The time between the frames of something moving.
 #[derive(Clone, Copy, Debug, Default)]
-struct Clock(Option<Instant>);
+pub(super) struct Clock(Option<Instant>);
 
 impl Clock {
     /// The seconds since the last frame: none for the first after a rest,
     /// and no more than a tenth, so a stall doesn't jump.
-    fn tick(&mut self, now: Instant) -> f32 {
+    pub(super) fn tick(&mut self, now: Instant) -> f32 {
         let since = self.0.map_or(0.0, |last| {
             now.saturating_duration_since(last).as_secs_f32().min(0.1)
         });
@@ -140,7 +141,12 @@ impl Clock {
     }
 
     /// Keeps going while something `moving`, asking for the next frame.
-    fn settle<M>(&mut self, moving: bool, shell: &mut Shell<'_, M>, event: &iced::Event) {
+    pub(super) fn settle<M>(
+        &mut self,
+        moving: bool,
+        shell: &mut Shell<'_, M>,
+        event: &iced::Event,
+    ) {
         if moving {
             next_frame(shell, event);
         } else {
@@ -150,7 +156,7 @@ impl Clock {
 }
 
 /// `by` times the size about `centre`.
-fn about(centre: Point, by: f32) -> Transformation {
+pub(super) fn about(centre: Point, by: f32) -> Transformation {
     Transformation::translate(centre.x * (1.0 - by), centre.y * (1.0 - by))
         * Transformation::scale(by)
 }
@@ -168,6 +174,26 @@ const FRESH: f32 = 0.7;
 /// The most the held tile tilts, in radians, and for each pixel a second.
 const MOST_TILT: f32 = 0.16;
 const TILT_BY: f32 = 0.00022;
+
+/// A wide row's own ground, for one that isn't a tile (a conversation's):
+/// how far in from its room it lies, its corners and its colour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Card {
+    pub inset: Padding,
+    pub radius: f32,
+    pub color: Color,
+}
+
+impl Card {
+    fn over(self, bounds: Rectangle) -> Rectangle {
+        Rectangle {
+            x: bounds.x + self.inset.left,
+            y: bounds.y + self.inset.top,
+            width: bounds.width - self.inset.left - self.inset.right,
+            height: bounds.height - self.inset.top - self.inset.bottom,
+        }
+    }
+}
 
 /// When a row comes or goes, and where from: its own place with none.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -200,6 +226,7 @@ pub struct Drift<'a, M> {
     start: Option<Start>,
     lifted: Option<Lifted<'a, M>>,
     quiet: bool,
+    card: Option<Card>,
 }
 
 /// A row laid out at `top` down its list which belongs at `to`, its tile's
@@ -213,6 +240,7 @@ pub fn drift<'a, M>(top: f32, to: f32, centre: Point) -> Drift<'a, M> {
         start: None,
         lifted: None,
         quiet: false,
+        card: None,
     }
 }
 
@@ -236,6 +264,13 @@ impl<'a, M: Clone + 'a> Drift<'a, M> {
     /// While something is carried no row shows its tooltip.
     pub fn quiet(mut self, quiet: bool) -> Self {
         self.quiet = quiet;
+        self
+    }
+
+    /// It's a wide row, not a tile: held, it lies on `card` and grows and
+    /// shrinks less, and out past the list's ends it goes nowhere.
+    pub fn card(mut self, card: Card) -> Self {
+        self.card = Some(card);
         self
     }
 
@@ -326,10 +361,15 @@ impl<M> Drift<'_, M> {
         }
         moving |= SWAY.go(&mut state.sway, sway, since);
         moving |= TILT.go(&mut state.turn, turn, since);
+        let (carried, tucked) = if self.card.is_some() {
+            (1.03, 0.8)
+        } else {
+            (1.1, 0.62)
+        };
         let (size, pace) = match held {
             _ if !self.shown => (0.0, FADE),
-            Some(held) if held.tucked => (0.62, GROW),
-            Some(_) if lively() => (1.1, GROW),
+            Some(held) if held.tucked => (tucked, GROW),
+            Some(_) if lively() => (carried, GROW),
             _ => (1.0, GROW),
         };
         moving |= pace.go(&mut state.size, size, since);
@@ -389,7 +429,11 @@ impl<M: Clone> Hooks<M> for Drift<'_, M> {
             if lifted.moved {
                 let middle = state.home + by.y + self.centre.y;
                 let outside = pointer.x < at.viewport.x - OUTSIDE
-                    || pointer.x > at.viewport.x + at.viewport.width + OUTSIDE;
+                    || pointer.x > at.viewport.x + at.viewport.width + OUTSIDE
+                    || self.card.is_some() && {
+                        let y = pointer.y + at.bounds.y - self.top;
+                        y < at.viewport.y || y > at.viewport.y + at.viewport.height
+                    };
                 if let Some(message) = (lifted.aim)(middle, outside) {
                     shell.publish(message);
                 }
@@ -459,13 +503,19 @@ impl<M: Clone> Hooks<M> for Drift<'_, M> {
         renderer.with_layer(at.viewport, |renderer| {
             renderer.with_transformation(to, |renderer| {
                 let side = 2.0 * (self.centre.x.min(20.0));
+                let tile = Rectangle::new(
+                    Point::new(centre.x - side / 2.0, centre.y - side / 2.0),
+                    Size::new(side, side),
+                );
+                let (bounds, radius, ground) =
+                    self.card.map_or((tile, 12.0, Color::TRANSPARENT), |card| {
+                        let ground = card.color.scale_alpha(lift);
+                        (card.over(at.bounds), card.radius, ground)
+                    });
                 renderer.fill_quad(
                     renderer::Quad {
-                        bounds: Rectangle::new(
-                            Point::new(centre.x - side / 2.0, centre.y - side / 2.0),
-                            Size::new(side, side),
-                        ),
-                        border: Border::default().rounded(12.0),
+                        bounds,
+                        border: Border::default().rounded(radius),
                         shadow: Shadow {
                             color: Color::from_rgba(0.0, 0.0, 0.0, 0.45 * lift),
                             offset: Vector::new(0.0, 5.0 * lift),
@@ -473,7 +523,7 @@ impl<M: Clone> Hooks<M> for Drift<'_, M> {
                         },
                         ..renderer::Quad::default()
                     },
-                    Color::TRANSPARENT,
+                    ground,
                 );
                 TURN.set(state.turn.value);
                 child(renderer);
@@ -523,6 +573,9 @@ pub struct Tile {
     /// It's the one picked up, and its picture, which then tilts.
     pub held: bool,
     pub picture: Option<Handle>,
+    /// It's a wide row: it swells and gives less, stays as it is under the
+    /// pointer, and lights this ground where a tile has its glow.
+    pub card: Option<Card>,
 }
 
 impl Tile {
@@ -532,8 +585,15 @@ impl Tile {
 
     /// The size it goes to, of its own.
     fn size(&self, over: bool, pressed: bool) -> f32 {
+        let wide = self.card.is_some();
         if !lively() || self.held {
             1.0
+        } else if wide {
+            match (self.into, pressed) {
+                (true, _) => 1.04,
+                (_, true) => 0.98,
+                _ => 1.0,
+            }
         } else if self.into {
             1.14
         } else if pressed {
@@ -562,7 +622,11 @@ impl Tile {
             state.knocked = self.knocked;
             let fresh = |at: Instant| now.saturating_duration_since(at).as_secs_f32() < KNOCK_FRESH;
             if self.knocked.is_some_and(fresh) && lively() {
-                state.size.speed += KNOCK;
+                state.size.speed += if self.card.is_some() {
+                    KNOCK * 0.3
+                } else {
+                    KNOCK
+                };
                 state.wobbles = true;
             }
         }
@@ -679,7 +743,18 @@ impl<M> Hooks<M> for Tile {
                 },
                 ..renderer::Quad::default()
             };
-            if state.glow.value > 0.004 {
+            if let Some(card) = self.card {
+                if state.glow.value > 0.004 {
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds: card.over(bounds),
+                            border: Border::default().rounded(card.radius),
+                            ..renderer::Quad::default()
+                        },
+                        card.color.scale_alpha(state.glow.value.min(1.0)),
+                    );
+                }
+            } else if state.glow.value > 0.004 {
                 let glow = 0.45 * state.glow.value.min(1.0);
                 renderer.fill_quad(around(5.0, 5.0, glow), Color::TRANSPARENT);
             }
@@ -1072,6 +1147,37 @@ mod tests {
     }
 
     #[test]
+    fn a_wide_row_swells_and_shrinks_less_than_a_tile() {
+        moving(|| {
+            let card = Card {
+                inset: Padding::ZERO,
+                radius: 6.0,
+                color: Color::WHITE,
+            };
+            let now = Instant::now();
+            let mut state = DriftState::default();
+            run(&held(100.0).card(card), &mut state, now, 120);
+            assert_eq!(state.size.value, 1.03);
+            let tile = |into| Tile {
+                radius: 6.0,
+                accent: Color::WHITE,
+                bright: 1.0,
+                into,
+                knocked: None,
+                held: false,
+                picture: None,
+                card: Some(card),
+            };
+            let mut state = TileState::default();
+            for frame in 0..200 {
+                tile(true).step(&mut state, now + ms(16 * frame));
+            }
+            assert_eq!((state.size.value, state.glow.value), (1.04, 1.0));
+            assert_eq!(tile(false).size(true, false), 1.0, "still when pointed");
+        });
+    }
+
+    #[test]
     fn with_reduce_motion_everything_is_there_at_once() {
         set_phoenix(true);
         set_reduce_motion(true);
@@ -1093,6 +1199,7 @@ mod tests {
             knocked: Some(now),
             held: false,
             picture: None,
+            card: None,
         };
         let mut state = TileState {
             over: true,

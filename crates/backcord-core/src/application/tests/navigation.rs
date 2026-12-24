@@ -661,3 +661,65 @@ fn the_quick_switcher_lists_drafts_mentions_and_unreads_before_a_search() {
     app.dispatch(Action::ToggleSwitcher);
     assert!(!asks(&app.dispatch(Action::ToggleSwitcher)), "once");
 }
+
+#[test]
+#[cfg(feature = "discord")]
+fn server_boosts_take_a_conversations_place_and_name_who_gave_them() {
+    use crate::chat::{BoostEvent, BoostWhat, ServerBoosts};
+    const HOME: &str = "discord:10";
+    let mut app = member_server(&["30"]);
+    app.dispatch(Action::Navigate(Navigation::Server(HOME.into())));
+    app.dispatch(Action::SelectRoom("discord:10:11".into()));
+    let asked = |effects: &[Effect]| {
+        effects.iter().any(|effect| {
+            matches!(effect, Effect::Backend(Command::Discord(
+                DiscordCommand::ServerBoosts { server })) if server == HOME)
+        })
+    };
+    assert!(asked(&app.dispatch(Action::OpenBoosts)));
+    assert_eq!(app.state.selected, None);
+    assert!(!asked(&app.dispatch(Action::OpenBoosts)), "asked already");
+    app.apply(Event::ServerBoosts {
+        server: "discord:9".into(),
+        result: Err("another server's".into()),
+    });
+    let page = |app: &Application| app.state.boosts_page.clone().expect("the page");
+    assert!(page(&app).loading);
+    app.apply(Event::ServerBoosts {
+        server: HOME.into(),
+        result: Ok(ServerBoosts {
+            refused: None,
+            read: 0,
+            spent: None,
+            features: vec!["GUILD_TAGS_BADGE_PACK_PETS".into()],
+            activity: vec![BoostEvent {
+                user: "4".into(),
+                name: "dave.outside".into(),
+                color: None,
+                gradient: None,
+                what: BoostWhat::Gave,
+                at: 1,
+            }],
+        }),
+    });
+    let shown = page(&app);
+    assert!(!shown.loading && shown.available().is_none());
+    assert!(shown.has("GUILD_TAGS_BADGE_PACK_") && !shown.has("GUILD_TAGS"));
+    let line = &shown.found.as_ref().expect("read").activity[0];
+    assert_eq!(line.color, Some(0x3498db), "Crew's");
+    assert_ne!(line.name, "dave.outside", "as the server knows them");
+    // One that fails leaves what's shown, and can be tried again.
+    assert!(asked(&app.dispatch(Action::OpenBoosts)));
+    app.apply(Event::ServerBoosts {
+        server: HOME.into(),
+        result: Err("no".into()),
+    });
+    assert!(page(&app).found.is_some() && page(&app).error.is_some());
+    app.dispatch(Action::NavigateBack);
+    assert!(app.state.boosts_page.is_none());
+    assert_eq!(app.state.selected.as_deref(), Some("discord:10:11"));
+    app.dispatch(Action::NavigateForward);
+    assert_eq!(page(&app).server, HOME);
+    app.dispatch(Action::Navigate(Navigation::DirectMessages));
+    assert!(app.state.boosts_page.is_none());
+}

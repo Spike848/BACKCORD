@@ -254,6 +254,11 @@ impl Room {
         }
     }
 
+    /// The top of the first of its people, from its row's.
+    pub(super) fn people_offset(&self) -> f32 {
+        self.row_height() + self.lines_height() + GAP
+    }
+
     /// The lines under the row: its status, its Activities and its live
     /// stage's card.
     pub(super) fn lines_height(&self) -> f32 {
@@ -311,11 +316,11 @@ pub enum SideRow {
     Browse {
         open: bool,
     },
-    /// Members, the page of the server's settings, for those who may open
-    /// it.
-    Members,
-    /// Server Boosts, which opens Server Boost.
-    Boosts,
+    /// "Members: 900", the page of the server's settings, for those who may
+    /// open it.
+    Members {
+        label: String,
+    },
     /// "PINNED CHANNELS" over a server's pinned channels, and the line after
     /// them.
     Pinned,
@@ -362,8 +367,7 @@ impl SideRow {
             SideRow::LeadLine => "lead-line".into(),
             SideRow::LeadSpace => "lead-space".into(),
             SideRow::LeadEnd => "lead-end".into(),
-            SideRow::Members => "server-members".into(),
-            SideRow::Boosts => "server-boosts".into(),
+            SideRow::Members { .. } => "server-members".into(),
             SideRow::Pinned => "pinned".into(),
             SideRow::PinnedEnd => "pinned-end".into(),
             SideRow::Suggested => "suggested".into(),
@@ -391,8 +395,7 @@ impl SideRow {
             | SideRow::ServerGuide
             | SideRow::ChannelsRoles
             | SideRow::Browse { .. }
-            | SideRow::Members
-            | SideRow::Boosts => room_tall(),
+            | SideRow::Members { .. } => room_tall(),
             SideRow::Pinned | SideRow::Suggested => 36.0,
             SideRow::PinnedEnd | SideRow::SuggestedEnd | SideRow::LeadLine | SideRow::LeadEnd => {
                 9.0
@@ -456,9 +459,8 @@ pub struct SideHeader {
     pub browse: Option<bool>,
     /// Members shows: this account may open that page of its settings.
     pub members: bool,
-    /// Server Boosts shows: it's a Discord server, and the account a
-    /// person's.
-    pub boosts: bool,
+    /// How many members it has, which that row says.
+    pub member_count: Option<u64>,
     /// Server Guide shows above Channels & Roles: the server has one.
     pub server_guide: bool,
 }
@@ -494,7 +496,7 @@ pub fn side_header(app: &Application) -> SideHeader {
                         && app
                             .settings_sections(id)
                             .contains(&SettingsSection::Members),
-                    boosts: server.discord && !backcord_core::botlogin::active(),
+                    member_count: app.member_total(id),
                     prompt: event_prompt(app, id),
                     server_guide: online && app.server_guide(id),
                 }
@@ -1172,7 +1174,7 @@ fn dm_place(state: &AppState, room: &str) -> (usize, usize) {
 
 /// The rows at the top of a server's list, before its channels: room for
 /// its banner, its Boost Goal bar and a line, its events, Channels & Roles
-/// or Browse Channels, Members and Server Boosts, and a line. They scroll
+/// or Browse Channels, and Members, and a line. They scroll
 /// with the channels.
 pub fn lead_rows(head: &SideHeader) -> Vec<SideRow> {
     let mut rows = Vec::new();
@@ -1206,10 +1208,14 @@ pub fn lead_rows(head: &SideHeader) -> Vec<SideRow> {
         rows.push(SideRow::Browse { open });
     }
     if head.members {
-        rows.push(SideRow::Members);
-    }
-    if head.boosts {
-        rows.push(SideRow::Boosts);
+        let label = head.member_count.map_or_else(
+            || backcord_iced_kit::i18n::tr("Members").to_owned(),
+            |count| {
+                let count = backcord_iced_kit::i18n::grouped(count);
+                backcord_iced_kit::i18n::t(format!("Members: {count}"))
+            },
+        );
+        rows.push(SideRow::Members { label });
     }
     if rows.len() > first {
         if head.goal.is_none() {

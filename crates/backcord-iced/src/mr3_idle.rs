@@ -14,7 +14,7 @@ use iced::{
         Layout, Widget, layout, mouse, renderer,
         widget::{Tree, tree},
     },
-    widget::{column, container, row, scrollable, text},
+    widget::{column, container, row, text},
     window,
 };
 use serde::{Deserialize, Serialize};
@@ -596,7 +596,11 @@ pub fn view<'a>(
                     .align_y(Alignment::Center),
                 );
             }
-            body.push(container(scrollable(list)).max_height(220).into());
+            body.push(
+                container(crate::widgets::scroll_view(list))
+                    .max_height(220)
+                    .into(),
+            );
         }
         Tab::Aquarium => {
             let swimming: Vec<(Color, f32)> = FISH

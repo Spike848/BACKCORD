@@ -979,6 +979,11 @@ price where the Shop's catalog has been read. A click closes the profile and
 opens the item's details in the Shop (`ShopInput::Open`), as soon as the
 catalog has it; the Shop says when it isn't sold now.
 
+One's own items drag into another order (`widgets::sorted::Sorted`). No route
+that orders a wishlist is documented, so the order stays on this computer
+(`wishlist_order` in `layout.json`, SKUs by account) and others see Discord's; what was
+wished for since comes first.
+
 Only the tiles in view and 300 px beyond are built and have their stills
 asked for; those in view play as [the Shop's
 cards](shop.md#moving-previews) do, with its clock for the effects
@@ -1079,9 +1084,8 @@ other. USER_UPDATE brings a decoration and nameplate to messages, member
 lists and the account's card, and this account's kept profiles go, so every
 card shows what it now wears. One clicked is first only chosen: the editor's preview wears
 it, and Apply asks before it's sent. The
-profile is asked for again after. Buying stays in Discord's shop, at
-`https://discord.com/shop#itemSkuId={product}`: its checkout takes payment
-details BACKCORD doesn't handle.
+profile is asked for again after. One not owned is bought in the [Shop](shop.md), which
+Go to Shop opens on it by its product's SKU.
 
 ## Arranging one's badges
 
@@ -1537,6 +1541,9 @@ and 20 to play, Discord's limits. The window offers the games of `GET
 `GET /games`, at most as many as it takes at once. The favorite has a comment, up to 100 characters
 (BACKCORD's own limit: Discord documents none). A change shows in the preview and
 waits for Save Changes with the rest of the profile (`ProfileChange::board`).
+Games drag into another order there, and on one's own full profile, where a
+move shows at once and is saved by itself (`Action::MoveBoardGame`), one save
+at a time; one Discord refuses puts the list back and says why.
 
 Saving is `PUT /users/@me/widgets`, `{widgets: [{id, data}]}`, which replaces
 the whole board. So BACKCORD reads the profile again first and changes only the

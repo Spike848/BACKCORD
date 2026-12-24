@@ -1904,7 +1904,7 @@ impl<'a> Page<'a> {
                 Some(theme_message(Event::Dark(!editor.theme.dark))),
             )
             .description(backcord_iced_kit::i18n::tr(
-                "Drop-down lists and scroll bars draw dark to match.",
+                "Drop-down lists draw dark to match.",
             ))
             .view(self.cx.look),
         );

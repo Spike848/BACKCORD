@@ -46,9 +46,7 @@ impl<'a> crate::look::Look<'a> {
         width: f32,
         close: M,
     ) -> Element<'a, M> {
-        let body = scroll_view(column(body).spacing(12).padding(20))
-            .width(Length::Fill)
-            .style(crate::style::scrollbar(self.theme));
+        let body = scroll_view(column(body).spacing(12).padding(20)).width(Length::Fill);
         dialog(self.theme, body.into(), width, close)
     }
 

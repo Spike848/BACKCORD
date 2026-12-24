@@ -242,6 +242,7 @@ impl SideSeen {
             filter,
             sets_status,
             state.browse.is_some(),
+            state.boosts_page.is_some(),
             state.discord_linked,
             state.hide_nameplates,
             state.voice.active(),

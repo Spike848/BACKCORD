@@ -31,7 +31,7 @@ use crate::{
     form,
     media::{Fit, Shot},
     pictures::Icon,
-    style::{corners, edge, faded, hex, rounded, scrollbar},
+    style::{corners, edge, faded, hex, rounded},
     sync::Scroll,
     widgets::{Hover, Pan, Rows},
 };
@@ -593,7 +593,6 @@ impl<'a> View<'a> {
         // window, which [`in_view`] looks past on either side.
         let list = scroll_view(parts.push(rows))
             .on_scroll(|viewport| local_event(Event::Scrolled(Scroll::of(viewport))))
-            .style(scrollbar(theme))
             .height(Length::Fill);
         // A click beside a name being written sends it, as Discord's field
         // does when it loses the keys.
@@ -1632,7 +1631,7 @@ impl<'a> View<'a> {
         };
         Some(dialog::panel(
             theme,
-            scroll_view(body).style(scrollbar(theme)).into(),
+            scroll_view(body).into(),
             STICKER_DIALOG,
             None,
             outside,

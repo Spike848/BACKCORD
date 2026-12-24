@@ -109,8 +109,7 @@ and the app uses them with its one `Message`, so nothing is mapped:
   from and to for its owner to move.
 - `widgets::scroll_view`: the one scrollable, built as iced's
   `scrollable` (`id`, sizes, `on_scroll`, `anchor_bottom`; `across` for
-  one that scrolls sideways, `style` for its bar's inks, `barless` for
-  none), whose wheel and touchpad move it smoothly
+  one that scrolls sideways; no bar shows), whose wheel and touchpad move it smoothly
   (`widgets::flick`, the motion, tested alone). A `Smooth` round iced's
   scrollable takes the wheel's events a `Claim` round what it holds
   marks as nobody's, and moves the scrollable on the window's frames
@@ -231,7 +230,7 @@ and the app uses them with its one `Message`, so nothing is mapped:
   edge over the raised shadow, as menus, suggestions and the picker are),
   the shadows (cards, raised panels and the
   settings' cards, the Display Name Style window, the timeline's floating
-  bars, the hover bar), the scrollbar, and the colours drawn the same in
+  bars, the hover bar), and the colours drawn the same in
   every theme (`SMOKE`: black at 70%, the ground of marks and notes over
   pictures).
 - `pictures::Face::new(url, name, size)` with `key`, `opacity`,
@@ -262,7 +261,9 @@ and the app uses them with its one `Message`, so nothing is mapped:
   the view of someone reading earlier messages. `Rows::push_gliding` and
   `Rows::since` slide rows to their places over `GLIDE`, each run that
   comes or goes cut to the room between the rows around it, those leaving
-  taking no events; `Look::chevron` is what folds' chevron, which turns. `Corner` holds a bar at a
+  taking no events (`Rows::lasting` gives them longer, `Rows::popping` grows
+  and shrinks those that come and leave, and `Passing::Flies` draws one over
+  the list on its way from another); `Look::chevron` is what folds' chevron, which turns. `Corner` holds a bar at a
   row's top right over its edge, `Fold` cuts a long child with a link
   under it, and `Scrub` says where along it it's pressed and dragged.
   A widget around one child is a `Wrap` with its `Hooks`, which say only
@@ -337,7 +338,16 @@ and the app uses them with its one `Message`, so nothing is mapped:
   leaping, and the rest is made up for over the next frames, a tenth faster.
 - `form::coming`: what a list or a card shows while it loads, its words over
   the shapes of a few rows.
-- `widgets::rail_motion`: the server rail's springs: `drift` (a row to its
+- `widgets::sorted::Sorted`: tiles in rows that dragging puts in another
+  order (a board's games, one's own wishlist), on the rail's springs: the one
+  held follows the pointer, the others open its gap, and where it's let go it
+  says from where to where; its owner changes the order.
+- `widgets::unroll::unroll`: what goes to its new height over 280 ms as it
+  opens or closes, uncovered from its top (a profile's roles), and
+  `unroll::fold`, what folds away wholly as smoothly (Settings' column and
+  its pages' sections).
+- `widgets::rail_motion`: the springs of the server rail and the DM list
+  (whose wide rows give a `Card`, and move less): `drift` (a row to its
   place, or carried by the pointer), `Tile` (hover, press, the open one's
   ring), `stretch` (a folder's ground) and `bounce` (a badge);
   `marquee::edge_scroll` scrolls a list something is carried over.

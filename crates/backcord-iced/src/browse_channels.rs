@@ -19,7 +19,6 @@ use crate::{
     fonts::{BOLD, SEMIBOLD},
     form,
     pictures::Icon,
-    style::scrollbar,
 };
 
 /// A channel's row, and the search field's id.
@@ -113,11 +112,8 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 .padding(Padding::ZERO.left(8).top(8)),
         );
     }
-    page = page.push(
-        scroll_view(list.padding(Padding::ZERO.right(16).bottom(16)))
-            .height(Length::Fill)
-            .style(scrollbar(theme)),
-    );
+    page = page
+        .push(scroll_view(list.padding(Padding::ZERO.right(16).bottom(16))).height(Length::Fill));
     Some(
         column![
             head,

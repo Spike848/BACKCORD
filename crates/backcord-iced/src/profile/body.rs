@@ -2030,6 +2030,7 @@ fn role_chips<'a>(
 ) -> Element<'a, Message> {
     let profile = shown.look.profile();
     let ink = inks.ink;
+    use crate::widgets::come;
     let faint = ctx.look.theme.faint;
     let mut chips = row![].spacing(4);
     // Discord's card shows the first roles and a "+N" that opens the rest.
@@ -2055,7 +2056,7 @@ fn role_chips<'a>(
         .room
         .as_deref()
         .or(ctx.state.selected.as_deref());
-    for role in profile.roles.iter().take(shown_roles) {
+    for (index, role) in profile.roles.iter().take(shown_roles).enumerate() {
         let dot = role.color.map_or(faint, hex);
         // A gradient or holographic role's dot in all its colours.
         let gradient = place
@@ -2130,7 +2131,7 @@ fn role_chips<'a>(
         };
         let removable =
             !role.id.is_empty() && managing.is_some_and(|place| ctx.app.may_grant(place, &role.id));
-        chips = chips.push(if removable {
+        let chip = if removable {
             let remove = remove_role(ctx, (dot, paint), &profile.id, &role.id);
             iced::widget::hover(
                 chip,
@@ -2142,6 +2143,12 @@ fn role_chips<'a>(
                     .height(24)
                     .align_y(Alignment::Center),
             )
+        } else {
+            chip
+        };
+        // The rest rise into view as they're uncovered.
+        chips = chips.push(if ctx.profiles.roles_open && index >= FIRST_ROLES {
+            come::appear(chip, come::How::Rise(8.0))
         } else {
             chip
         });
@@ -2206,7 +2213,7 @@ fn role_chips<'a>(
             .gap(6),
         );
     }
-    chips.wrap().vertical_spacing(4).into()
+    crate::widgets::unroll::unroll(chips.wrap().vertical_spacing(4), open)
 }
 
 /// A role's X, in its dot (its first colour, and what fills it): it takes

@@ -72,6 +72,7 @@ impl Application {
         }
         let previous = self.state.place();
         let effects = self.deselect();
+        self.state.boosts_page = None;
         self.state.browse = self
             .browse_rows(&server)
             .map(|rows| BrowseChannels { server, rows });

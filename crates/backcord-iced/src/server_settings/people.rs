@@ -33,7 +33,7 @@ use crate::{
     form,
     pictures::Icon,
     popover::{Popover, Side, Width},
-    style::{edge, faded, rounded, scrollbar},
+    style::{edge, faded, rounded},
     sync::Scroll,
     theme::Theme,
     widgets::{Hover, RightPress, Rows},
@@ -689,7 +689,6 @@ impl<'a> View<'a> {
                 scroll_view(rows)
                     .id(iced::widget::Id::new(MEMBERS_LIST))
                     .on_scroll(|viewport| local(Event::Scrolled(Scroll::of(viewport))))
-                    .style(scrollbar(theme))
                     .height(Length::Fill),
             );
         }
@@ -1277,11 +1276,7 @@ impl<'a> View<'a> {
         .width(Length::Fill);
         parts
             .push(headings)
-            .push(
-                scroll_view(list)
-                    .style(scrollbar(theme))
-                    .height(Length::Fill),
-            )
+            .push(scroll_view(list).height(Length::Fill))
             .into()
     }
 

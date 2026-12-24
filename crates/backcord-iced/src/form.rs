@@ -9,18 +9,18 @@
 use std::{any::Any, borrow::Cow, cell::RefCell};
 
 use iced::{
-    Alignment, Element, Length, Rectangle, Size, Vector,
+    Alignment, Element, Length, Padding, Rectangle, Size, Vector,
     advanced::{
         Clipboard, Layout, Shell, Widget,
         image::Handle,
         layout, mouse, overlay, renderer,
         widget::{Operation, Tree, tree},
     },
-    widget::{button, row, text},
+    widget::{button, column, container, row, text},
 };
 
 pub use backcord_iced_kit::form::*;
-use backcord_iced_kit::{fonts::BOLD, theme::Theme, widgets::Pic};
+use backcord_iced_kit::{fonts::BOLD, theme::Theme, widgets};
 
 use crate::app::Message;
 
@@ -107,20 +107,25 @@ pub fn heading<'a, M: Clone + 'a>(
 pub fn group<'a, M: Clone + 'static>(
     parts: impl IntoIterator<Item = Element<'a, M>>,
 ) -> Element<'a, M> {
-    backcord_iced_kit::form::group(fold(parts))
+    backcord_iced_kit::form::group(fold(parts, TIGHT))
 }
 
 /// A page: its title and groups [`GAP`] apart, a heading's section folding.
 pub fn page<'a, M: Clone + 'static>(
     parts: impl IntoIterator<Item = Element<'a, M>>,
 ) -> Element<'a, M> {
-    backcord_iced_kit::form::page(fold(parts))
+    backcord_iced_kit::form::page(fold(parts, GAP))
 }
 
-/// `parts` with each heading a header, and what's under a folded one, up to
-/// the next heading, left out: as they are when Settings isn't folding.
+/// A section of a page: its header, its key, whether it's open, and what's
+/// under it.
+type Section<'a, M> = (Element<'a, M>, u64, bool, Vec<Element<'a, M>>);
+
+/// `parts`, `spacing` apart, with each heading a header and what's under it,
+/// up to the next heading, folding: as they are when Settings isn't folding.
 fn fold<'a, M: Clone + 'static>(
     parts: impl IntoIterator<Item = Element<'a, M>>,
+    spacing: f32,
 ) -> Vec<Element<'a, M>> {
     let parts: Vec<Element<'a, M>> = parts.into_iter().collect();
     FOLDS.with(|folds| {
@@ -129,33 +134,49 @@ fn fold<'a, M: Clone + 'static>(
             return parts;
         };
         let mut shown = Vec::with_capacity(parts.len());
-        let mut folded = false;
+        // The section being gathered.
+        let mut section: Option<Section<'a, M>> = None;
+        let end = |(header, key, open, under): Section<'a, M>| -> Element<'a, M> {
+            let under = container(column(under).spacing(spacing).width(Length::Fill))
+                .padding(Padding::ZERO.top(spacing));
+            column![header, widgets::unroll::fold(under, open, key)]
+                .width(Length::Fill)
+                .into()
+        };
         for part in parts {
             let Some(label) = heading_of(&part) else {
-                if !folded {
-                    shown.push(part);
+                match &mut section {
+                    Some((.., under)) => under.push(part),
+                    None => shown.push(part),
                 }
                 continue;
             };
+            shown.extend(section.take().map(end));
             let key = fold_key(folds.page, &label);
             let Some(message) = fold_message::<M>(key.clone()) else {
-                folded = false;
                 shown.push(part);
                 continue;
             };
-            folded = !folds.searching && folds.folded.contains(&key);
-            shown.push(header(folds, label, folded, message));
+            let open = folds.searching || !folds.folded.contains(&key);
+            let key = crate::app::key(&key);
+            let header = header(folds, label, (open, key), message);
+            section = Some((header, key, open, Vec::new()));
         }
+        shown.extend(section.take().map(end));
         shown
     })
 }
 
 /// A section's header: its chevron and its heading, a click folding it.
-fn header<'a, M: Clone + 'a>(folds: &Folds, label: String, folded: bool, on: M) -> Element<'a, M> {
-    let chevron = folds.chevrons[usize::from(!folded)].clone();
+fn header<'a, M: Clone + 'a>(
+    folds: &Folds,
+    label: String,
+    (open, key): (bool, u64),
+    on: M,
+) -> Element<'a, M> {
     button(
         row![
-            Pic::square(chevron, 12.0),
+            widgets::turn::turning(open, &folds.chevrons, 12.0, key),
             text(label)
                 .size(12)
                 .font(BOLD)

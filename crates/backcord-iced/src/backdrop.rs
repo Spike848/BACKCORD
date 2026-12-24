@@ -27,6 +27,7 @@ use crate::{
     app::{App, Message},
     controls::{Kind, action},
     form,
+    moving::Moving,
     pictures::Icon,
 };
 
@@ -85,6 +86,11 @@ pub struct Backdrop {
     /// A color theme took the background's place: it's made again once
     /// that goes.
     veiled: bool,
+    /// Which of the person's own is being made to move, counted, so one
+    /// replaced meanwhile isn't taken; the DM home's icon's, and it.
+    moves: u64,
+    icon_moves: u64,
+    icon: Option<Moving>,
 }
 
 /// The picture as made: its file and blur, and its size.
@@ -95,6 +101,9 @@ pub struct Shown {
     width: u32,
     height: u32,
     handle: Handle,
+    /// Its pictures played forth and back, once they're made, for a GIF or
+    /// a video.
+    moving: Option<Moving>,
 }
 
 #[derive(Clone, Debug)]
@@ -110,6 +119,10 @@ pub enum Event {
     EraWallpapers,
     /// The picture made for a file and blur, or none when it can't be read.
     Made(String, u8, Option<Shown>),
+    /// The background's pictures ready to play, or none for a still; and
+    /// the DM home's icon's.
+    Moves(u64, Option<Moving>),
+    IconMoves(u64, Option<Moving>),
     /// The sliders, and whether let go of.
     Blur(u32, bool),
     Opacity(u32, bool),
@@ -223,8 +236,14 @@ fn chosen(prefs: &crate::layout::Prefs) -> Option<Chosen<'_>> {
     })
 }
 
-/// The picture chosen, made as BACKCORD starts.
-pub fn load(app: &mut App) -> Task<Message> {
+/// The background and the DM home's icon, made as BACKCORD starts.
+pub fn start(app: &mut App) -> Task<Message> {
+    let icon = move_icon(app);
+    Task::batch([load(app), icon])
+}
+
+/// The picture chosen, made.
+fn load(app: &mut App) -> Task<Message> {
     let Some((file, blur)) =
         chosen(&app.layout.prefs).map(|chosen| (chosen.file.to_owned(), chosen.blur))
     else {
@@ -655,6 +674,82 @@ fn make(file: String, blur: u8) -> Task<Message> {
     )
 }
 
+/// The largest a moving background is decoded at, and at with a blur.
+const MOVING: (u32, u32) = (1280, 720);
+const MOVING_BLURRED: (u32, u32) = (640, 360);
+/// The largest a moving icon is.
+const MOVING_ICON: u32 = 128;
+
+/// Whether `file` is a video, by its name.
+pub(crate) fn is_video(file: &str) -> bool {
+    let extension = Path::new(file).extension().and_then(|it| it.to_str());
+    extension.is_some_and(|extension| VIDEOS.contains(&extension))
+}
+
+/// Whether `file` may move, by its name.
+fn may_move(file: &str) -> bool {
+    file != BUILT_IN
+        && Path::new(file)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| ["gif", "webp", "png"].contains(&extension))
+        || is_video(file)
+}
+
+/// Makes `file`'s pictures ready to play forth and back, off the UI
+/// thread; its first shows until then.
+fn make_move(app: &mut App, file: String, blur: u8) -> Task<Message> {
+    app.backdrop.moves += 1;
+    let which = app.backdrop.moves;
+    if !may_move(&file) || app.backdrop.shown.is_none() {
+        return Task::none();
+    }
+    let within = if blur > 0 { MOVING_BLURRED } else { MOVING };
+    let each = move |pixels: &mut Vec<u8>, width: u32, height: u32| {
+        let radius = blur_radius(width, height, blur);
+        if radius > 0 {
+            box_blur(pixels, width as usize, height as usize, radius);
+        }
+    };
+    Task::perform(Moving::read(file.into(), within, each), move |moving| {
+        message(Event::Moves(which, moving))
+    })
+}
+
+/// The DM home's icon made ready to play, when it's one that moves.
+fn move_icon(app: &mut App) -> Task<Message> {
+    app.backdrop.icon_moves += 1;
+    app.backdrop.icon = None;
+    let which = app.backdrop.icon_moves;
+    let Some(file) = app
+        .layout
+        .prefs
+        .home_icon
+        .clone()
+        .filter(|file| may_move(file))
+    else {
+        return Task::none();
+    };
+    let within = (MOVING_ICON, MOVING_ICON);
+    Task::perform(
+        Moving::read(file.into(), within, |_, _, _| {}),
+        move |moving| message(Event::IconMoves(which, moving)),
+    )
+}
+
+impl Backdrop {
+    /// The DM home's own icon `side` pixels square, while it moves.
+    pub fn moving_icon<'a>(&self, side: f32, plays: bool) -> Option<Element<'a, Message>> {
+        let icon = self.icon.as_ref()?;
+        Some(
+            container(icon.view((0.5, 0.5), None, plays))
+                .width(side)
+                .height(side)
+                .into(),
+        )
+    }
+}
+
 /// A picture made for `file` and `blur`, as the window takes it.
 fn made_event(file: String, blur: u8, made: Option<(u32, u32, Vec<u8>)>) -> Event {
     let made = made.map(|(width, height, pixels)| Shown {
@@ -663,6 +758,7 @@ fn made_event(file: String, blur: u8, made: Option<(u32, u32, Vec<u8>)>) -> Even
         width,
         height,
         handle: Handle::from_rgba(width, height, pixels),
+        moving: None,
     });
     Event::Made(file, blur, made)
 }
@@ -787,7 +883,10 @@ fn crop(width: u32, height: u32, size: Size, focus: (f32, f32)) -> Rectangle<u32
 
 /// The picture filling a box, cut round `focus`, as see-through as
 /// `opacity` says.
-fn drawn<'a>(shown: &Shown, focus: (f32, f32), opacity: f32) -> Element<'a, Message> {
+fn drawn<'a>(shown: &Shown, focus: (f32, f32), plays: bool) -> Element<'a, Message> {
+    if let Some(moving) = &shown.moving {
+        return moving.view(focus, Some(shown.handle.clone()), plays);
+    }
     let shown = shown.clone();
     responsive(move |size| {
         image(shown.handle.clone())
@@ -795,7 +894,6 @@ fn drawn<'a>(shown: &Shown, focus: (f32, f32), opacity: f32) -> Element<'a, Mess
             .content_fit(ContentFit::Fill)
             .width(Length::Fill)
             .height(Length::Fill)
-            .opacity(opacity)
             .into()
     })
     .into()
@@ -862,9 +960,20 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
             }),
     );
     let (chosen, shown) = (chosen?, shown?);
-    Some(
+    // BACKDOOR's own has a glow on its eyes, over the veil.
+    let focus = chosen.focus;
+    let (width, height) = (shown.width, shown.height);
+    // It goes with the picture under a thick veil, and rests out of sight.
+    let strong = (f32::from(chosen.opacity) / 10.0).min(1.0);
+    let plays =
+        crate::pictures::plays(app) && app.window_shows() && !crate::call::dm::screen_over(app);
+    let glow = (shown.file == BUILT_IN && strong > 0.0).then(|| {
+        let cut = move |size| crop(width, height, size, focus);
+        crate::eye_glow::view(width, cut, strong, plays)
+    });
+    let picture: Element<'_, Message> =
         backcord_iced_kit::widgets::frost::Frost::area(iced::widget::stack![
-            drawn(shown, chosen.focus, 1.0),
+            drawn(shown, chosen.focus, crate::pictures::plays(app)),
             iced::widget::container(iced::widget::Space::new())
                 .width(Length::Fill)
                 .height(Length::Fill)
@@ -873,8 +982,8 @@ pub fn view(app: &App) -> Option<Element<'_, Message>> {
                     ..Default::default()
                 })
         ])
-        .into(),
-    )
+        .into();
+    Some(stack![picture].extend(glow).into())
 }
 
 /// `theme` as the window shows it: with a custom background shown, the
@@ -952,8 +1061,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     let file = rfd::AsyncFileDialog::new()
                         .set_title(backcord_iced_kit::i18n::tr("Choose a background"))
                         .add_filter(
-                            backcord_iced_kit::i18n::tr("Pictures"),
-                            &["png", "jpg", "jpeg", "webp", "gif"],
+                            backcord_iced_kit::i18n::tr("Pictures and videos"),
+                            &[&["png", "jpg", "jpeg", "webp", "gif"], &VIDEOS[..]].concat(),
                         )
                         .pick_file()
                         .await?;
@@ -1122,8 +1231,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     let file = rfd::AsyncFileDialog::new()
                         .set_title(backcord_iced_kit::i18n::tr("Choose an icon"))
                         .add_filter(
-                            backcord_iced_kit::i18n::tr("Pictures"),
-                            &["png", "jpg", "jpeg", "webp", "gif"],
+                            backcord_iced_kit::i18n::tr("Pictures and videos"),
+                            &[&["png", "jpg", "jpeg", "webp", "gif"], &VIDEOS[..]].concat(),
                         )
                         .pick_file()
                         .await?;
@@ -1154,6 +1263,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             crate::layout::store(&root, "home_icon", &file);
             prefs.home_icon = Some(file);
             crate::rail::forget_home_icon();
+            return move_icon(app);
         }
         Event::ResetIcon => {
             if let Some(file) = prefs.home_icon.take()
@@ -1163,6 +1273,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             crate::layout::store(&root, "home_icon", None::<String>);
             crate::rail::forget_home_icon();
+            return move_icon(app);
         }
         Event::EraWallpapers => {
             let folder = root.join(crate::theme_kits::WALLPAPERS);
@@ -1268,6 +1379,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.backdrop.panel_glass = None;
             crate::rail::forget_home_icon();
             refresh(app);
+            return move_icon(app);
         }
         Event::ResetMenus => {
             for (slot, key) in [
@@ -1324,7 +1436,19 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 app.backdrop.unreadable = made.is_none().then(|| file.clone());
                 app.backdrop.shown = made;
                 refresh(app);
-                return retake(app);
+                return Task::batch([retake(app), make_move(app, file, blur)]);
+            }
+        }
+        Event::Moves(which, moving) => {
+            if app.backdrop.moves == which
+                && let Some(shown) = &mut app.backdrop.shown
+            {
+                shown.moving = moving;
+            }
+        }
+        Event::IconMoves(which, moving) => {
+            if app.backdrop.icon_moves == which {
+                app.backdrop.icon = moving;
             }
         }
         Event::Blur(value, done) => {
@@ -1418,12 +1542,17 @@ pub fn chosen_icon(app: &mut App, path: &Path) -> Task<Message> {
 /// Copies `path` into the data folder as `name` with its extension, in
 /// place of one before; the copy's path.
 fn copy_as(root: &Path, path: &Path, name: &str) -> Result<String, String> {
-    let extension = picture_extension(path)?;
+    let extension = background_extension(path)?;
+    let most = if VIDEOS.contains(&extension.as_str()) {
+        MOST_VIDEO
+    } else {
+        MOST_PICTURE
+    };
     let size = std::fs::metadata(path)
         .map_err(|error| error.to_string())?
         .len();
-    if size > MOST_PICTURE {
-        return Err("larger than 64 MiB".to_owned());
+    if size > most {
+        return Err(format!("larger than {} MiB", most / 1024 / 1024));
     }
     // Read before the one before is removed: it may be the file picked.
     let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
@@ -1450,6 +1579,20 @@ pub(crate) fn put_as(
 
 /// The largest picture taken in.
 pub(crate) const MOST_PICTURE: u64 = 64 * 1024 * 1024;
+
+/// The videos taken in as a background or an icon, and the largest.
+const VIDEOS: [&str; 5] = ["mp4", "m4v", "mov", "webm", "mkv"];
+const MOST_VIDEO: u64 = 256 * 1024 * 1024;
+
+/// `path`'s extension, lower case, if a background or an icon may be it: a
+/// picture's or a video's.
+pub(crate) fn background_extension(path: &Path) -> Result<String, String> {
+    let extension = path.extension().and_then(|extension| extension.to_str());
+    match extension.map(str::to_ascii_lowercase) {
+        Some(extension) if VIDEOS.contains(&extension.as_str()) => Ok(extension),
+        _ => picture_extension(path),
+    }
+}
 
 /// `path`'s extension, lower case, if it's a picture BACKCORD reads.
 pub(crate) fn picture_extension(path: &Path) -> Result<String, String> {
@@ -1485,7 +1628,11 @@ fn clear_as(root: &Path, name: &str, extension: &str) -> PathBuf {
 pub fn look_export(prefs: &crate::layout::Prefs) -> serde_json::Value {
     let picture = |file: &Option<String>| {
         let path = Path::new(file.as_deref()?);
-        let extension = picture_extension(path).ok()?;
+        let extension = background_extension(path).ok()?;
+        // One larger isn't taken in again.
+        if std::fs::metadata(path).ok()?.len() > MOST_PICTURE {
+            return None;
+        }
         let bytes = std::fs::read(path).ok()?;
         Some(serde_json::json!({ "type": extension, "data": base64(&bytes) }))
     };
@@ -1525,9 +1672,7 @@ pub fn look_import(root: &Path, look: &serde_json::Value) -> Task<Message> {
     let picture = |key: &str, name: &str| -> Option<Result<String, String>> {
         let item = look.get(key)?;
         let extension = item.get("type")?.as_str()?.to_ascii_lowercase();
-        if !["png", "jpg", "jpeg", "webp", "gif"].contains(&extension.as_str()) {
-            return None;
-        }
+        background_extension(Path::new(&format!("x.{extension}"))).ok()?;
         let bytes = unbase64(item.get("data")?.as_str()?)?;
         if bytes.len() as u64 > MOST_PICTURE {
             return None;
@@ -1742,7 +1887,7 @@ pub fn preview_ground<'a>(
     };
     Some((
         stack![
-            drawn(shown, chosen.focus, 1.0),
+            drawn(shown, chosen.focus, ctx.plays),
             wash(solid),
             wash((1.0 - solid) * 0.7 * ahead),
         ]
@@ -1780,14 +1925,15 @@ pub fn icon_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         );
     }
     let side = crate::rail::TILE as u32;
-    let face: Element<'a, Message> =
-        match crate::rail::home_face(&ctx.layout.prefs, ctx.themes.chosen_id(), side) {
-            Some(handle) => image(handle)
-                .width(crate::rail::TILE)
-                .height(crate::rail::TILE)
-                .into(),
-            None => iced::widget::Space::new().width(crate::rail::TILE).into(),
-        };
+    let still = || crate::rail::home_face(&ctx.layout.prefs, ctx.themes.chosen_id(), side);
+    let moving = ctx.backdrop.moving_icon(crate::rail::TILE, ctx.plays);
+    let face: Element<'a, Message> = moving.unwrap_or_else(|| match still() {
+        Some(handle) => image(handle)
+            .width(crate::rail::TILE)
+            .height(crate::rail::TILE)
+            .into(),
+        None => iced::widget::Space::new().width(crate::rail::TILE).into(),
+    });
     column![
         form::beside(
             form::heading(theme, backcord_iced_kit::i18n::tr("DIRECT MESSAGES ICON")),
@@ -1798,7 +1944,7 @@ pub fn icon_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             form::note(
                 theme,
                 backcord_iced_kit::i18n::tr(
-                    "The picture at the top left, over your direct messages: any picture, cut square and fitted to its size.",
+                    "The picture at the top left, over your direct messages: any picture, GIF or video, cut square and fitted to its size. One that moves plays forth and back.",
                 ),
             )
         ]
@@ -1894,7 +2040,7 @@ pub fn background_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Mess
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .style(move |_| crate::style::fill(ground)),
-            drawn(shown, chosen.focus, 1.0),
+            drawn(shown, chosen.focus, ctx.plays),
         ]
         .into(),
         None => container(
@@ -1942,6 +2088,10 @@ pub fn background_settings<'a>(ctx: crate::ctx::Ctx<'a>) -> Vec<Element<'a, Mess
                 backcord_iced_kit::i18n::tr(
                     "Drag the preview to choose which part of the picture shows.",
                 ),
+            ),
+            form::note(
+                theme,
+                backcord_iced_kit::i18n::tr("A GIF or a video plays forth and back."),
             ),
         ]
         .spacing(6)

@@ -3952,6 +3952,21 @@ impl Api {
             .await
     }
 
+    /// The boosts given to the server `guild`, those that ended included.
+    pub(crate) async fn guild_boosts(&self, guild: &str) -> Result<Value> {
+        let path = format!(
+            "/guilds/{}/premium/subscriptions?include_ended=true",
+            encode(guild)
+        );
+        self.json(self.request(Method::GET, &path)).await
+    }
+
+    /// The perks the boosts of the server `guild` are spent on.
+    pub(crate) async fn guild_powerups(&self, guild: &str) -> Result<Value> {
+        let path = format!("/guilds/{}/powerups", encode(guild));
+        self.json(self.request(Method::GET, &path)).await
+    }
+
     /// Puts the boosts `slots` on the server `guild`, moving them from
     /// where they were; the server's boosts made come back.
     pub(crate) async fn apply_boosts(&self, guild: &str, slots: &[&str]) -> Result<Value> {

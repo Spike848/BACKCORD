@@ -3,8 +3,7 @@
 Settings → Themes shows the window in one of the themes BACKCORD comes with,
 or one of the person's own. Each is a full set of the colours of `Theme` in
 `backcord_core::theme` (`crates/backcord-core/src/theme.rs`), plus whether it's
-dark, which sets the scrollbars' shade and the colours worked out from the
-others. The core holds the built-in ones as `BUILT_IN` and reads custom
+dark, which sets the colours worked out from the others. The core holds the built-in ones as `BUILT_IN` and reads custom
 themes and hex colours; `crates/backcord-iced/src/themes.rs` makes the chosen
 one the kit's `Theme` (`crates/backcord-iced-kit/src/theme.rs`), which every
 widget paints with; see [the client's theme](client/window.md#theme). The
@@ -104,7 +103,8 @@ and it has a look of its own for the settings never set
 (`theme::Defaults`, in `layout.rs`'s `Prefs::defaults`): the neon rings
 at 75, Neon icons and text on at 5 in their own colours, and a background
 picture built into the program (`packaging/themes/backdoor-background.png`)
-at opacity 10 with no blur. Flaming buttons, Avatar neon and snowfall stay
+at opacity 10 with no blur, with a very soft red glow that flickers on its
+eyes (`eye_glow.rs`; still with Reduce motion). Flaming buttons, Avatar neon and snowfall stay
 off. None of it is written in `layout.json`: a fresh install shows it, as
 does anyone whose theme is BACKDOOR for each setting they never set, and it
 goes with the theme (`Prefs::take_theme`, `backdrop::follow_theme`). What a
@@ -139,7 +139,7 @@ New theme opens an editor on a copy of the theme shown; START FROM swaps it
 for a copy of any other. Its name, Save, Cancel and (for a saved theme)
 Delete theme come first. **Dark** says whether the theme is dark: switching
 it also moves the colours that differ between dark and light (the text in
-red, scrollbars, code in messages) to the other's, unless they were
+red, code in messages) to the other's, unless they were
 changed. The editor then lists the colours grouped by the part of the
 window they paint (main colour, text, server list, channel list, chat,
 messages, code in messages, side panels, menus and popups, fields and
@@ -257,13 +257,22 @@ The sections:
   chat and the stage let it through as the opacity says, while text, menus
   and controls stay solid (a pointed or chosen row is a see-through wash);
   dialogs, cards and popups over the window are drawn in the solid theme.
-  The picture is copied to the data folder as `backdrop.<ext>`. Reset puts
+  The picture is copied to the data folder as `backdrop.<ext>`. A GIF, an
+  animated WebP or a video (mp4, m4v, mov, webm, mkv, up to 256 MiB) plays
+  **forth and back**, slowing softly at each end (`moving.rs`, core's
+  `boomerang.rs`): its first 12 s are decoded once off the UI thread, at up
+  to 1280×720 (640×360 with a blur) and some 30 pictures a second, and
+  kept packed in memory; a thread makes the one due. A video's sound isn't
+  played. Its first picture shows until it's ready, and is what glass and
+  panels blur. It holds still with Reduce motion, in Game Mode and
+  while Animate holds other pictures. An exported theme or a backup carries
+  one of up to 64 MiB; a larger one stays as it is when a backup is restored. Reset puts
   the sliders and the part shown back, to BACKDOOR's own while it's the
   theme; the person's picture stays, and BACKDOOR's comes back if it was
   removed. Under More
   options, **Direct messages icon** replaces the picture at the top left,
-  over the DMs, with any picture, cut square at its middle and fitted to the
-  tile (`home-icon.<ext>` in the data folder); its own Reset puts the
+  over the DMs, with any picture, GIF or video (which plays the same way), cut square
+  at its middle and fitted to the tile (`home-icon.<ext>` in the data folder); its own Reset puts the
   theme's back.
 - **Glow and motion**: **Phoenix animations** (described below; the preview
   can't show timings, so its line says what it does), **Animate menus and

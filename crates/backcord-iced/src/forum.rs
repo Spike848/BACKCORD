@@ -37,7 +37,7 @@ use crate::{
     media::Cover,
     pictures::Icon,
     popover::{Popover, Side, Width},
-    style::{hex, rounded, scrollbar},
+    style::{hex, rounded},
     theme::rgb,
     thread::SideComposer,
     widgets::Pic,
@@ -1056,8 +1056,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                         viewport.content_bounds().height,
                     ))
                 })
-                .height(Length::Fill)
-                .style(scrollbar(theme)),
+                .height(Length::Fill),
         );
     }
     Some(page.width(Length::Fill).height(Length::Fill).into())
@@ -1380,9 +1379,7 @@ fn tags_editor_view<'a>(
     );
     column![
         head,
-        scroll_view(container(tags_fields(ctx, editor)).padding(16))
-            .height(Length::Fill)
-            .style(scrollbar(theme)),
+        scroll_view(container(tags_fields(ctx, editor)).padding(16)).height(Length::Fill),
     ]
     .width(Length::Fill)
     .height(Length::Fill)
@@ -1838,15 +1835,10 @@ fn new_post_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         ))
         .align_right(Length::Fill),
     );
-    let form: Element<'a, Message> = column![
-        head,
-        scroll_view(fields)
-            .height(Length::Fill)
-            .style(scrollbar(theme)),
-    ]
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .into();
+    let form: Element<'a, Message> = column![head, scroll_view(fields).height(Length::Fill),]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into();
     if post.leaving {
         stack![
             form,
@@ -1906,10 +1898,9 @@ fn guidelines_view<'a>(ctx: crate::ctx::Ctx<'a>, guidelines: &'a Body) -> Elemen
             },
         );
         guide = guide.push(
-            container(
-                scroll_view(container(body).padding(Padding::ZERO.right(12)))
-                    .style(scrollbar(theme)),
-            )
+            container(scroll_view(
+                container(body).padding(Padding::ZERO.right(12)),
+            ))
             .max_height(GUIDELINES),
         );
     }
@@ -1991,7 +1982,7 @@ fn tags_menu<'a>(
         );
     }
     // A forum has up to 20 tags: past a few they scroll, within the window.
-    let list = container(scroll_view(list).style(scrollbar(theme))).max_height(TAGS_MOST);
+    let list = container(scroll_view(list)).max_height(TAGS_MOST);
     container(column![head, list].padding(6))
         .style(controls::menu_panel(theme))
         .into()

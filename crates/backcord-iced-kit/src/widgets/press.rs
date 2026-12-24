@@ -123,6 +123,11 @@ pub fn take_pressed() -> bool {
     PRESSED.replace(false)
 }
 
+/// Something else took an Escape: the window leaves it alone too.
+pub fn take_escape() {
+    ESCAPED.set(Some(Instant::now()));
+}
+
 /// The number of the last press made with a key, which the control pressed
 /// keeps ([`Said::pressed`]) until the mouse is used.
 pub fn last_pressed() -> u64 {

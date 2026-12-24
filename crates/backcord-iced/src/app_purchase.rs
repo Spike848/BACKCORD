@@ -20,7 +20,7 @@ use crate::{
     fonts::{BOLD, SEMIBOLD},
     pictures::Icon,
     shop::{button_row, close_button, dialog_width, method_words, money, paragraph, total_line},
-    style::{outlined, scrollbar},
+    style::outlined,
     widgets::scroll_view,
 };
 
@@ -74,10 +74,10 @@ fn body<'a>(ctx: Ctx<'a>, purchase: &'a AppPurchase) -> Element<'a, Message> {
                 )
                 .into(),
             ]));
-        return scrolled(ctx, part);
+        return scrolled(part);
     }
     let Some((sku, methods)) = purchase.listing.value.as_ref() else {
-        return scrolled(ctx, part.push(crate::form::coming(theme, tr("Loading..."))));
+        return scrolled(part.push(crate::form::coming(theme, tr("Loading..."))));
     };
     let exponent = sku.price.as_ref().map_or(2, |price| price.exponent);
     // The SKU, its app beside it, wrapping.
@@ -107,7 +107,6 @@ fn body<'a>(ctx: Ctx<'a>, purchase: &'a AppPurchase) -> Element<'a, Message> {
     );
     if !sku.one_time() {
         return scrolled(
-            ctx,
             part.push(paragraph(
                 tr("BACKCORD buys only one-time purchases from apps. Subscribe on Discord's own store page."),
                 14,
@@ -127,7 +126,6 @@ fn body<'a>(ctx: Ctx<'a>, purchase: &'a AppPurchase) -> Element<'a, Message> {
     }
     if let CheckoutStage::Done { .. } = &purchase.stage {
         return scrolled(
-            ctx,
             part.push(paragraph(tr("Purchase Complete!"), 16, theme.text))
                 .push(paragraph(
                     tr("The app gives you what you bought; it may take a moment."),
@@ -150,7 +148,6 @@ fn body<'a>(ctx: Ctx<'a>, purchase: &'a AppPurchase) -> Element<'a, Message> {
             invoice.currency.to_uppercase()
         );
         return scrolled(
-            ctx,
             part.push(
                 text(tr("Confirm your purchase"))
                     .size(16)
@@ -343,14 +340,11 @@ fn body<'a>(ctx: Ctx<'a>, purchase: &'a AppPurchase) -> Element<'a, Message> {
         )
         .into(),
     ]));
-    scrolled(ctx, part)
+    scrolled(part)
 }
 
-fn scrolled<'a>(ctx: Ctx<'a>, part: iced::widget::Column<'a, Message>) -> Element<'a, Message> {
-    scroll_view(part)
-        .height(Length::Shrink)
-        .style(scrollbar(ctx.look.theme))
-        .into()
+fn scrolled<'a>(part: iced::widget::Column<'a, Message>) -> Element<'a, Message> {
+    scroll_view(part).height(Length::Shrink).into()
 }
 
 /// The app's icon, for the pictures to fetch.

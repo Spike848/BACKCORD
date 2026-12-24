@@ -697,17 +697,10 @@ impl<'a> View<'a> {
                 for account in ended {
                     saved_list = saved_list.push(self.ended_account(account));
                 }
-                // Many accounts scroll, by the wheel, under a few rows' height:
-                // a thin scrollbar, with room kept for it on the right, so it
-                // never lies over a row's forget and new-window buttons.
-                let saved_list = iced::widget::scrollable(
-                    container(saved_list).padding(iced::Padding::ZERO.right(8)),
-                )
-                .direction(iced::widget::scrollable::Direction::Vertical(
-                    iced::widget::scrollable::Scrollbar::new()
-                        .width(4)
-                        .scroller_width(4),
-                ));
+                // Many accounts scroll, by the wheel, under a few rows' height.
+                let saved_list = iced::widget::scrollable(saved_list).direction(
+                    iced::widget::scrollable::Direction::Vertical(crate::widgets::no_bar()),
+                );
                 let mut accounts =
                     column![container(saved_list).max_height(SAVED_LIST_HEIGHT)].spacing(2);
                 accounts = accounts.push(self.popover_row(
@@ -754,17 +747,10 @@ impl<'a> View<'a> {
             let bottom = height - crate::account::HEIGHT - crate::account::INSET - 4.0;
             (bottom, bottom - 8.0)
         };
-        // Taller than the window leaves it, the card scrolls by the wheel,
-        // a thin scrollbar over its right edge.
-        let card = container(
-            iced::widget::scrollable(card).direction(
-                iced::widget::scrollable::Direction::Vertical(
-                    iced::widget::scrollable::Scrollbar::new()
-                        .width(4)
-                        .scroller_width(4),
-                ),
-            ),
-        )
+        // Taller than the window leaves it, the card scrolls by the wheel.
+        let card = container(iced::widget::scrollable(card).direction(
+            iced::widget::scrollable::Direction::Vertical(crate::widgets::no_bar()),
+        ))
         // Where Tab's places in it begin.
         .id(iced::widget::Id::new(backcord_iced_kit::popover::POPUP))
         .max_height(room.max(120.0));

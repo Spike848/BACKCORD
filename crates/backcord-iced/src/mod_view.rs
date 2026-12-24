@@ -33,7 +33,7 @@ use crate::{
         moderation::{audit_icon, audit_ink, audit_sentence},
         people::{DISCORD_EPOCH, ago, join_method, time_left},
     },
-    style::{edge, faded, rounded, scrollbar},
+    style::{edge, faded, rounded},
     widgets::scroll_view,
 };
 
@@ -255,8 +255,7 @@ pub fn view(cx: Ctx<'_>) -> Option<Element<'_, Message>> {
         bar(theme.line, Length::Fill, 1),
         scroll_view(sections(shown, &choices, cx))
             .width(Length::Fill)
-            .height(Length::Fill)
-            .style(scrollbar(theme)),
+            .height(Length::Fill),
         bar(theme.line, Length::Fill, 1),
         actions(cx),
     ]

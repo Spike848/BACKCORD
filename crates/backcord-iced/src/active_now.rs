@@ -23,7 +23,7 @@ use crate::{
     fonts::{BOLD, SEMIBOLD},
     people::voice_spots,
     pictures::{Face, initials, tint},
-    style::{hex, rounded, scrollbar},
+    style::{hex, rounded},
     theme::rgb,
     widgets::Pic,
 };
@@ -531,11 +531,7 @@ pub fn view<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
         for card in ctx.active_now {
             cards = cards.push(active_card(ctx, card, now));
         }
-        page = page.push(
-            scroll_view(cards.padding(Padding::ZERO.right(16)))
-                .height(Length::Fill)
-                .style(scrollbar(theme)),
-        );
+        page = page.push(scroll_view(cards.padding(Padding::ZERO.right(16))).height(Length::Fill));
     }
     let (panel, line) = (theme.panel, theme.line);
     row![

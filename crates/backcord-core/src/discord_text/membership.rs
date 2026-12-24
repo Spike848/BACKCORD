@@ -6,7 +6,8 @@ use backcord_discord::membership as gate;
 
 use super::{commands::NOT_DISCORD, *};
 use crate::chat::{
-    MemberAnswer, MemberField, MemberFieldKind, MemberOption, MemberQuestion, Membership,
+    BoostEvent, BoostWhat, MemberAnswer, MemberField, MemberFieldKind, MemberOption,
+    MemberQuestion, Membership, ServerBoosts,
 };
 
 /// Carries out a command about a server's gate, or gives back any other.
@@ -125,6 +126,39 @@ pub(super) fn command(
                 let _ = events.send(Event::ApplicationWithdrawn { server, result });
             });
         }
+        DiscordCommand::ServerBoosts { server } => {
+            let (Ok(discord), Some(guild)) = (discord, discord::parse_server(&server)) else {
+                let _ = events.send(Event::ServerBoosts {
+                    server,
+                    result: Err(NOT_DISCORD.into()),
+                });
+                return None;
+            };
+            let (discord, guild) = (discord.clone(), guild.to_owned());
+            tokio::spawn(async move {
+                let result = discord
+                    .guild_boosts(&guild)
+                    .await
+                    .map(|found| boosts(found, crate::clock::now_ms()))
+                    .map_err(|error| {
+                        tracing::warn!(
+                            error = format!("{error:#}"),
+                            "could not fetch a server's boosts"
+                        );
+                        format!("Couldn't read this server's Boosts: {error}")
+                    });
+                let givers: Vec<String> = result.iter().flat_map(givers).collect();
+                let _ = events.send(Event::ServerBoosts {
+                    server: server.clone(),
+                    result: result.clone(),
+                });
+                // Then again, with the names and roles Discord gives them.
+                if !givers.is_empty() {
+                    discord.learn_members(&guild, &givers).await;
+                    let _ = events.send(Event::ServerBoosts { server, result });
+                }
+            });
+        }
         DiscordCommand::ServerGuide { server } => {
             let (Ok(discord), Some(guild)) = (discord, discord::parse_server(&server)) else {
                 let _ = events.send(Event::ServerGuide {
@@ -190,6 +224,54 @@ pub(super) fn command(
         other => return Some(Command::Discord(other)),
     }
     None
+}
+
+/// The most lines Recent Activity has.
+const ACTIVITY: usize = 100;
+
+/// A server's boosts as its page shows them at `now`, in Unix milliseconds.
+fn boosts(found: backcord_discord::boosts::GuildBoosts, now: u64) -> ServerBoosts {
+    let mut activity = Vec::new();
+    for boost in found.given {
+        let line = |what, at: u64| BoostEvent {
+            user: boost.user.clone(),
+            name: boost.name.clone().unwrap_or_else(|| boost.user.clone()),
+            color: None,
+            gradient: None,
+            what,
+            at: at / 1000,
+        };
+        activity.push(line(BoostWhat::Gave, boost.at));
+        match boost.ends {
+            Some(ends) if boost.ended || ends <= now => {
+                activity.push(line(BoostWhat::Expired, ends));
+            }
+            Some(ends) => activity.push(line(BoostWhat::Expiring, ends)),
+            None => {}
+        }
+    }
+    // Those ending, the soonest first; then the latest first.
+    activity.sort_by_key(|line| match line.what {
+        BoostWhat::Expiring => (false, line.at),
+        BoostWhat::Gave | BoostWhat::Expired => (true, u64::MAX - line.at),
+    });
+    activity.truncate(ACTIVITY);
+    ServerBoosts {
+        read: now,
+        refused: found
+            .refused
+            .map(|error| format!("Couldn't read this server's Boosts: {error}")),
+        spent: found.spent,
+        features: found.features,
+        activity,
+    }
+}
+
+/// Everyone in a server's Recent Activity, each once.
+fn givers(found: &ServerBoosts) -> Vec<String> {
+    let users: std::collections::BTreeSet<&String> =
+        found.activity.iter().map(|line| &line.user).collect();
+    users.into_iter().cloned().collect()
 }
 
 /// Those of `users` whose names in a server are known.

@@ -579,7 +579,8 @@ pub fn stage_full_view(app: &App) -> Option<Element<'_, Message>> {
         .width(Length::Fill)
         .height(Length::Fill);
     let away = crate::call::stage::controls_away(app);
-    Some(crate::call::awake::Rest::new(screen, away).into())
+    let screen = crate::call::awake::Rest::new(screen, away);
+    Some(crate::call::over_screen(app, screen))
 }
 
 /// A message's video full screen: its name, Save and Exit full screen

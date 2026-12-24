@@ -90,6 +90,10 @@ pub struct Gauge<'a> {
     every: Duration,
     /// Drawn every `every` in Game Mode too ([`Gauge::steady`]).
     steady: bool,
+    /// Never with every frame, however short its wait ([`Gauge::timed`]).
+    timed: bool,
+    /// Not drawn again by itself ([`Gauge::held`]).
+    held: bool,
     width: Length,
     height: Length,
 }
@@ -100,6 +104,8 @@ pub fn gauge<'a>(every: Duration, paint: impl Fn(&mut Renderer, Rectangle) + 'a)
         paint: Box::new(paint),
         every,
         steady: false,
+        timed: false,
+        held: false,
         width: Length::Fill,
         height: Length::Shrink,
     }
@@ -111,6 +117,19 @@ impl Gauge<'_> {
     /// meter while they speak with the window behind another.
     pub fn steady(mut self) -> Self {
         self.steady = true;
+        self
+    }
+
+    /// Drawn each `every` and no more, even one that moves: for what
+    /// changes so softly that every frame of the screen would be waste.
+    pub fn timed(mut self) -> Self {
+        self.timed = true;
+        self
+    }
+
+    /// Holds still while `held`, asking for no frame.
+    pub fn held(mut self, held: bool) -> Self {
+        self.held = held;
         self
     }
 
@@ -154,13 +173,14 @@ impl<M> Widget<M, Theme, Renderer> for Gauge<'_> {
         // brings it back draws one, which starts them again.
         if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
             && viewport.intersects(&layout.bounds())
+            && !self.held
         {
             let every = if self.steady {
                 self.every
             } else {
                 paced(self.every)
             };
-            if every < MOVES && !reduce_motion() {
+            if every < MOVES && !self.timed && !reduce_motion() {
                 go_on(shell, event);
             } else {
                 shell.request_redraw_at(*now + every);

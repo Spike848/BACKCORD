@@ -35,7 +35,7 @@ use crate::{
     fonts::{BOLD, MEDIUM, SEMIBOLD},
     media::Shot,
     pictures::{Face, Icon},
-    style::{outlined, rounded, scrollbar},
+    style::{outlined, rounded},
     sync::{MARGIN, Scroll},
     widgets::{Pic, PlateRow, Rows, scroll_view},
 };
@@ -1064,8 +1064,7 @@ fn catalog_view<'a>(ctx: Ctx<'a>, catalog: &'a ShopCatalog) -> Element<'a, Messa
         scroll_view(rows)
             .id(iced::widget::Id::new(LIST))
             .on_scroll(|viewport| Message::Shop(Event::Scrolled(viewport)))
-            .height(Length::Fill)
-            .style(scrollbar(theme)),
+            .height(Length::Fill),
         |message| match message {
             Message::Shop(Event::Scrolled(viewport)) => Some(viewport),
             _ => None,
@@ -1594,7 +1593,7 @@ fn details_view<'a>(
     if let Some(why) = &shop.use_error {
         part = part.push(paragraph(t(why), 14, theme.danger_text));
     }
-    scrolled(ctx, part)
+    scrolled(part)
 }
 
 fn checkout_view<'a>(
@@ -1716,7 +1715,7 @@ fn checkout_view<'a>(
             )
             .into(),
         );
-        return scrolled(ctx, part.push(button_row(buttons)));
+        return scrolled(part.push(button_row(buttons)));
     }
     if checkout.gift {
         part = part.push(label(tr("SEND TO")));
@@ -1795,7 +1794,7 @@ fn checkout_view<'a>(
         (!sending).then(|| input(ShopInput::CloseCheckout)),
         ready.then(|| input(ShopInput::Buy)),
     ));
-    scrolled(ctx, part)
+    scrolled(part)
 }
 
 /// Discord's terms, as its checkout says them before its button.
@@ -1861,11 +1860,8 @@ pub(crate) fn paragraph<'a>(
 
 /// A dialog's parts, scrolling when they're taller than the window leaves
 /// them.
-fn scrolled<'a>(ctx: Ctx<'a>, part: iced::widget::Column<'a, Message>) -> Element<'a, Message> {
-    scroll_view(part)
-        .height(Length::Shrink)
-        .style(scrollbar(ctx.look.theme))
-        .into()
+fn scrolled<'a>(part: iced::widget::Column<'a, Message>) -> Element<'a, Message> {
+    scroll_view(part).height(Length::Shrink).into()
 }
 
 /// A line of a price: what it is, cut with "…" where the room runs out, and
@@ -2088,14 +2084,10 @@ fn friends<'a>(ctx: Ctx<'a>, checkout: &'a Checkout) -> Element<'a, Message> {
     };
     let ground = theme.sunken;
     let mut part = column![
-        container(
-            scroll_view(list.padding(Padding::ZERO.right(12)))
-                .height(Length::Shrink)
-                .style(scrollbar(theme))
-        )
-        .max_height(160)
-        .padding(4)
-        .style(move |_| rounded(ground, 8))
+        container(scroll_view(list.padding(Padding::ZERO.right(12))).height(Length::Shrink))
+            .max_height(160)
+            .padding(4)
+            .style(move |_| rounded(ground, 8))
     ]
     .spacing(4);
     if let Some(said) = said {

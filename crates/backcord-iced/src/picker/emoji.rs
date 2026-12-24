@@ -989,7 +989,7 @@ impl<'a> View<'a> {
                 theme,
             )
         } else {
-            kit::grid(rows, theme)
+            kit::grid(rows)
         };
         // The pointed emoji, larger, with its name.
         let pointed = picker

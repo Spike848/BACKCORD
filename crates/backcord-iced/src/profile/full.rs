@@ -19,9 +19,13 @@ use crate::{
     controls::{Kind, action, lit_style},
     fonts::{BOLD, MEDIUM, SEMIBOLD},
     pictures::{Icon, initials},
-    style::{faded, rounded, scrollbar},
+    style::{faded, rounded},
     theme::rgb,
-    widgets::{Pic, press::key_button},
+    widgets::{
+        Pic,
+        press::key_button,
+        sorted::{Slots, Sorted},
+    },
 };
 
 /// The full profile's card, as wide as Discord's.
@@ -94,8 +98,7 @@ pub(super) fn full_view<'a>(
             ))
             .id(iced::widget::Id::new(super::SIDE_BODY)),
         )
-        .height(Length::Fill)
-        .style(scrollbar(ctx.look.theme)),
+        .height(Length::Fill),
     )
     .id(iced::widget::Id::new(super::SIDE_CARD))
     .padding(Padding::ZERO.bottom(super::FOOT))
@@ -254,10 +257,7 @@ pub(super) fn tab_page<'a>(
             list.into()
         }
     };
-    scroll_view(content)
-        .height(Length::Fill)
-        .style(scrollbar(ctx.look.theme))
-        .into()
+    scroll_view(content).height(Length::Fill).into()
 }
 
 /// Rows the shape of what's coming, as Discord's client shows while it
@@ -473,8 +473,10 @@ fn board_cards<'a>(
     inks: &Inks,
     mut list: Column<'a, Message>,
 ) -> Column<'a, Message> {
+    // On one's own, the games drag into another order.
+    let sorts = shown.look.own && ctx.state.sorts_board();
     for widget in &shown.look.profile().widgets {
-        list = list.push(widget_card(ctx, shown, inks, widget));
+        list = list.push(widget_card(ctx, shown, inks, widget, sorts));
     }
     list
 }
@@ -506,6 +508,7 @@ pub(super) fn widget_card<'a>(
     shown: &'a Shown,
     inks: &Inks,
     widget: &'a backcord_core::chat::ProfileWidget,
+    sorts: bool,
 ) -> Element<'a, Message> {
     let tile = inks.tile;
     let mut card = column![
@@ -547,19 +550,26 @@ pub(super) fn widget_card<'a>(
             card = card.push(row![cover(ctx, shown, game, size, inks), words].spacing(12));
         }
     } else if widget.lists_games && !widget.games.is_empty() {
-        let mut covers = row![].spacing(8);
-        let mut rows = column![].spacing(8);
-        for (index, game) in widget.games.iter().enumerate() {
-            if index > 0 && index % COVERS_IN_ROW == 0 {
-                rows = rows.push(std::mem::replace(&mut covers, row![].spacing(8)));
-            }
-            covers = covers.push(iced::widget::tooltip(
-                cover(ctx, shown, game, COVER, inks),
-                crate::controls::tip(ctx.look.theme, game_name(&game.name)),
-                iced::widget::tooltip::Position::Top,
-            ));
+        let mut covers = Sorted::new(COVERS, widget.games.len());
+        if let Some(list) = list.filter(|_| sorts) {
+            covers = covers.on_move(widget.games.len(), move |from, to| {
+                widget.games.get(from).map_or(Message::Nothing, |game| {
+                    Message::Profile(Event::MoveGame(list, game.id.clone(), to))
+                })
+            });
         }
-        card = card.push(rows.push(covers));
+        for (index, game) in widget.games.iter().enumerate() {
+            covers.push(
+                crate::app::key(&game.id),
+                index,
+                iced::widget::tooltip(
+                    cover(ctx, shown, game, COVER, inks),
+                    crate::controls::tip(ctx.look.theme, game_name(&game.name)),
+                    iced::widget::tooltip::Position::Top,
+                ),
+            );
+        }
+        card = card.push(covers);
     }
     if !widget.lists_games {
         card = card.push(
@@ -604,8 +614,13 @@ pub(super) fn tag_chip<'a>(name: &'static str, inks: &Inks) -> Element<'a, Messa
 }
 
 /// How many covers a board's row holds, and each one's size.
-const COVERS_IN_ROW: usize = 4;
 const COVER: Size = Size::new(72.0, 96.0);
+pub(super) const COVERS: Slots = Slots {
+    columns: 4,
+    step: Size::new(COVER.width + 8.0, COVER.height + 8.0),
+    tile: COVER,
+    top: 0.0,
+};
 
 /// A game's cover art `size`, as Discord's board shows it; its icon in its
 /// place while it has none, else its initial.
@@ -706,10 +721,7 @@ pub(super) fn editor_tab_page<'a>(
         }
         Tab::Wishlist | Tab::Friends | Tab::Servers => return tab_page(ctx, shown, tab, inks),
     };
-    scroll_view(page)
-        .height(Length::Fill)
-        .style(scrollbar(ctx.look.theme))
-        .into()
+    scroll_view(page).height(Length::Fill).into()
 }
 
 /// A picture on the Board or Activity tab; what has none

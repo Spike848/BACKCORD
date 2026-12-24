@@ -5,7 +5,7 @@
 //! a decoration alone, an effect or a frame on a little card; a nameplate
 //! and a decoration play under the pointer, and what the preview wears plays
 //! always, but for frames, whose layers are stills. Apply asks before Discord
-//! is told; one of the shop's opens its page in Discord's shop to buy.
+//! is told; one of the shop's opens in BACKCORD's own Shop.
 
 use std::collections::HashSet;
 
@@ -23,17 +23,17 @@ use crate::{
     looks,
     pictures::{Face, Icon, Mark},
     profile::{Mode, Shown},
-    style::{faded, rounded, scrollbar},
+    style::{faded, rounded},
     theme::rgb,
     widgets::{Pic, PlateRow, scroll_view},
 };
 
-use super::{Editor, Event, SHOP, message};
+use super::{Editor, Event, message};
 
 const HEIGHT: f32 = 680.0;
 const ROOM: f32 = 32.0;
 const PAD: f32 = 20.0;
-/// Between the list, its scrollbar's room, and the preview's column.
+/// Between the list, the room at its right, and the preview's column.
 const GAP: f32 = 16.0;
 const PREVIEW: f32 = 280.0;
 /// A nameplate's row: a member's in Discord's list.
@@ -76,11 +76,6 @@ fn owned_title(kind: CollectibleKind) -> &'static str {
         CollectibleKind::Nameplate => "Your Nameplates",
         CollectibleKind::Frame => "Your Frames",
     }
-}
-
-/// The address of an item's page in Discord's shop.
-fn shop_page(item: &Collectible) -> String {
-    format!("{SHOP}#itemSkuId={}", item.product)
 }
 
 /// The items of a kind whose names have `query`, owned and the first
@@ -596,7 +591,7 @@ pub(super) fn view<'a>(
                 "Shop",
                 kind,
                 false,
-                Message::Link(SHOP.into(), Point::ORIGIN),
+                message(Event::Shop(None)),
             );
             let mine = owned.into_iter().map(|item| item_tile(item, false));
             body = body.push(label(owned_title(kind)));
@@ -674,7 +669,7 @@ pub(super) fn view<'a>(
             theme,
             backcord_iced_kit::i18n::tr("Go to Shop"),
             Kind::Primary,
-            Some(Message::Link(shop_page(item), Point::ORIGIN)),
+            Some(message(Event::Shop(Some(item.product.clone())))),
         ),
         None => action(
             theme,
@@ -723,8 +718,7 @@ pub(super) fn view<'a>(
         container(body.width(across)).padding(iced::Padding::ZERO.left(PAD).bottom(PAD)),
     )
     .width(Length::Fill)
-    .height(Length::Fill)
-    .style(scrollbar(theme));
+    .height(Length::Fill);
     let ground = theme.sidebar;
     let card = container(column![
         head,

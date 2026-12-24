@@ -379,8 +379,7 @@ impl<'a> View<'a> {
                     right: 10.0,
                     ..iced::Padding::ZERO
                 }))
-                .width(Length::Fill)
-                .style(backcord_iced_kit::style::scrollbar(theme)),
+                .width(Length::Fill),
             )
             .max_height(LIST_HEIGHT)
             .into(),
@@ -802,13 +801,9 @@ impl<'a> View<'a> {
             );
         }
         body.push(
-            container(
-                scroll_view(list.padding(iced::Padding::ZERO.right(12)))
-                    .width(Length::Fill)
-                    .style(backcord_iced_kit::style::scrollbar(theme)),
-            )
-            .max_height(LIST_HEIGHT)
-            .into(),
+            container(scroll_view(list.padding(iced::Padding::ZERO.right(12))).width(Length::Fill))
+                .max_height(LIST_HEIGHT)
+                .into(),
         );
         body
     }
@@ -924,13 +919,9 @@ impl<'a> View<'a> {
             list = list.push(line);
         }
         body.push(
-            container(
-                scroll_view(list.padding(iced::Padding::ZERO.right(12)))
-                    .width(Length::Fill)
-                    .style(backcord_iced_kit::style::scrollbar(theme)),
-            )
-            .max_height(LIST_HEIGHT)
-            .into(),
+            container(scroll_view(list.padding(iced::Padding::ZERO.right(12))).width(Length::Fill))
+                .max_height(LIST_HEIGHT)
+                .into(),
         );
         body
     }

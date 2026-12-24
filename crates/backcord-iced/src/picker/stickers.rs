@@ -501,7 +501,7 @@ impl<'a> View<'a> {
                 });
             kit::note(words, theme)
         } else {
-            kit::grid(rows, theme)
+            kit::grid(rows)
         };
         let pointed = picker
             .pointed()

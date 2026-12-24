@@ -34,7 +34,7 @@ use crate::{
     controls::{self, RAIL_COUNT, bar, count_badge, count_pill},
     fonts::{BOLD, MEDIUM},
     pictures::{Icon, initials},
-    style::{corners, hex, rounded, scrollbar},
+    style::{corners, hex, rounded},
     sync::MARGIN,
     sync::Scroll,
     widgets::{
@@ -908,7 +908,12 @@ pub(crate) fn home_face(
         let mut made = made.borrow_mut();
         made.retain(|(_, _, at), _| *at == generation);
         made.entry((file.to_owned(), side, generation))
-            .or_insert_with(|| square_picture(file, side))
+            // A video's shows once it's ready to move (`Backdrop::moving_icon`).
+            .or_insert_with(|| {
+                (!crate::backdrop::is_video(file))
+                    .then(|| square_picture(file, side))
+                    .flatten()
+            })
             .clone()
     });
     made.or_else(|| theme_logo(theme, side))
@@ -2015,8 +2020,7 @@ impl<'a> View<'a> {
             scroll_view(rows)
                 .id(LIST)
                 .on_scroll(|viewport| Message::Rail(Event::Scrolled(viewport)))
-                .height(Length::Fill)
-                .style(scrollbar(theme)),
+                .height(Length::Fill),
             |message| match message {
                 Message::Rail(Event::Scrolled(viewport)) => Some(viewport),
                 _ => None,
@@ -2107,14 +2111,20 @@ impl<'a> View<'a> {
         let home = &self.s.home;
         let pointed = self.cx.pointed.rail.as_deref() == Some("");
         let lit = home.selected || pointed;
-        let face: Element<'a, Message> = match home_face(
-            &self.cx.layout.prefs,
-            self.cx.themes.chosen_id(),
-            TILE as u32,
-        ) {
-            // The logo alone, on no ground.
-            Some(logo) => container(Pic::square(logo, TILE)).center(TILE).into(),
-            None => self.glyph_tile(Icon::Logo, lit),
+        let still = || {
+            home_face(
+                &self.cx.layout.prefs,
+                self.cx.themes.chosen_id(),
+                TILE as u32,
+            )
+        };
+        let face: Element<'a, Message> = match self.cx.backdrop.moving_icon(TILE, self.cx.plays) {
+            Some(moving) => moving,
+            None => match still() {
+                // The logo alone, on no ground.
+                Some(logo) => container(Pic::square(logo, TILE)).center(TILE).into(),
+                None => self.glyph_tile(Icon::Logo, lit),
+            },
         };
         // Home Typing: someone typing in a DM shows on the button.
         let typing = backcord_core::tweaks::Tweak::HomeTyping.on()
@@ -2533,6 +2543,7 @@ impl<'a> View<'a> {
             knocked: marks.motion.kicked,
             held: marks.motion.held,
             picture: marks.picture,
+            card: None,
         }
         .wrap(face);
         let mut layers = stack![];

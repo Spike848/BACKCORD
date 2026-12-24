@@ -1101,8 +1101,7 @@ impl<'a> View<'a> {
                     right: 10.0,
                     ..iced::Padding::ZERO
                 }))
-                .width(Length::Fill)
-                .style(backcord_iced_kit::style::scrollbar(theme)),
+                .width(Length::Fill),
             )
             .height(PEOPLE_HEIGHT)
             .into(),
@@ -1885,13 +1884,9 @@ impl<'a> View<'a> {
             .padding([8.0, 10.0])
             .on_input(move |query| input(AccessInput::Find(query)))
             .into(),
-            container(
-                scroll_view(list)
-                    .width(Length::Fill)
-                    .style(crate::style::scrollbar(theme)),
-            )
-            .height(ACCESS_HEIGHT)
-            .into(),
+            container(scroll_view(list).width(Length::Fill))
+                .height(ACCESS_HEIGHT)
+                .into(),
         ];
         if let Some(error) = &asked.error {
             body.push(form::note_in(t(error), theme.danger_text));

@@ -21,7 +21,7 @@ use crate::{
     fonts::{MEDIUM, SEMIBOLD},
     form,
     icons::Icon,
-    style::{rounded, scrollbar},
+    style::rounded,
     widgets::press::{Role, press},
 };
 
@@ -194,7 +194,6 @@ impl<'a, M: Clone + 'a> Sheet<'a, M> {
         } else {
             scroll_view(page)
                 .id(iced::widget::Id::new(PAGE))
-                .style(scrollbar(theme))
                 .height(Length::Fill)
                 .into()
         };
@@ -247,7 +246,6 @@ impl<'a, M: Clone + 'a> Sheet<'a, M> {
                 left: NAV_LEFT,
             }),
         )
-        .style(scrollbar(theme))
         .width(NAV.min(side))
         .height(Length::Fill);
         let (sidebar, ground) = (theme.sidebar, theme.chat);
@@ -429,17 +427,12 @@ pub fn nav_branch<'a, M: Clone + 'a>(
     } else {
         theme.faint
     };
-    let chevron = if open {
-        Icon::ChevronDown
-    } else {
-        Icon::ChevronRight
-    };
     let face = button(
         container(
             row![
                 look.glyph(icon, 20, ink),
                 container(elide(label).size(16).font(MEDIUM).inherit()).width(Length::Fill),
-                look.glyph(chevron, 16, theme.faint),
+                look.chevron(open, 16, theme.faint),
             ]
             .spacing(8)
             .align_y(Alignment::Center),

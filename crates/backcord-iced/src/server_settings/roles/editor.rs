@@ -31,7 +31,7 @@ use crate::{
     form,
     pictures::Icon,
     popover::{Popover, Side, Width},
-    style::{faded, hex, rounded, scrollbar},
+    style::{faded, hex, rounded},
     widgets::{ColourPad, Pic},
 };
 
@@ -222,7 +222,6 @@ impl<'a> View<'a> {
             right: 12.0,
             ..Padding::ZERO
         }))
-        .style(scrollbar(theme))
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
@@ -1128,10 +1127,7 @@ impl<'a> View<'a> {
             }
         }
         let list: Element<'a, Message> = if any {
-            scroll_view(rows)
-                .style(scrollbar(theme))
-                .height(Length::Fill)
-                .into()
+            scroll_view(rows).height(Length::Fill).into()
         } else {
             empty(
                 look,

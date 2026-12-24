@@ -12,7 +12,7 @@ use backcord_core::{
 };
 use iced::{
     Element, Length, Task,
-    widget::{column, container, row, scrollable, text},
+    widget::{column, container, row, text},
 };
 use serde_json::{Value, json};
 
@@ -607,7 +607,9 @@ pub fn menu<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                     },
                 ));
             }
-            scrollable(list).height(Length::Shrink).into()
+            crate::widgets::scroll_view(list)
+                .height(Length::Shrink)
+                .into()
         }
     };
     rows = rows.push(container(list).max_height(360.0).padding([0, 2]));

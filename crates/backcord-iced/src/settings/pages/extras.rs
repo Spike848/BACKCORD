@@ -5454,9 +5454,8 @@ impl<'a> Page<'a> {
             .width(Length::Fill)
             .style(move |_| crate::style::rounded(sunken, 8));
         // A long list of settings scrolls in a window too short for it.
-        let settings =
-            container(crate::widgets::scroll_view(settings).style(crate::style::scrollbar(theme)))
-                .max_height((look.window.height - 240.0).max(160.0));
+        let settings = container(crate::widgets::scroll_view(settings))
+            .max_height((look.window.height - 240.0).max(160.0));
         let body = column![
             row![
                 text(name)

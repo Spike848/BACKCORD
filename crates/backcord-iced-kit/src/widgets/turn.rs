@@ -10,11 +10,24 @@ use iced::{
     },
 };
 
-use super::{At, Hooks, Inner, Renderer, Wrap, motion, rail_motion};
+use super::{At, Hooks, Inner, Pic, Renderer, Wrap, motion, rail_motion};
 use crate::{icons::Icon, look::Look};
 
 /// How long it takes to turn, as long as the rows under it glide.
 const TURN: Duration = super::GLIDE;
+
+/// A chevron `size` px, one of a pair of pictures of the same ink, right and
+/// down, that turns as [`Look::chevron`] does; `which` says what it folds,
+/// so one in another's place doesn't turn for it.
+pub fn turning<'a, M: 'a>(open: bool, pair: &[Handle; 2], size: f32, which: u64) -> Element<'a, M> {
+    let turn = Turn {
+        which,
+        open,
+        right: pair[0].clone(),
+        alpha: 1.0,
+    };
+    Wrap::new(Pic::square(pair[usize::from(open)].clone(), size), turn).into()
+}
 
 impl Look<'_> {
     /// A chevron pointing down over what's `open` and right by what's
@@ -27,6 +40,7 @@ impl Look<'_> {
             Icon::ChevronRight
         };
         let turn = Turn {
+            which: 0,
             open,
             right: self.icon(Icon::ChevronRight, size, crate::theme::rgb(color)),
             alpha: color.a,
@@ -37,6 +51,7 @@ impl Look<'_> {
 
 /// What [`Look::chevron`] does to its glyph.
 struct Turn {
+    which: u64,
     open: bool,
     right: Handle,
     alpha: f32,
@@ -46,6 +61,7 @@ struct Turn {
 /// far round.
 #[derive(Default)]
 struct Turning {
+    which: u64,
     open: Option<bool>,
     from: f32,
     since: Option<Instant>,
@@ -98,6 +114,12 @@ impl<M> Hooks<M> for Turn {
         shell: &mut Shell<'_, M>,
         child: &mut Inner<'_, '_, M>,
     ) {
+        if state.which != self.which {
+            *state = Turning {
+                which: self.which,
+                ..Turning::default()
+            };
+        }
         if let Some(now) = motion::redraw(event)
             && state.frame(self.open, rail_motion::lively(), now)
         {

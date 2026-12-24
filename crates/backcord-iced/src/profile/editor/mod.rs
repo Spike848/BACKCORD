@@ -84,8 +84,6 @@ const SWITCH: f32 = 40.0;
 /// Round the main profile's preview, which stands apart from the styles
 /// and its tabs, with room for its frame, as Discord's editor has it.
 const CARD_MARGIN: f32 = 24.0;
-/// Where Discord's client sends someone for what only its shop sets.
-const SHOP: &str = "https://discord.com/shop";
 const CONNECTIONS: &str = "https://discord.com/settings/connections";
 /// The banner colours offered without typing.
 const SWATCHES: [u32; 9] = [
@@ -152,6 +150,8 @@ pub enum Event {
     Note,
     /// Closes the editor; with changes not saved, the first try only says so.
     Close,
+    /// Closes it so too, and opens the Shop, on a product by its SKU.
+    Shop(Option<String>),
     /// The unsaved bar's shake moves on.
     Shake(crate::form::ShakeStep),
     /// Another profile to edit: a server's by its id, or the main one. It
@@ -923,6 +923,8 @@ impl Editor {
                 }
                 cx.dispatch(Action::CloseProfileEditor);
             }
+            // The root's, which closes the editor first (`App::editor_event`).
+            Event::Shop(_) => {}
             Event::Shake(step) => {
                 return editor.shake.step(step, |step| message(Event::Shake(step)));
             }
@@ -1319,7 +1321,6 @@ pub fn profile_editor_view<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, M
             .across()
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(crate::style::scrollbar(theme))
             .into()
     } else {
         parts.into()
