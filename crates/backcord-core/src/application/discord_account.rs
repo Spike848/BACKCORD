@@ -129,6 +129,7 @@ impl Application {
             room: Some(room.clone()),
             large: false,
             loading: fetch,
+            asked: fetch.then(std::time::Instant::now),
             kept: false,
             note: None,
             ..Default::default()

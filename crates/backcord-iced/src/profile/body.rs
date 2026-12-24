@@ -1224,10 +1224,7 @@ fn styled_name<'a>(
     let dark = ctx.look.theme.dark;
     let style = looks::name_look(style, name, false, dark)?;
     let key = (
-        profile
-            .style
-            .as_ref()
-            .map_or(0, |style| Arc::as_ptr(style) as *const () as usize),
+        profile.style.as_deref().copied(),
         size as u32,
         font_system().read().expect("font system").version(),
         dark,

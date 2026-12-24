@@ -261,6 +261,16 @@ impl Application {
             editor.saving = false;
             editor.error = Some(STOPPED.into());
         }
+        // One asked for again keeps what it shows, and asks once back.
+        for view in [&mut self.state.profile, &mut self.state.panel_profile]
+            .into_iter()
+            .flatten()
+            .filter(|view| view.refreshing)
+            .map(Arc::make_mut)
+        {
+            view.refreshing = false;
+            view.changed = true;
+        }
         let views = [&mut self.state.profile, &mut self.state.panel_profile];
         for view in views
             .into_iter()

@@ -8712,6 +8712,11 @@ pub enum Event {
         user: String,
         profile: Profile,
     },
+    /// Someone whose profile was fetched lately changed how they show, or
+    /// this account anything of its own: what's open of it is out of date.
+    ProfileChanged {
+        user: String,
+    },
     /// The colours of someone's profile [`DiscordCommand::CallProfiles`]
     /// fetched: its theme's two, or its own one.
     ProfileColours {

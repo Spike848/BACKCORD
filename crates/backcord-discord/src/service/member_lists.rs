@@ -436,6 +436,7 @@ impl MemberLists {
             .names
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let before = names.version();
         let (mut changed, mut counted) = (false, false);
         if let Some(list) = self.shown.as_mut() {
             let counts = (list.count(), list.online());
@@ -450,7 +451,13 @@ impl MemberLists {
                 }
             }
         }
+        let learned = names.version() != before;
         drop(names);
+        // A kept list isn't published, but who changed in it may show
+        // elsewhere.
+        if learned && !changed {
+            let _ = self.live.send(Live::Names);
+        }
         // A list Discord just sent is saved for the next start.
         let sent = data["ops"]
             .as_array()

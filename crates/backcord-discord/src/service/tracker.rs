@@ -1117,6 +1117,8 @@ impl Tracker {
                         names.avatar(None, &tracker.me),
                         names.decoration(None, &tracker.me),
                         names.nameplate(None, &tracker.me),
+                        names.style(None, &tracker.me),
+                        names.server_tag(&tracker.me).cloned(),
                     )
                 };
                 let before = shown(self);
@@ -2061,6 +2063,35 @@ impl Tracker {
 
     fn learn_user(&self, user: &Value) {
         self.write_names().learn_user(user);
+    }
+
+    /// Learns the user of a presence, which Discord sends whole when a
+    /// friend changed their name, avatar, tag or looks, and else as an id
+    /// alone; whether anything shown changed. A username with no display name
+    /// beside it doesn't say whether they have one.
+    pub(super) fn learn_presence_user(&self, user: &Value) -> bool {
+        if user.as_object().is_none_or(|user| user.len() < 2)
+            || (user.get("username").is_some() && user.get("global_name").is_none())
+        {
+            return false;
+        }
+        let mut names = self.write_names();
+        let before = names.version();
+        names.learn_user(user);
+        names.version() != before
+    }
+
+    /// Notes a change of this account's own user or member, whatever of its
+    /// profile it was: its kept profiles are out of date.
+    pub(super) fn note_own_change(&self, event: &Event, data: &Value) {
+        let user = match event {
+            Event::UserUpdate => &data["id"],
+            Event::GuildMemberUpdate => &data["user"]["id"],
+            _ => return,
+        };
+        if user.as_str() == Some(self.me.as_str()) {
+            self.write_names().own_changed();
+        }
     }
 
     /// Adds a DM or group DM from a channel object, learning the users it
@@ -4386,6 +4417,30 @@ mod tests {
 
         tracker.apply(&Event::CallDelete, &json!({"channel_id": "20"}));
         assert!(tracker.snapshot().voice.is_empty());
+    }
+
+    /// A friend's presence brings their new name, avatar and tag; an id
+    /// alone, or a username with no display name beside it, changes nothing.
+    #[test]
+    fn a_presence_teaches_who_changed() {
+        let ready = json!({"user": {"id": "1", "username": "me"}, "guilds": []});
+        let tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let ann = json!({"id": "2", "username": "ann", "global_name": "Ann", "avatar": "a"});
+        tracker.learn_user(&ann);
+        assert!(!tracker.learn_presence_user(&json!({"id": "2"})));
+        assert!(!tracker.learn_presence_user(&json!({"id": "2", "username": "ann"})));
+        assert!(!tracker.learn_presence_user(&ann), "nothing new");
+        let tagged = json!({
+            "id": "2", "username": "ann", "global_name": "Anna", "avatar": "b",
+            "primary_guild": {
+                "identity_guild_id": "9", "identity_enabled": true, "tag": "CREW", "badge": "c",
+            },
+        });
+        assert!(tracker.learn_presence_user(&tagged));
+        let names = tracker.read_names();
+        assert_eq!(names.user_name("2"), Some("Anna"));
+        assert!(names.avatar(None, "2").contains("/avatars/2/b"));
+        assert_eq!(names.server_tag("2").map(|tag| &*tag.text), Some("CREW"));
     }
 
     #[test]

@@ -1257,6 +1257,11 @@ impl Session<'_> {
                 });
             }
             Event::PresenceUpdate => {
+                if self.tracker.learn_presence_user(&data["user"]) {
+                    self.shared.lists.user_changed(&self.tracker, &data["user"]);
+                    let _ = self.shared.live.send(Live::Names);
+                    self.publisher.changed();
+                }
                 if self.shared.lists.presence(data) && self.list_presences.is_none() {
                     // Presences gather a moment, so a busy server's stream of
                     // them rebuilds the list a few times a second at most.
@@ -1446,6 +1451,7 @@ impl Session<'_> {
                 _ => {}
             }
         }
+        self.tracker.note_own_change(event, data);
         // Names took the change in, so what shows the member follows; and
         // this account's messages its new display name and avatar.
         if matches!(

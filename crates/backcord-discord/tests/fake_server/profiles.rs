@@ -661,6 +661,40 @@ async fn edits_the_main_profile_as_discords_client_does() {
     snapshot_where(discord, renamed("Alice")).await;
 }
 
+/// Changed in another client, which only USER_UPDATE tells, the account's
+/// kept profile is told of once and fetched again.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn a_profile_changed_elsewhere_is_fetched_again() {
+    let fixture = Fixture::start("a_profile_changed_elsewhere_is_fetched_again").await;
+    let discord = &fixture.discord;
+    let me = discord.snapshots().borrow().user_id.clone().unwrap();
+    let card = async || {
+        let kept = std::cell::Cell::new(false);
+        discord
+            .profile(backcord_discord::ready::PRIVATE, &me, |_| kept.set(true))
+            .await
+            .unwrap();
+        kept.get()
+    };
+    card().await;
+    discord.changed_profiles();
+    assert!(!card().await, "fetched just now, it's given again");
+    post_control(fixture.server, "/_control/nitro", "");
+    let mut told = Vec::new();
+    for _ in 0..100 {
+        told = discord.changed_profiles();
+        if !told.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(told, std::slice::from_ref(&me));
+    assert!(discord.changed_profiles().is_empty(), "told once");
+    assert!(card().await, "asked again, the kept one showing meanwhile");
+    assert!(!card().await);
+}
+
 /// Her board's lists change one at a time and the rest stays, the games to
 /// put on it are found or suggested, a last avatar is worn again, and a
 /// friend suggestion is dismissed.

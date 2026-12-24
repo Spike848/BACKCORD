@@ -2,6 +2,25 @@
 
 use super::*;
 use crate::chat::{ProfileWidget, Wishlist};
+use std::time::{Duration, Instant};
+
+/// A profile that stays on screen, as the one beside a DM does, is asked for
+/// again after this long while the window is in front: Discord sends no
+/// event for someone's new banner, bio or theme.
+pub(super) const REFRESH_AFTER: Duration = Duration::from_secs(5 * 60);
+/// The same as the window comes back in front. Longer than the minute a
+/// fetched profile is given again for.
+pub(super) const REFRESH_ON_RETURN: Duration = Duration::from_secs(75);
+/// The least between two asks for a profile whose person keeps changing.
+const REFRESH_GAP: Duration = Duration::from_secs(10);
+
+/// Where asking for this account's own profile again stands.
+#[derive(Default)]
+pub(super) struct OwnAsks {
+    /// It changed since it was last asked for.
+    changed: bool,
+    asked: Option<Instant>,
+}
 
 impl Application {
     /// Shows someone in the open conversation, or else a Discord friend.
@@ -203,6 +222,7 @@ impl Application {
             room: Some(room.clone()),
             large,
             loading: fetch,
+            asked: fetch.then(Instant::now),
             kept: false,
             note: None,
             ..Default::default()
@@ -255,12 +275,90 @@ impl Application {
         let view = Arc::make_mut(view);
         view.note = None;
         view.loading = true;
+        view.asked = Some(Instant::now());
         vec![Effect::Backend(Command::Discord(DiscordCommand::Profile {
             room,
             user: view.profile.id.clone(),
             effect: self.state.cosmetics.effects,
             frame: self.state.cosmetics.frames,
         }))]
+    }
+
+    /// Someone changed: their profiles on screen are asked for again, and
+    /// this account's own for its card.
+    pub(super) fn profile_changed(&mut self, user: &str) -> Vec<Effect> {
+        for view in [&mut self.state.profile, &mut self.state.panel_profile]
+            .into_iter()
+            .flatten()
+            .filter(|view| view.profile.id == user)
+        {
+            Arc::make_mut(view).changed = true;
+        }
+        // In a call, their tile's colours too.
+        self.state.call_profiles_asked.remove(user);
+        if self.state.discord_user.as_deref() == Some(user) {
+            self.own_profile_asks.changed = self.state.account_profile.is_some();
+        }
+        vec![]
+    }
+
+    /// Asks again for this account's own profile once it changed, for its
+    /// card. A save of the editor's reads it back itself.
+    fn refresh_own_profile(&mut self) -> Vec<Effect> {
+        let asks = &self.own_profile_asks;
+        let saving = self
+            .state
+            .profile_editor
+            .as_ref()
+            .is_some_and(|editor| editor.saving || editor.refreshing);
+        if !asks.changed || saving || asks.asked.is_some_and(|at| at.elapsed() < REFRESH_GAP) {
+            return vec![];
+        }
+        self.own_profile_asks = OwnAsks {
+            changed: false,
+            asked: Some(Instant::now()),
+        };
+        self.load_own_profile()
+    }
+
+    /// Asks again for the profiles on screen whose person changed, or that
+    /// were asked for `age` ago with the window in front. What shows stays
+    /// until the new one comes, and if it doesn't.
+    pub(super) fn refresh_profiles(&mut self, age: Duration) -> Vec<Effect> {
+        if self.state.preview || !self.state.discord_online {
+            return vec![];
+        }
+        let looked_at = self.looked_at();
+        let (effect, frame) = (self.state.cosmetics.effects, self.state.cosmetics.frames);
+        let mut effects = self.refresh_own_profile();
+        for view in [&mut self.state.profile, &mut self.state.panel_profile]
+            .into_iter()
+            .flatten()
+        {
+            // One waiting, or that failed and offers Try Again, stays.
+            if view.loading || view.refreshing || view.note.is_some() {
+                continue;
+            }
+            let Some((since, room)) = view.asked.map(|at| at.elapsed()).zip(view.room.clone())
+            else {
+                continue;
+            };
+            let due = (looked_at && since >= age) || (view.changed && since >= REFRESH_GAP);
+            if !due {
+                continue;
+            }
+            let view = Arc::make_mut(view);
+            view.refreshing = true;
+            view.changed = false;
+            view.asked = Some(Instant::now());
+            effects.push(Effect::Backend(Command::Discord(DiscordCommand::Profile {
+                room,
+                user: view.profile.id.clone(),
+                effect,
+                frame,
+            })));
+        }
+        effects
     }
 
     /// Fills in a profile on screen with the rest Discord sent, or says it
@@ -285,10 +383,11 @@ impl Application {
             if elsewhere(view) {
                 continue;
             }
+            let refreshed = std::mem::take(&mut view.refreshing);
             view.loading = false;
             match &result {
                 Ok(profile) => fill_profile(view, profile),
-                Err(_) if view.kept => {}
+                Err(_) if view.kept || refreshed => {}
                 Err(_) => {
                     view.note = Some("Discord didn't share the rest of this profile.".into());
                 }
@@ -305,7 +404,8 @@ impl Application {
         self.keep_theme(&user, &profile);
         #[cfg(feature = "discord")]
         learn_mutuals(&user, &profile);
-        for view in self.loading_profiles(&user) {
+        // One asked for again already shows that one, or a newer.
+        for view in self.loading_profiles(&user).filter(|view| view.loading) {
             fill_profile(view, &profile);
             view.kept = true;
         }
@@ -327,8 +427,8 @@ impl Application {
         vec![Effect::Backend(Command::Discord(DiscordCommand::Profile {
             room,
             user,
-            effect: false,
-            frame: false,
+            effect: self.state.cosmetics.effects,
+            frame: self.state.cosmetics.frames,
         }))]
     }
 
@@ -375,9 +475,10 @@ impl Application {
 
     /// The people in a call, a server's or a DM's, whose profiles haven't been asked for
     /// yet: asked for now, for their tiles' colours, as Phoenix's tiles
-    /// show them. Each is asked once while BACKCORD runs.
+    /// show them. Each is asked once in a call, and again as they change.
     pub(super) fn ask_call_profiles(&mut self) -> Vec<Effect> {
         let Some(room) = self.state.voice.room.clone() else {
+            self.state.call_profiles_asked.clear();
             return Vec::new();
         };
         // A Discord call. In a DM's their main profile is asked for, as its
@@ -540,6 +641,16 @@ impl Application {
         {
             view.profile.badges.clone_from(&badges);
         }
+        if let Some(own) = self.own_card(user) {
+            own.badges = badges;
+        }
+    }
+
+    /// The profile this account's own card shows, when `user` is it.
+    fn own_card(&mut self, user: &str) -> Option<&mut Profile> {
+        let own = self.state.discord_user.as_deref() == Some(user);
+        let card = self.state.account_profile.as_mut().filter(|_| own)?;
+        Some(Arc::make_mut(card))
     }
 
     /// Puts the frame the shop described on the profiles of `user` on screen.
@@ -555,6 +666,9 @@ impl Application {
             .map(Arc::make_mut)
         {
             view.profile.frame = frame.clone();
+        }
+        if let Some(own) = self.own_card(user) {
+            own.frame = frame.clone();
         }
     }
 
@@ -584,7 +698,7 @@ impl Application {
         [&mut self.state.profile, &mut self.state.panel_profile]
             .into_iter()
             .filter_map(Option::as_mut)
-            .filter(move |view| view.profile.id == user && view.loading)
+            .filter(move |view| view.profile.id == user && (view.loading || view.refreshing))
             .map(Arc::make_mut)
     }
 }
@@ -657,6 +771,19 @@ fn fill_profile(view: &mut ProfileView, profile: &Profile) {
     }
     if same_board {
         keep_board(&mut filled, &mut view.profile);
+    }
+    // Their badges' levels come after the rest, and stay meanwhile.
+    for badge in filled
+        .badges
+        .iter_mut()
+        .filter(|badge| badge.level.is_none())
+    {
+        badge.level = view
+            .profile
+            .badges
+            .iter()
+            .find(|old| old.id == badge.id && old.icon == badge.icon)
+            .and_then(|old| old.level.clone());
     }
     view.profile = filled;
 }

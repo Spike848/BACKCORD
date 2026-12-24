@@ -2722,6 +2722,10 @@ pub struct Names {
     /// The part that changes with one server's members, by server id, so
     /// what one server shows isn't redone for another's nickname or roles.
     guild_versions: HashMap<Id, u64>,
+    /// How often Discord said this account changed, by USER_UPDATE or a
+    /// GUILD_MEMBER_UPDATE of its own: its banner, bio and theme among what
+    /// may have, which nothing here holds.
+    own_changes: u64,
     /// When each person was last learned or looked up, by user id, counted
     /// in `ticks`; those not seen for longest go first once there are too
     /// many. Looking up only reads, so these count atomically.
@@ -2975,6 +2979,17 @@ impl Names {
     fn member_changed(&mut self, guild: Id) {
         self.version += 1;
         *self.guild_versions.entry(guild).or_default() += 1;
+    }
+
+    /// Discord said this account changed, here or in another client.
+    pub(crate) fn own_changed(&mut self) {
+        self.own_changes += 1;
+        self.version += 1;
+    }
+
+    /// How often this account changed; see [`Self::own_changed`].
+    pub(crate) fn own_changes(&self) -> u64 {
+        self.own_changes
     }
 
     pub fn learn_user(&mut self, user: &Value) {

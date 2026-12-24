@@ -322,11 +322,11 @@ impl Shown {
 
 struct StyledName {
     name: String,
-    /// The style, by where the core keeps it, its size, the font system's
+    /// The style, its size, the font system's
     /// version (a font loaded since for a script the name uses draws it
     /// again), and whether the theme is dark, which its colours are made
     /// readable on.
-    key: (usize, u32, Version, bool),
+    key: (Option<chat::NameStyle>, u32, Version, bool),
     picture: paint::NamePicture,
 }
 
@@ -707,7 +707,21 @@ pub fn profile_sync(app: &mut App) -> Task<Message> {
         editor::follow(&mut app.profiles.editor, &mut cx);
     }
     let card_effects = app.profiles.follow_card_effects(app.client.state());
-    let account_effect = account_card_sync(app, link);
+    let mut account_effect = account_card_sync(app, link);
+    // Its effect described after the card opened, or changed since, begins.
+    let worn = app
+        .profiles
+        .account
+        .as_ref()
+        .and_then(|(_, shown)| cosmetic::worn_effect(app.client.state(), shown))
+        .map(|effect| effect.sku.clone());
+    if worn != app.profiles.effect.account_sku {
+        if worn.is_some() {
+            app.profiles.effect.account = Some(std::time::Instant::now());
+            account_effect = true;
+        }
+        app.profiles.effect.account_sku = worn;
+    }
     let editor_effect = app.profiles.follow_editor_effect(app.client.state());
     // The note follows the profile's while it isn't being written, and
     // starts again from the next person's: what was typed stays theirs.

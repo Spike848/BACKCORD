@@ -60,6 +60,8 @@ pub struct EffectClock {
     panel: Option<Began>,
     /// The account's own card in its popover, from when it opened.
     pub(super) account: Option<Instant>,
+    /// The effect it wears, by its SKU.
+    pub(super) account_sku: Option<String>,
     /// The editor's choice of an effect: the effect its preview wears, from
     /// when it began to.
     pub(super) editor: Option<(String, Instant)>,

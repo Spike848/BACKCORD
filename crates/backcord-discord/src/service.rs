@@ -1767,6 +1767,10 @@ pub struct Discord {
     names: Arc<RwLock<Names>>,
     /// Profiles fetched lately, oldest first.
     profiles: Arc<Mutex<Vec<Kept>>>,
+    /// The version of the names [`Self::changed_profiles`] last looked at.
+    profiles_version: Arc<std::sync::atomic::AtomicU64>,
+    /// How many of this account's own changes it told of.
+    own_changes_told: Arc<std::sync::atomic::AtomicU64>,
     /// Servers' profiles fetched lately for server tags' cards, oldest first.
     tag_servers: Arc<Mutex<Vec<KeptServer>>>,
     /// Where the Activity panel's feed last left off.
@@ -1865,13 +1869,15 @@ struct Kept {
     /// GUILD_MEMBER_UPDATE, a presence or a message changes any of it, it's
     /// fetched again, with the rest of what they changed in their profile.
     member: Face,
+    /// Whether [`Discord::changed_profiles`] told of it no longer being so.
+    told: bool,
     profile: Profile,
 }
 
 /// How a user shows, as the gateway keeps it up to date: their server
-/// nickname, avatar, display name, decoration, nameplate and name style.
-/// Their bio, banner and theme come with no event, so only a profile's age
-/// tells of those.
+/// nickname, avatar, display name, server tag, decoration, nameplate and
+/// name style. Their bio, banner and theme come with no event, so only a
+/// profile's age tells of those; this account's own do, as `own_changes`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Face {
     nick: Option<String>,
@@ -1880,6 +1886,24 @@ struct Face {
     decoration: Option<u64>,
     plate: Option<crate::collectibles::Plate>,
     style: Option<crate::collectibles::Style>,
+    tag: Option<crate::message::Tag>,
+    own_changes: u64,
+}
+
+impl Face {
+    fn of(names: &Names, guild: &str, user: &str, own: bool) -> Self {
+        let place = server(guild);
+        Self {
+            nick: names.nickname(guild, user).map(str::to_owned),
+            avatar: names.avatar(place, user),
+            name: names.user_name(user).map(str::to_owned),
+            decoration: names.decoration_sku(place, user),
+            plate: names.plate(place, user),
+            style: names.style(place, user),
+            tag: names.server_tag(user).cloned(),
+            own_changes: if own { names.own_changes() } else { 0 },
+        }
+    }
 }
 
 /// A server's profile fetched lately for a server tag's card, or none for one
@@ -1893,8 +1917,9 @@ struct KeptServer {
 /// Live events a slow receiver may fall behind by before it misses some and
 /// loads its channel again; a busy server's burst stays well inside it.
 const LIVE_BACKLOG: usize = 1024;
-/// Profiles are fetched again after this long; Discord limits how often.
-const PROFILE_AGE: Duration = Duration::from_secs(5 * 60);
+/// A profile opened again after this long is fetched again, the kept one
+/// showing meanwhile; Discord limits how often.
+const PROFILE_AGE: Duration = Duration::from_secs(60);
 const PROFILES: usize = 32;
 /// A server tag's card asks again after this long, as Discord's client does.
 const TAG_SERVER_AGE: Duration = Duration::from_secs(60);
@@ -2093,6 +2118,8 @@ impl Discord {
             api,
             names,
             profiles: Arc::default(),
+            profiles_version: Arc::default(),
+            own_changes_told: Arc::default(),
             tag_servers: Arc::default(),
             feed_place: Arc::default(),
             notes,
@@ -3730,7 +3757,7 @@ impl Discord {
     }
 
     /// A user's profile, in a server or with [`PRIVATE`] outside any. One
-    /// fetched in the last few minutes is given again. Otherwise `kept` gets
+    /// fetched in the last minute is given again. Otherwise `kept` gets
     /// the one fetched last, if there's one, even before BACKCORD started,
     /// to show while Discord answers.
     pub async fn profile(
@@ -3765,12 +3792,20 @@ impl Discord {
             kept(earlier);
         }
         let value = self.api.profile(user, server(guild)).await?;
-        self.keep_profile(guild, user, &value)
+        self.keep_profile(guild, user, &value, member.own_changes)
     }
 
     /// Learns what a profile Discord sent says of names and roles, and keeps
     /// it, in memory and on disk, as [`Self::profile`] gives it again.
-    fn keep_profile(&self, guild: &str, user: &str, value: &Value) -> Result<Profile> {
+    /// `own_changes` is [`Names::own_changes`] as it was asked for: this
+    /// account changed since makes the answer out of date already.
+    fn keep_profile(
+        &self,
+        guild: &str,
+        user: &str,
+        value: &Value,
+        own_changes: u64,
+    ) -> Result<Profile> {
         let same = |kept: &&Kept| kept.user == user && kept.guild == guild;
         let learned = {
             let mut names = self.write_names();
@@ -3799,7 +3834,13 @@ impl Discord {
                 user: user.to_owned(),
                 guild: guild.to_owned(),
                 at: Instant::now(),
-                member: self.member_face(guild, user),
+                member: {
+                    let mut member = self.member_face(guild, user);
+                    // 0 for anyone else, and before any change.
+                    member.own_changes = member.own_changes.min(own_changes);
+                    member
+                },
+                told: false,
                 levels_asked: false,
                 profile: profile.clone(),
             });
@@ -3856,16 +3897,38 @@ impl Discord {
     /// What Names knows of how a user shows in a server, or outside any:
     /// a kept profile no longer like it is fetched again.
     fn member_face(&self, guild: &str, user: &str) -> Face {
-        let names = self.read_names();
-        let place = server(guild);
-        Face {
-            nick: names.nickname(guild, user).map(str::to_owned),
-            avatar: names.avatar(place, user),
-            name: names.user_name(user).map(str::to_owned),
-            decoration: names.decoration_sku(place, user),
-            plate: names.plate(place, user),
-            style: names.style(place, user),
+        let own = self.snapshots.borrow().user_id.as_deref() == Some(user);
+        Face::of(&self.read_names(), guild, user, own)
+    }
+
+    /// Whose kept profiles, of those fetched lately, no longer show them as
+    /// Names does now, each told once, and this account whenever it changed:
+    /// their open profiles are asked for again. Cheap while Names learned
+    /// nothing since it was last asked.
+    pub fn changed_profiles(&self) -> Vec<String> {
+        use std::sync::atomic::Ordering;
+        let version = self.read_names().version();
+        if self.profiles_version.swap(version, Ordering::Relaxed) == version {
+            return Vec::new();
         }
+        let me = self.snapshots.borrow().user_id.clone();
+        let mut profiles = self.lock_profiles();
+        let names = self.read_names();
+        let mut changed = Vec::new();
+        let own_changes = names.own_changes();
+        if self.own_changes_told.swap(own_changes, Ordering::Relaxed) != own_changes {
+            changed.extend(me.clone());
+        }
+        for kept in profiles.iter_mut().filter(|kept| !kept.told) {
+            let own = me.as_deref() == Some(kept.user.as_str());
+            if Face::of(&names, &kept.guild, &kept.user, own) != kept.member {
+                kept.told = true;
+                if !changed.contains(&kept.user) {
+                    changed.push(kept.user.clone());
+                }
+            }
+        }
+        changed
     }
 
     /// Does `work`, and when Discord holds it back for two-factor
@@ -3960,6 +4023,7 @@ impl Discord {
     ) -> Result<(profile::OwnProfile, Option<Profile>)> {
         let me = self.snapshots.borrow().user_id.clone();
         let me = me.ok_or_else(|| anyhow!("Discord hasn't said who this account is yet"))?;
+        let own_changes = self.read_names().own_changes();
         let value = self.api.profile(&me, guild).await?;
         let own = match guild {
             Some(guild) => profile::parse_server(&value, guild),
@@ -3968,7 +4032,7 @@ impl Discord {
         .ok_or_else(|| anyhow!("could not understand Discord's answer"))?;
         let card = match guild {
             Some(_) => None,
-            None => self.keep_profile(PRIVATE, &me, &value).ok(),
+            None => self.keep_profile(PRIVATE, &me, &value, own_changes).ok(),
         };
         Ok((own, card))
     }
@@ -8619,6 +8683,29 @@ mod tests {
             purchase_outcome(Err(anyhow!("Can't reach Discord."))),
             Outcome::Unsure("Can't reach Discord.".into())
         );
+    }
+
+    /// A new server tag makes a kept profile out of date, as a new avatar
+    /// does; and so does any change of this account's own, whose banner and
+    /// bio Names doesn't hold.
+    #[test]
+    fn a_new_tag_or_an_own_change_makes_a_kept_profile_old() {
+        let user = |tag: Value| serde_json::json!({"id": "7", "username": "ann", "avatar": null, "primary_guild": tag});
+        let mut names = Names::default();
+        names.learn_user(&user(Value::Null));
+        let before = Face::of(&names, PRIVATE, "7", false);
+        names.learn_user(&user(serde_json::json!({
+            "identity_guild_id": "9", "identity_enabled": true, "tag": "CREW", "badge": "b",
+        })));
+        let tagged = Face::of(&names, PRIVATE, "7", false);
+        assert_ne!(before, tagged);
+
+        let own = Face::of(&names, PRIVATE, "7", true);
+        let version = names.version();
+        names.own_changed();
+        assert_ne!(names.version(), version);
+        assert_ne!(Face::of(&names, PRIVATE, "7", true), own);
+        assert_eq!(Face::of(&names, PRIVATE, "7", false), tagged, "others stay");
     }
 
     /// Only Discord's answer about that one message gives a deletion up; a

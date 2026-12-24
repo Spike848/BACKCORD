@@ -617,6 +617,143 @@ fn a_one_to_one_dm_shows_its_persons_profile_beside_it() {
     assert!(app.state.panel_profile.is_none());
 }
 
+/// This account's own card follows a change made in another client, asked
+/// for once however many events tell of it, with its frame.
+#[test]
+#[cfg(feature = "discord")]
+fn the_accounts_own_card_follows_its_changes() {
+    use backcord_discord::service::{Snapshot, Status};
+    let mut app = Application::default();
+    app.apply(discord_event(Snapshot {
+        status: Status::Online,
+        user_id: Some("1".into()),
+        ..Default::default()
+    }));
+    app.state.cosmetics.frames = true;
+    let asks = |effects: &[Effect]| {
+        effects
+            .iter()
+            .filter(|effect| {
+                matches!(
+                    effect,
+                    Effect::Backend(Command::Discord(DiscordCommand::Profile {
+                        user,
+                        frame: true,
+                        ..
+                    })) if user == "1"
+                )
+            })
+            .count()
+    };
+    let changed = || Event::ProfileChanged { user: "1".into() };
+    assert_eq!(asks(&app.apply(changed())), 0, "no card shown yet");
+    app.apply(Event::Profile {
+        room: None,
+        user: "1".into(),
+        result: Ok(Profile {
+            id: "1".into(),
+            ..Default::default()
+        }),
+    });
+    assert_eq!(asks(&app.apply(changed())), 1);
+    assert_eq!(asks(&app.apply(changed())), 0, "asked just now");
+    let frame: Arc<[chat::ProfileFrameLayer]> = Arc::from([chat::ProfileFrameLayer::default()]);
+    app.apply(Event::ProfileFrame {
+        user: "1".into(),
+        frame: frame.clone(),
+    });
+    assert_eq!(app.state.account_profile.as_ref().unwrap().frame, frame);
+}
+
+/// The profile beside a DM stays open for hours: it follows its person's
+/// changes, and is asked for again now and then for those Discord sends no
+/// event for, with nothing on screen saying so.
+#[test]
+#[cfg(feature = "discord")]
+fn an_open_profile_is_asked_for_again_as_its_person_changes() {
+    use backcord_discord::service::{Conversation, Snapshot, Status};
+    use std::time::{Duration, Instant};
+    let mut app = Application::default();
+    app.apply(discord_event(Snapshot {
+        status: Status::Online,
+        user_id: Some("1".into()),
+        conversations: vec![Arc::new(Conversation {
+            id: "30".into(),
+            name: "Ann".into(),
+            person: Some("7".into()),
+            people: 2,
+            ..Default::default()
+        })],
+        ..Default::default()
+    }));
+    let asks = |effects: &[Effect]| {
+        effects
+            .iter()
+            .filter(|effect| {
+                matches!(
+                    effect,
+                    Effect::Backend(Command::Discord(DiscordCommand::Profile { user, .. }))
+                        if user == "7"
+                )
+            })
+            .count()
+    };
+    let answer = |banner: &str| Event::Profile {
+        room: Some("discord:@me:30".into()),
+        user: "7".into(),
+        result: Ok(Profile {
+            id: "7".into(),
+            name: "Ann".into(),
+            banner: Some(banner.into()),
+            ..Default::default()
+        }),
+    };
+    let long_ago = |app: &mut Application, seconds: u64| {
+        let view = app.state.panel_profile.as_mut().unwrap();
+        Arc::make_mut(view).asked = Instant::now().checked_sub(Duration::from_secs(seconds));
+    };
+    let changed = || Event::ProfileChanged { user: "7".into() };
+    assert_eq!(asks(&app.dispatch(Action::ShowProfilePanel(true))), 1);
+    app.apply(answer("old.png"));
+
+    // They changed: asked again, what shows staying meanwhile.
+    long_ago(&mut app, 20);
+    assert_eq!(asks(&app.apply(changed())), 1);
+    let view = app.state.panel_profile.as_ref().unwrap();
+    assert!(view.refreshing && !view.loading);
+    assert_eq!(view.profile.banner.as_deref(), Some("old.png"));
+    app.apply(answer("new.png"));
+    let view = app.state.panel_profile.as_ref().unwrap();
+    assert!(!view.refreshing);
+    assert_eq!(view.profile.banner.as_deref(), Some("new.png"));
+
+    // Changing over and over asks once in a while, and loses no change.
+    assert_eq!(asks(&app.apply(changed())), 0, "asked just now");
+    long_ago(&mut app, 20);
+    let stranger = Event::ProfileChanged { user: "8".into() };
+    assert_eq!(asks(&app.apply(stranger)), 1, "the change still waits");
+    // Without an answer what shows stays, with no note.
+    app.apply(Event::Profile {
+        room: Some("discord:@me:30".into()),
+        user: "7".into(),
+        result: Err("offline".into()),
+    });
+    let view = app.state.panel_profile.as_ref().unwrap();
+    assert!(!view.refreshing && view.note.is_none());
+    assert_eq!(view.profile.banner.as_deref(), Some("new.png"));
+
+    // A banner comes with no event: asked for as the window is looked at.
+    long_ago(&mut app, 100);
+    assert_eq!(asks(&app.dispatch(Action::WindowFocused(false))), 0);
+    assert_eq!(asks(&app.dispatch(Action::WindowFocused(true))), 1);
+    app.apply(answer("newer.png"));
+    long_ago(&mut app, 100);
+    let nobody = || Event::ProfileChanged { user: "8".into() };
+    assert_eq!(asks(&app.apply(nobody())), 0, "not yet");
+    long_ago(&mut app, 400);
+    assert_eq!(asks(&app.apply(nobody())), 1);
+}
+
 #[test]
 #[cfg(feature = "discord")]
 fn the_dm_panel_asks_for_the_frame_and_wears_it() {

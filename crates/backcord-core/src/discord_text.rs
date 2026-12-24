@@ -802,7 +802,15 @@ impl Chat {
     }
 
     pub(crate) fn handle(&mut self, wake: Wake, events: &UnboundedSender<Event>) {
+        let learns = matches!(wake, Wake::Live(_) | Wake::Snapshot(_));
         self.take_in(wake, events);
+        // A profile on screen follows its person's new name, avatar or tag,
+        // whichever way it came.
+        if learns {
+            for user in self.discord.changed_profiles() {
+                let _ = events.send(Event::ProfileChanged { user });
+            }
+        }
         self.tell_unsent(events);
     }
 

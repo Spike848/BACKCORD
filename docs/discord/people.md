@@ -582,13 +582,20 @@ of joining it; a profile not asked for a server has only the first. A
 friend's full profile, not the DM's panel, also shows "Friends Since", from
 `since` on their relationship in READY, RELATIONSHIP_ADD and
 RELATIONSHIP_UPDATE, kept for friends alone. These dates read as
-the client writes them, "Nov 5, 2026", whatever date format is chosen. Profiles are kept for
-five minutes, at most 32 of them, and one is asked for again sooner once
+the client writes them, "Nov 5, 2026", whatever date format is chosen. Profiles are kept, at
+most 32 of them. One opened again within a minute is given as it is; later
+the kept one shows while Discord is asked again. It's asked for sooner once
 what the gateway keeps of the person changes: their server nickname or
-avatar, avatar, display name, decoration, nameplate or name style, from
-USER_UPDATE, GUILD_MEMBER_UPDATE, a presence's user or a message. Discord
-sends no event for someone else's bio, banner or theme, so only the five
-minutes bring those. This account's own profile shares its
+avatar, avatar, display name, server tag, decoration, nameplate or name style,
+from USER_UPDATE, GUILD_MEMBER_UPDATE, a presence's user or a message, and for
+this account any USER_UPDATE or GUILD_MEMBER_UPDATE of its own, as after an
+edit in another client (`Discord::changed_profiles`). A profile on screen, the
+one beside a DM too, follows such a change at once, or 10 seconds after it was
+last asked for (`Event::ProfileChanged`). Discord
+sends no event for someone else's bio, banner or theme, so one on screen is
+also asked for again every five minutes while the window is in front, and as
+it comes back in front after 75 seconds (`refresh_profiles`); what shows stays
+until the answer comes. This account's own profile shares its
 friends and servers with nobody, so, as in Discord's client, its card shows
 no mutual line, its full profile no mutual tabs, and it has no Friends
 Since. Presence and activity come from the member list, since the profile

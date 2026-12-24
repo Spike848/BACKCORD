@@ -762,6 +762,12 @@ pub struct ProfileView {
     pub kept: bool,
     /// Why Discord didn't give the rest.
     pub note: Option<String>,
+    /// When Discord was last asked for it.
+    pub asked: Option<std::time::Instant>,
+    /// It's asked for again while it shows, which nothing on screen says.
+    pub refreshing: bool,
+    /// Its person changed since it was asked for.
+    pub changed: bool,
     /// The full profile's Board, Activity or Wishlist tab has been opened,
     /// so a profile that comes later is asked after in turn.
     pub board_open: bool,
@@ -4258,6 +4264,8 @@ pub struct Application {
     /// Where each account was left, to switch back to.
     account_places: account_places::AccountPlaces,
     feed_asks: activity_panel::FeedAsks,
+    /// This account's own profile, for its card, once it changed.
+    own_profile_asks: profiles::OwnAsks,
     /// This account's board put in another order, while it's saved.
     board_move: Option<own_people::BoardMove>,
     /// The lists from Matrix; `state` shows them with Discord's.
@@ -5165,6 +5173,7 @@ impl Application {
         }
         effects.extend(self.send_pending_message());
         effects.extend(self.show_panel_profile());
+        effects.extend(self.refresh_profiles(profiles::REFRESH_AFTER));
         effects.extend(self.request_pictures());
         effects.extend(self.request_link_cards());
         effects.extend(self.ask_call_profiles());
@@ -7312,6 +7321,7 @@ impl Application {
                 effects.extend(self.age_check_returned(focused));
                 effects.extend(self.draft_refocused(focused));
                 effects.extend(self.mark_aside_read());
+                effects.extend(self.refresh_profiles(profiles::REFRESH_ON_RETURN));
                 effects
             }
             Action::ActivityCardsHidden(hidden) => self.set_activity_cards_hidden(hidden),
@@ -8140,6 +8150,7 @@ impl Application {
             }
             Event::ActivityPeople { room, people } => self.show_activity_people(room, people),
             Event::KeptProfile { user, profile } => return self.show_kept_profile(user, profile),
+            Event::ProfileChanged { user } => return self.profile_changed(&user),
             Event::ProfileColours {
                 user,
                 theme,
