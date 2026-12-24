@@ -296,8 +296,17 @@ pub fn place_videos(app: &mut App) {
         (corner_size.width * scale).round() as u32,
         (corner_size.height * scale).round() as u32,
     );
-    // The videos popped out, each made at its window's size.
-    let popped = |key: &str| crate::call::popout::pixels(app, key);
+    // The videos popped out, each made at its window's size, or at its
+    // tile's (at `place`) while that's in sight and shows it larger.
+    let tiles_seen = shown && app.window_shows() && !crate::call::dm::screen_over(app);
+    let popped = |key: &str, place: Option<usize>| {
+        let out = crate::call::popout::pixels(app, key)?;
+        let tile = place
+            .filter(|_| tiles_seen)
+            .and_then(|place| shown_at(tiles[place], app.call.scrolled, height, scale));
+        let picture = app.video.frame(key).map_or((16, 9), |(_, size)| size);
+        Some(tile.map_or(out, |tile| larger_view(picture, out, tile)))
+    };
     for (place, slot) in slots.iter().enumerate() {
         let Slot::Person(index) = *slot else {
             continue;
@@ -313,7 +322,7 @@ pub fn place_videos(app: &mut App) {
             continue;
         }
         let in_corner = corner == Pip::Camera(index);
-        let at = if let Some(at) = popped(&person.id) {
+        let at = if let Some(at) = popped(&person.id, Some(place)) {
             Some(at)
         } else if in_corner {
             Some(corner_pixels)
@@ -354,7 +363,7 @@ pub fn place_videos(app: &mut App) {
         if slots.contains(&Slot::Person(index)) {
             continue;
         }
-        let at = popped(&person.id);
+        let at = popped(&person.id, None);
         feed.show_at(at);
         feed.show_large(false);
         if at.is_some() {
@@ -368,10 +377,23 @@ pub fn place_videos(app: &mut App) {
             .flatten();
         for watching in &voice.watching {
             let key = format!("stream:{}", watching.user);
-            if !shown && in_corner != Some(watching.user.as_str()) && popped(&key).is_none() {
+            let place = slots.iter().position(|slot| {
+                matches!(slot, Slot::Stream(index) if on_stage(voice)[*index].id == watching.user)
+            });
+            let out = popped(&key, place);
+            if !shown && in_corner != Some(watching.user.as_str()) && out.is_none() {
                 continue;
             }
             if let Some(frames) = &watching.frames {
+                if let Some(at) = out {
+                    // Smoothed, as `Video` asks for it.
+                    let at = if app.call.smoothed.contains(&key) {
+                        zoomed_bounds(at)
+                    } else {
+                        at
+                    };
+                    sources.sizes.push((key.clone(), at));
+                }
                 sources.mapped.push((key, frames.clone()));
             }
         }
@@ -433,6 +455,14 @@ pub fn frames_found(app: &mut App, clip_time: Option<u64>) -> iced::Task<crate::
         return app.sync();
     }
     iced::Task::none()
+}
+
+/// Of a popped out video's window and its tile, the one a `picture` of
+/// that size shows larger in: made for it, it's sharp in both, and no
+/// larger than either shows it.
+fn larger_view(picture: (u32, u32), out: (u32, u32), tile: (u32, u32)) -> (u32, u32) {
+    let wide = |view| backcord_core::picture::fit_shown(picture.0, picture.1, view, true).0;
+    if wide(tile) > wide(out) { tile } else { out }
 }
 
 /// What a zoomed camera's frames are made to fit, for a tile `at` pixels:

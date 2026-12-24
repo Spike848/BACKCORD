@@ -4,6 +4,90 @@ use super::*;
 
 #[test]
 #[cfg(feature = "discord")]
+fn a_profiles_note_is_never_saved_over_one_not_seen() {
+    let mut app = discord_server();
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.dispatch(Action::Open("discord:10:11".into()));
+    app.dispatch(Action::ShowProfile {
+        user: "4242".into(),
+        large: true,
+    });
+    app.state.discord_user = Some("1".into());
+    let load = |app: &Application| app.state.profile.as_ref().expect("the profile").note_load;
+    let save = |app: &mut Application| {
+        app.dispatch(Action::SaveNote {
+            user: "4242".into(),
+            note: "New".into(),
+        })
+    };
+    let ask = |app: &mut Application| app.dispatch(Action::LoadNote("4242".into()));
+    let noted = |result: Result<&str, &str>| Event::Note {
+        user: "4242".into(),
+        result: result.map(str::to_owned).map_err(str::to_owned),
+    };
+    let came = || Event::Profile {
+        room: None,
+        user: "4242".into(),
+        result: Ok(Profile {
+            id: "4242".into(),
+            ..Default::default()
+        }),
+    };
+    assert_eq!(load(&app), NoteLoad::Loading);
+    assert!(save(&mut app).is_empty(), "not before it came");
+    app.apply(came());
+    assert!(save(&mut app).is_empty(), "nor once only the rest did");
+    assert!(ask(&mut app).is_empty(), "it's on its way");
+
+    // It didn't come: asked for again, once at a time.
+    app.apply(noted(Err("503")));
+    assert_eq!(load(&app), NoteLoad::Failed);
+    assert!(save(&mut app).is_empty(), "nor over one that didn't come");
+    assert!(matches!(
+        ask(&mut app).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::Note { user }))] if user == "4242"
+    ));
+    assert!(ask(&mut app).is_empty(), "once at a time");
+    // The backend stopped: no answer can come, and it can be asked again.
+    app.stopped();
+    assert_eq!(load(&app), NoteLoad::Failed);
+    assert_eq!(ask(&mut app).len(), 1);
+
+    // None there is known too, and a later failure doesn't undo that.
+    app.apply(noted(Ok("")));
+    app.apply(noted(Err("503")));
+    assert_eq!(load(&app), NoteLoad::Came);
+    assert!(matches!(
+        save(&mut app).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::SetNote { user, note }))]
+            if user == "4242" && note == "New"
+    ));
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn a_profile_that_doesnt_come_leaves_its_note_to_ask_for() {
+    let mut app = discord_server();
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.dispatch(Action::Open("discord:10:11".into()));
+    app.dispatch(Action::ShowProfile {
+        user: "4242".into(),
+        large: true,
+    });
+    app.apply(Event::Profile {
+        room: None,
+        user: "4242".into(),
+        result: Err("503".into()),
+    });
+    let load = |app: &Application| app.state.profile.as_ref().expect("the profile").note_load;
+    assert_eq!(load(&app), NoteLoad::Failed);
+    // Try Again asks for both.
+    app.dispatch(Action::RetryProfile { panel: false });
+    assert_eq!(load(&app), NoteLoad::Loading);
+}
+
+#[test]
+#[cfg(feature = "discord")]
 fn a_linked_discord_profile_loads_for_someone_not_listed() {
     let mut app = discord_server();
     app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));

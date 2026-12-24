@@ -225,6 +225,11 @@ impl Application {
             asked: fetch.then(Instant::now),
             kept: false,
             note: None,
+            note_load: if fetch {
+                NoteLoad::Loading
+            } else {
+                NoteLoad::Came
+            },
             ..Default::default()
         }));
         if fetch {
@@ -275,6 +280,10 @@ impl Application {
         let view = Arc::make_mut(view);
         view.note = None;
         view.loading = true;
+        // The note comes after the profile.
+        if view.note_load == NoteLoad::Failed {
+            view.note_load = NoteLoad::Loading;
+        }
         view.asked = Some(Instant::now());
         vec![Effect::Backend(Command::Discord(DiscordCommand::Profile {
             room,
@@ -390,7 +399,11 @@ impl Application {
                 continue;
             }
             let refreshed = std::mem::take(&mut view.refreshing);
-            view.loading = false;
+            let first = std::mem::take(&mut view.loading);
+            // The note is only asked for once the profile came.
+            if first && result.is_err() && view.note_load == NoteLoad::Loading {
+                view.note_load = NoteLoad::Failed;
+            }
             match &result {
                 Ok(profile) => fill_profile(view, profile),
                 Err(_) if view.kept || refreshed => {}
@@ -687,10 +700,58 @@ impl Application {
         }
     }
 
+    /// Discord told this account's note on someone, or with none it didn't
+    /// come: the profiles on screen show it, or offer to ask again.
+    pub(super) fn note_came(&mut self, user: &str, note: Option<&str>) {
+        for view in [&mut self.state.profile, &mut self.state.panel_profile]
+            .into_iter()
+            .flatten()
+            .filter(|view| view.profile.id == user)
+        {
+            match note {
+                Some(note) if view.note_load != NoteLoad::Came || view.profile.note != note => {
+                    let view = Arc::make_mut(view);
+                    view.note_load = NoteLoad::Came;
+                    note.clone_into(&mut view.profile.note);
+                }
+                // One that came before stays.
+                None if view.note_load == NoteLoad::Loading => {
+                    Arc::make_mut(view).note_load = NoteLoad::Failed;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Asks again for this account's note on someone, once it didn't come.
+    pub(super) fn load_note(&mut self, user: String) -> Vec<Effect> {
+        let mut asks = false;
+        for view in [&mut self.state.profile, &mut self.state.panel_profile]
+            .into_iter()
+            .flatten()
+            .filter(|view| view.profile.id == user && view.note_load == NoteLoad::Failed)
+            .map(Arc::make_mut)
+        {
+            view.note_load = NoteLoad::Loading;
+            asks = true;
+        }
+        if !asks {
+            return vec![];
+        }
+        vec![Effect::Backend(Command::Discord(DiscordCommand::Note {
+            user,
+        }))]
+    }
+
     /// Saves this account's note on a Discord user, which the profiles on
-    /// screen show at once; Discord keeps no empty notes.
+    /// screen show at once; Discord keeps no empty notes. Never over one
+    /// Discord hasn't told yet, which it would erase unseen.
     pub(super) fn save_note(&mut self, user: String, note: String) -> Vec<Effect> {
-        if self.state.discord_user.is_none() || user.starts_with('@') {
+        let known = [&self.state.profile, &self.state.panel_profile]
+            .into_iter()
+            .flatten()
+            .any(|view| view.profile.id == user && view.note_load == NoteLoad::Came);
+        if !known || self.state.discord_user.is_none() || user.starts_with('@') {
             return vec![];
         }
         let note = note.trim().to_owned();

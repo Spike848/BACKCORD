@@ -419,7 +419,8 @@ The call's views and what they do are in `call/`.
   (`call/popout.rs`), as Discord's: a second window of the desktop's,
   first 640 by 360 and at least 256 by 144, moved and resized as any, its
   video fitted on black and made at its size, in the pixels of the display
-  it's on (`place_videos`, `App::scale_in`). Under the
+  it's on (`place_videos`, `App::scale_in`), or at its tile's while that's
+  in sight and shows it larger: one size for both. Under the
   pointer it shows the name, Stay on Top, which floats it above other apps'
   windows (`window::set_level`, AlwaysOnTop) and then reads Remove From
   Top, and Return to BACKCORD. Its close button, Return, the stream ending

@@ -1273,6 +1273,69 @@ fn an_emoji_star_keeps_the_discord_accounts_favourites() {
     assert!(app.state.notice.is_some());
 }
 
+/// The star writes the whole list, so one before Discord's came would put its
+/// emoji in place of all the account's favourites.
+#[test]
+#[cfg(feature = "discord")]
+fn an_emoji_star_waits_for_the_discord_accounts_favourites() {
+    let saves = |effects: &[Effect]| {
+        effects.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::Backend(Command::Discord(DiscordCommand::SetFavoriteEmojis(_)))
+            )
+        })
+    };
+    let asks = |effects: &[Effect]| {
+        effects.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::Backend(Command::Discord(DiscordCommand::FavoriteGifs))
+            )
+        })
+    };
+    let star = || Action::FavoriteEmoji("joy".into());
+    let mut app = connected();
+    let effects = app.dispatch(star());
+    assert!(!saves(&effects) && asks(&effects), "asks, writing nothing");
+    assert!(app.state.notice.is_some(), "saying why");
+    assert!(app.state.discord_emojis.favorites.is_empty());
+    assert!(app.dispatch(star()).is_empty(), "already asked for");
+    // The list failed to come: nothing is written, and it's asked for again.
+    app.apply(Event::FavoriteGifs(Err("offline".into())));
+    let effects = app.dispatch(star());
+    assert!(!saves(&effects) && asks(&effects), "asks, writing nothing");
+    // An update of the emoji used alone doesn't tell the favourites.
+    app.apply(Event::DiscordEmojis(crate::chat::DiscordEmojis {
+        used: Some(vec![]),
+        ..Default::default()
+    }));
+    assert!(!saves(&app.dispatch(star())));
+    // An account with none yet may star its first.
+    app.apply(Event::DiscordEmojis(crate::chat::DiscordEmojis {
+        favorites: Some(vec![]),
+        ..Default::default()
+    }));
+    assert!(saves(&app.dispatch(star())));
+}
+
+#[test]
+#[cfg(feature = "discord")]
+fn an_unlinked_accounts_favourite_emoji_never_go_to_the_next() {
+    let mut app = connected();
+    app.apply(Event::DiscordEmojis(crate::chat::DiscordEmojis {
+        favorites: Some(vec!["skull_crossbones".into()]),
+        ..Default::default()
+    }));
+    app.forget_discord();
+    assert!(app.state.discord_emojis.favorites.is_empty());
+    let effects = app.dispatch(Action::FavoriteEmoji("joy".into()));
+    assert!(!effects.iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::SetFavoriteEmojis(_)))
+    )));
+}
+
 #[test]
 fn only_as_many_frequent_emoji_as_discord_keeps_stay() {
     let mut app = connected();

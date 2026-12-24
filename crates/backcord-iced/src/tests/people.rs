@@ -208,6 +208,26 @@ fn the_friends_list_shows_those_around_or_all_and_its_search_narrows_it() {
     assert!(shows(&app, "Online \u{2014} 2"));
 }
 
+/// A search finds friends in a folded section, which folds again after it.
+#[test]
+fn a_friend_search_looks_in_folded_sections() {
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        state.friends = vec![
+            friend("1", "Quill", Presence::Online),
+            friend("2", "Zephyr", Presence::Online),
+        ];
+    });
+    dm_screen(&mut app, DmScreen::Friends);
+    let _ = app.update(Message::Friends(friends::Event::Fold("rest".into())));
+    assert!(!shows(&app, "Quill"), "folded away");
+    let _ = app.update(Message::Friends(friends::Event::Filter("quill".into())));
+    assert!(shows(&app, "Quill"));
+    assert!(!shows(&app, "Zephyr"));
+    let _ = app.update(Message::Friends(friends::Event::Filter(String::new())));
+    assert!(!shows(&app, "Quill"), "folded again");
+}
+
 /// Customize Friends List offers Phoenix's orders, Group Friends in Voice
 /// and Create Friend Group; a group made there heads the list, folds away
 /// under its heading, and is kept, edited and deleted.
@@ -1516,6 +1536,55 @@ fn a_note_typed_on_a_profile_is_kept_as_it_changes_without_enter() {
         view.profile.note, "",
         "nothing typed on them, nothing saved"
     );
+}
+
+#[test]
+fn a_note_is_only_written_once_the_one_there_is_came() {
+    use backcord_core::application::NoteLoad;
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| state.discord_user = Some("42".into()));
+    let user = app
+        .client
+        .state()
+        .members
+        .iter()
+        .flatten()
+        .flat_map(|members| members.iter())
+        .find(|member| member.name == "Riley")
+        .map(|member| member.id.clone())
+        .expect("Riley in the preview");
+    let _ = app.open_card(user, Point::new(400.0, 200.0));
+    let _ = app.update(Message::Profile(profile::Event::Enlarge(None, false)));
+    let set = |app: &mut App, load: NoteLoad, note: &'static str| {
+        change(app, move |state| {
+            let view = Arc::make_mut(state.profile.as_mut().expect("the profile"));
+            view.loading = false;
+            view.profile.id = "77".into();
+            view.profile.note = note.into();
+            view.note_load = load;
+        });
+    };
+    app.shell.frame = iced::Size::new(1120.0, 1200.0);
+    app.window = app.shell.frame;
+    let again = "Couldn't load your note. Click here to try again.";
+    for (load, words) in [
+        (NoteLoad::Loading, "Your note is still loading."),
+        (NoteLoad::Failed, again),
+    ] {
+        set(&mut app, load, "");
+        assert!(shows(&app, words), "it says why");
+        assert!(!shows(&app, "Click to add a note"), "nothing to write in");
+        let _ = app.update(Message::Profile(profile::Event::Note("typed".into())));
+        assert_eq!(app.profiles.note, "", "nothing is typed");
+    }
+    // Pressed, it asks again.
+    let _ = app.update(Message::Profile(profile::Event::LoadNote));
+    let state = app.client.state();
+    let view = state.profile.as_ref().expect("the profile");
+    assert_eq!(view.note_load, NoteLoad::Loading);
+    // The one that comes fills the field.
+    set(&mut app, NoteLoad::Came, "met at RustConf");
+    assert_eq!(app.profiles.note, "met at RustConf");
 }
 
 #[test]

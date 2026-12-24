@@ -3426,6 +3426,7 @@ impl Tracker {
         self.kept = kept;
         Snapshot {
             status: Status::Online,
+            session: self.session.clone(),
             user_id: Some(self.me.clone()),
             account: names.user_name(&self.me).map(|name| Account {
                 name: name.to_owned(),
@@ -4358,6 +4359,15 @@ mod tests {
             .map(|member| member.user_id.as_str())
             .collect();
         assert_eq!(ids, ["3"]);
+    }
+
+    /// Each session's snapshots name it, which tells a new one, after which
+    /// what READY leaves out is asked for again, from one resumed.
+    #[test]
+    fn a_snapshot_names_its_session() {
+        let ready = json!({"user": {"id": "1", "username": "me"}, "session_id": "one"});
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        assert_eq!(tracker.snapshot().session.as_deref(), Some("one"));
     }
 
     /// READY has no voice states: until READY_SUPPLEMENTAL brings them, an

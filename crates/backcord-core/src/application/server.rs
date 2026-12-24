@@ -118,6 +118,21 @@ impl Application {
         Some((server, channel, snapshot.user_id.as_deref()?))
     }
 
+    /// The name of the Discord channel or thread `room`, listed in the
+    /// sidebar or not: Discord also tells of threads this account isn't in.
+    pub fn channel_name(&self, room: &str) -> Option<String> {
+        #[cfg(feature = "discord")]
+        if let Some((server, Some(channel), _)) = self.discord_place(room) {
+            return server
+                .server
+                .channel(channel)
+                .map(|found| found.name.clone())
+                .filter(|name| !name.is_empty());
+        }
+        let _ = room;
+        None
+    }
+
     /// Whether the Discord channel or thread `room` is age-restricted
     /// (NSFW), its channel's for a thread.
     pub fn channel_nsfw(&self, room: &str) -> bool {

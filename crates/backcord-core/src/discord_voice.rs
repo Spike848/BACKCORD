@@ -1826,6 +1826,13 @@ pub(crate) async fn call(
                                         let _ = events.send(SoundEvent::Refused(format!("Couldn't change your favorite sounds: {error}")));
                                     }
                                 });
+                            } else if !soundboard.favorites_came() {
+                                // Not come yet, or failed to: asked for again.
+                                let _ = sound_events.send(SoundEvent::Refused("Your favorite sounds are still loading. Try again in a moment.".into()));
+                                let (discord, events) = (discord.clone(), sound_events.clone());
+                                tokio::spawn(async move {
+                                    let _ = events.send(SoundEvent::Favorites(discord.sound_frecency().await));
+                                });
                             }
                             continue;
                         }

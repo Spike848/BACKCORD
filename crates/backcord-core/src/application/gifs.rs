@@ -293,6 +293,18 @@ impl Application {
         ))]
     }
 
+    /// Asks for the favourite emoji again, which come with the favourite GIFs,
+    /// even when the GIFs came by themselves in an update.
+    #[cfg(feature = "discord")]
+    pub(super) fn load_favorite_emojis(&mut self) -> Vec<Effect> {
+        if self.state.preview || std::mem::replace(&mut self.state.gifs.favorites_asked, true) {
+            return vec![];
+        }
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::FavoriteGifs,
+        ))]
+    }
+
     /// Closes the picker, letting go of its pictures.
     pub(super) fn close_gifs(&mut self) -> Vec<Effect> {
         self.state.gifs.open = false;

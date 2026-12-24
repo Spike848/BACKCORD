@@ -140,7 +140,10 @@ member list, the DMs, and the lists still to come build on it.
   profile (`full.rs`) has the card down its left, with Message, Friends and
   More under the name (Add Friend, Accept or the request sent first, in words, for anyone else), Member Since, Friends Since, the roles, connections
   and, under all that so what comes late leaves it the keys, the note (saved on Enter, and as the profile closes, grows or goes
-  to another person; Escape puts back what was kept; what scrolls ends 12 px
+  to another person; Escape puts back what was kept; until Discord told the
+  note there is (`ProfileView::note_load`) the field takes no text and says it's
+  loading, or that it didn't come, when a click asks again, so none is written
+  over unseen; what scrolls ends 12 px
   over the card's edge, as on the floating card, so nothing runs into its
   round corners), and its tabs on the
   right: Board, Activity (with recent activity), Wishlist (`profile/wishlist.rs`:
@@ -285,7 +288,7 @@ member list, the DMs, and the lists still to come build on it.
   or Game (a section for each game played now, by its name); Group Friends in Voice, a box to tick
   (a section for each voice channel friends are in, "{channel} — {server}", saying how many others
   are in voice); and Create Friend Group. Friend groups come first, in the order made, and a friend
-  in one shows only there; one with nobody shown hides while searching. Its heading has Edit Group,
+  in one shows only there; one with nobody shown hides while searching, and a search shows whom it finds in folded sections too. Its heading has Edit Group,
   which opens the group's dialog (`friends/groups.rs`: Group Name, the friends ticked from the whole
   list, Delete Group, Cancel, Create or Save). Everyone else goes by name under the tab's heading
   ("Online" or "All Friends"). The order, Group Friends in Voice, the sections folded and the groups

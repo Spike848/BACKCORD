@@ -101,6 +101,9 @@ pub(crate) struct Soundboard {
     servers: HashMap<String, Vec<Sound>>,
     /// The account's favourite sounds, in order.
     favorites: Vec<String>,
+    /// Discord said what they are: until then a star, which writes the whole
+    /// list, would put its sound in place of them all.
+    favorites_came: bool,
     /// The sounds this account played and how often.
     played: Vec<(String, Uses)>,
     /// The call's server's most played sounds, by id, the best first.
@@ -144,6 +147,7 @@ impl Soundboard {
             defaults: Arc::from([]),
             servers: HashMap::new(),
             favorites: Vec::new(),
+            favorites_came: false,
             played: Vec::new(),
             top: Vec::new(),
             shown: None,
@@ -156,7 +160,13 @@ impl Soundboard {
         self.shown = None;
     }
 
+    /// Whether Discord's list of the favourites came.
+    pub(crate) fn favorites_came(&self) -> bool {
+        self.favorites_came
+    }
+
     pub(crate) fn set_favorites(&mut self, favorites: Vec<String>) {
+        self.favorites_came = true;
         if favorites != self.favorites {
             self.favorites = favorites;
             self.shown = None;
@@ -197,9 +207,12 @@ impl Soundboard {
     }
 
     /// Adds the sound `id` to the favourites, last, or takes it out: the
-    /// favourites to keep, if they changed. Discord keeps at most
-    /// [`MOST_FAVORITES`].
+    /// favourites to keep, if they changed, and none before Discord's came.
+    /// Discord keeps at most [`MOST_FAVORITES`].
     pub(crate) fn favorite(&mut self, id: &str, favorite: bool) -> Option<Vec<String>> {
+        if !self.favorites_came {
+            return None;
+        }
         let had = self.favorites.iter().any(|kept| kept == id);
         if favorite == had || (favorite && self.favorites.len() >= MOST_FAVORITES) {
             return None;
@@ -755,6 +768,30 @@ mod tests {
         files.keep("3", half);
         assert!(files.get("2").is_none());
         assert!(files.get("1").is_some() && files.get("3").is_some());
+    }
+
+    #[test]
+    fn a_star_waits_for_the_accounts_favourite_sounds() {
+        let mut board = Soundboard {
+            defaults: Arc::from([]),
+            servers: HashMap::new(),
+            favorites: Vec::new(),
+            favorites_came: false,
+            played: Vec::new(),
+            top: Vec::new(),
+            shown: None,
+            files: Arc::default(),
+        };
+        // It would be written as the whole list, in place of the account's.
+        assert_eq!(board.favorite("9", true), None);
+        board.set_favorites(vec!["1".into()]);
+        assert_eq!(
+            board.favorite("9", true),
+            Some(vec!["1".to_owned(), "9".to_owned()])
+        );
+        // An account with none may star its first.
+        board.set_favorites(vec![]);
+        assert_eq!(board.favorite("9", true), Some(vec!["9".to_owned()]));
     }
 
     #[test]

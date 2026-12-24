@@ -303,7 +303,11 @@ pub(super) fn command(
                 }
                 let result = match discord.favorite_gifs_and_emojis().await {
                     Ok((favorites, emojis)) => {
-                        let _ = events.send(Event::DiscordEmojis(super::account::emojis(emojis)));
+                        let mut emojis = super::account::emojis(emojis);
+                        // The whole settings: a list they leave out is empty,
+                        // not unknown, and may be starred into.
+                        emojis.favorites = Some(emojis.favorites.unwrap_or_default());
+                        let _ = events.send(Event::DiscordEmojis(emojis));
                         Ok(favorites.into_iter().map(favorite).collect())
                     }
                     Err(error) => Err(format!("Couldn't load your favourite GIFs: {error}")),

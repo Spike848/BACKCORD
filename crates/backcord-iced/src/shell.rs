@@ -654,10 +654,16 @@ impl App {
                 } else {
                     Task::none()
                 };
+                let refitted = self.refit();
+                // A video popped out is made for the larger of its window
+                // and its tile, which grew, shrank or went out of sight.
+                if !self.call.popouts.is_empty() {
+                    crate::call::stage::place_videos(self);
+                }
                 Task::batch([
                     long,
                     crate::window_bar::read_window_state(self),
-                    self.refit(),
+                    refitted,
                     crate::mq10::after_resize(self),
                 ])
             }

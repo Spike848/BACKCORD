@@ -131,6 +131,33 @@ fn unread_and_mentioning_channels_are_stepped_to_across_servers_and_escape_reads
 }
 
 #[test]
+fn a_muted_servers_and_unlisted_channels_are_stepped_to_only_for_a_mention() {
+    let (mut app, _folder) = preview();
+    // Whether the next unread is looking-for-group, in the next server.
+    let mut reached = |server_muted: bool, unlisted: bool, mentions: u64| {
+        app.client.dispatch(Action::Open("general".into()));
+        change(&mut app, |state| {
+            for room in state.rooms.iter_mut().map(std::sync::Arc::make_mut) {
+                room.unread = 0;
+                room.mentions = 0;
+                room.unlisted = unlisted && room.id == "looking-for-group";
+            }
+            for server in state.servers.iter_mut().map(std::sync::Arc::make_mut) {
+                server.muted = server_muted && server.id == "coop";
+            }
+        });
+        unread(&mut app, "looking-for-group", mentions);
+        press(&mut app, arrow(true), Modifiers::ALT | Modifiers::SHIFT);
+        selected(&app).as_deref() == Some("looking-for-group")
+    };
+    assert!(reached(false, false, 0));
+    assert!(!reached(true, false, 0), "its server is muted");
+    assert!(!reached(false, true, 0), "the list leaves it out");
+    assert!(reached(true, false, 1), "a mention counts all the same");
+    assert!(reached(false, true, 1));
+}
+
+#[test]
 fn ctrl_slash_opens_keyboard_combos_and_closes_it_again() {
     let (mut app, _folder) = preview();
     let slash = Key::Character("/".into());

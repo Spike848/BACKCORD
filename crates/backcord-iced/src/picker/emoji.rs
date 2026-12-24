@@ -213,6 +213,23 @@ pub struct Emoji {
 }
 
 impl Emoji {
+    /// The emoji whose cells show a lit star, in the grid's order.
+    #[cfg(test)]
+    pub fn starred(&self) -> Vec<String> {
+        self.grid
+            .tiles
+            .iter()
+            .filter_map(|tile| match &tile.item {
+                Item::Cell {
+                    face,
+                    favorite: true,
+                    ..
+                } => Some(face.key()),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The grid's players.
     #[cfg(test)]
     pub fn players(&self) -> &crate::animated::Players {
@@ -345,13 +362,16 @@ impl Picker {
         ) {
             sets.extend(crate::emojiplus::picker_set());
         }
-        let (mut favorites, mut frequent) = if query.is_empty() {
-            let by_id: HashMap<&str, &CustomEmoji> = sets
-                .iter()
-                .flat_map(|set| &set.emoji)
-                .map(|emoji| (emoji.id.as_str(), emoji))
-                .collect();
-            let lists = &app.state.discord_emojis;
+        let by_id: HashMap<&str, &CustomEmoji> = sets
+            .iter()
+            .flat_map(|set| &set.emoji)
+            .map(|emoji| (emoji.id.as_str(), emoji))
+            .collect();
+        let lists = &app.state.discord_emojis;
+        // While searching too: the cells' stars come from them, and one left
+        // empty on a favourite would take it out when clicked to add it.
+        let mut favorites = names::discord_keys(&lists.favorites, &by_id);
+        let mut frequent = if query.is_empty() {
             let used = match self.target {
                 Target::React(..) | Target::VoiceEffect(_) => &lists.reactions,
                 Target::Composer
@@ -382,9 +402,9 @@ impl Picker {
                     frequent.push((key, usable));
                 }
             }
-            (names::discord_keys(&lists.favorites, &by_id), frequent)
+            frequent
         } else {
-            Default::default()
+            Vec::new()
         };
         // No custom emoji for a role's icon: theirs are keys of ASCII.
         if matches!(self.target, Target::RoleIcon(_)) {

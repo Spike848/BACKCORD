@@ -2846,6 +2846,8 @@ Users with the "Pin Messages" permission can pin a message from its context menu
 {}, {} and {} are typing...	{}, {} e {} stanno scrivendo...
 Several people are typing...	Diverse persone stanno scrivendo...
 Couldn't load your note: {}	Impossibile caricare la tua nota: {}
+Your note is still loading.	La tua nota si sta ancora caricando.
+Couldn't load your note. Click here to try again.	Impossibile caricare la tua nota. Clicca qui per riprovare.
 Couldn't change your status: {}	Impossibile cambiare il tuo stato: {}
 Couldn't change the soundboard volume: {}	Impossibile cambiare il volume della soundboard: {}
 Couldn't download {}: {}	Impossibile scaricare {}: {}
@@ -4308,6 +4310,7 @@ Couldn't load GIFs: {}	Impossibile caricare le GIF: {}
 Couldn't load your favourite GIFs: {}	Impossibile caricare le tue GIF preferite: {}
 Couldn't save your favourite GIFs: {}	Impossibile salvare le tue GIF preferite: {}
 Couldn't save your favourite emoji: {}	Impossibile salvare le tue emoji preferite: {}
+Your favourite emoji are still loading. Try again in a moment.	Le tue emoji preferite si stanno ancora caricando. Riprova tra un momento.
 This interaction failed	Questa interazione non è riuscita
 Slow down! You're clicking too fast.	Rallenta! Stai cliccando troppo velocemente.
 Open a Discord channel first.	Apri prima un canale Discord.
@@ -4571,6 +4574,7 @@ This sound is from a discoverable server.	Questo suono è di un server scopribil
 This sound is from an invite-only server.	Questo suono è di un server solo su invito.
 Increase your Soundboard volume setting to preview	Alza il volume della soundboard per l'anteprima
 Couldn't change your favorite sounds: {}	Impossibile modificare i tuoi suoni preferiti: {}
+Your favorite sounds are still loading. Try again in a moment.	I tuoi suoni preferiti si stanno ancora caricando. Riprova tra un momento.
 Discord doesn't let you ring {}. They'll see the call when they open the DM.	Discord non ti consente di far squillare {}. Vedrà la chiamata quando aprirà il messaggio diretto.
 Discord didn't ring them: {}	Discord non l'ha fatto squillare: {}
 Discord ended your stream.	Discord ha terminato la tua diretta.

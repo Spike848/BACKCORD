@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use backcord_core::chat;
+use backcord_core::{application::NoteLoad, chat};
 use iced::{
     Alignment, Border, Color, Element, Length, Padding, Point, Rectangle, Size,
     advanced::graphics::text::font_system,
@@ -452,8 +452,10 @@ pub(super) fn profile_body<'a>(
     // Under the column, not in it: iced's keyed column starts the parts after
     // one that comes late over, and a note or a message being written lost the
     // keys.
-    let note =
-        (mode.large() && look.note_editable).then(|| body.apart(21, note_editor(ctx, &inks)));
+    let note = (mode.large() && look.note_editable).then(|| {
+        let editor = note_editor(ctx, &inks, look.view.note_load);
+        body.apart(21, editor)
+    });
     let message = (mode != Mode::Side && !look.message_hint.is_empty())
         .then(|| body.apart(24, message_box(ctx, shown, &inks)));
     let mut content = column![].padding(Padding {
@@ -2326,34 +2328,70 @@ fn connections<'a>(
 }
 
 /// The note this account keeps on them, saved on Enter or as the full
-/// profile closes.
-fn note_editor<'a>(ctx: crate::ctx::Ctx<'a>, inks: &Inks) -> Element<'a, Message> {
+/// profile closes. Until Discord told it, the field takes no text and says
+/// why; once it didn't come, a press asks again.
+fn note_editor<'a>(ctx: crate::ctx::Ctx<'a>, inks: &Inks, load: NoteLoad) -> Element<'a, Message> {
     let (ground, ink, hint, accent) = (inks.field, inks.ink, inks.ink3, ctx.look.theme.accent);
-    let field = text_input(
-        backcord_iced_kit::i18n::tr("Click to add a note"),
-        &ctx.profiles.note,
-    )
-    .id(iced::widget::Id::new(NOTE_FIELD))
-    .size(14)
-    .padding(8)
-    .on_input(|text| Message::Profile(Event::Note(text)))
-    .on_submit(Message::Profile(Event::SaveNote))
-    .style(move |_, status| text_input::Style {
-        background: ground.into(),
-        border: Border {
-            color: accent,
-            width: if matches!(status, text_input::Status::Focused { .. }) {
-                1.0
-            } else {
-                0.0
+    let unknown = |words: &'static str| {
+        container(text(words).size(14).color(hint))
+            .padding(8)
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(ground.into()),
+                border: Border {
+                    radius: 4.0.into(),
+                    ..Border::default()
+                },
+                ..container::Style::default()
+            })
+    };
+    let field: Element<'a, Message> = match load {
+        NoteLoad::Loading => {
+            unknown(backcord_iced_kit::i18n::tr("Your note is still loading.")).into()
+        }
+        NoteLoad::Failed => {
+            let words =
+                backcord_iced_kit::i18n::tr("Couldn't load your note. Click here to try again.");
+            let again = Message::Profile(Event::LoadNote);
+            key_button(
+                words,
+                accent,
+                4.0,
+                Some(again.clone()),
+                button(unknown(words))
+                    .padding(0)
+                    .width(Length::Fill)
+                    .on_press(again)
+                    .style(|_, _| iced::widget::button::Style::default()),
+            )
+        }
+        NoteLoad::Came => text_input(
+            backcord_iced_kit::i18n::tr("Click to add a note"),
+            &ctx.profiles.note,
+        )
+        .id(iced::widget::Id::new(NOTE_FIELD))
+        .size(14)
+        .padding(8)
+        .on_input(|text| Message::Profile(Event::Note(text)))
+        .on_submit(Message::Profile(Event::SaveNote))
+        .style(move |_, status| text_input::Style {
+            background: ground.into(),
+            border: Border {
+                color: accent,
+                width: if matches!(status, text_input::Status::Focused { .. }) {
+                    1.0
+                } else {
+                    0.0
+                },
+                radius: 4.0.into(),
             },
-            radius: 4.0.into(),
-        },
-        icon: ink,
-        placeholder: hint,
-        value: ink,
-        selection: Color { a: 0.35, ..accent },
-    });
+            icon: ink,
+            placeholder: hint,
+            value: ink,
+            selection: Color { a: 0.35, ..accent },
+        })
+        .into(),
+    };
     container(
         column![
             title(

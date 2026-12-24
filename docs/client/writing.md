@@ -294,7 +294,9 @@ reaction, the emoji it reacts with most), each server's custom emoji
 categories; the rail jumps between them, a search lists the matches, the
 foot names the emoji pointed at (or the rail's section, by its mark and
 name), and each emoji's star keeps it among the
-favourites as Discord's settings do. Discord's skin tone button beside the
+favourites as Discord's settings do, lit in a search's matches too; until
+those settings come, a star says they're still loading and asks for them
+again. Discord's skin tone button beside the
 search (a hand, "Select emoji skin tone") opens the six tones, the chosen
 first; one chosen tones every Unicode emoji that has tones, in the grid
 and as placed (`emoji::toned`), kept on this device in `layout.json`

@@ -345,7 +345,15 @@ pub fn move_in_list(entries: &[Folder], moved: &str, before: Option<&str>) -> Op
         list.push(entry);
         return (list != entries).then_some(list);
     };
-    let to = list.iter().position(|entry| holds(entry, before))?;
+    let Some(to) = list.iter().position(|entry| holds(entry, before)) else {
+        // Before the folder it was alone in, which went with it: it stands
+        // where the folder did.
+        let at = entries
+            .iter()
+            .position(|entry| !entry.id.is_empty() && entry.id == before)?;
+        list.insert(at, entry);
+        return Some(list);
+    };
     let inside = !list[to].id.is_empty() && list[to].id != before;
     if inside && !folder {
         let servers = &mut list[to].servers;
@@ -1067,6 +1075,30 @@ mod tests {
         let read = server_list(&write_server_list(&list)).unwrap();
         assert_eq!(read.order, order);
         assert_eq!(read.folders.len(), 1);
+    }
+
+    #[test]
+    fn a_folders_only_server_dropped_before_it_takes_its_place() {
+        let entry = |id: &str, server: &str| Folder {
+            id: id.into(),
+            servers: vec![server.into()],
+            ..Folder::default()
+        };
+        let list = [
+            entry("", "1"),
+            entry("9", "3"),
+            entry("", "5"),
+            entry("8", "6"),
+        ];
+        let moved = move_in_list(&list, "3", Some("9"));
+        let alone = [
+            entry("", "1"),
+            entry("", "3"),
+            entry("", "5"),
+            entry("8", "6"),
+        ];
+        assert_eq!(moved.as_deref(), Some(&alone[..]), "nothing else moves");
+        assert_eq!(move_in_list(&list, "3", Some("7")), None, "no such place");
     }
 
     #[test]

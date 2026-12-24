@@ -354,6 +354,10 @@ pub struct Sources {
     /// Sources whose last frame stays on screen, still, while no new ones
     /// are read: your own screen while the window isn't in front.
     pub held: Vec<String>,
+    /// The size, in pixels, a mapped source's frames are made at while it
+    /// shows in two windows, by key: a worker makes them at one size, so
+    /// its widgets ask for this one, not each its own in turn.
+    pub sizes: Vec<(String, (u32, u32))>,
 }
 
 impl Sources {
@@ -525,6 +529,8 @@ impl Shared {
         }
         let mut current = self.sources.lock().expect("video sources");
         if current.same(&sources) {
+            // Only read as a widget draws: the task looking goes on.
+            current.sizes = sources.sizes;
             return;
         }
         *current = sources;
@@ -590,10 +596,15 @@ impl Shared {
 
     /// The window shows the frames of the mapped source `key` at `size`
     /// (its tile, in the window's pixels), larger than they come too where
-    /// `grow`, or as they come (None); its worker makes them so.
+    /// `grow`, or as they come (None); its worker makes them so. Popped
+    /// out too, they're made at the size [`Sources::sizes`] has.
     fn show_at(&self, key: &str, size: Option<(u32, u32)>, grow: bool) {
         let sources = self.sources.lock().expect("video sources");
         if let Some((_, frames)) = sources.mapped.iter().find(|(id, _)| id == key) {
+            let size = size.map(|own| {
+                let both = sources.sizes.iter().find(|(id, _)| id == key);
+                both.map_or(own, |(_, size)| *size)
+            });
             frames.show_at(size, grow);
         }
     }

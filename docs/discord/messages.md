@@ -1575,9 +1575,10 @@ follows, so a bookmark made or removed on another device shows at once.
 `GET /users/@me/saved-messages` lists them, each with its message (null
 once it's deleted or can't be seen) and its `save_data`; those with a
 `due_at` are [reminders](#reminders), which Bookmarks leaves out. BACKCORD
-asks for the list once Discord connects, so a menu knows which messages are
-bookmarked, and again each time the inbox's Bookmarks or Reminders tab opens
-or reloads. A bookmark made or removed shows at once; if Discord says no, a
+asks for the list once in each gateway session, so a menu knows which
+messages are bookmarked: a new session doesn't say what other devices changed
+before it, while a resumed one does and asks nothing. It asks again each time
+the inbox's Bookmarks or Reminders tab opens or reloads. A bookmark made or removed shows at once; if Discord says no, a
 notice says so and the list is fetched again.
 
 The inbox's Bookmarks tab lists them, the newest bookmarked first, each with
@@ -1613,7 +1614,12 @@ While a reminder is still to come, the window looks every 10 seconds; one
 that came due since notifies once, as a notification titled "Reminder Due"
 with "author: message", as Discord's does, unless Do Not Disturb is on. A
 reminder already due when the list first comes after starting isn't told
-of again, but stays in Reminders, overdue.
+of again, but stays in Reminders, overdue. Those known
+notify on time while Discord is offline too. They wait 15 seconds at most
+while the list is being fetched, and after the window didn't look for 30, as
+when the computer slept, so one completed on another device meanwhile
+doesn't notify; one made there that fell due meanwhile notifies once, as the
+list comes.
 
 ## Recent mentions
 
@@ -1622,9 +1628,11 @@ the last 7 days' messages that mention this account, newest first: with
 `roles` and `everyone` as Discord's filters "Include @role mentions" and
 "Include @everyone mentions" say, and with `guild_id`, the open channel's
 server, while "Include all servers" is off. Each message comes with its
-`guild_id`, which names its room; those of a server left go with it. A change of filters asks again, and an
+`guild_id`, which names its room; those of a server left go with it. One in a
+thread the sidebar doesn't list, not joined or archived, shows with the
+thread's name when Discord has told it, else "Thread". A change of filters asks again, and an
 answer for filters no longer chosen is dropped. Marking the top item read
-takes the newest mention off the list at once and sends `DELETE
+takes the newest mention shown off the list at once and sends `DELETE
 /users/@me/mentions/{message}`, which Discord answers with
 RECENT_MENTION_DELETE; a failure is only logged, and the next load shows
 the list as Discord has it. So does the X on each mention, for that one.

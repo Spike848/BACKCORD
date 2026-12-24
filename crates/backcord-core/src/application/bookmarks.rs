@@ -4,14 +4,23 @@
 //! the soonest due first, with Mark Complete and Snooze Reminder; Remove
 //! Bookmark there or in the menu. Discord keeps them for the account, as
 //! saved messages, a reminder being one with a time it's due; they're
-//! fetched once Discord connects, so the menu knows which messages are
-//! saved, again as the inbox's Bookmarks or Reminders opens, and follow
-//! SAVED_MESSAGE_CREATE and SAVED_MESSAGE_DELETE from the account's other
-//! devices. A reminder that comes due while BACKCORD runs notifies. See
+//! fetched once in each session with Discord, so the menu knows which
+//! messages are saved, again as the inbox's Bookmarks or Reminders opens,
+//! and follow SAVED_MESSAGE_CREATE and SAVED_MESSAGE_DELETE from the
+//! account's other devices. A reminder that comes due while BACKCORD runs notifies. See
 //! "Bookmarks" and "Reminders" in docs/discord/messages.md.
 
 use super::*;
 use crate::chat::Bookmark;
+
+/// The window looks for reminders come due every 10 seconds: this long
+/// without a look, in milliseconds, and the computer may have slept.
+const LOOKS_STOPPED: u64 = 30_000;
+
+/// How long after that reminders wait, in milliseconds: the connection may
+/// be gone without a word, which takes the gateway some seconds to find,
+/// and what the account's other devices changed comes only then.
+const SETTLE: u64 = 15_000;
 
 /// The account's bookmarks and reminders, as Discord last gave them, with
 /// this device's changes since.
@@ -25,11 +34,25 @@ pub struct Bookmarks {
     pub error: Option<String>,
     /// Set Custom Reminder's dialog, while it's open.
     pub custom: Option<CustomReminder>,
-    /// Fetched since Discord connected, or being fetched.
+    /// Fetched in [`Self::session`], or being fetched.
     asked: bool,
+    /// The gateway session they were last fetched in: a new one doesn't say
+    /// what other devices changed before it, as a resumed one does.
+    session: Option<String>,
     /// Reminders due by this time, in Unix milliseconds, were told of, or
     /// were already due as the list first came.
     told: u64,
+    /// When reminders were last looked at, and until when they wait after
+    /// the looks stopped for a while; both in Unix milliseconds.
+    looked: u64,
+    hold_until: u64,
+    /// Until when they wait for the list being fetched, from the first look
+    /// that found it on its way.
+    fetch_hold: Option<u64>,
+    /// Those told of since `told`, which stays while the list may be
+    /// behind: the item, and the second it was due, as one snoozed rings
+    /// again.
+    rung: std::collections::HashSet<(String, u64)>,
     /// Private Bookmarks, in Settings › Security: the items in `list` kept
     /// on this computer only, encrypted, which Discord never hears of.
     pub private: std::collections::HashSet<String>,
@@ -196,16 +219,23 @@ impl AppState {
 }
 
 impl Application {
-    /// Fetches the bookmarks the first time Discord is connected, so a
-    /// message's menu knows whether it's bookmarked.
+    /// Fetches the bookmarks once in each gateway `session`, so a message's
+    /// menu knows whether it's bookmarked, and a reminder changed on another
+    /// device while Discord was away is known. A resumed session told of
+    /// those itself.
     #[cfg_attr(
         not(feature = "discord"),
         allow(dead_code, reason = "only Discord uses it")
     )]
-    pub(super) fn ask_bookmarks(&mut self) -> Option<Effect> {
-        if self.state.bookmarks.asked || !self.state.discord_online || self.state.preview {
+    pub(super) fn ask_bookmarks(&mut self, session: Option<String>) -> Option<Effect> {
+        if !self.state.discord_online || self.state.preview {
             return None;
         }
+        let bookmarks = &mut self.state.bookmarks;
+        if bookmarks.asked && bookmarks.session == session {
+            return None;
+        }
+        bookmarks.session = session;
         self.load_bookmarks().pop()
     }
 
@@ -467,16 +497,50 @@ impl Application {
 
     /// Tells of each reminder come due since last asked, by `now`, unless
     /// Do Not Disturb holds them back; it stays in the inbox's Reminders.
-    fn reminders_due(&mut self, now: u64) -> Vec<Effect> {
-        let told = std::mem::replace(&mut self.state.bookmarks.told, now);
-        if told == 0 || self.state.do_not_disturb() {
+    /// Just after the computer slept, or as the list is being fetched, they
+    /// wait [`SETTLE`] at most, as one may have been completed on another
+    /// device; then those known ring, online or not. While the list may be
+    /// behind, `told` stays, so one made elsewhere that fell due meanwhile
+    /// still rings once it's known.
+    pub(super) fn reminders_due(&mut self, now: u64) -> Vec<Effect> {
+        let away = !self.state.discord_online && !self.state.preview;
+        let bookmarks = &mut self.state.bookmarks;
+        let looked = std::mem::replace(&mut bookmarks.looked, now);
+        // Not twice in a row, or looks that come seldom would hold for good.
+        if looked != 0
+            && now.saturating_sub(looked) > LOOKS_STOPPED
+            && bookmarks.hold_until <= looked
+        {
+            bookmarks.hold_until = now + SETTLE;
+        }
+        let fetching = if bookmarks.loading {
+            now < *bookmarks.fetch_hold.get_or_insert(now + SETTLE)
+        } else {
+            bookmarks.fetch_hold = None;
+            false
+        };
+        if fetching || now < bookmarks.hold_until {
             return vec![];
         }
-        self.state
-            .bookmarks
-            .list
-            .iter()
-            .filter(|bookmark| bookmark.due_at.is_some_and(|due| due > told && due <= now))
+        let told = bookmarks.told;
+        let mut due = Vec::new();
+        if told != 0 {
+            for reminder in &bookmarks.list {
+                if let Some(at) = reminder.due_at.filter(|at| *at > told && *at <= now)
+                    && bookmarks.rung.insert((reminder.item.clone(), at / 1000))
+                {
+                    due.push(reminder.clone());
+                }
+            }
+        }
+        if !away && !bookmarks.loading {
+            bookmarks.told = now;
+            bookmarks.rung.clear();
+        }
+        if self.state.do_not_disturb() {
+            return vec![];
+        }
+        due.into_iter()
             .map(|reminder| {
                 let (body, english_body) = match &reminder.message {
                     Some(message) => (
@@ -489,7 +553,7 @@ impl Application {
                     ),
                 };
                 Effect::Notify(chat::Alert {
-                    room: reminder.room.clone(),
+                    room: reminder.room,
                     title: "Reminder Due".into(),
                     body,
                     picture: None,

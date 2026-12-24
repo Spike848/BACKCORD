@@ -1398,6 +1398,125 @@ fn a_camera_pops_out_into_its_own_window_and_back() {
     assert!(app.call.popouts.is_empty());
 }
 
+/// `popout` resized to `size`, and that size in pixels.
+fn popout_sized(app: &mut App, popout: iced::window::Id, size: Size) -> (u32, u32) {
+    let _ = app.update(crate::app::Message::Shell(crate::shell::Event::ResizedIn(
+        popout, size,
+    )));
+    let scale = app.device_scale();
+    (
+        (size.width * scale).round() as u32,
+        (size.height * scale).round() as u32,
+    )
+}
+
+/// A camera popped out while its tile shows too is made for whichever shows
+/// it larger, so neither is blurred, and for the pop-out alone while the
+/// main window is minimized.
+#[test]
+fn a_camera_popped_out_stays_sharp_in_its_larger_tile() {
+    let (mut app, _folder, _) = in_call();
+    let frame = app.shell.frame;
+    let main = |app: &mut App, size| {
+        let _ = app.update(crate::app::Message::Shell(crate::shell::Event::Resized(
+            size,
+        )));
+    };
+    main(&mut app, frame);
+    let feed = backcord_core::picture::Feed::new();
+    let camera = feed.clone();
+    super::change(&mut app, move |state| {
+        let mut bob = state.voice.participants[0].clone();
+        bob.id = "preview-bob".into();
+        bob.person = "bob".into();
+        bob.user = "Bob".into();
+        bob.local = false;
+        bob.video = Some(camera);
+        state.voice.participants.push(bob);
+    });
+    app.video.put("preview-bob", (64, 36));
+    app.call.focus = Some(crate::call::Focus::Person("preview-bob".into()));
+    crate::call::stage::place_videos(&mut app);
+    let large = feed.shown_at().expect("made for its tile");
+    let _ = crate::call::update(&mut app, Event::PopOut("preview-bob".into()));
+    let id = app.call.popouts[0].id;
+    let small = popout_sized(&mut app, id, Size::new(320.0, 180.0));
+    assert!(small.0 < large.0);
+    assert_eq!(feed.shown_at(), Some(large), "its large tile stays sharp");
+    // Taller than the tile, but the picture is smaller in it.
+    let tall = popout_sized(&mut app, id, Size::new(300.0, 900.0));
+    assert!(tall.1 > large.1);
+    assert_eq!(feed.shown_at(), Some(large), "by the picture's own size");
+    let huge = popout_sized(&mut app, id, Size::new(1600.0, 900.0));
+    assert_eq!(feed.shown_at(), Some(huge), "the pop-out is the larger");
+    let small = popout_sized(&mut app, id, Size::new(320.0, 180.0));
+    assert_eq!(feed.shown_at(), Some(large), "back down as it shrinks");
+    main(&mut app, Size::ZERO);
+    assert_eq!(feed.shown_at(), Some(small), "its tile is out of sight");
+    main(&mut app, frame);
+    assert_eq!(feed.shown_at(), Some(large));
+    let _ = crate::call::update(&mut app, Event::PopIn(id));
+    assert_eq!(feed.shown_at(), Some(large));
+}
+
+/// A stream popped out while its tile shows too is asked for at one size,
+/// the larger, whichever window drew last.
+#[test]
+fn a_stream_popped_out_is_made_at_one_size_whichever_window_draws() {
+    let (mut app, _folder, _) = in_call();
+    let frames = std::sync::Arc::new(backcord_core::frames::Frames::create(64, 36).unwrap());
+    let writer =
+        backcord_core::frames::Writer::open(&frames.path().expect("its file")).expect("opened");
+    super::change(&mut app, move |state| {
+        let mut bob = state.voice.participants[0].clone();
+        bob.id = "bob".into();
+        bob.person = "bob".into();
+        bob.user = "Bob".into();
+        bob.local = false;
+        bob.streaming = true;
+        state.voice.participants.push(bob);
+        state.voice.watching.push(voice::Watching {
+            user: "bob".into(),
+            name: "Bob".into(),
+            opening: false,
+            frames: Some(frames),
+            viewers: Vec::new(),
+            quality: None,
+            paused: false,
+        });
+    });
+    app.video.put("stream:bob", (64, 36));
+    app.call.focus = Some(crate::call::Focus::Stream("bob".into()));
+    crate::call::stage::place_videos(&mut app);
+    let main = app.shell.window.expect("the window");
+    let frame = app.shell.frame;
+    // What the worker is asked for once that window drew.
+    let asked = |app: &App, id, size| {
+        super::drawn(&mut iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            size,
+            app.view_of(id),
+        ));
+        writer.shown().expect("a size asked for").0
+    };
+    let large = asked(&app, main, frame);
+    let _ = crate::call::update(&mut app, Event::PopOut("stream:bob".into()));
+    let id = app.call.popouts[0].id;
+    let size = Size::new(1600.0, 900.0);
+    let huge = popout_sized(&mut app, id, size);
+    assert!(huge.0 > large.0);
+    assert_eq!(asked(&app, id, size), huge);
+    assert_eq!(asked(&app, main, frame), huge, "the tile takes it so too");
+    let size = Size::new(320.0, 180.0);
+    let small = popout_sized(&mut app, id, size);
+    assert!(small.0 < large.0);
+    assert_eq!(asked(&app, main, frame), large, "back down as it shrinks");
+    assert_eq!(asked(&app, id, size), large, "its large tile stays sharp");
+    let _ = popout_sized(&mut app, id, Size::new(1600.0, 900.0));
+    let _ = crate::call::update(&mut app, Event::PopIn(id));
+    assert_eq!(asked(&app, main, frame), large, "its tile's alone again");
+}
+
 #[test]
 fn a_camera_without_a_frame_yet_shows_a_placeholder_and_their_name() {
     let (mut app, _folder, _) = in_call();

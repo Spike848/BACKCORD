@@ -762,6 +762,8 @@ pub struct ProfileView {
     pub kept: bool,
     /// Why Discord didn't give the rest.
     pub note: Option<String>,
+    /// Whether `profile`'s note, this account's on them, is Discord's.
+    pub note_load: NoteLoad,
     /// When Discord was last asked for it.
     pub asked: Option<std::time::Instant>,
     /// It's asked for again while it shows, which nothing on screen says.
@@ -776,6 +778,18 @@ pub struct ProfileView {
     pub board_open: bool,
     pub activity_open: bool,
     pub wishlist_open: bool,
+}
+
+/// Whether Discord told this account's note on someone. Until it did there
+/// may be one, which a note written over it would erase unseen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NoteLoad {
+    #[default]
+    Loading,
+    /// It didn't come, and can be asked for again.
+    Failed,
+    /// It came, empty for none.
+    Came,
 }
 
 /// A tab on the full profile that asks Discord for more when it first opens.
@@ -3684,6 +3698,9 @@ pub enum Action {
         user: String,
         note: String,
     },
+    /// Ask again for this account's note on a Discord user, which didn't
+    /// come with their profile.
+    LoadNote(String),
     ClosePersonDialog,
     // A server member's menu; see `members.rs`.
     /// Put a mention of someone in the open channel's composer.
@@ -4246,6 +4263,10 @@ type TimelineArc = Arc<Vec<Arc<ChatMessage>>>;
 pub struct DiscordEmojiLists {
     /// In the order the account favourited them.
     pub favorites: Vec<String>,
+    /// Discord said what the favourites are: until then none are known, and a
+    /// star, which writes the whole list, would put its emoji in place of
+    /// them all.
+    pub favorites_came: bool,
     /// Those it uses in messages and those it reacts with, as its clients rank
     /// them when they came, the most used lately first.
     pub frequent: Vec<String>,
@@ -6735,6 +6756,7 @@ impl Application {
             Action::MentionPerson(user) => self.mention_person(user),
             Action::CallPerson(user) => self.call_person(user),
             Action::SaveNote { user, note } => self.save_note(user, note),
+            Action::LoadNote(user) => self.load_note(user),
             Action::AskMember { place, user, ask } => self.ask_member(place, user, ask),
             Action::ChoosePersonOption(choice) => {
                 if let Some(dialog) = &mut self.state.person_dialog {
@@ -8073,6 +8095,7 @@ impl Application {
                 self.discord_real = Some(Arc::clone(&snapshot));
                 let snapshot = self.viewed_as(snapshot);
                 let awaited = self.awaited_events();
+                let session = snapshot.session.clone();
                 let mut effects = self.show_snapshot(snapshot);
                 effects.extend(self.resume_wipe());
                 // Bot Accounts: a bot has no friends page and, until it
@@ -8087,7 +8110,7 @@ impl Application {
                     effects.extend(self.navigate(Navigation::Server(server)));
                 }
                 effects.extend(self.started_events(&awaited));
-                effects.extend(self.ask_bookmarks());
+                effects.extend(self.ask_bookmarks(session));
                 self.load_scheduled();
                 effects.extend(self.send_pending_voice());
                 effects.extend(self.reopen_after_restart(Network::Discord));
@@ -8286,6 +8309,7 @@ impl Application {
                 let (known, now) = (&mut self.state.discord_emojis, crate::clock::now_ms());
                 if let Some(favorites) = emojis.favorites {
                     known.favorites = favorites;
+                    known.favorites_came = true;
                 }
                 if let Some(used) = emojis.used {
                     known.frequent = place_search::rank_emojis(used, now);
@@ -8718,16 +8742,7 @@ impl Application {
                 }
             }
             Event::Note { user, result } => {
-                if let Ok(note) = &result {
-                    for view in [&mut self.state.profile, &mut self.state.panel_profile]
-                        .into_iter()
-                        .flatten()
-                        .filter(|view| view.profile.id == user && view.profile.note != *note)
-                        .map(Arc::make_mut)
-                    {
-                        view.profile.note.clone_from(note);
-                    }
-                }
+                self.note_came(&user, result.as_deref().ok());
                 if let Some(dialog) = self
                     .state
                     .person_dialog
@@ -8735,12 +8750,20 @@ impl Application {
                     .filter(|dialog| dialog.user == user && dialog.ask == PersonAsk::Note)
                 {
                     match result {
-                        Ok(note) => dialog.text = Some(note),
+                        Ok(note) => {
+                            // Why it didn't come before, if it didn't.
+                            if dialog.text.is_none() {
+                                dialog.error = None;
+                            }
+                            dialog.text = Some(note);
+                        }
                         // No text: saving over a note not seen would
                         // erase it.
-                        Err(error) => {
+                        Err(error) if dialog.text.is_none() => {
                             dialog.error = Some(format!("Couldn't load your note: {error}"));
                         }
+                        // The dialog has it; a profile's asking failed.
+                        Err(_) => {}
                     }
                 }
             }
@@ -9366,11 +9389,17 @@ impl Application {
     /// An emoji's star: puts it among the Discord account's favourites, last,
     /// or takes it out, as Discord's client does, which keeps at most
     /// [`backcord_discord::frecency::MOST_FAVORITE_EMOJIS`]; every client of the
-    /// account shares them.
+    /// account shares them. Before Discord's list came, or after it failed to,
+    /// nothing is written: the list is asked for again.
     #[cfg(feature = "discord")]
     pub(super) fn favorite_emoji(&mut self, name: String) -> Vec<Effect> {
         if name.is_empty() || self.state.preview {
             return vec![];
+        }
+        if !self.state.discord_emojis.favorites_came {
+            self.state.notice =
+                Some("Your favourite emoji are still loading. Try again in a moment.".into());
+            return self.load_favorite_emojis();
         }
         let favorites = &mut self.state.discord_emojis.favorites;
         match favorites.iter().position(|known| *known == name) {

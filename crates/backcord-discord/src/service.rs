@@ -692,6 +692,11 @@ const INDEX_NOT_READY: u64 = 110000;
 pub struct Snapshot {
     #[serde(skip)]
     pub status: Status,
+    /// The gateway session's id, new with each READY: a resume keeps it,
+    /// with what came meanwhile sent again, while a new one says nothing of
+    /// what READY leaves out.
+    #[serde(skip)]
+    pub session: Option<String>,
     pub user_id: Option<String>,
     pub account: Option<Account>,
     /// Each server and this account's marks in it, each shared between

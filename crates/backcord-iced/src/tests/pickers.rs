@@ -550,6 +550,28 @@ fn the_skin_tone_chosen_tones_the_picker_and_what_it_places() {
     );
 }
 
+/// A favourite found by a search shows its star lit, so a click on it isn't
+/// taken for adding it, and the star follows the account's list.
+#[test]
+fn a_search_keeps_the_favourites_stars() {
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        state.discord_emojis.favorites = vec!["joy".into()];
+    });
+    let _ = app.update(Message::OpenPicker(Target::Composer, Tab::Emoji));
+    interact(&mut app, |ui| {
+        ui.click(Id::new(FIELD)).expect("the picker's search");
+        ui.typewrite("joy");
+    });
+    let starred = |app: &App| {
+        let picker = app.win.picker.get().expect("the picker");
+        picker.emoji_tab().expect("the emoji").starred()
+    };
+    assert_eq!(starred(&app), ["😂"]);
+    change(&mut app, |state| state.discord_emojis.favorites.clear());
+    assert!(starred(&app).is_empty(), "taken out, its star goes");
+}
+
 #[test]
 fn the_picker_stays_inside_a_short_window() {
     let (mut app, _folder) = preview();

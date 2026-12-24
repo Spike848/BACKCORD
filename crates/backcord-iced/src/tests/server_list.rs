@@ -145,6 +145,41 @@ fn pinned_servers_stay_at_the_top_of_the_rail_in_the_order_pinned() {
 }
 
 #[test]
+fn the_servers_keys_follow_the_rail_past_hidden_servers_and_pinned_ones_first() {
+    use iced::keyboard::{Key, Modifiers, key::Named};
+    let (mut app, _folder) = preview();
+    let down_from = |app: &mut App, place: Navigation| {
+        app.client.dispatch(Action::Navigate(place));
+        let _ = app.sync();
+        let _ = app.update(Message::Key(
+            Key::Named(Named::ArrowDown),
+            Modifiers::CTRL | Modifiers::ALT,
+        ));
+        app.client.state().navigation.clone()
+    };
+    let server = |id: &str| Navigation::Server(id.into());
+    app.layout.prefs.server_pinner = Some(true);
+    app.layout.prefs.pinned_servers = vec!["gone".into(), "coop".into()];
+    assert_eq!(
+        down_from(&mut app, Navigation::DirectMessages),
+        server("coop"),
+        "pinned, so first"
+    );
+    assert_eq!(down_from(&mut app, server("coop")), server("friends"));
+    app.layout.prefs.hide_servers = Some(true);
+    app.layout.prefs.hidden_servers = vec!["coop".into()];
+    assert_eq!(
+        down_from(&mut app, Navigation::DirectMessages),
+        server("friends")
+    );
+    assert_eq!(
+        down_from(&mut app, server("friends")),
+        Navigation::DirectMessages,
+        "past the hidden one"
+    );
+}
+
+#[test]
 fn a_channel_shows_how_many_messages_are_unread() {
     let (mut app, _folder) = preview();
     app.client

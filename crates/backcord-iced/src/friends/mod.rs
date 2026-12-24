@@ -1044,7 +1044,14 @@ fn list_lines<'a>(ctx: crate::ctx::Ctx<'a>) -> (Vec<sections::Placed<'a>>, f32) 
         by_date: crate::settings::mp4_plugins::friends_by_date(&ctx.layout.prefs),
     };
     let made = sections::sections(&shown, list, &around);
-    sections::place(made, &list.collapsed, HEAD, ROW)
+    // A search shows whom it finds in folded sections too.
+    let none = std::collections::BTreeSet::new();
+    let folded = if around.searching {
+        &none
+    } else {
+        &list.collapsed
+    };
+    sections::place(made, folded, HEAD, ROW)
 }
 
 /// A section's heading, as Discord's: white, mixed case, set lower, its

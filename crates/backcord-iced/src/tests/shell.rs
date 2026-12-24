@@ -1235,6 +1235,69 @@ fn the_inbox_mentions_filter_and_mark_their_top_one_read() {
     assert!(!shows(&app, "Bruno"));
 }
 
+/// A mention in a thread the sidebar doesn't list shows with the thread's
+/// name, or "Thread" when Discord never told it, and marking the top one
+/// read passes over one with no card, of a server left.
+#[test]
+fn the_inbox_shows_mentions_in_threads_the_sidebar_does_not_list() {
+    use backcord_core::{
+        backcord_discord::ready,
+        chat::{Command, DiscordCommand, InboxMessage},
+    };
+    let (mut app, _folder) = super::server::discord_server(0, |server, _| {
+        let known = ready::server(&serde_json::json!({
+            "id": "10", "owner_id": "99", "properties": {"name": "Test"},
+            "roles": [{"id": "10", "name": "@everyone", "position": 0, "permissions": "0"}],
+            "channels": [{"id": "11", "type": 0, "name": "general", "position": 0}],
+            "threads": [{"id": "45", "type": 11, "name": "Dark mode", "parent_id": "11",
+                         "guild_id": "10", "last_message_id": "45", "message_count": 1,
+                         "thread_metadata": {"archived": true, "locked": false}}],
+        }))
+        .expect("the thread");
+        server.threads.extend(known.threads);
+    });
+    own_bar(&mut app);
+    let thread = "discord:10:45";
+    let rooms = &app.client.state().rooms;
+    assert!(!rooms.iter().any(|room| room.id == thread));
+    let _ = app.update(Message::Bar(window_bar::Event::Inbox));
+    let _ = app.update(Message::Bar(window_bar::Event::InboxTab(
+        window_bar::Tab::Mentions,
+    )));
+    let mention = |id: &str, room: &str, author: &str| InboxMessage {
+        id: id.into(),
+        room: room.into(),
+        author: author.into(),
+        text: "a mention".into(),
+        ..InboxMessage::default()
+    };
+    app.client.app.state.inbox.messages = vec![
+        mention("9", "discord:77:1", "Carla"),
+        mention("8", thread, "Annie"),
+        mention("7", "discord:10:46", "Bruno"),
+    ];
+    app.client.app.state.inbox.loading = false;
+    window_bar::inbox_sync(&mut app);
+    assert!(shows(&app, "#Dark mode") && shows(&app, "Annie"));
+    assert!(shows(&app, "Thread") && shows(&app, "Bruno"));
+    assert!(!shows(&app, "Carla"));
+    let _ = app.update(Message::Bar(window_bar::Event::InboxMarkTopRead));
+    assert!(!shows(&app, "Annie"));
+    assert!(shows(&app, "Bruno"));
+    let read: Vec<&str> = app
+        .client
+        .sent
+        .iter()
+        .filter_map(|sent| match sent {
+            Command::Discord(DiscordCommand::DeleteRecentMention { message }) => {
+                Some(message.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(read, ["8"]);
+}
+
 /// The inbox's For You lists what Discord's notification center holds; a
 /// click on a friend request reads it and opens the requests, and the X
 /// takes one away.

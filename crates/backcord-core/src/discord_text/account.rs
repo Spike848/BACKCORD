@@ -434,14 +434,17 @@ pub(super) fn command(
                             });
                         }
                     };
-                    // The note this account keeps on them fills the full profile's.
+                    // The note this account keeps on them fills the full
+                    // profile's, which can't be written in until it's known.
                     let note_task = async {
-                        if let Ok(note) = discord.note(&user).await {
-                            let _ = events.send(Event::Note {
-                                user: user.clone(),
-                                result: Ok(note),
-                            });
-                        }
+                        let result = discord.note(&user).await.map_err(|error| {
+                            tracing::warn!(%error, "could not fetch a note");
+                            error.to_string()
+                        });
+                        let _ = events.send(Event::Note {
+                            user: user.clone(),
+                            result,
+                        });
                     };
                     let frame_task = async {
                         let Some(sku) = frame_sku else { return };

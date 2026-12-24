@@ -457,15 +457,20 @@ impl App {
                     .map(|server| server.channels.iter().map(String::as_str).collect())
                     .unwrap_or_default(),
             };
+            // As on the rail, a muted server's channels and those the list
+            // leaves out count only once they mention this account.
+            let quiet = state
+                .servers
+                .iter()
+                .any(|server| server.muted && place == Some(server.id.as_str()));
             for id in ids {
                 if let Some(room) = rooms.get(id)
                     && !room.voice
                     && !room.locked
                 {
-                    order.push((
-                        room.id.clone(),
-                        wanted(room.unread > 0, room.mentions, room.muted),
-                    ));
+                    let unread =
+                        room.unread > 0 && (room.mentions > 0 || !(quiet || room.unlisted));
+                    order.push((room.id.clone(), wanted(unread, room.mentions, room.muted)));
                 }
             }
         }
@@ -492,10 +497,27 @@ impl App {
         self.sync()
     }
 
+    /// The next or last server as the rail has them: those Server Pinner
+    /// pins first, and none that Hide Servers hides.
     fn step_server(&mut self, down: bool) -> Task<Message> {
         let state = self.client.state();
+        let hidden = crate::rail::hidden_servers(&self.layout.prefs);
+        let pinned = crate::rail::pinned_servers(&self.layout.prefs);
         let mut places: Vec<Option<String>> = vec![None];
-        places.extend(state.servers.iter().map(|server| Some(server.id.clone())));
+        let on_top = pinned
+            .iter()
+            .filter(|id| state.servers.iter().any(|server| server.id == **id));
+        let others = state
+            .servers
+            .iter()
+            .map(|server| &server.id)
+            .filter(|id| !pinned.contains(id));
+        places.extend(
+            on_top
+                .chain(others)
+                .filter(|id| !hidden.contains(id))
+                .map(|id| Some(id.clone())),
+        );
         let here = match &state.navigation {
             Navigation::DirectMessages | Navigation::Favorites => None,
             Navigation::Server(id) => Some(id.clone()),

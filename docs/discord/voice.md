@@ -992,7 +992,8 @@ second settings, `FrecencyUserSettings`, as `favorite_soundboard_sounds`
 (field 8): the ids, and their order. A call reads them as it connects with
 `GET /users/@me/settings-proto/2`, and USER_SETTINGS_PROTO_UPDATE brings
 another client's changes; a star writes the whole list back with `PATCH`,
-250 at most, Discord's limit.
+250 at most, Discord's limit. So before the list came, or when it failed to,
+a star writes nothing: the call says it's still loading and asks again.
 
 Top Sounds in {server} (Phoenix's `SOUNDBOARD_CATEGORY_TOP_SOUNDS`, its
 section kind `top_sounds`) is the server's most played sounds as Discord

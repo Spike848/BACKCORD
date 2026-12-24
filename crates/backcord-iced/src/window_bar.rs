@@ -672,9 +672,15 @@ pub fn mark_top_read(app: &mut App) -> Task<Message> {
             .rows
             .first()
             .map(|row| backcord_core::application::Action::MarkRead(row.id.clone())),
+        // The newest one shown: one with no card, as of a server left,
+        // isn't what the keybind is pressed at.
         Tab::Mentions => inbox
             .messages
-            .first()
+            .iter()
+            .find(|message| {
+                let mut shown = inbox.rows.iter().take(INBOX_CARDS);
+                shown.any(|row| row.id == message.room)
+            })
             .map(|message| backcord_core::application::Action::MarkMentionRead(message.id.clone())),
         Tab::ForYou => app
             .client
@@ -814,13 +820,36 @@ pub fn inbox_sync(app: &mut App) {
             )
             .collect()
     } else if mentions_only {
-        // The conversations the mentions are in, newest first.
+        // The conversations the mentions are in, newest first. A thread
+        // this account isn't in, or an archived one, isn't among the rooms;
+        // its card says the server's, and its name when Discord told it.
+        let unlisted = |id: &str| {
+            let (guild, _) = backcord_core::discord::parse_room(id)?;
+            let server = backcord_core::discord::server_id(guild);
+            let server = state.servers.iter().find(|listed| listed.id == server)?;
+            Some(InboxRow {
+                id: id.to_owned(),
+                name: app.client.app.channel_name(id).map_or_else(
+                    || backcord_iced_kit::i18n::tr("Thread").to_owned(),
+                    |name| format!("#{name}"),
+                ),
+                avatar_name: server.name.clone(),
+                place: server.name.clone(),
+                picture: server.icon.clone(),
+                mentions: 0,
+                direct: false,
+            })
+        };
         let mut seen = std::collections::HashSet::new();
         messages
             .iter()
             .filter(|message| seen.insert(message.room.as_str()))
-            .filter_map(|message| state.rooms.iter().find(|room| room.id == message.room))
-            .map(|room| row(room))
+            .filter_map(
+                |message| match state.rooms.iter().find(|room| room.id == message.room) {
+                    Some(room) => Some(row(room)),
+                    None => unlisted(&message.room),
+                },
+            )
             .collect()
     } else {
         // As many as the core asks about, picked as it picks them.

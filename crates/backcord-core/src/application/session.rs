@@ -281,6 +281,15 @@ impl Application {
             view.loading = false;
             view.note = Some("Discord didn't share the rest of this profile.".into());
         }
+        // A note on its way won't come either, and can be asked for again.
+        for view in [&mut self.state.profile, &mut self.state.panel_profile]
+            .into_iter()
+            .flatten()
+            .filter(|view| view.note_load == NoteLoad::Loading)
+            .map(Arc::make_mut)
+        {
+            view.note_load = NoteLoad::Failed;
+        }
         // A full profile's tab waiting on its answer: its wishlist says so,
         // with Try Again, and the others are asked for as they next open.
         if let Some(view) = &mut self.state.profile {

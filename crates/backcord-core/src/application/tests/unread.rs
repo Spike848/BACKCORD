@@ -1296,6 +1296,171 @@ fn reminders_are_set_followed_and_told_of_when_due() {
     );
 }
 
+/// A reminder as Discord lists it, with a message that says `text`.
+#[cfg(feature = "discord")]
+fn reminder_of(item: &str, text: &str, due_at: u64) -> chat::Bookmark {
+    chat::Bookmark {
+        room: "discord:10:21".into(),
+        item: item.into(),
+        saved_at: 1,
+        due_at: Some(due_at),
+        message: Some(chat::InboxMessage {
+            author: "Bob".into(),
+            text: text.into(),
+            ..Default::default()
+        }),
+    }
+}
+
+/// What the reminders told of by `effects` say.
+#[cfg(feature = "discord")]
+fn rung(effects: &[Effect]) -> Vec<&str> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Notify(alert) => Some(alert.body.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A new session with Discord doesn't say which reminders the account's
+/// other devices changed before it, so they're asked for again, once; a
+/// resumed one does. One that fell due meanwhile rings once, and one
+/// completed elsewhere doesn't.
+#[test]
+#[cfg(feature = "discord")]
+fn bookmarks_are_fetched_again_with_each_new_session() {
+    use backcord_discord::service::Status;
+    let snapshot = |session: &str, status: Status| {
+        let Event::Discord(snapshot) = unread_channel(false, 110) else {
+            unreachable!("a snapshot");
+        };
+        let mut snapshot = Arc::unwrap_or_clone(snapshot);
+        snapshot.session = Some(session.into());
+        snapshot.status = status;
+        discord_event(snapshot)
+    };
+    let asked = |effects: &[Effect]| {
+        effects
+            .iter()
+            .filter(|effect| {
+                matches!(
+                    effect,
+                    Effect::Backend(Command::Discord(DiscordCommand::Bookmarks))
+                )
+            })
+            .count()
+    };
+    let gone = || Status::Offline("Reconnecting".into());
+    let mut app = connected();
+    assert_eq!(asked(&app.apply(snapshot("one", Status::Online))), 1);
+    app.apply(Event::Bookmarks(Ok(vec![])));
+    let now = crate::clock::now_ms();
+    app.apply(Event::Bookmarks(Ok(vec![reminder_of(
+        "d:103",
+        "done on the phone",
+        now + 75_000,
+    )])));
+
+    // Resumed, more than once: nothing to ask.
+    for _ in 0..2 {
+        assert_eq!(asked(&app.apply(snapshot("one", gone()))), 0);
+        assert_eq!(asked(&app.apply(snapshot("one", Status::Online))), 0);
+    }
+
+    // It comes due as a new session's list is fetched: the list decides.
+    app.apply(snapshot("one", gone()));
+    assert!(rung(&app.reminders_due(now + 70_000)).is_empty());
+    assert_eq!(asked(&app.apply(snapshot("two", Status::Online))), 1);
+    assert_eq!(asked(&app.apply(snapshot("two", Status::Online))), 0);
+    assert!(rung(&app.reminders_due(now + 80_000)).is_empty());
+    app.apply(Event::Bookmarks(Ok(vec![reminder_of(
+        "d:104",
+        "made on the phone",
+        now + 65_000,
+    )])));
+    assert!(app.state.reminders_ahead());
+    assert_eq!(
+        rung(&app.reminders_due(now + 90_000)),
+        ["Bob: made on the phone"]
+    );
+    assert!(rung(&app.reminders_due(now + 100_000)).is_empty());
+}
+
+/// A long outage doesn't silence the reminders known: each rings on time,
+/// once, and one made elsewhere meanwhile as the list comes. A list that
+/// never comes holds them only a moment.
+#[test]
+#[cfg(feature = "discord")]
+fn reminders_ring_on_time_while_discord_is_offline() {
+    use backcord_discord::service::{Snapshot, Status};
+    let mut app = connected();
+    app.apply(unread_channel(false, 110));
+    let now = crate::clock::now_ms();
+    let known = reminder_of("d:103", "known", now + 60_000);
+    let later = reminder_of("d:105", "later", now + 95_000);
+    app.apply(Event::Bookmarks(Ok(vec![known.clone(), later.clone()])));
+    app.apply(discord_event(Snapshot {
+        status: Status::Offline("Reconnecting".into()),
+        ..Default::default()
+    }));
+    assert!(rung(&app.reminders_due(now + 50_000)).is_empty());
+    assert_eq!(rung(&app.reminders_due(now + 60_000)), ["Bob: known"]);
+    assert!(rung(&app.reminders_due(now + 70_000)).is_empty());
+
+    // Back, in a new session whose list is slow to come.
+    let Event::Discord(snapshot) = unread_channel(false, 110) else {
+        unreachable!("a snapshot");
+    };
+    let mut snapshot = Arc::unwrap_or_clone(snapshot);
+    snapshot.session = Some("two".into());
+    app.apply(discord_event(snapshot));
+    assert!(app.state.bookmarks.loading);
+    assert!(rung(&app.reminders_due(now + 90_000)).is_empty());
+    assert!(rung(&app.reminders_due(now + 100_000)).is_empty());
+    assert_eq!(rung(&app.reminders_due(now + 110_000)), ["Bob: later"]);
+    let made = reminder_of("d:104", "made on the phone", now + 65_000);
+    app.apply(Event::Bookmarks(Ok(vec![known, later, made])));
+    assert_eq!(
+        rung(&app.reminders_due(now + 120_000)),
+        ["Bob: made on the phone"]
+    );
+    assert!(rung(&app.reminders_due(now + 130_000)).is_empty());
+}
+
+/// As the computer wakes, the connection still looks alive: reminders wait
+/// for what a resumed session brings.
+#[test]
+#[cfg(feature = "discord")]
+fn reminders_wait_a_moment_after_the_computer_slept() {
+    let mut app = connected();
+    app.apply(unread_channel(false, 110));
+    let now = crate::clock::now_ms();
+    app.apply(Event::Bookmarks(Ok(vec![reminder_of(
+        "d:103",
+        "done on the phone",
+        now + 600_000,
+    )])));
+    assert!(rung(&app.reminders_due(now + 1_000)).is_empty());
+    let woke = now + 3_600_000;
+    assert!(rung(&app.reminders_due(woke)).is_empty());
+    app.apply(Event::SavedMessage {
+        item: "d:103".into(),
+        saved: None,
+    });
+    app.apply(Event::SavedMessage {
+        item: "d:104".into(),
+        saved: Some(reminder_of("d:104", "made on the phone", now + 900_000)),
+    });
+    assert!(rung(&app.reminders_due(woke + 10_000)).is_empty());
+    assert_eq!(
+        rung(&app.reminders_due(woke + 20_000)),
+        ["Bob: made on the phone"]
+    );
+    assert!(rung(&app.reminders_due(woke + 30_000)).is_empty());
+}
+
 #[test]
 fn reminder_times_are_discords() {
     use crate::application::ReminderChoice;

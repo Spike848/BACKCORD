@@ -28,7 +28,7 @@ use crate::widgets::scroll_view;
 use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
 use backcord_core::{
-    application::{Action, ProfileTab, ProfileView},
+    application::{Action, NoteLoad, ProfileTab, ProfileView},
     chat,
 };
 use iced::{
@@ -139,6 +139,8 @@ pub enum Event {
     /// The note's text, and Enter in it.
     Note(String),
     SaveNote,
+    /// The field pressed while it says the note didn't come.
+    LoadNote,
     Tab(Tab),
     /// The Shop, on a wishlist's item by its SKU, or at its top.
     OpenShop(Option<String>),
@@ -438,6 +440,13 @@ impl Profiles {
         }
     }
 
+    /// Whether Discord told this account's note on the shown person.
+    fn note_known(&self) -> bool {
+        self.shown
+            .as_ref()
+            .is_some_and(|shown| shown.look.view.note_load == NoteLoad::Came)
+    }
+
     /// Escape: what was typed in the note goes back to what's kept.
     pub fn revert_note(&mut self) {
         if let Some(shown) = &self.shown {
@@ -555,6 +564,13 @@ impl Profiles {
                 }
                 self.card = None;
                 cx.dispatch(Action::MessageFromProfile { user, text });
+            }
+            // Only over a note that's known.
+            Event::Note(_) if !self.note_known() => return Task::none(),
+            Event::LoadNote => {
+                if let Some(shown) = &self.shown {
+                    cx.dispatch(Action::LoadNote(shown.look.profile().id.clone()));
+                }
             }
             Event::Note(text) => {
                 self.note = text;

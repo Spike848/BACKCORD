@@ -439,9 +439,12 @@ underlined. Under a dialog that takes the keys none fires.
   Ctrl+Shift+Alt+Up and Down, the last or next that mentions this account.
   They look through the list on screen from the open channel, then each
   place after it in the rail's order (the DMs, then every server), round to
-  where they started, and open the one found where it is listed.
+  where they started, and open the one found where it is listed. In the
+  other servers, a muted server's channels and those the channel list leaves
+  out count only when they mention this account, as on the rail.
 - Ctrl+Alt+Up and Down: the server above or below on the rail, the DMs
-  first; Ctrl+Alt+Right goes from a server to the DMs, and from the DMs back
+  first, then those Server Pinner pins, passing over those Hide Servers
+  hides; Ctrl+Alt+Right goes from a server to the DMs, and from the DMs back
   to the server left last.
 - Escape, with nothing to close, marks the open channel read, as Shift+Page
   Down does, and goes to its newest messages; Shift+Escape marks the open server read. Shift+Page Up jumps to

@@ -135,6 +135,11 @@ impl Application {
             asked: fetch.then(std::time::Instant::now),
             kept: false,
             note: None,
+            note_load: if fetch {
+                NoteLoad::Loading
+            } else {
+                NoteLoad::Came
+            },
             ..Default::default()
         }));
         if fetch {
@@ -1505,6 +1510,8 @@ impl Application {
         state.gifs = Default::default();
         state.favorite_gifs = None;
         state.favorite_gifs_changed = state.favorite_gifs_changed.wrapping_add(1);
+        // A star would write the old account's favourites to the next one's.
+        state.discord_emojis = Default::default();
         state.shop = Default::default();
         state.inventory = Default::default();
         state.billing = Default::default();
