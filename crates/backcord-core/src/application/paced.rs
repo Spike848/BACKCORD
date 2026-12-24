@@ -202,9 +202,28 @@ impl Application {
     }
 }
 
+/// Whether `notice` is a paced job's summary that all of it went, such as
+/// "3 of 3 members moved.": nothing to warn about.
+pub fn all_went(notice: &str) -> bool {
+    let mut words = notice.split(' ');
+    let (Some(done), Some("of"), Some(total)) = (words.next(), words.next(), words.next()) else {
+        return false;
+    };
+    done == total && done.parse::<usize>().is_ok() && !notice.contains(": ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_job_that_went_whole_has_nothing_to_warn_of() {
+        assert!(all_went(&summary(PacedKind::Move, 3, 3, &[], false)));
+        assert!(!all_went(&summary(PacedKind::Move, 2, 3, &[], true)));
+        let failures = ["Missing Permissions".to_owned()];
+        assert!(!all_went(&summary(PacedKind::Delete, 2, 3, &failures, false)));
+        assert!(!all_went("Unknown Message"));
+    }
 
     #[test]
     fn the_notice_says_how_many_went_and_why_the_rest_did_not() {

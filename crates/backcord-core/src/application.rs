@@ -195,7 +195,7 @@ pub use new_server::{
 pub use notification_settings::NotificationPlace;
 pub use oauth::OAuthDialog;
 pub use own_people::{BoardEdit, BoardGames, COMMENT_LIMIT, FriendSuggestions};
-pub use paced::{PacedRun, paced_step};
+pub use paced::{PacedRun, all_went, paced_step};
 pub use permissions_viewer::{
     PermissionRow, PermissionSource, PermissionsGroup, PermissionsOf, PermissionsView,
 };

@@ -80,7 +80,8 @@ if args.discord:
                              *shlex.split(args.fake_args)],
                             stdout=(state / 'fake.log').open('wb'), stderr=subprocess.STDOUT,
                             start_new_session=True)
-    deadline = time.monotonic() + 20
+    # An env's videos are converted before it answers.
+    deadline = time.monotonic() + 60
     while True:
         try:
             urllib.request.urlopen(f'{discord}/_control/health', timeout=1)

@@ -11346,8 +11346,20 @@ async function api(req: Request, path: string, origin: string): Promise<Response
   // The GIF picker's searches.
   if (method === "GET" && path === "/gifs/trending") {
     return json({
-      categories: gifCategories.map((name) => ({ name, src: wireGif(gifsFor(name)[0]!, origin).src })),
-      gifs: [wireGif(gifCatalog[5]!, origin)],
+      // An env's own favourites stand behind the terms, for demos.
+      categories: gifCategories.map((name, i) => {
+        const favorite = envFavorites?.length ? i % envFavorites.length : -1;
+        const src = favorite < 0
+          ? wireGif(gifsFor(name)[0]!, origin).src
+          : `${origin}/_favorites/${favorite}.${envFavorites![favorite]!.extension}`;
+        return { name, src };
+      }),
+      gifs: [envFavorites?.length
+        ? {
+          ...wireGif(gifCatalog[5]!, origin),
+          src: `${origin}/_favorites/${envFavorites.length - 1}.${envFavorites.at(-1)!.extension}`,
+        }
+        : wireGif(gifCatalog[5]!, origin)],
     });
   }
   if (method === "GET" && path === "/gifs/trending-gifs") {
@@ -12048,6 +12060,22 @@ async function api(req: Request, path: string, origin: string): Promise<Response
   // A member's menu in "Server": nicknames, roles, timeouts, kicks and
   // bans, as far as Alice's roles allow; see "Server members" above.
   if ((m = path.match(/^\/guilds\/(\d+)\/(members|bans)\/(\d+|@me)(?:\/roles\/(\d+))?$/))) {
+    // In an env's server, moving someone in voice or muting them there, which
+    // Alice may in each: for demos.
+    if (env && m[1] !== GUILD && m[2] === "members" && !m[4] && method === "PATCH") {
+      const user = userById.get(m[3]!);
+      const state = user && voice.get(user.id);
+      const body: any = await req.json().catch(() => ({}));
+      if (user && state?.guild === m[1] && ["mute", "deaf", "channel_id"].some((field) => field in body)) {
+        const before = { ...state };
+        if ("mute" in body) state.mute = !!body.mute;
+        if ("deaf" in body) state.deaf = !!body.deaf;
+        if (body.channel_id) state.channel = String(body.channel_id);
+        else if (body.channel_id === null) voice.delete(user.id);
+        moved(user.id, before, origin);
+        return json(memberIn(m[1], user));
+      }
+    }
     if (m[1] !== GUILD) return notFound("Unknown Guild", 10004);
     const [kind, who, role] = [m[2]!, m[3]!, m[4]];
     const user = userById.get(who === "@me" ? ALICE : who);

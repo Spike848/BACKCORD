@@ -156,8 +156,20 @@ pub fn start(root: &Path, prefs: &mut Prefs) -> Option<Result<String, String>> {
         return None;
     }
     if on(prefs, Mq11::Integrity) {
-        let said = integrity_backup(root);
-        say(prefs, INTEGRITY_SAID, said);
+        if root.join(LAYOUT).exists() {
+            let said = integrity_backup(root);
+            say(prefs, INTEGRITY_SAID, said);
+        } else {
+            // A first start's file is still to be written, which a busy disk
+            // takes seconds for: the window doesn't wait for it.
+            let root = root.to_owned();
+            let spawned = std::thread::Builder::new()
+                .name("backcord-integrity".into())
+                .spawn(move || integrity_backup(&root));
+            if let Err(error) = spawned {
+                tracing::warn!(%error, "no copy of the settings at this start");
+            }
+        }
     }
     apply_ceiling(prefs);
     // Connect directly, on the banner of a tunnel that didn't start.

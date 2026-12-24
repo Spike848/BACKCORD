@@ -230,7 +230,8 @@ Three more, from `settings/pages/quick_tools.rs` (the window's side is
   into `<t:SECONDS:t>` for today, leaving what's in backticks, longer
   numbers and other timestamps alone (`quick_tools::times_to_timestamps`).
 
-An address pasted over selected words links them, as `[words](address)`
+An address pasted over selected words links them, as `[words]` followed by
+`(address)`
 (`composer::linked_words`): not as plain text, in code, over an address or
 over several lines.
 

@@ -383,7 +383,8 @@ are handed back again whenever a backend starts (`Client::started`), as
 signing out forgets them. Each change
 sets its one key in the file as
 it's kept in memory, and a thread of its own writes it a second after the
-changes stop (reading it, and the window ending, write what waits first),
+changes stop (reading it, and the window ending, write what waits first;
+a change made meanwhile never waits for the disk),
 through a file beside it renamed over it (`backcord_core::layout_file`).
 A key that doesn't read loses
 only itself, and a file that isn't a layout is kept aside as

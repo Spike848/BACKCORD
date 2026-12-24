@@ -896,6 +896,25 @@ fn the_boost_goal_opens_the_servers_boosts_and_the_preview_has_none() {
     ] {
         assert!(shows(&app, words), "{words}");
     }
+    // The perks' pictures have room for their words, which spill out of none.
+    let wide = |app: &App, words: &str| {
+        let mut wide = 0.0;
+        let mut ui = Simulator::with_size(Settings::default(), app.shell.frame, app.view());
+        let _ = ui.find(|candidate: Candidate<'_>| {
+            if let Candidate::Text {
+                content, bounds, ..
+            } = candidate
+                && content == words
+            {
+                wide = bounds.width;
+            }
+            None::<()>
+        });
+        wide
+    };
+    for words in ["BACK", "GGEZ"] {
+        assert!(wide(&app, words) > wide(&app, "CORD") * 0.8, "{words}");
+    }
     let boosts = |event| Message::Boosts(event);
     let _ = app.update(boosts(crate::boosts_page::Event::PutAway));
     assert!(!shows(&app, "How do Boosts work?"), "put away");

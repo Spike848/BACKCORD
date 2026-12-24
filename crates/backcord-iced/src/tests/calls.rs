@@ -1855,7 +1855,27 @@ fn a_voice_channels_call_goes_full_screen_with_its_chat_beside_it() {
         Some((id, false)),
         "the window goes full screen"
     );
-    assert_eq!(stage_size(&app), app.window, "the tiles take it all");
+    assert_eq!(stage_size(&app), app.window, "the stage takes it all");
+    // People's tiles end above the controls, which show over its foot.
+    super::change(&mut app, |state| {
+        for id in ["bob", "carl"] {
+            let mut other = state.voice.participants[0].clone();
+            other.id = id.into();
+            other.person = id.into();
+            other.local = false;
+            state.voice.participants.push(other);
+        }
+    });
+    let (_, _, tiles, _) = crate::call::stage::stage(&app);
+    assert!(tiles.len() > 1, "a few people");
+    let foot = tiles
+        .iter()
+        .map(|tile| tile.y + tile.height)
+        .fold(0.0, f32::max);
+    assert!(
+        foot <= app.window.height - 90.0,
+        "{foot} is under the controls"
+    );
     let _ = app.view();
     // Its chat, from the top right, beside the tiles: a Discord channel's.
     super::change(&mut app, |state| {

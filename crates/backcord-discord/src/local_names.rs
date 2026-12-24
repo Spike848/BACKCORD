@@ -122,7 +122,7 @@ pub fn mark(user: &str, name: Option<&str>) {
     let Ok(id) = user.parse::<u64>() else {
         return;
     };
-    change(&MARKED, marked_file(), id, name.map(str::trim), "marks");
+    change(&MARKED, marked_file(), id, name.map(str::trim));
 }
 
 /// The local nickname of the user with this id, as text.
@@ -137,17 +137,11 @@ pub fn set(user: &str, name: &str) {
         return;
     };
     let name = Some(name.trim()).filter(|name| !name.is_empty());
-    change(&NAMES, file(), id, name, "local nicknames");
+    change(&NAMES, file(), id, name);
 }
 
 /// Sets or removes `id`'s entry in `names` and keeps them in `file`.
-fn change(
-    names: &Names,
-    file: Option<std::path::PathBuf>,
-    id: u64,
-    name: Option<&str>,
-    what: &str,
-) {
+fn change(names: &Names, file: Option<std::path::PathBuf>, id: u64, name: Option<&str>) {
     let kept: HashMap<String, String> = {
         let mut names = names.write().unwrap_or_else(PoisonError::into_inner);
         let names = names.get_or_insert_with(HashMap::new);
@@ -163,9 +157,8 @@ fn change(
     GENERATION.fetch_add(1, Ordering::Relaxed);
     if let Some(file) = file
         && let Ok(json) = serde_json::to_vec_pretty(&kept)
-        && let Err(error) = crate::cache::write_own(&file, &json)
     {
-        tracing::warn!(%error, "could not keep the {what}");
+        crate::cache::keep_own(&file, json);
     }
 }
 

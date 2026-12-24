@@ -485,6 +485,24 @@ fn switching_channels_shows_each_ones_messages_header_and_topic() {
     );
 }
 
+/// A background or a theme chosen lays the topic out in the new inks, and
+/// keeps it in the header.
+#[test]
+fn a_theme_changed_keeps_the_topic_in_the_header() {
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        state.topic = Some(Arc::new(backcord_core::chat::Topic {
+            body: "Plans for tonight".into(),
+            mentions: Vec::new(),
+            emoji: Vec::new(),
+        }));
+    });
+    let mut theme = app.theme_solid.clone();
+    theme.mention = iced::Color::from_rgb8(0x12, 0x34, 0x56);
+    app.show_theme(theme);
+    assert!(shows(&app, "Plans for tonight"));
+}
+
 #[test]
 fn the_history_edge_offers_earlier_messages_then_shows_them_loading() {
     let (mut app, _folder) = preview();

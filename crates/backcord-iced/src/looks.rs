@@ -115,7 +115,7 @@ impl Status {
     pub fn of(activity: Option<&str>) -> Self {
         let (emoji, words) = activity.map_or((None, ""), backcord_core::discord::status_parts);
         Self {
-            words: one_line(words),
+            words: doing(one_line(words)),
             emoji,
             ..Self::default()
         }
@@ -124,6 +124,25 @@ impl Status {
     pub fn is_empty(&self) -> bool {
         self.words.is_empty() && self.emoji.is_none() && self.icon == 0
     }
+}
+
+/// An activity's line as the core keeps it, such as "Playing Factorio", in
+/// the interface's language: what it names stays as it is.
+fn doing(words: String) -> String {
+    const LINES: [(&str, &str); 5] = [
+        ("Playing ", "Playing {}"),
+        ("Listening to ", "Listening to {}"),
+        ("Watching ", "Watching {}"),
+        ("Streaming ", "Streaming {}"),
+        ("Competing in ", "Competing in {}"),
+    ];
+    LINES
+        .iter()
+        .find_map(|(start, line)| {
+            let name = words.strip_prefix(start)?;
+            Some(backcord_iced_kit::i18n::tr(line).replacen("{}", name, 1))
+        })
+        .unwrap_or(words)
 }
 
 /// `text` on one line, its runs of space as one.

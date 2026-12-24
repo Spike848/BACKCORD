@@ -42,6 +42,8 @@ pub use layout::{
 pub const CONTROLS: f32 = 111.0;
 /// The controls' row under the stage: 8 px over the buttons, 16 under.
 const CONTROLS_HEIGHT: f32 = 8.0 + ROUND + 16.0;
+/// The arrow over the controls full screen, which folds them away.
+const FOLD_HEIGHT: f32 = 24.0;
 
 /// The open room is a voice channel: the window shows its call.
 pub fn voice_selected(app: &App) -> bool {
@@ -162,8 +164,17 @@ pub fn stage(app: &App) -> (Vec<Slot>, Option<usize>, Vec<Rectangle>, f32) {
     let stage = staged(app);
     let slots = stage.slots();
     let focused = app.call.focus.as_ref().and_then(|focus| stage.slot(focus));
-    let (tiles, content) = tiles(slots.len(), focused, stage_size(app), full_shown(app));
-    (slots, focused, tiles, content)
+    let mut size = stage_size(app);
+    // Over the whole screen the controls show over the stage's foot: people's
+    // tiles stay above them.
+    let foot = if theatre_shown(app) && !full_shown(app) && slots.len() > 1 {
+        CONTROLS_HEIGHT + FOLD_HEIGHT
+    } else {
+        0.0
+    };
+    size.height -= foot;
+    let (tiles, content) = tiles(slots.len(), focused, size, full_shown(app));
+    (slots, focused, tiles, content + foot)
 }
 
 /// The call's tiles as this account shows them: the cameras it turned off
@@ -587,7 +598,16 @@ pub fn theatre_view(app: &App) -> Option<Element<'_, Message>> {
                 .align_x(Alignment::End),
         );
     }
-    let ground = theme.stage;
+    // Solid over the window it covers, also where a theme's grounds let its
+    // background through; Black Glass hides that window and stays glass.
+    let ground = if crate::mq10::glass_shown(app, &theme.id) {
+        theme.stage
+    } else {
+        Color {
+            a: 1.0,
+            ..theme.stage
+        }
+    };
     let mut screen =
         row![container(stage.width(size.width).height(size.height)).style(move |_| fill(ground))];
     if theatre_chat(app) {
@@ -1874,7 +1894,7 @@ pub fn full_screen_controls<'a>(app: &'a App, exit: Element<'a, Message>) -> Ele
         let arrow =
             button(container(app.look().glyph(icon, 20, Color::WHITE)).center(Length::Fill))
                 .width(40)
-                .height(24)
+                .height(FOLD_HEIGHT)
                 .padding(0)
                 .on_press(Message::Call(Event::Fold(!folded)))
                 .style(controls::lit_style(

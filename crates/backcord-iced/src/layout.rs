@@ -2536,6 +2536,9 @@ struct Waiting {
     /// out.
     changes: BTreeMap<String, Option<serde_json::Value>>,
     folder: bool,
+    /// How many changes it has had, by which the writer tells whether one
+    /// came as it wrote.
+    changed: u64,
 }
 
 impl Waiting {
@@ -2544,10 +2547,28 @@ impl Waiting {
             layout: on_disk(root),
             changes: BTreeMap::new(),
             folder: root.is_dir(),
+            changed: 0,
         }
     }
 
+    /// The file as it's to be written; none while it can't be read.
+    fn bytes(&mut self, root: &Path) -> Option<Vec<u8>> {
+        if self.layout.is_none() {
+            self.layout = on_disk(root);
+        }
+        let layout = self.layout.as_mut()?;
+        for (key, value) in std::mem::take(&mut self.changes) {
+            set_key(layout, &key, value);
+        }
+        // What keeps its secrets from a copy of the file (`kept_secrets`).
+        if !cfg!(test) {
+            kept_secrets::seal(layout);
+        }
+        Some(serde_json::to_vec(layout).expect("layout serializes"))
+    }
+
     fn set(&mut self, key: &str, value: Option<serde_json::Value>) {
+        self.changed += 1;
         match &mut self.layout {
             Some(layout) => set_key(layout, key, value),
             None => {
@@ -2698,48 +2719,53 @@ fn writer() -> &'static mpsc::Sender<()> {
 
 /// Writes `root`'s waiting changes now.
 pub fn flush(root: &Path) {
-    let mut pending = pending();
-    if let Some(mut waiting) = pending.remove(root)
-        && !write(root, &mut waiting)
-    {
-        pending.insert(root.to_owned(), waiting);
+    // One being written stays among those waiting until it's in its place.
+    if pending().contains_key(root) {
+        write_waiting(Some(root));
     }
 }
 
 /// Writes every waiting change now, as the window ends.
 pub fn flush_all() {
-    // Held while writing, so a change meanwhile waits for the file it
-    // goes on rather than reading the one being replaced.
-    let mut pending = pending();
-    pending.retain(|root, waiting| !write(root, waiting));
+    write_waiting(None);
 }
 
-/// Writes `waiting`; whether nothing is left to write. What a full disk or
-/// a scanner holding the file kept from being written, or read first,
-/// waits for the next change, or the end.
-fn write(root: &Path, waiting: &mut Waiting) -> bool {
-    if waiting.folder && !root.is_dir() {
-        return true;
+/// Writes `only`'s waiting changes, or everyone's. The window's thread
+/// keeps changes meanwhile without waiting: a disk busy with another
+/// program's writes takes seconds to have the file, so nothing it needs is
+/// held then. What changed meanwhile, and what a full disk or a scanner
+/// holding the file kept from being written, or read first, waits for the
+/// next change, or the end.
+fn write_waiting(only: Option<&Path>) {
+    /// Held by the one writing, so two don't write one file at once.
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut ready = Vec::new();
+    pending().retain(|root, waiting| {
+        if only.is_some_and(|only| only != root) {
+            return true;
+        }
+        if waiting.folder && !root.is_dir() {
+            return false;
+        }
+        if let Some(bytes) = waiting.bytes(root) {
+            ready.push((root.clone(), bytes, waiting.changed));
+        }
+        true
+    });
+    for (root, bytes, changed) in ready {
+        if let Err(error) = backcord_core::layout_file::write(&root, &bytes) {
+            tracing::warn!(%error, "could not keep the window's layout");
+            continue;
+        }
+        let mut pending = pending();
+        if pending
+            .get(&root)
+            .is_some_and(|waiting| waiting.changed == changed)
+        {
+            pending.remove(&root);
+        }
     }
-    if waiting.layout.is_none() {
-        waiting.layout = on_disk(root);
-    }
-    let Some(layout) = &mut waiting.layout else {
-        return false;
-    };
-    for (key, value) in std::mem::take(&mut waiting.changes) {
-        set_key(layout, &key, value);
-    }
-    // What keeps its secrets from a copy of the file (`kept_secrets`).
-    if !cfg!(test) {
-        kept_secrets::seal(layout);
-    }
-    let bytes = serde_json::to_vec(layout).expect("layout serializes");
-    if let Err(error) = backcord_core::layout_file::write(root, &bytes) {
-        tracing::warn!(%error, "could not keep the window's layout");
-        return false;
-    }
-    true
 }
 
 #[cfg(test)]
@@ -2782,6 +2808,29 @@ mod writing {
         let here = root.join("backdrop.png").to_string_lossy().into_owned();
         assert_eq!(prefs.backdrop, Some(here));
         assert_eq!(prefs.home_icon, Some(old("home-icon.webp")));
+    }
+
+    /// Changes made from many threads while others write: the last of each
+    /// key is on the disk in the end, none lost to a write under way.
+    #[test]
+    fn a_change_during_a_write_is_kept() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                for _ in 0..60 {
+                    flush(root);
+                }
+            });
+            for step in 1..=200 {
+                store(root, "zoom", f64::from(step));
+            }
+        });
+        flush(root);
+        assert!(!pending().contains_key(root), "all written");
+        let kept = std::fs::read(root.join(LAYOUT)).expect("the file");
+        let kept: serde_json::Value = serde_json::from_slice(&kept).expect("a layout");
+        assert_eq!(kept["zoom"], 200.0);
     }
 
     #[test]

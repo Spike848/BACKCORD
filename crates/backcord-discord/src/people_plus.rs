@@ -115,9 +115,8 @@ impl Texts {
         changed();
         if let Some(file) = self.file()
             && let Ok(json) = serde_json::to_vec_pretty(&kept)
-            && let Err(error) = crate::cache::write_own(&file, &json)
         {
-            tracing::warn!(%error, file = self.name, "could not keep the local looks");
+            crate::cache::keep_own(&file, json);
         }
     }
 }
@@ -412,9 +411,8 @@ pub fn saw_dm(person: &str, ms: u64, own: bool) {
     changed();
     if let Some(file) = streaks_file()
         && let Ok(json) = serde_json::to_vec(&kept)
-        && let Err(error) = crate::cache::write_own(&file, &json)
     {
-        tracing::warn!(%error, "could not keep the streaks");
+        crate::cache::keep_own(&file, json);
     }
 }
 

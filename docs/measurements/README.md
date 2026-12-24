@@ -1,5 +1,9 @@
 # Resource measurements
 
+These are measurements of the 0.2.0 Linux release. No later version has been
+measured this way: today's BACKCORD does much more and takes more memory, so
+don't quote them for it.
+
 ## Vesktop 1.6.7 and BACKCORD
 
 | | Vesktop memory | BACKCORD memory | Vesktop CPU | BACKCORD CPU |

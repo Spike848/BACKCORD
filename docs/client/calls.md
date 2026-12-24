@@ -213,7 +213,9 @@ The call's views and what they do are in `call/`.
   At their right, in a voice channel or a DM, Full screen call (`Event::Theatre`)
   puts the call over the whole screen (`theatre_view`, a layer of
   `call_layers`): its tiles alone, no rail, sidebar, header or controls,
-  the window full screen on the desktop as for the large tile. The same
+  the window full screen on the desktop as for the large tile. Its ground is
+  solid, whatever the theme lets through, but for Black Glass's, and with
+  several tiles they end above the controls, which show over its foot. The same
   button at the tiles' bottom right, Escape (its layer is the last, so a
   reply or the picker in its chat goes first), leaving the call or opening
   another view go back. While its chat is closed, a button at the tiles'

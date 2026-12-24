@@ -94,9 +94,8 @@ impl Store {
         };
         if let Some(file) = self.file()
             && let Ok(json) = serde_json::to_vec_pretty(&kept)
-            && let Err(error) = crate::cache::write_own(&file, &json)
         {
-            tracing::warn!(%error, file = self.name, "could not keep the local notes");
+            crate::cache::keep_own(&file, json);
         }
     }
 }

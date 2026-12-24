@@ -2190,6 +2190,7 @@ impl Drop for Keeping {
 /// what changed since the last save, and waits for that at most `within`. A
 /// save that takes longer stops, and the file stays as it was.
 pub fn finish_saving(within: Duration) {
+    write_waiting();
     CLOSING.send_replace(true);
     let (keeping, _) = KEPT
         .wait_timeout_while(lock(&KEEPING), within, |keeping| *keeping > 0)
@@ -3241,6 +3242,9 @@ static UNREAD_OWN: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 /// One that isn't JSON, as each of them is, is kept under another name
 /// rather than written over.
 pub(crate) fn read_own(file: &Path) -> Option<Vec<u8>> {
+    if let Some(waiting) = lock(&OWN_WAITING).get(file) {
+        return Some(waiting.clone());
+    }
     let mut waits = [50, 150].into_iter().map(Duration::from_millis);
     loop {
         match std::fs::read(file) {
@@ -3284,6 +3288,54 @@ pub(crate) fn write_own(file: &Path, data: &[u8]) -> anyhow::Result<()> {
         anyhow::bail!("the one kept couldn't be read, so it stays");
     }
     write_lasting(file, true, |writer| Ok(writer.write_all(data)?))
+}
+
+/// One's own files waiting to be written, each as it's to be.
+static OWN_WAITING: Mutex<BTreeMap<PathBuf, Vec<u8>>> = Mutex::new(BTreeMap::new());
+
+/// Has `file` written with `data` soon, as [`write_own`] writes it, on a
+/// thread of its own: a disk busy with another program's writes takes
+/// seconds to have it, and those who change these are the window's thread
+/// and the session. Of several waiting for one file the last is written;
+/// [`read_own`] gives what waits, and BACKCORD's end writes it first.
+pub(crate) fn keep_own(file: &Path, data: Vec<u8>) {
+    static KEEPER: std::sync::OnceLock<std::sync::mpsc::Sender<()>> = std::sync::OnceLock::new();
+    let keeper = KEEPER.get_or_init(|| {
+        let (sender, asked) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("backcord-own".into())
+            .spawn(move || {
+                while asked.recv().is_ok() {
+                    write_waiting();
+                }
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "no thread to keep one's own files; they're written at once");
+        }
+        sender
+    });
+    lock(&OWN_WAITING).insert(file.to_owned(), data);
+    if keeper.send(()).is_err() {
+        write_waiting();
+    }
+}
+
+/// Writes every file [`keep_own`] was given that isn't written yet.
+fn write_waiting() {
+    /// Held by the one writing, so an older one never lands last.
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _writing = lock(&WRITING);
+    let waiting = lock(&OWN_WAITING).clone();
+    for (file, data) in waiting {
+        if let Err(error) = write_own(&file, &data) {
+            tracing::warn!(%error, file = %file.display(), "could not keep one's own file");
+        }
+        // One that came meanwhile waits for its own turn.
+        let mut waiting = lock(&OWN_WAITING);
+        if waiting.get(&file) == Some(&data) {
+            waiting.remove(&file);
+        }
+    }
 }
 
 /// Writes what `fill` puts in the writer as [`write_bytes`] does.
@@ -4201,6 +4253,19 @@ mod tests {
         write_bytes(&file, b"two").unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"two");
         std::fs::remove_dir_all(&data).unwrap();
+    }
+
+    #[test]
+    fn a_file_kept_soon_reads_at_once_and_its_last_is_written() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("own.json");
+        for step in 1..=50 {
+            keep_own(&file, step.to_string().into_bytes());
+        }
+        assert_eq!(read_own(&file).as_deref(), Some(&b"50"[..]));
+        write_waiting();
+        assert_eq!(std::fs::read(&file).unwrap(), b"50");
+        assert!(!lock(&OWN_WAITING).contains_key(&file), "written");
     }
 
     #[test]

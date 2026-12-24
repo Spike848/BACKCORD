@@ -241,9 +241,8 @@ pub fn set(kind: Kind, id: &str, edit: Edit) {
     }
     if let Some(file) = file()
         && let Ok(json) = json
-        && let Err(error) = crate::cache::write_own(&file, &json)
     {
-        tracing::warn!(%error, "could not keep the local edits");
+        crate::cache::keep_own(&file, json);
     }
     touched();
 }

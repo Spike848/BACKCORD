@@ -605,9 +605,14 @@ pub fn banner<'a>(
     words: &'a str,
     dismissed: Message,
 ) -> Element<'a, Message> {
+    let icon = if backcord_core::application::all_went(words) {
+        Icon::Check
+    } else {
+        Icon::TriangleAlert
+    };
     line(
         ctx,
-        Icon::TriangleAlert,
+        icon,
         backcord_iced_kit::i18n::t(words),
         [dismiss(ctx, dismissed)],
     )

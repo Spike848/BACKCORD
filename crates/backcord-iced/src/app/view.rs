@@ -920,6 +920,7 @@ impl App {
         // rest as each is next taken in.
         crate::timeline::recolour(self, old);
         self.header.topic = None;
+        self.make_lists();
         self.popovers.forget_laid();
         crate::search::forget_found(self);
         crate::forum::forget_guidelines(self);

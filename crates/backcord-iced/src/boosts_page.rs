@@ -432,7 +432,11 @@ fn tag<'a>(
     container(
         row![
             ctx.look.glyph(icon, 24, ink),
-            text(letters).size(24).font(BOLD).color(ink),
+            text(letters)
+                .size(24)
+                .font(BOLD)
+                .color(ink)
+                .wrapping(text::Wrapping::None),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
@@ -445,17 +449,21 @@ fn tag<'a>(
 /// A perk's picture, BACKCORD's own, at `alpha`.
 fn art<'a>(ctx: Ctx<'a>, art: Art, alpha: f32) -> Element<'a, Message> {
     match art {
+        // The stack is as big as its first: the one that reaches furthest,
+        // with room under it for the other, which goes behind.
         Art::Tags => stack![
+            container(tag(ctx, (Icon::Settings, "BACK"), hex(0x58_65_f2), alpha))
+                .padding(Padding::ZERO.left(36).bottom(38)),
+        ]
+        .push_under(
             container(tag(
                 ctx,
                 (Icon::HeartFilled, "GGEZ"),
                 hex(0xeb_45_9e),
-                alpha
+                alpha,
             ))
             .padding(Padding::ZERO.top(38)),
-            container(tag(ctx, (Icon::Settings, "BACK"), hex(0x58_65_f2), alpha))
-                .padding(Padding::ZERO.left(36)),
-        ]
+        )
         .into(),
         Art::Badges => tag(ctx, (Icon::Crown, "CORD"), hex(0x3f_40_47), alpha),
         Art::Styles => {
@@ -471,7 +479,12 @@ fn art<'a>(ctx: Ctx<'a>, art: Art, alpha: f32) -> Element<'a, Message> {
                         border: crate::style::round(30),
                         ..Default::default()
                     }),
-                elide("Backy").size(36).font(BOLD).gradient(stops),
+                elide("Backy")
+                    .size(36)
+                    .font(BOLD)
+                    .color(faded(Color::WHITE, alpha))
+                    .shrink()
+                    .gradient(stops),
             ]
             .spacing(12)
             .align_y(Alignment::Center)
@@ -519,7 +532,7 @@ fn side<'a>(ctx: Ctx<'a>, page: &'a BoostsPage) -> Element<'a, Message> {
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
-                elide(under).size(14).color(theme.muted),
+                elide(under).size(14).color(theme.muted).centred(),
             ]
             .spacing(2)
             .align_x(Alignment::Center),
