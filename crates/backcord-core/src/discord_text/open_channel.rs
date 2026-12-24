@@ -2854,45 +2854,7 @@ impl OpenChannel {
             .iter()
             .find(|server| server.id == self.guild)
             .cloned();
-        let may_pin = server.as_ref().is_none_or(|server| {
-            server.server.channel(&self.channel).is_some_and(|channel| {
-                server.channel_permissions(channel, &me, &server.marks.roles)
-                    & backcord_discord::ready::permission::PIN_MESSAGES
-                    != 0
-            })
-        });
-        let may_forward = server.as_ref().is_none_or(|server| {
-            server
-                .server
-                .channel(&self.channel)
-                .is_some_and(|channel| server.forwards_from(channel, &me, &server.marks.roles))
-        });
-        let deletes = server.as_ref().map_or(Deletes::Own, |server| {
-            server
-                .server
-                .channel(&self.channel)
-                .map_or(Deletes::Own, |channel| {
-                    server.deletes(channel, &me, &server.marks.roles)
-                })
-        });
-        let publishes = server.as_ref().map_or(Publishes::None, |server| {
-            use backcord_discord::ready::permission;
-            let Some(channel) = server
-                .server
-                .channel(&self.channel)
-                .filter(|channel| channel.announcement)
-            else {
-                return Publishes::None;
-            };
-            let held = server.channel_permissions(channel, &me, &server.marks.roles);
-            if held & permission::MANAGE_MESSAGES != 0 {
-                Publishes::Any
-            } else if held & permission::SEND_MESSAGES != 0 {
-                Publishes::Own
-            } else {
-                Publishes::None
-            }
-        });
+        let (may_pin, may_forward, deletes, publishes) = self.rights(server.as_ref(), &me);
         let rendering = Rendering {
             names: discord.names_version_in(&self.guild),
             me: me.clone(),
@@ -3360,7 +3322,7 @@ impl OpenChannel {
     /// name and count change after the message.
     /// Whether a thread a shown message leads to changed apart from it: its
     /// name, its count or whether it's archived, which its link shows.
-    pub(super) fn links_changed(&self, snapshot: &backcord_discord::service::Snapshot) -> bool {
+    fn links_changed(&self, snapshot: &backcord_discord::service::Snapshot) -> bool {
         let server = snapshot
             .servers
             .iter()
@@ -3374,6 +3336,60 @@ impl OpenChannel {
                     .get(order)
                     .is_some_and(|message| row.thread != self.thread_link(server, message))
         })
+    }
+
+    /// Whether this account may pin and forward messages here, and whose it
+    /// may delete and publish: in a DM, which has no `server`, any may be
+    /// pinned and forwarded, and its own deleted.
+    fn rights(&self, server: Option<&MarkedServer>, me: &str) -> (bool, bool, Deletes, Publishes) {
+        use backcord_discord::ready::permission;
+        let Some(server) = server else {
+            return (true, true, Deletes::Own, Publishes::None);
+        };
+        let Some(channel) = server.server.channel(&self.channel) else {
+            return (false, false, Deletes::Own, Publishes::None);
+        };
+        let roles = &server.marks.roles;
+        let held = server.channel_permissions(channel, me, roles);
+        let publishes = if !channel.announcement {
+            Publishes::None
+        } else if held & permission::MANAGE_MESSAGES != 0 {
+            Publishes::Any
+        } else if held & permission::SEND_MESSAGES != 0 {
+            Publishes::Own
+        } else {
+            Publishes::None
+        };
+        (
+            held & permission::PIN_MESSAGES != 0,
+            server.forwards_from(channel, me, roles),
+            server.deletes(channel, me, roles),
+            publishes,
+        )
+    }
+
+    /// Whether what this account may do with the messages changed since they
+    /// were rendered, which their menus follow: a role given or taken, an
+    /// overwrite, a timeout, or the thread archived. Every snapshot asks. A
+    /// channel the snapshot doesn't have is going, or not known yet.
+    pub(super) fn rights_changed(&self, snapshot: &backcord_discord::service::Snapshot) -> bool {
+        let me = snapshot.user_id.as_deref().unwrap_or_default();
+        let with = &self.rendered_with;
+        snapshot
+            .servers
+            .iter()
+            .find(|server| server.id == self.guild)
+            .filter(|server| server.server.channel(&self.channel).is_some())
+            .is_some_and(|server| {
+                self.rights(Some(server), me)
+                    != (with.may_pin, with.may_forward, with.deletes, with.publishes)
+            })
+    }
+
+    /// Whether the messages shown are out of date with `snapshot`, though
+    /// none of them changed.
+    pub(super) fn outdated(&self, snapshot: &backcord_discord::service::Snapshot) -> bool {
+        self.loaded && (self.rights_changed(snapshot) || self.links_changed(snapshot))
     }
 
     fn thread_link(
@@ -4025,6 +4041,48 @@ pub(super) fn burst_color(color: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A role given or taken while the channel is open used to reach the
+    /// messages' menus only with the next message.
+    #[test]
+    fn messages_follow_what_this_account_may_do() {
+        use backcord_discord::ready::{Channel, Server, permission};
+        let snapshot = |bits: u64| Snapshot {
+            user_id: Some("1".into()),
+            servers: vec![MarkedServer::from(Server {
+                id: "10".into(),
+                roles: Arc::new(HashMap::from([("10".to_owned(), bits)])),
+                text_channels: vec![Channel {
+                    id: "11".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })],
+            ..Default::default()
+        };
+        let reads = permission::VIEW_CHANNEL | permission::READ_MESSAGE_HISTORY;
+        let member = snapshot(reads);
+        let mut open = OpenChannel::new("discord:10:11").unwrap();
+        open.loaded = true;
+        let (may_pin, may_forward, deletes, publishes) = open.rights(member.servers.first(), "1");
+        assert!(!may_pin && may_forward && deletes == Deletes::Own);
+        open.rendered_with = Rendering {
+            may_pin,
+            may_forward,
+            deletes,
+            publishes,
+            ..Default::default()
+        };
+        assert!(!open.outdated(&member), "nothing changed");
+        assert!(
+            !open.outdated(&snapshot(reads | permission::KICK_MEMBERS)),
+            "a right the messages don't show"
+        );
+        assert!(open.outdated(&snapshot(reads | permission::MANAGE_MESSAGES)));
+        assert!(open.outdated(&snapshot(reads | permission::PIN_MESSAGES)));
+        assert!(open.outdated(&snapshot(permission::VIEW_CHANNEL)), "taken");
+        assert!(!open.outdated(&Snapshot::default()), "a server left");
+    }
 
     /// An iPhone's HEIC copies from the proxy's WebP, as it can't be read
     /// itself; other pictures copy as they were sent.

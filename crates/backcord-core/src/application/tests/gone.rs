@@ -238,6 +238,43 @@ fn a_thread_beside_closes_as_it_is_deleted() {
     assert!(app.state.aside.is_none());
 }
 
+/// Removed from a private thread, this account can't read it any more, though
+/// the server still has it. What was being written there stays.
+#[test]
+fn a_thread_beside_closes_as_this_account_is_removed_from_it() {
+    use backcord_discord::ready::{Access, Channel, Thread};
+    const PLANS: &str = "discord:10:30";
+    let mut app = reading(&["d:5"]);
+    change_server(&mut app, |server| {
+        server.threads.push(Channel {
+            id: "30".into(),
+            name: "Plans".into(),
+            parent: Some("11".into()),
+            thread: Some(Box::new(Thread {
+                joined: true,
+                ..Default::default()
+            })),
+            ..Default::default()
+        });
+    });
+    app.dispatch(Action::OpenAside(PLANS.into()));
+    app.state.drafts.insert(PLANS.into(), "Saturday".into());
+    let mut snapshot = backcord_discord::service::Snapshot::clone(app.discord.as_ref().unwrap());
+    let server = &mut snapshot.servers[0];
+    Arc::make_mut(&mut server.marks)
+        .channel_mut(&server.server, "30")
+        .unwrap()
+        .access = Access::Hidden;
+    assert!(app.state.aside.is_some());
+    app.apply(discord_event(snapshot));
+    assert!(app.state.aside.is_none());
+    assert_eq!(app.state.selected.as_deref(), Some(GENERAL));
+    assert_eq!(
+        app.state.drafts.get(PLANS).map(String::as_str),
+        Some("Saturday")
+    );
+}
+
 /// A thread opened after a jump into another isn't the jump's: opened by
 /// itself later, the first used to go to the message still.
 #[test]

@@ -854,14 +854,15 @@ impl Chat {
                     crate::memory::free_unused(SETTLED);
                 }
                 self.online = online;
-                // A thread a message leads to shows its new count on the link.
+                // A thread a message leads to shows its new count on the link,
+                // and the messages' menus what this account may do now.
                 for channel in self
                     .channels
                     .open
                     .iter_mut()
                     .chain(&mut self.channels.aside)
                 {
-                    if channel.loaded && channel.links_changed(&snapshot) {
+                    if channel.outdated(&snapshot) {
                         render::publish(channel, &self.discord, &self.done, events);
                     }
                 }

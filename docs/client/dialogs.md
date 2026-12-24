@@ -11,8 +11,9 @@ steps at once.
 
 A dialog goes with what it's about (`application/gone.rs`): a server left, a
 channel, category or thread deleted closes those asked about it and the
-thread beside; a message deleted, or marked deleted by the message logger,
-closes its delete, publish, poll and reactions dialogs, its picture's viewer,
+thread beside, which closes too once this account can't read it any more,
+as when it's removed from a private one; a message deleted, or marked
+deleted by the message logger, closes its delete, publish, poll and reactions dialogs, its picture's viewer,
 its select menu, and the reply or edit begun on it, and with them its
 right-click menu and the picker of a reaction to it
 (`menus::close_deleted`). One already saving waits

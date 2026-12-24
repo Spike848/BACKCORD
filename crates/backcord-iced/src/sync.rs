@@ -609,6 +609,8 @@ impl App {
             || self.timeline.marks_for.1.as_deref() != state.seen.as_deref();
         let edge_changed = std::mem::take(&mut self.timeline.edge_changed);
         let messages_changed = !Arc::ptr_eq(&self.timeline.messages, &self.client.state().messages);
+        let older = self.client.state().detached;
+        let windowed = std::mem::replace(&mut self.timeline.windowed, older) && !switched;
         if messages_changed || edge_changed || marks_moved {
             let state = self.client.state();
             self.timeline.marks_for = (state.first_unread.clone(), state.seen.clone());
@@ -616,6 +618,15 @@ impl App {
             // put as messages come, go or change around it.
             let reading = if switched {
                 None
+            } else if windowed && messages_changed {
+                // At a window's foot too: following its end would skip the
+                // page that came, and the next, up to the present. While
+                // its rows fit, the list's height is only told here.
+                let height = self.timeline.floor.get();
+                if height > 0.0 {
+                    self.timeline.height = height;
+                }
+                crate::timeline::scroll::place_read(self)
             } else {
                 crate::timeline::scroll::reading(self)
             };
@@ -635,6 +646,9 @@ impl App {
                     .follow(&old, &timeline.messages, at_end, view);
             }
             tasks.push(crate::timeline::scroll::keep_reading(self, reading));
+            if windowed {
+                self.timeline.at_end = self.timeline.from_end <= 2.0;
+            }
             // Sent from a window of older messages, or Jump to present: the
             // newest show at the end once they've replaced the window.
             if messages_changed && !self.client.state().detached && self.timeline.latest_due {

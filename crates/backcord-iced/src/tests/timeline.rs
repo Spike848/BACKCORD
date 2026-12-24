@@ -1192,6 +1192,147 @@ fn new_messages_leave_the_earlier_ones_being_read_where_they_are() {
     );
 }
 
+/// A window of older messages, `count` long, read at its foot.
+fn window_at_its_foot(app: &mut crate::app::App, count: usize) -> Vec<String> {
+    let items = long_history(app, count);
+    change(app, |state| state.detached = true);
+    // A touch of the wheel: the list says where it is.
+    scroll_up(app, 1.0);
+    assert!(app.timeline.at_end, "{}", app.timeline.from_end);
+    items
+}
+
+/// The page after a window's newest message comes: the messages numbered
+/// `from..to`, the last of them the channel's newest once it's `present`.
+fn later_page(app: &mut crate::app::App, from: usize, to: usize, present: bool) {
+    let new = numbered(app, from, to);
+    change(app, |state| {
+        let mut messages = (*state.messages).clone();
+        messages.extend(new);
+        state.messages = Arc::new(messages);
+        state.loading_later = false;
+        state.detached = !present;
+    });
+}
+
+/// The timeline's next report, once the last one is old enough.
+fn report_due(app: &mut crate::app::App) {
+    std::thread::sleep(crate::client::REPORT_EVERY);
+    let _ = app.update(Message::Report);
+}
+
+/// Read at its foot, a window stays on what's read, page after page, and
+/// reads the channel only once its true end is scrolled to.
+#[test]
+fn later_pages_leave_a_window_read_at_its_foot_where_it_is() {
+    let (mut app, _folder) = preview();
+    window_at_its_foot(&mut app, 80);
+    assert!(!app.reads(), "a window's end isn't the newest");
+    for (from, to, present) in [(80, 130, false), (130, 180, false), (180, 200, true)] {
+        let (item, into) =
+            crate::timeline::scroll::place_read(&app).expect("what's read at the foot");
+        later_page(&mut app, from, to, present);
+        let (now, at) = at_top(&app);
+        assert_eq!(now, item, "the page from {from} moved the view");
+        assert!((at - into).abs() <= 0.5, "{at} px into it, was {into} px");
+        assert!(!app.timeline.at_end && !app.reads());
+        // On down to the new foot.
+        scroll_up(&mut app, 1.0);
+        assert!(app.timeline.at_end);
+    }
+    assert!(app.reads(), "the newest is in view");
+    report_due(&mut app);
+    assert!(app.client.state().reading, "the core heard");
+}
+
+/// A window whose last page brings nothing new is at the present already.
+#[test]
+fn a_window_that_ends_at_the_newest_message_is_read_as_it_is_known() {
+    let (mut app, _folder) = preview();
+    window_at_its_foot(&mut app, 80);
+    change(&mut app, |state| state.detached = false);
+    assert!(app.timeline.at_end && app.reads());
+}
+
+/// Opened at a divider near its foot, a window shows it still once the next
+/// page comes.
+#[test]
+fn the_new_divider_near_a_windows_foot_stays_in_view_as_a_page_comes() {
+    let (mut app, _folder) = preview();
+    let items = window_at_its_foot(&mut app, 80);
+    change(&mut app, |state| {
+        state.first_unread = Some(items[78].clone());
+        state.unread_jump += 1;
+    });
+    assert!(app.timeline.at_end, "too few under it to put it at the top");
+    later_page(&mut app, 80, 130, false);
+    let divider = app
+        .timeline
+        .unread_index(app.client.state())
+        .expect("the divider");
+    let (first, last) = app.timeline.in_view(0.0);
+    assert!(
+        (first..last).contains(&divider),
+        "{divider} in {first}..{last}"
+    );
+}
+
+#[test]
+fn jump_to_present_and_sending_leave_a_windows_foot_for_the_newest() {
+    let (mut app, _folder) = preview();
+    window_at_its_foot(&mut app, 80);
+    let _ = app.update(Message::Timeline(crate::timeline::Event::JumpPresent));
+    assert!(app.timeline.latest_due);
+    later_page(&mut app, 80, 130, true);
+    assert!(app.timeline.at_end && app.timeline.from_end == 0.0);
+    assert!(!app.timeline.latest_due);
+
+    // Sent from the foot of another, in one go with the newest.
+    window_at_its_foot(&mut app, 80);
+    let new = numbered(&app, 80, 130);
+    change(&mut app, |state| {
+        let mut messages = (*state.messages).clone();
+        messages.extend(new);
+        if let Some(last) = messages.last_mut() {
+            let last = Arc::make_mut(last);
+            last.own = true;
+            last.delivery = backcord_core::chat::Delivery::Sending;
+        }
+        state.messages = Arc::new(messages);
+        state.detached = false;
+    });
+    assert!(app.timeline.at_end && app.timeline.from_end == 0.0);
+}
+
+/// While a window's rows don't fill the view, the next page is asked for;
+/// once they do, no more until it's scrolled down.
+#[test]
+fn a_window_shorter_than_the_view_asks_for_pages_only_until_it_is_full() {
+    let (mut app, _folder) = preview();
+    long_history(&mut app, 3);
+    // Not the preview, which has no more: the core asks the backend.
+    app.client.app.state.preview = false;
+    change(&mut app, |state| state.detached = true);
+    let asked = |app: &crate::app::App| {
+        app.client
+            .sent
+            .iter()
+            .filter(|command| matches!(command, backcord_core::chat::Command::Later(_)))
+            .count()
+    };
+    report_due(&mut app);
+    assert_eq!(asked(&app), 1);
+    later_page(&mut app, 3, 6, false);
+    report_due(&mut app);
+    assert_eq!(asked(&app), 2, "still short of the view");
+    later_page(&mut app, 6, 106, false);
+    for _ in 0..3 {
+        report_due(&mut app);
+    }
+    assert_eq!(asked(&app), 2, "the view is full");
+    assert!(!app.timeline.at_end);
+}
+
 /// Far above the newest of messages all loaded, the pill leads back to them;
 /// a little way up it stays away.
 #[test]

@@ -196,6 +196,9 @@ pub struct Timeline {
     /// Sent from a window of older messages, or Jump to present: the view
     /// goes to the newest once they've replaced the window.
     pub latest_due: bool,
+    /// The rows are of a window of older messages, as the last sync had it:
+    /// its last page and word that it reached the present may come together.
+    pub windowed: bool,
     /// Where the timeline was read as the window closed to the tray: the
     /// row at the view's top and how far into it. The next window's list
     /// goes back there as it first says where it is.
@@ -377,6 +380,7 @@ impl Timeline {
             keyed_press: iced::Point::ORIGIN,
             delete_held: false,
             latest_due: false,
+            windowed: false,
             left_at: None,
             places: Default::default(),
             selection: None,

@@ -729,9 +729,11 @@ impl App {
 
     /// Whether someone reads the open conversation: its newest message is in
     /// view, the window is in front and no screen, as Settings, is over it.
-    /// A message that comes while this is false stays unread.
+    /// A message that comes while this is false stays unread. The end of a
+    /// window of older messages isn't the newest.
     pub(crate) fn reads(&self) -> bool {
         self.timeline.at_end
+            && !self.client.state().detached
             && self.shell.focused
             && !self.lock.locked
             && !crate::call::dm::screen_over(self)

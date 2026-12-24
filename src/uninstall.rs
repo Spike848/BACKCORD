@@ -28,9 +28,9 @@ use windows_sys::Win32::{
 /// What the uninstaller starts BACKCORD with.
 pub const CLOSE: &str = "--close-installed";
 
-/// How long BACKCORD has to save, leave its call and send what Undo Send
-/// holds.
-const GRACE: Duration = Duration::from_secs(15);
+/// How long BACKCORD has to save, leave its call and send what's on its way,
+/// which quitting itself waits 30 s for.
+const GRACE: Duration = Duration::from_secs(35);
 
 /// How long Windows has to be done with a process ended by force.
 const ENDED: Duration = Duration::from_secs(3);

@@ -1779,7 +1779,9 @@ The window holds what was asked for, not every page between it and the
 present. Growing upwards past 200 messages, it lets go of its newest, but
 those on screen and 100 below them; growing downwards past 300, of its
 oldest, but 50 above the screen. Both load again, and the row being read
-stays where it is.
+stays where it is, at the window's foot too: the next page goes below the
+view, which doesn't follow it. A jump asked for while another's window is on
+its way takes its place, even to a message that's loaded.
 
 A channel scrolled up far above its newest message becomes such a window
 too (`OpenChannel::let_go_below_view`): once it holds more than 600

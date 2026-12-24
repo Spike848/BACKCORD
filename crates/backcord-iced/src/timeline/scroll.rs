@@ -74,7 +74,16 @@ pub fn measured(app: &mut App, heights: Vec<(u64, f32)>) -> Task<Message> {
 /// the space over it); at the end, none (the scrollable, anchored to the
 /// bottom, follows the end).
 pub fn reading(app: &App) -> Option<(String, f32)> {
-    if app.timeline.at_end || app.timeline.messages.is_empty() {
+    if app.timeline.at_end {
+        return None;
+    }
+    place_read(app)
+}
+
+/// As [`reading`], at the end too: a window of older messages ends where
+/// its next page goes, and what's read at its foot stays as that comes.
+pub fn place_read(app: &App) -> Option<(String, f32)> {
+    if app.timeline.messages.is_empty() {
         return None;
     }
     let (index, top) = app.timeline.anchor_row();

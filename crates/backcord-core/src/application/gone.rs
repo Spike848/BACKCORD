@@ -1,7 +1,8 @@
 //! What's open about something that goes: a dialog about a server left or a
-//! channel deleted, the thread beside once it's deleted, and what's asked or
-//! written about a message deleted meanwhile. Each closes as its subject
-//! goes, rather than stay on screen with nothing behind it.
+//! channel deleted, the thread beside once it's deleted or this account is
+//! removed from it, and what's asked or written about a message deleted
+//! meanwhile. Each closes as its subject goes, rather than stay on screen
+//! with nothing behind it.
 
 use super::*;
 
@@ -114,15 +115,54 @@ impl Application {
         }
     }
 
+    /// Whether the thread `id` names is still there but no longer this
+    /// account's to read, as a private one it was removed from.
+    fn thread_lost(&self, id: &str) -> bool {
+        #[cfg(feature = "discord")]
+        {
+            let Some((guild, thread)) = discord::parse_room(id) else {
+                return false;
+            };
+            self.discord.as_ref().is_some_and(|snapshot| {
+                snapshot
+                    .servers
+                    .iter()
+                    .filter(|server| server.id == guild)
+                    .flat_map(|server| server.threads())
+                    .any(|known| {
+                        known.id == thread
+                            && known.marks.access == backcord_discord::ready::Access::Hidden
+                    })
+            })
+        }
+        #[cfg(not(feature = "discord"))]
+        {
+            let _ = id;
+            false
+        }
+    }
+
     /// Closes what's open about those of `places` ([`Self::open_about`],
-    /// before the lists changed) that are no more.
+    /// before the lists changed) that are no more, and the thread beside
+    /// once this account can't read it.
     pub(super) fn close_gone(&mut self, places: Vec<String>) -> Vec<Effect> {
         let mut effects = vec![];
         for place in places {
             let listed = self.state.rooms.iter().any(|room| room.id == place)
                 || self.state.servers.iter().any(|server| server.id == place);
-            if !listed && !self.discord_has(&place) {
+            if listed {
+                continue;
+            }
+            if !self.discord_has(&place) {
                 effects.extend(self.close_about(&place));
+            } else if self
+                .state
+                .aside
+                .as_ref()
+                .is_some_and(|open| open.room == place)
+                && self.thread_lost(&place)
+            {
+                effects.extend(self.close_aside());
             }
         }
         // A category is in no list: only Discord's own say whether it's there.

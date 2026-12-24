@@ -558,6 +558,13 @@ fn jumping_shows_a_loaded_message_or_a_window_of_the_messages_around_it() {
         app.dispatch(Action::Earlier).is_empty(),
         "the window has its own start"
     );
+    // One that's loaded, asked for before that window came, has its own
+    // window in place of it, which would replace what's loaded.
+    assert!(matches!(
+        app.dispatch(Action::Jump("e:30".into())).as_slice(),
+        [Effect::Backend(Command::Around { item, .. })] if item == "e:30"
+    ));
+    app.dispatch(Action::Jump("e:10".into()));
     let before = app.state.messages.clone();
     show(&mut app, &["e:20", "e:30", "e:40"]);
     assert!(
@@ -697,6 +704,12 @@ fn jumping_to_a_date_shows_that_days_first_message() {
         [Effect::Backend(Command::Around { room, item })]
             if room == "dm" && *item == format!("d:{snowflake}")
     ));
+    // Until they come, a day that's loaded is asked for too.
+    assert!(matches!(
+        app.dispatch(Action::JumpToDate(1_700_000_050)).as_slice(),
+        [Effect::Backend(Command::Around { .. })]
+    ));
+    app.dispatch(Action::JumpToDate(since));
     app.apply(window("dm", chat::Direction::Around, false));
     show(&mut app, &[("d:5", 1_599_999_000), ("d:6", 1_600_000_500)]);
     assert_eq!(app.state.jump, Some(("d:6".into(), 2)));

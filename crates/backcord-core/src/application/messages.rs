@@ -1017,12 +1017,15 @@ impl Application {
             unread,
             since: None,
         });
+        // While a window is on its way, it would replace what's loaded: the
+        // messages around this one are asked for instead of it.
         if self.state.preview
-            || self
-                .state
-                .messages
-                .iter()
-                .any(|message| message.item == item)
+            || (!self.focusing
+                && self
+                    .state
+                    .messages
+                    .iter()
+                    .any(|message| message.item == item))
         {
             return self.seek();
         }
@@ -1048,9 +1051,10 @@ impl Application {
             since: Some(since),
         });
         let messages = &self.state.messages;
-        let held = messages
-            .first()
-            .is_some_and(|first| first.timestamp != 0 && first.timestamp < since)
+        let held = !self.focusing
+            && messages
+                .first()
+                .is_some_and(|first| first.timestamp != 0 && first.timestamp < since)
             && (!self.state.detached || messages.iter().any(|message| message.timestamp >= since));
         if self.state.preview || held {
             return self.seek();

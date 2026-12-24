@@ -79,7 +79,8 @@ place, a soft light passing over them
 thread beside the channel. A short history
 is held down over the composer. Earlier messages being read stay where they
 are as others come, go or change height, in the channel and in the thread
-beside it (`keep_reading`); a message just jumped to is what stays, while
+beside it (`keep_reading`), and at the foot of a window of older messages
+as its next page comes (`scroll::place_read`); a message just jumped to is what stays, while
 it's in view (`Timeline::anchor_row`). A conversation left while reading
 earlier messages opens there again for half an hour, if that message is
 among those loaded and nothing new came; else at its newest, or its "New"
