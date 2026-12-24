@@ -1338,6 +1338,36 @@ impl Chosen {
         }
     }
 
+    /// Takes a choice of device or quality made while a Matrix call connects,
+    /// and keeps it at once, as the next call reads the file again; any other
+    /// command does nothing.
+    #[cfg(any(feature = "matrix", test))]
+    pub(crate) fn choose(path: Option<&Path>, state: &mut State, command: Command) {
+        match command {
+            Command::Microphone(id) => {
+                state.microphone = Some(id.clone());
+                Self::change(path, |kept| kept.microphone = Some(id));
+            }
+            Command::Speaker(id) => {
+                state.speaker = Some(id.clone());
+                Self::change(path, |kept| kept.speaker = Some(id));
+            }
+            Command::Camera(id) => {
+                state.camera = Some(id.clone());
+                Self::change(path, |kept| kept.camera = Some(id));
+            }
+            Command::CameraQuality(quality) => {
+                state.camera_quality = quality;
+                Self::change(path, |kept| kept.camera_quality = quality);
+            }
+            Command::StreamQuality(quality) => {
+                state.quality = quality;
+                Self::change(path, |kept| kept.quality = quality);
+            }
+            _ => {}
+        }
+    }
+
     /// Changes in the file at `path` only what `set` does: the rest stays as
     /// it's there, which another window may have changed. Written whole from
     /// one window's state, a call in a chat window put the old microphone
@@ -1600,6 +1630,25 @@ mod tests {
         assert!(Chosen::read(&path).quality.cursor);
         std::fs::write(&path, b"not json").unwrap();
         assert!(Chosen::read(&path).speaker.is_none());
+    }
+
+    /// A device chosen while a Matrix call connected was used in that call
+    /// alone: the next one read the old one again.
+    #[test]
+    fn a_device_chosen_while_a_call_connects_is_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(DEVICES);
+        Chosen::change(Some(&path), |kept| {
+            kept.microphone = Some("old".into());
+            kept.speaker = Some("headset".into());
+        });
+        let mut state = State::default();
+        Chosen::refresh(Some(&path), &mut state);
+        Chosen::choose(Some(&path), &mut state, Command::Microphone("new".into()));
+        assert_eq!(state.microphone.as_deref(), Some("new"));
+        Chosen::refresh(Some(&path), &mut state);
+        assert_eq!(state.microphone.as_deref(), Some("new"), "the next call's");
+        assert_eq!(state.speaker.as_deref(), Some("headset"));
     }
 
     /// A chat window that opened before the microphone was changed called

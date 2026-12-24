@@ -737,6 +737,9 @@ impl App {
             Task::run(message::fitted(fitted), Message::Fitted),
         ]);
         crate::colour_theme::start(&mut app);
+        // App Lock: with a password, BACKCORD starts locked. Before the first
+        // sync, which may open chat windows again: they'd be told it's open.
+        let lock = crate::app_lock::shut(&mut app);
         let sync = app.sync();
         // The sign-in screen's first field takes the keys.
         let focus = if crate::signin::workspace(&app) {
@@ -747,8 +750,6 @@ impl App {
             Task::none()
         };
         let away = crate::away::watch_away();
-        // App Lock: with a password, BACKCORD starts locked.
-        let lock = crate::app_lock::shut(&mut app);
         let backdrop = crate::backdrop::start(&mut app);
         (
             app,

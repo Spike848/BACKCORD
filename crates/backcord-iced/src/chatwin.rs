@@ -286,6 +286,8 @@ struct Open {
     process: Option<(std::process::Child, std::process::ChildStdin)>,
     /// Whether it's in front, as it last said.
     focused: Arc<AtomicBool>,
+    /// Whether it's in a call, as it last said.
+    calling: Arc<AtomicBool>,
 }
 
 impl Open {
@@ -363,6 +365,35 @@ fn tell_commands() {
     }
 }
 
+/// Has Discord send this window what's written in the chat windows' servers,
+/// as they open or close and as it connects again: a large server sends its
+/// messages only to who asked, and without them a timed message sent in a
+/// chat window was never deleted.
+pub fn hear_servers(app: &mut App) {
+    if is_child() {
+        return;
+    }
+    if !app.client.state().discord_online {
+        if !WINDOWS.with_borrow(HashMap::is_empty) {
+            HEARD.set(false);
+        }
+        return;
+    }
+    if HEARD.replace(true) {
+        return;
+    }
+    let mut servers: Vec<String> = WINDOWS.with_borrow(|windows| {
+        windows
+            .keys()
+            .filter_map(|room| backcord_core::discord::parse_room(room))
+            .map(|(guild, _)| backcord_core::discord::server_id(guild))
+            .collect()
+    });
+    servers.sort_unstable();
+    servers.dedup();
+    app.client.dispatch(Action::HearServers(servers));
+}
+
 fn tell_all(line: &str) {
     WINDOWS.with_borrow_mut(|windows| {
         for open in windows.values_mut() {
@@ -401,6 +432,9 @@ pub fn signed_out(root: &Path) {
 fn close_all(root: &Path, why: &str) {
     tell_all(why);
     let windows = WINDOWS.with_borrow_mut(std::mem::take);
+    if !windows.is_empty() {
+        HEARD.set(false);
+    }
     for (child, pipe) in windows.into_values().filter_map(|open| open.process) {
         // Its pipe closed, it ends whether or not it read that. Waited for,
         // or it stays listed as a process.
@@ -453,6 +487,10 @@ struct Own {
     /// Its login ended, so it closes.
     ended: bool,
     on_top: bool,
+    /// Whether its conversation is read in front, and whether it's in a
+    /// call, as the main window was last told.
+    front: bool,
+    call: bool,
     /// The place last kept.
     place: Option<Place>,
     /// The custom plug-ins' commands, as the main window last told them.
@@ -474,6 +512,9 @@ thread_local! {
     static GUARDS: std::cell::Cell<Option<Guards>> = const { std::cell::Cell::new(None) };
     /// The custom plug-ins' commands as they were last told them.
     static COMMANDS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// Discord was told, since it last connected, of the servers of the chat
+    /// windows open now.
+    static HEARD: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
 fn from_environment() -> Option<String> {
@@ -496,6 +537,7 @@ pub fn forget_start() {
     RESTORED_ONCE.set(false);
     ACCOUNT.set(None);
     WINDOWS.with_borrow_mut(HashMap::clear);
+    HEARD.set(true);
 }
 
 /// Whether this BACKCORD is a chat window.
@@ -743,7 +785,7 @@ pub fn open(app: &mut App, room: &str) -> Task<Message> {
     }
     let preview = state.preview;
     let root = app.client.root().to_owned();
-    if let Err(error) = open_window(&root, room, preview) {
+    if let Err(error) = open_window(&root, room, preview, app.lock.locked) {
         tracing::warn!(%error, "could not open a chat window");
         app.client.app.state.notice = Some(backcord_iced_kit::i18n::t(format!(
             "Could not open the chat in a new window: {error}"
@@ -752,7 +794,8 @@ pub fn open(app: &mut App, room: &str) -> Task<Message> {
     Task::none()
 }
 
-fn open_window(root: &Path, room: &str, preview: bool) -> std::io::Result<()> {
+/// `locked` is whether App Lock shuts the main window now.
+fn open_window(root: &Path, room: &str, preview: bool, locked: bool) -> std::io::Result<()> {
     WINDOWS.with_borrow_mut(|windows| {
         windows.retain(|_, open| open.alive());
         if let Some(open) = windows.get_mut(room) {
@@ -766,11 +809,17 @@ fn open_window(root: &Path, room: &str, preview: bool) -> std::io::Result<()> {
         if GUARDS.get().is_none() {
             GUARDS.set(Some(guards));
         }
+        // With App Lock it starts locked, as any BACKCORD does, and stays so
+        // until it hears this: the password was already written here.
+        if !locked {
+            open.tell("unlock");
+        }
         let commands = backcord_core::plugins::commands();
         if !commands.is_empty() {
             open.tell(&json_line("commands", &commands));
         }
         windows.insert(room.to_owned(), open);
+        HEARD.set(false);
         update_kept(root, |kept| {
             if !kept.open.iter().any(|open| open == room) {
                 kept.open.push(room.to_owned());
@@ -829,8 +878,9 @@ fn spawn(root: &Path, room: &str, preview: bool) -> std::io::Result<Open> {
         .stdout(Stdio::piped())
         .spawn()?;
     let focused = Arc::new(AtomicBool::new(false));
+    let calling = Arc::new(AtomicBool::new(false));
     if let Some(told) = child.stdout.take() {
-        let focused = focused.clone();
+        let (focused, calling) = (focused.clone(), calling.clone());
         let heard = std::thread::Builder::new()
             .name("backcord-chatwin".into())
             .stack_size(256 * 1024)
@@ -838,8 +888,9 @@ fn spawn(root: &Path, room: &str, preview: bool) -> std::io::Result<Open> {
                 /// The windows opened, each with a number of its own.
                 static OPENED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
                 let window = OPENED.fetch_add(1, Ordering::Relaxed);
-                hear(told, &word, window, &focused);
+                hear(told, &word, window, &focused, &calling);
                 focused.store(false, Ordering::Relaxed);
+                calling.store(false, Ordering::Relaxed);
                 // What it armed and never sent mustn't take a later message.
                 std::thread::sleep(LAST_SENT);
                 disarm_timed_for(window, None);
@@ -852,6 +903,7 @@ fn spawn(root: &Path, room: &str, preview: bool) -> std::io::Result<Open> {
     Ok(Open {
         process: pipe.map(|pipe| (child, pipe)),
         focused,
+        calling,
     })
 }
 
@@ -862,6 +914,7 @@ fn spawn(root: &Path, room: &str, preview: bool) -> std::io::Result<Open> {
     Ok(Open {
         process: None,
         focused: Arc::new(AtomicBool::new(false)),
+        calling: Arc::new(AtomicBool::new(false)),
     })
 }
 
@@ -871,6 +924,8 @@ thread_local! {
     pub static TOLD: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     /// The chat windows this test's thread asked for.
     pub static SPAWNED: RefCell<Vec<(PathBuf, String, bool)>> = const { RefCell::new(Vec::new()) };
+    /// The lines this test's thread wrote the main window as a chat window.
+    pub static SAID: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Sets whether the chat window of `room` says it's in front.
@@ -883,11 +938,37 @@ pub fn set_focused(room: &str, focused: bool) {
     });
 }
 
+/// Sets whether the chat window of `room` says it's in a call.
+#[cfg(test)]
+pub fn set_calling(room: &str, calling: bool) {
+    WINDOWS.with_borrow(|windows| {
+        if let Some(open) = windows.get(room) {
+            open.calling.store(calling, Ordering::Relaxed);
+        }
+    });
+}
+
 /// What a chat window says of its focus, as a line of its output.
 fn focus_line(line: &str) -> Option<bool> {
     match line.trim() {
         "focus 1" => Some(true),
         "focus 0" => Some(false),
+        _ => None,
+    }
+}
+
+/// The line a chat window whose word is `word` says it's in a call with, or
+/// no longer is.
+fn call_line(word: &str, calling: bool) -> String {
+    format!("call {word} {}", u8::from(calling))
+}
+
+/// What a line of a chat window's output says of its call; none without its
+/// `word`, as a line of its log could hold an update back for good.
+fn called_line(word: &str, line: &str) -> Option<bool> {
+    match line.trim().strip_prefix("call ")?.strip_prefix(word)? {
+        " 1" => Some(true),
+        " 0" => Some(false),
         _ => None,
     }
 }
@@ -923,11 +1004,14 @@ fn each_line(told: impl Read, mut heard: impl FnMut(&str)) {
 }
 
 /// Follows what the chat window numbered `window` tells until it ends: its
-/// focus, and what it asks with its `word`. The rest, as its log, is let by.
-fn hear(told: impl Read, word: &str, window: u64, focused: &AtomicBool) {
+/// focus, its call, and what it asks with its `word`. The rest, as its log,
+/// is let by.
+fn hear(told: impl Read, word: &str, window: u64, focused: &AtomicBool, calling: &AtomicBool) {
     each_line(told, |line| {
         if let Some(front) = focus_line(line) {
             focused.store(front, Ordering::Relaxed);
+        } else if let Some(call) = called_line(word, line) {
+            calling.store(call, Ordering::Relaxed);
         } else if let Some(ask) = asked_line(word, line) {
             ask.run(window);
         }
@@ -959,6 +1043,16 @@ pub fn reading(room: &str) -> bool {
     })
 }
 
+/// Whether a chat window still open is in a call, which ends with this
+/// BACKCORD. One that died is in none, whatever it said last.
+pub fn calling() -> bool {
+    WINDOWS.with_borrow_mut(|windows| {
+        windows
+            .values_mut()
+            .any(|open| open.calling.load(Ordering::Relaxed) && open.alive())
+    })
+}
+
 /// Whether an alert stays untold here: all of them in a chat window, whose
 /// sounds and notifications are the main window's; in the main window, a
 /// message of a conversation read in its chat window in front.
@@ -973,6 +1067,7 @@ pub fn sync(app: &App) -> Task<Message> {
     let state = app.client.state();
     let ready = crate::signin::workspace(app) && (state.preview || state.discord_online);
     if is_child() {
+        tell_main(app);
         // Discord ended its login: signed out in the main window, or a new
         // password there. It can't connect again, and the sign-in is the
         // main window's.
@@ -1008,7 +1103,7 @@ pub fn sync(app: &App) -> Task<Message> {
     }
     let preview = state.preview;
     for room in kept.iter().take(RESTORED) {
-        if let Err(error) = open_window(&root, room, preview) {
+        if let Err(error) = open_window(&root, room, preview, app.lock.locked) {
             tracing::warn!(%error, "could not open a chat window again");
         }
     }
@@ -1025,7 +1120,19 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.client.dispatch(Action::OpenChat(room));
             app.sync()
         }
-        Event::Front if is_child() => app.open_window(),
+        Event::Front if is_child() => {
+            // It may show another conversation by now, and it's this one
+            // that was asked for. Not opened yet, it comes by itself.
+            let back = child_room().filter(|room| {
+                OWN.with_borrow(|own| own.shown)
+                    && app.client.state().selected.as_ref() != Some(room)
+            });
+            let Some(room) = back else {
+                return app.open_window();
+            };
+            app.client.dispatch(Action::OpenChat(room));
+            Task::batch([app.sync(), app.open_window()])
+        }
         Event::ParentGone if is_child() => {
             tracing::info!("the BACKCORD that opened this chat window ended");
             app.quit()
@@ -1255,16 +1362,49 @@ pub fn keeps_placement(app: &mut App) -> bool {
     true
 }
 
-/// A chat window tells the BACKCORD that opened it whether it's in front,
-/// so a message read here neither sounds nor notifies there.
-pub fn focused(focused: bool) {
-    if !is_child() || cfg!(test) || std::env::var_os(PARENT).is_none() {
+/// A chat window tells the BACKCORD that opened it, as either changes,
+/// whether its conversation is read in front, so a message read here neither
+/// sounds nor notifies there, and whether it's in a call, which an update
+/// there waits for. Locked, or with another conversation or a screen shown,
+/// nobody reads its own, and nothing else would tell of its messages.
+pub fn tell_main(app: &App) {
+    if !is_child() {
+        return;
+    }
+    let state = app.client.state();
+    let front = app.shell.focused
+        && !app.lock.locked
+        && !crate::call::dm::screen_over(app)
+        && state.selected == child_room();
+    let call = state.voice.active();
+    let (front_changed, call_changed) = OWN.with_borrow_mut(|own| {
+        (
+            std::mem::replace(&mut own.front, front) != front,
+            std::mem::replace(&mut own.call, call) != call,
+        )
+    });
+    if front_changed {
+        say(&format!("focus {}", u8::from(front)));
+    }
+    if call_changed {
+        say(&call_line(&std::env::var(PARENT).unwrap_or_default(), call));
+    }
+}
+
+/// Writes the main window a line, when one opened this chat window.
+#[cfg(not(test))]
+fn say(line: &str) {
+    if std::env::var_os(PARENT).is_none() {
         return;
     }
     let mut out = std::io::stdout().lock();
-    writeln!(out, "focus {}", u8::from(focused))
-        .and_then(|()| out.flush())
-        .ok();
+    writeln!(out, "{line}").and_then(|()| out.flush()).ok();
+}
+
+/// The tests keep what's said, and tell nobody.
+#[cfg(test)]
+fn say(line: &str) {
+    SAID.with_borrow_mut(|said| said.push(line.to_owned()));
 }
 
 /// Asks the main window to do `ask`; whether it was told.
@@ -1480,10 +1620,43 @@ mod tests {
                 channel: "5".into(),
             },
         );
-        let focused = AtomicBool::new(false);
+        let (focused, calling) = (AtomicBool::new(false), AtomicBool::new(false));
         let told = format!("INFO a log's line\n{untimed}\nfocus 1\nask nonsense\n");
-        hear(told.as_bytes(), "word", 98, &focused);
+        hear(told.as_bytes(), "word", 98, &focused, &calling);
         assert!(focused.load(Ordering::Relaxed), "the rest is let by");
+    }
+
+    /// An update waits for a chat window's call, but not for one that died
+    /// in it, nor for what its log says.
+    #[test]
+    fn a_chat_windows_call_is_heard_until_it_ends_or_the_window_does() {
+        let (focused, calling) = (AtomicBool::new(false), AtomicBool::new(false));
+        let tell = |told: String| {
+            hear(told.as_bytes(), "word", 97, &focused, &calling);
+            calling.load(Ordering::Relaxed)
+        };
+        assert!(!tell("call 1\ncall other 1\ncall word\n".into()));
+        assert!(tell(call_line("word", true) + "\n"));
+        assert!(!tell(call_line("word", false) + "\n"));
+
+        // This test's own program, which only lists its tests and ends.
+        let mut child = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .arg("--list")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("a process");
+        let pipe = child.stdin.take().expect("its input");
+        child.wait().expect("its end");
+        let died = Open {
+            process: Some((child, pipe)),
+            focused: Arc::default(),
+            calling: Arc::new(AtomicBool::new(true)),
+        };
+        WINDOWS.with_borrow_mut(|windows| windows.insert("discord:1:5".into(), died));
+        assert!(!super::calling());
+        WINDOWS.with_borrow_mut(HashMap::clear);
     }
 
     /// Both stayed in the chat window: a timed message whose window was

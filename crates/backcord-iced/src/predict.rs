@@ -464,7 +464,9 @@ pub fn follow(app: &mut App) {
             .filter(|message| message.own && message.notice.is_none())
             .map(|message| (message.item.as_str(), message.body.as_str())),
     );
-    if learned {
+    // The file is written whole: a chat window's copy, read as it opened,
+    // would take away what the main window learned since.
+    if learned && !crate::chatwin::is_child() {
         predict.save(&root);
     }
 }

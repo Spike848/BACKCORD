@@ -2522,6 +2522,9 @@ pub enum Action {
     /// A server pointed at on the rail: Discord is told to send its calls'
     /// comings and goings live, so its voice card shows who's there now.
     PeekServer(String),
+    /// The servers with a chat window open: Discord is told to send their
+    /// messages live, as the main window deletes the timed ones sent there.
+    HearServers(Vec<String>),
     /// The member list is scrolled to this row, its first in view: a big
     /// server's rows about it are asked of Discord.
     ScrollMembers(usize),
@@ -5768,6 +5771,17 @@ impl Application {
                         DiscordCommand::PeekServer { server },
                     ))]
                 }
+            }
+            Action::HearServers(mut servers) => {
+                if self.state.preview {
+                    return Vec::new();
+                }
+                // DMs are in none, and come live anyway.
+                let known = &self.state.servers;
+                servers.retain(|id| known.iter().any(|known| known.id == *id && known.discord));
+                vec![Effect::Backend(Command::Discord(
+                    DiscordCommand::HearServers { servers },
+                ))]
             }
             Action::SubmitSelect => self.submit_select(),
             Action::CloseSelect => self.close_select(),

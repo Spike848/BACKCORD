@@ -50,7 +50,7 @@ pub(crate) async fn call(
     snapshots: &watch::Sender<State>,
     remembered: Option<&Path>,
 ) -> Result<()> {
-    match joining(session, id, state, commands, snapshots).await? {
+    match joining(session, id, state, commands, snapshots, remembered).await? {
         Some((call, audio)) => {
             connected(
                 call,
@@ -88,6 +88,7 @@ async fn joining(
     state: &mut State,
     commands: &mut mpsc::UnboundedReceiver<Command>,
     snapshots: &watch::Sender<State>,
+    remembered: Option<&Path>,
 ) -> Result<Option<(Call, PlatformAudio)>> {
     let id = OwnedRoomId::try_from(id)?;
     let room = session
@@ -137,14 +138,9 @@ async fn joining(
                         state.phase = Phase::Leaving;
                         cancel.send_replace(true);
                     }
-                    // Saved once the call connects.
-                    Some(Command::Microphone(id)) => state.microphone = Some(id),
-                    Some(Command::Speaker(id)) => state.speaker = Some(id),
-                    Some(Command::Camera(id)) => state.camera = Some(id),
-                    Some(Command::CameraQuality(quality)) => state.camera_quality = quality,
-                    Some(Command::StreamQuality(quality)) => state.quality = quality,
                     Some(Command::Devices) => { let _ = devices(state); }
-                    _ => {}
+                    // A device chosen is used once the call connects.
+                    Some(command) => Chosen::choose(remembered, state, command),
                 }
                 snapshots.send_replace(state.clone());
             }

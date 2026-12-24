@@ -40,3 +40,40 @@ fn words_show_over_the_composer_and_a_click_puts_one_in() {
     let _ = app.update(Message::Write(Event::Predict("VEDIAMO".into())));
     assert_eq!(app.client.state().draft(), "CI VEDIAMO ");
 }
+
+/// Each window wrote the learned words whole, a chat window over what the
+/// main one had learned since it opened.
+#[test]
+fn a_chat_window_leaves_the_learned_words_file_to_the_main_one() {
+    use backcord_core::chat::ChatMessage;
+    use std::{sync::Arc, time::Duration};
+    let (mut app, folder) = preview();
+    app.layout.prefs.word_suggestions = Some(true);
+    let kept = folder.path().join("word_suggestions.json");
+    let write = |app: &mut crate::app::App, item: &str, body: &str| {
+        super::change(app, |state| {
+            state.messages = Arc::new(vec![Arc::new(ChatMessage {
+                id: item.into(),
+                item: item.into(),
+                body: body.into(),
+                own: true,
+                ..Default::default()
+            })]);
+        });
+        composer::replace_text(app, Writing::Draft, "zuc".into(), 3);
+    };
+    crate::chatwin::set_child(Some("riley"));
+    write(&mut app, "learned-1", "zucchine");
+    let words = predict::shown(app.ctx());
+    assert_eq!(words.first().map(String::as_str), Some("zucchine"));
+    // The file is written off the window's thread.
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!kept.exists(), "the main window's");
+    crate::chatwin::set_child(None);
+    write(&mut app, "learned-2", "zucca");
+    let written = (0..250).any(|_| {
+        std::thread::sleep(Duration::from_millis(20));
+        kept.exists()
+    });
+    assert!(written, "the main window keeps them");
+}

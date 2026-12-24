@@ -160,7 +160,9 @@ pub fn shut(app: &mut App) -> Task<Message> {
     if let Some(notifier) = &app.shell.notifier {
         notifier.clear();
     }
-    // Nobody reads the open conversation under the lock.
+    // Nobody reads the open conversation under the lock: a chat window's
+    // main one tells of its messages again.
+    crate::chatwin::tell_main(app);
     let reads = app.reads();
     app.client
         .dispatch(backcord_core::application::Action::Reading(reads));

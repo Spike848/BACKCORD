@@ -1023,6 +1023,20 @@ fn a_voice_channel_shown_tells_discord_its_server_is_on_screen() {
     )));
 }
 
+/// Only servers this account is in are asked for: a DM's chat window has none.
+#[test]
+#[cfg(feature = "discord")]
+fn the_chat_windows_servers_are_heard_live() {
+    let mut app = discord_server();
+    let servers = ["discord:10", "discord:77", "discord:@me"].map(str::to_owned);
+    let effects = app.dispatch(Action::HearServers(servers.to_vec()));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::HearServers { servers }))]
+            if *servers == ["discord:10"]
+    ));
+}
+
 /// A private channel made in a private category starts with the roles that
 /// see the category; one made in a category everyone sees, with none.
 #[test]

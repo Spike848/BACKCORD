@@ -163,6 +163,154 @@ fn app_lock_locks_and_opens_the_chat_windows_with_the_main_one() {
     chatwin::set_child(None);
 }
 
+/// With App Lock on, each chat window asked for the password again though
+/// the main window was open. One opened as BACKCORD starts locked still
+/// waits for it, and a lock right after the word shuts it.
+#[test]
+fn a_chat_window_opens_unlocked_only_beside_an_unlocked_main_one() {
+    use crate::app_lock::Event as Lock;
+    let unlocks =
+        || chatwin::TOLD.with_borrow(|told| told.iter().filter(|line| *line == "unlock").count());
+    let hash = backcord_core::security::lock_hash("open sesame").expect("a hash");
+    let folder = tempfile::tempdir_in(super::local()).expect("test folder");
+    write_json(
+        &folder,
+        "layout.json",
+        &serde_json::json!({
+            "chatwin": true,
+            "chatwin_restore": true,
+            "app_lock": true,
+            "app_lock_password_hash": hash,
+        }),
+    );
+    write_json(
+        &folder,
+        "chatwin.json",
+        &serde_json::json!({"open": ["riley"]}),
+    );
+    let mut app = start(&folder, true);
+    let _ = app.sync();
+    assert!(app.lock.locked);
+    assert_eq!(asked(), ["riley"]);
+    assert_eq!(unlocks(), 0, "the main window is locked");
+    let _ = app.update(Message::AppLock(Lock::Typed("open sesame".into())));
+    let _ = app.update(Message::AppLock(Lock::Unlock));
+    assert_eq!(unlocks(), 1, "with the main window");
+    let [(room, _), _] = channels(&app);
+    let _ = app.update(Message::ChatWin(Event::Open(room.clone())));
+    assert_eq!(asked().len(), 2);
+    assert_eq!(unlocks(), 2, "the one just opened");
+    let _ = app.update(Message::AppLock(Lock::LockNow));
+    chatwin::TOLD.with_borrow(|told| {
+        assert!(told.last().is_some_and(|line| line.starts_with("lock ")));
+    });
+
+    // The chat window's side: shut until the word comes.
+    chatwin::set_child(Some(&room));
+    let mut app = start(&folder, true);
+    assert!(app.lock.locked);
+    let _ = app.update(Message::ChatWin(Event::Unlock));
+    assert!(!app.lock.locked);
+    let _ = app.update(Message::ChatWin(Event::Lock {
+        idle: false,
+        after: crate::app_lock::AFTER_DEFAULT,
+        hash,
+    }));
+    assert!(app.lock.locked);
+    chatwin::set_child(None);
+}
+
+/// A chat window in front, but locked or showing another conversation, still
+/// hushed its own in the main window: its messages told nowhere. Asked for
+/// again, it came forward with the other one.
+#[test]
+fn a_chat_window_hushes_only_what_is_read_in_it_and_comes_back_to_its_own() {
+    use crate::composer::{self, Writing};
+    let said = || -> Vec<String> {
+        chatwin::SAID
+            .take()
+            .into_iter()
+            .filter(|line| line.starts_with("focus "))
+            .collect()
+    };
+    let (mut app, _folder) = preview();
+    let [(room, _), (other, _)] = channels(&app);
+    chatwin::set_child(Some(&room));
+    chatwin::SAID.with_borrow_mut(Vec::clear);
+    let _ = app.update(Message::ChatWin(Event::Show));
+    assert_eq!(said(), ["focus 1"]);
+    let hash = backcord_core::security::lock_hash("open sesame").expect("a hash");
+    let _ = app.update(Message::ChatWin(Event::Lock {
+        idle: false,
+        after: crate::app_lock::AFTER_DEFAULT,
+        hash,
+    }));
+    assert_eq!(said(), ["focus 0"], "locked");
+    let _ = app.update(Message::ChatWin(Event::Unlock));
+    assert_eq!(said(), ["focus 1"]);
+
+    let open = |app: &mut App, room: &str| {
+        app.client
+            .dispatch(backcord_core::application::Action::OpenChat(room.into()));
+        let _ = app.sync();
+    };
+    open(&mut app, &other);
+    assert_eq!(app.client.state().selected.as_ref(), Some(&other));
+    assert_eq!(said(), ["focus 0"], "another conversation");
+    composer::replace_text(&mut app, Writing::Draft, "for the other".into(), 13);
+    let _ = app.update(Message::ChatWin(Event::Front));
+    assert_eq!(app.client.state().selected.as_ref(), Some(&room));
+    assert_eq!(said(), ["focus 1"]);
+    // What was being written stays where it was written.
+    assert_ne!(app.client.state().draft(), "for the other");
+    assert_ne!(app.composer.draft.text(), "for the other");
+    open(&mut app, &other);
+    assert_eq!(app.client.state().draft(), "for the other");
+    assert_eq!(app.composer.draft.text(), "for the other");
+    chatwin::set_child(None);
+}
+
+/// An update that was ready ended BACKCORD, and with it a call in a chat
+/// window.
+#[test]
+fn an_update_waits_for_a_chat_windows_call() {
+    let (mut app, _folder) = preview();
+    app.layout.prefs.chatwin = Some(true);
+    let [(room, _), _] = channels(&app);
+    let _ = app.update(Message::ChatWin(Event::Open(room.clone())));
+    assert!(!crate::updates::waits_for_call(&mut app), "no call");
+    chatwin::set_calling(&room, true);
+    assert!(crate::updates::waits_for_call(&mut app));
+    let _ = app.update(Message::Nothing);
+    assert!(app.update_waits, "still in the call");
+    chatwin::set_calling(&room, false);
+    let _ = app.update(Message::Nothing);
+    assert!(!app.update_waits, "it goes on");
+
+    // The chat window's side.
+    chatwin::set_child(Some(&room));
+    chatwin::SAID.with_borrow_mut(Vec::clear);
+    let calls = || -> Vec<bool> {
+        chatwin::SAID
+            .take()
+            .iter()
+            .filter(|line| line.starts_with("call "))
+            .map(|line| line.ends_with(" 1"))
+            .collect()
+    };
+    app.client
+        .dispatch(backcord_core::application::Action::SelectRoom(
+            "lounge".into(),
+        ));
+    let _ = app.sync();
+    assert_eq!(calls(), [true]);
+    super::change(&mut app, |state| {
+        state.voice.phase = backcord_core::voice::Phase::Disconnected;
+    });
+    assert_eq!(calls(), [false]);
+    chatwin::set_child(None);
+}
+
 /// A chat window kept the passwords and Security's switches it opened with:
 /// it went on in the clear once the main window set a chat's password.
 #[test]
@@ -385,6 +533,39 @@ fn the_chat_windows_open_at_the_end_open_again_at_the_start_when_asked() {
     let kept = chatwin::read_kept(folder.path());
     assert!(kept.open.is_empty());
     assert!(kept.places.contains_key("riley"), "its place stays");
+}
+
+/// The main window deletes the timed messages sent in a chat window, but a
+/// large server on neither's screen here sent it none of them.
+#[test]
+fn a_chat_windows_server_is_heard_while_its_open() {
+    use backcord_core::chat::{Command, DiscordCommand};
+    chatwin::forget_start();
+    let (mut app, folder) = super::server::discord_server(0, |_, _| {});
+    app.layout.prefs.chatwin = Some(true);
+    let told = |app: &mut App| -> Vec<Vec<String>> {
+        let _ = app.sync();
+        std::mem::take(&mut app.client.sent)
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Discord(DiscordCommand::HearServers { servers }) => Some(servers),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(told(&mut app).is_empty(), "no chat window");
+    let _ = app.update(Message::ChatWin(Event::Open("discord:10:11".into())));
+    assert_eq!(told(&mut app), [["discord:10"]]);
+    assert!(told(&mut app).is_empty(), "once");
+    // Again as it reconnects.
+    super::change(&mut app, |state| state.discord_online = false);
+    assert!(told(&mut app).is_empty());
+    super::change(&mut app, |state| state.discord_online = true);
+    assert_eq!(told(&mut app), [["discord:10"]]);
+    // Its windows closed, it's as any other.
+    chatwin::signed_out(folder.path());
+    assert_eq!(told(&mut app), [Vec::<String>::new()]);
+    assert!(told(&mut app).is_empty());
 }
 
 #[test]

@@ -1334,6 +1334,10 @@ enum Request {
     Peek {
         guild: String,
     },
+    /// The servers with a chat window open, by their ids.
+    Hear {
+        guilds: Vec<String>,
+    },
     /// DM by User ID: a DM a bot opened, from its channel object, for the
     /// tracker to list as a CHANNEL_CREATE would.
     PutDm {
@@ -2251,6 +2255,13 @@ impl Discord {
         let _ = self.requests.send(Request::Peek {
             guild: guild.into(),
         });
+    }
+
+    /// The servers with a chat window open, in place of those given before:
+    /// Discord is asked to send their messages for as long as they are, which
+    /// a large server otherwise sends only to who has it on screen.
+    pub fn hear(&self, guilds: Vec<String>) {
+        let _ = self.requests.send(Request::Hear { guilds });
     }
 
     /// Tells Discord a server's channel is on screen, so its messages arrive

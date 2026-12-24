@@ -16,8 +16,9 @@ With the plug-in on, the main window offers:
 - Shift and a middle click there, which without Shift opens a tab.
 
 Asked for a conversation that already has a window, the main window tells
-that window to come to the front instead of opening a second. Several
-conversations each have their own.
+that window to come to the front instead of opening a second, back at that
+conversation if it shows another by then; what was being written in the other
+stays its draft. Several conversations each have their own.
 
 ## What a chat window is
 
@@ -66,6 +67,9 @@ be read isn't written over; the change waits and is tried again. The other
 window shows it within a few seconds as the account next updates, a private
 bookmark as the inbox's Bookmarks opens.
 
+Word Suggestions' words (`word_suggestions.json`) are written by the main
+window alone, whole; what a chat window learns lasts until it closes.
+
 ## The two processes
 
 The main window keeps a pipe to each chat window's standard input and reads
@@ -75,7 +79,9 @@ its standard output:
 - `lock` and `idle`, with App Lock's time without use and the password's
   salted hash after them, lock the window: at once, or if it was idle as
   long itself. `unlock` opens it, once the password was written in the main
-  window. While locked its title is only BACKCORD;
+  window. A chat window starts locked as any BACKCORD does, and hears `unlock`
+  at once when the main window is unlocked as it opens it. While locked its
+  title is only BACKCORD;
 - `secret`, with a chat, its password for Encrypted Messages and whether
   it sends encrypted as JSON, says the main window just set or removed one:
   the chat window uses it at once, in memory alone (`secret::told`), and what
@@ -99,10 +105,14 @@ its standard output:
   way (`cache::let_go`), or it would put back what Log Out deleted;
 - the input closing means the BACKCORD that opened it ended, by any path, and
   the chat window ends too;
-- the window writes `focus 1` or `focus 0` as it comes to the front or
-  leaves it. While a conversation's chat window is in front, its messages
-  neither sound nor notify in the main window (`chatwin::hushes`); calls
-  still ring;
+- the window writes `focus 1` or `focus 0` as its conversation comes to the
+  front or leaves it (`chatwin::tell_main`): locked, or with another
+  conversation or a screen such as Settings shown, it isn't in front. While
+  it is, its messages neither sound nor notify in the main window
+  (`chatwin::hushes`); calls still ring;
+- the window writes `call`, the word below and `1` or `0` as it joins a call or
+  leaves it. An update that's ready in the main window waits for that call as
+  for its own (`updates::in_call`), and not for a window that ended;
 - the window writes `ask`, a word made for it as it was started and a line of
   JSON (`chatwin::Ask`) for what only the main window does: a custom
   plug-in's command typed here (`Command`), and a timed message about to be
@@ -114,7 +124,10 @@ The custom plug-ins run, and the messages of Auto Delete and Timed Messages
 wait and go, in the main window alone; a chat window never reads or writes
 their files. A timed message sent here goes in its time with this window
 closed. What a chat window announced and hadn't sent as it ended is forgotten
-two seconds later, so no other message goes in its place. If the main window
+two seconds later, so no other message goes in its place. Discord sends a large
+server's messages only to a session that asked for them, so the main window
+asks for those of the chat windows' servers (`chatwin::hear_servers`) as one
+opens and each time it connects, whatever it shows itself. If the main window
 ends first, the chat windows end too: the messages already queued are in
 `discord-auto-delete.json` for the next start, and one sent in the moment
 between isn't deleted.
@@ -153,4 +166,5 @@ as after `ended`, and the main window alone signs out and shows the sign-in.
 `tests/chatwin.rs` goes through the menu, the keys, the windows opened again
 at the start, and a chat window's layout, title, place and what it leaves
 alone, with nothing started (`chatwin::SPAWNED` keeps what was asked for, and
-`chatwin::TOLD` the lines written to the windows).
+`chatwin::TOLD` the lines written to the windows, `chatwin::SAID` those a chat
+window writes).

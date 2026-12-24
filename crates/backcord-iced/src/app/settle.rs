@@ -266,7 +266,7 @@ impl App {
             tasks.push(super::focus::settled(true));
         }
         // An update that waited for the call to end finishes now.
-        if self.update_waits && !self.client.state().voice.active() {
+        if self.update_waits && !crate::updates::in_call(self.client.state()) {
             self.update_waits = false;
             tasks.push(crate::updates::updates_heard(self));
         }

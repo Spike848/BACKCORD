@@ -1257,6 +1257,13 @@ pub(super) fn command(
         }
         return None;
     }
+    if let Command::Discord(DiscordCommand::HearServers { servers }) = &command {
+        if let Ok(discord) = discord {
+            let guilds = servers.iter().filter_map(|id| discord::parse_server(id));
+            discord.hear(guilds.map(str::to_owned).collect());
+        }
+        return None;
+    }
     if let Command::Discord(DiscordCommand::ScrollMembers { room, first }) = &command {
         if let (Ok(discord), Some((guild, _))) = (discord, discord::parse_room(room)) {
             discord.scroll_members(guild, *first);

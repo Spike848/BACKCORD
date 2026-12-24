@@ -707,7 +707,7 @@ impl App {
     fn focus_changed(&mut self, focused: bool) {
         if std::mem::replace(&mut self.shell.focused, focused) != focused {
             self.client.dispatch(Action::WindowFocused(focused));
-            crate::chatwin::focused(focused);
+            crate::chatwin::tell_main(self);
             if !focused {
                 crate::questify::window_left(self);
             }
@@ -1470,6 +1470,8 @@ impl App {
             crate::mq10::sync(self),
             crate::mr3::sync(self),
         ];
+        // Once the windows kept are open again.
+        crate::chatwin::hear_servers(self);
         for alert in self.client.take_alerts() {
             // App Lock: while shut, only that something came, unless its
             // conversation's own window is in front and tells of it.

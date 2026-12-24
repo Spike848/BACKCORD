@@ -89,9 +89,15 @@ pub fn updates_heard(app: &mut App) -> Task<Message> {
 pub const AFTER_CALL: &str =
     "The update is ready. BACKCORD restarts to finish it when you leave the call.";
 
+/// Whether this account is in a call here or in a chat window, which ends
+/// with this BACKCORD.
+pub fn in_call(state: &backcord_core::application::AppState) -> bool {
+    state.voice.active() || crate::chatwin::calling()
+}
+
 /// Whether an update is ready and only the call going on holds it.
 pub fn held_by_call(state: &backcord_core::application::AppState) -> bool {
-    state.voice.active()
+    in_call(state)
         && desktop::desktop()
             .updates()
             .is_some_and(|updates| updates.ready())
@@ -101,7 +107,7 @@ pub fn held_by_call(state: &backcord_core::application::AppState) -> bool {
 /// which restarting would drop: said once, and finished as the call ends
 /// (`App::settle`).
 pub fn waits_for_call(app: &mut App) -> bool {
-    if !app.client.state().voice.active() {
+    if !in_call(app.client.state()) {
         return false;
     }
     if !std::mem::replace(&mut app.update_waits, true) {

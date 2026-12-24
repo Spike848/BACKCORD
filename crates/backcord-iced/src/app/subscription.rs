@@ -117,6 +117,11 @@ impl App {
                     .map(|_| Message::Updates(crate::updates::Event::Due)),
             );
         }
+        // An update waiting for a chat window's call: nothing else tells this
+        // window that it ended (`App::settle` looks).
+        if self.update_waits && !self.client.state().voice.active() {
+            subscriptions.push(iced::time::every(Duration::from_secs(2)).map(|_| Message::Nothing));
+        }
         // With the window closed to the tray, nothing shows.
         let shown = self.window_shows();
         // The Dynamic Island follows the Spotify on this PC while it's on

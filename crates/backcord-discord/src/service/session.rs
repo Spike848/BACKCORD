@@ -409,6 +409,10 @@ fn refuse(request: Request, shared: &mut Shared) {
         }
         // Pointed at again once connected.
         Request::Peek { .. } => {}
+        // The next session subscribes to them.
+        Request::Hear { guilds } => {
+            shared.lists.note_windows(guilds);
+        }
         Request::Beside { guild, thread } => {
             shared.beside = thread.map(|thread| (guild, thread));
         }
@@ -940,6 +944,7 @@ impl Session<'_> {
                 Ok(())
             }
             Request::Peek { guild } => self.shared.lists.peek(gateway, guild).await,
+            Request::Hear { guilds } => self.shared.lists.hear(gateway, guilds).await,
             Request::ScrollMembers { guild, first } => {
                 self.member_rows = Some((guild, first));
                 self.member_rows_due

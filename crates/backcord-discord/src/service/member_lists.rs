@@ -47,8 +47,13 @@ pub(super) struct MemberLists {
     live: broadcast::Sender<Live>,
     names: Arc<RwLock<Names>>,
     /// Servers with a channel on screen or pointed at, the latest last;
-    /// the last [`MOST_VIEWED`] are subscribed again after reconnecting.
+    /// the last [`MOST_VIEWED`] are subscribed again after reconnecting,
+    /// and all in `windows`.
     viewing: Vec<String>,
+    /// The servers with a chat window open (`chatwin.rs` in backcord-iced),
+    /// which stay in `viewing` whatever is opened since: this session
+    /// deletes the timed messages sent there, so it must hear them.
+    windows: Vec<String>,
     /// The servers asked this session when their busy voice channels'
     /// calls started and their statuses, with op 43, and when; the server on
     /// screen, a forum's included, which a new session asks again; none for
@@ -84,6 +89,7 @@ impl MemberLists {
             live,
             names,
             viewing: Vec::new(),
+            windows: Vec::new(),
             asked: HashMap::new(),
             on_screen: None,
             listing: None,
@@ -178,7 +184,7 @@ impl MemberLists {
     }
 
     /// Notes `guild` opened or pointed at, the latest; whether it's new.
-    /// Only the last [`MOST_VIEWED`] are kept.
+    /// Only the last [`MOST_VIEWED`] are kept, beside the chat windows'.
     fn note_viewed(&mut self, guild: &str) -> bool {
         let new = match self.viewing.iter().position(|kept| kept == guild) {
             Some(at) => {
@@ -191,9 +197,52 @@ impl MemberLists {
                 true
             }
         };
-        let over = self.viewing.len().saturating_sub(MOST_VIEWED);
-        self.viewing.drain(..over);
+        self.forget_oldest();
         new
+    }
+
+    /// Leaves the last [`MOST_VIEWED`] servers viewed, and every one with a
+    /// chat window open.
+    fn forget_oldest(&mut self) {
+        let windows = &self.windows;
+        let others = self.viewing.iter().filter(|guild| !windows.contains(guild));
+        let mut over = others.count().saturating_sub(MOST_VIEWED);
+        if over > 0 {
+            self.viewing.retain(|guild| {
+                let goes = over > 0 && !windows.contains(guild);
+                over -= usize::from(goes);
+                !goes
+            });
+        }
+    }
+
+    /// Notes the servers with a chat window open now, in place of those
+    /// before; the ones not subscribed to yet. Asked while Discord can't be
+    /// told, the next session subscribes to them.
+    pub(super) fn note_windows(&mut self, guilds: Vec<String>) -> Vec<String> {
+        let new: Vec<String> = guilds
+            .iter()
+            .filter(|guild| !self.viewing.contains(guild))
+            .cloned()
+            .collect();
+        self.viewing.extend(new.iter().cloned());
+        self.windows = guilds;
+        self.forget_oldest();
+        new
+    }
+
+    /// The servers with a chat window open changed: subscribed to as one
+    /// opened is, or a large one's messages wouldn't come.
+    pub(super) async fn hear(&mut self, gateway: &mut Gateway, guilds: Vec<String>) -> Result<()> {
+        let new: Vec<_> = self
+            .note_windows(guilds)
+            .into_iter()
+            .map(|guild| (guild, None))
+            .collect();
+        for some in new.chunks(SUBSCRIBED_AT_ONCE) {
+            gateway.subscribe_all(some).await?;
+        }
+        Ok(())
     }
 
     /// Drops what only a session had. The list on screen is kept with the
@@ -779,6 +828,27 @@ mod tests {
         assert!(lists.note_viewed("3"), "forgotten, so new again");
         assert_eq!(lists.viewing.len(), MOST_VIEWED);
         assert_eq!(lists.viewing.first().map(String::as_str), Some("41"));
+    }
+
+    /// A chat window's server left the servers subscribed again once 20
+    /// others were viewed: a timed message sent there was never deleted.
+    #[tokio::test]
+    async fn a_chat_windows_server_stays_subscribed_while_its_open() {
+        let (live, _) = broadcast::channel(8);
+        let mut lists = MemberLists::new(Vec::new(), live, Arc::default(), Presence::Online);
+        lists.note_viewed("1");
+        let windows = || vec!["1".to_owned(), "2".to_owned()];
+        assert_eq!(lists.note_windows(windows()), ["2"], "1 is already");
+        assert!(lists.note_windows(windows()).is_empty(), "nothing new");
+        for guild in 100..160 {
+            lists.note_viewed(&guild.to_string());
+        }
+        assert_eq!(lists.viewing.len(), MOST_VIEWED + 2);
+        assert_eq!(lists.viewing[..3], ["1", "2", "140"]);
+        // Closed, they're as any other.
+        assert!(lists.note_windows(Vec::new()).is_empty());
+        assert_eq!(lists.viewing.len(), MOST_VIEWED);
+        assert_eq!(lists.viewing.first().map(String::as_str), Some("140"));
     }
 
     #[tokio::test]

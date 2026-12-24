@@ -5174,6 +5174,11 @@ pub enum DiscordCommand {
     PeekServer {
         server: String,
     },
+    /// The Discord servers with a chat window open, by their ids: hear of
+    /// their messages live until others are given.
+    HearServers {
+        servers: Vec<String>,
+    },
     /// The member list beside a server's channel is scrolled to its row
     /// `first`: hear of the rows about it.
     ScrollMembers {
