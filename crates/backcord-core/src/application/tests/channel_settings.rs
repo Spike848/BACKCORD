@@ -127,6 +127,45 @@ fn a_channels_webhooks_open_closed_and_hold_back_a_changed_one_once() {
     assert_eq!(screen(&app).section, ChannelSection::Permissions);
 }
 
+/// What a notification's click asks before it closes them: a draft holds
+/// them however often it's asked, and says so.
+#[test]
+fn channel_settings_hold_what_isnt_saved_however_often_a_notification_asks() {
+    let hold = |app: &mut Application| {
+        let screen = app.state.channel_settings.as_mut().unwrap();
+        screen.hold_unsaved()
+    };
+    let mut app = managed();
+    assert!(!hold(&mut app), "nothing written");
+    input(
+        &mut app,
+        ChannelInput::Section(ChannelSection::Integrations),
+    );
+    app.apply(Event::ChannelWebhooksLoaded {
+        room: NEWS.into(),
+        result: Ok(vec![hook("1")]),
+    });
+    for done in [
+        WebhookInput::Open("1".into()),
+        WebhookInput::Name("Deploys".into()),
+    ] {
+        input(&mut app, ChannelInput::Webhook(done));
+    }
+    for _ in 0..3 {
+        assert!(hold(&mut app));
+        assert!(screen(&app).webhooks.as_ref().unwrap().error.is_some());
+    }
+
+    let mut app = managed();
+    input(&mut app, ChannelInput::Section(ChannelSection::Permissions));
+    let send = bit(permission::SEND_MESSAGES);
+    input(&mut app, ChannelInput::Set(send, OverwriteState::Neutral));
+    for asked in 1..=4 {
+        assert!(hold(&mut app));
+        assert_eq!((screen(&app).nudge, screen(&app).refused), (asked, 0));
+    }
+}
+
 #[test]
 fn channel_settings_close_on_the_third_try_with_changes() {
     let mut app = managed();

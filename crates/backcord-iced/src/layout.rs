@@ -1334,9 +1334,11 @@ pub struct Prefs {
     /// put around this account, `backcord_core::room`.
     pub room_mode: Option<bool>,
     /// Auto Delete (off unless turned on), and how long after sending, by
-    /// its place in the dialog's times (5 minutes unless chosen).
+    /// its place in the dialog's times (5 minutes unless chosen); and when
+    /// it was last turned on or off, in Unix ms: what was sent before stays.
     pub auto_delete: Option<bool>,
     pub auto_delete_after: Option<usize>,
+    pub auto_delete_since: Option<u64>,
     /// Auto-bump (off unless turned on): DISBOARD's /bump in the channel
     /// with this id, the Discord account that set it up, which it bumps as
     /// alone, and when it last bumped, in Unix ms, so a restart waits from

@@ -215,18 +215,9 @@ impl<'a> Page<'a> {
         let portable = backcord_core::portable_directory();
         let running_portable =
             portable.is_some() && portable.as_deref() == backcord_core::data_root();
-        let about = if running_portable {
-            backcord_iced_kit::i18n::tr(
-                "BACKCORD is portable: its data is in the BACKCORD-data folder beside the program, so it runs from a USB stick. Delete that folder to go back to AppData.",
-            )
-        } else if portable.is_some() {
-            backcord_iced_kit::i18n::tr("BACKCORD becomes portable from its next start.")
-        } else {
-            backcord_iced_kit::i18n::tr(
-                "Keep BACKCORD's data in a BACKCORD-data folder beside the program instead of AppData, to carry it on a USB stick. Your settings are copied there and BACKCORD restarts to use them; logins stay in Windows' credential store, so on another PC you sign in again.",
-            )
-        };
-        let make = (portable.is_none()).then(|| {
+        let usual = backcord_core::data_root().is_none_or(backcord_core::is_usual_folder);
+        let (about, offered) = portable_mode(portable.is_some(), running_portable, usual);
+        let make = offered.then(|| {
             action(
                 theme,
                 backcord_iced_kit::i18n::tr("Make Portable and Restart"),
@@ -464,8 +455,40 @@ fn size_text(bytes: u64) -> String {
     }
 }
 
+/// What Portable Mode says, and whether it offers Make Portable: with the
+/// portable folder `made` or not, BACKCORD `running` on it or not, and on a
+/// `usual` data folder or one of its own, as an account's own window is.
+fn portable_mode(made: bool, running: bool, usual: bool) -> (&'static str, bool) {
+    let about = if running {
+        backcord_iced_kit::i18n::tr(
+            "BACKCORD is portable: its data is in the BACKCORD-data folder beside the program, so it runs from a USB stick. Delete that folder to go back to AppData.",
+        )
+    } else if !usual {
+        backcord_iced_kit::i18n::tr(
+            "This window has a data folder of its own, so BACKCORD can't be made portable from here. Do it from BACKCORD's usual window.",
+        )
+    } else if made {
+        backcord_iced_kit::i18n::tr("BACKCORD becomes portable from its next start.")
+    } else {
+        backcord_iced_kit::i18n::tr(
+            "Keep BACKCORD's data in a BACKCORD-data folder beside the program instead of AppData, to carry it on a USB stick. Your settings are copied there and BACKCORD restarts to use them; logins stay in Windows' credential store, so on another PC you sign in again.",
+        )
+    };
+    (about, usual && !made)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_window_on_a_folder_of_its_own_doesnt_offer_make_portable() {
+        let offered = |made, running, usual| super::portable_mode(made, running, usual).1;
+        assert!(offered(false, false, true));
+        assert!(!offered(false, false, false), "an account's own window");
+        assert!(!offered(true, false, true) && !offered(true, true, true));
+        let about = |usual| super::portable_mode(false, false, usual).0;
+        assert_ne!(about(false), about(true), "it says why");
+    }
+
     #[test]
     fn sizes_read_as_settings_shows_them() {
         assert_eq!(super::size_text(0), "0 MB");

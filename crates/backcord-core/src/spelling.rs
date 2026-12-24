@@ -205,19 +205,26 @@ impl Speller {
             .collect()
     }
 
-    /// What `word` may have meant, the dictionaries' best first, at most
+    /// What `word` may have meant, each dictionary's best first, taken in
+    /// turn so that one language doesn't fill them all, at most
     /// [`SUGGESTIONS`].
     pub fn suggestions(&self, word: &str) -> Vec<String> {
-        let mut found = Vec::new();
+        let mut lists = Vec::new();
         for (_, dictionary) in &self.dictionaries {
             if dictionary.check(word) {
                 continue;
             }
-            let mut each = Vec::new();
+            let mut each: Vec<String> = Vec::new();
             dictionary.suggest(word, &mut each);
-            for suggestion in each {
-                if !found.contains(&suggestion) {
-                    found.push(suggestion);
+            lists.push(each);
+        }
+        let mut found = Vec::new();
+        for at in 0..SUGGESTIONS {
+            for each in &lists {
+                if let Some(suggestion) = each.get(at)
+                    && !found.contains(suggestion)
+                {
+                    found.push(suggestion.clone());
                 }
             }
         }
@@ -512,6 +519,22 @@ mod tests {
         assert_eq!(word_at(text, 11), Some(6..11));
         assert_eq!(word_at(text, 5), Some(0..5));
         assert_eq!(words("é così"), vec![3..8]);
+    }
+
+    /// The first language's suggestions filled the list, and the second's
+    /// never showed.
+    #[test]
+    fn each_languages_suggestions_show() {
+        let read = |language, dic| {
+            Speller::from_hunspell(language, AFF, dic).expect("the dictionary reads")
+        };
+        let mut speller = read(Language::English, "6\nbat\ncat\nhat\nmat\nrat\nsat\n");
+        assert_eq!(speller.suggestions("zat").len(), super::SUGGESTIONS);
+        let italian = read(Language::Italian, "1\nzata\n");
+        speller.dictionaries.extend(italian.dictionaries);
+        let found = speller.suggestions("zat");
+        assert!(found.contains(&"zata".to_owned()), "{found:?}");
+        assert_eq!(found.len(), super::SUGGESTIONS);
     }
 
     #[test]

@@ -708,10 +708,11 @@ fn filter_body(
 /// A found member as Members lists them, with their name here.
 fn listed(member: FoundMember, now: u64) -> ListedMember {
     let user = member.user;
+    let shows = |name: &String| !backcord_discord::ready::blank_name(name);
     let name = backcord_discord::local_names::held(&user.id)
         .map(str::to_owned)
-        .or(member.nick)
-        .or(user.global_name)
+        .or(member.nick.filter(shows))
+        .or(user.global_name.filter(shows))
         .unwrap_or_else(|| user.username.clone());
     let joined_by = match member.join_source {
         1 => JoinMethod::Bot,
@@ -1209,6 +1210,14 @@ mod tests {
         }
         assert!(!goes_by(&member, "elise"), "only a whole name");
         assert!(!goes_by(&member, "mod"));
+    }
+
+    #[test]
+    fn a_listed_nickname_that_draws_nothing_gives_way_to_their_name() {
+        let mut member = FoundMember::default();
+        member.user.username = "ann".into();
+        member.nick = Some("\u{3164}".into());
+        assert_eq!(listed(member, 0).person.name, "ann");
     }
 
     #[test]

@@ -2174,6 +2174,38 @@ fn solo_media_chats_kept_from_before_run_again() {
     ));
 }
 
+/// "Others' messages too" turned off stops the runs that delete them;
+/// turned on, or changed for the other plug-in, it stops nothing.
+#[test]
+#[cfg(feature = "discord")]
+fn solo_media_no_longer_for_others_stops_its_run() {
+    use crate::application::AutoPurgeInput;
+    use crate::auto_purge::AutoPurgeChat;
+    let mut app = discord_dms(vec![]);
+    let mut kept: AutoPurgeChat = serde_json::from_str(
+        r#"{"room":"discord:@me:30","user":"1","name":"Annie","mode":"media_only","every_min":60}"#,
+    )
+    .unwrap();
+    kept.running = true;
+    app.state.auto_purge.chats = vec![kept];
+    let mut others = |media_others: bool, text_others: bool| {
+        app.dispatch(Action::AutoPurge(AutoPurgeInput::Plugins {
+            media_only: true,
+            text_only: true,
+            media_others,
+            text_others,
+        }))
+    };
+    assert!(others(false, true).is_empty());
+    assert!(others(true, true).is_empty());
+    assert!(others(true, false).is_empty(), "the other plug-in's");
+    assert!(matches!(
+        others(false, false).as_slice(),
+        [Effect::Backend(Command::Discord(DiscordCommand::StopAutoPurge { room }))]
+            if room == "discord:@me:30"
+    ));
+}
+
 /// A chat another account asked for, or one kept from before accounts were
 /// told apart, never runs with this account's login; started again it's
 /// this account's, read from its first message.

@@ -2577,6 +2577,18 @@ pub fn display_name(user: &Value) -> Option<&str> {
         .or_else(|| user["username"].as_str())
 }
 
+/// A member object's server nickname, unless nothing of it shows
+/// ([`blank_name`]).
+pub fn shown_nick(member: &Value) -> Option<&str> {
+    member["nick"].as_str().filter(|nick| !blank_name(nick))
+}
+
+/// The name Discord shows for `user` in the server of their `member`
+/// object: their nickname there, else their [`display_name`].
+pub fn member_name<'a>(member: &'a Value, user: &'a Value) -> Option<&'a str> {
+    shown_nick(member).or_else(|| display_name(user))
+}
+
 /// Whether nothing of a name shows: none at all, spaces, and the characters
 /// that draw nothing, such as the Hangul filler people write an invisible
 /// name with.
@@ -3705,6 +3717,15 @@ mod tests {
         }
         assert!(!blank_name("\u{3164}Ann"));
         assert!(!blank_name("アン"));
+    }
+
+    #[test]
+    fn a_nickname_that_draws_nothing_gives_way_to_the_display_name() {
+        let user = json!({"username": "ann", "global_name": "Ann"});
+        let named = |nick: &str| json!({"nick": nick});
+        assert_eq!(member_name(&named("Annie"), &user), Some("Annie"));
+        assert_eq!(member_name(&named("\u{3164}"), &user), Some("Ann"));
+        assert_eq!(member_name(&Value::Null, &user), Some("Ann"));
     }
 
     #[test]

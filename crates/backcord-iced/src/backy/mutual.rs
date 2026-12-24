@@ -391,6 +391,12 @@ pub fn update(mutual: &mut Mutual, event: Event, cx: &mut Cx<'_>) -> Task<Messag
             member_collect::stop();
             member_profiles::stop();
         }
+        // Off, what's kept isn't read, so nothing read in would be kept.
+        Event::Import | Event::Imported(Some(_))
+            if !cx.layout.prefs.mutual_scanner.unwrap_or(false) =>
+        {
+            mutual.note = Some(tr("Turn it on to use this.").to_owned());
+        }
         Event::Import => {
             return Task::perform(
                 async {
@@ -933,7 +939,10 @@ fn runs<'a>(mutual: &'a Mutual, cx: Ctx<'a>) -> Element<'a, Message> {
         ),
     ]
     .spacing(10);
-    if found.is_empty() {
+    let on = cx.layout.prefs.mutual_scanner.unwrap_or(false);
+    if mutual.runs.is_empty() && !on {
+        list = list.push(kit::off(cx.look, Icon::History));
+    } else if found.is_empty() {
         list = list.push(kit::empty(
             cx.look,
             Icon::History,
@@ -993,12 +1002,16 @@ fn cache<'a>(mutual: &'a Mutual, cx: Ctx<'a>) -> Element<'a, Message> {
     ]
     .spacing(10);
     if mutual.cache.is_empty() {
-        list = list.push(kit::empty(
-            cx.look,
-            Icon::User,
-            tr("No profiles yet"),
-            tr("Open a profile, or press Load profile on a match: what it says shows here."),
-        ));
+        list = list.push(if cx.layout.prefs.mutual_scanner.unwrap_or(false) {
+            kit::empty(
+                cx.look,
+                Icon::User,
+                tr("No profiles yet"),
+                tr("Open a profile, or press Load profile on a match: what it says shows here."),
+            )
+        } else {
+            kit::off(cx.look, Icon::User)
+        });
     }
     for cached in &mutual.cache {
         list = list.push(kit::card(

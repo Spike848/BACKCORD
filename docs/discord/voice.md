@@ -400,6 +400,13 @@ screen captured all along, and asks again for each stream it watches
 stream cut off while the gateway is away waits for it too, and is the only
 one asked for again when the session resumes.
 
+A new session's READY doesn't say who is in voice; READY_SUPPLEMENTAL, right
+after, does. From the drop until then (`Snapshot::voice_unknown`) the voice
+automations, Follow, waiting for a spot, Voice Watch, Voice Alerts and Anti
+Mod do nothing with the empty lists, and then compare with who was there
+before: only those who came or went meanwhile count. A bot gets no
+READY_SUPPLEMENTAL, so its lists count from READY.
+
 ### Playing what others say
 
 Received audio waits in a jitter buffer per speaker (`Speaker` in

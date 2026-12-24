@@ -167,6 +167,20 @@ pub fn network(layout: &Value) -> (Option<String>, Option<String>) {
     (proxy, dns)
 }
 
+/// Whether `layout` has Image Metadata and Anonymous File Names on.
+fn file_privacy(layout: &Value) -> (bool, bool) {
+    let on = |key: &str| layout[key].as_bool().unwrap_or(false);
+    (on("strip_metadata"), on("anonymous_names"))
+}
+
+/// Turns Image Metadata and Anonymous File Names on as `layout` has them,
+/// for the files sent without the window, which does it for its own.
+pub fn keep_files_private(layout: &Value) {
+    let (strip, anonymous) = file_privacy(layout);
+    crate::security::set_strip_metadata(strip);
+    crate::security::set_anonymous_names(anonymous);
+}
+
 /// Connects as `layout` says before anything else does, without a window to
 /// ask: through VLESS Tunnel's Xray or the proxy when either is on, and an
 /// error, never straight, when that one can't be used. `--connect-directly`
@@ -223,6 +237,13 @@ mod tests {
             let refused = connect(folder.path(), &layout).expect_err("refused");
             assert!(refused.contains("--connect-directly"), "{refused}");
         }
+    }
+
+    #[test]
+    fn files_sent_without_the_window_follow_its_privacy_settings() {
+        assert_eq!(file_privacy(&Value::Null), (false, false));
+        let layout = serde_json::json!({"strip_metadata": true, "anonymous_names": true});
+        assert_eq!(file_privacy(&layout), (true, true));
     }
 
     #[test]

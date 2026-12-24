@@ -586,8 +586,17 @@ pub fn sessions() -> Vec<Session> {
     with(|lab| lab.sessions.clone())
 }
 
+#[cfg(feature = "test-fixtures")]
+thread_local! {
+    /// This thread changed the lab: a test that leaves its account doesn't
+    /// drop the lab of another going on beside it.
+    static CHANGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Something done to the lab from the window.
 pub fn change(act: impl FnOnce(&mut Lab) -> bool) -> bool {
+    #[cfg(feature = "test-fixtures")]
+    CHANGED.set(true);
     let changed_it = with(act);
     if changed_it {
         changed();
@@ -771,11 +780,15 @@ pub fn flush() {
 pub(crate) fn leave_account() {
     {
         let mut store = STORE.lock().unwrap_or_else(PoisonError::into_inner);
-        // Not read from disk yet, it's no account's.
-        let Some(mut left) = store.take_if(|store| store.owner.is_some()) else {
-            return;
-        };
-        left.finish();
+        #[cfg(feature = "test-fixtures")]
+        let ours = CHANGED.get();
+        #[cfg(not(feature = "test-fixtures"))]
+        let ours = true;
+        // One not read from disk yet is dropped unwritten: left here, it
+        // would go into the next account's as that one is read.
+        if let Some(mut left) = store.take_if(|store| store.owner.is_some() || ours) {
+            left.finish();
+        }
     }
     *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = None;
     *LAST.lock().unwrap_or_else(PoisonError::into_inner) = None;
@@ -1048,6 +1061,14 @@ mod tests {
             style: None,
             color: None,
         }
+    }
+
+    #[test]
+    fn a_lab_never_read_goes_with_its_account() {
+        let followed = || people().iter().any(|person| person.id == "970041");
+        change(|lab| lab.follow(person("970041", true)));
+        leave_account();
+        assert!(!followed(), "not the next account's");
     }
 
     #[test]

@@ -588,6 +588,58 @@ fn a_reply_keeps_its_original_through_an_update_that_leaves_it_out() {
 }
 
 #[test]
+fn a_reply_stops_quoting_an_original_deleted_meanwhile() {
+    use backcord_discord::message::Reply;
+    let quoting = |id: &str, original: &str| Message {
+        reply: Some(Reply::Message {
+            id: original.into(),
+            author_id: "2".into(),
+            author: "ann".into(),
+            content: "secret".into(),
+        }),
+        ..message(id, None)
+    };
+    let deleted = |id: &str| Live::Deleted {
+        channel: "11".into(),
+        id: id.into(),
+    };
+    let reply = |open: &OpenChannel, order: u64| open.shown.messages[&order].reply.clone();
+    crate::extras::test_message_logger(false);
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.loaded(
+        Load::Latest,
+        shown(vec![
+            message("4", None),
+            quoting("5", "4"),
+            quoting("6", "3"),
+        ]),
+    );
+    assert!(open.live(&deleted("4")));
+    assert_eq!(reply(&open, 5), Some(Reply::Deleted));
+    assert_eq!(reply(&open, 6), quoting("6", "3").reply, "another's stays");
+    // One too old to be loaded goes from its quotes as well.
+    assert!(open.live(&deleted("3")));
+    assert_eq!(reply(&open, 6), Some(Reply::Deleted));
+
+    // What Message Logger keeps stays quoted, loaded or not.
+    crate::extras::test_message_logger(true);
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.loaded(
+        Load::Latest,
+        shown(vec![
+            message("4", None),
+            quoting("5", "4"),
+            quoting("6", "3"),
+        ]),
+    );
+    open.live(&deleted("4"));
+    open.live(&deleted("3"));
+    assert_eq!(reply(&open, 5), quoting("5", "4").reply);
+    assert_eq!(reply(&open, 6), quoting("6", "3").reply);
+    crate::extras::test_message_logger(false);
+}
+
+#[test]
 fn a_reply_on_screen_looks_its_original_up_once() {
     use backcord_discord::message::Reply;
     let unknown = |id: &str, original: &str| Message {

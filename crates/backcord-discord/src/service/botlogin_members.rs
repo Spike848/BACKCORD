@@ -303,10 +303,7 @@ pub(super) fn rows(
                 .cloned()
                 .unwrap_or_else(|| "online".to_owned())
         };
-        let name = member["nick"]
-            .as_str()
-            .or_else(|| member["user"]["global_name"].as_str())
-            .or_else(|| member["user"]["username"].as_str())
+        let name = crate::ready::member_name(member, &member["user"])
             .unwrap_or_default()
             .to_lowercase();
         groups.entry(group).or_default().push((name, member));

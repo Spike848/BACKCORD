@@ -14,9 +14,16 @@ use tokio::{
 };
 
 use super::{
-    ClientState, Live, Request, Snapshot, Status, VoiceMap, client_state, live::live_events,
-    member_lists::MemberLists, member_search::MemberSearches, now_ms, publisher::Publisher,
-    read_acks::ReadAcks, server, stream_openings::StreamOpenings, tracker::Tracker,
+    ClientState, Live, Request, Snapshot, Status, VoiceMap, client_state,
+    live::live_events,
+    member_lists::MemberLists,
+    member_search::MemberSearches,
+    now_ms,
+    publisher::Publisher,
+    read_acks::{ReadAcks, UnsentReads},
+    server,
+    stream_openings::StreamOpenings,
+    tracker::Tracker,
     voice_join::VoiceJoin,
 };
 use crate::{
@@ -64,6 +71,8 @@ pub(super) struct Shared {
     /// snapshot's servers: from the cache at first, then from the session
     /// that ended. A session takes it at READY.
     pub(super) kept: Option<ClientState>,
+    /// The reads made while disconnected that Discord hasn't taken.
+    pub(super) unsent_reads: UnsentReads,
     /// The cache's asks for the connected session's, as it saves.
     pub(super) asked: mpsc::UnboundedReceiver<oneshot::Sender<ClientState>>,
     /// Takes the session's as every handle is dropped, for the last save.
@@ -205,6 +214,7 @@ pub(super) async fn run(
                 let snapshot = Arc::make_mut(snapshot);
                 snapshot.status = Status::Offline(reason);
                 snapshot.voice = VoiceMap::default();
+                snapshot.voice_unknown = true;
             });
             // Keep answering until BACKCORD drops the handles.
             while let Some(request) = requests.recv().await {
@@ -241,6 +251,7 @@ pub(super) async fn run(
             let snapshot = Arc::make_mut(snapshot);
             snapshot.status = Status::Offline(status);
             snapshot.voice = VoiceMap::default();
+            snapshot.voice_unknown = true;
         });
         crate::mq5_stats::tries_after(wait);
         let wait = tokio::time::sleep(wait);
@@ -364,6 +375,7 @@ fn refuse(request: Request, shared: &mut Shared) {
             mentions,
             sync: true,
         } => {
+            shared.unsent_reads.forget(&channel);
             let api = shared.api.clone();
             tokio::spawn(async move {
                 let last = last.to_string();
@@ -372,7 +384,8 @@ fn refuse(request: Request, shared: &mut Shared) {
                 }
             });
         }
-        // Read in what's kept, which the next session starts from.
+        // Read in what's kept, which the next session starts from; it tells
+        // Discord too, if Discord can't be told now.
         Request::MarkRead {
             guild,
             channel,
@@ -383,9 +396,12 @@ fn refuse(request: Request, shared: &mut Shared) {
                 .as_mut()
                 .and_then(|kept| kept.unreads.mark_read(&guild, &channel));
             if let Some(message) = read.filter(|_| sync) {
-                let api = shared.api.clone();
+                let (api, unsent) = (shared.api.clone(), shared.unsent_reads.clone());
+                if let Some(account) = &shared.snapshots.borrow().user_id {
+                    unsent.hold(account, &guild, &channel, &message);
+                }
                 tokio::spawn(async move {
-                    if let Err(error) = api.ack(&channel, &message).await {
+                    if let Err(error) = unsent.send(&api, &channel, &message).await {
                         tracing::warn!(%error, "could not mark a Discord channel read");
                     }
                 });
@@ -523,6 +539,14 @@ async fn connected_session(
     if let Err(error) = session.connect().await {
         session.shared.kept = Some(session.tracker.take_kept());
         return Ended::Failed(error);
+    }
+    let unsent = session.shared.unsent_reads.take(&session.tracker.me);
+    for (guild, channel, message) in unsent {
+        // One read further on another device meanwhile stays there.
+        let last = session.tracker.unreads.last_read(&guild, &channel);
+        if message.parse().is_ok_and(|read: u64| read >= last) {
+            session.acks.read(channel, message);
+        }
     }
     session.run(requests).await
 }
@@ -1369,11 +1393,7 @@ impl Session<'_> {
                     guild: data["guild_id"].as_str().map(str::to_owned),
                     channel: data["channel_id"].as_str().unwrap_or_default().to_owned(),
                     user: data["user_id"].as_str().unwrap_or_default().to_owned(),
-                    name: member["nick"]
-                        .as_str()
-                        .or_else(|| member["user"]["global_name"].as_str())
-                        .or_else(|| member["user"]["username"].as_str())
-                        .map(str::to_owned),
+                    name: ready::member_name(member, &member["user"]).map(str::to_owned),
                     emoji: key,
                 });
             }
@@ -1879,6 +1899,7 @@ mod tests {
             viewing: None,
             beside: None,
             kept: None,
+            unsent_reads: UnsentReads::default(),
             asked: mpsc::unbounded_channel().1,
             last: None,
         };
@@ -1936,6 +1957,122 @@ mod tests {
         session.abort();
     }
 
+    /// The first line of the next request that comes to `http`, and its
+    /// connection.
+    async fn asked(http: &TcpListener) -> (TcpStream, String) {
+        let (mut socket, _) = timeout(WAIT, http.accept()).await.unwrap().unwrap();
+        let mut read = vec![];
+        while !read.windows(4).any(|end| end == b"\r\n\r\n") {
+            let mut chunk = [0; 4096];
+            let got = timeout(WAIT, socket.read(&mut chunk))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(got > 0, "the request was cut short");
+            read.extend_from_slice(&chunk[..got]);
+        }
+        let read = String::from_utf8_lossy(&read);
+        (socket, read.lines().next().unwrap_or_default().to_owned())
+    }
+
+    /// A channel read with the network gone was acknowledged once, in vain,
+    /// and stayed unread on the account's other devices.
+    #[tokio::test]
+    async fn a_read_made_offline_goes_once_connected() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let presence = json!({"status": "online", "since": 0, "activities": [], "afk": false});
+        let ready = json!({
+            "session_id": "mine",
+            "user": {"id": "7", "username": "me"},
+            "guilds": [{
+                "id": "10", "properties": {"name": "Test"},
+                "roles": [{"id": "10", "name": "@everyone", "permissions": "1024"}],
+                "channels": [
+                    {"id": "11", "name": "general", "type": 0, "last_message_id": "900"},
+                    {"id": "12", "name": "other", "type": 0, "last_message_id": "900"},
+                ],
+            }],
+            "read_state": {"entries": [
+                {"id": "11", "last_message_id": "500", "mention_count": 0},
+                {"id": "12", "last_message_id": "900", "mention_count": 0},
+            ]},
+        });
+        let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut api = Api::anonymous().unwrap();
+        api.base = format!("http://{}", http.local_addr().unwrap());
+        let (live, _) = broadcast::channel(16);
+        let names = Arc::new(RwLock::new(Names::default()));
+        let (_game, activity) = watch::channel(None);
+        let (_music, music) = watch::channel(None);
+        let mut shared = Shared {
+            snapshots: watch::channel(Arc::new(Snapshot {
+                user_id: Some("7".into()),
+                ..Default::default()
+            }))
+            .0,
+            live: live.clone(),
+            names: names.clone(),
+            notes: super::super::Notes::default(),
+            api: Arc::new(api),
+            lists: MemberLists::new(vec![], live, names, Presence::Online),
+            presence: presence.clone(),
+            activity,
+            game_running: watch::channel(false).1,
+            show_game: watch::channel(true).0,
+            music,
+            spotify: watch::channel(Accounts::default()).0,
+            inactive: None,
+            viewing: None,
+            beside: None,
+            kept: Some(ClientState {
+                unreads: crate::unread::Unreads::from_ready(&ready),
+                ..Default::default()
+            }),
+            unsent_reads: UnsentReads::default(),
+            asked: mpsc::unbounded_channel().1,
+            last: None,
+        };
+        // Read further on another device than it was here.
+        shared.unsent_reads.hold("7", "10", "12", "600");
+        let read = Request::MarkRead {
+            guild: "10".into(),
+            channel: "11".into(),
+            sync: true,
+        };
+        refuse(read, &mut shared);
+        // The network drops it without an answer.
+        let (lost, line) = asked(&http).await;
+        assert!(line.starts_with("POST /channels/11/messages/900/ack "));
+        drop(lost);
+
+        let (connected, _peer) = tokio::join!(Gateway::connect_at(&url, presence), async {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut peer = accept_async(stream).await.unwrap();
+            let hello = json!({"op": 10, "d": {"heartbeat_interval": 45_000}});
+            peer.send(Message::text(hello.to_string())).await.unwrap();
+            // The identify.
+            peer.next().await.unwrap().unwrap();
+            dispatch(&mut peer, 1, "READY", ready).await;
+            peer
+        });
+        let (gateway, ready) = connected.unwrap();
+        let (_requests, mut received) = mpsc::unbounded_channel();
+        let session = tokio::spawn(async move {
+            connected_session(gateway, ready, &mut received, &mut shared).await;
+        });
+        // Alone, not in bulk with channel 12's older one.
+        loop {
+            let (_socket, line) = asked(&http).await;
+            assert!(!line.contains("ack-bulk"), "{line}");
+            if line.starts_with("POST /channels/11/messages/900/ack ") {
+                break;
+            }
+        }
+
+        session.abort();
+    }
+
     /// Over sockets, from READY's links and the song to what Discord hears.
     #[tokio::test]
     async fn the_song_joins_the_presence_and_the_links_follow_discord() {
@@ -1988,6 +2125,7 @@ mod tests {
             viewing: None,
             beside: None,
             kept: None,
+            unsent_reads: UnsentReads::default(),
             asked: mpsc::unbounded_channel().1,
             last: None,
         };

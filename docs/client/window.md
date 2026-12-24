@@ -255,7 +255,9 @@ own, which a stream hands to the event loop as messages; nothing polls.
   and a notification shows, as Settings › Notifications allows. A click on the
   notification or the in-app card opens its conversation, closing Settings
   and a server's or a channel's unless they hold changes, and brings the
-  window back. A message's notification has a Reply field (Windows' toast,
+  window back. Those that do stay over the conversation, however many are
+  clicked, and show it: the bar shakes, or the page says there are unsaved
+  changes (`hold_unsaved`). A message's notification has a Reply field (Windows' toast,
   and KDE's inline reply where the notification service offers it) whose
   words go to that conversation without opening it
   (`Action::ReplyFromNotification`): made as the composer makes a message

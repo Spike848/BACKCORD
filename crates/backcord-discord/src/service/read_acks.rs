@@ -19,6 +19,8 @@ const ACK_DELAY: Duration = Duration::from_secs(1);
 const ACK_TRIES: u32 = 5;
 const ACK_RETRY: Duration = Duration::from_secs(2);
 const ACK_GAP: Duration = Duration::from_millis(300);
+/// The most channels whose reads [`UnsentReads`] keeps.
+const UNSENT: usize = 1000;
 
 /// The reads acknowledged on their own whose request hasn't ended, by
 /// channel: a newer read, or a mark-unread, takes its channel's out, so an
@@ -137,6 +139,73 @@ impl ReadAcks {
     }
 }
 
+/// The reads made while disconnected that Discord hasn't answered yet, for
+/// the next session to acknowledge: the network is often gone then too.
+#[derive(Clone, Default)]
+pub(super) struct UnsentReads(Arc<Mutex<Unsent>>);
+
+#[derive(Default)]
+struct Unsent {
+    /// Whose reads they are: they never go with another account's login.
+    account: String,
+    /// The server and the newest message read, by channel.
+    reads: HashMap<String, (String, String)>,
+}
+
+impl UnsentReads {
+    pub(super) fn hold(&self, account: &str, guild: &str, channel: &str, message: &str) {
+        let mut unsent = lock(&self.0);
+        if unsent.account != account {
+            account.clone_into(&mut unsent.account);
+            unsent.reads.clear();
+        }
+        if unsent.reads.len() < UNSENT || unsent.reads.contains_key(channel) {
+            unsent
+                .reads
+                .insert(channel.to_owned(), (guild.to_owned(), message.to_owned()));
+        }
+    }
+
+    /// Drops `channel`'s, as one marked unread since.
+    pub(super) fn forget(&self, channel: &str) {
+        lock(&self.0).reads.remove(channel);
+    }
+
+    /// Takes them all, by server, channel and message; none of another
+    /// account's.
+    pub(super) fn take(&self, account: &str) -> Vec<(String, String, String)> {
+        let unsent = std::mem::take(&mut *lock(&self.0));
+        if unsent.account != account {
+            return vec![];
+        }
+        unsent
+            .reads
+            .into_iter()
+            .map(|(channel, (guild, message))| (guild, channel, message))
+            .collect()
+    }
+
+    /// Acknowledges `message` in `channel` now, and holds it no longer
+    /// once Discord answered, even with a refusal, which stands.
+    pub(super) async fn send(&self, api: &Api, channel: &str, message: &str) -> anyhow::Result<()> {
+        let sent = api.ack(channel, message).await;
+        let unanswered = sent
+            .as_ref()
+            .is_err_and(|error| error.downcast_ref::<reqwest::Error>().is_some());
+        if !unanswered {
+            let mut unsent = lock(&self.0);
+            if unsent
+                .reads
+                .get(channel)
+                .is_some_and(|(_, held)| held == message)
+            {
+                unsent.reads.remove(channel);
+            }
+        }
+        sent
+    }
+}
+
 /// Acknowledges `message` in `channel`, once more after `wait` when the
 /// network failed, unless the channel's was taken out of [`ALONE`] meanwhile.
 async fn ack_alone(api: &Api, channel: &str, message: &str, wait: Duration) -> anyhow::Result<()> {
@@ -224,6 +293,35 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(asked.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test]
+    async fn a_read_is_held_until_discord_answers() {
+        let (api, _) = flaky().await;
+        let unsent = UnsentReads::default();
+        unsent.hold("7", "10", "11", "5");
+        assert!(unsent.send(&api, "11", "5").await.is_err());
+        let held = ("10".to_owned(), "11".to_owned(), "5".to_owned());
+        assert_eq!(unsent.take("7"), [held]);
+        unsent.hold("7", "10", "11", "5");
+        unsent.send(&api, "11", "5").await.unwrap();
+        assert!(unsent.take("7").is_empty());
+    }
+
+    #[test]
+    fn held_reads_are_one_accounts_and_capped() {
+        let unsent = UnsentReads::default();
+        unsent.hold("7", "10", "11", "5");
+        assert!(unsent.take("8").is_empty(), "another account");
+        assert!(unsent.take("7").is_empty(), "dropped by then");
+        unsent.hold("7", "10", "11", "5");
+        unsent.hold("8", "10", "12", "6");
+        unsent.forget("12");
+        assert!(unsent.take("8").is_empty(), "marked unread since");
+        for channel in 0..=UNSENT {
+            unsent.hold("7", "10", &channel.to_string(), "5");
+        }
+        assert_eq!(unsent.take("7").len(), UNSENT);
     }
 
     #[tokio::test]

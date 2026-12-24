@@ -225,11 +225,7 @@ pub fn users(answer: &Value) -> Vec<EventUser> {
     rows.into_iter()
         .filter_map(|(user, member)| {
             let id = user["id"].as_str()?;
-            let name = member["nick"]
-                .as_str()
-                .or_else(|| user["global_name"].as_str())
-                .or_else(|| user["username"].as_str())
-                .unwrap_or("Discord user");
+            let name = crate::ready::member_name(member, user).unwrap_or("Discord user");
             Some(EventUser {
                 id: id.to_owned(),
                 name: name.to_owned(),
@@ -456,9 +452,10 @@ mod tests {
         let wrapped = json!({"users": [
             {"id": "5", "username": "ann", "global_name": "Ann", "avatar": null, "guild_member": {"nick": "Annie"}},
             {"id": "6", "username": "bob"},
+            {"id": "8", "username": "dee", "guild_member": {"nick": "\u{3164}"}},
         ]});
         let names: Vec<_> = users(&wrapped).into_iter().map(|user| user.name).collect();
-        assert_eq!(names, ["Annie", "bob"]);
+        assert_eq!(names, ["Annie", "bob", "dee"], "a blank nickname gives way");
         let rows = json!([{"guild_scheduled_event_id": "1", "user": {"id": "7", "username": "cy"}, "member": null}]);
         assert_eq!(users(&rows)[0].name, "cy");
     }

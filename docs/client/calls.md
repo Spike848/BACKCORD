@@ -860,7 +860,8 @@ Users (Always, Only While Speaking), its corner of the screen, its
 opacity, and Show text chat notifications. Kept under `overlay`. A message's
 notification shows there only where the desktop's would: Focus Mode, Stream
 Proof's Hold Back Notifications, Quiet Hours, No DM While Streaming and App
-Lock hold it back too, and it comes translated as the desktop's.
+Lock hold it back too, and it comes translated as the desktop's. One of
+Questify's shows only with its notification on, not with its sound alone.
 
 With it on, the overlay opens as a call starts and closes as it ends. It
 lists who is in the call, a ring round whoever speaks, mute and deafen

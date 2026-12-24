@@ -74,7 +74,9 @@ even with ten waiting, so the core says why they can't go, and not where
 files never go, the preview or a channel not to write in, which take the
 text), or dropped on the
 window (winit's drops on X11 and Windows, the root crate's `drop.rs` on
-Wayland, whose data device winit doesn't take). Files over the thread
+Wayland, whose data device winit doesn't take). The dialog's files wait in
+the room it was opened in, though another shows by the time it closes: a
+notice then says where. Files over the thread
 beside below its head go to the thread instead (`uploads.rs`'s
 `over_aside`): on Wayland the desktop says where the drag is; on X11 and
 Windows, where winit says nothing of where, the root crate's
@@ -384,7 +386,7 @@ speller changes (`field::Spelling`'s generation and a hash of the text).
 
 A right click puts the caret where it was (unless it's in the selection),
 and the field's menu starts, for a misspelled word under the caret, with up
-to five suggestions, which replace it, and Add to Dictionary; a word added
+to five suggestions, each language's in turn, which replace it, and Add to Dictionary; a word added
 offers Remove from Dictionary. Then come Cut, Copy, Paste, Paste as Plain
 Text and Select All, and at the end Discord's Spellcheck checkbox and its
 Languages submenu (English, Italian), which Settings › Messages also has.

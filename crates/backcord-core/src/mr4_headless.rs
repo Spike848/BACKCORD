@@ -121,6 +121,7 @@ pub fn run(runtime: Arc<BackgroundRuntime>, root: PathBuf, asked: &Asked) -> any
     if let Err(why) = mr4_prefs::connect(&root, &layout) {
         bail!(why);
     }
+    mr4_prefs::keep_files_private(&layout);
     if !crate::chat::can_restore(&root) {
         bail!("no saved session: sign in once in BACKCORD's window on this account");
     }

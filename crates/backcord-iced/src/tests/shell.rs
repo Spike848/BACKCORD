@@ -340,6 +340,41 @@ fn a_notification_click_closes_the_servers_and_the_channels_settings() {
     }
 }
 
+/// Each click on a notification counted as a try at leaving, and the third
+/// closed the settings without what was written in them.
+#[test]
+fn notification_clicks_never_drop_a_servers_unsaved_settings() {
+    use backcord_core::{
+        application::{Action, SettingsText},
+        backcord_discord::ready::permission,
+        chat::{ServerProfile, ServerSettingsPage, SettingsSection},
+    };
+    let general = "discord:10:11";
+    let (mut app, _folder) = super::server::discord_server(permission::MANAGE_GUILD, |_, _| {});
+    app.client
+        .dispatch(Action::OpenServerSettings("discord:10".into()));
+    super::server::load(
+        &mut app,
+        SettingsSection::Profile,
+        ServerSettingsPage::Profile(ServerProfile {
+            name: "Test".into(),
+            ..Default::default()
+        }),
+    );
+    app.client.dispatch(Action::WriteServerSetting {
+        field: SettingsText::Description,
+        text: "Draft".into(),
+    });
+    for click in 1..=4 {
+        heard(&mut app, Heard::Opened(general.into()));
+        let state = app.client.state();
+        assert_eq!(state.selected.as_deref(), Some(general), "open beneath");
+        let settings = state.server_settings.as_ref().expect("still open");
+        assert!(settings.changed(), "the draft is kept");
+        assert_eq!((settings.nudge, settings.refused), (click, 0));
+    }
+}
+
 #[test]
 fn the_release_notification_opens_about() {
     let (mut app, _folder) = preview();

@@ -322,6 +322,21 @@ impl Application {
         vec![]
     }
 
+    /// Whether Discord has yet to say who is in voice, as while its
+    /// connection comes back: someone the lists miss hasn't left.
+    pub(super) fn voice_unknown(&self) -> bool {
+        #[cfg(feature = "discord")]
+        {
+            self.discord
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.voice_unknown)
+        }
+        #[cfg(not(feature = "discord"))]
+        {
+            false
+        }
+    }
+
     /// The spot waited for: once its channel has room, a notification with
     /// its sound tells of it, and the channel is joined if asked. Waiting
     /// stops then, or as the channel goes, or as this account joins it
@@ -341,7 +356,7 @@ impl Application {
             self.state.spot_wait = None;
             return vec![];
         };
-        if state.voice_full(&room.id) || (wait.join && state.voice_busy()) {
+        if self.voice_unknown() || state.voice_full(&room.id) || (wait.join && state.voice_busy()) {
             return vec![];
         }
         let alert = Effect::Notify(chat::Alert {
@@ -725,6 +740,10 @@ impl Application {
     /// move. Only Discord servers' channels this account may join, which
     /// are those of servers it shares with them.
     pub(super) fn follow_into_voice(&mut self) -> Vec<Effect> {
+        // Where they were last seen stands until Discord says otherwise.
+        if self.voice_unknown() {
+            return vec![];
+        }
         let Some(user) = self.state.following.as_deref() else {
             return vec![];
         };

@@ -174,8 +174,10 @@ impl<M> Widget<M, Theme, Renderer> for ColourPad<'_, M> {
                 }
             }
             iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                // Past the edge of a list it's in too, where a scrollable
+                // lifts the pointer.
                 if let Some(part) = state.held
-                    && let Some(position) = cursor.position()
+                    && let Some(position) = cursor.land().position()
                 {
                     state.at = Some(self.at(part, bounds, position));
                     state.owed = true;
@@ -190,7 +192,9 @@ impl<M> Widget<M, Theme, Renderer> for ColourPad<'_, M> {
                     shell.publish((self.chosen)(at));
                 }
             }
-            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+            // The window losing the focus too: the release may go to another.
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            | iced::Event::Window(iced::window::Event::Unfocused) => {
                 state.held = None;
                 if let Some(at) = state.at.take()
                     && std::mem::take(&mut state.owed)
@@ -312,6 +316,43 @@ mod colour_tests {
         }
         assert_eq!(rgb_hsv(0x00ff00), [120.0, 1.0, 1.0]);
         assert_eq!(hsv_rgb([240.0, 1.0, 0.5]), 0x000080);
+    }
+
+    /// A drag past the edge of the list the pad is in goes on to the pad's
+    /// own edge, and ends as the window loses the focus.
+    #[test]
+    fn a_drag_goes_on_past_the_list_its_in() {
+        let pad: Element<'_, Hsv> = ColourPad::new([0.0, 1.0, 1.0], |hsv| hsv).into();
+        let list: Element<'_, Hsv> = crate::widgets::scroll_view(pad).height(100).into();
+        let mut ui = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            Size::new(100.0, 100.0),
+            list,
+        );
+        let mut moved = |event: mouse::Event, position: Point| {
+            ui.point_at(position);
+            ui.simulate([
+                iced::Event::Mouse(event),
+                iced::Event::Window(iced::window::Event::RedrawRequested(
+                    std::time::Instant::now(),
+                )),
+            ]);
+        };
+        let press = mouse::Event::ButtonPressed(mouse::Button::Left);
+        moved(press, Point::new(50.0, 75.0));
+        let position = Point::new(50.0, 300.0);
+        moved(mouse::Event::CursorMoved { position }, position);
+        ui.simulate([iced::Event::Window(iced::window::Event::Unfocused)]);
+        let position = Point::new(50.0, 30.0);
+        ui.point_at(position);
+        ui.simulate([
+            iced::Event::Mouse(mouse::Event::CursorMoved { position }),
+            iced::Event::Window(iced::window::Event::RedrawRequested(
+                std::time::Instant::now(),
+            )),
+        ]);
+        let told: Vec<f32> = ui.into_messages().map(|[_, _, val]| val).collect();
+        assert_eq!(told, [0.5, 0.0]);
     }
 
     /// A drag tells of the newest colour alone, once a frame, and of the

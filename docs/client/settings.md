@@ -18,7 +18,8 @@ by Activities & Authorizations. The account's avatar there moves and wears
 its decoration (as on Account Info), still with Reduced motion, and its
 name is drawn in its display name style when it fits, else plain; a name
 of characters that draw nothing gives way to the username, there and
-wherever BACKCORD shows someone's name (`ready::blank_name`). On
+wherever BACKCORD shows someone's name (`ready::blank_name`), as a server
+nickname of them does to the name outside the server, but where it's edited. On
 the right the section's title and the close button over its page, a
 column at most 696 px wide that starts at its top for each section. The
 account card's gear opens it on the section it last showed (Account Info at
@@ -577,6 +578,18 @@ out of its history (`copy_secret`).
     waiting with a ZIP of it encrypted with AES-256 (`security::encrypted_zip`,
     Deflate under 32 MiB), written in the temporary folder's
     `backcord-encrypted-zips`.
+  - Image Metadata (`strip_metadata`) and Anonymous File Names
+    (`anonymous_names`), under FILES: a JPEG, PNG or WebP goes without its
+    EXIF, XMP and comments, and any file with a random name. They act on
+    what's sent to Discord, by External Upload and Anon.li Drop, and by
+    Folder Mirror and `backcord cli` (`security.rs`'s `outgoing_file`,
+    `outgoing_copy` and `private_file`). A picture the metadata can't be
+    taken out of (HEIC, AVIF, JPEG XL, TIFF, DNG or a damaged one) isn't
+    sent: its message stays, not sent, with its text and files and says why,
+    to send again once the setting is off. For a host outside Discord a
+    picture that had metadata is copied clean in the temporary folder's
+    `backcord-outgoing`, deleted as the upload ends; any other file is read
+    where it is.
   - Anon.li Drop (`anonli`, `anonli_api_key`, `anonli_days`), under FILES:
     the composer's + menu has Upload with Anon.li Drop, which encrypts the
     file here with AES-256-GCM in 50 MiB chunks and uploads it to anon.li
@@ -774,8 +787,10 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
   times, and Stop; the header shows which runs and how often (`auto_purge.rs`,
   `settings/pages/purge_plugins.rs`). See
   [messages](../discord/messages.md#media-only-and-text-only).
-  Auto Delete (`auto_delete`, off by default, and `auto_delete_after`, the
-  place of its dialog's time, 5 minutes unless chosen): see
+  Auto Delete (`auto_delete`, off by default, `auto_delete_after`, the
+  place of its dialog's time, 5 minutes unless chosen, and
+  `auto_delete_since`, when it was last turned on or off, in Unix ms, never
+  in a backup): see
   [messages](../discord/messages.md#auto-delete).
   Auto-bump (`auto_bump`, off by default, `auto_bump_channel`, the
   channel's ID as written, `auto_bump_user`, the account that set it up,

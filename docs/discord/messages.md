@@ -156,6 +156,9 @@ then. With the "Mark messages read on Discord" setting, on by default,
 BACKCORD acknowledges it on Discord within a second; reads still waiting
 that second when the connection drops or BACKCORD closes go then
 (`ReadAcks`' `Drop`), so they reach the account's other devices.
+A channel read while disconnected is acknowledged at once too, and again once
+connected if Discord didn't answer (`UnsentReads`, up to 1,000 channels):
+under the same account only, and not where another device read further.
 Reads within that second go together: one channel as its own
 acknowledgement (sent once more after 2 s when the network failed), several, as when a server is marked read from its menu, in
 one `POST /read-states/ack-bulk` of up to 100 channels, as the official
@@ -843,8 +846,9 @@ BACKCORD is back, rather than showing an error.
   current from RELATIONSHIP_ADD and RELATIONSHIP_REMOVE.
 - A reply's quoted line jumps to the original and highlights it for a
   moment, as described under [jumping to a message](#jumping-to-a-message).
-  It says the original was deleted only when `referenced_message` is
-  `null`. A message without the field, such as the update that brings a
+  It says the original was deleted when `referenced_message` is `null`,
+  and once the original is deleted while the channel is open, unless Message
+  Logger keeps it (`OpenChannel::stop_quoting`); it jumps nowhere then. A message without the field, such as the update that brings a
   link's preview, didn't look the original up, so an update keeps the quote
   it had. A reply never seen with it looks the original up once it's on
   screen: from the messages loaded, or else with
@@ -2146,7 +2150,8 @@ pinned one; a thread's messages are its own channel's, so a run over a
 channel never reaches them, and a thread asked for is a chat of its own.
 By default only this account's messages go; "Others' messages too, where I
 may" deletes others' as well, only in a server channel where the account
-has Manage Messages, never in a DM or group.
+has Manage Messages, never in a DM or group. Turning it off stops the runs
+of that plug-in going on; the next delete this account's alone.
 
 The core (`application/auto_purge.rs`) ticks every 15 s while a chat has
 a plug-in on, and starts each run due while the account that asked for it is
@@ -2240,6 +2245,8 @@ session load), the week's strip beside who was seen most, the activity
 history searched and grouped by day, Lab settings with **Clear local
 lab**, the people followed with their 14-day strips, and the session
 logger. It lives in `discord-presence-lab.json`, at most 20,000 sessions.
+While it's off the lab isn't read from disk: the page adds nobody and no
+session, and says it needs turning on rather than that it's empty.
 Operators and entry delay, jitter, dwell and neutral profile settings,
 for orchestrating several accounts, are left out.
 
@@ -2264,7 +2271,8 @@ opens that one profile large and fetches it
 the list made again with no run kept. **Run history**: each run (when,
 servers, matches), searched by server. **Profile cache**: what each
 profile said, searched by name or id. Runs and what profiles said live in
-`discord-mutual-scanner.json`.
+`discord-mutual-scanner.json`, read only while it's on: off, the page reads
+no export in, and says it needs turning on rather than that it's empty.
 
 Backy Scanner also drives Member Export (`settings/pages/tool_plugins.rs`).
 A chosen server's **Export and analyse** collects its members as Member
@@ -2434,7 +2442,9 @@ BACKCORD was closed go as it next starts. The queue is one account's: on a
 switch, what isn't on disk yet goes with that account's files and waits for
 it. Turning Auto Delete off forgets
 the queue: the messages still waiting stay, those due and not yet asked for
-too.
+too. When it was last turned on or off is kept (`auto_delete_since`), so a
+queue read from disk later, as another account's is once it connects, loses
+the messages sent before then too.
 
 ## Auto-bump
 

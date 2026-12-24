@@ -54,6 +54,14 @@ impl Progress {
         progress
     }
 
+    /// The files go again from the start: what the time before counted would
+    /// have them done as they begin.
+    pub fn restart(&self) {
+        for count in [&self.prepared, &self.sent, &self.total] {
+            count.store(0, Relaxed);
+        }
+    }
+
     /// Discord gave a file of `bytes` its place.
     pub fn prepared(&self, bytes: u64) {
         self.total.fetch_add(bytes, Relaxed);

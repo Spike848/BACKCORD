@@ -786,6 +786,10 @@ pub struct Snapshot {
     /// between snapshots while nobody in voice changes.
     #[serde(skip)]
     pub voice: VoiceMap,
+    /// Discord hasn't said who is in voice since the last session ended:
+    /// [`Self::voice`] is empty, or short, without anyone having left.
+    #[serde(skip)]
+    pub voice_unknown: bool,
     /// When each busy server voice channel's session started, in Unix
     /// seconds, by channel id, as Discord says: the time its first person
     /// joined, which a channel's row counts from.
@@ -2089,6 +2093,7 @@ impl Discord {
                 viewing: None,
                 beside: None,
                 kept,
+                unsent_reads: read_acks::UnsentReads::default(),
                 asked,
                 last: Some(last),
             },
@@ -3527,6 +3532,9 @@ impl Discord {
         files: Vec<(String, Vec<u8>)>,
         progress: Option<&std::sync::Arc<crate::upload_progress::Progress>>,
     ) -> Result<Vec<crate::api::Upload>> {
+        if let Some(progress) = progress {
+            progress.restart();
+        }
         let results =
             futures_util::future::join_all(files.into_iter().map(|(name, data)| async move {
                 self.api.upload(channel, &name, data, progress).await

@@ -63,6 +63,16 @@ pub fn label(prefs: &crate::layout::Prefs) -> String {
     t(format!("Upload to {}", host_name(prefs)))
 }
 
+/// Uploads the file at `path` to the host chosen, `own` if it's one's own,
+/// as Security's Image Metadata and Anonymous File Names have it.
+async fn send(own: Option<CustomHost>, host: usize, path: PathBuf) -> Result<String, String> {
+    let copy = crate::uploads::outgoing(path).await?;
+    match own {
+        Some(own) => upload_custom(&own, &copy.path, &copy.name).await,
+        None => upload(host, &copy.path, &copy.name).await,
+    }
+}
+
 fn say(app: &mut App, notice: String) {
     app.client.app.state.notice = Some(notice);
 }
@@ -109,15 +119,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             );
             Task::batch([
                 app.sync(),
-                Task::perform(
-                    async move {
-                        match own {
-                            Some(own) => upload_custom(&own, &path).await,
-                            None => upload(host, &path).await,
-                        }
-                    },
-                    move |result| message(Event::Done(name, result)),
-                ),
+                Task::perform(send(own, host, path), move |result| {
+                    message(Event::Done(name, result))
+                }),
             ])
         }
         Event::Done(name, result) => {

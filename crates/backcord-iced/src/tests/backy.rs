@@ -527,6 +527,24 @@ fn presence_lab_follows_people_known_and_keeps_their_sessions_here() {
     assert!(shows(&app, "No sessions yet."));
 }
 
+/// Off, the lab isn't read: Add says it needs turning on, rather than that
+/// it added someone, and the page doesn't call it empty.
+#[test]
+fn presence_lab_off_adds_nobody_and_says_so() {
+    use crate::backy::LabEvent as Lab;
+
+    let (mut app, _folder) = preview();
+    linked(&mut app);
+    open(&mut app, Section::BackyPresenceLab);
+    assert!(!shows(&app, "No one followed yet"));
+    assert!(!shows(&app, "No sessions yet."));
+    lab(&mut app, Lab::Pick("3".into()));
+    assert!(!shows(&app, "Added Cara."));
+    assert!(shows(&app, "Turn it on to use this."));
+    lab(&mut app, Lab::AddSession);
+    assert!(!shows(&app, "Follow someone first."));
+}
+
 #[test]
 fn mutual_scanner_lists_cached_members_with_mutuals_and_asks_discord_nothing() {
     use crate::backy::MutualEvent as Mutual;
@@ -789,6 +807,12 @@ fn backy_scanner_reads_member_exports_in() {
     };
     // Off, or the server not chosen, there's no Export and analyse.
     assert!(!shows(&app, "Export and analyse"));
+    // Nor is an export read in.
+    backy(
+        &mut app,
+        Event::Mutual(Mutual::Imported(Some(("off.json".into(), "[]".into())))),
+    );
+    assert_eq!(mutual(&app).1.as_deref(), Some("Turn it on to use this."));
     set(&mut app, Setting::Mutual(true));
     set(&mut app, Setting::MutualServer(server.clone()));
     assert!(shows(&app, "Export and analyse"));

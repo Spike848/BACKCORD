@@ -2381,10 +2381,7 @@ pub fn colors(colors: &Value) -> Vec<String> {
 /// The name a message shows for its author: the server nickname it carries,
 /// else the display name or username.
 fn author_name(message: &Value) -> &str {
-    message["member"]["nick"]
-        .as_str()
-        .or_else(|| ready::display_name(&message["author"]))
-        .unwrap_or("Discord user")
+    ready::member_name(&message["member"], &message["author"]).unwrap_or("Discord user")
 }
 
 /// Whether a user object is one of Discord's own accounts: the `system` user,
@@ -3403,7 +3400,9 @@ impl Names {
         crate::larp::username(user).or_else(|| self.usernames.get(&user).map(String::as_str))
     }
 
-    /// A member's nickname in a server, when they set one.
+    /// A member's nickname in a server, when they set one: as they set it,
+    /// to edit or put back, even when nothing of it shows
+    /// ([`ready::blank_name`]); [`Self::name`] is the one to show.
     pub fn nickname(&self, guild: &str, user: &str) -> Option<&str> {
         match crate::people_plus::disguise(user) {
             Some(other) => self.nickname_of(guild, &other),
@@ -3434,6 +3433,7 @@ impl Names {
         }
         id(guild)
             .and_then(|guild| self.nicknames.get(&(guild, user_id)))
+            .filter(|nick| !ready::blank_name(nick))
             .or_else(|| self.users.get(&user_id))
             .map(String::as_str)
     }
@@ -6160,6 +6160,23 @@ mod tests {
         names.learn_user(&json!({"id": "2", "primary_guild": {
             "identity_guild_id": "10", "identity_enabled": true, "tag": " "}}));
         assert_eq!(names.server_tag("2"), None);
+    }
+
+    #[test]
+    fn a_nickname_that_draws_nothing_gives_way_to_their_name() {
+        let post = json!({
+            "id": "5", "channel_id": "11", "type": 0, "content": "hi",
+            "author": {"id": "2", "username": "ann"},
+            "member": {"nick": "\u{3164}", "roles": []},
+        });
+        assert_eq!(parse(&post).unwrap().author, "ann");
+        let mut names = Names::default();
+        names.learn_member(
+            "10",
+            &json!({"nick": "\u{3164}", "roles": [], "user": {"id": "2", "username": "ann"}}),
+        );
+        assert_eq!(names.name("10", "2"), Some("ann"));
+        assert_eq!(names.nickname("10", "2"), Some("\u{3164}"), "to edit it");
     }
 
     #[test]

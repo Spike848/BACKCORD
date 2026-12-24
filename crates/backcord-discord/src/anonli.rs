@@ -159,18 +159,23 @@ fn mime(name: &str) -> &'static str {
     }
 }
 
-/// Uploads the file at `path` as a drop lasting `days`, downloaded at
-/// most `most` times (0 for no limit): its link, the key in its fragment.
-pub async fn upload(key: &str, path: &Path, days: u8, most: u32) -> Result<String, String> {
+/// Uploads the file at `path`, as `name`, as a drop lasting `days`,
+/// downloaded at most `most` times (0 for no limit): its link, the key in its
+/// fragment.
+pub async fn upload(
+    key: &str,
+    path: &Path,
+    name: &str,
+    days: u8,
+    most: u32,
+) -> Result<String, String> {
     let key = key.trim();
     if !valid_key(key) {
         return Err("The Anon.li API key isn't valid: it starts with ak_.".into());
     }
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .filter(|name| !name.is_empty())
-        .ok_or("BACKCORD couldn't read the file.")?;
+    if name.is_empty() {
+        return Err("BACKCORD couldn't read the file.".into());
+    }
     let mut file = tokio::fs::File::open(path)
         .await
         .map_err(|_| format!("BACKCORD couldn't read {name}."))?;
@@ -226,7 +231,7 @@ pub async fn upload(key: &str, path: &Path, days: u8, most: u32) -> Result<Strin
         key,
         &drop_id,
         &mut file,
-        &name,
+        name,
         size,
         chunk,
         chunks,

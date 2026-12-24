@@ -6991,7 +6991,8 @@ Uploading {} to Anon.li…	Caricamento di {} su Anon.li…
 {} didn't upload to Anon.li: {}	{} non è stato caricato su Anon.li: {}
 FILES	FILE
 Image Metadata	Metadati delle immagini
-Before an image is sent, the camera, place (GPS), date and program it was made with are taken out of it. The picture itself isn't touched, and photos keep their rotation.	Prima di inviare un'immagine ne vengono tolti fotocamera, luogo (GPS), data e programma con cui è stata fatta. L'immagine resta identica e le foto mantengono la rotazione.
+Before an image is sent, the camera, place (GPS), date and program it was made with are taken out of it. The picture itself isn't touched, and photos keep their rotation. One they can't be taken out of, such as a HEIC photo, isn't sent.	Prima di inviare un'immagine ne vengono tolti fotocamera, luogo (GPS), data e programma con cui è stata fatta. L'immagine resta identica e le foto mantengono la rotazione. Quella da cui non si possono togliere, come una foto HEIC, non viene inviata.
+BACKCORD can't take the metadata out of {}. Save it as JPEG, PNG or WebP, or turn off Image Metadata in Security.	BACKCORD non riesce a togliere i metadati da {}. Salva il file come JPEG, PNG o WebP, oppure disattiva Metadati delle immagini in Sicurezza.
 Anonymous File Names	Nomi file anonimi
 Files you send go with a random name, keeping their extension, so the name says nothing about you or your computer.	I file che invii partono con un nome casuale, con la stessa estensione, così il nome non dice nulla di te o del tuo computer.
 Anon.li Drop	Anon.li Drop
@@ -7165,6 +7166,7 @@ Role Colors Everywhere	Colori dei ruoli ovunque
 PORTABLE MODE	MODALITÀ PORTATILE
 Make Portable and Restart	Rendi portatile e riavvia
 BACKCORD is portable: its data is in the BACKCORD-data folder beside the program, so it runs from a USB stick. Delete that folder to go back to AppData.	BACKCORD è portatile: i dati sono nella cartella BACKCORD-data accanto al programma, così funziona da chiavetta USB. Elimina quella cartella per tornare ad AppData.
+This window has a data folder of its own, so BACKCORD can't be made portable from here. Do it from BACKCORD's usual window.	Questa finestra ha una cartella dati tutta sua, quindi da qui BACKCORD non può diventare portatile. Fallo dalla finestra abituale di BACKCORD.
 BACKCORD becomes portable from its next start.	BACKCORD diventa portatile dal prossimo avvio.
 Keep BACKCORD's data in a BACKCORD-data folder beside the program instead of AppData, to carry it on a USB stick. Your settings are copied there and BACKCORD restarts to use them; logins stay in Windows' credential store, so on another PC you sign in again.	Tieni i dati di BACKCORD in una cartella BACKCORD-data accanto al programma invece che in AppData, per portarlo su una chiavetta USB. Le impostazioni vengono copiate lì e BACKCORD si riavvia per usarle; gli accessi restano nell'archivio credenziali di Windows, quindi su un altro PC dovrai accedere di nuovo.
 Open in Another Window	Apri in un'altra finestra

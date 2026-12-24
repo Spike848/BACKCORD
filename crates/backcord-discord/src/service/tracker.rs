@@ -218,6 +218,8 @@ pub(super) struct Tracker {
     voice: HashMap<(String, String), VoiceEntry>,
     /// Counts the changes to [`Self::voice`]; see [`Self::voice_mut`].
     voice_generation: u64,
+    /// READY_SUPPLEMENTAL, which says who is in voice, is still to come.
+    voice_unknown: bool,
     /// The people in voice the last snapshot gave, shared with the next
     /// while nothing they were made from changed.
     voice_kept: Option<VoiceKept>,
@@ -562,6 +564,8 @@ impl Tracker {
             names,
             voice: HashMap::new(),
             voice_generation: 0,
+            // A bot gets none: its servers come one by one with theirs.
+            voice_unknown: ready["user"]["bot"] != true,
             voice_kept: None,
             voice_started: Arc::default(),
             voice_status: Arc::default(),
@@ -775,6 +779,7 @@ impl Tracker {
         match event {
             Event::SessionsReplace => self.sessions(data),
             Event::ReadySupplemental => {
+                self.voice_unknown = false;
                 // The DMs left out of READY to make it smaller.
                 for channel in data["lazy_private_channels"]
                     .as_array()
@@ -3469,6 +3474,7 @@ impl Tracker {
             own_activities: self.own_activities.clone(),
             friend_requests: people.friend_requests,
             voice,
+            voice_unknown: self.voice_unknown,
             voice_started: self.voice_started.clone(),
             voice_status: self.voice_status.clone(),
             voice_activities: self.voice_activities.clone(),
@@ -4352,6 +4358,20 @@ mod tests {
             .map(|member| member.user_id.as_str())
             .collect();
         assert_eq!(ids, ["3"]);
+    }
+
+    /// READY has no voice states: until READY_SUPPLEMENTAL brings them, an
+    /// empty list doesn't say everyone left.
+    #[test]
+    fn who_is_in_voice_is_unknown_until_ready_supplemental() {
+        let ready = |bot: bool| json!({"user": {"id": "1", "username": "me", "bot": bot}});
+        let mut tracker = Tracker::from_ready("1".into(), &ready(false), Default::default());
+        assert!(tracker.snapshot().voice_unknown);
+        tracker.apply(&Event::ReadySupplemental, &json!({"guilds": []}));
+        assert!(!tracker.snapshot().voice_unknown);
+        // A bot gets none to wait for.
+        let mut tracker = Tracker::from_ready("1".into(), &ready(true), Default::default());
+        assert!(!tracker.snapshot().voice_unknown);
     }
 
     #[test]

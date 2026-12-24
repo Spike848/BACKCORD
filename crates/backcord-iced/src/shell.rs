@@ -971,10 +971,20 @@ impl App {
                 }
                 let closed = self.close_settings();
                 // A server's or a channel's settings cover it as well: they
-                // close as their own button does, so not over changes.
-                self.client.dispatch(Action::CloseServerSettings);
-                self.client
-                    .dispatch(Action::ChannelSettings(ChannelInput::Close));
+                // close too, unless they hold changes, which they show.
+                // Their own Close counts tries, and the last drops those.
+                let state = &mut self.client.app.state;
+                let server = state.server_settings.as_mut();
+                let server_stays = server.is_some_and(|settings| settings.hold_unsaved());
+                let channel = state.channel_settings.as_mut();
+                let channel_stays = channel.is_some_and(|settings| settings.hold_unsaved());
+                if !server_stays {
+                    self.client.dispatch(Action::CloseServerSettings);
+                }
+                if !channel_stays {
+                    self.client
+                        .dispatch(Action::ChannelSettings(ChannelInput::Close));
+                }
                 self.client.dispatch(Action::OpenChat(room));
                 Task::batch([open, closed, self.sync()])
             }
@@ -1593,6 +1603,10 @@ impl App {
             && self.layout.prefs.stream_proof.unwrap_or(true)
             && self.layout.prefs.stream_proof_quiet.unwrap_or(true);
         let quiet = ((self.layout.prefs.focus_mode || streaming) && !alert.call) || hidden;
+        // Questify's: the sound chosen for it, and a notification if chosen.
+        let quest = crate::questify::told(alert.notice);
+        let sound_only =
+            quest.is_some_and(|kind| !crate::questify::notifies(&self.layout.prefs, kind));
         // Messages show on the game overlay too, translated and held back
         // as the desktop's are (Focus Mode, Stream Proof, Quiet Hours); calls
         // ring in the window.
@@ -1602,18 +1616,17 @@ impl App {
             && !self.lock.locked
             && !quiet
             && !reading
+            && !sound_only
         {
             crate::overlay::noted(self, &alert.title, &alert.body)
         } else {
             Task::none()
         };
-        // Questify's: the sound chosen for it, and a notification if chosen.
-        let quest = crate::questify::told(alert.notice);
         if let Some(kind) = quest {
             if !quiet {
                 crate::questify::play(self, kind);
             }
-            if !crate::questify::notifies(&self.layout.prefs, kind) {
+            if sound_only {
                 return Task::none();
             }
         }

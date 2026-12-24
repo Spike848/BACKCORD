@@ -50,9 +50,10 @@ const DROP_GATHER: Duration = Duration::from_millis(30);
 
 #[derive(Clone, Debug)]
 pub enum Event {
-    /// The file dialog, to attach; what it chose.
+    /// The file dialog, to attach; what it chose, for the room it was opened
+    /// in, though another shows by then.
     Attach,
-    Chosen(Vec<PathBuf>),
+    Chosen(String, Vec<PathBuf>),
     Unstage(usize),
     Spoiler(usize),
     /// Reorder Attachments: (aside, index, later).
@@ -60,7 +61,6 @@ pub enum Event {
     /// A paste found files or a picture, or nothing to attach (text).
     Clipboard(Option<Vec<PathBuf>>),
     /// The same for the thread beside the channel's message.
-    ChosenAside(Vec<PathBuf>),
     UnstageAside(usize),
     SpoilerAside(usize),
     ClipboardAside(Option<Vec<PathBuf>>),
@@ -172,10 +172,24 @@ fn follow_drop(app: &mut App) {
     }
 }
 
-/// Split Large Files: the files larger than the open room takes (the thread
-/// beside it, with `aside`), cut in parts off the window's thread, then
-/// chosen as the others are; none when nothing needs it.
-fn split_first(app: &mut App, files: &[std::path::PathBuf], aside: bool) -> Option<Task<Message>> {
+/// The open room, or the thread beside it with `aside`.
+fn room_of(app: &App, aside: bool) -> Option<String> {
+    let state = app.client.state();
+    if aside {
+        state.aside.as_ref().map(|aside| aside.room.clone())
+    } else {
+        state.selected.clone()
+    }
+}
+
+/// Split Large Files: the files larger than `room` takes, cut in parts off
+/// the window's thread, then chosen as the others are; none when nothing
+/// needs it.
+fn split_first(
+    app: &mut App,
+    files: &[std::path::PathBuf],
+    room: Option<String>,
+) -> Option<Task<Message>> {
     // Compress Large Files, in Plugins: pictures and videos made smaller
     // first; what still doesn't fit is split, when that's on too.
     let shrink = app.layout.prefs.shrink_files.unwrap_or(true);
@@ -183,14 +197,11 @@ fn split_first(app: &mut App, files: &[std::path::PathBuf], aside: bool) -> Opti
     if !shrink && !split {
         return None;
     }
-    let state = app.client.state();
     // They go where they were chosen, though another room shows by then.
-    let room = if aside {
-        state.aside.as_ref()?.room.clone()
-    } else {
-        state.selected.clone()?
-    };
-    let limit = state
+    let room = room?;
+    let limit = app
+        .client
+        .state()
         .rooms
         .iter()
         .find(|listed| listed.id == room)
@@ -259,6 +270,7 @@ pub(crate) fn tidy_all() {
             "backcord-encrypted-zips",
             "backcord-speech",
             "backcord-quote",
+            backcord_core::security::OUTGOING_FOLDER,
             crate::mq1_markup::FOLDER,
         ] {
             tidy(&std::env::temp_dir().join(folder));
@@ -324,36 +336,50 @@ fn shrunk(path: &std::path::Path, limit: u64, folder: &std::path::Path) -> Optio
     Some(out)
 }
 
+/// The file at `path` as it goes to a host outside Discord
+/// ([`backcord_core::security::outgoing_copy`]), off the window's thread.
+pub(crate) async fn outgoing(
+    path: PathBuf,
+) -> Result<backcord_core::security::OutgoingCopy, String> {
+    tokio::task::spawn_blocking(move || backcord_core::security::outgoing_copy(&path))
+        .await
+        .unwrap_or_else(|_| Err("BACKCORD couldn't read the file.".into()))
+}
+
+/// Files wait in `room`, which they were chosen in, and its field takes the
+/// keys where it's on screen.
+fn stage_in(app: &mut App, room: String, files: Vec<PathBuf>) -> Task<Message> {
+    let here = room_of(app, false).as_ref() == Some(&room);
+    let beside = !here && room_of(app, true).as_ref() == Some(&room);
+    app.client.dispatch(Action::StageIn { room, paths: files });
+    if beside {
+        return Task::batch([
+            app.sync(),
+            iced::widget::operation::focus(crate::thread::COMPOSER),
+        ]);
+    }
+    if !here {
+        return app.sync();
+    }
+    Task::batch([app.sync(), crate::composer::refocus(app)])
+}
+
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Attach => attach(app),
         Event::Split(room, Ok(files)) => {
             app.client.app.state.notice = None;
-            let state = app.client.state();
-            let here = state.selected.as_deref() == Some(room.as_str());
-            let beside = !here && state.aside.as_ref().is_some_and(|aside| aside.room == room);
-            app.client.dispatch(Action::StageIn { room, paths: files });
-            if beside {
-                return Task::batch([
-                    app.sync(),
-                    iced::widget::operation::focus(crate::thread::COMPOSER),
-                ]);
-            }
-            if !here {
-                return app.sync();
-            }
-            Task::batch([app.sync(), crate::composer::refocus(app)])
+            stage_in(app, room, files)
         }
         Event::Split(_, Err(why)) => {
             app.client.app.state.notice = Some(backcord_iced_kit::i18n::t(why));
             app.sync()
         }
-        Event::Chosen(files) => {
-            if let Some(task) = split_first(app, &files, false) {
+        Event::Chosen(room, files) => {
+            if let Some(task) = split_first(app, &files, Some(room.clone())) {
                 return task;
             }
-            app.client.dispatch(Action::Stage(files));
-            Task::batch([app.sync(), crate::composer::refocus(app)])
+            stage_in(app, room, files)
         }
         Event::Unstage(index) => {
             app.client.dispatch(Action::Unstage(index));
@@ -372,7 +398,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.sync()
         }
         Event::Clipboard(Some(files)) => {
-            if let Some(task) = split_first(app, &files, false) {
+            let room = room_of(app, false);
+            if let Some(task) = split_first(app, &files, room) {
                 return task;
             }
             app.client.dispatch(Action::Stage(files));
@@ -380,8 +407,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Clipboard(None) => iced::clipboard::read()
             .map(|text| Message::Write(Write::Pasted(composer::Writing::Draft, text, false))),
-        Event::ChosenAside(files) | Event::ClipboardAside(Some(files)) => {
-            if let Some(task) = split_first(app, &files, true) {
+        Event::ClipboardAside(Some(files)) => {
+            let room = room_of(app, true);
+            if let Some(task) = split_first(app, &files, room) {
                 return task;
             }
             if !files.is_empty() {
@@ -496,7 +524,8 @@ fn dropped(app: &mut App) -> Task<Message> {
         app.client.dispatch(stage(paths));
         return app.sync();
     }
-    if let Some(task) = split_first(app, &paths, aside) {
+    let room = room_of(app, aside);
+    if let Some(task) = split_first(app, &paths, room) {
         return task;
     }
     if let Some(refusal) = refusal {
@@ -564,8 +593,11 @@ pub fn attach(app: &App) -> Task<Message> {
     if !app.client.state().can_attach() {
         return Task::none();
     }
+    let Some(room) = room_of(app, false) else {
+        return Task::none();
+    };
     pick_files(
-        |files| Message::Write(Write::Uploads(Event::Chosen(files))),
+        move |files| Message::Write(Write::Uploads(Event::Chosen(room.clone(), files))),
         Message::Nothing,
     )
 }

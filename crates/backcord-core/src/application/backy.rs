@@ -222,6 +222,7 @@ impl Application {
                     let guild = first.get(&user).copied().unwrap_or_default();
                     let name = names
                         .nickname(guild, &user)
+                        .filter(|nick| !backcord_discord::ready::blank_name(nick))
                         .or_else(|| names.user_name(&user))
                         .or_else(|| names.username(&user))
                         .unwrap_or(&user)

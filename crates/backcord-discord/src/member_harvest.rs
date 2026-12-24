@@ -90,11 +90,12 @@ impl Found {
     }
 
     /// The name they show with: their nickname, else their display name,
-    /// else their username.
+    /// else their username, passing over one of which nothing shows.
     pub fn name(&self) -> &str {
-        self.nick
-            .as_deref()
-            .or(self.global_name.as_deref())
+        [self.nick.as_deref(), self.global_name.as_deref()]
+            .into_iter()
+            .flatten()
+            .find(|name| !crate::ready::blank_name(name))
             .unwrap_or(&self.username)
     }
 
@@ -560,6 +561,11 @@ mod tests {
         let found = Found::parse(&member).unwrap();
         assert_eq!(found.name(), "Eve");
         assert_eq!(found.nick, None);
+        let blank = Found {
+            nick: Some("\u{3164}".into()),
+            ..found.clone()
+        };
+        assert_eq!(blank.name(), "Eve");
         assert_eq!(found.roles, ["7"]);
         assert_eq!(found.joined_at, Some(1_704_067_200_000));
         assert_eq!(Found::parse(&json!({"user": {}})), None);

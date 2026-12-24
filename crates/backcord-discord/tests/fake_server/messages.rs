@@ -483,6 +483,9 @@ async fn sends_edits_and_deletes_messages() {
     // client does, and refuses to leave nothing at all. The files are
     // counted as they go.
     let progress = std::sync::Arc::new(backcord_discord::upload_progress::Progress::new(2));
+    // A time before that got nowhere, as when the connection was lost, isn't
+    // counted with this one.
+    progress.prepared(1_000_000);
     let nonce = backcord_discord::message::nonce();
     let files = discord
         .send(
@@ -1611,7 +1614,7 @@ async fn auto_delete_deletes_this_accounts_messages_in_time() {
     struct On;
     impl Drop for On {
         fn drop(&mut self) {
-            backcord_discord::service::set_auto_delete(0);
+            backcord_discord::service::set_auto_delete(0, 0);
         }
     }
     let Fixture {
@@ -1623,7 +1626,7 @@ async fn auto_delete_deletes_this_accounts_messages_in_time() {
     } = Fixture::start("auto_delete_deletes_this_accounts_messages_in_time").await;
     let mut live = discord.live();
     let _on = On;
-    backcord_discord::service::set_auto_delete(1_000);
+    backcord_discord::service::set_auto_delete(1_000, 0);
     let nonce = backcord_discord::message::nonce();
     let started = std::time::Instant::now();
     let sent = discord

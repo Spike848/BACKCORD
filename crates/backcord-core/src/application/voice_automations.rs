@@ -145,6 +145,15 @@ impl Application {
         if self.state.preview {
             return vec![];
         }
+        // Those last seen in the channel stand until Discord says who is in
+        // it: they'd all pass for just arrived. A call joined since has its
+        // own, there first.
+        if self.voice_unknown() {
+            if !self.state.voice.active() {
+                self.voice_auto.room = None;
+            }
+            return vec![];
+        }
         let Some(me) = self.state.discord_user.clone() else {
             return vec![];
         };
@@ -650,6 +659,41 @@ mod tests {
         assert!(app.run_voice_automations(&config, 1).is_empty());
         put(&mut app, ROOM, &["me", "pal", "who"]);
         let effects = app.run_voice_automations(&config, 2);
+        assert!(matches!(
+            voice_commands(&effects)[..],
+            [voice::Command::Mute(true)]
+        ));
+    }
+
+    #[test]
+    fn a_reconnection_passes_nobody_for_just_arrived() {
+        let mut app = in_voice();
+        let config = VoiceAutomations {
+            mute_for_strangers: true,
+            ..Default::default()
+        };
+        let known = |app: &mut Application, known: bool| {
+            app.discord = Some(Arc::new(backcord_discord::service::Snapshot {
+                voice_unknown: !known,
+                ..Default::default()
+            }));
+        };
+        known(&mut app, true);
+        put(&mut app, ROOM, &["me", "who"]);
+        assert!(app.run_voice_automations(&config, 0).is_empty());
+        known(&mut app, false);
+        put(&mut app, ROOM, &[]);
+        assert!(app.run_voice_automations(&config, 1).is_empty());
+        known(&mut app, true);
+        put(&mut app, ROOM, &["me", "who"]);
+        assert!(app.run_voice_automations(&config, 2).is_empty());
+        // Someone who came meanwhile did arrive.
+        known(&mut app, false);
+        put(&mut app, ROOM, &[]);
+        assert!(app.run_voice_automations(&config, 3).is_empty());
+        known(&mut app, true);
+        put(&mut app, ROOM, &["me", "who", "new"]);
+        let effects = app.run_voice_automations(&config, 4);
         assert!(matches!(
             voice_commands(&effects)[..],
             [voice::Command::Mute(true)]

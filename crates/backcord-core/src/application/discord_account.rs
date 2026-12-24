@@ -938,6 +938,8 @@ impl Application {
         self.state.discord_linked = true;
         if self.state.discord_user != snapshot.user_id {
             self.ask_pictures_again();
+            // Another account's servers have others in voice.
+            self.voice_seen = None;
         }
         self.state.discord_user.clone_from(&snapshot.user_id);
         self.state.discord_presence =

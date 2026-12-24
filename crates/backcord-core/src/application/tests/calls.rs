@@ -1497,6 +1497,51 @@ fn follow_joins_the_channel_the_person_goes_to_once() {
     assert!(joins(&app.follow_into_voice()).is_empty(), "stopped");
 }
 
+/// While Discord hasn't said who is in voice, an empty channel is neither
+/// one the person followed left nor one with a spot.
+#[cfg(feature = "discord")]
+#[test]
+fn a_reconnection_neither_follows_again_nor_frees_a_spot() {
+    let mut app = discord_lounge();
+    let show = |app: &mut Application, known: bool| {
+        let lounge = app
+            .state
+            .rooms
+            .iter_mut()
+            .map(Arc::make_mut)
+            .find(|room| room.id == "lounge")
+            .unwrap();
+        lounge.voice_limit = 1;
+        lounge.people = known
+            .then(|| chat::VoicePerson {
+                id: "bob".into(),
+                name: "Bob".into(),
+                ..Default::default()
+            })
+            .into_iter()
+            .collect();
+        app.discord = Some(Arc::new(backcord_discord::service::Snapshot {
+            voice_unknown: !known,
+            ..Default::default()
+        }));
+    };
+    show(&mut app, true);
+    // Joined with him once, then left by hand.
+    app.state.following = Some("bob".into());
+    app.follow_seen = Some("lounge".into());
+    app.state.spot_wait = Some(SpotWait {
+        room: "lounge".into(),
+        join: true,
+    });
+    for known in [true, false, true] {
+        show(&mut app, known);
+        assert!(app.follow_into_voice().is_empty());
+        assert_eq!(app.follow_seen.as_deref(), Some("lounge"));
+        assert!(app.watch_spot().is_empty());
+        assert!(app.state.spot_wait.is_some(), "still waiting");
+    }
+}
+
 /// `connected()`, with its DM a Discord group DM and Discord online.
 fn discord_group() -> Application {
     let mut app = connected();

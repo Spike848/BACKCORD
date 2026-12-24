@@ -68,6 +68,8 @@ pub const LEFT_OUT: &[&str] = &[
     "skipped_update",
     "dismissed_update",
     "announced_update",
+    // When Auto Delete was last turned on or off here.
+    "auto_delete_since",
     "auto_bump_last",
     // The account Auto-bump runs for.
     "auto_bump_user",

@@ -399,6 +399,12 @@ pub fn portable_directory() -> Option<std::path::PathBuf> {
 /// caches stay behind and fill again; the logins stay in the system's
 /// credential store.
 pub fn make_portable(root: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
+    // An account's own window kept its own folder at the restart, while the
+    // next usual start ran on a copy of it in place of the usual data.
+    anyhow::ensure!(
+        is_usual_folder(root),
+        "this BACKCORD runs on a data folder of its own"
+    );
     let program = std::env::current_exe().context("could not find BACKCORD's program")?;
     let beside = program
         .parent()
@@ -471,10 +477,34 @@ pub fn default_directory() -> anyhow::Result<std::path::PathBuf> {
     if let Some(folder) = portable_directory() {
         return Ok(folder);
     }
-    let folder = directories::ProjectDirs::from("io.github", "Spike848", "BACKCORD")
+    system_directory()
+}
+
+/// The user's own data folder, where BACKCORD's data is while it isn't
+/// portable.
+fn system_directory() -> anyhow::Result<std::path::PathBuf> {
+    directories::ProjectDirs::from("io.github", "Spike848", "BACKCORD")
         .map(|dirs| dirs.data_local_dir().to_owned())
-        .context("could not find an application data directory; pass --data-dir")?;
-    Ok(folder)
+        .context("could not find an application data directory; pass --data-dir")
+}
+
+/// Whether `root` is a folder BACKCORD runs on unless given --data-dir, as
+/// an account's own window is: the user's own, or the portable one.
+pub fn is_usual_folder(root: &std::path::Path) -> bool {
+    [system_directory().ok(), portable_directory()]
+        .into_iter()
+        .flatten()
+        .any(|usual| same_folder(root, &usual))
+}
+
+/// Whether two paths are one folder, however they're written: through a
+/// link, with a separator at the end, or in other letter case on Windows.
+fn same_folder(one: &std::path::Path, other: &std::path::Path) -> bool {
+    match (one.canonicalize(), other.canonicalize()) {
+        (Ok(one), Ok(other)) => one == other,
+        // One that isn't there yet has only its path.
+        _ => one == other,
+    }
 }
 
 /// Keeps the cookies Discord sets, and the account as last seen, in `root`
@@ -606,6 +636,35 @@ mod portable_tests {
         assert!(to.path().join("settings.json").is_file());
         assert!(!to.path().join("cache").exists());
         assert!(!to.path().join("instance.lock").exists());
+    }
+
+    /// An account's own window, on a folder inside the usual one, can't make
+    /// BACKCORD portable: the usual start would have run on its copy.
+    #[test]
+    fn only_the_usual_data_folder_becomes_the_portable_one() {
+        let usual = super::system_directory().unwrap();
+        assert!(super::is_usual_folder(&usual));
+        let window = usual.join("windows").join("42");
+        assert!(!super::is_usual_folder(&window));
+        assert!(super::make_portable(&window).is_err());
+    }
+
+    #[test]
+    fn a_folder_is_the_same_however_its_path_is_written() {
+        let folder = tempfile::tempdir().unwrap();
+        let data = folder.path().join("Data");
+        std::fs::create_dir_all(data.join("windows")).unwrap();
+        assert!(super::same_folder(&data, &data.join("")));
+        assert!(super::same_folder(&data, &data.join("windows").join("..")));
+        assert!(!super::same_folder(&data, &data.join("windows")));
+        #[cfg(windows)]
+        assert!(super::same_folder(&data, &folder.path().join("dATA")));
+        #[cfg(unix)]
+        {
+            let link = folder.path().join("link");
+            std::os::unix::fs::symlink(&data, &link).unwrap();
+            assert!(super::same_folder(&data, &link));
+        }
     }
 
     /// The folder takes its name only once whole: a try cut short is begun

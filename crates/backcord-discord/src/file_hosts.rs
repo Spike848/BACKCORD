@@ -73,21 +73,19 @@ fn form_with(
     body
 }
 
-/// [`form_with`] for the file at `path`, of `size` bytes, read as it's sent:
-/// a large upload is never in memory whole.
+/// [`form_with`] for the file at `path`, of `size` bytes, going as `name`,
+/// read as it's sent: a large upload is never in memory whole.
 async fn form_from(
     boundary: &str,
     fields: &[(&str, &str)],
     file_field: &str,
     path: &Path,
+    name: &str,
     size: u64,
 ) -> Result<FormBody, String> {
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "file".into());
+    let name = if name.is_empty() { "file" } else { name };
     let (mut head, mut tail) = (Vec::new(), Vec::new());
-    form_head(&mut head, boundary, fields, file_field, &name);
+    form_head(&mut head, boundary, fields, file_field, name);
     form_tail(&mut tail, boundary);
     let file = tokio::fs::File::open(path)
         .await
@@ -239,8 +237,9 @@ async fn answered(mut answer: reqwest::Response) -> String {
     }
 }
 
-/// Uploads `path` to the host at `host` of [`HOSTS`]: its link, or why not.
-pub async fn upload(host: usize, path: &Path) -> Result<String, String> {
+/// Uploads `path`, as `name`, to the host at `host` of [`HOSTS`]: its link,
+/// or why not.
+pub async fn upload(host: usize, path: &Path, name: &str) -> Result<String, String> {
     let (_, largest, time) = *HOSTS.get(host).ok_or("Unknown host.")?;
     let client = client().ok_or("BACKCORD couldn't start the upload.")?;
     let size = tokio::fs::metadata(path)
@@ -258,7 +257,7 @@ pub async fn upload(host: usize, path: &Path) -> Result<String, String> {
     if let Some(time) = time {
         fields.push(("time", time));
     }
-    let body = form_from(&boundary, &fields, "fileToUpload", path, size).await?;
+    let body = form_from(&boundary, &fields, "fileToUpload", path, name, size).await?;
     let answer = client
         .post(if time.is_some() { LITTERBOX } else { CATBOX })
         .header(
@@ -325,8 +324,8 @@ pub fn link_in(answer: &str, path: &str) -> Option<String> {
     at.as_str().filter(|link| web(link)).map(str::to_owned)
 }
 
-/// Uploads `path` to the custom `host`: its link, or why not.
-pub async fn upload_custom(host: &CustomHost, path: &Path) -> Result<String, String> {
+/// Uploads `path`, as `name`, to the custom `host`: its link, or why not.
+pub async fn upload_custom(host: &CustomHost, path: &Path, name: &str) -> Result<String, String> {
     let url = host.url.trim();
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("The host's upload address must start with https://.".to_owned());
@@ -344,7 +343,7 @@ pub async fn upload_custom(host: &CustomHost, path: &Path) -> Result<String, Str
         "" => CUSTOM_FIELD,
         field => field,
     };
-    let body = form_from(&boundary, &[], field, path, size).await?;
+    let body = form_from(&boundary, &[], field, path, name, size).await?;
     let mut request = client
         .post(url)
         .header(
@@ -436,7 +435,7 @@ mod tests {
         for size in [4, CHUNK * 2 + 5] {
             let data: Vec<u8> = (0..size).map(|at| (at % 251) as u8).collect();
             std::fs::write(&path, &data).unwrap();
-            let body = form_from("b", &fields, "file", &path, size as u64)
+            let body = form_from("b", &fields, "file", &path, "a.png", size as u64)
                 .await
                 .unwrap();
             assert!(
@@ -446,12 +445,51 @@ mod tests {
         }
         // One that grew sends what was told; one that shrank fails.
         std::fs::write(&path, b"DATA").unwrap();
-        let grown = form_from("b", &fields, "file", &path, 2).await.unwrap();
+        let grown = form_from("b", &fields, "file", &path, "a.png", 2)
+            .await
+            .unwrap();
         assert_eq!(
             sent(grown).await.unwrap(),
             form_with("b", &fields, "file", "a.png", b"DA")
         );
-        let shrunk = form_from("b", &fields, "file", &path, 9).await.unwrap();
+        let shrunk = form_from("b", &fields, "file", &path, "a.png", 9)
+            .await
+            .unwrap();
         assert!(sent(shrunk).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_host_is_told_the_name_given_not_the_files_own() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        const LINK: &str = "https://h.example/a.png";
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("Mario Rossi.png");
+        std::fs::write(&path, b"DATA").unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = CustomHost {
+            url: format!("http://{}/up", listener.local_addr().unwrap()),
+            ..CustomHost::default()
+        };
+        let asked = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut asked = Vec::new();
+            let mut chunk = [0; 4096];
+            while !asked.ends_with(b"--\r\n") {
+                let read = socket.read(&mut chunk).await.unwrap();
+                assert!(read > 0, "the form ends");
+                asked.extend_from_slice(&chunk[..read]);
+            }
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{LINK}",
+                LINK.len()
+            );
+            socket.write_all(answer.as_bytes()).await.unwrap();
+            String::from_utf8(asked).unwrap()
+        });
+        let link = upload_custom(&host, &path, "a1b2.png").await;
+        assert_eq!(link.as_deref(), Ok(LINK));
+        let asked = asked.await.unwrap();
+        assert!(asked.contains("filename=\"a1b2.png\""), "{asked}");
+        assert!(!asked.contains("Mario"), "{asked}");
     }
 }

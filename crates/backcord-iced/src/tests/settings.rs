@@ -2190,8 +2190,20 @@ fn auto_delete_starts_off_and_keeps_its_time() {
         ui.click("1 hour").expect("the time");
     });
     assert_eq!(app.layout.prefs.auto_delete_after, Some(4));
+    assert_eq!(app.layout.prefs.auto_delete_since, None, "its time alone");
+    // Turned on or off, when it was is kept: what was sent before stays.
+    let turn = |app: &mut App, on: bool| {
+        let _ = app.update(Message::Settings(Event::Pref(
+            crate::settings::Pref::AutoDelete(on),
+        )));
+        app.layout.prefs.auto_delete_since
+    };
+    assert!(turn(&mut app, true).is_some());
+    let since = turn(&mut app, false);
+    assert!(since.is_some());
     let again = start(&folder, true);
     assert_eq!(again.layout.prefs.auto_delete_after, Some(4));
+    assert_eq!(again.layout.prefs.auto_delete_since, since);
 }
 
 /// Auto-bump's card in Extra Features, off as it starts, and its dialog: the

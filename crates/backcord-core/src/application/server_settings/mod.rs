@@ -386,6 +386,22 @@ impl ServerSettings {
         true
     }
 
+    /// Whether the settings stay open over a conversation opened from a
+    /// notification, as they hold what isn't saved, which they then show.
+    /// It isn't a try at leaving: a few clicks in a row used to count as
+    /// those, and dropped the draft.
+    pub fn hold_unsaved(&mut self) -> bool {
+        if self.unsaved() {
+            *self.page_error() = Some(UNSAVED.to_owned());
+            return true;
+        }
+        let held = self.saving || self.changed();
+        if held {
+            self.nudge = self.nudge.wrapping_add(1);
+        }
+        held
+    }
+
     /// The draft changed: leaving is held back from the start again.
     fn edited(&mut self) {
         self.refused = 0;

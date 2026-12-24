@@ -60,6 +60,13 @@ impl Application {
         let Some(snapshot) = &self.discord else {
             return vec![];
         };
+        // Until Discord says who is in voice, nobody left, and those it then
+        // lists as they were before didn't join.
+        if snapshot.voice_unknown
+            || snapshot.status == backcord_discord::service::Status::Connecting
+        {
+            return vec![];
+        }
         let mut now: HashMap<String, Seen> = HashMap::new();
         for (channel, members) in &snapshot.voice {
             for member in members {
@@ -247,5 +254,63 @@ impl VoiceLogEntry {
             VoiceChange::Camera(true) => format!("{name} turned their camera on in {channel}"),
             VoiceChange::Camera(false) => format!("{name} turned their camera off in {channel}"),
         }
+    }
+}
+
+#[cfg(all(test, feature = "discord"))]
+mod tests {
+    use backcord_discord::service::{Snapshot, Status, VoiceMember};
+
+    use super::*;
+
+    fn show(app: &mut Application, status: Status, voice_unknown: bool, people: &[&str]) {
+        let member = |id: &&str| VoiceMember {
+            user_id: (*id).into(),
+            name: (*id).into(),
+            avatar: String::new(),
+            decoration: None,
+            muted: false,
+            deafened: false,
+            server_muted: false,
+            server_deafened: false,
+            streaming: false,
+            video: false,
+            suppressed: false,
+            requested_to_speak: None,
+            elsewhere: false,
+            tag: None,
+            style: None,
+            color: None,
+        };
+        app.apply(Event::Discord(Arc::new(Snapshot {
+            status,
+            user_id: Some("1".into()),
+            voice: [("11".to_owned(), people.iter().map(member).collect())].into(),
+            voice_unknown,
+            ..Default::default()
+        })));
+    }
+
+    /// Starting, and each new session, logged everyone in voice as joining,
+    /// and losing the connection as leaving.
+    #[test]
+    fn a_connection_lost_and_back_logs_only_who_really_joined() {
+        crate::extras::set_voice_watch(true);
+        let mut app = Application::default();
+        show(&mut app, Status::Connecting, false, &[]);
+        show(&mut app, Status::Online, true, &[]);
+        show(&mut app, Status::Online, false, &["ann"]);
+        assert!(app.state.voice_log.is_empty(), "there first");
+        show(&mut app, Status::Offline("Lost".into()), true, &[]);
+        show(&mut app, Status::Connecting, true, &[]);
+        show(&mut app, Status::Online, true, &[]);
+        show(&mut app, Status::Online, false, &["ann", "bob"]);
+        let log: Vec<_> = app
+            .state
+            .voice_log
+            .iter()
+            .map(|entry| (entry.user.as_str(), &entry.change))
+            .collect();
+        assert_eq!(log, [("bob", &VoiceChange::Joined)]);
     }
 }

@@ -231,6 +231,22 @@ impl ChannelSettingsScreen {
         true
     }
 
+    /// Whether the settings stay open over a conversation opened from a
+    /// notification, as a server's do (`ServerSettings::hold_unsaved`).
+    pub fn hold_unsaved(&mut self) -> bool {
+        if self.saving || self.changed() {
+            self.nudge = self.nudge.wrapping_add(1);
+            return true;
+        }
+        // Said already, the draft is still there to lose.
+        self.held()
+            || (self.section == ChannelSection::Integrations
+                && self
+                    .webhooks
+                    .as_ref()
+                    .is_some_and(|page| !page.busy && page.edited()))
+    }
+
     /// Why Overview's draft can't be saved as it is.
     pub fn problem(&self) -> Option<String> {
         let (_, draft) = self.overview.as_ref()?;

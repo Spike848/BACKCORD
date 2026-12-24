@@ -41,6 +41,13 @@ pub fn days(prefs: &crate::layout::Prefs) -> u8 {
         .min(anonli::EXPIRY_DAYS.len() - 1)]
 }
 
+/// Uploads the file at `path`, as Security's Image Metadata and Anonymous
+/// File Names have it.
+async fn send(key: String, path: PathBuf, days: u8) -> Result<String, String> {
+    let copy = crate::uploads::outgoing(path).await?;
+    anonli::upload(&key, &copy.path, &copy.name, days, 0).await
+}
+
 fn say(app: &mut App, notice: String) {
     app.client.app.state.notice = Some(notice);
 }
@@ -80,10 +87,9 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let days = days(&app.layout.prefs);
             Task::batch([
                 app.sync(),
-                Task::perform(
-                    async move { anonli::upload(&key, &path, days, 0).await },
-                    move |result| message(Event::Done(name, result)),
-                ),
+                Task::perform(send(key, path, days), move |result| {
+                    message(Event::Done(name, result))
+                }),
             ])
         }
         Event::Done(name, result) => {

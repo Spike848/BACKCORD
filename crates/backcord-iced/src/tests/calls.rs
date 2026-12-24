@@ -3871,6 +3871,42 @@ fn the_overlay_is_off_until_turned_on_and_follows_the_call() {
     assert!(app.overlay.id.is_none(), "closed with the call");
 }
 
+/// A quest completed shows on the overlay only where Questify notifies of
+/// it, not where it only plays its sound.
+#[test]
+fn the_overlay_leaves_out_a_quest_told_by_its_sound_alone() {
+    use backcord_core::chat::{Alert, OwnNotice};
+    let (mut app, _folder, _) = in_call();
+    app.layout.overlay.enabled = true;
+    let _ = app.sync();
+    let id = app.overlay.id.expect("open with the call");
+    app.layout.prefs.questify_settings.sounds[0] = None;
+    for notify in [false, true] {
+        app.layout.prefs.questify_settings.notify[0] = notify;
+        let _ = app.alert(Alert {
+            room: String::new(),
+            title: "Quest Completed!".into(),
+            body: "A quest".into(),
+            picture: None,
+            call: false,
+            mention: false,
+            relationship: false,
+            friend: None,
+            event: false,
+            notice: Some(OwnNotice::QuestCompleted),
+            english_body: false,
+        });
+        let shown = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            Size::new(300.0, 460.0),
+            app.view_of(id),
+        )
+        .find("Quest Completed!")
+        .is_ok();
+        assert_eq!(shown, notify);
+    }
+}
+
 /// An Activity going on in a voice channel shows under it, by its name
 /// once Discord has given it (until then, as An Activity) and how many are
 /// in it, with Join Activity, which opens the channel in Discord.

@@ -603,6 +603,17 @@ pub fn run<'a>(theme: &Theme, label: &'a str, message: Option<Message>) -> Eleme
     }
 }
 
+/// What a list says while it has nothing to show and its tool is off: what's
+/// kept is read only once it's on, so there may be some.
+pub fn off<'a>(look: Look<'a>, icon: Icon) -> Element<'a, Message> {
+    empty(
+        look,
+        icon,
+        tr("Turn it on to use this."),
+        tr("Turn it on to start keeping them: what's already kept stays."),
+    )
+}
+
 /// What a list says while it has nothing: its icon in the theme's accent,
 /// a title and what to do.
 pub fn empty<'a>(

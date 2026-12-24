@@ -916,7 +916,7 @@ fn files_alone_send_on_enter_without_text() {
     let picture = folder.path().join("cat.png");
     std::fs::write(&picture, "not really a picture").expect("a file");
     let _ = app.update(Message::Write(crate::composer::Event::Uploads(
-        crate::uploads::Event::Chosen(vec![picture]),
+        crate::uploads::Event::Chosen("discord:10:11".into(), vec![picture]),
     )));
     assert_eq!(app.client.state().staged().len(), 1, "the file waits");
     assert!(app.composer.draft.is_empty(), "nothing written");
@@ -1273,7 +1273,7 @@ fn encrypt_as_zip_replaces_a_waiting_file_with_its_archive() {
     let notes = folder.path().join("notes.txt");
     std::fs::write(&notes, b"meet at nine").expect("written");
     let _ = app.update(Message::Write(crate::composer::Event::Uploads(
-        crate::uploads::Event::Chosen(vec![notes]),
+        crate::uploads::Event::Chosen("discord:10:11".into(), vec![notes]),
     )));
     backcord_core::security::set_encrypted_archives(true);
     let _ = app.update(Message::ModifyAttachment(Event::Open(false, 0)));
@@ -1302,7 +1302,7 @@ fn modify_attachment_renames_and_describes_a_waiting_picture() {
     let picture = folder.path().join("cat.png");
     std::fs::write(&picture, b"not really a png").expect("written");
     let _ = app.update(Message::Write(crate::composer::Event::Uploads(
-        crate::uploads::Event::Chosen(vec![picture]),
+        crate::uploads::Event::Chosen("discord:10:11".into(), vec![picture]),
     )));
     assert_eq!(app.client.state().staged().len(), 1);
     let _ = app.update(Message::ModifyAttachment(Event::Open(false, 0)));
@@ -1426,7 +1426,7 @@ fn what_the_channel_turns_off_is_said() {
     let picture = folder.path().join("cat.png");
     std::fs::write(&picture, b"not really a png").expect("written");
     let _ = app.update(Message::Write(crate::composer::Event::Uploads(
-        crate::uploads::Event::Chosen(vec![picture]),
+        crate::uploads::Event::Chosen("discord:10:11".into(), vec![picture]),
     )));
     assert!(app.client.state().staged().is_empty(), "nothing waits");
     assert_eq!(

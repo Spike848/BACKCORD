@@ -833,6 +833,8 @@ struct State {
     /// A left or middle press began in the field: its release copies the
     /// selection to the primary selection, or pastes from it.
     pressed: Option<mouse::Button>,
+    /// The part of a line the wheel has turned.
+    wheel: f32,
     /// The keys held, for Shift with a click.
     modifiers: keyboard::Modifiers,
     /// A smooth caret's glide (`Caret::smooth`).
@@ -1259,6 +1261,10 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                 state.modifiers = *modifiers;
             }
             iced::Event::Window(window::Event::Unfocused) => {
+                // The button's release may go to another window: the
+                // selection doesn't follow the pointer once it's back.
+                state.dragging = false;
+                state.pressed = None;
                 if let Some(focus) = &mut state.focus {
                     focus.window_focused = false;
                 }
@@ -1443,11 +1449,18 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Field<'_, M> {
                         mouse::ScrollDelta::Lines { y, .. } => -y * 3.0,
                         mouse::ScrollDelta::Pixels { y, .. } => -y / self.line,
                     };
-                    inner.editor.perform(Action::Scroll {
-                        lines: lines.round() as i32,
-                    });
+                    // A touchpad moves by less than a line at a time: what's
+                    // left of one waits for the next.
+                    state.wheel += lines;
+                    let whole = state.wheel.trunc();
+                    state.wheel -= whole;
+                    if whole != 0.0 {
+                        inner.editor.perform(Action::Scroll {
+                            lines: whole as i32,
+                        });
+                        shell.request_redraw();
+                    }
                     shell.capture_event();
-                    shell.request_redraw();
                 }
                 return;
             }
@@ -2479,6 +2492,71 @@ mod pointer_tests {
         assert_eq!(draft.selection().as_deref(), Some("hello world"));
         assert_eq!(clipboards.primary.as_deref(), Some("hello world"));
         assert_eq!(clipboards.standard, None, "the clipboard is left alone");
+    }
+
+    #[test]
+    fn a_selection_dragged_stops_as_the_window_loses_the_focus() {
+        let draft = Draft::default();
+        draft.reset("hello world");
+        let within = Point::new(START.x + 40.0, START.y);
+        run(
+            &draft,
+            &mut Clipboards::default(),
+            &[
+                (START, vec![press(mouse::Button::Left)]),
+                (within, vec![Event::Window(iced::window::Event::Unfocused)]),
+                (END, Vec::new()),
+            ],
+        );
+        let selected = draft.selection().expect("some of it");
+        assert!(selected.len() < "hello world".len(), "{selected}");
+    }
+
+    /// A touchpad's slow moves, each less than a line, add up.
+    #[test]
+    fn a_long_draft_scrolls_by_parts_of_a_line() {
+        install_fonts();
+        let mut renderer = iced_test::futures::futures::executor::block_on(iced::Renderer::new(
+            Font::DEFAULT,
+            Pixels(16.0),
+            None,
+        ))
+        .expect("a headless renderer");
+        let draft = Draft::default();
+        draft.replace(&["line"; 20].join("\n"), 0);
+        let field = Field::new(
+            &draft,
+            Id::new("field"),
+            String::new(),
+            |_| Message::Nothing,
+            Colors {
+                ground: Color::BLACK,
+                text: Color::WHITE,
+                placeholder: Color::WHITE,
+                selection: Color::WHITE,
+            },
+        )
+        .lines(2.0);
+        let mut ui = UserInterface::build(
+            container(field).width(400).height(100),
+            Size::new(400.0, 100.0),
+            Cache::default(),
+            &mut renderer,
+        );
+        let before = draft.0.borrow().editor.buffer().scroll();
+        let slow = Event::Mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Lines { x: 0.0, y: -0.1 },
+        });
+        for _ in 0..10 {
+            let _ = ui.update(
+                std::slice::from_ref(&slow),
+                mouse::Cursor::Available(START),
+                &mut renderer,
+                &mut Clipboards::default(),
+                &mut Vec::new(),
+            );
+        }
+        assert_ne!(draft.0.borrow().editor.buffer().scroll(), before);
     }
 
     #[test]

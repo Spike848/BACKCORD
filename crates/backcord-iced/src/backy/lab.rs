@@ -175,12 +175,16 @@ fn message(event: Event) -> Message {
 }
 
 /// Follows `user`, as BACKCORD knows them, active: their name, or why
-/// not. Someone in voice already has their session opened at once.
+/// not. Someone in voice already has their session opened at once. Off, the
+/// lab isn't read, so nobody added would be kept.
 pub fn follow(
     app: &backcord_core::application::Application,
     user: &str,
     on: bool,
 ) -> Result<String, String> {
+    if !on {
+        return Err(tr("Turn it on to use this.").to_owned());
+    }
     let user = user.trim();
     if user.is_empty() || user.parse::<u64>().is_err() {
         return Err(tr("Write a user ID.").to_owned());
@@ -197,10 +201,8 @@ pub fn follow(
         ..Person::default()
     };
     if presence_lab::change(|lab| lab.follow(person)) {
-        // Already in voice, while the lab is on: the session opens now.
-        if on {
-            app.presence_lab_catch_up();
-        }
+        // Already in voice: the session opens now.
+        app.presence_lab_catch_up();
         Ok(name)
     } else {
         Err(t(format!("{name} is already in the lab.")))
@@ -265,7 +267,13 @@ pub fn update(lab: &mut Lab, event: Event, cx: &Cx<'_>) -> Task<Message> {
         Event::Start(typed) => lab.start = typed,
         Event::Minutes(typed) => lab.minutes = typed,
         Event::ManualNotes(typed) => lab.notes = typed,
-        Event::AddSession => lab.note = Some(add_session(lab, now)),
+        Event::AddSession => {
+            lab.note = Some(if on {
+                add_session(lab, now)
+            } else {
+                tr("Turn it on to use this.").to_owned()
+            });
+        }
         Event::RemoveSession(id) => {
             presence_lab::change(|kept| kept.remove_session(id));
         }
@@ -535,7 +543,13 @@ pub fn page<'a>(lab: &'a Lab, cx: Ctx<'a>) -> Vec<Element<'a, Message>> {
         (minutes_label(sum.today), minutes_label(sum.busiest)),
     ));
     let last = sum.last.map_or_else(
-        || tr("No sessions yet").to_owned(),
+        || {
+            if on {
+                tr("No sessions yet").to_owned()
+            } else {
+                tr("Turn it on to use this.").to_owned()
+            }
+        },
         |at| t(format!("Last session {}", when(at, twelve_hour))),
     );
     parts.push(kit::grid(
@@ -724,7 +738,10 @@ fn history<'a>(lab: &'a Lab, cx: Ctx<'a>) -> Element<'a, Message> {
     ]
     .spacing(kit::GAP);
     if found.is_empty() {
-        body = body.push(if lab.sessions.is_empty() {
+        let on = cx.layout.prefs.presence_lab.unwrap_or(false);
+        body = body.push(if lab.sessions.is_empty() && !on {
+            kit::off(cx.look, Icon::Mic)
+        } else if lab.sessions.is_empty() {
             kit::empty(
                 cx.look,
                 Icon::Mic,
@@ -987,12 +1004,16 @@ fn people<'a>(lab: &'a Lab, cx: Ctx<'a>) -> Element<'a, Message> {
         body = body.push(form::note_in(note.as_str(), theme.secondary));
     }
     if lab.people.is_empty() {
-        body = body.push(kit::empty(
-            cx.look,
-            Icon::Clock,
-            tr("No one followed yet"),
-            tr("No one followed yet: add someone by ID, or from their menu with Add to Backy Presence Lab."),
-        ));
+        body = body.push(if cx.layout.prefs.presence_lab.unwrap_or(false) {
+            kit::empty(
+                cx.look,
+                Icon::Clock,
+                tr("No one followed yet"),
+                tr("No one followed yet: add someone by ID, or from their menu with Add to Backy Presence Lab."),
+            )
+        } else {
+            kit::off(cx.look, Icon::Clock)
+        });
     }
     for person in &lab.people {
         body = body.push(person_card(person, lab.cadence(&person.id), cx));

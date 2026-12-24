@@ -547,7 +547,8 @@ pub fn auto_delete(prefs: &crate::layout::Prefs) {
     } else {
         0
     };
-    backcord_core::extras::set_auto_delete(after);
+    let since = prefs.auto_delete_since.unwrap_or(0);
+    backcord_core::extras::set_auto_delete(after, since);
 }
 
 /// Timed Messages' times: each choice's label and milliseconds.

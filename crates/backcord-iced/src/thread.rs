@@ -324,7 +324,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             )
         }
         Event::Send => send_aside(app),
-        Event::Attach => attach_aside(),
+        Event::Attach => attach_aside(app),
         Event::CancelReply => {
             app.client.dispatch(Action::CancelAsideCompose);
             Task::batch([app.sync(), operation::focus(COMPOSER)])
@@ -710,10 +710,19 @@ pub(crate) fn send_aside_gated(app: &mut App, passed: crate::sendguard::Passed) 
     Task::batch([app.sync(), to_end])
 }
 
-fn attach_aside() -> Task<Message> {
+fn attach_aside(app: &App) -> Task<Message> {
+    let Some(room) = app.aside.as_ref().map(|aside| aside.room.clone()) else {
+        return Task::none();
+    };
     // Cancelled, the field takes the keys again all the same.
-    let chosen = |files| Message::Write(Write::Uploads(crate::uploads::Event::ChosenAside(files)));
-    crate::uploads::pick_files(chosen, chosen(Vec::new()))
+    let chosen = move |files| {
+        Message::Write(Write::Uploads(crate::uploads::Event::Chosen(
+            room.clone(),
+            files,
+        )))
+    };
+    let cancelled = chosen(Vec::new());
+    crate::uploads::pick_files(chosen, cancelled)
 }
 
 /// Whether the panel beside the conversation is the thread's or the

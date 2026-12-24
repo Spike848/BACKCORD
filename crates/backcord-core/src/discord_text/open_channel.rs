@@ -890,10 +890,12 @@ impl OpenChannel {
 
     /// Applies a gateway event; returns whether the shown messages changed.
     pub fn live(&mut self, event: &Live) -> bool {
+        let mut unquoted = false;
         if let Live::Deleted { channel, id } = event
             && *channel == self.channel
         {
             self.deleted.insert(id.parse().unwrap_or_default());
+            unquoted = self.stop_quoting(id);
         }
         // The newest kept behind a window follow it as a closed channel's do.
         if self.latest.is_some() {
@@ -909,8 +911,40 @@ impl OpenChannel {
                 latest.keep_newest(KEPT_MESSAGES);
             }
         }
-        let changed = self.apply_live(event);
+        let changed = self.apply_live(event) || unquoted;
         self.dirty |= changed;
+        changed
+    }
+
+    /// The replies to the message `id`, just deleted and not yet taken out,
+    /// say it's gone rather than go on showing its words; returns whether
+    /// any did. What Message Logger keeps stays quoted, loaded or not.
+    fn stop_quoting(&mut self, id: &str) -> bool {
+        // A quote doesn't say whether a bot wrote it.
+        let bot = self
+            .message(id.parse().unwrap_or_default())
+            .is_some_and(|original| original.bot);
+        let mut changed = false;
+        for run in std::iter::once(&mut self.shown).chain(self.latest.as_mut()) {
+            for (order, message) in &mut run.messages {
+                let quotes = matches!(
+                    &message.reply,
+                    Some(DiscordReply::Message { id: original, author_id, .. })
+                        if original == id
+                            && !crate::message_log::keeps_in_chat(
+                                &self.guild,
+                                &self.channel,
+                                author_id,
+                                bot,
+                            )
+                );
+                if quotes {
+                    message.reply = Some(DiscordReply::Deleted);
+                    self.rendered.remove(order);
+                    changed = true;
+                }
+            }
+        }
         changed
     }
 
@@ -3678,13 +3712,13 @@ pub(super) async fn read_files(
 }
 
 /// A file as it goes to Discord, as [`crate::security::outgoing_file`] makes
-/// it, off the threads the connection runs on: Auto ZIP packs a large one
-/// for seconds.
+/// it, or why it can't go, off the threads the connection runs on: Auto ZIP
+/// packs a large one for seconds.
 pub(super) async fn outgoing(name: &str, data: Vec<u8>) -> Result<(String, Vec<u8>), String> {
     let own = name.to_owned();
     tokio::task::spawn_blocking(move || crate::security::outgoing_file(&own, data))
         .await
-        .map_err(|_| format!("BACKCORD could not read {name}."))
+        .map_err(|_| format!("BACKCORD could not read {name}."))?
 }
 
 /// Downloads the file at `url` from Discord into `path`, as Save does, with

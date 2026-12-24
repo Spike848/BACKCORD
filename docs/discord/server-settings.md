@@ -85,7 +85,8 @@ Discord's bar shows over the bottom of the page, "Careful — you have
 unsaved changes!", with Reset and Save Changes; until one is chosen,
 choosing another page, Escape and the close button shake the bar red
 instead, as Discord's does; the third try in a row leaves without the
-changes, and a change to the draft starts that count again. A page without
+changes, and a change to the draft starts that count again. A notification
+clicked shakes the bar too, but is no try at leaving. A page without
 the bar holds back what's written on it too, once, saying there are unsaved
 changes: an open webhook, AutoMod's, a sticker's or a sound's form, and
 Server Template's title and description, which Sync would replace. The next

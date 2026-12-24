@@ -44,10 +44,11 @@ thread_local! {
 
 /// Auto Delete: this account's Discord messages, sent while it's on, are
 /// deleted `after_ms` after they're sent; 0 turns it off and forgets those
-/// waiting. See `backcord_discord::service::set_auto_delete`.
+/// waiting. `since_ms` is when it was last turned on or off. See
+/// `backcord_discord::service::set_auto_delete`.
 #[cfg(feature = "discord")]
-pub fn set_auto_delete(after_ms: u64) {
-    backcord_discord::service::set_auto_delete(after_ms);
+pub fn set_auto_delete(after_ms: u64, since_ms: u64) {
+    backcord_discord::service::set_auto_delete(after_ms, since_ms);
 }
 
 /// Auto-bump: DISBOARD's `/bump` sent in a channel every two hours and a

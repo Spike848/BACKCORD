@@ -17,6 +17,9 @@ use crate::{api::Api, cache::Owner};
 
 /// How old a message gets before it goes, in ms; 0 while off.
 static AFTER: AtomicU64 = AtomicU64::new(0);
+/// When it was last turned on or off, in Unix ms, or 0 when that isn't
+/// known: what was sent before stays, also when read back from disk.
+static SINCE: AtomicU64 = AtomicU64::new(0);
 /// timeAlog: each message's text is changed to [`BLANKED`] a moment
 /// before it's deleted, so a logger that keeps deleted messages keeps
 /// that rather than what it said.
@@ -82,8 +85,12 @@ const RETRY_MS: u64 = 60_000;
 const TRIES: u8 = 3;
 
 /// Turns Auto Delete on, deleting messages `after_ms` after they're sent,
-/// or off with 0, which forgets those waiting.
-pub fn set_auto_delete(after_ms: u64) {
+/// or off with 0, which forgets those waiting. `since_ms` is when it was
+/// last turned on or off, in Unix ms, or 0 when that isn't known: turned off
+/// while not connected, or with another account, those waiting on disk are
+/// forgotten by it.
+pub fn set_auto_delete(after_ms: u64, since_ms: u64) {
+    SINCE.store(since_ms, Ordering::Relaxed);
     AFTER.store(after_ms, Ordering::Relaxed);
     if after_ms == 0 {
         let mut queue = queue();
@@ -206,6 +213,13 @@ pub(super) fn waiting_for(data: &Value, me: &str, after_ms: u64, now: u64) -> Op
     })
 }
 
+/// Whether `waiting` still goes, once the kept ones are read: Timed
+/// Messages' own always, the rest only with Auto Delete `on` and sent
+/// after `since`.
+fn still_goes(waiting: &Waiting, on: bool, since: u64) -> bool {
+    waiting.timed || (on && crate::message::snowflake_ms(&waiting.message) >= since)
+}
+
 /// Takes in a MESSAGE_CREATE, as the session sees it.
 pub(super) fn note(data: &Value, me: &str) {
     // Another account's session than the queue's, ending late.
@@ -280,8 +294,7 @@ pub(super) async fn run(api: Arc<Api>) {
         }
         let on = AFTER.load(Ordering::Relaxed) != 0;
         {
-            // With Auto Delete off, only Timed Messages' own still go.
-            for waiting in kept.into_iter().filter(|waiting| on || waiting.timed) {
+            for waiting in kept {
                 if !queue
                     .waiting
                     .iter()
@@ -290,8 +303,14 @@ pub(super) async fn run(api: Arc<Api>) {
                     queue.waiting.push(waiting);
                 }
             }
-            if !on {
-                queue.waiting.retain(|waiting| waiting.timed);
+            // With Auto Delete off, only Timed Messages' own still go; with
+            // it on, none it forgot as it was turned off.
+            let since = SINCE.load(Ordering::Relaxed);
+            let read = queue.waiting.len();
+            queue
+                .waiting
+                .retain(|waiting| still_goes(waiting, on, since));
+            if queue.waiting.len() != read {
                 queue.changed = true;
             }
         }
@@ -483,6 +502,27 @@ mod tests {
         assert!(queue.begin(refreshed, Some("2".into())).is_none());
         assert_eq!(queue.waiting, [waiting("c")]);
         assert_eq!(queue.run, 4);
+    }
+
+    /// Turned off while its account wasn't connected and on again later, it
+    /// deleted what it had forgotten: the queue on disk still had it.
+    #[test]
+    fn those_sent_before_it_was_turned_on_again_stay() {
+        let since = crate::message::DISCORD_EPOCH_MS + 1_000_000;
+        let sent = |at: u64, timed: bool| Waiting {
+            channel: "5".into(),
+            message: crate::message::snowflake_at(at).to_string(),
+            due: 10,
+            tries: 0,
+            timed,
+        };
+        let (before, after) = (since - 1_000, since + 1_000);
+        assert!(!still_goes(&sent(before, false), true, since));
+        assert!(still_goes(&sent(after, false), true, since));
+        assert!(still_goes(&sent(before, true), true, since), "timed");
+        assert!(still_goes(&sent(before, false), true, 0), "not known");
+        assert!(!still_goes(&sent(after, false), false, since), "off");
+        assert!(still_goes(&sent(after, true), false, since));
     }
 
     #[test]

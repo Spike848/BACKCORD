@@ -325,7 +325,8 @@ async fn send(api: &Api, file: &Found) -> anyhow::Result<()> {
         api.mr4_send(&file.channel, &text, Vec::new(), None, false)
             .await?;
     } else {
-        api.mr4_send(&file.channel, "", vec![(name, bytes)], None, false)
+        let sent = crate::security::private_file(&name, bytes).map_err(anyhow::Error::msg)?;
+        api.mr4_send(&file.channel, "", vec![sent], None, false)
             .await?;
     }
     Ok(())

@@ -27,7 +27,7 @@ use iced::{
         text::{self, LineHeight, Paragraph as _, Wrapping},
         widget::{Operation, Tree, tree},
     },
-    keyboard,
+    keyboard, window,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -379,7 +379,9 @@ impl<M: Clone> Widget<M, Theme, Renderer> for Selectable<'_, M> {
                     }
                 }
             }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+            // The window losing the focus too: the release may go to another.
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            | Event::Window(window::Event::Unfocused) => {
                 state.drag = None;
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
@@ -576,6 +578,24 @@ mod tests {
         let got = copied(ui);
         assert_eq!(got.len(), 1);
         assert!(!got[0].is_empty() && got[0].len() < WORDS.len() && WORDS.starts_with(&got[0]));
+    }
+
+    #[test]
+    fn a_drag_stops_as_the_window_loses_the_focus() {
+        let mut ui = ui();
+        let line = bounds(&mut ui, WORDS);
+        let at = |x: f32| Point::new(line.x + x, line.center_y());
+        let press = mouse::Event::ButtonPressed(mouse::Button::Left);
+        mouse(&mut ui, at(0.5), press);
+        let position = at(30.0);
+        mouse(&mut ui, position, mouse::Event::CursorMoved { position });
+        ui.simulate([Event::Window(iced::window::Event::Unfocused)]);
+        let position = at(line.width + 40.0);
+        mouse(&mut ui, position, mouse::Event::CursorMoved { position });
+        ctrl(&mut ui, "c");
+        let got = copied(ui);
+        assert_eq!(got.len(), 1);
+        assert!(got[0].len() < WORDS.len(), "{got:?}");
     }
 
     #[test]

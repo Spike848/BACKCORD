@@ -590,10 +590,11 @@ pub fn anonymous_names() -> bool {
 }
 
 /// A file about to be sent as these features have it: its name, and its
-/// bytes without metadata when it's an image and Image Metadata is on.
-pub fn outgoing_file(name: &str, data: Vec<u8>) -> (String, Vec<u8>) {
+/// bytes without metadata when it's an image and Image Metadata is on. An
+/// image it can't be taken out of doesn't go: the error says why.
+pub fn outgoing_file(name: &str, data: Vec<u8>) -> Result<(String, Vec<u8>), String> {
     let data = if strip_metadata() {
-        without_metadata(&data).unwrap_or(data)
+        cleaned(name, data)?
     } else {
         data
     };
@@ -617,7 +618,152 @@ pub fn outgoing_file(name: &str, data: Vec<u8>) -> (String, Vec<u8>) {
     } else {
         name
     };
-    (name, data)
+    Ok((name, data))
+}
+
+/// Whether a file is a picture of a format that can say where it was taken,
+/// by its name or, as a phone's HEIC renamed, its first bytes.
+fn tells_its_place(name: &str, head: &[u8]) -> bool {
+    let extension = name
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase());
+    matches!(
+        extension.as_deref(),
+        Some(
+            "jpg"
+                | "jpeg"
+                | "jfif"
+                | "png"
+                | "webp"
+                | "heic"
+                | "heif"
+                | "avif"
+                | "jxl"
+                | "tif"
+                | "tiff"
+                | "dng"
+        )
+    ) || (head.get(4..8) == Some(b"ftyp".as_slice())
+        && head.get(8..12).is_some_and(|brand| {
+            [b"heic", b"heix", b"mif1", b"msf1", b"avif", b"avis"]
+                .iter()
+                .any(|picture| brand == picture.as_slice())
+        }))
+}
+
+/// Why a picture whose metadata can't be taken out isn't sent.
+fn uncleaned(name: &str) -> String {
+    format!(
+        "BACKCORD can't take the metadata out of {name}. Save it as JPEG, PNG or WebP, or turn off Image Metadata in Security."
+    )
+}
+
+/// `data` without its metadata when it's a picture, as it is when it's not
+/// one, or why it can't go with Image Metadata on.
+fn cleaned(name: &str, data: Vec<u8>) -> Result<Vec<u8>, String> {
+    match without_metadata(&data) {
+        Some(clean) => Ok(clean),
+        None if tells_its_place(name, &data) => Err(uncleaned(name)),
+        None => Ok(data),
+    }
+}
+
+/// A file Folder Mirror or `backcord cli` sends, as Image Metadata and
+/// Anonymous File Names have it.
+pub fn private_file(name: &str, data: Vec<u8>) -> Result<(String, Vec<u8>), String> {
+    private_with(name, data, strip_metadata(), anonymous_names())
+}
+
+fn private_with(
+    name: &str,
+    data: Vec<u8>,
+    strip: bool,
+    anonymous: bool,
+) -> Result<(String, Vec<u8>), String> {
+    let data = if strip { cleaned(name, data)? } else { data };
+    let name = if anonymous {
+        anonymous_name(name)
+    } else {
+        name.to_owned()
+    };
+    Ok((name, data))
+}
+
+/// The folder, in the system's temporary one, of [`outgoing_copy`]'s.
+pub const OUTGOING_FOLDER: &str = "backcord-outgoing";
+
+/// A file on its way to a host outside Discord: where it's read from and
+/// the name it goes by. A copy made for it is deleted as this is dropped.
+pub struct OutgoingCopy {
+    pub path: std::path::PathBuf,
+    pub name: String,
+    _made: Option<tempfile::TempPath>,
+}
+
+/// The file at `path` as Image Metadata and Anonymous File Names send it to
+/// a host outside Discord, or why it can't go. Only a picture that had
+/// metadata is copied; any other file is read where it is, however large.
+/// It reads and writes the disk: not for the window's thread.
+pub fn outgoing_copy(path: &std::path::Path) -> Result<OutgoingCopy, String> {
+    outgoing_copy_in(
+        path,
+        &std::env::temp_dir().join(OUTGOING_FOLDER),
+        strip_metadata(),
+        anonymous_names(),
+    )
+}
+
+fn outgoing_copy_in(
+    path: &std::path::Path,
+    folder: &std::path::Path,
+    strip: bool,
+    anonymous: bool,
+) -> Result<OutgoingCopy, String> {
+    use std::io::{Read as _, Write as _};
+    let own = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let unread = |_: std::io::Error| format!("BACKCORD could not read {own}.");
+    let mut made = None;
+    if strip {
+        // The first bytes say whether the rest is worth reading.
+        let mut head = Vec::new();
+        std::fs::File::open(path)
+            .and_then(|file| file.take(12).read_to_end(&mut head))
+            .map_err(unread)?;
+        if cleanable(&head) {
+            let data = std::fs::read(path).map_err(unread)?;
+            match without_metadata(&data) {
+                Some(clean) if clean != data => {
+                    let copy = std::fs::create_dir_all(folder)
+                        .and_then(|()| {
+                            tempfile::Builder::new()
+                                .prefix("outgoing-")
+                                .tempfile_in(folder)
+                        })
+                        .and_then(|mut file| {
+                            file.write_all(&clean)?;
+                            Ok(file.into_temp_path())
+                        })
+                        .map_err(|_| "Could not write to the temporary folder.".to_owned())?;
+                    made = Some(copy);
+                }
+                Some(_) => {}
+                None if tells_its_place(&own, &head) => return Err(uncleaned(&own)),
+                None => {}
+            }
+        } else if tells_its_place(&own, &head) {
+            return Err(uncleaned(&own));
+        }
+    }
+    Ok(OutgoingCopy {
+        path: made
+            .as_ref()
+            .map_or_else(|| path.to_path_buf(), |copy| copy.to_path_buf()),
+        name: if anonymous { anonymous_name(&own) } else { own },
+        _made: made,
+    })
 }
 
 /// A file's name as Auto ZIP sends it: its own, with .zip after.
@@ -651,6 +797,14 @@ pub fn anonymous_name(name: &str) -> String {
         .map(|extension| format!(".{}", extension.to_ascii_lowercase()))
         .unwrap_or_default();
     format!("{}{extension}", &random[..12])
+}
+
+/// Whether a file that starts with `head` is of a format
+/// [`without_metadata`] reads.
+fn cleanable(head: &[u8]) -> bool {
+    head.starts_with(&[0xFF, 0xD8])
+        || head.starts_with(b"\x89PNG\r\n\x1a\n")
+        || (head.len() >= 12 && &head[..4] == b"RIFF" && &head[8..12] == b"WEBP")
 }
 
 /// A JPEG, PNG or WebP without its metadata, the picture's bytes as they
@@ -949,6 +1103,70 @@ mod file_privacy_tests {
             clean.len() - 8
         );
         assert_eq!(without_metadata(b"plain text"), None);
+    }
+
+    /// A JPEG whose comment says where it was taken.
+    fn photo() -> Vec<u8> {
+        let mut jpeg = vec![0xFF, 0xD8];
+        jpeg.extend(segment(0xFE, b"Via Roma 1"));
+        jpeg.extend(segment(0xDA, b"\x01\x02"));
+        jpeg.extend_from_slice(&[0x12, 0x34, 0xFF, 0xD9]);
+        jpeg
+    }
+
+    #[test]
+    fn a_picture_that_cant_lose_its_metadata_is_refused() {
+        let heic = b"\0\0\0\x18ftypheic\0\0\0\0 taken at +45.4".to_vec();
+        for name in ["IMG_1.HEIC", "photo.jpg", "photo"] {
+            let why = cleaned(name, heic.clone()).unwrap_err();
+            assert!(
+                why.contains(name) && why.contains("Image Metadata"),
+                "{why}"
+            );
+        }
+        assert!(cleaned("scan.tiff", b"II\x2a\0".to_vec()).is_err());
+        assert_eq!(cleaned("notes.txt", b"notes".to_vec()).unwrap(), b"notes");
+        assert_eq!(
+            private_with("a.heic", heic.clone(), false, false).unwrap(),
+            ("a.heic".to_owned(), heic)
+        );
+        let (name, clean) = private_with("Mario.jpg", photo(), true, true).unwrap();
+        assert!(!name.contains("Mario"));
+        assert!(!clean.windows(4).any(|bytes| bytes == b"Roma"));
+    }
+
+    #[test]
+    fn a_host_outside_discord_gets_a_clean_copy_that_goes_after() {
+        let folder = tempfile::tempdir().unwrap();
+        let copies = folder.path().join("copies");
+        let file = |name: &str, data: &[u8]| {
+            let path = folder.path().join(name);
+            std::fs::write(&path, data).unwrap();
+            path
+        };
+        let picture = file("Mario.jpg", &photo());
+        let copy = outgoing_copy_in(&picture, &copies, true, true).unwrap();
+        assert!(copy.name.ends_with(".jpg") && !copy.name.contains("Mario"));
+        let made = copy.path.clone();
+        let clean = std::fs::read(&made).unwrap();
+        assert!(!clean.windows(4).any(|bytes| bytes == b"Roma"));
+        assert_eq!(std::fs::read(&picture).unwrap(), photo(), "its own stays");
+        drop(copy);
+        assert!(!made.exists(), "deleted once the upload ended");
+        // What nothing has to change is read where it is.
+        let clean = file("clean.jpg", &clean);
+        let notes = file("notes.txt", b"notes");
+        for (path, strip, anonymous) in [
+            (&picture, false, false),
+            (&clean, true, false),
+            (&notes, true, true),
+        ] {
+            let copy = outgoing_copy_in(path, &copies, strip, anonymous).unwrap();
+            assert_eq!(&copy.path, path);
+        }
+        assert_eq!(std::fs::read_dir(&copies).unwrap().count(), 0);
+        let heic = file("IMG_1.heic", b"\0\0\0\x18ftypheic");
+        assert!(outgoing_copy_in(&heic, &copies, true, false).is_err());
     }
 
     #[test]

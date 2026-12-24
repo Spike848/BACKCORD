@@ -274,10 +274,12 @@ pub async fn run_in(root: &Path, asked: &Asked, printer: &mut Printer) -> i32 {
         printer.err("Scriptable Mode is off: turn it on in Settings → Plugins, or run backcord cli enable cli.");
         return OFF;
     }
-    if let Err(why) = mr4_prefs::connect(root, &mr4_prefs::layout(root)) {
+    let layout = mr4_prefs::layout(root);
+    if let Err(why) = mr4_prefs::connect(root, &layout) {
         printer.err(&why);
         return FAILED;
     }
+    mr4_prefs::keep_files_private(&layout);
     let api = match backcord_discord::token::load().and_then(Api::new) {
         Ok(api) => api,
         Err(error) => {
@@ -436,7 +438,10 @@ async fn command(api: &Api, asked: &Asked, printer: &mut Printer) -> Result<(), 
                 let name = path
                     .file_name()
                     .map_or("file".into(), |name| name.to_string_lossy().into_owned());
-                files.push((name, data));
+                files.push(
+                    crate::security::private_file(&name, data)
+                        .map_err(|why| Problem::Discord(anyhow::Error::msg(why)))?,
+                );
             }
             if text.trim().is_empty() && files.is_empty() {
                 return Err(Problem::Usage("send needs text, - or --file".into()));

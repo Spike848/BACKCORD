@@ -417,8 +417,12 @@ fn a_sent_threads_picture_lets_go_of_its_preview_beside_a_channels_file() {
     let (notes, picture) = (folder.path().join("notes.txt"), folder.path().join("a.png"));
     std::fs::write(&notes, "seeds").expect("a file");
     std::fs::write(&picture, "not really").expect("a picture");
-    let _ = crate::uploads::update(&mut app, Event::Chosen(vec![notes]));
-    let _ = crate::uploads::update(&mut app, Event::ChosenAside(vec![picture.clone()]));
+    let channel = app.client.state().selected.clone().expect("a channel");
+    let _ = crate::uploads::update(&mut app, Event::Chosen(channel, vec![notes]));
+    let _ = crate::uploads::update(
+        &mut app,
+        Event::Chosen("plans".into(), vec![picture.clone()]),
+    );
     assert!(
         app.uploads.thumbnails.contains_key(&picture),
         "its preview asked for"
@@ -430,6 +434,35 @@ fn a_sent_threads_picture_lets_go_of_its_preview_beside_a_channels_file() {
         !app.uploads.thumbnails.contains_key(&picture),
         "the thread's picture's preview let go"
     );
+}
+
+/// The file dialog's files wait in the room it was opened in, not in the
+/// one opened while it was up.
+#[test]
+fn chosen_files_wait_where_the_dialog_was_opened() {
+    use crate::uploads::Event;
+    let (mut app, folder) = thread_beside();
+    change(&mut app, |state| {
+        state.preview = false;
+        state.trusted = true;
+        for room in &mut state.rooms {
+            Arc::make_mut(room).encrypted = true;
+        }
+    });
+    let notes = folder.path().join("private.txt");
+    std::fs::write(&notes, "seeds").expect("a file");
+    let opened_in = app.client.state().selected.clone().expect("a channel");
+    change(&mut app, |state| {
+        state.selected = Some("plans".into());
+        state.aside = None;
+    });
+    let _ = crate::uploads::update(&mut app, Event::Chosen(opened_in.clone(), vec![notes]));
+    assert!(
+        app.client.state().staged().is_empty(),
+        "nothing in the room on screen"
+    );
+    change(&mut app, |state| state.selected = Some(opened_in));
+    assert_eq!(app.client.state().staged().len(), 1, "where it was opened");
 }
 
 /// The window on a Discord server with a forum, #ideas, holding a post,

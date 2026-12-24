@@ -92,16 +92,25 @@ impl Application {
                 media_others,
                 text_others,
             } => {
+                let narrowed = [
+                    (PurgeMode::MediaOnly, purges.media_others && !media_others),
+                    (PurgeMode::TextOnly, purges.text_others && !text_others),
+                ];
                 purges.media_only = media_only;
                 purges.text_only = text_only;
                 purges.media_others = media_others;
                 purges.text_others = text_others;
                 // A plug-in turned off stops its runs going on; its chats
-                // stay asked for, for when it's turned on again.
+                // stay asked for, for when it's turned on again. So does one
+                // no longer to delete others' messages: a run keeps to what
+                // it started with, and the next has this account's alone.
                 purges
                     .chats
                     .iter()
-                    .filter(|chat| chat.running && !purges.on(chat.mode))
+                    .filter(|chat| {
+                        chat.running
+                            && (!purges.on(chat.mode) || narrowed.contains(&(chat.mode, true)))
+                    })
                     .map(|chat| {
                         Effect::Backend(Command::Discord(DiscordCommand::StopAutoPurge {
                             room: chat.room.clone(),

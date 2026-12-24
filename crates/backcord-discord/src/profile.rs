@@ -637,8 +637,7 @@ pub fn parse(value: &Value, guild: Option<&str>) -> Option<Profile> {
         Some(_) => (&value["guild_member_profile"], &value["guild_member"]),
         None => (&Value::Null, &Value::Null),
     };
-    let name = text(&member["nick"])
-        .or_else(|| ready::display_name(user))
+    let name = ready::member_name(member, user)
         .unwrap_or("Discord user")
         .to_owned();
     let avatar = match (guild, text(&member["avatar"])) {
@@ -687,7 +686,7 @@ pub fn parse(value: &Value, guild: Option<&str>) -> Option<Profile> {
             .filter_map(|guild| {
                 Some(MutualServer {
                     id: guild["id"].as_str()?.to_owned(),
-                    nick: text(&guild["nick"]).map(str::to_owned),
+                    nick: ready::shown_nick(guild).map(str::to_owned),
                 })
             })
             .collect(),
@@ -900,6 +899,19 @@ mod tests {
         }]});
         let entries = recent_entries(&outbox);
         assert_eq!(entries[0].at, Some(snowflake_ms("1522378878083924051")));
+    }
+
+    #[test]
+    fn a_nickname_that_draws_nothing_shows_only_where_its_edited() {
+        let answer = json!({
+            "user": {"id": "1400000000000000200", "username": "ann"},
+            "guild_member": {"nick": "\u{3164}"},
+            "mutual_guilds": [{"id": "10", "nick": "\u{3164}"}],
+        });
+        let profile = parse(&answer, Some("10")).unwrap();
+        assert_eq!(profile.name, "ann");
+        assert_eq!(profile.mutual_servers[0].nick, None);
+        assert_eq!(parse_server(&answer, "10").unwrap().name, "\u{3164}");
     }
 
     #[test]

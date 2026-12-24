@@ -2403,7 +2403,10 @@ impl Settings {
             }
             Pref::AutoDelete(on) => {
                 prefs.auto_delete = Some(on);
+                let now = backcord_core::clock::now_ms();
+                prefs.auto_delete_since = Some(now);
                 crate::settings::auto_delete(prefs);
+                cx.keep("auto_delete_since", now);
                 cx.keep("auto_delete", on);
             }
             Pref::AutoDeleteAfter(index) => {

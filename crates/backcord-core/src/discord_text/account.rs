@@ -3404,11 +3404,6 @@ pub(super) fn inbox_message(
         Some(room) => room.to_owned(),
         None => discord::room_id(guild.unwrap_or(discord::DM_GUILD), &message.channel_id),
     };
-    let author = value["member"]["nick"]
-        .as_str()
-        .or_else(|| value["author"]["global_name"].as_str())
-        .unwrap_or(&message.author)
-        .to_owned();
     let (picture, files) = inbox_files(&message.attachments);
     let mut raw = backcord_discord::message::without_sound_tags(&message.content).into_owned();
     if raw.is_empty()
@@ -3444,7 +3439,7 @@ pub(super) fn inbox_message(
         avatar: Some(discord.avatar(guild, &message.author_id)),
         id: message.id,
         room,
-        author,
+        author: message.author,
         author_id: message.author_id,
         text,
         mentions,

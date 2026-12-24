@@ -26,11 +26,13 @@ fn is_redraw(event: &iced::Event) -> bool {
     )
 }
 
-/// Whether `event` is the left button going up.
+/// Whether `event` ends what the left button holds: its going up, or the
+/// window losing the focus, as the release may then go to another window.
 fn is_release(event: &iced::Event) -> bool {
     matches!(
         event,
         iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            | iced::Event::Window(iced::window::Event::Unfocused)
     )
 }
 
@@ -110,7 +112,7 @@ impl<M: Clone> Hooks<M> for Scrub<'_, M> {
                     shell.capture_event();
                 }
             }
-            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.held => {
+            _ if state.held && is_release(event) => {
                 state.held = false;
                 if let Some(released) = &self.released {
                     shell.publish(released.clone());
@@ -199,9 +201,7 @@ impl<M: Clone> Hooks<M> for Pan<'_, M> {
                     shell.capture_event();
                 }
             }
-            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                state.from = None;
-            }
+            _ if is_release(event) => state.from = None,
             _ => {}
         }
     }
@@ -575,6 +575,11 @@ impl<M: Clone> Hooks<M> for Drags<'_, M> {
                 }
                 state.moved = false;
             }
+            // The release may go to another window: the press starts no drag
+            // once the pointer is back. One started is its owner's to end.
+            iced::Event::Window(iced::window::Event::Unfocused) if !state.moved => {
+                state.pressed = None;
+            }
             _ => {}
         }
         // Over it while a drag is on; checked on each frame too, as the
@@ -686,6 +691,54 @@ mod tests {
                 Said::By(0.03, 0.03),
             ]
         );
+    }
+
+    /// `dragged` pressed, the pointer moved `before` the window loses the
+    /// focus, and moved on once it's back, the release never told. What it
+    /// says.
+    fn left(dragged: Element<'_, Said>, before: Option<Point>) -> Vec<Said> {
+        let mut ui =
+            Simulator::with_size(iced::Settings::default(), Size::new(100.0, 100.0), dragged);
+        ui.point_at(Point::new(10.0, 10.0));
+        ui.simulate([iced::Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Left,
+        ))]);
+        if let Some(position) = before {
+            ui.point_at(position);
+            ui.simulate([iced::Event::Mouse(mouse::Event::CursorMoved { position })]);
+        }
+        ui.simulate([iced::Event::Window(iced::window::Event::Unfocused)]);
+        let position = Point::new(80.0, 80.0);
+        ui.point_at(position);
+        ui.simulate([
+            iced::Event::Mouse(mouse::Event::CursorMoved { position }),
+            iced::Event::Window(iced::window::Event::RedrawRequested(
+                std::time::Instant::now(),
+            )),
+        ]);
+        ui.into_messages().collect()
+    }
+
+    #[test]
+    fn what_was_held_as_the_window_lost_the_focus_is_let_go() {
+        let scrub = || Scrub::new(room(), Said::At).released(Said::Done);
+        assert_eq!(left(scrub().into(), None), [Said::At(0.1), Said::Done]);
+        let moved = Some(Point::new(50.0, 50.0));
+        assert_eq!(
+            left(scrub().into(), moved),
+            [Said::At(0.1), Said::At(0.5), Said::Done]
+        );
+        let pan = Pan::new(room(), Said::By);
+        assert!(left(pan.into(), None).is_empty());
+    }
+
+    #[test]
+    fn a_row_pressed_as_the_window_lost_the_focus_starts_no_drag() {
+        let row = || Drags::new(room()).drag(Said::At).dropped(Said::Done);
+        assert!(left(row().into(), None).is_empty());
+        // One started says so once, and leaves its end to its owner.
+        let moved = Some(Point::new(50.0, 50.0));
+        assert_eq!(left(row().into(), moved), [Said::At(10.0)]);
     }
 
     #[test]

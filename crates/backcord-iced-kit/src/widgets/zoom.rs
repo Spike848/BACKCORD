@@ -173,6 +173,16 @@ impl<M> Widget<M, Theme, Renderer> for Zoomed<'_, M> {
                 state.moved = Vector::ZERO;
                 shell.capture_event();
             }
+            // The release may go to another window: the picture is left
+            // where it is, and it's no click.
+            iced::Event::Window(iced::window::Event::Unfocused) => {
+                if state.pressed.take().is_some() && state.dragged && self.zoom > 1.0 {
+                    let pan = held_pan(self.pan + state.moved, self.drawn(), bounds.size());
+                    shell.publish((self.on_pan)(pan));
+                }
+                state.dragged = false;
+                state.moved = Vector::ZERO;
+            }
             _ => {}
         }
     }
@@ -249,6 +259,40 @@ impl<'a, M: 'a> From<Zoomed<'a, M>> for Element<'a, M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_dragged_as_the_window_loses_the_focus_is_left_there() {
+        let size = Size::new(100.0, 100.0);
+        let zoomed = Zoomed::new(
+            None,
+            size,
+            size,
+            2.0,
+            Vector::ZERO,
+            |_, at| at,
+            |at| at,
+            |pan| pan,
+        );
+        let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), size, zoomed);
+        ui.point_at(Point::new(10.0, 10.0));
+        ui.simulate([iced::Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Left,
+        ))]);
+        let position = Point::new(30.0, 10.0);
+        ui.point_at(position);
+        ui.simulate([
+            iced::Event::Mouse(mouse::Event::CursorMoved { position }),
+            iced::Event::Window(iced::window::Event::Unfocused),
+        ]);
+        let position = Point::new(50.0, 10.0);
+        ui.point_at(position);
+        ui.simulate([
+            iced::Event::Mouse(mouse::Event::CursorMoved { position }),
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        ]);
+        let said: Vec<Vector> = ui.into_messages().collect();
+        assert_eq!(said, [Vector::new(20.0, 0.0)]);
+    }
 
     #[test]
     fn a_zoomed_picture_is_held_against_the_edges_of_its_box() {

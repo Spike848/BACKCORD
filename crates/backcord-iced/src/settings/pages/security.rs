@@ -180,7 +180,7 @@ impl<'a> Page<'a> {
         parts.push(form::heading(theme, tr("FILES")));
         parts.push(self.flip(
             tr("Image Metadata"),
-            tr("Before an image is sent, the camera, place (GPS), date and program it was made with are taken out of it. The picture itself isn't touched, and photos keep their rotation."),
+            tr("Before an image is sent, the camera, place (GPS), date and program it was made with are taken out of it. The picture itself isn't touched, and photos keep their rotation. One they can't be taken out of, such as a HEIC photo, isn't sent."),
             prefs.strip_metadata.unwrap_or(false),
             Pref::StripMetadata,
         ));

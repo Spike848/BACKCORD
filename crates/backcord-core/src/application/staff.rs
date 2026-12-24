@@ -23,7 +23,7 @@ pub struct AuthorFacts {
     pub username: Option<String>,
     /// Their display name outside any server.
     pub display: Option<String>,
-    /// Their nickname in the server, when they set one.
+    /// Their nickname in the server, when they set one that shows.
     pub nick: Option<String>,
     /// Their highest role in the server, by name, and its colour when it
     /// has one.
@@ -73,7 +73,10 @@ impl Application {
                 AuthorFacts {
                     username: names.username(user).map(str::to_owned),
                     display: names.user_name(user).map(str::to_owned),
-                    nick: names.nickname(guild, user).map(str::to_owned),
+                    nick: names
+                        .nickname(guild, user)
+                        .filter(|nick| !backcord_discord::ready::blank_name(nick))
+                        .map(str::to_owned),
                     role: None,
                 }
             };

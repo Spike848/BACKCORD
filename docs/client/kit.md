@@ -133,7 +133,8 @@ and the app uses them with its one `Message`, so nothing is mapped:
   go sooner clicks; while a drag is on it says when the pointer comes onto
   it and leaves, a release on it clicks nothing, and it hides the cards of
   what's under it (the sidebar's channels and categories, and the people
-  under a voice channel, dragged to another).
+  under a voice channel, dragged to another). A press held as the window
+  loses the focus starts no drag.
 - `widgets::Splitter`: the edge between two panels, which a drag moves:
   a 1 px line taking the pointer 3 px either side, lit 2 px wide under
   the pointer and while held, with the resize pointer; it sends the
@@ -267,7 +268,8 @@ and the app uses them with its one `Message`, so nothing is mapped:
   and shrinks those that come and leave, and `Passing::Flies` draws one over
   the list on its way from another); `Look::chevron` is what folds' chevron, which turns. `Corner` holds a bar at a
   row's top right over its edge, `Fold` cuts a long child with a link
-  under it, and `Scrub` says where along it it's pressed and dragged.
+  under it, and `Scrub` says where along it it's pressed and dragged
+  (let go of as the window loses the focus).
   A widget around one child is a `Wrap` with its `Hooks`, which say only
   what it adds (its layout, an event before or after the child, its
   drawing round the child's, a shift of the child's space, an operation
