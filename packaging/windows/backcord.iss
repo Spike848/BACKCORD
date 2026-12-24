@@ -43,8 +43,9 @@ UninstallDisplayName={#DisplayName}
 WizardStyle=modern
 Compression=lzma2/max
 SolidCompression=yes
-; BACKCORD keeps running in the tray with its window closed, so an update or
-; uninstall closes it rather than asking.
+; BACKCORD keeps running in the tray with its window closed, so an update
+; closes it rather than asking. Uninstalling does it below ([UninstallRun]),
+; as this is for Setup alone.
 CloseApplications=force
 RestartApplications=no
 ; In Windows' language when it's one of these, asking only otherwise.
@@ -101,6 +102,9 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupA
 Filename: "{app}\backcord.exe"; Description: "{cm:LaunchProgram,BACKCORD}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
+; The BACKCORD that runs from {app}, and no other, saves, leaves its call and
+; quits first (src/uninstall.rs): a program that runs can't be deleted.
+Filename: "{app}\backcord.exe"; Parameters: "--close-installed"; Flags: runhidden waituntilterminated; RunOnceId: "CloseInstalled"
 ; Before the files go: discord:// links open in the app that had them again,
 ; if Settings claimed them for this BACKCORD.
 Filename: "{app}\backcord.exe"; Parameters: "--release-discord-links"; Flags: runhidden waituntilterminated; RunOnceId: "ReleaseDiscordLinks"

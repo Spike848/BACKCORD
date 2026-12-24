@@ -247,7 +247,9 @@ The bar is a cross-build and Wine (`scripts/build-windows`, see
   off there shows as off in Settings;
 - the installer's "Start BACKCORD automatically when Windows starts" does the same, an update
   installs over a running BACKCORD, and uninstalling leaves nothing in Startup
-  apps.
+  apps;
+- uninstalling while BACKCORD is in the tray quits it and removes
+  `backcord.exe`, and a portable BACKCORD beside it goes on running.
 
 The registry side is checked under Wine: `autostart::windows::tests`, ignored
 since it writes the current user's Run key, passes with a throwaway

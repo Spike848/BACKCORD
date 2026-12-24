@@ -16,7 +16,9 @@ adds BACKCORD to the Start menu, optionally to the desktop, and starts it when
 the person signs in unless they untick that. Settings → Advanced turns that
 on and off later ([the tray](tray.md#starting-at-sign-in)). Uninstalling,
 from Settings → Apps, removes the program and the sign-in entry and keeps the
-data folder. Neither is signed, so SmartScreen warns before either runs.
+data folder. If that BACKCORD is running, it's quit first, as from the tray
+(`backcord.exe --close-installed`, `src/uninstall.rs`), and ended by force
+only if it's still there after 15 seconds; a portable copy goes on running. Neither is signed, so SmartScreen warns before either runs.
 
 For the ZIP:
 

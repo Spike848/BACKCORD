@@ -203,7 +203,10 @@ back to stands. A window with a place kept is made hidden, put there
 never shows where Windows first made it. A place whose title bar would
 show on no monitor, as after one was unplugged, is left for where Windows
 made the window, and a window larger than its monitor's work area is
-shrunk to it.
+shrunk to it. With no such place, as at the first start, the window is
+made hidden too, and moved and shrunk to its monitor's work area before it
+shows (`Desktop::fit_window`): at 150% on a 1080p monitor, 1120 by 760
+is taller than the screen. A window that fits is left as it was made.
 What iced doesn't do, the root crate's desktop modules do:
 `src/desktop.rs` fills in the window's `Desktop` (`desktop.rs`) with the
 tray, notifications, the single

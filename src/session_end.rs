@@ -5,7 +5,10 @@
 //! for its answer, a few seconds at most, and by then all is written.
 //!
 //! The same window hears Windows being locked and the computer going to
-//! sleep, for App Lock.
+//! sleep, for App Lock, and the uninstaller asking BACKCORD to quit
+//! (`src/uninstall.rs`).
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows_sys::{
     Win32::{
@@ -15,13 +18,51 @@ use windows_sys::{
             RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification},
         },
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, PBT_APMSUSPEND,
-            RegisterClassExW, WM_ENDSESSION, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE, WNDCLASSEXW,
-            WS_EX_TOOLWINDOW, WS_POPUP, WTS_SESSION_LOCK,
+            CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowExW, GetMessageW,
+            GetWindowThreadProcessId, MSG, PBT_APMSUSPEND, PostMessageW, RegisterClassExW, WM_APP,
+            WM_ENDSESSION, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+            WS_POPUP, WTS_SESSION_LOCK,
         },
     },
+    core::PCWSTR,
     w,
 };
+
+/// The window's class, by which the uninstaller finds it.
+const CLASS: PCWSTR = w!("BACKCORD.SessionEnd");
+
+/// Asks BACKCORD to quit, as it's being uninstalled.
+const QUIT: u32 = WM_APP + 1;
+
+/// Whether the uninstaller asked BACKCORD to quit.
+static UNINSTALLING: AtomicBool = AtomicBool::new(false);
+
+/// Whether BACKCORD quits to be uninstalled, so an update that waited
+/// mustn't put it back.
+pub fn uninstalling() -> bool {
+    UNINSTALLING.load(Ordering::Relaxed)
+}
+
+/// Asks the BACKCORDs with these process `ids` to quit, as the tray's Quit
+/// does.
+pub fn ask_to_quit(ids: &[u32]) {
+    let mut window: HWND = std::ptr::null_mut();
+    loop {
+        // SAFETY: the class is a constant string, and `window` null or the
+        // window found last.
+        window = unsafe { FindWindowExW(std::ptr::null_mut(), window, CLASS, std::ptr::null()) };
+        if window.is_null() {
+            return;
+        }
+        let mut id = 0;
+        // SAFETY: only writes the id passed.
+        unsafe { GetWindowThreadProcessId(window, &mut id) };
+        if ids.contains(&id) {
+            // SAFETY: the message carries no pointers.
+            unsafe { PostMessageW(window, QUIT, 0, 0) };
+        }
+    }
+}
 
 /// The window's event loop, once there's one to tell.
 static TELL: std::sync::OnceLock<backcord_iced::Tell> = std::sync::OnceLock::new();
@@ -42,7 +83,7 @@ pub fn watch() {
 }
 
 fn listen() {
-    let class_name = w!("BACKCORD.SessionEnd");
+    let class_name = CLASS;
     // SAFETY: the class names this module's procedure and no other data, and
     // the window and its messages stay on this thread. It's a top-level
     // window, as a message-only one isn't told of the session's end.
@@ -100,6 +141,14 @@ unsafe extern "system" fn procedure(
     if message == WM_ENDSESSION && wparam != 0 {
         tracing::info!("Windows ends the session: saving");
         backcord_iced::save_last();
+        return 0;
+    }
+    if message == QUIT {
+        tracing::info!("BACKCORD is being uninstalled: quitting");
+        UNINSTALLING.store(true, Ordering::Relaxed);
+        if let Some(tell) = TELL.get() {
+            tell(backcord_iced::Heard::Tray(backcord_iced::TrayChoice::Quit));
+        }
         return 0;
     }
     let left = message == WM_WTSSESSION_CHANGE && wparam == WTS_SESSION_LOCK as usize

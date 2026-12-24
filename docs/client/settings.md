@@ -520,11 +520,14 @@ out of its history (`copy_secret`).
     file, or the credential store gives no key), a message, an edit or a
     forward's note in the clear isn't sent to any Discord chat whose
     password isn't known, and says why (`security::unsealed_refusal`); they're
-    read again every 15 seconds.
+    read again every 15 seconds. One the last start left waiting doesn't go
+    by itself then either: it shows as not sent, with Retry.
     One written before its chat's password was set, and still waiting (Undo
     Send, a slowmode, no connection, its files uploading), isn't sent in the
     clear either (`security::written_clear`, `unless_sealed`): sent again,
-    it's encrypted. A GIF picked goes as its public link, not encrypted.
+    with Retry too (`Pending::seal`), it's encrypted, or stays unsent and
+    says so when that makes it too long for Discord. A GIF picked goes as its
+    public link, not encrypted.
     IRC Bridge, Folder Mirror's text files, the headless panel, `backcord
     cli send` and custom plug-ins can't encrypt: they refuse text for a chat
     that sends encrypted, and for any whose password can't be told now

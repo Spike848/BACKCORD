@@ -59,6 +59,8 @@ mod system_settings;
 mod taskbar_badge;
 #[cfg(feature = "desktop")]
 mod tray;
+#[cfg(all(windows, feature = "desktop"))]
+mod uninstall;
 #[cfg(feature = "desktop")]
 mod update;
 #[cfg(all(windows, feature = "desktop"))]
@@ -274,6 +276,8 @@ fn main() -> Result<()> {
             protocol::set_discord_enabled(&backcord_core::default_directory()?, false)
                 .context("could not give Discord links back")
         }
+        #[cfg(all(windows, feature = "desktop"))]
+        [argument] if argument == uninstall::CLOSE => uninstall::close_installed(),
         [argument] if argument == "--smoke-test" => {
             runtime.block_on(runtime.spawn(backcord_core::check_build()))?;
             println!(
@@ -754,9 +758,7 @@ fn launch(
     // BACKCORD that opened it gives it in Safe Mode.
     backcord_core::sysplus_safe::begin(&root, start.safe_mode, !preview && !chat_window);
     #[cfg(windows)]
-    if !preview {
-        session_end::watch();
-    }
+    session_end::watch();
     let runtime = std::sync::Arc::new(runtime);
     let shell = desktop::Shell::new(runtime.clone(), preview, instance);
     // The last start's crash report, unless a start has told of it.
@@ -801,6 +803,11 @@ fn launch(
         // An update that waited for a call to end is put in place all the
         // same: the next start is the new version.
         backcord_iced::Exit::Closed => {
+            // Unless it quit to be uninstalled: that would put it back.
+            #[cfg(windows)]
+            if session_end::uninstalling() {
+                return Ok(());
+            }
             if let Some(prepared) = shell.take_prepared() {
                 install_quietly(prepared);
             }

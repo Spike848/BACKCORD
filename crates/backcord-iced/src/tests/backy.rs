@@ -862,7 +862,11 @@ fn backy_scanner_reads_member_exports_in() {
         find("7")["mutual_friends"].is_null(),
         "Hal's profile didn't come"
     );
-    backy(&mut app, Event::Mutual(Mutual::Exported(Box::new(out))));
+    let account = app.client.state().discord_user.clone();
+    backy(
+        &mut app,
+        Event::Mutual(Mutual::Exported(account, Box::new(out))),
+    );
     let (found, note) = mutual(&app);
     assert!(found.contains(&"Ivo".to_owned()), "{found:?}");
     assert!(note.is_some_and(|note| note.contains("with their profiles")));
@@ -931,13 +935,71 @@ fn an_export_done_with_settings_closed_is_still_read_in() {
         Some(std::collections::HashMap::new()),
         Some(guild),
     );
-    backy(&mut app, Event::Mutual(Mutual::Exported(Box::new(out))));
+    let account = app.client.state().discord_user.clone();
+    backy(
+        &mut app,
+        Event::Mutual(Mutual::Exported(account, Box::new(out))),
+    );
     assert!(
         backcord_core::mutual_scanner::runs()
             .iter()
             .any(|run| run.servers == [place]),
         "its run kept"
     );
+}
+
+/// Export and analyse ending once another account was switched to isn't
+/// read in: whom the one left shares friends with isn't the next one's.
+#[test]
+fn an_export_of_the_account_left_isnt_read_in() {
+    use crate::backy::MutualEvent as Mutual;
+    use backcord_core::member_profiles::Profile;
+
+    let (mut app, _folder) = preview();
+    linked(&mut app);
+    open(&mut app, Section::BackyScanner);
+    set(&mut app, Setting::Mutual(true));
+    let server = test_server(&app);
+    let (guild, _, mut members) = app.client.app.mutual_export(&server).expect("Test");
+    members.truncate(1);
+    members[0].id = "8899".into();
+    let theirs = Profile {
+        mutual_friends: vec![("4".into(), "Dave".into())],
+        ..Profile::default()
+    };
+    let place = "Exported by the account left";
+    let out = crate::settings::tool_plugins::MembersOut::new(
+        members,
+        place.into(),
+        Some(std::collections::HashMap::from([(
+            "8899".to_owned(),
+            theirs,
+        )])),
+        Some(guild),
+    );
+    let left = app.client.state().discord_user.clone();
+    app.client.app.state.discord_user = Some("2".into());
+    // With its page open, and with Settings closed.
+    for closed in [false, true] {
+        if closed {
+            let _ = app.update(Message::Settings(SettingsEvent::Close));
+            assert!(app.win.settings.get().is_none(), "Settings closed");
+        }
+        backy(
+            &mut app,
+            Event::Mutual(Mutual::Exported(left.clone(), Box::new(out.clone()))),
+        );
+        assert!(
+            !backcord_core::mutual_scanner::learned()
+                .iter()
+                .any(|(user, _)| user == "8899")
+        );
+        assert!(
+            !backcord_core::mutual_scanner::runs()
+                .iter()
+                .any(|run| run.servers == [place])
+        );
+    }
 }
 
 /// Backy Scanner's and Stalking's pages drawn in the dark theme and the

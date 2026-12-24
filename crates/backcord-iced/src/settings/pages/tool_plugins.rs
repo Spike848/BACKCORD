@@ -1972,7 +1972,11 @@ mod tests {
             drop(before);
             let send = async {
                 loop {
-                    if let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)).await {
+                    // With nobody there yet, Linux may join a connection to
+                    // itself, which would keep the port taken.
+                    if let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)).await
+                        && stream.local_addr().ok() != stream.peer_addr().ok()
+                    {
                         let words = b"secret-token-0123\nhello\n";
                         stream.write_all(words).await.expect("sent");
                         return stream;

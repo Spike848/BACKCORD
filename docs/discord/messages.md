@@ -2292,7 +2292,9 @@ come); its CSV gains `server_id` and `mutual_servers`. Once the profiles
 are in, the export's JSON is read back in (`mutual_scanner::import`, through
 `Application::mutual_import`): what each profile said is kept as an opened
 profile's is, the members are scanned, a run is kept under the server's
-name, and the file is then saved as Member Export saves it. **Import an
+name, and the file is then saved as Member Export saves it. Switching
+accounts or signing out ends the export: its profile requests stop, and
+nothing of it is read in or saved for the next account. **Import an
 export…** reads in a Member Export JSON file made before the same way, its
 run kept under the file's name. The matches of an export read in are made
 again as profiles say more, until the next Refresh from cache.

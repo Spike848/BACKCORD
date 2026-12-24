@@ -458,9 +458,19 @@ pub trait Desktop: Send + Sync {
     }
     /// Puts a window not yet shown at `at`, as [`Desktop::window_place`]
     /// gave it, unless its title bar would show on no monitor then, as
-    /// after one was unplugged; and shrinks it to the work area of the
-    /// monitor it's on if it no longer fits there.
+    /// after one was unplugged: it's fitted as [`Desktop::fit_window`]
+    /// does then. At `at`, it's shrunk to the work area of the monitor
+    /// it's on if it no longer fits there.
     fn put_window(&self, _window: &dyn iced::window::Window, _at: [i32; 2]) {}
+    /// Whether [`Desktop::fit_window`] does anything: a window with no
+    /// place kept is made hidden then, and shown once it's fitted. Only
+    /// Windows needs it; the other desktops place windows themselves.
+    fn fits_windows(&self) -> bool {
+        false
+    }
+    /// Moves and shrinks a window not yet shown where it must to fit its
+    /// monitor's work area.
+    fn fit_window(&self, _window: &dyn iced::window::Window) {}
     /// Stream Proof's Blackout Stream: screen captures and shares leave the
     /// window out, where the desktop can.
     fn hide_from_capture(&self, _window: &dyn iced::window::Window, _hidden: bool) {}

@@ -76,12 +76,33 @@ pub struct Friends {
     /// Add Friend's friend link, as made or why not, and whether it's
     /// being made or revoked.
     pub link: Option<Result<backcord_core::friend_link::Link, String>>,
-    link_busy: bool,
+    pub link_busy: bool,
+    /// Counts what's asked of friend links, and the accounts: an answer to
+    /// an older ask is of an account left.
+    pub link_ask: u64,
     /// What accepting a friend link pasted in the field came to: who's a
     /// friend now, or why not.
     link_note: Option<Result<String, String>>,
     /// The Discord account they're of.
     link_user: Option<String>,
+}
+
+impl Friends {
+    /// Something is asked of friend links: its number, which its answer has.
+    fn ask_link(&mut self) -> u64 {
+        self.link_ask = self.link_ask.wrapping_add(1);
+        self.link_busy = true;
+        self.link_ask
+    }
+
+    /// The answer to `ask` came: whether it's the one waited for.
+    fn link_answered(&mut self, ask: u64) -> bool {
+        let waited = self.link_ask == ask;
+        if waited {
+            self.link_busy = false;
+        }
+        waited
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -129,14 +150,15 @@ pub enum Event {
     DeleteGroup,
     CloseGroup,
     /// Add Friend's friend link: make (or show) it, then what came of it;
-    /// copy it; revoke them, then what came of it.
+    /// copy it; revoke them, then what came of it. Each answer has its
+    /// ask's number (`Friends::link_ask`).
     MakeLink,
-    LinkMade(Result<backcord_core::friend_link::Link, String>),
+    LinkMade(u64, Result<backcord_core::friend_link::Link, String>),
     CopyLink,
     RevokeLinks,
-    LinksRevoked(Result<(), String>),
+    LinksRevoked(u64, Result<(), String>),
     /// A friend link pasted in the field was accepted: who, or why not.
-    LinkAccepted(Result<String, String>),
+    LinkAccepted(u64, Result<String, String>),
 }
 
 /// The DM home's screen in place of a conversation, if one shows.
@@ -248,12 +270,12 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 if app.friends.link_busy {
                     return Task::none();
                 }
-                app.friends.link_busy = true;
+                let ask = app.friends.ask_link();
                 app.friends.link_note = None;
                 return Task::batch([
                     app.sync(),
-                    Task::perform(backcord_core::friend_link::accept(code), |accepted| {
-                        Message::Friends(Event::LinkAccepted(accepted))
+                    Task::perform(backcord_core::friend_link::accept(code), move |accepted| {
+                        Message::Friends(Event::LinkAccepted(ask, accepted))
                     }),
                 ]);
             }
@@ -261,24 +283,28 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 app.client.dispatch(Action::AddFriend(name));
             }
         }
-        Event::LinkAccepted(accepted) => {
-            app.friends.link_busy = false;
+        Event::LinkAccepted(ask, accepted) => {
+            if !app.friends.link_answered(ask) {
+                return Task::none();
+            }
             if accepted.is_ok() {
                 app.friends.add_name.clear();
             }
             app.friends.link_note = Some(accepted);
         }
         Event::MakeLink => {
-            app.friends.link_busy = true;
+            let ask = app.friends.ask_link();
             return Task::batch([
                 app.sync(),
-                Task::perform(backcord_core::friend_link::make(), |made| {
-                    Message::Friends(Event::LinkMade(made))
+                Task::perform(backcord_core::friend_link::make(), move |made| {
+                    Message::Friends(Event::LinkMade(ask, made))
                 }),
             ]);
         }
-        Event::LinkMade(made) => {
-            app.friends.link_busy = false;
+        Event::LinkMade(ask, made) => {
+            if !app.friends.link_answered(ask) {
+                return Task::none();
+            }
             app.friends.link = Some(made);
         }
         Event::CopyLink => {
@@ -287,16 +313,18 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
         }
         Event::RevokeLinks => {
-            app.friends.link_busy = true;
+            let ask = app.friends.ask_link();
             return Task::batch([
                 app.sync(),
-                Task::perform(backcord_core::friend_link::revoke(), |revoked| {
-                    Message::Friends(Event::LinksRevoked(revoked))
+                Task::perform(backcord_core::friend_link::revoke(), move |revoked| {
+                    Message::Friends(Event::LinksRevoked(ask, revoked))
                 }),
             ]);
         }
-        Event::LinksRevoked(revoked) => {
-            app.friends.link_busy = false;
+        Event::LinksRevoked(ask, revoked) => {
+            if !app.friends.link_answered(ask) {
+                return Task::none();
+            }
             app.friends.link = revoked.err().map(Err);
         }
         Event::CloseAdd => {
@@ -528,11 +556,14 @@ pub fn friends_sync(app: &mut App) {
         app.friends.add_name.clear();
     }
     app.friends.add_sent = sent;
-    // Another account's link isn't this one's to share.
+    // Another account's link isn't this one's to share, nor is one still
+    // being made for it, whose answer is no longer waited for.
     let user = &app.client.state().discord_user;
     if app.friends.link_user != *user {
         app.friends.link_user.clone_from(user);
         app.friends.link = None;
+        app.friends.link_busy = false;
+        app.friends.link_ask = app.friends.link_ask.wrapping_add(1);
         app.friends.link_note = None;
     }
 }

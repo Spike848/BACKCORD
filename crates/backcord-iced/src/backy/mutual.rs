@@ -200,10 +200,16 @@ pub enum Event {
     /// member this account can get, as Member Export collects them, with
     /// their profiles, then read in.
     ExportAnalyse(String),
-    /// Its members collected, or why not; their profiles are asked next.
-    Collected(String, Box<Result<member_collect::Collected, String>>),
-    /// The export done: read in, then saved as Member Export saves it.
-    Exported(Box<MembersOut>),
+    /// Its members collected for the account given, or why not; their
+    /// profiles are asked next.
+    Collected(
+        Option<String>,
+        String,
+        Box<Result<member_collect::Collected, String>>,
+    ),
+    /// The export done, for the account given: read in, then saved as
+    /// Member Export saves it.
+    Exported(Option<String>, Box<MembersOut>),
     /// Stop, while the export collects members or asks for profiles.
     StopExport,
     /// Import an export…: a Member Export file to pick, and what was in
@@ -333,14 +339,19 @@ pub fn update(mutual: &mut Mutual, event: Event, cx: &mut Cx<'_>) -> Task<Messag
                 .filter_map(|room| backcord_core::discord::parse_room(room))
                 .find(|(of, _)| *of == guild)
                 .map(|(_, channel)| channel.to_owned());
+            let account = state.discord_user.clone();
             mutual.note = None;
             // Every member this account can get, as Member Export collects
             // them.
             return Task::perform(member_collect::collect(guild, channel), move |collected| {
-                message(Event::Collected(server, Box::new(collected)))
+                message(Event::Collected(account, server, Box::new(collected)))
             });
         }
-        Event::Collected(server, collected) => {
+        // Another account since: who shares what with the one left would be
+        // kept as this one's.
+        Event::Collected(account, ..) | Event::Exported(account, _)
+            if account != cx.state().discord_user => {}
+        Event::Collected(account, server, collected) => {
             // Not connected: the members BACKCORD holds, as before.
             let Some((guild, place, held)) = cx.client.app.mutual_export(&server) else {
                 return Task::none();
@@ -368,14 +379,17 @@ pub fn update(mutual: &mut Mutual, event: Event, cx: &mut Cx<'_>) -> Task<Messag
             return Task::perform(
                 member_profiles::fetch(users, Some(guild.clone())),
                 move |profiles| {
-                    message(Event::Exported(Box::new(
-                        MembersOut::new(members, place, Some(profiles), Some(guild))
-                            .reporting(report),
-                    )))
+                    message(Event::Exported(
+                        account,
+                        Box::new(
+                            MembersOut::new(members, place, Some(profiles), Some(guild))
+                                .reporting(report),
+                        ),
+                    ))
                 },
             );
         }
-        Event::Exported(out) => {
+        Event::Exported(_, out) => {
             let label = out.place().to_owned();
             analyse(mutual, &out.json(), label, cx);
             // How many were found, against the server's count, stays said.

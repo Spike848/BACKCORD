@@ -392,6 +392,19 @@ impl backcord_iced::Desktop for Shell {
         let _ = (window, at);
     }
 
+    fn fits_windows(&self) -> bool {
+        cfg!(windows)
+    }
+
+    fn fit_window(&self, window: &dyn backcord_iced::Window) {
+        #[cfg(windows)]
+        if let Some(window) = win32(window) {
+            crate::window_place::fit(window);
+        }
+        #[cfg(not(windows))]
+        let _ = window;
+    }
+
     fn hide_from_capture(&self, window: &dyn backcord_iced::Window, hidden: bool) {
         #[cfg(windows)]
         if let Some(window) = win32(window) {

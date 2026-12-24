@@ -122,6 +122,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn leaving_the_account_stops_asking() {
+        STOP.store(false, Ordering::Relaxed);
+        let mut app = crate::application::Application::default();
+        app.apply(crate::chat::Event::LoggedOut);
+        assert!(STOP.load(Ordering::Relaxed));
+    }
+
+    #[test]
     fn reads_the_bio_and_the_badges() {
         let profile = json!({
             "user": { "bio": "old" },

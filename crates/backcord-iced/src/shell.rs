@@ -1104,12 +1104,12 @@ impl App {
     /// The window as BACKCORD makes it: its size (the test display's, or the
     /// one it had), its frame unless BACKCORD draws its own title bar, and
     /// its icon and app ID, by which the desktop finds its entry. With a
-    /// place kept it's made hidden, and shown once it's there
-    /// (`App::opened`).
+    /// place to be put at or fitted to, it's made hidden, and shown once
+    /// it's there (`App::opened`).
     pub(crate) fn window_settings(&self) -> window::Settings {
         let mut settings = window::Settings {
             size: self.shell.size.unwrap_or(self.shell.frame),
-            visible: self.shell.position.is_none(),
+            visible: !self.made_hidden(),
             min_size: Some(crate::mp3::min_size(&self.layout.prefs)),
             decorations: !self.shell.own_title_bar,
             exit_on_close_request: false,
@@ -1131,6 +1131,14 @@ impl App {
         settings.transparent = crate::mq10::transparent(self);
         crate::chatwin::window_settings(&mut settings);
         settings
+    }
+
+    /// Whether the window is made hidden, to be put where the last one was
+    /// or, with no place kept, fitted to its monitor, before it shows. The
+    /// test display's size stands as it is.
+    fn made_hidden(&self) -> bool {
+        self.shell.position.is_some()
+            || (!self.shell.fixed_size && desktop::desktop().fits_windows())
     }
 
     /// The window opened: what iced doesn't give it, then the focus with a
@@ -1185,17 +1193,20 @@ impl App {
             Self::read_monitor_scale(id),
         ];
         let maximize = self.shell.maximized.then(|| window::maximize(id, true));
-        let placed = match self.shell.position {
-            // Made hidden: put where the last one was, maximized on the
-            // monitor that's on, and only then shown.
-            Some(at) => window::run(id, move |window| {
-                desktop::desktop().put_window(window, at);
+        let placed = if self.made_hidden() {
+            // Put where the last one was, or fitted where it was made,
+            // maximized on the monitor that's on, and only then shown.
+            let kept = self.shell.position;
+            window::run(id, move |window| match kept {
+                Some(at) => desktop::desktop().put_window(window, at),
+                None => desktop::desktop().fit_window(window),
             })
             .discard()
             .chain(maximize.unwrap_or_else(Task::none))
             .chain(window::set_mode(id, window::Mode::Windowed))
-            .chain(Self::read_place(id)),
-            None => Task::batch([maximize.unwrap_or_else(Task::none), Self::read_place(id)]),
+            .chain(Self::read_place(id))
+        } else {
+            Task::batch([maximize.unwrap_or_else(Task::none), Self::read_place(id)])
         };
         // Last, as maximizing or showing it brings it back.
         tasks.push(if back.minimized {

@@ -150,8 +150,8 @@ pub struct Layout {
     pub members_width: Option<f32>,
     /// How wide the thread beside the channel was dragged.
     pub aside_width: Option<f32>,
-    /// How wide the expression picker's edge was dragged.
-    #[serde(alias = "gif_picker_width")]
+    /// How wide the expression picker's edge was dragged; kept as
+    /// `gif_picker_width` once, which `Layout::kept` still reads.
     pub picker_width: Option<f32>,
     /// How far the window is zoomed (`zoom::LEVELS`), and whether the
     /// desktop draws its title bar, as Appearance chose; unset, the
@@ -2361,6 +2361,13 @@ impl Layout {
         let Some(mut value) = layout_of(&bytes).or_else(|| recover(root)) else {
             return Self::default();
         };
+        // The picker's width under its old name, which nothing takes out of
+        // the file: it stands only until the picker is dragged again.
+        if let Some(keys) = value.as_object_mut()
+            && let Some(old) = keys.remove("gif_picker_width")
+        {
+            keys.entry("picker_width").or_insert(old);
+        }
         // The tests keep theirs in the clear, away from the credential store.
         if !cfg!(test) {
             kept_secrets::open(&mut value);
@@ -2919,6 +2926,16 @@ mod writing {
         assert_eq!(layout.theme.as_deref(), Some("sakura"), "not erased");
         assert_eq!(layout.zoom, Some(1.25));
         assert!(!layout.prefs.compact);
+    }
+
+    #[test]
+    fn a_new_picker_width_wins_over_the_old_key() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let root = folder.path();
+        std::fs::write(root.join(LAYOUT), br#"{"gif_picker_width":500.0}"#).expect("the layout");
+        assert_eq!(Layout::read(root).picker_width, Some(500.0));
+        store(root, "picker_width", 700.0);
+        assert_eq!(Layout::read(root).picker_width, Some(700.0));
     }
 
     #[test]

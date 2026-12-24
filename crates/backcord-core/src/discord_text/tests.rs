@@ -1149,6 +1149,69 @@ fn messages_with_no_connection_wait_in_order_and_can_be_cancelled() {
     assert_eq!(open.pending.len(), 1);
 }
 
+/// A message with a file, not sent before its chat's password was set.
+fn failed_in_the_clear(nonce: &str, body: &str, path: std::path::PathBuf) -> Pending {
+    Pending {
+        nonce: nonce.into(),
+        body: body.into(),
+        reply: None,
+        options: Default::default(),
+        files: vec![super::open_channel::PendingFile {
+            path,
+            name: "plan.txt".into(),
+            size: 4,
+            spoiler: false,
+            description: None,
+            voice: None,
+        }],
+        failed: true,
+        queued: None,
+        offline: false,
+        stop: Arc::default(),
+        refused: Some(crate::security::WRITTEN_CLEAR.into()),
+        upload: None,
+        ticket: 0,
+    }
+}
+
+/// Retry sent it as it was, which was refused each time.
+#[test]
+fn a_message_written_before_its_chats_password_is_encrypted_to_go_again() {
+    use backcord_discord::secret;
+    let room = "discord:10:424246";
+    let clear = |body: &str| failed_in_the_clear("600", body, "plan.txt".into());
+    let mut before = clear("at nine");
+    crate::security::test_encrypted_messages(true);
+    let unset = before.seal(room, MAX_CHARS);
+    crate::security::told_secret_chat(room, Some("a shared secret".into()), true);
+    let mut written = clear("at nine");
+    let sealed = written.seal(room, MAX_CHARS);
+    let once = written.body.clone();
+    let again = written.seal(room, MAX_CHARS);
+    let long = "a".repeat(MAX_CHARS);
+    let mut too_long = clear(&long);
+    let refused = too_long.seal(room, MAX_CHARS);
+    let mut gif = clear("https://tenor.com/view/1");
+    gif.options.gif = true;
+    let public = gif.seal(room, MAX_CHARS);
+    crate::security::test_passwords_unread(true);
+    let unread = clear("at nine").seal(room, MAX_CHARS);
+    crate::security::test_passwords_unread(false);
+    let opened = secret::key("424246").and_then(|key| secret::open(&key, "424246", &once));
+    crate::security::told_secret_chat(room, None, false);
+    crate::security::test_encrypted_messages(false);
+    assert_eq!((unset, before.body.as_str()), (Ok(()), "at nine"));
+    assert_eq!((sealed, again), (Ok(()), Ok(())));
+    assert!(secret::is_sealed(&once));
+    assert_eq!(opened.as_deref(), Some("at nine"));
+    assert_eq!(written.body, once, "encrypted once");
+    assert_eq!(refused, Err(crate::security::SEALED_TOO_LONG));
+    assert_eq!(too_long.body, long, "still there to be read");
+    assert_eq!(unread, Err(crate::security::PASSWORDS_UNREAD));
+    assert_eq!(public, Ok(()));
+    assert_eq!(gif.body, "https://tenor.com/view/1");
+}
+
 /// A text written while files go, or while Send Queue holds one back, may
 /// wait long for its turn: it can be cancelled. Only one whose turn comes
 /// first holds it.
@@ -2368,6 +2431,85 @@ async fn a_file_marked_as_a_spoiler_arrives_as_one() {
     )
     .await;
     assert!(sent.spoiler && sent.name == "SPOILER_plot.txt");
+}
+
+/// Its row shows what it says while it goes, and Discord gets it encrypted.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn retry_encrypts_a_message_written_before_its_chats_password() {
+    let discord = fake_discord().await;
+    let (done, mut finished) = tokio::sync::mpsc::unbounded_channel();
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let mut channels = Channels::default();
+    let mut live = discord.live();
+    let room = discord::room_id(FAKE_GUILD, FAKE_GENERAL);
+    command(
+        Command::Open(room.clone()),
+        Ok(&discord),
+        &mut channels,
+        &done,
+        &events,
+    );
+    until(
+        &discord,
+        &mut channels,
+        &done,
+        &mut finished,
+        &mut received,
+        |event| matches!(event, Event::Timeline { .. }).then_some(()),
+    )
+    .await;
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("plan.txt");
+    std::fs::write(&path, "plan").unwrap();
+    let open = channels.open.as_mut().unwrap();
+    let nonce = open.new_nonce();
+    open.pending
+        .push(failed_in_the_clear(&nonce, "at nine", path));
+    let item = format!("n:{nonce}");
+    crate::security::test_encrypted_messages(true);
+    crate::security::told_secret_chat(&room, Some("a shared secret".into()), true);
+    command(
+        Command::Retry {
+            room: room.clone(),
+            item: item.clone(),
+        },
+        Ok(&discord),
+        &mut channels,
+        &done,
+        &events,
+    );
+    let shown = until(
+        &discord,
+        &mut channels,
+        &done,
+        &mut finished,
+        &mut received,
+        |event| match event {
+            Event::Timeline { messages, .. } => messages
+                .iter()
+                .find(|message| message.item == item && message.delivery != Delivery::Failed)
+                .map(|message| message.body.clone()),
+            _ => None,
+        },
+    )
+    .await;
+    let sent = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(Live::Created(message)) = live.recv().await
+                && message.nonce.as_deref() == Some(nonce.as_str())
+            {
+                return message.content;
+            }
+        }
+    })
+    .await;
+    crate::security::told_secret_chat(&room, None, false);
+    crate::security::test_encrypted_messages(false);
+    assert_eq!(shown, "at nine");
+    assert!(backcord_discord::secret::is_sealed(
+        &sent.expect("Discord has it")
+    ));
 }
 
 #[tokio::test(flavor = "multi_thread")]

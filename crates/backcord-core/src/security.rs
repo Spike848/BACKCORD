@@ -140,12 +140,34 @@ impl Sealing {
 /// encrypted.
 #[cfg(feature = "discord")]
 pub fn unsealed_refusal(room: &str, body: &str) -> Option<&'static str> {
+    let (_, channel) = crate::discord::parse_room(room)?;
+    unread_refusal(channel, body)
+}
+
+/// [`unsealed_refusal`], by the channel's id.
+#[cfg(feature = "discord")]
+fn unread_refusal(channel: &str, body: &str) -> Option<&'static str> {
     if !encrypted_messages() || body.trim().is_empty() || backcord_discord::secret::is_sealed(body)
     {
         return None;
     }
-    let (_, channel) = crate::discord::parse_room(room)?;
+    #[cfg(test)]
+    if TEST_UNREAD.with(std::cell::Cell::get) {
+        return Some(PASSWORDS_UNREAD);
+    }
     backcord_discord::secret::unread(channel).then_some(PASSWORDS_UNREAD)
+}
+
+#[cfg(all(test, feature = "discord"))]
+thread_local! {
+    /// The encrypted chats' passwords can't be read, for this test alone.
+    static TEST_UNREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Has this test's encrypted chats' passwords unreadable, or not.
+#[cfg(all(test, feature = "discord"))]
+pub fn test_passwords_unread(on: bool) {
+    TEST_UNREAD.with(|unread| unread.set(on));
 }
 
 /// Why nothing goes in the clear while the encrypted chats aren't known.
@@ -168,9 +190,17 @@ pub fn written_clear(channel: &str, body: &str) -> Option<&'static str> {
 #[cfg(feature = "discord")]
 pub const WRITTEN_CLEAR: &str = "Not sent: this chat's messages go encrypted now, and this one was written before that. Send it again to encrypt it.";
 
+/// Why a message written before its chat's password doesn't go even when
+/// it's sent again: encryption makes it longer.
+#[cfg(feature = "discord")]
+pub const SEALED_TOO_LONG: &str =
+    "Encrypted, this message is too long for Discord. Send it again in shorter parts.";
+
 /// What `sending` a `body` to a channel gives, unless the channel's chat
 /// sends encrypted and `body` is in the clear ([`written_clear`]): then it
-/// doesn't start, or stops where it is, as while its files upload.
+/// doesn't start, or stops where it is, as while its files upload. Nor does
+/// it start while the passwords can't be read: one the last start left
+/// waiting comes here with nothing else having asked.
 #[cfg(feature = "discord")]
 pub async fn unless_sealed<T>(
     channel: &str,
@@ -178,6 +208,9 @@ pub async fn unless_sealed<T>(
     sending: impl Future<Output = T>,
 ) -> Result<T, &'static str> {
     const EVERY: std::time::Duration = std::time::Duration::from_millis(250);
+    if let Some(why) = unread_refusal(channel, body) {
+        return Err(why);
+    }
     let refused = async {
         loop {
             if let Some(why) = written_clear(channel, body) {
@@ -1373,6 +1406,30 @@ mod tests {
         told_secret_chat(room, None, false);
         assert_eq!(written_clear(channel, "hi"), None);
         test_encrypted_messages(false);
+    }
+
+    /// One the last start left waiting went by itself in the clear, though
+    /// its chat might be one that sends encrypted.
+    #[cfg(feature = "discord")]
+    #[tokio::test]
+    async fn a_message_left_waiting_doesnt_go_while_the_passwords_cant_be_read() {
+        let channel = "424247";
+        let started = std::cell::Cell::new(false);
+        let sending = || async { started.set(true) };
+        test_passwords_unread(true);
+        let off = unless_sealed(channel, "hi", sending()).await;
+        let off_started = started.replace(false);
+        test_encrypted_messages(true);
+        let refused = unless_sealed(channel, "hi", sending()).await;
+        let refused_started = started.get();
+        let files_alone = unless_sealed(channel, "", sending()).await;
+        test_passwords_unread(false);
+        let read = unless_sealed(channel, "hi", sending()).await;
+        test_encrypted_messages(false);
+        assert_eq!((off, off_started), (Ok(()), true), "off, nothing changes");
+        assert_eq!((refused, refused_started), (Err(PASSWORDS_UNREAD), false));
+        assert_eq!(files_alone, Ok(()));
+        assert_eq!(read, Ok(()));
     }
 
     /// IRC Bridge, Folder Mirror, the panel, the command line and plug-ins

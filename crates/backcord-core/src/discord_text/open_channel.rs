@@ -101,6 +101,31 @@ impl Pending {
         self.files.is_empty() && !tts && report.is_none() && replaces.is_none()
     }
 
+    /// Encrypts one written before its chat's password was set, to be sent
+    /// again, or says why it can't go: in the clear it never does. `limit`
+    /// is the longest message this account may send, in characters.
+    pub(super) fn seal(&mut self, room: &str, limit: usize) -> Result<(), &'static str> {
+        // A GIF picked goes as its public link.
+        if self.options.gif
+            || self.body.trim().is_empty()
+            || backcord_discord::secret::is_sealed(&self.body)
+        {
+            return Ok(());
+        }
+        if let Some(why) = crate::security::unsealed_refusal(room, &self.body) {
+            return Err(why);
+        }
+        let Some(sealing) = crate::security::Sealing::of(room) else {
+            return Ok(());
+        };
+        let sealed = sealing.seal(&self.body);
+        if sealed.chars().count() > limit {
+            return Err(crate::security::SEALED_TOO_LONG);
+        }
+        self.body = sealed;
+        Ok(())
+    }
+
     /// What it says, or its first file's name.
     fn said(&self) -> &str {
         match (self.body.as_str(), self.files.first()) {
@@ -1580,14 +1605,40 @@ impl OpenChannel {
     }
 
     pub fn retry(&mut self, discord: &Discord, done: &UnboundedSender<Done>, item: &str) {
-        if let Some(nonce) = item.strip_prefix("n:")
-            && self
-                .pending
-                .iter()
-                .any(|pending| pending.nonce == nonce && pending.failed)
-        {
-            self.start_send(discord, done, nonce, None);
+        let Some(nonce) = item.strip_prefix("n:") else {
+            return;
+        };
+        let Some(pending) = self
+            .pending
+            .iter_mut()
+            .find(|pending| pending.nonce == nonce && pending.failed)
+        else {
+            return;
+        };
+        let nitro = discord
+            .snapshots()
+            .borrow()
+            .account
+            .as_ref()
+            .is_some_and(|account| account.premium_type == 2);
+        let limit = if nitro {
+            super::MAX_CHARS_NITRO
+        } else {
+            super::MAX_CHARS
+        };
+        if let Err(why) = pending.seal(&self.room, limit) {
+            // It stays as one that failed, now for this.
+            let report = pending.options.report;
+            self.sends.failed(nonce, why);
+            let _ = done.send(Done::Sent {
+                room: self.room.clone(),
+                nonce: nonce.to_owned(),
+                result: Err(why.to_owned()),
+                report,
+            });
+            return;
         }
+        self.start_send(discord, done, nonce, None);
     }
 
     /// How each message not sent yet stands, in the order they show.
@@ -3684,7 +3735,8 @@ pub(super) async fn send_once(
         return sending.await.map_err(failed);
     }
     // It may have waited, for its turn, a slowmode or a connection, since
-    // before its chat's password was set.
+    // before its chat's password was set, or since the last start, whose
+    // passwords this one may not have read.
     crate::security::unless_sealed(channel, body, sending)
         .await
         .map_err(|why| Unsent::here(why.into()))?

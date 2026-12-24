@@ -662,6 +662,8 @@ impl Application {
             crate::presence_lab::leave_account();
             crate::send_trail::leave_account();
             crate::mutual_scanner::leave_account();
+            // An export's profile requests would go on with the login left.
+            crate::member_profiles::stop();
         }
         let (state, kept) = (&mut self.state, was.state);
         state.selection_version = kept.selection_version.wrapping_add(1);

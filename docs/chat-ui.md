@@ -584,7 +584,8 @@ primary display's and sends no change on the others. Elsewhere it is the
 window's, as a Wayland monitor names only a whole scale where the window
 has its fractional one.
 
-The window opens 1120×760. One made again from the [tray](tray.md) comes
+The window opens 1120×760, or on Windows as much of that as its monitor has
+room for. One made again from the [tray](tray.md) comes
 back at the size the last one had, maximized if it was.
 
 On Windows, and on Linux desktops that give their windows title bars,

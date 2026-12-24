@@ -40,6 +40,48 @@ fn a_friend_link_is_its_accounts_alone() {
     assert!(app.friends.link.is_none());
 }
 
+/// A friend link still being made as another account is switched to never
+/// shows as that one's, nor ends the wait for its own.
+#[test]
+fn a_friend_link_made_late_isnt_the_next_accounts() {
+    let made = |code: &str| {
+        Ok(backcord_core::friend_link::Link {
+            url: format!("https://discord.gg/{code}"),
+            expires: None,
+            uses_left: None,
+        })
+    };
+    let (mut app, _folder) = preview();
+    app.client.app.state.discord_user = Some("1".into());
+    friends::friends_sync(&mut app);
+    // The tasks aren't run: nothing is asked of Discord.
+    let _ = app.update(Message::Friends(friends::Event::MakeLink));
+    let first = app.friends.link_ask;
+    assert!(app.friends.link_busy);
+    app.client.app.state.discord_user = Some("2".into());
+    friends::friends_sync(&mut app);
+    assert!(!app.friends.link_busy, "the next account can make its own");
+    let _ = app.update(Message::Friends(friends::Event::LinkMade(
+        first,
+        made("first"),
+    )));
+    assert!(app.friends.link.is_none());
+    let _ = app.update(Message::Friends(friends::Event::MakeLink));
+    let second = app.friends.link_ask;
+    let _ = app.update(Message::Friends(friends::Event::LinkMade(
+        first,
+        made("first"),
+    )));
+    assert!(app.friends.link.is_none());
+    assert!(app.friends.link_busy, "its own is still being made");
+    let _ = app.update(Message::Friends(friends::Event::LinkMade(
+        second,
+        made("second"),
+    )));
+    assert_eq!(app.friends.link, Some(made("second")));
+    assert!(!app.friends.link_busy);
+}
+
 /// The labels of the open menu's rows.
 fn menu_rows(app: &App) -> Vec<String> {
     app.win

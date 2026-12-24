@@ -59,9 +59,10 @@ pub fn read(window: HWND) -> Option<[i32; 2]> {
 }
 
 /// Puts a window not yet shown at `at`, unless its title bar would show on
-/// no monitor there, as after one was unplugged: it stays where Windows
-/// made it then. Either way it's shrunk to the work area of the monitor
-/// it's on if it no longer fits there.
+/// no monitor there, as after one was unplugged: it's fitted where Windows
+/// made it then, as [`fit`] does. At `at` it's only shrunk to the work
+/// area of its monitor, if it no longer fits there: a place partly off the
+/// edge was the person's choice.
 pub fn put(window: HWND, at: [i32; 2]) {
     let Some(made) = frame(window) else {
         return;
@@ -74,22 +75,37 @@ pub fn put(window: HWND, at: [i32; 2]) {
         bottom: at[1].saturating_add(height),
     };
     // SAFETY: these only read the rectangle passed and the window's place.
-    let (monitor, [x, y]) = unsafe {
+    let (monitor, kept) = unsafe {
         if MonitorFromRect(&rect(TITLE_BAR), MONITOR_DEFAULTTONULL).is_null() {
-            (
-                MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
-                [made.left, made.top],
-            )
+            (MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), None)
         } else {
-            (MonitorFromRect(&rect(height), MONITOR_DEFAULTTONEAREST), at)
+            (
+                MonitorFromRect(&rect(height), MONITOR_DEFAULTTONEAREST),
+                Some(at),
+            )
         }
     };
-    let (width, height) = monitor_info(monitor).map_or((width, height), |info| {
-        let work = info.rcWork;
-        (
-            width.min(work.right - work.left),
-            height.min(work.bottom - work.top),
-        )
+    settle(window, made, monitor, kept);
+}
+
+/// Moves and shrinks a window not yet shown, with no place kept, where it
+/// must to fit the work area of the monitor Windows made it on: at 150% on
+/// a 1080p one, the first window's foot was off the screen.
+pub fn fit(window: HWND) {
+    let Some(made) = frame(window) else {
+        return;
+    };
+    // SAFETY: only reads the window's place.
+    let monitor = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) };
+    settle(window, made, monitor, None);
+}
+
+/// Gives a window Windows made at `made` its [`first_frame`] on `monitor`.
+fn settle(window: HWND, made: RECT, monitor: HMONITOR, kept: Option<[i32; 2]>) {
+    let (width, height) = (made.right - made.left, made.bottom - made.top);
+    let [x, y] = kept.unwrap_or([made.left, made.top]);
+    let [x, y, width, height] = monitor_info(monitor).map_or([x, y, width, height], |info| {
+        first_frame(info.rcWork, kept, made)
     });
     // SAFETY: moves and sizes the window whose handle this is, from its
     // own thread.
@@ -143,6 +159,18 @@ pub fn size(window: HWND, width: i32, height: i32) {
     }
 }
 
+/// Where a window Windows made at `made` shows first: at the place `kept`,
+/// only shrunk to the `work` area, or without one, all of it in there. Its
+/// left, top, width and height.
+fn first_frame(work: RECT, kept: Option<[i32; 2]>, made: RECT) -> [i32; 4] {
+    let at = kept.unwrap_or([made.left, made.top]);
+    let fits = fitted(work, at, made.right - made.left, made.bottom - made.top);
+    match kept {
+        Some([x, y]) => [x, y, fits[2], fits[3]],
+        None => fits,
+    }
+}
+
 /// A frame of `width` by `height` at `at`, or as near as keeps it in the
 /// `work` area: its left, top, width and height.
 fn fitted(work: RECT, at: [i32; 2], width: i32, height: i32) -> [i32; 4] {
@@ -171,5 +199,41 @@ mod tests {
         assert_eq!(fitted(work, [26, 26], 480, 760), [26, 26, 480, 760]);
         // At 200%, too tall for the monitor and too far right.
         assert_eq!(fitted(work, [1200, 300], 960, 1520), [960, 0, 960, 1040]);
+    }
+
+    #[test]
+    fn a_window_with_no_place_shows_whole_and_a_kept_place_stands() {
+        let work = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1032,
+        };
+        let made = |width: i32, height: i32| RECT {
+            left: 39,
+            top: 39,
+            right: 39 + width,
+            bottom: 39 + height,
+        };
+        // The first window at 150% on a 1080p monitor.
+        assert_eq!(
+            first_frame(work, None, made(1680, 1140)),
+            [39, 0, 1680, 1032]
+        );
+        // One that would fit, were it higher up.
+        assert_eq!(
+            first_frame(work, None, made(1400, 1000)),
+            [39, 32, 1400, 1000]
+        );
+        // One that fits is neither moved nor grown.
+        assert_eq!(
+            first_frame(work, None, made(1120, 760)),
+            [39, 39, 1120, 760]
+        );
+        // Left partly off the edge, it goes back there.
+        assert_eq!(
+            first_frame(work, Some([1500, 600]), made(1120, 1140)),
+            [1500, 600, 1120, 1032]
+        );
     }
 }
