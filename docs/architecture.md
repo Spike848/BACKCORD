@@ -147,8 +147,13 @@ at most eight threads they share (`pictures/decoding.rs`), three to eight ahead 
 the one showing, the picture nearest running out first; a pass of 1 MiB or less
 (6 MiB in the Shop) is kept as drawn and replayed without decoding, within a
 bound for all of them (`Room` in `pictures.rs`). A larger one that loops is kept as
-what changes from frame to frame, packed without loss (`pictures/tape.rs`), 4 MiB each and 48 MiB in all
-at most, and holds only 160 ms ready, four frames at the least; past that it decodes each pass. A thread
+what changes from frame to frame, packed without loss (`pictures/tape.rs`, `pictures/packing.rs`), 4 MiB
+each and 48 MiB in all at most, and holds only 160 ms ready, four frames at the least. A longer one, as
+most GIFs in a chat are, goes to a file of its own in the system's temporary folder (core's `spill.rs`),
+up to 128 MiB each and 384 MiB in all, and only the frame it's at stays in memory: the file is sealed with a
+key made for it and never written, goes as it's closed or as BACKCORD ends, and isn't made with under
+2 GiB free. A thread of its own writes it (`backcord-tapes`), so a slow disk holds no picture up. Past
+that, or where the file can't be written or read, the picture decodes each pass. A thread
 is woken once a picture is down to about half its frames ready, with 80 ms and two frames left
 at the least, and fills up all of its pictures. Small ones share a thread rather than each
 waking its own; one whose frames take 8 ms or more to decode waits there until the quick ones are full, and

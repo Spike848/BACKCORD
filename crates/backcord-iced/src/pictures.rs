@@ -352,6 +352,7 @@ impl Drop for Viewing<'_> {
 
 pub(crate) mod budget;
 mod decoding;
+mod packing;
 mod tape;
 use decoding::{Decoding, Ready};
 pub(crate) use decoding::{

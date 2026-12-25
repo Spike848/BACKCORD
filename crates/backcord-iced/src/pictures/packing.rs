@@ -1,0 +1,472 @@
+//! What turns one frame into the next, kept small ([`packed`]), and back
+//! ([`unpack`]) at little more than a copy's cost: for [`super::tape`], whose
+//! frames are unpacked for as long as a picture plays.
+//!
+//! A frame goes row by row in blocks of [`SIDE`] pixels. One as it was in the
+//! frame before costs nothing but its part of a run. Any other is what
+//! differs from what's expected there: the frame before ([`BEFORE`]), the row
+//! above ([`ABOVE`]), or as far from the row above as it was in the frame
+//! before ([`BOTH`]), whichever leaves the least. Red and blue may go by how
+//! far from green they are. Each colour then takes as many bits a pixel as
+//! the block's furthest one needs, a bit of all sixteen at a time, so a
+//! processor puts a whole block back at once, none of it hanging on the pixel
+//! beside it.
+
+/// The pixels of a block.
+const SIDE: usize = 16;
+
+/// A colour of a block's pixels.
+type Lane = [u8; SIDE];
+/// A block: its red, green, blue and alpha.
+type Block = [Lane; 4];
+
+// A block's start, two bytes: what's expected in the two lowest bits, whether
+// red and blue go by green, whether alpha differs (the bits it takes come in
+// a byte of their own then), and the bits a pixel of the three colours.
+const BEFORE: u16 = 0;
+const ABOVE: u16 = 1;
+const BOTH: u16 = 2;
+/// As many blocks as the other bits say, and one, are as they were.
+const SAME: u16 = 3;
+const BY_GREEN: u16 = 4;
+const ALPHA: u16 = 8;
+const MOST_SAME: u16 = u16::MAX >> 2;
+
+/// The first pixels of `row` as a block; past its end there are clear ones.
+#[inline(always)]
+fn block(row: &[u8]) -> Block {
+    let mut block = [[0; SIDE]; 4];
+    if let Some(row) = row.first_chunk::<{ SIDE * 4 }>() {
+        for at in 0..SIDE {
+            block[0][at] = row[at * 4];
+            block[1][at] = row[at * 4 + 1];
+            block[2][at] = row[at * 4 + 2];
+            block[3][at] = row[at * 4 + 3];
+        }
+    } else {
+        for at in 0..row.len() / 4 {
+            block[0][at] = row[at * 4];
+            block[1][at] = row[at * 4 + 1];
+            block[2][at] = row[at * 4 + 2];
+            block[3][at] = row[at * 4 + 3];
+        }
+    }
+    block
+}
+
+/// Writes `block` over the first pixels of `row`, as many as it has.
+#[inline(always)]
+fn put(block: &Block, row: &mut [u8]) {
+    if let Some(row) = row.first_chunk_mut::<{ SIDE * 4 }>() {
+        for at in 0..SIDE {
+            row[at * 4] = block[0][at];
+            row[at * 4 + 1] = block[1][at];
+            row[at * 4 + 2] = block[2][at];
+            row[at * 4 + 3] = block[3][at];
+        }
+    } else {
+        for at in 0..row.len() / 4 {
+            row[at * 4] = block[0][at];
+            row[at * 4 + 1] = block[1][at];
+            row[at * 4 + 2] = block[2][at];
+            row[at * 4 + 3] = block[3][at];
+        }
+    }
+}
+
+/// Each of `to` moved by so much, round past 255.
+#[inline(always)]
+fn add(to: &mut Lane, by: &Lane) {
+    for at in 0..SIDE {
+        to[at] = to[at].wrapping_add(by[at]);
+    }
+}
+
+#[inline(always)]
+fn take(from: &mut Lane, by: &Lane) {
+    for at in 0..SIDE {
+        from[at] = from[at].wrapping_sub(by[at]);
+    }
+}
+
+/// Small differences either way as small numbers: 0, -1, 1, -2, 2 and on.
+#[inline(always)]
+fn folded(lane: &mut Lane) {
+    for value in lane {
+        *value = (*value << 1) ^ (0u8.wrapping_sub(*value >> 7));
+    }
+}
+
+#[inline(always)]
+fn unfolded(lane: &mut Lane) {
+    for value in lane {
+        *value = (*value >> 1) ^ (0u8.wrapping_sub(*value & 1));
+    }
+}
+
+/// The bits the largest of `lane` takes.
+#[inline(always)]
+fn bits(lane: &Lane) -> u32 {
+    let mut all = 0;
+    for value in lane {
+        all |= *value;
+    }
+    8 - all.leading_zeros()
+}
+
+/// Which pixel each bit of a plane is.
+const BIT: Lane = [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
+
+/// Writes the lowest `bits` of each of `lane`, one bit of all of them after
+/// another.
+#[inline(always)]
+fn put_bits(lane: &Lane, bits: u32, out: &mut Vec<u8>) {
+    for bit in 0..bits {
+        let mut plane = 0u16;
+        for (at, value) in lane.iter().enumerate() {
+            plane |= u16::from(value >> bit & 1) << at;
+        }
+        out.extend_from_slice(&plane.to_le_bytes());
+    }
+}
+
+/// What [`put_bits`] wrote, at the start of `from`, which goes on past it.
+#[inline(always)]
+fn take_bits(from: &mut &[u8], bits: u32) -> Lane {
+    let mut lane = [0; SIDE];
+    let Some((planes, rest)) = from.split_at_checked(bits as usize * 2) else {
+        return lane;
+    };
+    *from = rest;
+    let mut bit = 0;
+    while bit < bits as usize {
+        let (low, high) = (planes[bit * 2], planes[bit * 2 + 1]);
+        let mut plane = [low; SIDE];
+        for value in &mut plane[8..] {
+            *value = high;
+        }
+        for at in 0..SIDE {
+            let set = if plane[at] & BIT[at] == 0 {
+                0
+            } else {
+                1u8 << bit
+            };
+            lane[at] |= set;
+        }
+        bit += 1;
+    }
+    lane
+}
+
+/// What's expected of a block, by its kind.
+#[inline(always)]
+fn expected(kind: u16, before: &Block, above: &Block, above_before: &Block) -> Block {
+    match kind {
+        BEFORE => *before,
+        ABOVE => *above,
+        _ => {
+            let mut from = *before;
+            for lane in 0..4 {
+                add(&mut from[lane], &above[lane]);
+                take(&mut from[lane], &above_before[lane]);
+            }
+            from
+        }
+    }
+}
+
+/// What turns `before` into `after`, both `width` pixels wide: nothing for
+/// the same frame.
+pub(super) fn packed(before: &[u8], after: &[u8], width: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    if before == after || width == 0 {
+        return out;
+    }
+    let row = width * 4;
+    let none = vec![0; row];
+    let mut same = 0u16;
+    for y in 0..after.len() / row {
+        let now = &after[y * row..][..row];
+        let was = &before[y * row..][..row];
+        let (now_above, was_above) = if y == 0 {
+            (&none[..], &none[..])
+        } else {
+            (
+                &after[(y - 1) * row..][..row],
+                &before[(y - 1) * row..][..row],
+            )
+        };
+        let mut x = 0;
+        while x < row {
+            let end = (x + SIDE * 4).min(row);
+            if now[x..end] == was[x..end] {
+                if same == MOST_SAME {
+                    out.extend_from_slice(&(SAME | (same - 1) << 2).to_le_bytes());
+                    same = 0;
+                }
+                same += 1;
+                x = end;
+                continue;
+            }
+            if same > 0 {
+                out.extend_from_slice(&(SAME | (same - 1) << 2).to_le_bytes());
+                same = 0;
+            }
+            let block_now = block(&now[x..end]);
+            let around = [
+                block(&was[x..end]),
+                block(&now_above[x..end]),
+                block(&was_above[x..end]),
+            ];
+            let mut best = (u32::MAX, 0u16, block_now, [0; 4]);
+            for kind in [BEFORE, ABOVE, BOTH] {
+                let from = expected(kind, &around[0], &around[1], &around[2]);
+                let mut left = block_now;
+                for lane in 0..4 {
+                    take(&mut left[lane], &from[lane]);
+                }
+                let mut by_green = left;
+                let green = left[1];
+                take(&mut by_green[0], &green);
+                take(&mut by_green[2], &green);
+                for (kind, mut left) in [(kind, left), (kind | BY_GREEN, by_green)] {
+                    let mut each = [0; 4];
+                    for lane in 0..4 {
+                        folded(&mut left[lane]);
+                        each[lane] = bits(&left[lane]);
+                    }
+                    let all = each[0] + each[1] + each[2] + each[3];
+                    if all < best.0 {
+                        best = (all, kind, left, each);
+                    }
+                }
+            }
+            let (_, kind, left, each) = best;
+            let mut start = kind | (each[0] << 4 | each[1] << 8 | each[2] << 12) as u16;
+            if each[3] > 0 {
+                start |= ALPHA;
+            }
+            out.extend_from_slice(&start.to_le_bytes());
+            if each[3] > 0 {
+                out.push(each[3] as u8);
+            }
+            for lane in 0..4 {
+                put_bits(&left[lane], each[lane], &mut out);
+            }
+            x = end;
+        }
+    }
+    out
+}
+
+/// Turns the frame before into the one `packed` was made for, both `width`
+/// pixels wide.
+pub(super) fn unpack(mut packed: &[u8], frame: &mut [u8], width: usize) {
+    let row = width * 4;
+    if packed.is_empty() || row == 0 {
+        return;
+    }
+    // The row above, and the one it's at, as they were in the frame before.
+    let (mut was_above, mut was) = (vec![0; row], vec![0; row]);
+    let mut above = vec![0; row];
+    let mut same = 0u16;
+    for now in frame.chunks_exact_mut(row) {
+        was.copy_from_slice(now);
+        let mut x = 0;
+        while x < row {
+            let end = (x + SIDE * 4).min(row);
+            if same > 0 {
+                let run = (usize::from(same) * SIDE * 4).min((row - x).next_multiple_of(SIDE * 4));
+                same -= (run / (SIDE * 4)) as u16;
+                x += run;
+                continue;
+            }
+            let Some((start, rest)) = packed.split_first_chunk() else {
+                return;
+            };
+            packed = rest;
+            let start = u16::from_le_bytes(*start);
+            if start & 3 == SAME {
+                same = (start >> 2) + 1;
+                continue;
+            }
+            let mut alpha = 0;
+            if start & ALPHA != 0
+                && let Some((bits, rest)) = packed.split_first()
+            {
+                alpha = u32::from(*bits).min(8);
+                packed = rest;
+            }
+            let start = u32::from(start);
+            let each = [start >> 4 & 15, start >> 8 & 15, start >> 12 & 15, alpha];
+            let mut left = [[0; SIDE]; 4];
+            for lane in 0..4 {
+                if each[lane] > 0 {
+                    left[lane] = take_bits(&mut packed, each[lane].min(8));
+                    unfolded(&mut left[lane]);
+                }
+            }
+            if start as u16 & BY_GREEN != 0 {
+                let green = left[1];
+                add(&mut left[0], &green);
+                add(&mut left[2], &green);
+            }
+            let kind = start as u16 & 3;
+            put_moved(
+                kind,
+                &left,
+                &mut now[x..end],
+                &above[x..end],
+                &was_above[x..end],
+            );
+            x = end;
+        }
+        std::mem::swap(&mut was, &mut was_above);
+        above.copy_from_slice(now);
+    }
+}
+
+/// Writes the block that's `left` from what's expected over `now`, which has
+/// it as it was.
+#[inline(always)]
+fn put_moved(kind: u16, left: &Block, now: &mut [u8], above: &[u8], was_above: &[u8]) {
+    let mut by = [0u8; SIDE * 4];
+    put(left, &mut by);
+    let length = now.len();
+    if let (Some(now), Some(above), Some(was_above)) = (
+        now.first_chunk_mut::<{ SIDE * 4 }>(),
+        above.first_chunk::<{ SIDE * 4 }>(),
+        was_above.first_chunk::<{ SIDE * 4 }>(),
+    ) {
+        match kind {
+            BEFORE => {
+                for at in 0..SIDE * 4 {
+                    now[at] = now[at].wrapping_add(by[at]);
+                }
+            }
+            ABOVE => {
+                for at in 0..SIDE * 4 {
+                    now[at] = above[at].wrapping_add(by[at]);
+                }
+            }
+            _ => {
+                for at in 0..SIDE * 4 {
+                    now[at] = now[at]
+                        .wrapping_add(above[at])
+                        .wrapping_sub(was_above[at])
+                        .wrapping_add(by[at]);
+                }
+            }
+        }
+        return;
+    }
+    for at in 0..length {
+        let from = match kind {
+            BEFORE => now[at],
+            ABOVE => above[at],
+            _ => now[at].wrapping_add(above[at]).wrapping_sub(was_above[at]),
+        };
+        now[at] = from.wrapping_add(by[at]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Bytes with no order to them, always the same ones.
+    fn noise(seed: u32, length: usize) -> Vec<u8> {
+        let mut state = seed;
+        (0..length)
+            .map(|_| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (state >> 24) as u8
+            })
+            .collect()
+    }
+
+    /// A frame `width` wide where all of it moves softly, see-through at
+    /// its edges.
+    fn soft(at: usize, width: usize, height: usize) -> Vec<u8> {
+        (0..width * height)
+            .flat_map(|pixel| {
+                let (x, y) = (pixel % width, pixel / width);
+                let light = ((x + at * 3) * 2 + y) % 256;
+                let grain = (x * 7 + y * 13 + at * 5) % 4;
+                [
+                    light as u8 / 2 + grain as u8,
+                    (light / 3) as u8,
+                    (y + at) as u8,
+                    if x < 5 { (x * 50 + at) as u8 } else { 255 },
+                ]
+            })
+            .collect()
+    }
+
+    /// Every kind of frame comes back to the byte, whatever its size: noise,
+    /// long still parts, a changed pixel here and there, flat colours,
+    /// see-through edges, soft movement, small differences round past 255.
+    #[test]
+    fn whatever_the_frame_it_comes_back_as_it_was() {
+        for (width, height) in [(128, 128), (400, 297), (17, 9), (16, 3), (3, 5), (1, 1)] {
+            let bytes = width * height * 4;
+            let ground = noise(1, bytes);
+            let mut spots = ground.clone();
+            for at in (0..bytes / 4).step_by(4_500) {
+                spots[at * 4..at * 4 + 4].copy_from_slice(&[1, 2, 3, 4]);
+            }
+            let near: Vec<u8> = ground.iter().map(|value| value.wrapping_add(1)).collect();
+            let mut bands = vec![0; bytes];
+            for (at, pixel) in bands.chunks_exact_mut(4).enumerate() {
+                pixel.fill((at / 37 % 5 * 60) as u8);
+            }
+            let frames = [
+                vec![0; bytes],
+                ground,
+                spots,
+                near,
+                bands,
+                vec![255; bytes],
+                soft(0, width, height),
+                soft(1, width, height),
+                soft(1, width, height),
+                noise(9, bytes),
+            ];
+            let mut now = vec![0; bytes];
+            for (at, (before, after)) in frames.iter().zip(&frames[1..]).enumerate() {
+                let packed = packed(before, after, width);
+                unpack(&packed, &mut now, width);
+                assert!(now == *after, "frame {at} at {width} by {height}");
+            }
+        }
+    }
+
+    /// An unchanged frame takes nothing, and one pixel that changed what its
+    /// block does, after the run of those before it.
+    #[test]
+    fn a_still_part_takes_no_room() {
+        let one = vec![7; 64 * 20 * 4];
+        assert!(packed(&one, &one, 64).is_empty());
+        let mut other = one.clone();
+        other[(64 * 10 + 33) * 4] = 8;
+        assert_eq!(packed(&one, &other, 64).len(), 2 + 2 + 2 * 2);
+    }
+
+    /// The part of a picture where all of it moves that stays as it was
+    /// costs far less than its pixels.
+    #[test]
+    fn soft_movement_takes_a_small_part() {
+        let (before, after) = (soft(4, 128, 128), soft(5, 128, 128));
+        let taken = packed(&before, &after, 128).len();
+        assert!(taken < after.len() * 2 / 5, "{taken} of {}", after.len());
+    }
+
+    /// Bytes that aren't a packed frame's, or are cut short, never fail.
+    #[test]
+    fn whatever_it_reads_it_goes_on() {
+        let whole = packed(&noise(1, 40 * 9 * 4), &noise(2, 40 * 9 * 4), 40);
+        for bytes in [&whole[..whole.len() / 2], &noise(3, 5000), &[1]] {
+            unpack(bytes, &mut noise(1, 40 * 9 * 4), 40);
+        }
+    }
+}

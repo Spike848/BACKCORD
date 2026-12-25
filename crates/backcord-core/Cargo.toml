@@ -49,6 +49,9 @@ ctr = "0.9"
 hmac = "0.12"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 sha2 = "0.10"
+# Seals what of Discord's pictures goes to a temporary file (`spill.rs`); the
+# library rustls already uses.
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 # Discord's large badge pictures are SVGs; the window's kit builds it too.
 resvg = { version = "0.49", default-features = false }
 # A moving background's pictures read straight into RGBA (`boomerang.rs`);
@@ -180,7 +183,7 @@ windows = { version = "0.62", features = [
 # thread (`mr1_quiet.rs`) and Windows' folders and links
 # (`system_program.rs`), with the features
 # the app's own windows already build.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # What `#[implement]` expands to names it.
 windows-core = "0.62"
 # Waiting on Windows' media controls' answers (`IAsyncOperation::join`).

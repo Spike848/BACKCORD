@@ -263,7 +263,7 @@ The sections:
   `boomerang.rs`): its first 12 s are decoded once off the UI thread, at up
   to 1280×720 (640×360 with a blur) and some 30 pictures a second, and
   kept packed, the first 2 MiB in memory and the rest in a temporary file
-  that goes with it; a thread makes the one due. A video's sound isn't
+  that goes with it (`spill.rs`); a thread makes the one due. A video's sound isn't
   played. Its first picture shows until it's ready, which is what glass and
   panels blur, and isn't held once it plays. It holds still with Reduce motion, in Game Mode and
   while Animate holds other pictures. An exported theme or a backup carries

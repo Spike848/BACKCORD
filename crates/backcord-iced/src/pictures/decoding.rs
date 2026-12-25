@@ -29,7 +29,7 @@ use std::{
 
 use backcord_core::chat::Picture;
 
-use super::tape::Tape;
+use super::tape::{Next, Tape, Whole};
 
 /// The most threads that decode, on a processor with twice as many cores or
 /// more; fewer on a smaller one, half its cores.
@@ -371,9 +371,10 @@ impl Stream {
     }
 
     /// The most frames it holds ready now: from its tape, twice those that
-    /// last [`SPARE`], as none waits for a file to open or decode.
+    /// last [`SPARE`], as none waits for a file to open or decode, unless
+    /// the tape's own is on a disk that takes long.
     fn most(&self) -> usize {
-        if self.taped {
+        if self.taped && !self.slow() {
             self.ahead.min(self.spare * 2)
         } else {
             self.ahead
@@ -493,6 +494,9 @@ enum Taping {
     Off,
     /// The pass it's at, as it's decoded.
     Recording(Tape),
+    /// A whole pass, of which too much is still on its way to the tape's
+    /// file: the picture is decoded for one more.
+    Written(Tape),
     /// A whole pass, which every later one comes from.
     Whole(Tape),
 }
@@ -507,6 +511,22 @@ impl Taping {
             *self = Self::Off;
         }
     }
+
+    /// A pass ended, whole: what's kept is played from now on, if it's all
+    /// there.
+    fn ended(&mut self) {
+        *self = match std::mem::replace(self, Self::Off) {
+            Self::Recording(mut tape) | Self::Written(mut tape) => match tape.whole() {
+                Whole::Yes => {
+                    tape.rewind();
+                    Self::Whole(tape)
+                }
+                Whole::NotYet => Self::Written(tape),
+                Whole::Never => Self::Off,
+            },
+            kept => kept,
+        };
+    }
 }
 
 impl Pass {
@@ -519,7 +539,7 @@ impl Pass {
             taping: if job.tape {
                 let animation = job.picture.animation.as_ref();
                 Taping::Recording(Tape::new(
-                    job.to.0 as usize * job.to.1 as usize * 4,
+                    job.to,
                     animation.map_or(0, |animation| animation.delays.len()),
                 ))
             } else {
@@ -538,22 +558,35 @@ impl Pass {
         decoder
             + match &self.taping {
                 Taping::Off => 0,
-                Taping::Recording(tape) | Taping::Whole(tape) => tape.bytes(),
+                Taping::Recording(tape) | Taping::Written(tape) | Taping::Whole(tape) => {
+                    tape.bytes()
+                }
             }
     }
 
     fn next(&mut self, job: &Job) -> Ready {
         if let Taping::Whole(tape) = &mut self.taping {
-            if !tape.advance() {
-                tape.rewind();
-                return Ready::Ended;
+            match tape.advance() {
+                Next::Frame => {
+                    let frame = tape.frame();
+                    let mut stands = 1;
+                    while stands < job.every && tape.advance() == Next::Frame {
+                        stands += 1;
+                    }
+                    return Ready::Frame(frame, stands);
+                }
+                Next::End => {
+                    tape.rewind();
+                    return Ready::Ended;
+                }
+                // Decoded from now on, from the frame it was to give.
+                Next::Lost => {
+                    self.skip = tape.played();
+                    self.partial = true;
+                    self.any = false;
+                    self.taping = Taping::Off;
+                }
             }
-            let frame = tape.frame();
-            let mut stands = 1;
-            while stands < job.every && tape.advance() {
-                stands += 1;
-            }
-            return Ready::Frame(frame, stands);
         }
         let from = (job.picture.width, job.picture.height);
         // Leaving frames out may reach the end first.
@@ -596,13 +629,7 @@ impl Pass {
                 self.frames = None;
                 self.any = false;
                 if !std::mem::take(&mut self.partial) {
-                    self.taping = match std::mem::replace(&mut self.taping, Taping::Off) {
-                        Taping::Recording(mut tape) => {
-                            tape.rewind();
-                            Taping::Whole(tape)
-                        }
-                        taping => taping,
-                    };
+                    self.taping.ended();
                 }
                 Ready::Ended
             }
@@ -918,6 +945,122 @@ mod tests {
         }
     }
 
+    /// Measures what a second of a GIF takes, stage by stage, for the files
+    /// in the folder `BACKCORD_CLIPS` names, drawn at the sizes measured.
+    /// `cargo test --profile measure -p backcord-iced --lib measure_moving_pictures -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement"]
+    fn measure_moving_pictures() {
+        let folder = std::env::var("BACKCORD_CLIPS").expect("a folder of clips");
+        let mut files: Vec<_> = std::fs::read_dir(folder)
+            .expect("read")
+            .filter_map(|entry| Some(entry.ok()?.path()))
+            .filter(|path| path.extension().is_some_and(|end| end != "mkv"))
+            .collect();
+        files.sort();
+        for file in files {
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            let to = if name.starts_with('a') {
+                (400, 297)
+            } else {
+                (280, 300)
+            };
+            let picture = backcord_core::chat::decode_picture_at(&file, 550, 450).expect("decoded");
+            let from = (picture.width, picture.height);
+            let pass: u32 = picture
+                .animation
+                .as_ref()
+                .expect("moves")
+                .delays
+                .iter()
+                .sum();
+            let time = |run: &mut dyn FnMut()| {
+                let began = Instant::now();
+                run();
+                began.elapsed()
+            };
+            let mut frames = Vec::new();
+            let run = &mut || drop(std::hint::black_box(picture.frames().last()));
+            time(run);
+            let decode = time(run);
+            frames.extend(picture.frames());
+            let count = frames.len() as u32;
+            let mut shown = Vec::new();
+            let fit = time(&mut || {
+                shown = frames
+                    .iter()
+                    .map(|frame| super::super::drawn(frame.clone(), from, to, true))
+                    .collect();
+            });
+            let whole = (0.0, 0.0, from.0 as f32, from.1 as f32);
+            let fit_before = time(&mut || {
+                for frame in &frames {
+                    std::hint::black_box(crate::paint::smaller_before(
+                        frame, from, to, whole, true,
+                    ));
+                }
+            });
+            let copy = time(&mut || {
+                for frame in &frames {
+                    std::hint::black_box(frame.clone());
+                }
+            });
+            let mut pack = Vec::new();
+            let packing = time(&mut || {
+                let mut before = vec![0; shown[0].len()];
+                for frame in &shown {
+                    pack.push(super::super::packing::packed(&before, frame, to.0 as usize));
+                    before.copy_from_slice(frame);
+                }
+            });
+            let mut now = vec![0; shown[0].len()];
+            let unpacking = time(&mut || {
+                for packed in &pack {
+                    super::super::packing::unpack(packed, &mut now, to.0 as usize);
+                    std::hint::black_box(now.clone());
+                }
+            });
+            let bytes: usize = pack.iter().map(Vec::len).sum();
+            // As it plays: its first pass, then ten from its tape.
+            let job = Job {
+                to,
+                cover: true,
+                ..job(&Arc::new(picture), 1, 0)
+            };
+            let mut playing = Pass::new(&job);
+            let first = time(&mut || assert_eq!(played(&mut playing, &job).len(), frames.len()));
+            let Taping::Whole(tape) = &playing.taping else {
+                panic!("it's kept");
+            };
+            tape.written();
+            let later = time(&mut || {
+                for _ in 0..10 {
+                    played(&mut playing, &job);
+                }
+            }) / 10;
+            let each = |took: Duration| took.as_secs_f64() * 1000.0 / f64::from(count);
+            let core = |took: Duration| took.as_secs_f64() * 100_000.0 / f64::from(pass);
+            println!(
+                "{name:8} {from:?} to {to:?}, {count} in {pass} ms; a frame, in ms: decoded {:.2}, \
+                 fitted {:.2} (was {:.2}), packed {:.2}, unpacked {:.2}; of a core: decoded each \
+                 pass {:.1}%, first pass {:.1}%, later ones {:.2}%; {} KB a frame of {}, {:.1} MiB \
+                 a pass, {} KB in memory",
+                each(decode),
+                each(fit.saturating_sub(copy)),
+                each(fit_before),
+                each(packing),
+                each(unpacking),
+                core(decode + fit_before),
+                core(first),
+                core(later),
+                bytes / 1024 / count as usize,
+                shown[0].len() / 1024,
+                bytes as f64 / 1024.0 / 1024.0,
+                playing.bytes(&job) / 1024,
+            );
+        }
+    }
+
     /// One that goes on from a frame further on has that one first, then
     /// whole passes, of which it keeps the first.
     #[test]
@@ -931,6 +1074,43 @@ mod tests {
         assert!(matches!(pass.taping, Taping::Recording(_)), "not whole");
         assert!(played(&mut pass, &job) == expected);
         assert!(matches!(pass.taping, Taping::Whole(_)));
+    }
+
+    /// One whose tape's file goes as it plays from it is decoded again from
+    /// the very frame it was at: none is missed or shown twice.
+    #[test]
+    fn a_picture_whose_tape_is_lost_goes_on() {
+        let picture = picture(60, 45);
+        let expected = whole(&picture);
+        let job = job(&picture, 1, 0);
+        for lost in [0, 3] {
+            let mut pass = Pass::new(&job);
+            pass.taping = Taping::Recording(Tape::in_file((picture.width, picture.height)));
+            assert!(played(&mut pass, &job) == expected);
+            let Taping::Whole(tape) = &pass.taping else {
+                panic!("it's kept");
+            };
+            tape.written();
+            assert!(played(&mut pass, &job) == expected, "from the file");
+            assert!(pass.frames.is_none(), "nothing decoded again");
+            let mut frames = Vec::new();
+            for index in 0.. {
+                if index == lost
+                    && let Taping::Whole(tape) = &pass.taping
+                {
+                    tape.lose();
+                }
+                match pass.next(&job) {
+                    Ready::Frame(frame, stands) => frames.push((frame, stands)),
+                    Ready::NotYet => {}
+                    Ready::Ended => break,
+                    Ready::Broken => panic!("it decodes"),
+                }
+            }
+            assert!(frames == expected, "lost at {lost}");
+            assert!(matches!(pass.taping, Taping::Off));
+            assert!(played(&mut pass, &job) == expected);
+        }
     }
 
     /// Of two pictures the one whose frames ready run out first is decoded
@@ -1021,16 +1201,23 @@ mod tests {
 
     /// Two very large pictures, which take the thread 60 ms a frame and more
     /// than all of its time, beside twenty small ones: not one frame of
-    /// those is late, decoded or from their tapes, at 25 a second or 100.
+    /// those is late, decoded or from their tapes, at 25 a second or 100, nor
+    /// where the large ones play from their files on a disk as slow as that.
     #[test]
     fn slow_pictures_make_no_quick_one_late() {
         let picture = picture(60, 45);
-        for (pace, taped) in [(40, false), (40, true), (20, true), (10, true)] {
+        for (pace, taped, filed) in [
+            (40, false, false),
+            (40, true, false),
+            (20, true, false),
+            (10, true, false),
+            (20, true, true),
+        ] {
             let mut state = State::default();
             for id in 0..22 {
                 let mut stream = Stream::new(job(&picture, 1, 0), true);
                 stream.pace = if id < 20 { pace } else { 50 };
-                stream.taped = taped && id < 20;
+                stream.taped = if id < 20 { taped } else { filed };
                 stream.spare = spare(&[stream.pace as u32]);
                 stream.ahead = if id < 20 {
                     AHEAD.max(stream.spare * 2)
@@ -1051,7 +1238,8 @@ mod tests {
             assert_eq!(quick, 0, "every {pace} ms, taped: {taped}");
             for id in 20..22 {
                 // It goes on too, as far as the thread's time goes.
-                assert!(state.streams[&id].slow());
+                let stream = &state.streams[&id];
+                assert!(stream.slow() && stream.most() == stream.ahead);
                 assert!(state.turns - state.streams[&id].served < PATIENCE * 2);
             }
         }

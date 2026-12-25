@@ -233,6 +233,7 @@ pub mod session;
 pub mod soundboard;
 pub mod sounds;
 pub mod spelling;
+pub mod spill;
 pub mod split;
 pub mod spoiler;
 pub mod still;

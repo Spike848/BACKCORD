@@ -757,6 +757,182 @@ fn smaller(
     } else {
         (source, from)
     };
+    let across = taps(crop_x, crop_width, width, source_width);
+    let down = taps(crop_y, crop_height, height, source_height);
+    // A row at a time, so all of it stays in the processor's cache: a source
+    // row in floats, then the last few of them made as wide as the output,
+    // each in the place its number has among so many.
+    let (wide, wide_from) = (width as usize, source_width as usize);
+    let tall = down.iter().map(|(_, weights)| weights.len()).max();
+    let tall = tall.unwrap_or(1).max(1);
+    let mut line = vec![[0.0f32; 4]; wide_from];
+    let mut middle = vec![[0.0f32; 4]; tall * wide];
+    let mut made = 0;
+    let mut sums = vec![[0.0f32; 4]; wide];
+    let mut out = vec![0u8; wide * height as usize * 4];
+    for ((first, weights), out) in down.iter().zip(out.chunks_exact_mut(wide * 4)) {
+        for row in made.max(*first)..first + weights.len() {
+            let from = &source[row * wide_from * 4..][..wide_from * 4];
+            in_floats(from, straight, &mut line);
+            made_wide(&line, &across, &mut middle[row % tall * wide..][..wide]);
+        }
+        made = made.max(first + weights.len());
+        sums.fill([0.0; 4]);
+        for (offset, weight) in weights.iter().enumerate() {
+            let row = (first + offset) % tall;
+            add_row(&middle[row * wide..][..wide], *weight, &mut sums);
+        }
+        in_bytes(&sums, straight, out);
+    }
+    out
+}
+
+// The steps of `smaller`, for a row each. Their loops count, and nothing in
+// them is a call where the crate is built in parts, so the processor takes
+// four values at once.
+
+/// A row of pixels in floats, premultiplied while they're filtered.
+fn in_floats(row: &[u8], straight: bool, line: &mut [[f32; 4]]) {
+    let row = &row.as_chunks::<4>().0[..line.len()];
+    let mut least = 255;
+    for pixel in row {
+        least = least.min(pixel[3]);
+    }
+    // Whole pixels are their own premultiplied ones.
+    if !straight || least == 255 {
+        for at in 0..row.len() {
+            for channel in 0..4 {
+                line[at][channel] = f32::from(row[at][channel]);
+            }
+        }
+        return;
+    }
+    for at in 0..row.len() {
+        let alpha = f32::from(row[at][3]);
+        for channel in 0..3 {
+            line[at][channel] = f32::from(row[at][channel]) * alpha / 255.0;
+        }
+        line[at][3] = alpha;
+    }
+}
+
+/// `line` made as wide as `out`, by the [`taps`] across it.
+fn made_wide(line: &[[f32; 4]], across: &[(usize, Vec<f32>)], out: &mut [[f32; 4]]) {
+    for ((first, weights), out) in across.iter().zip(out) {
+        let line = &line[*first..][..weights.len()];
+        let mut sum = [0.0f32; 4];
+        for at in 0..weights.len() {
+            for channel in 0..4 {
+                sum[channel] += line[at][channel] * weights[at];
+            }
+        }
+        *out = sum;
+    }
+}
+
+/// Adds `row`, by its `weight`, to `sums`.
+fn add_row(row: &[[f32; 4]], weight: f32, sums: &mut [[f32; 4]]) {
+    let sums = sums.as_flattened_mut();
+    let row = &row.as_flattened()[..sums.len()];
+    for at in 0..row.len() {
+        sums[at] += row[at] * weight;
+    }
+}
+
+/// Filtered pixels as bytes again.
+fn in_bytes(sums: &[[f32; 4]], straight: bool, out: &mut [u8]) {
+    let out = &mut out.as_chunks_mut::<4>().0[..sums.len()];
+    for at in 0..sums.len() {
+        let sum = sums[at];
+        let alpha = sum[3].clamp(0.0, 255.0);
+        let mut values = [alpha; 4];
+        for channel in 0..3 {
+            values[channel] = if !straight {
+                // Premultiplied: no colour above its alpha.
+                sum[channel].min(alpha)
+            } else if alpha > 0.0 {
+                sum[channel] * 255.0 / alpha
+            } else {
+                0.0
+            };
+        }
+        for channel in 0..4 {
+            out[at][channel] = rounded_byte(values[channel].clamp(0.0, 255.0));
+        }
+    }
+}
+
+/// `value`, 0 to 255, as `f32::round` rounds it, which is a call into the
+/// C library for each on a processor from before SSE 4.1, as the ones BACKCORD
+/// is built for. A float this large holds no fractions: adding it rounds to
+/// the nearest whole number, which its lowest bits then are, halves to the
+/// even one, so those that came down go up.
+#[inline(always)]
+fn rounded_byte(value: f32) -> u8 {
+    const LARGE: f32 = 8_388_608.0;
+    let near = value + LARGE;
+    let down_by_half = value - (near - LARGE) == 0.5;
+    (near.to_bits() as u8).wrapping_add(u8::from(down_by_half))
+}
+
+/// `source` averaged down by `whole` on each side, straight pixels
+/// weighted by their alpha.
+fn averaged(source: &[u8], from: (u32, u32), whole: u32, straight: bool) -> Vec<u8> {
+    let (width, height) = (from.0 / whole, from.1 / whole);
+    let mut out = vec![0u8; (width * height * 4) as usize];
+    for y in 0..height {
+        for x in 0..width {
+            let mut sum = [0u32; 4];
+            for row in y * whole..(y + 1) * whole {
+                let start = ((row * from.0 + x * whole) * 4) as usize;
+                for pixel in source[start..start + (whole * 4) as usize].chunks_exact(4) {
+                    let weight = if straight { u32::from(pixel[3]) } else { 1 };
+                    for channel in 0..3 {
+                        sum[channel] += u32::from(pixel[channel]) * weight;
+                    }
+                    sum[3] += u32::from(pixel[3]);
+                }
+            }
+            let count = whole * whole;
+            let colour_count = if straight { sum[3] } else { count };
+            let at = ((y * width + x) * 4) as usize;
+            for channel in 0..3 {
+                out[at + channel] = (sum[channel] + colour_count / 2)
+                    .checked_div(colour_count)
+                    .unwrap_or(0) as u8;
+            }
+            out[at + 3] = ((sum[3] + count / 2) / count) as u8;
+        }
+    }
+    out
+}
+
+/// [`smaller`] as it was at first, a step over the whole picture at a
+/// time.
+#[cfg(test)]
+pub(crate) fn smaller_before(
+    source: &[u8],
+    from: (u32, u32),
+    to: (u32, u32),
+    crop: (f32, f32, f32, f32),
+    straight: bool,
+) -> Vec<u8> {
+    let (mut crop_x, mut crop_y, mut crop_width, mut crop_height) = crop;
+    let (width, height) = to;
+    let step = f32::min(crop_width / width as f32, crop_height / height as f32);
+    let whole = ((step / 2.0).floor() as u32).max(1);
+    let reduced;
+    let (source, (source_width, source_height)) = if whole > 1 {
+        let size = (from.0 / whole, from.1 / whole);
+        reduced = averaged(source, from, whole, straight);
+        crop_x /= whole as f32;
+        crop_y /= whole as f32;
+        crop_width /= whole as f32;
+        crop_height /= whole as f32;
+        (&reduced[..], size)
+    } else {
+        (source, from)
+    };
     // In floats, premultiplied while filtered.
     let mut pixels = Vec::with_capacity(source.len());
     for pixel in source.chunks_exact(4) {
@@ -825,41 +1001,64 @@ fn smaller(
     out
 }
 
-/// `source` averaged down by `whole` on each side, straight pixels
-/// weighted by their alpha.
-fn averaged(source: &[u8], from: (u32, u32), whole: u32, straight: bool) -> Vec<u8> {
-    let (width, height) = (from.0 / whole, from.1 / whole);
-    let mut out = vec![0u8; (width * height * 4) as usize];
-    for y in 0..height {
-        for x in 0..width {
-            let mut sum = [0u32; 4];
-            for row in y * whole..(y + 1) * whole {
-                let start = ((row * from.0 + x * whole) * 4) as usize;
-                for pixel in source[start..start + (whole * 4) as usize].chunks_exact(4) {
-                    let weight = if straight { u32::from(pixel[3]) } else { 1 };
-                    for channel in 0..3 {
-                        sum[channel] += u32::from(pixel[channel]) * weight;
-                    }
-                    sum[3] += u32::from(pixel[3]);
-                }
-            }
-            let count = whole * whole;
-            let colour_count = if straight { sum[3] } else { count };
-            let at = ((y * width + x) * 4) as usize;
-            for channel in 0..3 {
-                out[at + channel] = (sum[channel] + colour_count / 2)
-                    .checked_div(colour_count)
-                    .unwrap_or(0) as u8;
-            }
-            out[at + 3] = ((sum[3] + count / 2) / count) as u8;
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A picture made smaller is the same to the byte as it was when each
+    /// step went over all of it: opaque, see-through, cut and as good as its
+    /// size.
+    #[test]
+    fn a_picture_made_smaller_row_by_row_is_the_same() {
+        let mut seed = 7u32;
+        let mut next = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 24) as u8
+        };
+        for (from, to) in [
+            ((64, 48), (40, 30)),
+            ((61, 47), (60, 47)),
+            ((90, 40), (33, 39)),
+            ((200, 170), (20, 17)),
+            ((5, 90), (4, 7)),
+            ((3, 2), (1, 1)),
+        ] {
+            for see_through in [0, 1, 2] {
+                let mut source: Vec<u8> = (0..from.0 * from.1 * 4).map(|_| next()).collect();
+                for (at, pixel) in source.chunks_exact_mut(4).enumerate() {
+                    match see_through {
+                        0 => pixel[3] = 255,
+                        1 if at % 7 < 4 => pixel[3] = 0,
+                        _ => {}
+                    }
+                }
+                let (width, height) = (from.0 as f32, from.1 as f32);
+                for crop in [
+                    (0.0, 0.0, width, height),
+                    (0.1 * width, 0.0, 0.8 * width, height),
+                ] {
+                    for straight in [false, true] {
+                        let ours = smaller(&source, from, to, crop, straight);
+                        let before = smaller_before(&source, from, to, crop, straight);
+                        assert!(
+                            ours == before,
+                            "{from:?} to {to:?}, {see_through}, {crop:?}"
+                        );
+                    }
+                }
+            }
+        }
+        for step in 0..=255 * 64 {
+            let value = step as f32 / 64.0;
+            for value in [
+                value,
+                value.next_down().max(0.0),
+                value.next_up().min(255.0),
+            ] {
+                assert_eq!(rounded_byte(value), value.round() as u8, "{value}");
+            }
+        }
+    }
 
     /// A tall font's name says how far its letters pass its line; one within
     /// it, or with only a halo past it, takes no more room.

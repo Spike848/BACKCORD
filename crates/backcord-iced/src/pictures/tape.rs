@@ -1,69 +1,287 @@
 //! A pass of a moving picture's frames as drawn, kept small and whole: each
-//! frame as the pixels that changed since the one before, each of those as
-//! how little it differs from the one expected there ([`pack`]). A picture
+//! frame as what changed since the one before ([`super::packing`]). A picture
 //! that loops is decoded and fitted for its first pass alone, and the later
-//! ones cost one light walk over their pixels each ([`super::decoding`]): a
+//! ones cost little more than a copy of its pixels ([`super::decoding`]): a
 //! decoration or a name plate, mostly see-through or still, comes to a small
-//! part of its frames' bytes, and an avatar where all of it moves to about
-//! a third to four fifths of them.
+//! part of its frames' bytes, and a picture where all of it moves to about a
+//! seventh to a half of them.
+//!
+//! One too long for memory, as most GIFs in a chat are, goes to a file of
+//! its own, sealed ([`Spill`]), and is read back from there a frame at a
+//! time, mostly out of the system's cache. A thread of its own writes it
+//! ([`write_later`]), so a slow disk holds no picture up; what it can't write
+//! in time, or at all, is decoded each pass.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::{
+    io,
+    sync::{
+        Arc, Mutex, OnceLock, PoisonError, Weak,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc,
+    },
+    time::Duration,
+};
 
-/// The most bytes one picture's tape takes; one with more decodes each pass.
+use backcord_core::spill::{Place, Spill};
+
+use super::packing::{packed, unpack};
+
+/// The most bytes one picture's tape takes in memory; one with more goes to
+/// a file.
 const MOST: usize = 4 * 1024 * 1024;
-/// The most all of them take together.
+/// The most all of them take in memory together, those on their way to a
+/// file among them.
 const ROOM: usize = 48 * 1024 * 1024;
+/// The most one takes in a file, some 20 seconds of a GIF as wide as a
+/// message where all of it moves; one with more decodes each pass.
+const MOST_FILED: usize = 128 * 1024 * 1024;
+/// The most all of them take in files together.
+const ROOM_FILED: usize = 384 * 1024 * 1024;
+/// The most of one that waits to be written: a disk slower than that takes
+/// none of it.
+const WAITING: usize = 2 * MOST;
+/// It plays from its file with this much of its end not there yet: that's
+/// written long before it's shown.
+const NEARLY: usize = 1024 * 1024;
 /// After this many frames a pass is measured by those it has: one on its way
-/// to more than twice [`MOST`] is given up there, rather than filled first.
+/// past [`MOST_FILED`] is given up there, rather than written first, and one
+/// past [`MOST`] goes to its file.
 const MEASURED: usize = 16;
 
-/// The bytes all tapes take now.
+/// The bytes all tapes take now in memory, and in files.
 static TAPED: AtomicUsize = AtomicUsize::new(0);
+static FILED: AtomicUsize = AtomicUsize::new(0);
 
-/// A tape's part of [`ROOM`], given back as it drops.
-struct Held(usize);
+/// A tape's part of the room for them all, given back as it drops.
+struct Held {
+    bytes: usize,
+    all: &'static AtomicUsize,
+}
 
 impl Held {
-    /// Takes `bytes` more; whether there was room.
-    fn grow(&mut self, bytes: usize) -> bool {
-        if self.0 + bytes > MOST {
+    fn memory() -> Self {
+        Self {
+            bytes: 0,
+            all: &TAPED,
+        }
+    }
+
+    fn file() -> Self {
+        Self {
+            bytes: 0,
+            all: &FILED,
+        }
+    }
+
+    /// Takes `bytes` more, up to `most` and `room` with all the others;
+    /// whether there was room.
+    fn grow(&mut self, bytes: usize, most: usize, room: usize) -> bool {
+        if self.bytes + bytes > most {
             return false;
         }
-        if TAPED.fetch_add(bytes, Ordering::Relaxed) + bytes > ROOM {
-            TAPED.fetch_sub(bytes, Ordering::Relaxed);
+        if self.all.fetch_add(bytes, Ordering::Relaxed) + bytes > room {
+            self.all.fetch_sub(bytes, Ordering::Relaxed);
             return false;
         }
-        self.0 += bytes;
+        self.bytes += bytes;
         true
     }
 }
 
 impl Drop for Held {
     fn drop(&mut self) {
-        TAPED.fetch_sub(self.0, Ordering::Relaxed);
+        self.all.fetch_sub(self.bytes, Ordering::Relaxed);
     }
 }
 
+/// The frames of a tape, packed.
+enum Frames {
+    Memory(Vec<Box<[u8]>>, Held),
+    Filed(Filed),
+}
+
+/// Those that go to a file: how many there are, and how much they take.
+struct Filed {
+    count: usize,
+    file: Arc<InFile>,
+    held: Held,
+}
+
+/// What the thread that writes shares with the tape.
+struct InFile {
+    /// Makes the file, on the thread that writes.
+    open: fn() -> io::Result<Spill>,
+    spill: OnceLock<Spill>,
+    /// Those written so far, in order.
+    places: Mutex<Vec<Place>>,
+    /// The bytes still to be written.
+    waiting: AtomicUsize,
+    /// No file could be made, or it took no more.
+    broken: AtomicBool,
+}
+
+impl InFile {
+    fn write(&self, bytes: Vec<u8>) -> io::Result<()> {
+        let spill = match self.spill.get() {
+            Some(spill) => spill,
+            None => {
+                let made = (self.open)()?;
+                self.spill.get_or_init(|| made)
+            }
+        };
+        let place = spill.write(bytes)?;
+        let mut places = self.places.lock().unwrap_or_else(PoisonError::into_inner);
+        places.push(place);
+        Ok(())
+    }
+
+    /// Reads the packed frame at `at` into `bytes`; whether it could.
+    fn read(&self, at: usize, bytes: &mut Vec<u8>) -> bool {
+        let places = self.places.lock().unwrap_or_else(PoisonError::into_inner);
+        let place = places.get(at).copied();
+        drop(places);
+        let (Some(place), Some(spill)) = (place, self.spill.get()) else {
+            return false;
+        };
+        spill
+            .read(place, bytes)
+            .inspect_err(|error| tracing::debug!(%error, "a moving picture's file went"))
+            .is_ok()
+    }
+}
+
+impl Filed {
+    /// Keeps `changed` after the others; whether there was room.
+    fn keep(&mut self, changed: Vec<u8>) -> bool {
+        let bytes = changed.len();
+        let mut memory = Held::memory();
+        if self.file.broken.load(Ordering::Relaxed)
+            || self.file.waiting.load(Ordering::Relaxed) + bytes > WAITING
+            || !memory.grow(bytes, WAITING, ROOM)
+            || !self.held.grow(bytes, MOST_FILED, ROOM_FILED)
+        {
+            return false;
+        }
+        self.count += 1;
+        self.file.waiting.fetch_add(bytes, Ordering::Relaxed);
+        write_later(Work::Write(Arc::downgrade(&self.file), changed, memory))
+    }
+}
+
+impl Drop for Filed {
+    fn drop(&mut self) {
+        // The system may take a while to let go of a large file.
+        if self.file.spill.get().is_some() {
+            write_later(Work::Close(self.file.clone()));
+        }
+    }
+}
+
+/// What the thread that writes is asked for.
+enum Work {
+    /// A frame for the file of a tape, unless that went meanwhile, and its
+    /// part of the memory.
+    Write(Weak<InFile>, Vec<u8>, Held),
+    Close(Arc<InFile>),
+}
+
+/// Has the thread that writes tapes do `work`, after what it was asked for
+/// before; whether it will. There's one while there's something to write,
+/// and a little longer.
+fn write_later(work: Work) -> bool {
+    static WRITER: Mutex<Option<mpsc::Sender<Work>>> = Mutex::new(None);
+    const IDLE: Duration = Duration::from_secs(5);
+
+    fn run(asked: &mpsc::Receiver<Work>) {
+        // On the processor's slow cores where it has them.
+        backcord_core::mr1_quiet::quiet_this_thread(true);
+        loop {
+            let work = asked.recv_timeout(IDLE).or_else(|_| {
+                // Nobody asks while it's locked.
+                let mut writer = WRITER.lock().unwrap_or_else(PoisonError::into_inner);
+                asked.try_recv().inspect_err(|_| *writer = None)
+            });
+            match work {
+                Ok(Work::Write(file, bytes, memory)) => {
+                    let Some(file) = file.upgrade() else {
+                        continue;
+                    };
+                    let length = bytes.len();
+                    if !file.broken.load(Ordering::Relaxed)
+                        && let Err(error) = file.write(bytes)
+                    {
+                        tracing::debug!(%error, "a moving picture stays out of its file");
+                        file.broken.store(true, Ordering::Relaxed);
+                    }
+                    drop(memory);
+                    file.waiting.fetch_sub(length, Ordering::Release);
+                }
+                Ok(Work::Close(file)) => drop(file),
+                Err(_) => return,
+            }
+        }
+    }
+
+    let mut writer = WRITER.lock().unwrap_or_else(PoisonError::into_inner);
+    if writer.is_none() {
+        let (ask, asked) = mpsc::channel();
+        let started = std::thread::Builder::new()
+            .name("backcord-tapes".into())
+            .spawn(move || run(&asked));
+        if let Err(error) = started {
+            tracing::warn!("no thread to write moving pictures in: {error}");
+            return false;
+        }
+        *writer = Some(ask);
+    }
+    writer.as_ref().is_some_and(|ask| ask.send(work).is_ok())
+}
+
+/// Whether a pass that was recorded plays from its tape.
+pub(super) enum Whole {
+    Yes,
+    /// Not until more of it is written.
+    NotYet,
+    Never,
+}
+
+/// What a tape going on to its next frame came to.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Next {
+    Frame,
+    End,
+    /// Its file doesn't have the frame.
+    Lost,
+}
+
 pub(super) struct Tape {
-    frames: Vec<Box<[u8]>>,
-    /// The frame it's at, whole.
+    frames: Frames,
+    /// The frame it's at, whole, and how many pixels wide it is.
     now: Vec<u8>,
+    width: usize,
     /// The next frame's place, as it plays.
     at: usize,
     /// How many frames its pass has.
     pass: usize,
-    held: Held,
+    /// The bytes of the first one, which is all of it.
+    first: usize,
+    /// A frame as read from its file.
+    read: Vec<u8>,
+    open: fn() -> io::Result<Spill>,
 }
 
 impl Tape {
-    /// An empty one, for a pass of `pass` frames of `bytes` each.
-    pub(super) fn new(bytes: usize, pass: usize) -> Self {
+    /// An empty one, for a pass of `pass` frames of `size` each.
+    pub(super) fn new((width, height): (u32, u32), pass: usize) -> Self {
         Self {
             pass,
-            frames: Vec::new(),
-            now: vec![0; bytes],
+            frames: Frames::Memory(Vec::new(), Held::memory()),
+            now: vec![0; width as usize * height as usize * 4],
+            width: width as usize,
             at: 0,
-            held: Held(0),
+            first: 0,
+            read: Vec::new(),
+            open: Spill::sealed,
         }
     }
 
@@ -72,13 +290,75 @@ impl Tape {
         if frame.len() != self.now.len() {
             return false;
         }
-        let changed = packed(&self.now, frame);
-        if !self.held.grow(changed.len()) {
+        let changed = packed(&self.now, frame, self.width);
+        self.now.copy_from_slice(frame);
+        let frames = match &mut self.frames {
+            Frames::Filed(filed) => return filed.keep(changed),
+            Frames::Memory(frames, _) if frames.is_empty() => {
+                self.first = changed.len();
+                frames
+            }
+            Frames::Memory(frames, _) => frames,
+        };
+        let bytes = changed.len();
+        frames.push(changed.into_boxed_slice());
+        let count = frames.len();
+        let Frames::Memory(_, held) = &mut self.frames else {
+            return false;
+        };
+        let kept = held.grow(bytes, MOST, ROOM);
+        let heading = if count == MEASURED {
+            let each = (held.bytes - self.first) / (MEASURED - 1);
+            self.first + each * self.pass.saturating_sub(1)
+        } else {
+            0
+        };
+        if heading > MOST_FILED {
             return false;
         }
-        self.now.copy_from_slice(frame);
-        self.frames.push(changed.into_boxed_slice());
-        self.frames.len() != MEASURED || self.held.0 / MEASURED * self.pass <= MOST * 2
+        (kept && heading <= MOST) || self.spilled()
+    }
+
+    /// Has the frames it has go to a file, and those after them; whether
+    /// there was room.
+    fn spilled(&mut self) -> bool {
+        let mut filed = Filed {
+            count: 0,
+            file: Arc::new(InFile {
+                open: self.open,
+                spill: OnceLock::new(),
+                places: Mutex::default(),
+                waiting: AtomicUsize::new(0),
+                broken: AtomicBool::new(false),
+            }),
+            held: Held::file(),
+        };
+        let none = Frames::Memory(Vec::new(), Held::memory());
+        let Frames::Memory(frames, held) = std::mem::replace(&mut self.frames, none) else {
+            return false;
+        };
+        // Each takes its own from now on.
+        drop(held);
+        let kept = frames
+            .into_iter()
+            .all(|changed| filed.keep(changed.into_vec()));
+        self.frames = Frames::Filed(filed);
+        kept
+    }
+
+    /// Whether its pass, which ended, plays from it.
+    pub(super) fn whole(&self) -> Whole {
+        let Frames::Filed(filed) = &self.frames else {
+            return Whole::Yes;
+        };
+        let waiting = filed.file.waiting.load(Ordering::Acquire);
+        if filed.file.broken.load(Ordering::Relaxed) {
+            Whole::Never
+        } else if waiting <= NEARLY {
+            Whole::Yes
+        } else {
+            Whole::NotYet
+        }
     }
 
     /// Back before its first frame.
@@ -87,14 +367,59 @@ impl Tape {
         self.now.fill(0);
     }
 
-    /// Goes on to its next frame; false at its end.
-    pub(super) fn advance(&mut self) -> bool {
-        let Some(changed) = self.frames.get(self.at) else {
-            return false;
-        };
-        unpack(changed, &mut self.now);
+    /// Goes on to its next frame.
+    pub(super) fn advance(&mut self) -> Next {
+        match &self.frames {
+            Frames::Memory(frames, _) => match frames.get(self.at) {
+                Some(changed) => unpack(changed, &mut self.now, self.width),
+                None => return Next::End,
+            },
+            Frames::Filed(filed) if self.at == filed.count => return Next::End,
+            Frames::Filed(filed) => {
+                if !filed.file.read(self.at, &mut self.read) {
+                    return Next::Lost;
+                }
+                unpack(&self.read, &mut self.now, self.width);
+            }
+        }
         self.at += 1;
-        true
+        Next::Frame
+    }
+
+    /// An empty one that goes to a file from its first frame.
+    #[cfg(test)]
+    pub(super) fn in_file(size: (u32, u32)) -> Self {
+        let mut tape = Self::new(size, 0);
+        assert!(tape.spilled());
+        tape
+    }
+
+    /// Waits for its frames to be in its file.
+    #[cfg(test)]
+    pub(super) fn written(&self) {
+        let Frames::Filed(filed) = &self.frames else {
+            return;
+        };
+        let began = std::time::Instant::now();
+        while filed.file.waiting.load(Ordering::Acquire) > 0 {
+            assert!(began.elapsed() < Duration::from_secs(20), "it's written");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Its file loses all it has.
+    #[cfg(test)]
+    pub(super) fn lose(&self) {
+        if let Frames::Filed(filed) = &self.frames
+            && let Some(spill) = filed.file.spill.get()
+        {
+            spill.lose();
+        }
+    }
+
+    /// How many of its frames it played since its start.
+    pub(super) fn played(&self) -> usize {
+        self.at
     }
 
     /// The frame it's at.
@@ -102,216 +427,14 @@ impl Tape {
         self.now.clone()
     }
 
-    /// The bytes it takes.
+    /// The bytes it takes in memory.
     pub(super) fn bytes(&self) -> usize {
-        self.held.0 + self.now.len()
-    }
-}
-
-/// What turns `before` into `after`, of the same length: nothing for the
-/// same frame, else the shorter of the two ways to expect a pixel
-/// ([`expected`]), said first.
-fn packed(before: &[u8], after: &[u8]) -> Vec<u8> {
-    if before == after {
-        return Vec::new();
-    }
-    let beside = pack(before, after, false, usize::MAX).unwrap_or_default();
-    pack(before, after, true, beside.len()).unwrap_or(beside)
-}
-
-/// The pixels a packed frame can name again, by [`slot`].
-const SEEN: usize = 64;
-
-// What a packed frame is made of: a byte says what comes next, by its two
-// highest bits, or by all of them from `SAME` on. Below `NEAR`, it's the slot
-// of one of the pixels seen.
-/// Each colour within 2 of the one expected.
-const NEAR: u8 = 0b0100_0000;
-/// Green within 32 of it, and red and blue within 8 of how far green is.
-const CLOSE: u8 = 0b1000_0000;
-/// 1 to 32 pixels as they were in the frame before.
-const SAME: u8 = 0b1100_0000;
-/// More of them, up to [`MOST_SAME`], with another byte.
-const LONG_SAME: u8 = SAME + 32;
-/// 1 to 14 more of the pixel just before.
-const RUN: u8 = SAME + 48;
-/// Three colours as they are, as see-through as expected.
-const COLOURS: u8 = 0xfe;
-/// A whole pixel as it is.
-const WHOLE: u8 = 0xff;
-
-const MOST_SAME: usize = 32 + 4096;
-const MOST_RUN: usize = 14;
-
-/// The pixel at `at`, counted in pixels.
-fn pixel(frame: &[u8], at: usize) -> [u8; 4] {
-    let mut pixel = [0; 4];
-    pixel.copy_from_slice(&frame[at * 4..at * 4 + 4]);
-    pixel
-}
-
-/// Where a pixel is kept among those seen.
-fn slot([a, b, c, d]: [u8; 4]) -> usize {
-    (usize::from(a) * 3 + usize::from(b) * 5 + usize::from(c) * 7 + usize::from(d) * 11) % SEEN
-}
-
-/// The pixel expected after `last`: the same again, or with `moves`, as far
-/// from `last` as the frame before was here (`was`) from the pixel before it
-/// (`was_last`), which suits a part that only grows lighter or darker.
-fn expected(moves: bool, last: [u8; 4], was: [u8; 4], was_last: [u8; 4]) -> [u8; 4] {
-    if !moves {
-        return last;
-    }
-    std::array::from_fn(|at| {
-        let value = i16::from(last[at]) + i16::from(was[at]) - i16::from(was_last[at]);
-        value.clamp(0, 255) as u8
-    })
-}
-
-/// `after` as what differs from `before`, its first byte whether it
-/// `moves` ([`expected`]); none once it takes `most` bytes.
-fn pack(before: &[u8], after: &[u8], moves: bool, most: usize) -> Option<Vec<u8>> {
-    let pixels = after.len() / 4;
-    let mut out = vec![u8::from(moves)];
-    let mut seen = [[0u8; 4]; SEEN];
-    let (mut last, mut was_last) = ([0u8; 4], [0u8; 4]);
-    let mut at = 0;
-    while at < pixels {
-        if out.len() >= most {
-            return None;
-        }
-        let (now, was) = (pixel(after, at), pixel(before, at));
-        if now == was {
-            let mut run = 1;
-            while run < MOST_SAME
-                && at + run < pixels
-                && pixel(after, at + run) == pixel(before, at + run)
-            {
-                run += 1;
-            }
-            if run <= 32 {
-                out.push(SAME + (run - 1) as u8);
-            } else {
-                let more = run - 33;
-                out.extend([LONG_SAME + (more >> 8) as u8, (more & 0xff) as u8]);
-            }
-            at += run;
-            last = pixel(after, at - 1);
-            was_last = last;
-            continue;
-        }
-        if now == last {
-            let mut run = 1;
-            while run < MOST_RUN && at + run < pixels && pixel(after, at + run) == last {
-                run += 1;
-            }
-            out.push(RUN + (run - 1) as u8);
-            at += run;
-            was_last = pixel(before, at - 1);
-            continue;
-        }
-        let kept = slot(now);
-        if seen[kept] == now {
-            out.push(kept as u8);
-        } else {
-            seen[kept] = now;
-            let from = expected(moves, last, was, was_last);
-            // How far each colour is, round past 255 too.
-            let [red, green, blue] = [0, 1, 2].map(|at| now[at].wrapping_sub(from[at]));
-            let (red_by, blue_by) = (red.wrapping_sub(green), blue.wrapping_sub(green));
-            let near = [red, green, blue].map(|by| by.wrapping_add(2));
-            if now[3] != from[3] {
-                out.push(WHOLE);
-                out.extend(now);
-            } else if near.iter().all(|by| *by < 4) {
-                out.push(NEAR | (near[0] << 4) | (near[1] << 2) | near[2]);
-            } else if green.wrapping_add(32) < 64
-                && red_by.wrapping_add(8) < 16
-                && blue_by.wrapping_add(8) < 16
-            {
-                out.push(CLOSE | green.wrapping_add(32));
-                out.push((red_by.wrapping_add(8) << 4) | blue_by.wrapping_add(8));
-            } else {
-                out.push(COLOURS);
-                out.extend(&now[..3]);
-            }
-        }
-        (last, was_last) = (now, was);
-        at += 1;
-    }
-    (out.len() < most).then_some(out)
-}
-
-/// Turns the frame before into the one `packed` was made for.
-fn unpack(packed: &[u8], frame: &mut [u8]) {
-    let mut bytes = packed.iter().copied();
-    // An unchanged frame is packed as nothing.
-    let Some(moves) = bytes.next().map(|moves| moves != 0) else {
-        return;
-    };
-    let mut next = || bytes.next().unwrap_or_default();
-    let pixels = frame.len() / 4;
-    let mut seen = [[0u8; 4]; SEEN];
-    let (mut last, mut was_last) = ([0u8; 4], [0u8; 4]);
-    let mut at = 0;
-    while at < pixels {
-        let what = next();
-        if (SAME..RUN).contains(&what) {
-            at += if what < LONG_SAME {
-                usize::from(what - SAME) + 1
-            } else {
-                ((usize::from(what - LONG_SAME) << 8) | usize::from(next())) + 33
-            };
-            last = pixel(frame, at - 1);
-            was_last = last;
-            continue;
-        }
-        if (RUN..COLOURS).contains(&what) {
-            let run = usize::from(what - RUN) + 1;
-            at += run;
-            was_last = pixel(frame, at - 1);
-            for pixel in frame[(at - run) * 4..at * 4].chunks_exact_mut(4) {
-                pixel.copy_from_slice(&last);
-            }
-            continue;
-        }
-        let was = pixel(frame, at);
-        let now = if what < NEAR {
-            seen[usize::from(what)]
-        } else {
-            let from = expected(moves, last, was, was_last);
-            let now = match what {
-                WHOLE => [next(), next(), next(), next()],
-                COLOURS => [next(), next(), next(), from[3]],
-                CLOSE.. => {
-                    let green = (what & 63).wrapping_sub(32);
-                    let others = next();
-                    let red = (others >> 4).wrapping_sub(8).wrapping_add(green);
-                    let blue = (others & 15).wrapping_sub(8).wrapping_add(green);
-                    moved(from, [red, green, blue])
-                }
-                _ => moved(
-                    from,
-                    [(what >> 4) & 3, (what >> 2) & 3, what & 3].map(|by| by.wrapping_sub(2)),
-                ),
-            };
-            seen[slot(now)] = now;
-            now
+        let frames = match &self.frames {
+            Frames::Memory(_, held) => held.bytes,
+            Frames::Filed(filed) => filed.file.waiting.load(Ordering::Relaxed),
         };
-        frame[at * 4..at * 4 + 4].copy_from_slice(&now);
-        (last, was_last) = (now, was);
-        at += 1;
+        frames + self.now.len() + self.read.capacity()
     }
-}
-
-/// `from` with each colour moved by so much, as see-through.
-fn moved(from: [u8; 4], by: [u8; 3]) -> [u8; 4] {
-    [
-        from[0].wrapping_add(by[0]),
-        from[1].wrapping_add(by[1]),
-        from[2].wrapping_add(by[2]),
-        from[3],
-    ]
 }
 
 #[cfg(test)]
@@ -335,17 +458,17 @@ mod tests {
             frame(7, &[(0, 1), (2, 1), (5, 1), (20, 4)]),
             frame(7, &[]),
         ];
-        let mut tape = Tape::new(160, frames.len());
+        let mut tape = Tape::new((8, 5), frames.len());
         for frame in &frames {
             assert!(tape.record(frame));
         }
         for _ in 0..2 {
             tape.rewind();
             for frame in &frames {
-                assert!(tape.advance());
+                assert_eq!(tape.advance(), Next::Frame);
                 assert_eq!(tape.frame(), *frame);
             }
-            assert!(!tape.advance(), "its end");
+            assert_eq!(tape.advance(), Next::End);
         }
     }
 
@@ -377,81 +500,105 @@ mod tests {
             .collect()
     }
 
-    /// Every kind of frame comes back to the byte: noise, long still parts,
-    /// long runs of one colour, see-through edges, soft movement.
-    #[test]
-    fn whatever_the_frame_it_comes_back_as_it_was() {
-        const BYTES: usize = 128 * 128 * 4;
-        let ground = noise(1, BYTES);
-        let mut spots = ground.clone();
-        for at in (0..BYTES / 4).step_by(4_500) {
-            spots[at * 4..at * 4 + 4].copy_from_slice(&[1, 2, 3, 4]);
-        }
-        let near: Vec<u8> = ground.iter().map(|value| value.wrapping_add(1)).collect();
-        let mut bands = vec![0; BYTES];
-        for (at, pixel) in bands.chunks_exact_mut(4).enumerate() {
-            pixel.fill((at / 37 % 5 * 60) as u8);
-        }
-        let frames = [
-            vec![0; BYTES],
-            ground,
-            spots,
-            near,
-            bands,
-            vec![255; BYTES],
-            soft(0, 128),
-            soft(1, 128),
-            soft(1, 128),
-        ];
-        let mut now = vec![0; BYTES];
-        for (before, after) in frames.iter().zip(&frames[1..]) {
-            for moves in [false, true] {
-                now.copy_from_slice(before);
-                let packed = pack(before, after, moves, usize::MAX).expect("no bound");
-                unpack(&packed, &mut now);
-                assert!(now == *after);
-            }
-        }
-    }
-
-    #[test]
-    fn a_still_part_takes_no_room() {
-        let one = frame(7, &[]);
-        assert!(packed(&one, &one).is_empty());
-        // How it's packed, those before it, the pixel, those after it.
-        assert_eq!(packed(&one, &frame(7, &[(30, 1)])).len(), 1 + 1 + 5 + 1);
-    }
-
     /// An avatar 128 across that moves all over for 100 frames, 6.25 MiB as
     /// drawn, is kept, so it's decoded once.
     #[test]
     fn a_long_avatars_pass_is_kept() {
-        let mut tape = Tape::new(128 * 128 * 4, 100);
+        let mut tape = Tape::new((128, 128), 100);
         for at in 0..100 {
             assert!(tape.record(&soft(at, 128)), "frame {at}");
         }
-        assert!(tape.held.0 < MOST);
+        assert!(matches!(&tape.frames, Frames::Memory(_, held) if held.bytes < MOST));
         tape.rewind();
         for at in 0..100 {
-            assert!(tape.advance());
+            assert_eq!(tape.advance(), Next::Frame);
             assert!(tape.frame() == soft(at, 128));
         }
     }
 
     #[test]
-    fn a_tape_past_its_room_says_so() {
-        let mut tape = Tape::new(MOST + 4, 1);
-        assert!(!tape.record(&noise(1, MOST + 4)));
-        assert!(!tape.record(&[1; 4]), "nor a frame of another size");
+    fn a_frame_of_another_size_isnt_kept() {
+        assert!(!Tape::new((2, 1), 1).record(&[1; 4]));
+    }
+
+    /// A pass of 40 frames too long for memory, on its way to a file `open`
+    /// makes, and whether each was kept.
+    fn long(open: fn() -> io::Result<Spill>) -> (Tape, bool) {
+        let mut tape = Tape {
+            open,
+            ..Tape::new((200, 200), 40)
+        };
+        let kept = (0..40).all(|at| {
+            let kept = tape.record(&noise(at, LONG));
+            if matches!(tape.frames, Frames::Filed(_)) {
+                tape.written();
+            }
+            kept
+        });
+        (tape, kept)
+    }
+
+    const LONG: usize = 200 * 200 * 4;
+
+    /// A pass too long for memory plays from its file, over and over, with
+    /// only the frame it's at in memory.
+    #[test]
+    fn a_long_pass_plays_from_a_file() {
+        let (mut tape, kept) = long(Spill::sealed);
+        assert!(kept);
+        assert!(matches!(tape.whole(), Whole::Yes));
+        for _ in 0..2 {
+            tape.rewind();
+            for at in 0..40 {
+                assert_eq!(tape.advance(), Next::Frame);
+                assert!(tape.frame() == noise(at, LONG), "frame {at}");
+            }
+            assert_eq!(tape.advance(), Next::End);
+        }
+        assert!(tape.bytes() < LONG * 4, "{} bytes", tape.bytes());
+    }
+
+    /// Where no file can be made, on a full disk say, there's no tape, and
+    /// one whose file goes says so at the frame it has not.
+    #[test]
+    fn a_tape_without_its_file_says_so() {
+        let (tape, kept) = long(|| Err(io::Error::other("the disk is full")));
+        assert!(!kept);
+        assert!(matches!(tape.whole(), Whole::Never));
+        let (mut tape, kept) = long(Spill::sealed);
+        assert!(kept);
+        tape.rewind();
+        assert_eq!(tape.advance(), Next::Frame);
+        tape.lose();
+        assert_eq!(tape.advance(), Next::Lost);
+        assert_eq!(tape.played(), 1);
     }
 
     /// One that will never fit is given up early, not once it's full.
     #[test]
     fn a_pass_far_too_long_is_given_up_early() {
         let bytes = 64 * 64 * 4;
-        let mut tape = Tape::new(bytes, 2_000);
-        let kept = (0..2_000).take_while(|at| tape.record(&noise(*at, bytes)));
+        let mut tape = Tape::new((64, 64), 10_000);
+        let kept = (0..10_000).take_while(|at| tape.record(&noise(*at, bytes)));
         assert_eq!(kept.count(), MEASURED - 1);
-        assert!(tape.held.0 < MOST / 8);
+        assert!(matches!(tape.frames, Frames::Memory(..)), "never written");
+    }
+
+    /// No tape takes more than its part, nor all of them more than theirs,
+    /// and each gives its own back.
+    #[test]
+    fn tapes_take_no_more_than_their_room() {
+        static ALL: AtomicUsize = AtomicUsize::new(0);
+        let held = || Held {
+            bytes: 0,
+            all: &ALL,
+        };
+        let (mut one, mut other) = (held(), held());
+        assert!(one.grow(60, 60, 100));
+        assert!(!one.grow(1, 60, 100), "its own part");
+        assert!(!other.grow(41, 60, 100), "all of them");
+        drop(one);
+        assert!(other.grow(41, 60, 100));
+        assert_eq!(ALL.load(Ordering::Relaxed), 41);
     }
 }

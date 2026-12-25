@@ -7,12 +7,9 @@
 //! of megabytes for as long as BACKCORD runs. It slows to a stop at either
 //! end and sets off the other way, so the loop has no jump.
 
-use std::{
-    fs::File,
-    io::{Read as _, Seek as _, SeekFrom, Write as _},
-    path::Path,
-    sync::{Mutex, PoisonError},
-};
+use std::path::Path;
+
+use crate::spill::{self, Spill};
 
 /// The most of it kept, in ms, and how many pictures a second.
 const MOST_MS: u32 = 12_000;
@@ -36,17 +33,15 @@ struct Shelf {
     kept: Vec<Place>,
     /// Those in memory take this much.
     memory: usize,
-    /// The system's temporary folder has it, and it goes as this drops, or
-    /// with the process.
-    file: Option<Mutex<File>>,
-    end: u64,
+    /// Not sealed: it's a file of the person's own, as it is on the disk.
+    file: Option<Spill>,
     /// No file could be made, or it took no more.
     full: bool,
 }
 
 enum Place {
     Memory(Box<[u8]>),
-    File { at: u64, length: usize },
+    File(spill::Place),
 }
 
 impl Shelf {
@@ -54,7 +49,8 @@ impl Shelf {
     fn keep(&mut self, bytes: Vec<u8>) -> bool {
         if self.memory + bytes.len() > IN_MEMORY {
             if !self.full {
-                match self.write(&bytes) {
+                // Copied, as they stay in memory where they can't be written.
+                match self.write(bytes.clone()) {
                     Ok(place) => {
                         self.kept.push(place);
                         return true;
@@ -74,31 +70,20 @@ impl Shelf {
         true
     }
 
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<Place> {
-        let file = match &mut self.file {
+    fn write(&mut self, bytes: Vec<u8>) -> std::io::Result<Place> {
+        let file = match &self.file {
             Some(file) => file,
-            none => none.insert(Mutex::new(tempfile::tempfile()?)),
+            None => self.file.insert(Spill::plain()?),
         };
-        let file = file.get_mut().unwrap_or_else(PoisonError::into_inner);
-        // Past one cut short, too.
-        file.seek(SeekFrom::Start(self.end))?;
-        file.write_all(bytes)?;
-        let at = self.end;
-        self.end += bytes.len() as u64;
-        Ok(Place::File {
-            at,
-            length: bytes.len(),
-        })
+        Ok(Place::File(file.write(bytes)?))
     }
 
     fn read(&self, index: usize) -> Option<std::borrow::Cow<'_, [u8]>> {
         match self.kept.get(index)? {
             Place::Memory(bytes) => Some((&**bytes).into()),
-            Place::File { at, length } => {
-                let mut file = self.file.as_ref()?.lock().ok()?;
-                file.seek(SeekFrom::Start(*at)).ok()?;
-                let mut bytes = vec![0; *length];
-                file.read_exact(&mut bytes).ok()?;
+            Place::File(place) => {
+                let mut bytes = Vec::new();
+                self.file.as_ref()?.read(*place, &mut bytes).ok()?;
                 Some(bytes.into())
             }
         }
