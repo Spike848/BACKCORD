@@ -6,8 +6,9 @@ use std::{path::PathBuf, sync::Arc};
 use backcord_core::{application::AppState, chat::ChatMessage};
 
 /// Export Message: the message `item` as text in a file in Downloads, its
-/// author, time, link, text, attachments and reactions; where it went.
-pub fn export(state: &AppState, item: &str) -> Result<PathBuf, String> {
+/// author, time, link, text, attachments and reactions; where it goes, and
+/// what's written there.
+pub fn export(state: &AppState, item: &str) -> Result<(PathBuf, String), String> {
     let message = state
         .message(item)
         .ok_or_else(|| "it isn't loaded".to_owned())?;
@@ -19,9 +20,7 @@ pub fn export(state: &AppState, item: &str) -> Result<PathBuf, String> {
         .map(|(_, id)| id.clone())
         .unwrap_or_else(|| file_safe(item));
     let path = folder.join(format!("message-{id}.txt"));
-    std::fs::write(&path, exported(message, link.map(|(link, _)| link)))
-        .map_err(|error| error.to_string())?;
-    Ok(path)
+    Ok((path, exported(message, link.map(|(link, _)| link))))
 }
 
 /// A message as Export Message writes it.

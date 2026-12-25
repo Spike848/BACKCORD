@@ -298,6 +298,10 @@ impl Application {
         let Some(aside) = self.state.aside.as_mut() else {
             return vec![];
         };
+        // Its messages didn't come: it's asked for anew.
+        if !aside.ready && std::mem::take(&mut aside.history_failed) {
+            return vec![Effect::Backend(Command::Aside(Some(aside.room.clone())))];
+        }
         if !aside.ready || aside.loading_history || aside.history_start || self.state.busy {
             return vec![];
         }
@@ -317,7 +321,9 @@ impl Application {
         {
             aside.history_start = false;
         }
-        aside.ready = true;
+        if !std::mem::replace(&mut aside.ready, true) {
+            aside.history_failed = false;
+        }
         // A thread is Discord's, ordered by snowflakes, so only one never
         // read needs its newest.
         if aside.seen.is_none() {
@@ -339,6 +345,11 @@ impl Application {
         let Some(aside) = self.state.aside.as_mut() else {
             return;
         };
+        // Refused before any showed, it offers to try again rather than
+        // looking as if it loaded for ever.
+        if direction == chat::Direction::Latest && !aside.ready {
+            aside.history_failed = history == chat::History::Failed;
+        }
         if direction != chat::Direction::Earlier {
             return;
         }

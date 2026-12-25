@@ -105,6 +105,12 @@ impl Dave {
         self.announced.insert(user);
     }
 
+    /// Whether `user` may be proposed into the group.
+    #[cfg(test)]
+    pub(crate) fn knows(&self, user: u64) -> bool {
+        self.users.contains(&user)
+    }
+
     /// Starts with the protocol version from the session description.
     pub fn start(&mut self, version: u16) -> Vec<Out> {
         self.set_version(version);

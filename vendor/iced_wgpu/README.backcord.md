@@ -70,8 +70,8 @@ Changes, marked `BACKCORD port` in the source:
   `BACKCORD_CANVAS=0` as the client starts has it off.
   `cargo test -p iced_wgpu -- --ignored canvas` compares the pixels with
   whole frames' on the graphics card.
-- `src/quad.rs`, `src/text.rs` `render`: boxes and letters that don't reach
-  the place being drawn are left out.
+- `src/quad.rs`, `src/text.rs` and `src/image/mod.rs` `render`: boxes,
+  letters and pictures that don't reach the place being drawn are left out.
   `src/text.rs` `stays`: while nothing was drawn in the window's layers since
   the last frame, its letters aren't compared with that frame's.
 - `src/window/compositor.rs` `MEMORY_BLOCK`: the card's memory is asked for
@@ -134,6 +134,11 @@ Changes, marked `BACKCORD port` in the source:
 - `src/ahead.rs`, `src/window/compositor.rs`: on Windows, WARP, which
   draws on the processor, isn't taken unless `WGPU_BACKEND` is set: without
   another adapter the compositor fails, and the app draws with tiny-skia.
+- `src/image/raster.rs` `set_packed`, `src/image/cache.rs`: a
+  `Handle::Bytes` may hold a picture the app keeps packed, which it says how
+  to read: measured from its start alone, and unpacked in the frame that
+  uploads it. Stock keeps a large picture's pixels in memory for as long as
+  it's drawn, though the card has them.
 - `src/image/cache.rs`: pictures up to 4K (`MAX_SYNC_SIZE`) are uploaded in
   the frame that draws them. A 1080p video frame comes as a new handle each
   frame; uploaded on the worker, it was never ready before the next one

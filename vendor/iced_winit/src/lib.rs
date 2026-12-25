@@ -281,23 +281,11 @@ where
                 match poll {
                     task::Poll::Pending => match self.receiver.try_recv() {
                         Ok(control) => match control {
+                            // BACKCORD: always the earliest any window
+                            // asked for. Stock kept an earlier one that
+                            // nothing waited for any more, and woke for it.
                             Control::ChangeFlow(flow) => {
-                                use winit::event_loop::ControlFlow;
-
-                                match (event_loop.control_flow(), flow) {
-                                    (
-                                        ControlFlow::WaitUntil(current),
-                                        ControlFlow::WaitUntil(new),
-                                    ) if current > Instant::now()
-                                        && current < new => {}
-                                    (
-                                        ControlFlow::WaitUntil(current),
-                                        ControlFlow::Wait,
-                                    ) if current > Instant::now() => {}
-                                    _ => {
-                                        event_loop.set_control_flow(flow);
-                                    }
-                                }
+                                event_loop.set_control_flow(flow);
                             }
                             Control::CreateWindow {
                                 id,

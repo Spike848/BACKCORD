@@ -1430,7 +1430,8 @@ impl Session<'_> {
         // Parsed once, for the timeline and for a notification.
         let message = matches!(event, Event::MessageCreate | Event::MessageUpdate)
             .then(|| message::parse(data))
-            .flatten();
+            .flatten()
+            .map(Arc::new);
         let (me, session) = (&self.tracker.me, self.tracker.session.as_deref());
         for live in live_events(
             me,

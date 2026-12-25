@@ -17,7 +17,7 @@
 
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
     time::{Duration, Instant},
@@ -34,6 +34,14 @@ use crate::widgets::parts;
 /// The longest a window goes without being drawn whole while its pictures
 /// move.
 const WHOLE: Duration = Duration::from_secs(1);
+
+/// How long before its time a picture's next frame may show, to go with
+/// what the window is presented for anyway: less than half a 60 Hz screen's
+/// frame. Each presented by itself costs the thread and the card the same,
+/// however small it is.
+const EARLY: Duration = Duration::from_millis(6);
+/// And no more than one part in this many of the time its last one showed.
+const SHARE: u32 = 4;
 
 /// What moves, however many times a window draws it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -68,6 +76,11 @@ pub enum Step {
 pub trait Source {
     /// A redraw at `now`, for one that asked for it.
     fn step(&self, now: Instant) -> Step;
+    /// Whether its next frame is there, to be shown a little before its
+    /// time.
+    fn ready(&self) -> bool {
+        false
+    }
     /// The frame it shows; none when only a whole redraw can tell.
     fn shown(&self) -> Option<Handle>;
     /// Its new frame, this one, went in the window it was drawn in.
@@ -92,13 +105,21 @@ enum Drawn {
 /// A new frame: whose, the one it takes the place of, and itself.
 type New = (Name, Id, Handle);
 
+/// When something that asked for a frame has its next.
+#[derive(Clone, Copy, Debug, Default)]
+struct Asked {
+    due: Option<Instant>,
+    /// Since when it shows the frame it does; none until one came by itself.
+    since: Option<Instant>,
+}
+
 /// What one window drew last.
 #[derive(Default)]
 struct Window {
     /// When it was last drawn whole.
     whole: Option<Instant>,
     /// What asked for its pictures alone to be drawn again.
-    asked: HashSet<Name>,
+    asked: HashMap<Name, Asked>,
     drawn: HashMap<Name, Drawn>,
     /// How many times it was drawn whole.
     times: u64,
@@ -172,8 +193,7 @@ impl Window {
         {
             return None;
         }
-        let mut next: Option<Instant> = None;
-        for name in &self.asked {
+        for (name, asked) in &mut self.asked {
             let step = match self.drawn.get(name) {
                 Some(Drawn::Alone { source, .. }) => source.step(now),
                 Some(Drawn::Shader(step)) => {
@@ -186,8 +206,64 @@ impl Window {
             let Step::Next(due) = step else {
                 return None;
             };
-            next = [next, due].into_iter().flatten().min();
+            asked.due = due;
         }
+        Some((self.news(now)?, self.due()))
+    }
+
+    /// Whether a shader is drawn anew by `then` in any case.
+    fn shader_follows(&self, then: Instant) -> bool {
+        self.asked.iter().any(|(name, asked)| {
+            asked.due.is_some_and(|due| due <= then)
+                && matches!(self.drawn.get(name), Some(Drawn::Shader(_)))
+        })
+    }
+
+    /// When the next of what asked is due.
+    fn due(&self) -> Option<Instant> {
+        self.asked.values().filter_map(|asked| asked.due).min()
+    }
+
+    /// The window is presented at `now` with `new` in it: the pictures due
+    /// so soon after that nobody can tell ([`EARLY`]) go with it, rather than
+    /// have it presented again for each. None if it must be drawn whole.
+    fn early(&mut self, now: Instant, new: &mut Vec<New>) -> Option<()> {
+        let mut moved = false;
+        for (name, asked) in &mut self.asked {
+            let Some(Drawn::Alone { source, .. }) = self.drawn.get(name) else {
+                continue;
+            };
+            let Asked {
+                due: Some(due),
+                since: Some(since),
+            } = *asked
+            else {
+                continue;
+            };
+            let before = due.saturating_duration_since(now);
+            if before.is_zero()
+                || before > EARLY
+                || due.saturating_duration_since(since) < before * SHARE
+                || !source.ready()
+            {
+                continue;
+            }
+            // As if it were its time: those after it keep theirs.
+            let Step::Next(next) = source.step(due) else {
+                return None;
+            };
+            asked.due = next;
+            moved = true;
+        }
+        if moved {
+            new.extend(self.news(now)?);
+        }
+        Some(())
+    }
+
+    /// The pictures that show another frame at `now` than the one in the
+    /// window. None if one of them can't take its place.
+    fn news(&mut self, now: Instant) -> Option<Vec<New>> {
         let mut new = Vec::new();
         for (name, drawn) in &self.drawn {
             let Drawn::Alone { source, id, size } = drawn else {
@@ -207,8 +283,11 @@ impl Window {
                 *id = handle.id();
                 source.taken(handle);
             }
+            if let Some(asked) = self.asked.get_mut(name) {
+                asked.since = Some(now);
+            }
         }
-        Some((new, next))
+        Some(new)
     }
 }
 
@@ -248,7 +327,7 @@ fn frame(id: window::Id, now: Instant) -> Frame {
         let changed = !new.is_empty() || std::mem::take(&mut window.moved);
         Some((new, next, changed))
     });
-    let Some((new, next, changed)) = new else {
+    let Some((mut new, mut next, changed)) = new else {
         return Frame::Whole;
     };
     // A part due within half a frame of the screen goes with this one.
@@ -257,6 +336,21 @@ fn frame(id: window::Id, now: Instant) -> Frame {
         return Frame::Whole;
     };
     let changed = changed || painted;
+    // Where the screen's next frame is drawn too, each shows in the nearest.
+    let follows = due.is_some_and(|due| due <= now + period);
+    if changed && !follows {
+        let after = WINDOWS.with_borrow_mut(|windows| {
+            let window = windows.get_mut(&id)?;
+            if !window.shader_follows(now + period) {
+                window.early(now, &mut new)?;
+            }
+            Some(window.due())
+        });
+        let Some(after) = after else {
+            return Frame::Whole;
+        };
+        next = after;
+    }
     let next = next_of(next, due, (!changed).then(|| now + period));
     iced_wgpu::swap::next(
         new.into_iter()
@@ -295,7 +389,14 @@ pub fn asks(name: impl FnOnce() -> Name, due: Instant) -> Option<Instant> {
         return Some(due);
     };
     pictures::at(due);
-    WINDOWS.with_borrow_mut(|windows| windows.entry(id).or_default().asked.insert(name()));
+    WINDOWS.with_borrow_mut(|windows| {
+        let asked = Asked {
+            due: Some(due),
+            since: None,
+        };
+        let window = windows.entry(id).or_default();
+        window.asked.insert(name(), asked);
+    });
     None
 }
 
@@ -365,6 +466,7 @@ mod tests {
     struct Told {
         shown: RefCell<Option<Handle>>,
         step: Cell<Step>,
+        ready: Cell<bool>,
         taken: Cell<u32>,
     }
 
@@ -375,6 +477,10 @@ mod tests {
 
         fn shown(&self) -> Option<Handle> {
             self.shown.borrow().clone()
+        }
+
+        fn ready(&self) -> bool {
+            self.ready.get()
         }
 
         fn taken(&self, _frame: &Handle) {
@@ -396,9 +502,10 @@ mod tests {
         let told = Rc::new(Told {
             shown: RefCell::new(Some(handle.clone())),
             step: Cell::new(Step::Next(None)),
+            ready: Cell::new(true),
             taken: Cell::new(0),
         });
-        window.asked.insert(name(which));
+        window.asked.insert(name(which), Asked::default());
         let source = told.clone();
         window.drew(name(which), handle, move || source);
         told
@@ -433,6 +540,110 @@ mod tests {
         assert_eq!((told.taken.get(), still.taken.get()), (2, 0));
     }
 
+    /// A picture whose frame changes each `every`, first at `due`.
+    struct Plays {
+        due: Cell<Instant>,
+        every: Duration,
+        ready: Cell<bool>,
+        shown: RefCell<Handle>,
+    }
+
+    impl Source for Plays {
+        fn step(&self, now: Instant) -> Step {
+            if self.due.get() <= now {
+                self.due.set(self.due.get() + self.every);
+                self.shown.replace(picture(1));
+            }
+            Step::Next(Some(self.due.get()))
+        }
+
+        fn shown(&self) -> Option<Handle> {
+            Some(self.shown.borrow().clone())
+        }
+
+        fn ready(&self) -> bool {
+            self.ready.get()
+        }
+    }
+
+    fn plays(window: &mut Window, which: usize, due: Instant, every: Duration) -> Rc<Plays> {
+        let plays = Rc::new(Plays {
+            due: Cell::new(due),
+            every,
+            ready: Cell::new(true),
+            shown: RefCell::new(picture(1)),
+        });
+        let asked = Asked {
+            due: Some(due),
+            since: None,
+        };
+        window.asked.insert(name(which), asked);
+        let source = plays.clone();
+        let shown = plays.shown.borrow().clone();
+        window.drew(name(which), &shown, move || source);
+        plays
+    }
+
+    /// Two pictures of other paces: those that nearly meet are presented
+    /// once, none of them late, none much early, and each as often as ever.
+    #[test]
+    fn pictures_due_almost_together_are_presented_once() {
+        let start = Instant::now();
+        let run = |early: bool| {
+            let mut window = window(start);
+            let (forty, thirds) = (MS * 40, Duration::from_micros(33_333));
+            plays(&mut window, 1, start + MS * 7, forty);
+            plays(&mut window, 2, start + MS * 12, thirds);
+            let (mut now, mut presents, mut frames) = (start + MS * 7, 0, [0_u32; 2]);
+            while now < start + MS * 950 {
+                let (mut new, _) = window.frame(now).expect("alone");
+                if early {
+                    let dues: Vec<_> = window.asked.values().map(|asked| asked.due).collect();
+                    window.early(now, &mut new).expect("alone");
+                    for (was, asked) in dues.iter().zip(window.asked.values()) {
+                        assert!(*was == asked.due || *was <= Some(now + EARLY));
+                    }
+                }
+                assert!(!new.is_empty(), "nothing is asked for in vain");
+                presents += 1;
+                for (name, ..) in &new {
+                    frames[usize::from(*name == self::name(2))] += 1;
+                }
+                let next = window.due().expect("they go on");
+                assert!(next > now, "none is late");
+                now = next;
+            }
+            (presents, frames)
+        };
+        let (apart, shown) = run(false);
+        let (together, as_many) = run(true);
+        assert!(shown[0].abs_diff(as_many[0]) <= 1 && shown[1].abs_diff(as_many[1]) <= 1);
+        assert!(together * 6 < apart * 5, "{together} of {apart}");
+    }
+
+    /// A frame isn't shown before its time when it isn't there yet, when the
+    /// one before it would hardly show, or when it's far off.
+    #[test]
+    fn a_picture_shows_early_only_where_nobody_can_tell() {
+        let start = Instant::now();
+        let goes = |every: Duration, before: Duration, ready: bool| {
+            let mut window = window(start);
+            plays(&mut window, 1, start, every).ready.set(ready);
+            let now = start + every - before;
+            window.frame(start).expect("alone");
+            let mut new = Vec::new();
+            window.early(now, &mut new).expect("alone");
+            let due = window.due().expect("it goes on");
+            assert_eq!(due, start + every * (1 + new.len() as u32), "its own pace");
+            !new.is_empty()
+        };
+        assert!(goes(MS * 40, MS * 5, true));
+        assert!(!goes(MS * 40, MS * 5, false), "still being decoded");
+        assert!(!goes(MS * 40, MS * 7, true), "too early");
+        assert!(!goes(MS * 10, MS * 5, true), "half its time");
+        assert!(goes(MS * 10, MS * 2, true));
+    }
+
     /// A shader is moved on and presented again with no new picture, only
     /// when it's what asked; standing still, the window is drawn whole.
     #[test]
@@ -457,7 +668,7 @@ mod tests {
         let (none, next) = window.frame(start + MS).expect("not asked");
         assert!(none.is_empty() && next.is_none() && !window.moved);
         assert_eq!(at.get(), start);
-        window.asked.insert(Name::Background);
+        window.asked.insert(Name::Background, Asked::default());
         let (_, next) = window.frame(start + MS).expect("too soon");
         assert!(!window.moved && next == Some(start + MS * 10));
         let (none, next) = window.frame(start + MS * 20).expect("alone");
@@ -501,7 +712,7 @@ mod tests {
         );
         assert!(
             whole(&|window, _| {
-                window.asked.insert(name(3));
+                window.asked.insert(name(3), Asked::default());
             }),
             "one that asked and drew itself some way of its own"
         );

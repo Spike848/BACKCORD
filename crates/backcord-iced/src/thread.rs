@@ -1063,7 +1063,11 @@ fn aside_list<'a>(ctx: crate::ctx::Ctx<'a>, aside: &'a Aside) -> Element<'a, Mes
     if aside.messages.is_empty() {
         // Still loading: rows the shape of messages, as the channel's.
         if !aside.ready {
-            return crate::timeline::view::messages_skeleton(ctx);
+            return if aside.failed {
+                container(aside_edge(ctx)).center_y(Length::Fill).into()
+            } else {
+                crate::timeline::view::messages_skeleton(ctx)
+            };
         }
         let words = text(backcord_iced_kit::i18n::t(format!(
             "This is the start of the {} thread.",

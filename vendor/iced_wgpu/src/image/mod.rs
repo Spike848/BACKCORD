@@ -9,6 +9,8 @@ mod frames;
 
 #[cfg(feature = "image")]
 mod raster;
+#[cfg(feature = "image")]
+pub use raster::set_packed;
 
 #[cfg(feature = "svg")]
 mod vector;
@@ -271,6 +273,8 @@ pub struct State {
     pub missing: Vec<Rectangle>,
     /// There is one.
     watched: bool,
+    /// How many pixels a unit is.
+    scale: f32,
 }
 
 impl State {
@@ -287,6 +291,7 @@ impl State {
             linear_instances: Vec::new(),
             missing: Vec::new(),
             watched,
+            scale: 1.0,
         }
     }
 
@@ -438,6 +443,7 @@ impl State {
         if self.prepare_layer == 0 {
             return;
         }
+        self.scale = scale;
 
         self.constants
             .get_or_insert_with(|| Constants::new(device, pipeline))
@@ -467,7 +473,8 @@ impl State {
             );
 
             render_pass.set_vertex_buffer(0, instances);
-            layer.render(constants, render_pass);
+            let place = crate::layer::place(bounds, self.scale);
+            layer.render(constants, place, render_pass);
         }
     }
 
@@ -505,6 +512,17 @@ struct Layer {
 struct Group {
     atlas: Arc<wgpu::BindGroup>,
     instance_count: usize,
+    /// BACKCORD port: what they're all drawn in, in units; none when nothing
+    /// of them is.
+    seen: Option<Rectangle>,
+}
+
+/// BACKCORD port: all that `instances` are drawn in.
+fn seen(instances: &[Instance]) -> Option<Rectangle> {
+    instances
+        .iter()
+        .filter_map(Instance::extent)
+        .reduce(|all, one| all.union(&one))
 }
 
 impl Constants {
@@ -586,6 +604,7 @@ impl Layer {
             self.nearest.push(Group {
                 atlas: atlas.clone(),
                 instance_count: new_nearest,
+                seen: seen(&nearest[self.nearest_total..]),
             });
 
             self.nearest_total = nearest.len();
@@ -597,6 +616,7 @@ impl Layer {
             self.linear.push(Group {
                 atlas: atlas.clone(),
                 instance_count: new_linear,
+                seen: seen(&linear[self.linear_total..]),
             });
 
             self.linear_total = linear.len();
@@ -606,31 +626,29 @@ impl Layer {
     fn render<'a>(
         &'a self,
         constants: &'a Constants,
+        place: Rectangle,
         render_pass: &mut wgpu::RenderPass<'a>,
     ) {
         let mut offset = self.first as u32;
 
-        if !self.nearest.is_empty() {
-            render_pass.set_bind_group(0, &constants.nearest, &[]);
-
-            for group in &self.nearest {
+        // BACKCORD port: those that don't reach `place` are left out: each
+        // large picture is a group of its own.
+        for (sampled, groups) in [
+            (&constants.nearest, &self.nearest),
+            (&constants.linear, &self.linear),
+        ] {
+            let mut bound = false;
+            for group in groups {
+                let instances = offset..offset + group.instance_count as u32;
+                offset = instances.end;
+                if !group.seen.is_some_and(|seen| seen.intersects(&place)) {
+                    continue;
+                }
+                if !std::mem::replace(&mut bound, true) {
+                    render_pass.set_bind_group(0, sampled, &[]);
+                }
                 render_pass.set_bind_group(1, group.atlas.as_ref(), &[]);
-                render_pass
-                    .draw(0..6, offset..offset + group.instance_count as u32);
-
-                offset += group.instance_count as u32;
-            }
-        }
-
-        if !self.linear.is_empty() {
-            render_pass.set_bind_group(0, &constants.linear, &[]);
-
-            for group in &self.linear {
-                render_pass.set_bind_group(1, group.atlas.as_ref(), &[]);
-                render_pass
-                    .draw(0..6, offset..offset + group.instance_count as u32);
-
-                offset += group.instance_count as u32;
+                render_pass.draw(0..6, instances);
             }
         }
     }
@@ -663,6 +681,28 @@ impl Instance {
     /// BACKCORD port: for the whole window, in the 64 KiB a buffer takes on
     /// Direct3D 12 anyway; stock had 20 for each layer.
     pub const INITIAL: usize = 512;
+
+    /// BACKCORD port: all it's drawn in, in units; none when its clip leaves
+    /// nothing.
+    fn extent(&self) -> Option<Rectangle> {
+        let [x, y, width, height] = self._tile;
+        let mut drawn = Rectangle { x, y, width, height };
+        if self._rotation != 0.0 {
+            // Wherever it's turned round the picture's middle.
+            let [middle, down] = self._center;
+            let across = (middle - x).abs().max((x + width - middle).abs());
+            let along = (down - y).abs().max((y + height - down).abs());
+            let reach = across.hypot(along);
+            drawn = Rectangle {
+                x: middle - reach,
+                y: down - reach,
+                width: reach * 2.0,
+                height: reach * 2.0,
+            };
+        }
+        let [x, y, width, height] = self._clip_bounds;
+        drawn.intersection(&Rectangle { x, y, width, height })
+    }
 }
 
 #[repr(C)]

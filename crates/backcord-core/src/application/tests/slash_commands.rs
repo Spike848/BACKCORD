@@ -3,7 +3,7 @@
 use super::*;
 
 /// A Discord server channel open, "discord:10:21", with Bob to mention.
-fn in_discord_channel() -> (Application, String) {
+pub(super) fn in_discord_channel() -> (Application, String) {
     use backcord_discord::{
         ready::{Channel, Server},
         service::{Snapshot, Status},

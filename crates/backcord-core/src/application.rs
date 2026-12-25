@@ -8368,7 +8368,9 @@ impl Application {
                     {
                         self.state.history_start = false;
                     }
-                    self.state.room_ready = true;
+                    if !std::mem::replace(&mut self.state.room_ready, true) {
+                        self.state.history_failed = false;
+                    }
                     self.time_opening(&room, messages.len());
                     let before = self.state.messages.clone();
                     self.state.messages = self.without_blocked(Arc::new(messages));

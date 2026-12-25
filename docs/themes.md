@@ -257,7 +257,9 @@ The sections:
   chat and the stage let it through as the opacity says, while text, menus
   and controls stay solid (a pointed or chosen row is a see-through wash);
   dialogs, cards and popups over the window are drawn in the solid theme.
-  The picture is copied to the data folder as `backdrop.<ext>`. A GIF, an
+  The picture is copied to the data folder as `backdrop.<ext>`. While the
+  GPU draws, a still is held packed (`pictures/packing.rs`), some third of its
+  pixels, and unpacked when the window uploads it. A GIF, an
   animated WebP or a video (mp4, m4v, mov, webm, mkv, up to 256 MiB) plays
   **forth and back**, slowing softly at each end (`moving.rs`, core's
   `boomerang.rs`): its first 12 s are decoded once off the UI thread, at up

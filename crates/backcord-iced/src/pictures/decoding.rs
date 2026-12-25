@@ -222,6 +222,13 @@ impl Decoding {
         taken
     }
 
+    /// Whether [`Self::take`] gives a frame.
+    pub(super) fn ready(&self) -> bool {
+        let state = self.worker.state();
+        let stream = state.streams.get(&self.id);
+        stream.is_some_and(|stream| matches!(stream.ready.front(), Some(Some(_))))
+    }
+
     /// The bytes held for it: its frames ready, its decoder's and its tape.
     pub(super) fn bytes(&self) -> usize {
         let state = self.worker.state();

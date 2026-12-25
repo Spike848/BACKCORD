@@ -683,7 +683,9 @@ fn stage_text(app: &mut App, text: &str, empties: bool) -> Task<Message> {
         Ok(path) => path,
         Err(error) => {
             tracing::warn!(%error, "could not write a long message to a file");
-            return Task::none();
+            let why = backcord_iced_kit::i18n::t(format!("Couldn't save the file: {error}"));
+            app.client.dispatch(Action::Notice(why));
+            return Task::batch([app.sync(), refocus(app)]);
         }
     };
     let before = app.client.state().staged().len();
@@ -702,28 +704,34 @@ const TEXT_FILE_KEPT: std::time::Duration = std::time::Duration::from_secs(24 * 
 pub(crate) const TEXT_FILES: &str = "backcord-text-files";
 
 /// Writes `text` to [`TEXT_FILE`] in a new folder of the system's
-/// temporary folder, and deletes those older than [`TEXT_FILE_KEPT`].
+/// temporary folder, and has those older than [`TEXT_FILE_KEPT`] deleted.
+/// Written at once: what's typed next must find the draft gone to it.
 fn text_file(text: &str) -> std::io::Result<std::path::PathBuf> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
     let all = std::env::temp_dir().join(TEXT_FILES);
-    for old in std::fs::read_dir(&all).into_iter().flatten().flatten() {
-        // Each folder is named after the time it was made.
-        if old
-            .file_name()
-            .to_str()
-            .and_then(|name| name.parse::<u128>().ok())
-            .is_some_and(|made| stamp.saturating_sub(made) > TEXT_FILE_KEPT.as_nanos())
-        {
-            std::fs::remove_dir_all(old.path()).ok();
-        }
-    }
     let folder = all.join(stamp.to_string());
     std::fs::create_dir_all(&folder)?;
     let path = folder.join(TEXT_FILE);
     std::fs::write(&path, text)?;
+    std::thread::spawn(move || tidy_text_files(&all, stamp));
     Ok(path)
+}
+
+/// Deletes the folders of `all` older than [`TEXT_FILE_KEPT`] at `now`, in
+/// nanoseconds: each is named after the time it was made.
+fn tidy_text_files(all: &std::path::Path, now: u128) {
+    for old in std::fs::read_dir(all).into_iter().flatten().flatten() {
+        if old
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<u128>().ok())
+            .is_some_and(|made| now.saturating_sub(made) > TEXT_FILE_KEPT.as_nanos())
+        {
+            std::fs::remove_dir_all(old.path()).ok();
+        }
+    }
 }
 
 /// The keys go back to the field being written in: the edit while one

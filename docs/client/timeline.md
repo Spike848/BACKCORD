@@ -76,7 +76,8 @@ start, or Discord's welcome at a server channel's start. Until a
 conversation's first messages come, rows the shape of messages hold its
 place, a soft light passing over them
 (`timeline::view::messages_skeleton`), as they do in the
-thread beside the channel. A short history
+thread beside the channel; when they're refused, the retry shows there and
+asks for the conversation anew. A short history
 is held down over the composer. Earlier messages being read stay where they
 are as others come, go or change height, in the channel and in the thread
 beside it (`keep_reading`), and at the foot of a window of older messages

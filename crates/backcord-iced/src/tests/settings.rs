@@ -64,6 +64,10 @@ fn what_was_waited_for_is_kept_with_settings_closed() {
         "horn.mp3".into(),
     ])));
     assert_eq!(stored(&folder)["soundpad_sounds"][0], "horn.mp3");
+    // Export Friends' file is written off the window's thread.
+    let saved = "Saved 2 friends to friends.csv";
+    let _ = app.update(Message::Settings(Event::FriendsWritten(saved.into())));
+    assert_eq!(app.client.state().notice.as_deref(), Some(saved));
     // Not a theme: the notice says so, as the page would.
     let _ = app.update(Message::Settings(Event::Theme(
         crate::settings::ThemeEvent::Imported(Some(("notes.json".into(), "{}".into()))),

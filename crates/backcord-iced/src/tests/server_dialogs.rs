@@ -1174,6 +1174,18 @@ fn a_picture_chosen_goes_only_to_the_dialog_that_asked() {
     assert_eq!(icon(&app), None, "chosen for another group");
     let _ = app.update(chosen("21"));
     assert_eq!(icon(&app).as_deref(), Some("/a.png"));
+    // Its picture shows once it's read, and only while it's the one chosen:
+    // the view reads no file.
+    let square = || iced::advanced::image::Handle::from_rgba(1, 1, vec![255; 4]);
+    let read = |path: &str| Message::ServerDialog(Dialog::IconRead(path.into(), Some(square())));
+    let shown = |app: &App| app.server_dialogs.icon_of("/a.png").is_some();
+    let _ = app.update(read("/before.png"));
+    assert!(!shown(&app) && app.server_dialogs.icon_of("/before.png").is_none());
+    let _ = app.update(read("/a.png"));
+    assert!(shown(&app));
+    // The same file chosen again may have changed: it's read again.
+    let _ = app.update(chosen("21"));
+    assert!(!shown(&app));
 
     change(&mut app, |state| state.channel_dialog = None);
     for action in [EventsAction::Open(SERVER.into()), EventsAction::New] {

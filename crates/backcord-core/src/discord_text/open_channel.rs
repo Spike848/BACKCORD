@@ -1134,7 +1134,7 @@ impl OpenChannel {
             if let Live::Created(message) = event
                 && message.channel_id == self.channel
             {
-                self.insert_latest(message.clone());
+                self.insert_latest(Message::clone(message));
             } else if let Some(latest) = &mut self.latest {
                 self.dirty |=
                     change(&mut latest.messages, &self.guild, &self.channel, event).is_some();
@@ -1200,7 +1200,7 @@ impl OpenChannel {
                 if self.detached() {
                     return false;
                 }
-                self.insert(message.clone());
+                self.insert(Message::clone(message));
                 true
             }
             // Rendered with what Names has, which publishing checks.
@@ -1996,7 +1996,7 @@ impl OpenChannel {
     }
 
     pub fn edited(&mut self, message: Message) {
-        self.live(&Live::Updated(message));
+        self.live(&Live::Updated(Arc::new(message)));
     }
 
     pub fn delete(
@@ -4192,7 +4192,7 @@ fn change(
                 reply,
                 history,
                 deleted: known.deleted,
-                ..message.clone()
+                ..Message::clone(message)
             };
             Some(message.order())
         }

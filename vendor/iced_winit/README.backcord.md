@@ -13,6 +13,9 @@ moving picture had asked for.
   screenshot, a new size or scale, or a paint the system asks for.
 - `src/lib.rs` `Action::Run`: what the closure asks for through
   `pictures::ask` redraws that window alone.
+- `src/lib.rs` `Control::ChangeFlow`: the loop sleeps until the earliest time
+  any window asked for. Stock kept an earlier one that nothing waited for any
+  more, and woke for it.
 - `src/lib.rs`: `try_next` is `try_recv`, its new name in `futures`, twice; it
   does the same.
 

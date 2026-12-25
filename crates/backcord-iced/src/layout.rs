@@ -3086,8 +3086,9 @@ mod writing {
         let folder = tempfile::tempdir().expect("a folder");
         let root = folder.path();
         store(root, "zoom", 1.25);
-        // Other tests' changes wait out theirs too.
-        let written = (0..300).any(|_| {
+        // Other tests' changes wait out theirs too, and go to a disk that
+        // may be busy.
+        let written = (0..1200).any(|_| {
             std::thread::sleep(WRITE_AFTER / 10);
             std::fs::read_to_string(root.join(LAYOUT)).is_ok_and(|file| file.contains("1.25"))
         });

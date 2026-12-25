@@ -921,14 +921,18 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
     the whole log is written again past that, once an older entry changed or
     one of the newest names a saved file, as BACKCORD closes, and at the
     start when it couldn't then: a BACKCORD before 1.9.9 reads only the whole
-    log, and deletes the files it doesn't name.
+    log, and deletes the files it doesn't name. Each write waits its turn
+    (`discord-message-log.lock`) and first takes in what another window on
+    the account wrote since, such as a chat window's Remove or Clear log:
+    what either logged is kept, what either took out stays out.
   - Save deleted files (on), in 100 MB to 2 GB (250 MB): a deleted
     message's own files, up to 50 MB each, are downloaded from Discord's
     CDN as it's deleted (while the CDN still serves them) and kept
     encrypted in `discord-message-log/`, one another account kept there under
     the same name left beside; the oldest go past the space, and
     those no entry names, nor the log on disk, go at the start and once
-    the log is written without them. While part of the log or the folder
+    the log is written without them, one written in the last minute left as
+    another window's log may not name it yet. While part of the log or the folder
     can't be read none goes, and an entry keeps a file that can't be read now.
   - Ghost ping warning (on): a deleted message that mentioned this
     account, @everyone or @here (not a role) notifies as a mention does,

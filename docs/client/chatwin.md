@@ -67,6 +67,10 @@ be read isn't written over; the change waits and is tried again. The other
 window shows it within a few seconds as the account next updates, a private
 bookmark as the inbox's Bookmarks opens.
 
+Message Logger's log is filled by the main window, but opened, trimmed and
+cleared in either: each takes in what the other wrote before it writes the
+log or deletes files (`message_log.rs`'s `take_theirs`).
+
 Word Suggestions' words (`word_suggestions.json`) are written by the main
 window alone, whole; what a chat window learns lasts until it closes.
 

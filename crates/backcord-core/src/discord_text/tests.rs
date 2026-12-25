@@ -132,11 +132,11 @@ fn live_events_echoes_and_failed_sends() {
         open.shown.complete,
         "a short first page is the whole channel"
     );
-    assert!(open.live(&Live::Created(message("7", None))));
-    assert!(!open.live(&Live::Created(Message {
+    assert!(open.live(&Live::Created(Arc::new(message("7", None)))));
+    assert!(!open.live(&Live::Created(Arc::new(Message {
         channel_id: "12".into(),
         ..message("8", None)
-    })));
+    }))));
     assert!(open.live(&Live::Reaction {
         channel: "11".into(),
         message: "7".into(),
@@ -189,7 +189,7 @@ fn live_events_echoes_and_failed_sends() {
         Some(("refused".into(), "hi".into()))
     );
     assert!(open.cancel("n:100"));
-    assert!(open.live(&Live::Created(message("9", Some("101")))));
+    assert!(open.live(&Live::Created(Arc::new(message("9", Some("101"))))));
     assert!(open.pending.is_empty());
     assert_eq!(sent_id("d:9"), Some("9"));
     assert_eq!(sent_id("n:101"), None);
@@ -356,7 +356,7 @@ fn messages_missed_in_an_outage_leave_no_silent_gap() {
     open.take_changes();
     open.missed();
     // Back online, one comes before the latest page does.
-    open.live(&Live::Created(message("2050", None)));
+    open.live(&Live::Created(Arc::new(message("2050", None))));
     let (_, saved) = open.take_changes().unwrap();
     assert_eq!(
         saved.last().map(Message::order),
@@ -373,14 +373,14 @@ fn messages_missed_in_an_outage_leave_no_silent_gap() {
 
     // Missing no more than the page holds, those kept stay.
     open.missed();
-    open.live(&Live::Created(message("2060", None)));
+    open.live(&Live::Created(Arc::new(message("2060", None))));
     open.loaded(Load::Latest, shown(page(2011..2061)));
     assert_eq!(ids(&open), (1951..2061).collect::<Vec<_>>());
 
     // The page got while connecting is followed by a gap of its own.
     let mut open = OpenChannel::new("discord:10:11").unwrap();
     open.loaded(Load::Early, shown(page(1000..1050)));
-    open.live(&Live::Created(message("2050", None)));
+    open.live(&Live::Created(Arc::new(message("2050", None))));
     open.loaded(Load::Latest, shown(page(2001..2051)));
     assert_eq!(ids(&open), (2001..2051).collect::<Vec<_>>());
 }
@@ -436,7 +436,7 @@ fn older_messages_being_read_stay_after_an_outage() {
     open.loaded(Load::Latest, shown(page(1000..1050)));
     open.visible((1010..=1020).map(|id| format!("d:{id}")).collect());
     open.missed();
-    open.live(&Live::Created(message("2050", None)));
+    open.live(&Live::Created(Arc::new(message("2050", None))));
     channels.open = Some(open);
     let (done, _) = tokio::sync::mpsc::unbounded_channel();
     let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
@@ -486,7 +486,7 @@ fn older_messages_being_read_stay_after_an_outage() {
 fn a_sent_message_keeps_its_nonce_through_edits_and_pages() {
     let mut open = OpenChannel::new("discord:10:11").unwrap();
     open.loaded(Load::Latest, shown(page(1000..1050)));
-    open.live(&Live::Created(message("1050", Some("77"))));
+    open.live(&Live::Created(Arc::new(message("1050", Some("77")))));
     let nonce = |open: &OpenChannel| open.shown.messages[&1050].nonce.clone();
     open.edited(Message {
         content: "changed".into(),
@@ -649,7 +649,7 @@ fn changes_render_again_only_the_messages_they_change() {
         content: "changed".into(),
         ..message("7", None)
     });
-    open.live(&Live::Created(message("11", None)));
+    open.live(&Live::Created(Arc::new(message("11", None))));
     assert_eq!(kept(&open), [3, 5, 9], "an edit, and a new message");
     show(&mut open);
     open.requested.insert("preview/9".into());
@@ -706,9 +706,9 @@ fn votes_count_live_and_last_through_an_update_without_them() {
     assert_eq!(votes(&open), [(0, false), (1, true)]);
     // An update without the votes keeps those counted; one with them
     // takes them, as when the poll closes.
-    assert!(open.live(&Live::Updated(asked(poll(false, [0, 0])))));
+    assert!(open.live(&Live::Updated(Arc::new(asked(poll(false, [0, 0]))))));
     assert_eq!(votes(&open), [(0, false), (1, true)]);
-    assert!(open.live(&Live::Updated(asked(poll(true, [4, 2])))));
+    assert!(open.live(&Live::Updated(Arc::new(asked(poll(true, [4, 2]))))));
     assert_eq!(votes(&open), [(4, false), (2, false)]);
 }
 
@@ -731,11 +731,14 @@ fn a_reply_keeps_its_original_through_an_update_that_leaves_it_out() {
     // The update that brings a link's preview doesn't say what became of the
     // original; it's still there.
     let unknown = Reply::Unknown { id: "4".into() };
-    assert!(open.live(&Live::Updated(reply(unknown, "a gif, previewed"))));
+    assert!(open.live(&Live::Updated(Arc::new(reply(unknown, "a gif, previewed")))));
     assert_eq!(open.shown.messages[&5].reply, Some(original));
     assert_eq!(open.shown.messages[&5].content, "a gif, previewed");
     // One that says it was deleted is believed.
-    assert!(open.live(&Live::Updated(reply(Reply::Deleted, "a gif, previewed"))));
+    assert!(open.live(&Live::Updated(Arc::new(reply(
+        Reply::Deleted,
+        "a gif, previewed"
+    )))));
     assert_eq!(open.shown.messages[&5].reply, Some(Reply::Deleted));
 }
 
@@ -832,7 +835,7 @@ fn a_reply_on_screen_looks_its_original_up_once() {
     assert_eq!(shows(&open, 7), Some(original));
     assert_eq!(shows(&open, 8), Some(Reply::Unknown { id: "2".into() }));
     // A reply to it that comes later isn't left waiting.
-    assert!(open.live(&Live::Created(unknown("10", "1"))));
+    assert!(open.live(&Live::Created(Arc::new(unknown("10", "1")))));
     open.visible(["10"].map(|id| format!("d:{id}")).to_vec());
     assert_eq!(open.originals_wanted(), ["1"]);
     open.original("1", Err("refused".into()));
@@ -1060,8 +1063,8 @@ fn an_answer_only_this_account_sees_stays_off_disk_and_goes_when_dismissed() {
         ..message(id, None)
     };
     // The app thinks, then answers, only to this account.
-    assert!(open.live(&Live::Created(ephemeral("4", true))));
-    assert!(open.live(&Live::Updated(ephemeral("4", false))));
+    assert!(open.live(&Live::Created(Arc::new(ephemeral("4", true)))));
+    assert!(open.live(&Live::Updated(Arc::new(ephemeral("4", false)))));
     let (_, saved) = open.take_changes().unwrap();
     assert_eq!(
         saved
@@ -1078,7 +1081,7 @@ fn an_answer_only_this_account_sees_stays_off_disk_and_goes_when_dismissed() {
     assert!(open.dismiss("d:4"));
     assert!(open.message(4).is_none());
     // An update the app sends after doesn't bring it back.
-    assert!(!open.live(&Live::Updated(ephemeral("4", false))));
+    assert!(!open.live(&Live::Updated(Arc::new(ephemeral("4", false)))));
     assert!(open.message(4).is_none());
 }
 
@@ -1124,7 +1127,7 @@ fn closed_channels_follow_live_events_and_open_again() {
     channels.open = Some(first);
     channels.close();
     assert!(channels.open.is_none());
-    channels.follow(&Live::Created(message("7", None)));
+    channels.follow(&Live::Created(Arc::new(message("7", None))));
     assert!(channels.get_mut("discord:10:11").is_some());
     let again = channels.reopen("discord:10:11").unwrap();
     assert_eq!(ids(&again), [3, 5, 7]);
@@ -1150,7 +1153,7 @@ fn a_busy_closed_channel_keeps_only_its_newest_messages() {
     channels.close();
     let total = KEPT_MESSAGES as u64 + 50;
     for id in 3..=total {
-        channels.follow(&Live::Created(message(&id.to_string(), None)));
+        channels.follow(&Live::Created(Arc::new(message(&id.to_string(), None))));
     }
     let busy = channels.reopen("discord:10:11").unwrap();
     assert_eq!(ids(&busy), (51..=total).collect::<Vec<_>>());
@@ -1180,7 +1183,10 @@ fn channels_closed_long_ago_keep_fewer_messages() {
     expected[0] = AGED_MESSAGES;
     assert_eq!(kept(&channels), expected);
     // `message` writes in channel 11, the one closed first.
-    channels.follow(&Live::Created(message(&(total + 1).to_string(), None)));
+    channels.follow(&Live::Created(Arc::new(message(
+        &(total + 1).to_string(),
+        None,
+    ))));
     assert_eq!(kept(&channels), expected);
     let aged = channels.reopen("discord:10:11").unwrap();
     assert_eq!(ids(&aged).last(), Some(&(total + 1)));
@@ -1214,7 +1220,7 @@ fn nothing_waits_to_be_saved_once_it_was() {
     assert!(!channels.unsaved());
     // The open one takes its messages itself; `follow` is for the others.
     channels.close();
-    channels.follow(&Live::Created(message("4", None)));
+    channels.follow(&Live::Created(Arc::new(message("4", None))));
     assert!(channels.unsaved(), "a live message is");
 }
 
@@ -1497,7 +1503,7 @@ fn a_busy_open_channel_lets_go_of_messages_well_above_the_view() {
     // The timeline follows its newest message, and says so as each comes.
     let come = |open: &mut OpenChannel, ids: std::ops::RangeInclusive<u64>| {
         for id in ids {
-            open.live(&Live::Created(message(&id.to_string(), None)));
+            open.live(&Live::Created(Arc::new(message(&id.to_string(), None))));
             open.let_go_above_view();
         }
     };
@@ -1559,7 +1565,7 @@ fn a_channel_read_far_above_its_newest_becomes_a_window() {
     view(&mut open, 10, 20);
     let mut became = 0;
     for id in 51..=2_000 {
-        open.live(&Live::Created(message(&id.to_string(), None)));
+        open.live(&Live::Created(Arc::new(message(&id.to_string(), None))));
         became += usize::from(open.let_go_below_view());
     }
     assert_eq!(became, 1);
@@ -1608,13 +1614,13 @@ fn a_window_of_older_messages_shows_in_place_of_the_newest_until_it_reaches_them
     assert_eq!(newest(&open), (1000..1050).collect::<Vec<_>>(), "kept");
 
     // New messages join the newest kept, not the window; edits show in both.
-    assert!(!open.live(&Live::Created(message("1050", None))));
+    assert!(!open.live(&Live::Created(Arc::new(message("1050", None)))));
     assert_eq!(newest(&open).last(), Some(&1050));
     assert_eq!(ids(&open).last(), Some(&924));
-    assert!(open.live(&Live::Updated(Message {
+    assert!(open.live(&Live::Updated(Arc::new(Message {
         content: "edited".into(),
         ..message("900", None)
-    })));
+    }))));
     assert_eq!(open.shown.messages[&900].content, "edited");
     let (_, saved) = open.take_changes().unwrap();
     assert_eq!(
@@ -1639,7 +1645,7 @@ fn a_window_of_older_messages_shows_in_place_of_the_newest_until_it_reaches_them
     assert!(!open.detached());
     assert_eq!(ids(&open).last(), Some(&1050));
     assert_eq!(open.shown.messages[&1050].content, "1050");
-    assert!(open.live(&Live::Created(message("1051", None))));
+    assert!(open.live(&Live::Created(Arc::new(message("1051", None)))));
 
     // Back to the present, the newest show again as they were kept.
     open.loaded(Load::Around(500), shown(page(475..525)));
@@ -2749,7 +2755,7 @@ async fn retry_encrypts_a_message_written_before_its_chats_password() {
             if let Ok(Live::Created(message)) = live.recv().await
                 && message.nonce.as_deref() == Some(nonce.as_str())
             {
-                return message.content;
+                return message.content.clone();
             }
         }
     })
@@ -3935,19 +3941,19 @@ fn message_logger_keeps_deleted_messages_and_what_edited_ones_said() {
     assert!(three.deleted && !three.editable && three.undeletable);
     // Edited twice, it keeps both earlier versions, oldest first.
     for content in ["first edit", "second edit"] {
-        assert!(open.live(&Live::Updated(Message {
+        assert!(open.live(&Live::Updated(Arc::new(Message {
             content: content.into(),
             ..message("5", None)
-        })));
+        }))));
     }
     let five = &open.shown.messages[&5];
     assert_eq!(five.content, "second edit");
     assert_eq!(five.history, ["5", "first edit"]);
     // An update that leaves the words alone, as an embed's, adds none.
-    assert!(open.live(&Live::Updated(Message {
+    assert!(open.live(&Live::Updated(Arc::new(Message {
         content: "second edit".into(),
         ..message("5", None)
-    })));
+    }))));
     assert_eq!(open.shown.messages[&5].history.len(), 2);
 
     // Off, a deleted message goes, as in Discord.
@@ -3968,10 +3974,10 @@ fn message_logger_keeps_what_it_marked_through_the_latest_page() {
         channel: "11".into(),
         id: "2".into(),
     });
-    open.live(&Live::Updated(Message {
+    open.live(&Live::Updated(Arc::new(Message {
         content: "edited".into(),
         ..message("3", None)
-    }));
+    })));
     // Reconnected: Discord's latest page lacks the deleted one and the
     // edited one's earlier words.
     open.loaded(
@@ -4044,10 +4050,10 @@ fn message_logger_leaves_out_the_bots_people_and_places_settings_name() {
         servers: vec!["10".into()],
         ..Settings::START
     });
-    open.live(&Live::Updated(Message {
+    open.live(&Live::Updated(Arc::new(Message {
         content: "edited".into(),
         ..message("5", None)
-    }));
+    })));
     assert!(open.shown.messages[&5].history.is_empty());
     assert_eq!(deleted(&mut open, "5"), None);
     // Someone else left out leaves this author's kept.

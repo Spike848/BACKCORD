@@ -800,6 +800,35 @@ fn more(room: &str) -> Event {
     }
 }
 
+/// A channel whose messages are refused looked as if it loaded for ever.
+#[test]
+fn a_room_whose_messages_dont_come_says_so_and_asks_again() {
+    let mut app = connected();
+    app.dispatch(Action::Navigate(Navigation::Server("friends".into())));
+    app.dispatch(Action::SelectRoom("general".into()));
+    assert!(!app.state.room_ready);
+    let refused = || Event::HistoryLoaded {
+        room: "general".into(),
+        direction: chat::Direction::Latest,
+        history: chat::History::Failed,
+    };
+    app.apply(refused());
+    assert!(app.state.history_failed);
+    assert!(matches!(
+        app.dispatch(Action::Earlier).as_slice(),
+        [Effect::Backend(Command::Open(room))] if room == "general"
+    ));
+    assert!(!app.state.history_failed, "it loads again");
+    assert!(app.dispatch(Action::Earlier).is_empty(), "asked for once");
+    // Its messages come after all: nothing says they failed.
+    app.apply(refused());
+    app.apply(Event::Timeline {
+        room: "general".into(),
+        messages: timeline(vec![message("e:$one", false)]),
+    });
+    assert!(app.state.room_ready && !app.state.history_failed);
+}
+
 #[test]
 fn history_loads_a_page_at_a_time_until_the_first_message() {
     let mut app = connected();

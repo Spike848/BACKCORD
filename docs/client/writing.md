@@ -145,7 +145,8 @@ A message of one's own is edited in its row (`edit.rs`), tinted with
 Discord's edit tint: the text becomes a field of its own there, with the
 emoji button beside it and "escape to cancel • enter to save" under it,
 both links. The room's draft and a reply being written stay as they
-were. Starting an edit gives the field the keys and scrolls the row into
+were. One past Discord's limit isn't sent: a notice says so, and the field
+keeps its text and the keys. Starting an edit gives the field the keys and scrolls the row into
 view; Enter saves (the core asks whether to delete a message emptied
 with no file or sticker), Escape cancels.
 

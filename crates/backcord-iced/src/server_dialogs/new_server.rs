@@ -9,7 +9,7 @@ use backcord_iced_kit::{
     widgets::scroll_view,
 };
 use iced::{
-    Alignment, Element, Length,
+    Alignment, Element, Length, Task,
     widget::{column, container, row, text},
 };
 
@@ -33,22 +33,19 @@ const CHANNELS_HEIGHT: f32 = 240.0;
 /// The chosen icon's side.
 const ICON: f32 = 72.0;
 
-/// The picture chosen for the icon, cut square: read once for each file
-/// chosen; none for one that doesn't read. Edit Group shows its own so too.
-pub(super) fn chosen_icon(path: &str) -> Option<iced::advanced::image::Handle> {
-    use std::cell::RefCell;
-    type Made = Option<(String, Option<iced::advanced::image::Handle>)>;
-    thread_local! {
-        static MADE: RefCell<Made> = const { RefCell::new(None) };
-    }
-    MADE.with_borrow_mut(|made| {
-        if made.as_ref().is_none_or(|(of, _)| of != path) {
+/// Reads the picture chosen for the icon, cut square, off the window's
+/// thread: a photo takes a while. None for one that doesn't read. Edit
+/// Group shows its own so too.
+pub(super) fn read_icon(path: String) -> Task<Message> {
+    let of = path.clone();
+    Task::perform(
+        async move {
             // Twice its size, sharp on a scaled screen.
-            let picture = crate::rail::square_picture(path, 2 * ICON as u32);
-            *made = Some((path.to_owned(), picture));
-        }
-        made.as_ref().and_then(|(_, picture)| picture.clone())
-    })
+            let read = move || crate::rail::square_picture(&of, 2 * ICON as u32);
+            tokio::task::spawn_blocking(read).await.ok().flatten()
+        },
+        move |picture| message(Event::IconRead(path, picture)),
+    )
 }
 
 fn act(action: NewServerAction) -> Message {
@@ -220,7 +217,7 @@ impl<'a> View<'a> {
                 ]);
                 // The server as the rail will show it: the picture chosen,
                 // or the name's letters as it's typed.
-                let picture = dialog.icon.as_deref().and_then(chosen_icon);
+                let picture = dialog.icon.as_deref().and_then(|path| self.s.icon_of(path));
                 let words = match dialog.icon.as_deref() {
                     None => tr("No icon").to_owned(),
                     Some(path) => std::path::Path::new(path)

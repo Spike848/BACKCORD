@@ -116,6 +116,9 @@ pub struct Dialogs {
     /// The Events dialog's descriptions laid out, each by its event's id
     /// (none for the form's), with what it was made from.
     abouts: Vec<(String, String, crate::markdown::Body)>,
+    /// The picture chosen for a new server's or a group's icon, by its
+    /// file, once it's read; none for one that doesn't read.
+    icon: Option<(String, iced::advanced::image::Handle)>,
 }
 
 struct InviteChoice {
@@ -244,6 +247,8 @@ pub enum Event {
     NewServer(backcord_core::application::NewServerAction),
     NewServerIcon,
     NewServerIconPicked(Option<String>),
+    /// The file chosen for a new server's or a group's icon, read.
+    IconRead(String, Option<iced::advanced::image::Handle>),
     /// Publish's question, and Follow's dialog, for an announcement
     /// channel; Follow's server or channel list opening or closing.
     Publish(backcord_core::application::PublishAction),
@@ -456,6 +461,9 @@ impl Dialogs {
     pub fn sync(&mut self, state: &AppState) -> Task<Message> {
         let local = &mut *self;
         let mut focus = None;
+        if state.new_server.is_none() && state.channel_dialog.is_none() {
+            local.icon = None;
+        }
         match &state.invite {
             Some(invite) if local.invite.is_none() => {
                 let index = |list: &[u32], value| {
@@ -727,7 +735,9 @@ impl Dialogs {
                 if open.is_none_or(|dialog| dialog.ask != ask) {
                     return Task::none();
                 }
-                Action::GroupIcon(Some(path))
+                cx.dispatch(Action::GroupIcon(Some(path.clone())));
+                local.icon = None;
+                return new_server::read_icon(path);
             }
             Event::SaveChannel => {
                 // The core ignores a save while one is under way.
@@ -878,15 +888,39 @@ impl Dialogs {
                     message(Event::NewServerIconPicked(picked))
                 });
             }
-            Event::NewServerIconPicked(Some(path)) => Action::NewServer(
-                backcord_core::application::NewServerAction::Icon(Some(path)),
-            ),
+            Event::NewServerIconPicked(Some(path)) => {
+                cx.dispatch(Action::NewServer(
+                    backcord_core::application::NewServerAction::Icon(Some(path.clone())),
+                ));
+                local.icon = None;
+                return new_server::read_icon(path);
+            }
+            Event::IconRead(path, picture) => {
+                // Another may be chosen by now, or the dialog closed.
+                let state = cx.state();
+                let server = state.new_server.as_ref();
+                let group = state.channel_dialog.as_ref();
+                let chosen = [
+                    server.and_then(|dialog| dialog.icon.as_deref()),
+                    group.and_then(|dialog| dialog.icon.as_deref()),
+                ];
+                if chosen.contains(&Some(path.as_str())) {
+                    local.icon = picture.map(|picture| (path, picture));
+                }
+                return Task::none();
+            }
         };
         cx.dispatch(action);
         if !is_open(cx.state()) {
             cx.request(Request::Focus(Focus::Default));
         }
         Task::none()
+    }
+
+    /// The picture of the file chosen for an icon, if it's read.
+    pub(crate) fn icon_of(&self, path: &str) -> Option<iced::advanced::image::Handle> {
+        let (of, picture) = self.icon.as_ref()?;
+        (of == path).then(|| picture.clone())
     }
 
     /// Whether another link was typed since the one whose server shows was
@@ -1959,11 +1993,9 @@ impl<'a> View<'a> {
         let removed = chosen == Some("");
         let removable = !removed && (avatar.is_some() || chosen.is_some());
         let avatar = avatar.filter(|_| !removed);
-        // The file chosen as it will show, cut round; the icon there is for
-        // one that doesn't read.
-        let picked = chosen
-            .filter(|path| !path.is_empty())
-            .and_then(new_server::chosen_icon);
+        // The file chosen as it will show, cut round; the icon there is
+        // until it's read, and for one that doesn't read.
+        let picked = chosen.and_then(|path| self.s.icon_of(path));
         let face: Element<'a, Message> = match picked {
             Some(picture) => crate::widgets::Pic::square(picture, 64.0)
                 .radius(32.0)
@@ -2575,8 +2607,7 @@ mod tests {
         assert!(is_open(&state), "Escape closes it, not the channel");
     }
 
-    /// The icon chosen for a group shows before it's saved; a file that
-    /// isn't a picture leaves the one there.
+    /// A file that isn't a picture leaves the icon there.
     #[test]
     fn a_chosen_icon_is_read_and_a_file_that_is_no_picture_is_not() {
         let folder = tempfile::tempdir().unwrap();
@@ -2584,10 +2615,10 @@ mod tests {
         image::RgbaImage::from_pixel(40, 20, image::Rgba([255, 0, 0, 255]))
             .save(&picture)
             .unwrap();
-        assert!(new_server::chosen_icon(&picture.to_string_lossy()).is_some());
+        assert!(crate::rail::square_picture(&picture.to_string_lossy(), 144).is_some());
         let words = folder.path().join("words.png");
         std::fs::write(&words, "not a picture").unwrap();
-        assert!(new_server::chosen_icon(&words.to_string_lossy()).is_none());
+        assert!(crate::rail::square_picture(&words.to_string_lossy(), 144).is_none());
     }
 
     #[test]

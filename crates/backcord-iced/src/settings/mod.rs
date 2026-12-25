@@ -963,6 +963,8 @@ pub enum Event {
     /// Video Download's end: the file's name, or why not.
     VideoDownloaded(Result<String, String>),
     FriendsSaved(Option<std::path::PathBuf>),
+    /// The friends' file written, or why not, in words.
+    FriendsWritten(String),
     ImportFriends,
     /// Bulk Actions' data package: picked, then read.
     PickPackage,
@@ -1895,15 +1897,20 @@ impl Settings {
                     )
                     .ok();
                 }
-                self.mass_note = Some(match std::fs::write(&path, csv) {
-                    Ok(()) => format!(
-                        "Saved {} friends to {}",
-                        cx.state().friends.len(),
-                        path.display()
-                    ),
-                    Err(error) => format!("Couldn't save the file: {error}"),
+                let count = cx.state().friends.len();
+                let written = async move {
+                    let shown = path.display().to_string();
+                    let written = tokio::task::spawn_blocking(move || std::fs::write(path, csv));
+                    match written.await.unwrap_or_else(|error| Err(error.into())) {
+                        Ok(()) => format!("Saved {count} friends to {shown}"),
+                        Err(error) => format!("Couldn't save the file: {error}"),
+                    }
+                };
+                return Task::perform(written, |note| {
+                    Message::Settings(Event::FriendsWritten(note))
                 });
             }
+            Event::FriendsWritten(note) => self.mass_note = Some(note),
             Event::PickPackage => {
                 return Task::perform(
                     async {
@@ -2953,7 +2960,7 @@ impl Event {
     /// though Settings closed meanwhile, or were never open.
     pub fn outlives(&self) -> bool {
         match self {
-            Self::VideoDownloaded(_) => true,
+            Self::VideoDownloaded(_) | Self::FriendsWritten(_) => true,
             Self::GifsExported(done) => done.is_some(),
             Self::GifsImported(done) => done.is_some(),
             Self::SoundPicked(_, picked) => picked.is_some(),

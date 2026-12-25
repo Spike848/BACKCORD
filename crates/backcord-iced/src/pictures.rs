@@ -52,6 +52,7 @@ impl backcord_core::chat::PixelBuffer for NativePixels {
 /// what iced_wgpu uploads.
 pub fn install() {
     if crate::renderer::gpu() {
+        iced_wgpu::set_packed(packing::still_size, packing::still_pixels);
         return;
     }
     backcord_core::chat::set_pixel_buffers(|width, height, mut pixels| {
@@ -352,7 +353,7 @@ impl Drop for Viewing<'_> {
 
 pub(crate) mod budget;
 mod decoding;
-mod packing;
+pub(crate) mod packing;
 mod tape;
 use decoding::{Decoding, Ready};
 pub(crate) use decoding::{
@@ -816,6 +817,16 @@ impl Player {
             frames.push((frame.clone(), delay));
         }
         Step::Frame(frame, delay)
+    }
+
+    /// Whether the next frame is there to be shown, rather than still being
+    /// decoded.
+    pub fn ready(&self) -> bool {
+        match &self.frames {
+            Frames::Ahead(decoding) => decoding.ready(),
+            Frames::Reeled => true,
+            Frames::Waiting { .. } => false,
+        }
     }
 
     /// The frame to show, if one is due by `now`: with a gap, the last of

@@ -13,6 +13,7 @@
 //! in time, or at all, is decoded each pass.
 
 use std::{
+    cell::RefCell,
     io,
     sync::{
         Arc, Mutex, OnceLock, PoisonError, Weak,
@@ -51,6 +52,12 @@ const MEASURED: usize = 16;
 /// The bytes all tapes take now in memory, and in files.
 static TAPED: AtomicUsize = AtomicUsize::new(0);
 static FILED: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    /// A frame as read from its file, for all the tapes a thread plays, one
+    /// after the other. It goes with any of them that had a file.
+    static READ: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
 
 /// A tape's part of the room for them all, given back as it drops.
 struct Held {
@@ -170,6 +177,8 @@ impl Filed {
 
 impl Drop for Filed {
     fn drop(&mut self) {
+        // Gone already where the thread itself ends.
+        drop(READ.try_with(RefCell::take));
         // The system may take a while to let go of a large file.
         if self.file.spill.get().is_some() {
             write_later(Work::Close(self.file.clone()));
@@ -265,8 +274,6 @@ pub(super) struct Tape {
     pass: usize,
     /// The bytes of the first one, which is all of it.
     first: usize,
-    /// A frame as read from its file.
-    read: Vec<u8>,
     open: fn() -> io::Result<Spill>,
 }
 
@@ -280,7 +287,6 @@ impl Tape {
             width: width as usize,
             at: 0,
             first: 0,
-            read: Vec::new(),
             open: Spill::sealed,
         }
     }
@@ -376,10 +382,16 @@ impl Tape {
             },
             Frames::Filed(filed) if self.at == filed.count => return Next::End,
             Frames::Filed(filed) => {
-                if !filed.file.read(self.at, &mut self.read) {
+                let read = READ.with_borrow_mut(|read| {
+                    let could = filed.file.read(self.at, read);
+                    if could {
+                        unpack(read, &mut self.now, self.width);
+                    }
+                    could
+                });
+                if !read {
                     return Next::Lost;
                 }
-                unpack(&self.read, &mut self.now, self.width);
             }
         }
         self.at += 1;
@@ -427,13 +439,13 @@ impl Tape {
         self.now.clone()
     }
 
-    /// The bytes it takes in memory.
+    /// The bytes it takes in memory, without what its thread reads into.
     pub(super) fn bytes(&self) -> usize {
         let frames = match &self.frames {
             Frames::Memory(_, held) => held.bytes,
             Frames::Filed(filed) => filed.file.waiting.load(Ordering::Relaxed),
         };
-        frames + self.now.len() + self.read.capacity()
+        frames + self.now.len()
     }
 }
 

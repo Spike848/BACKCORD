@@ -8,7 +8,8 @@
 //! through [`entries`] and [`version`].
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
     sync::{
         Mutex, PoisonError, RwLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -34,6 +35,9 @@ const SAVE_AFTER: Duration = Duration::from_secs(2);
 /// megabytes. None that names a saved file is: a BACKCORD before 1.9.9 reads
 /// the whole log alone, and deletes the files it doesn't name.
 const LATEST: usize = 250;
+/// How long a file no entry here names may be another window's, whose log
+/// doesn't name it on disk yet.
+const ANOTHERS: Duration = Duration::from_secs(60);
 
 /// What became of a message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -292,6 +296,57 @@ impl Log {
         self.entries.len() != before
     }
 
+    /// Takes in the log `on_disk`, which another window on this account wrote
+    /// since this one knew it to hold the entries `known` and to name the
+    /// files `named`: what that one logged goes in, and what either took out
+    /// stays out.
+    fn merge(&mut self, on_disk: Self, known: &Marks, named: &HashSet<String>) {
+        let ours = std::mem::replace(self, on_disk);
+        self.rewrite |= ours.rewrite;
+        let there = Marks::of(&self.entries);
+        let (both, new): (Vec<_>, Vec<_>) =
+            ours.entries.into_iter().partition(|entry| there.has(entry));
+        let mut both: HashMap<u64, Entry> = both
+            .into_iter()
+            .map(|entry| (mark(&entry), entry))
+            .collect();
+        let (kept, mut at) = (self.kept, 0);
+        let (mut left, mut rewrite) = (0, false);
+        self.entries.retain_mut(|entry| {
+            let whole = at < kept;
+            at += 1;
+            let stays = match both.remove(&mark(entry)) {
+                Some(mut ours) => {
+                    for (file, there) in ours.files.iter_mut().zip(&entry.files) {
+                        match (&file.saved, &there.saved) {
+                            // Kept there since, not let go of here.
+                            (None, Some(name)) if !named.contains(name) => {
+                                file.saved.clone_from(&there.saved);
+                            }
+                            // Let go of there.
+                            (Some(name), None) if named.contains(name) => file.saved = None,
+                            _ => {}
+                        }
+                    }
+                    rewrite |= whole && ours.files != entry.files;
+                    *entry = ours;
+                    true
+                }
+                // Logged there, unless it was taken out here.
+                None => !known.has(entry),
+            };
+            rewrite |= whole && !stays;
+            left += usize::from(whole && stays);
+            stays
+        });
+        self.kept = left;
+        self.rewrite |= rewrite;
+        // Those known that aren't there any more were taken out there.
+        for entry in new.into_iter().filter(|entry| !known.has(entry)) {
+            self.add(entry);
+        }
+    }
+
     /// The names of the files kept on disk.
     pub fn file_names(&self) -> HashSet<String> {
         saved_files(&self.entries).cloned().collect()
@@ -313,6 +368,40 @@ impl Log {
     }
 }
 
+/// What an entry is told by in two windows' logs: a message is deleted once,
+/// whenever each of them heard of it.
+fn mark(entry: &Entry) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    entry.id.hash(&mut hasher);
+    (entry.kind == Kind::Edited)
+        .then_some(entry.at)
+        .hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The [`mark`]s of some entries, in order.
+#[derive(Debug, Default)]
+struct Marks(Vec<u64>);
+
+impl Marks {
+    fn of(entries: &[Entry]) -> Self {
+        let mut marks: Vec<u64> = entries.iter().map(mark).collect();
+        marks.sort_unstable();
+        Self(marks)
+    }
+
+    fn has(&self, entry: &Entry) -> bool {
+        self.0.binary_search(&mark(entry)).is_ok()
+    }
+}
+
+/// The log on disk as this window last read or wrote it: another written
+/// since is another window's.
+struct Disk {
+    written: [cache::Written; 2],
+    marks: Marks,
+}
+
 /// The log, and whose it is: the account it was read from disk for, none
 /// before it was, and the cache's session it's of. After a switch the files
 /// are another login's, and so is what's logged from then on ([`Self::turn`]).
@@ -329,6 +418,9 @@ struct Store {
     /// The files the log on disk names: they stay until it's written without
     /// them.
     named: Option<HashSet<String>>,
+    /// The log on disk as this window knows it; none before it was read or
+    /// once it was deleted for not being kept.
+    disk: Option<Disk>,
 }
 
 /// A log whose session ended, with what [`Store`] knew of it.
@@ -352,6 +444,7 @@ impl Store {
             left: None,
             whole: false,
             named: None,
+            disk: None,
         }
     }
 
@@ -371,6 +464,7 @@ impl Store {
         }
         let log = std::mem::take(&mut self.log);
         let (whole, named) = (std::mem::take(&mut self.whole), self.named.take());
+        self.disk = None;
         // What was caught before its log was read is nobody's here.
         if let Some(owner) = self.owner.take() {
             self.left = Some(Left {
@@ -497,8 +591,11 @@ pub fn set_settings(settings: Settings) {
             let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
             // Turned on again meanwhile, it may be written already.
             if !with_settings(|settings| settings.keep) {
+                let _held = cache::hold_message_log();
                 cache::keep_message_log(None::<&()>);
-                store().named = None;
+                let mut store = store();
+                store.named = None;
+                store.disk = None;
             }
         } else if settings.keep && !earlier.keep {
             store().log.rewrite = true;
@@ -573,19 +670,20 @@ fn load(me: &str) {
         tidy_files();
         return;
     }
-    let mut named = HashSet::new();
-    let (kept, read) = if with_settings(|settings| settings.keep) {
-        let whole: Option<Vec<Entry>> = cache::message_log();
-        let latest: Option<Vec<Entry>> = cache::message_log_latest();
-        let read = [whole.is_some(), latest.is_some()];
-        let (whole, latest) = (whole.unwrap_or_default(), latest.unwrap_or_default());
-        named.extend(saved_files(&whole).chain(saved_files(&latest)).cloned());
-        (Log::read(whole, latest), read)
+    // Looked at first: one written while it's read is read again.
+    let mut written = [None; 2];
+    let (kept, named, whole) = if with_settings(|settings| settings.keep) {
+        written = cache::message_log_written();
+        read_kept()
     } else {
         cache::keep_message_log(None::<&()>);
-        (Log::default(), [false; 2])
+        let whole = cache::Halves::MessageLog.all_read([false; 2]);
+        (Log::default(), HashSet::new(), whole)
     };
-    let whole = cache::Halves::MessageLog.all_read(read);
+    let disk = Disk {
+        written,
+        marks: Marks::of(&kept.entries),
+    };
     {
         let mut store = store();
         // Read already, or switched away from while it was: what was read may
@@ -594,6 +692,7 @@ fn load(me: &str) {
             return;
         }
         store.take_in(me, kept, whole, named);
+        store.disk = Some(disk);
     }
     VERSION.fetch_add(1, Ordering::Relaxed);
     // BACKCORD ended without closing: what was written apart goes in the whole
@@ -602,6 +701,72 @@ fn load(me: &str) {
         save(true, false);
     }
     tidy_files();
+}
+
+/// The log on disk, the files it names, and whether all of it was read.
+fn read_kept() -> (Log, HashSet<String>, bool) {
+    let whole: Option<Vec<Entry>> = cache::message_log();
+    let latest: Option<Vec<Entry>> = cache::message_log_latest();
+    let all = cache::Halves::MessageLog.all_read([whole.is_some(), latest.is_some()]);
+    let (whole, latest) = (whole.unwrap_or_default(), latest.unwrap_or_default());
+    let named = saved_files(&whole)
+        .chain(saved_files(&latest))
+        .cloned()
+        .collect();
+    (Log::read(whole, latest), named, all)
+}
+
+/// Takes in what another window on this account, as a chat window is, wrote
+/// of the log since this one read or wrote it: written over, what was
+/// cleared or removed there came back, and the files it named went. With
+/// [`WRITING`] and the log's lock held.
+fn take_theirs() {
+    if !with_settings(|settings| settings.keep) || !cache::keeps_files() {
+        return;
+    }
+    let written = cache::message_log_written();
+    let session = {
+        let mut store = store();
+        // Gone, as a window that no longer keeps it leaves it, or one that
+        // clears it until it writes an empty one: this one's goes there whole.
+        if written[0].is_none() {
+            store.log.rewrite |= store.log.kept > 0;
+        }
+        let known = store.disk.as_ref().map(|disk| disk.written);
+        if !store.on_disk() || known == Some(written) || written == [None; 2] {
+            return;
+        }
+        store.session
+    };
+    let (kept, named, all) = read_kept();
+    // What's missing may be there and not read now.
+    if !all {
+        return;
+    }
+    let marks = Marks::of(&kept.entries);
+    {
+        let mut store = store();
+        if !store.on_disk() || store.session != session {
+            return;
+        }
+        let known = store.disk.take().map(|disk| disk.marks);
+        let before = store.named.replace(named).unwrap_or_default();
+        store.log.merge(kept, &known.unwrap_or_default(), &before);
+        store.disk = Some(Disk { written, marks });
+    }
+    VERSION.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Looks whether another window on this account changed the log on disk, on
+/// a thread of its own, as the window shows it.
+pub fn look_again() {
+    if cache::keeps_files() {
+        std::thread::spawn(|| {
+            let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+            let _held = cache::hold_message_log();
+            take_theirs();
+        });
+    }
 }
 
 /// Adds an entry.
@@ -613,21 +778,35 @@ pub fn record(entry: Entry) {
 /// Keeps a deleted message's file on disk, named after `name`, and notes it
 /// in the message's entry.
 pub fn keep_file(id: &str, at: u64, index: usize, name: &str, data: &[u8]) {
-    let _one = FILES.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(name) = cache::keep_logged_file(name, data)
-        && store().log.saved(id, at, index, name)
-    {
+    let one = FILES.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(name) = cache::keep_logged_file(name, data) else {
+        return;
+    };
+    if store().log.saved(id, at, index, name.clone()) {
         changed();
+    } else {
+        // Its entry was taken out while it downloaded.
+        drop(one);
+        tidy(&HashSet::from([name]));
     }
 }
 
 /// Takes an entry out, and its files.
 pub fn remove(id: &str, at: u64) {
-    if store().log.remove(id, at) {
-        changed();
-        if cache::keeps_files() {
-            std::thread::spawn(tidy_files);
-        }
+    let gone = {
+        let mut store = store();
+        let mut entries = store.log.entries.iter();
+        let entry = entries.rfind(|entry| entry.id == id && entry.at == at);
+        let Some(entry) = entry else {
+            return;
+        };
+        let gone: HashSet<String> = saved_files(std::slice::from_ref(entry)).cloned().collect();
+        store.log.remove(id, at);
+        gone
+    };
+    changed();
+    if cache::keeps_files() {
+        std::thread::spawn(move || tidy(&gone));
     }
 }
 
@@ -646,6 +825,7 @@ pub fn clear() {
         std::thread::spawn(|| {
             {
                 let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+                let _held = cache::hold_message_log();
                 cache::clear_message_log();
                 let mut store = store();
                 store.named = None;
@@ -668,9 +848,21 @@ pub fn file_data(name: &str) -> Option<Vec<u8>> {
 /// forget those that went. Not before the log was read, when it names none
 /// of them, nor while some of it couldn't be, when it doesn't name them all.
 /// Those of an entry taken out wait until the log on disk is without it,
-/// which tidies again ([`save`]).
+/// which tidies again ([`save`]), and so does one written lately that this
+/// window doesn't know: another's log may not name it yet.
 pub fn tidy_files() {
+    tidy(&HashSet::new());
+}
+
+/// [`tidy_files`], the files `gone` with their entries here being nobody's.
+fn tidy(gone: &HashSet<String>) {
     let _one = FILES.lock().unwrap_or_else(PoisonError::into_inner);
+    {
+        let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+        let _held = cache::hold_message_log();
+        take_theirs();
+    }
+    let new = cache::new_logged_files(ANOTHERS);
     let (names, waiting) = {
         let store = store();
         if !store.on_disk() || !store.whole {
@@ -679,6 +871,7 @@ pub fn tidy_files() {
         let names = store.log.file_names();
         let named = store.named.iter().flatten();
         let waiting: HashSet<String> = named
+            .chain(new.iter().filter(|name| !gone.contains(*name)))
             .filter(|name| !names.contains(*name))
             .cloned()
             .collect();
@@ -734,37 +927,56 @@ fn save(fold: bool, waiting: bool) {
     if !with_settings(|settings| settings.keep) {
         return;
     }
-    let (part, session) = {
+    let held = cache::hold_message_log();
+    take_theirs();
+    let (part, session, marks) = {
         let mut store = store();
         if !store.on_disk() || (fold && !store.log.fold() && !waiting) {
             return;
         }
-        (store.log.part(), store.session)
+        let marks = Marks::of(&store.log.entries);
+        (store.log.part(), store.session, marks)
     };
     let entries = match part {
         Part::Whole(entries) => entries,
         Part::Latest(entries) => {
             cache::keep_message_log_latest((!entries.is_empty()).then_some(&entries));
+            wrote(session, marks);
             return;
         }
     };
     let kept = cache::keep_message_log(Some(&entries));
-    let gone = {
+    let gone: HashSet<String> = {
         let mut store = store();
         if !kept {
             store.log.rewrite = true;
-            false
+            HashSet::new()
         } else if store.session == session {
             let now: HashSet<String> = saved_files(&entries).cloned().collect();
             let before = store.named.replace(now.clone()).unwrap_or_default();
-            !before.is_subset(&now)
+            before.difference(&now).cloned().collect()
         } else {
-            false
+            HashSet::new()
         }
     };
+    if kept {
+        wrote(session, marks);
+    }
+    drop(held);
     drop(writing);
-    if gone {
-        tidy_files();
+    if !gone.is_empty() {
+        tidy(&gone);
+    }
+}
+
+/// Notes the log on disk as this window just wrote it, with the entries
+/// `marks`. One it couldn't write is still the one before.
+fn wrote(session: u64, marks: Marks) {
+    let written = cache::message_log_written();
+    let mut store = store();
+    let known = store.disk.as_ref().map(|disk| disk.written);
+    if store.session == session && known != Some(written) {
+        store.disk = Some(Disk { written, marks });
     }
 }
 
@@ -1000,6 +1212,61 @@ mod tests {
         assert!(!store.take_back("bob"));
         store.take_in("bob", Log::read(vec![entry("7", 7)], vec![]), true, none());
         assert_eq!(ids(&store), ["7", "10"]);
+    }
+
+    /// A chat window is another BACKCORD on the same log: what it removed or
+    /// cleared came back as the main one wrote its own over it, and what the
+    /// main one had logged since went with its files.
+    #[test]
+    fn two_windows_on_one_account_keep_what_each_did() {
+        let saved = |id: &str, at| {
+            let mut entry = entry(id, at);
+            entry.files[0].saved = Some(format!("{id}-0"));
+            entry
+        };
+        let ids = |log: &Log| -> Vec<String> {
+            let entries = log.entries.iter();
+            entries.map(|entry| entry.id.clone()).collect()
+        };
+        let start = vec![saved("1", 1), saved("2", 2), entry("3", 3)];
+        let (known, named) = (Marks::of(&start), HashSet::from(["1-0", "2-0"]));
+        let named: HashSet<String> = named.into_iter().map(str::to_owned).collect();
+        let mut main = Log::read(start.clone(), vec![]);
+        let mut chat = Log::read(start, vec![]);
+        // The main one logs a message with its file, and writes.
+        main.add(saved("4", 4));
+        let mut folder = Folder::default();
+        folder.write(&mut main);
+        // Removed in the chat window, which hadn't heard of it.
+        assert!(chat.remove("1", 1));
+        chat.merge(folder.read(), &known, &named);
+        assert_eq!(ids(&chat), ["2", "3", "4"]);
+        assert!(chat.file_names().contains("4-0"), "its file stays named");
+        let main_knew = Marks::of(&main.entries);
+        folder.write(&mut chat);
+        assert_eq!(ids(&folder.read()), ["2", "3", "4"]);
+        // The main one logs on, and lets a file go for space meanwhile.
+        main.add(entry("5", 5));
+        let named = main.file_names();
+        let left = HashSet::from(["1-0".to_owned(), "4-0".to_owned()]);
+        assert!(main.retain_files(&left));
+        main.merge(folder.read(), &main_knew, &named);
+        assert_eq!(ids(&main), ["2", "3", "4", "5"], "removed there");
+        assert_eq!(main.file_names(), HashSet::from(["4-0".to_owned()]));
+        assert_eq!(written(&mut main), (4, true));
+        assert_eq!(written(&mut main), (0, false));
+        // One deletion both heard of, a moment apart, is one entry.
+        let on_disk = Log::read(main.entries.clone(), vec![entry("6", 60)]);
+        let known = Marks::of(&main.entries);
+        main.add(entry("6", 61));
+        main.merge(on_disk, &known, &HashSet::new());
+        assert_eq!(ids(&main), ["2", "3", "4", "5", "6"]);
+        // Cleared in the other: only what's new here is left.
+        let known = Marks::of(&main.entries);
+        main.add(entry("7", 70));
+        main.merge(Log::default(), &known, &HashSet::new());
+        assert_eq!(ids(&main), ["7"]);
+        assert_eq!(written(&mut main), (1, false));
     }
 
     #[test]

@@ -786,6 +786,16 @@ impl swaps::Source for Played {
             .map_or(swaps::Step::Whole, swaps::Step::Next)
     }
 
+    fn ready(&self) -> bool {
+        self.players.upgrade().is_some_and(|players| {
+            let playing = players.playing.borrow();
+            let player = playing
+                .get(&self.key)
+                .and_then(|entry| entry.player.as_ref());
+            player.is_some_and(Player::ready)
+        })
+    }
+
     fn shown(&self) -> Option<Handle> {
         let players = self.players.upgrade()?;
         let playing = players.playing.borrow();

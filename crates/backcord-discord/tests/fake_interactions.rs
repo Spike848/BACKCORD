@@ -37,7 +37,7 @@ struct Fixture {
     discord: Discord,
     server: &'static str,
     guild: String,
-    deploy: Message,
+    deploy: Arc<Message>,
 }
 
 impl Fixture {

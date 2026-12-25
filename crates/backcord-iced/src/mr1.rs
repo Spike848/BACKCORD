@@ -411,7 +411,7 @@ fn read_join(written: &str, now_ms: u64) -> Option<(String, bool)> {
 
 /// Join with Second Account: hands `room` to the second account's window,
 /// opening it if it isn't open.
-pub fn double_join(app: &mut App, room: String) -> Task<Message> {
+pub fn double_join(app: &App, room: String) -> Task<Message> {
     if !offers_double(app) {
         return Task::none();
     }
@@ -420,12 +420,6 @@ pub fn double_join(app: &mut App, room: String) -> Task<Message> {
     let muted = plugins::text_of(prefs, plugins::DOUBLE_MUTED) != "off";
     let root = app.client.root().to_owned();
     let folder = crate::status::account_folder(&root, &id);
-    let written = std::fs::create_dir_all(&folder).and_then(|()| {
-        std::fs::write(
-            folder.join(JOIN_FILE),
-            join_request(&room, muted, backcord_core::clock::now_ms()),
-        )
-    });
     let name = app
         .client
         .state()
@@ -433,12 +427,23 @@ pub fn double_join(app: &mut App, room: String) -> Task<Message> {
         .iter()
         .find(|saved| saved.id == id)
         .map_or_else(String::new, |saved| saved.name.clone());
-    let notice = match written.and_then(|()| crate::status::open_window(&root, &id)) {
-        Ok(()) => t(format!("{name} joins in its own window…")),
-        Err(error) => t(format!("Couldn't open {name}'s window: {error}")),
+    let request = join_request(&room, muted, backcord_core::clock::now_ms());
+    // Off the window's thread: a program takes a while to start.
+    let opened = async move {
+        tokio::task::spawn_blocking(move || {
+            std::fs::create_dir_all(&folder)?;
+            std::fs::write(folder.join(JOIN_FILE), request)?;
+            crate::status::open_window(&root, &id)
+        })
+        .await
+        .unwrap_or_else(|error| Err(error.into()))
     };
-    app.client.dispatch(CoreAction::Notice(notice));
-    app.sync()
+    Task::perform(opened, move |opened| {
+        Message::RiskyNotice(match opened {
+            Ok(()) => t(format!("{name} joins in its own window…")),
+            Err(error) => t(format!("Couldn't open {name}'s window: {error}")),
+        })
+    })
 }
 
 /// An account window: takes a voice channel handed over, and joins it once

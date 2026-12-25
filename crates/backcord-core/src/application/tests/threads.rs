@@ -277,6 +277,19 @@ fn discord_threads_show_beside_their_channel() {
         effects.as_slice(),
         [Effect::Backend(Command::Aside(Some(room)))] if room == "discord:10:30"
     ));
+    // Refused, it says so instead of loading for ever, and asks again.
+    app.apply(Event::HistoryLoaded {
+        room: "discord:10:30".into(),
+        direction: chat::Direction::Latest,
+        history: chat::History::Failed,
+    });
+    assert!(app.state.aside.as_ref().unwrap().history_failed);
+    assert!(matches!(
+        app.dispatch(Action::AsideEarlier).as_slice(),
+        [Effect::Backend(Command::Aside(Some(room)))] if room == "discord:10:30"
+    ));
+    assert!(!app.state.aside.as_ref().unwrap().history_failed);
+    assert!(app.dispatch(Action::AsideEarlier).is_empty(), "once");
     app.apply(Event::Timeline {
         room: "discord:10:30".into(),
         messages: timeline(vec![ChatMessage {

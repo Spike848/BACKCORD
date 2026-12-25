@@ -1023,6 +1023,26 @@ fn keep_latest(file: Option<PathBuf>, value: Option<&impl Serialize>, what: &str
     }
 }
 
+/// How long writing the message log waits for another BACKCORD that is.
+const MESSAGE_LOG_WAIT: Duration = Duration::from_secs(1);
+
+/// Waits for the message log to be this process's to write, until the file
+/// it returns is dropped: a chat window is another BACKCORD on this folder
+/// and login. None when another has it for longer, or the system can't say.
+pub fn hold_message_log() -> Option<std::fs::File> {
+    let file = message_log_file().filter(|_| keeps_files())?;
+    hold_file(&file.with_extension("lock"), MESSAGE_LOG_WAIT).ok()
+}
+
+/// When a file was last written and its length: another one after a write.
+pub type Written = Option<(std::time::SystemTime, u64)>;
+
+/// The whole message log and its newest entries as they're on disk for this
+/// login, which tells a writing by another BACKCORD from none.
+pub fn message_log_written() -> [Written; 2] {
+    [message_log_file(), message_log_latest_file()].map(|file| printed(&mine(&file?)))
+}
+
 /// Keeps Message Logger's whole log for this login, encrypted, and deletes
 /// the newest entries kept apart, which it has; none deletes both. Whether
 /// it's kept.
@@ -1307,6 +1327,24 @@ pub fn logged_file(name: &str) -> Option<Vec<u8>> {
         .read_to_end(&mut data)
         .ok()?;
     Some(data)
+}
+
+/// The names of the logged files written less than `within` ago, whoever's:
+/// another BACKCORD on this folder may not have named them in the log yet.
+pub fn new_logged_files(within: Duration) -> Vec<String> {
+    let Some(folder) = message_log_folder().filter(|_| keeps_files()) else {
+        return Vec::new();
+    };
+    std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            let written = entry.metadata().and_then(|kept| kept.modified());
+            written.is_ok_and(|at| at.elapsed().is_ok_and(|age| age < within))
+        })
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect()
 }
 
 /// A name [`keep_logged_file`] gives: no path in it.
@@ -4564,13 +4602,25 @@ mod tests {
         assert_eq!(message_log::<Vec<String>>().unwrap(), ["entry"]);
         let sealed = std::fs::read(message_log_latest_file().unwrap()).unwrap();
         assert!(!sealed.windows(6).any(|window| window == b"Secret"));
+        // A writing shows to another window, which waits for this one's.
+        let written = message_log_written();
+        assert!(written.iter().all(Option::is_some));
+        let held = hold_message_log().expect("nobody has it");
+        assert!(hold_message_log().is_none());
+        drop(held);
+        assert_eq!(message_log_written(), written);
         assert!(keep_message_log(Some(&["entry"])));
         assert!(!message_log_latest_file().unwrap().exists());
+        assert_eq!(message_log_written()[1], None);
         keep_message_log_latest(Some(&["newer"]));
         let keep = |name: &str, data: &[u8]| keep_logged_file(name, data).unwrap_or_default();
         assert_eq!(keep_logged_file("../x", b"no"), None);
         assert_eq!(keep("5-0", b"picture"), "5-0");
         assert_eq!(keep("6-0", b"another"), "6-0");
+        let mut new = new_logged_files(Duration::from_secs(60));
+        new.sort();
+        assert_eq!(new, ["5-0", "6-0"]);
+        assert!(new_logged_files(Duration::ZERO).is_empty());
         let folder = message_log_folder().unwrap();
         assert_ne!(std::fs::read(folder.join("5-0")).unwrap(), b"picture");
         assert_eq!(logged_file("5-0").as_deref(), Some(&b"picture"[..]));

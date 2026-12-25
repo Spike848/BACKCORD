@@ -57,6 +57,33 @@ fn a_thread_beside_shows_its_messages_and_writes_in_its_own_room() {
     );
 }
 
+/// A thread or a channel whose messages are refused offers to try again,
+/// where rows of a skeleton stayed for ever.
+#[test]
+fn messages_refused_offer_a_retry_in_place_of_the_skeleton() {
+    const RETRY: &str = "Couldn't load earlier messages. Retry";
+    let (mut app, _folder) = thread_beside();
+    change(&mut app, |state| {
+        let aside = state.aside.as_mut().expect("the thread beside");
+        aside.ready = false;
+        aside.history_start = false;
+        aside.messages = Arc::default();
+    });
+    assert!(!shows(&app, RETRY), "it loads");
+    change(&mut app, |state| {
+        state.aside.as_mut().expect("it").history_failed = true;
+    });
+    assert!(shows(&app, RETRY));
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        state.room_ready = false;
+        state.messages = Arc::default();
+    });
+    assert!(!shows(&app, RETRY), "it loads");
+    change(&mut app, |state| state.history_failed = true);
+    assert!(shows(&app, RETRY));
+}
+
 #[test]
 fn closing_the_thread_beside_lets_go_of_its_rows() {
     let (mut app, _folder) = thread_beside();

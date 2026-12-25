@@ -222,6 +222,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             // The log kept shows before any message comes, logging or not.
             if let Some(me) = app.client.state().discord_user.as_deref() {
                 message_log::start_reading(me);
+                // Another window may have removed some since.
+                message_log::look_again();
             }
             let mut shown = Shown::default();
             shown.read();

@@ -150,7 +150,7 @@ async fn lists_dms_and_notifies() {
     .await;
     // His message notifies, as DMs do.
     let notified = live_where(&mut live, |event| match event {
-        Live::Notify { guild, message, .. } => Some((guild, message.author)),
+        Live::Notify { guild, message, .. } => Some((guild, message.author.clone())),
         _ => None,
     })
     .await;
@@ -164,7 +164,7 @@ async fn lists_dms_and_notifies() {
             .unwrap();
     }
     let notified = live_where(&mut live, |event| match event {
-        Live::Notify { guild, message, .. } => Some((guild, message.content)),
+        Live::Notify { guild, message, .. } => Some((guild, message.content.clone())),
         _ => None,
     })
     .await;
@@ -252,7 +252,7 @@ async fn next_notify(
     live: &mut tokio::sync::broadcast::Receiver<Live>,
 ) -> (Option<String>, String) {
     live_where(live, |event| match event {
-        Live::Notify { guild, message, .. } => Some((guild, message.content)),
+        Live::Notify { guild, message, .. } => Some((guild, message.content.clone())),
         _ => None,
     })
     .await

@@ -104,6 +104,8 @@ mod triangle;
 #[cfg(any(feature = "image", feature = "svg"))]
 #[path = "image/mod.rs"]
 mod image;
+#[cfg(feature = "image")]
+pub use image::set_packed;
 
 #[cfg(not(any(feature = "image", feature = "svg")))]
 #[path = "image/null.rs"]

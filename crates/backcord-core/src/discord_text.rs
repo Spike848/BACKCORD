@@ -254,7 +254,7 @@ pub enum Done {
 pub(crate) enum Wake {
     Snapshot(Option<Arc<Snapshot>>),
     Live(Option<Result<Live, RecvError>>),
-    Finished(Done),
+    Finished(Box<Done>),
     /// Time to put changed channels on disk.
     Save,
     Video(crate::playback::Wake),
@@ -806,7 +806,7 @@ impl Chat {
         tokio::select! {
             snapshot = changed(&mut self.states) => Wake::Snapshot(snapshot),
             event = next_live(&mut self.live) => Wake::Live(event),
-            Some(finished) = self.finished.recv() => Wake::Finished(finished),
+            Some(finished) = self.finished.recv() => Wake::Finished(Box::new(finished)),
             _ = self.saving.tick(), if unsaved => Wake::Save,
             wake = next_video(&mut self.video) => Wake::Video(wake),
             report = next_voice_message(&mut self.voice_message) => Wake::VoiceMessage(report),
@@ -889,7 +889,8 @@ impl Chat {
             Wake::Live(Some(event)) => {
                 live(event, &self.discord, &mut self.channels, &self.done, events);
             }
-            Wake::Finished(mut done) => {
+            Wake::Finished(done) => {
+                let mut done = *done;
                 // Previews of one room that came together show together,
                 // rather than the timeline being made anew for each.
                 while matches!(done, Done::Picture { .. })

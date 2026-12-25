@@ -708,6 +708,14 @@ impl Application {
     }
 
     pub(super) fn earlier(&mut self) -> Vec<Effect> {
+        // The room's messages didn't come: it's asked for anew.
+        if !self.state.room_ready
+            && !self.state.preview
+            && let Some(room) = self.state.selected.clone()
+            && std::mem::take(&mut self.state.history_failed)
+        {
+            return vec![Effect::Backend(Command::Open(room))];
+        }
         // A window on its way has its own start.
         if self.state.preview
             || self.state.busy
@@ -1214,6 +1222,11 @@ impl Application {
     /// them is asked for with those around it.
     fn latest_loaded(&mut self, history: chat::History) -> Vec<Effect> {
         let mut effects = vec![];
+        // Refused before any showed, the room offers to try again rather
+        // than looking as if it loaded for ever.
+        if !self.state.room_ready {
+            self.state.history_failed = history == chat::History::Failed;
+        }
         if std::mem::take(&mut self.divider_waits) {
             if history == chat::History::Failed {
                 self.seeking = None;

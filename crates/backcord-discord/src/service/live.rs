@@ -1,6 +1,6 @@
 //! The message events BACKCORD passes on live, from the gateway's dispatches.
 
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 
 use serde_json::Value;
 
@@ -21,7 +21,7 @@ pub(super) fn live_events(
     names: &RwLock<Names>,
     event: &Event,
     data: &Value,
-    message: Option<&Message>,
+    message: Option<&Arc<Message>>,
 ) -> Vec<Live> {
     let channel = || data["channel_id"].as_str().unwrap_or_default().to_owned();
     let reaction = |added: bool| {
@@ -419,6 +419,18 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// Up to `LIVE_BACKLOG` events wait for the slowest listener, in slots of
+    /// one size, and each listener gets a copy: a message in them is shared.
+    #[test]
+    fn an_event_takes_little_room_whatever_it_carries() {
+        let size = size_of::<Live>();
+        assert!(
+            size <= 256,
+            "{size} bytes, {} a message",
+            size_of::<Message>()
+        );
+    }
 
     #[test]
     fn someone_leaving_a_server_passes_on_but_not_this_account() {

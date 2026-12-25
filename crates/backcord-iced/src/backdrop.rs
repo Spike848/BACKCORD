@@ -315,6 +315,7 @@ pub fn keep_built_in(root: &Path, theme: &str, focus: (Option<u8>, Option<u8>)) 
             tokio::task::spawn_blocking(move || put_as(&root, FILE, "png", BUILT_IN_PICTURE))
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()))
+                .map_err(|error| unsaved(&error))
         },
         move |kept| message(Event::Kept(theme, kept, focus)),
     )
@@ -669,7 +670,7 @@ fn make(file: String, blur: u8) -> Task<Message> {
     Task::perform(
         async move {
             let path = PathBuf::from(&file);
-            let made = tokio::task::spawn_blocking(move || picture(&path, blur))
+            let made = tokio::task::spawn_blocking(move || still(&path, blur))
                 .await
                 .ok()
                 .flatten();
@@ -792,13 +793,13 @@ impl Shown {
 }
 
 /// A picture made for `file` and `blur`, as the window takes it.
-fn made_event(file: String, blur: u8, made: Option<(u32, u32, Vec<u8>)>) -> Event {
-    let made = made.map(|(width, height, pixels)| Shown {
+fn made_event(file: String, blur: u8, made: Option<(u32, u32, Handle)>) -> Event {
+    let made = made.map(|(width, height, handle)| Shown {
         file: file.clone(),
         blur,
         width,
         height,
-        handle: Some(Handle::from_rgba(width, height, pixels)),
+        handle: Some(handle),
         moving: None,
     });
     Event::Made(file, blur, made)
@@ -811,7 +812,7 @@ pub fn make_now(app: &mut App) {
     if let Some((file, blur)) =
         chosen(&app.layout.prefs).map(|chosen| (chosen.file.to_owned(), chosen.blur))
     {
-        let made = picture(Path::new(&file), blur);
+        let made = still(Path::new(&file), blur);
         let _ = update(app, made_event(file, blur, made));
     }
 }
@@ -823,6 +824,15 @@ pub fn built_in_shown(app: &App) -> Option<u8> {
     let shown = app.backdrop.shown.as_ref()?;
     let chosen = chosen(&app.layout.prefs)?;
     (shown.file == BUILT_IN && chosen.file == BUILT_IN).then_some(chosen.opacity)
+}
+
+/// [`picture`] as the window draws it. Once it's uploaded only a new window,
+/// or one back from the taskbar, wants its pixels again, so they're kept
+/// packed.
+fn still(path: &Path, blur: u8) -> Option<(u32, u32, Handle)> {
+    let (width, height, pixels) = picture(path, blur)?;
+    let handle = crate::pictures::packing::still(width, height, pixels);
+    Some((width, height, handle))
 }
 
 /// `path`'s picture (an animation's first frame) in the renderer's
@@ -1114,7 +1124,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     Some(
                         tokio::task::spawn_blocking(move || copy_in(&root, &path))
                             .await
-                            .unwrap_or_else(|error| Err(error.to_string())),
+                            .unwrap_or_else(|error| Err(unread(&error))),
                     )
                 },
                 |picked| message(Event::Picked(picked)),
@@ -1290,7 +1300,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                             copied
                         })
                         .await
-                        .unwrap_or_else(|error| Err(error.to_string())),
+                        .unwrap_or_else(|error| Err(unread(&error))),
                     )
                 },
                 |picked| message(Event::IconPicked(picked)),
@@ -1304,10 +1314,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             refresh(app);
         }
         Event::IconPicked(None) => {}
-        Event::IconPicked(Some(Err(error))) => {
-            tracing::warn!(%error, "could not take the icon");
-            let words = backcord_iced_kit::i18n::tr("BACKCORD couldn't read that picture.");
-            app.client.app.state.notice = Some(words.to_owned());
+        Event::IconPicked(Some(Err(why))) => {
+            app.client.app.state.notice = Some(backcord_iced_kit::i18n::t(why));
         }
         Event::IconPicked(Some(Ok(file))) => {
             crate::layout::store(&root, "home_icon", &file);
@@ -1347,10 +1355,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return Task::batch([taken, update(app, Event::Focus(x, y))]);
         }
         Event::Picked(None) => {}
-        Event::Picked(Some(Err(error))) => {
-            tracing::warn!(%error, "could not take the background");
-            let words = backcord_iced_kit::i18n::tr("BACKCORD couldn't read that picture.");
-            app.client.app.state.notice = Some(words.to_owned());
+        Event::Picked(Some(Err(why))) => {
+            app.client.app.state.notice = Some(backcord_iced_kit::i18n::t(why));
         }
         Event::Picked(Some(Ok(file))) => {
             // A picture takes a color theme's place.
@@ -1589,24 +1595,39 @@ pub fn chosen_icon(app: &mut App, path: &Path) -> Task<Message> {
     update(app, Event::IconPicked(Some(picked)))
 }
 
+/// What's said of a picture that couldn't be read; the log says why.
+fn unread(error: &dyn std::fmt::Display) -> String {
+    tracing::warn!(%error, "could not read a picture chosen");
+    "BACKCORD couldn't read that picture.".to_owned()
+}
+
+/// What's said of a picture that couldn't be written to the data folder.
+fn unsaved(error: &dyn std::fmt::Display) -> String {
+    tracing::warn!(%error, "could not save a picture chosen");
+    "BACKCORD couldn't save the picture.".to_owned()
+}
+
 /// Copies `path` into the data folder as `name` with its extension, in
-/// place of one before; the copy's path.
+/// place of one before; the copy's path, or what to say, in English.
 fn copy_as(root: &Path, path: &Path, name: &str) -> Result<String, String> {
-    let extension = background_extension(path)?;
+    let extension = background_extension(path).map_err(|error| unread(&error))?;
     let most = if VIDEOS.contains(&extension.as_str()) {
         MOST_VIDEO
     } else {
         MOST_PICTURE
     };
     let size = std::fs::metadata(path)
-        .map_err(|error| error.to_string())?
+        .map_err(|error| unread(&error))?
         .len();
     if size > most {
-        return Err(format!("larger than {} MiB", most / 1024 / 1024));
+        return Err(format!(
+            "The file is larger than {} MB.",
+            most / 1024 / 1024
+        ));
     }
     // Read before the one before is removed: it may be the file picked.
-    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
-    put_as(root, name, &extension, &bytes)
+    let bytes = std::fs::read(path).map_err(|error| unread(&error))?;
+    put_as(root, name, &extension, &bytes).map_err(|error| unsaved(&error))
 }
 
 /// Writes `bytes` into the data folder as `name.extension`, whole on the
@@ -1727,7 +1748,7 @@ pub fn look_import(root: &Path, look: &serde_json::Value) -> Task<Message> {
         if bytes.len() as u64 > MOST_PICTURE {
             return None;
         }
-        Some(put_as(root, name, &extension, &bytes))
+        Some(put_as(root, name, &extension, &bytes).map_err(|error| unsaved(&error)))
     };
     let mut tasks = Vec::new();
     // The picture first: taking it puts its point back to the middle.
@@ -2279,8 +2300,16 @@ mod tests {
         copy_in(root, Path::new(&put)).expect("the one shown");
         assert_eq!(std::fs::read(&put).expect("still there"), b"cat");
 
-        assert!(copy_in(root, &root.join("notes.txt")).is_err());
-        assert!(copy_in(root, &root.join("gone.png")).is_err());
+        let unread = Err("BACKCORD couldn't read that picture.".to_owned());
+        assert_eq!(copy_in(root, &root.join("notes.txt")), unread);
+        assert_eq!(copy_in(root, &root.join("gone.png")), unread);
+        // One too large says that, not that it doesn't read.
+        let large = std::fs::File::create(root.join("large.png")).expect("a file");
+        large.set_len(MOST_PICTURE + 1).expect("its size");
+        drop(large);
+        let too_large = Err("The file is larger than 64 MB.".to_owned());
+        assert_eq!(copy_in(root, &root.join("large.png")), too_large);
+        std::fs::remove_file(root.join("large.png")).expect("gone again");
         // A folder where the new one is written first.
         std::fs::create_dir(root.join("new-backdrop.gif")).expect("in the way");
         assert!(put_as(root, FILE, "gif", b"new").is_err());

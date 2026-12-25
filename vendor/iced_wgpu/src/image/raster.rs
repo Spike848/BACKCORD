@@ -4,7 +4,7 @@ use crate::graphics;
 use crate::image::atlas;
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 pub type Image = graphics::image::Buffer;
@@ -12,6 +12,43 @@ pub type Image = graphics::image::Buffer;
 /// BACKCORD port: how long after the last one the cache is looked through
 /// again though no new picture came.
 const SWEEP: Duration = Duration::from_secs(2);
+
+/// BACKCORD port: how the app reads the pictures it keeps packed in a
+/// `Handle::Bytes`: their size, none for any other bytes, and their pixels,
+/// straight RGBA.
+struct Packed {
+    size: fn(&[u8]) -> Option<Size<u32>>,
+    pixels: fn(&[u8]) -> Option<Vec<u8>>,
+}
+
+static PACKED: OnceLock<Packed> = OnceLock::new();
+
+/// BACKCORD port: has pictures read that the app keeps packed: a large one
+/// drawn for long is on the card, and its pixels are only wanted when it's
+/// uploaded again.
+pub fn set_packed(
+    size: fn(&[u8]) -> Option<Size<u32>>,
+    pixels: fn(&[u8]) -> Option<Vec<u8>>,
+) {
+    let _ = PACKED.set(Packed { size, pixels });
+}
+
+/// BACKCORD port: the size of a picture kept packed; none for any other.
+pub(super) fn packed_size(handle: &image::Handle) -> Option<Size<u32>> {
+    let image::Handle::Bytes(_, bytes) = handle else {
+        return None;
+    };
+    (PACKED.get()?.size)(bytes)
+}
+
+fn unpacked(handle: &image::Handle) -> Option<Image> {
+    let image::Handle::Bytes(_, bytes) = handle else {
+        return None;
+    };
+    let size = packed_size(handle)?;
+    let pixels = (PACKED.get()?.pixels)(bytes)?;
+    Image::from_raw(size.width, size.height, pixels.into())
+}
 
 /// Entry in cache corresponding to an image handle
 #[derive(Debug)]
@@ -32,6 +69,9 @@ pub enum Memory {
 
 impl Memory {
     pub fn load(handle: &image::Handle) -> Self {
+        if let Some(image) = unpacked(handle) {
+            return Self::Host(image);
+        }
         match graphics::image::load(handle) {
             Ok(image) => Self::Host(image),
             Err(error) => Self::Error(error),
@@ -182,6 +222,28 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A picture the app keeps packed says its size without being unpacked,
+    /// and is ready in the frame that asks for it; other bytes are left to
+    /// the worker.
+    #[test]
+    fn a_picture_kept_packed_is_read_as_the_app_says() {
+        fn size(bytes: &[u8]) -> Option<Size<u32>> {
+            (bytes.first() == Some(&b'p')).then(|| Size::new(2, 1))
+        }
+        set_packed(size, |bytes| Some(bytes[1..].repeat(8)));
+        let packed = image::Handle::from_bytes(vec![b'p', 7]);
+        assert_eq!(packed_size(&packed), Some(Size::new(2, 1)));
+        let Memory::Host(read) = Memory::load(&packed) else {
+            panic!("it's read");
+        };
+        assert_eq!(read.dimensions(), (2, 1));
+        assert!(read.iter().all(|byte| *byte == 7));
+        let other = image::Handle::from_bytes(vec![b'x', 7]);
+        assert_eq!(packed_size(&other), None);
+        let bare = image::Handle::from_rgba(1, 1, vec![0; 4]);
+        assert_eq!(packed_size(&bare), None);
+    }
 
     /// A moving picture's last frame goes in the very frame that draws the
     /// next, though it was drawn in several before.

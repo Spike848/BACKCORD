@@ -67,8 +67,9 @@ plays a video or watches a stream. BACKCORD reads at most 64 MB for one line of
 a worker's reports (`LONGEST_REPORT`), past which it takes them for ended.
 `decode_limits.rs` has the size limits of pictures.
 
-`vendor/` holds iced's two renderers, cosmic-text and cryoglyph, patched, webrtc-sys,
-matrix-rtc-livekit, davey and tungstenite, plus x264's and FFmpeg's C source; see
+`vendor/` holds, patched, iced's two renderers, window shell (`iced_winit`), runtime and
+futures, cosmic-text, cryoglyph, webrtc-sys, matrix-rtc-livekit, davey, deep_filter and
+tungstenite, plus Twemoji's pictures and x264's and FFmpeg's C source; see
 [dependency sources](building.md#dependency-sources). LiveKit itself comes
 from crates.io, not `vendor/`.
 

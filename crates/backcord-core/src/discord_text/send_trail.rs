@@ -75,13 +75,13 @@ mod tests {
     const THEM: &str = "880000000000000002";
 
     fn sent(id: &str, author: &str, channel: &str) -> Live {
-        Live::Created(Message {
+        Live::Created(Arc::new(Message {
             id: id.into(),
             channel_id: channel.into(),
             author_id: author.into(),
             content: "hi".into(),
             ..Default::default()
-        })
+        }))
     }
 
     #[test]

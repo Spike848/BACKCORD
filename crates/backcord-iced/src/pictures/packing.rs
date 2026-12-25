@@ -12,6 +12,8 @@
 //! processor puts a whole block back at once, none of it hanging on the pixel
 //! beside it.
 
+use iced::{Size, advanced::image::Handle};
+
 /// The pixels of a block.
 const SIDE: usize = 16;
 
@@ -259,6 +261,62 @@ pub(super) fn packed(before: &[u8], after: &[u8], width: usize) -> Vec<u8> {
     out
 }
 
+/// How a still kept by itself begins ([`still`]), before its width and
+/// height: no kind of picture file does.
+const STILL: [u8; 8] = *b"\0bk-pack";
+
+/// A still of straight RGBA for the GPU to upload, packed: about a third of a
+/// photo's bytes. It's unpacked at some 500 MB a second, in the frame that
+/// uploads it, so it's for a large one drawn for as long as the window
+/// shows. As it is where the CPU draws, from the very bytes, or where
+/// packing leaves out little.
+pub(crate) fn still(width: u32, height: u32, pixels: Vec<u8>) -> Handle {
+    if crate::renderer::gpu()
+        && let Some(kept) = packed_still(width, height, &pixels)
+    {
+        return Handle::from_bytes(kept);
+    }
+    Handle::from_rgba(width, height, pixels)
+}
+
+fn packed_still(width: u32, height: u32, pixels: &[u8]) -> Option<Vec<u8>> {
+    let frame = packed(&vec![0; pixels.len()], pixels, width as usize);
+    if frame.len() > pixels.len() / 4 * 3 {
+        return None;
+    }
+    Some(
+        [
+            &STILL[..],
+            &width.to_le_bytes(),
+            &height.to_le_bytes(),
+            &frame,
+        ]
+        .concat(),
+    )
+}
+
+/// The size in front of a packed still, and what's behind it.
+fn opened(kept: &[u8]) -> Option<(Size<u32>, &[u8])> {
+    let kept = kept.strip_prefix(&STILL)?;
+    let (width, kept) = kept.split_first_chunk()?;
+    let (height, frame) = kept.split_first_chunk()?;
+    let size = Size::new(u32::from_le_bytes(*width), u32::from_le_bytes(*height));
+    Some((size, frame))
+}
+
+/// The size of a still made by [`still`]; none for any other bytes.
+pub(super) fn still_size(kept: &[u8]) -> Option<Size<u32>> {
+    opened(kept).map(|(size, _)| size)
+}
+
+/// Its pixels.
+pub(super) fn still_pixels(kept: &[u8]) -> Option<Vec<u8>> {
+    let (size, frame) = opened(kept)?;
+    let mut pixels = vec![0; size.width as usize * size.height as usize * 4];
+    unpack(frame, &mut pixels, size.width as usize);
+    Some(pixels)
+}
+
 /// Turns the frame before into the one `packed` was made for, both `width`
 /// pixels wide.
 pub(super) fn unpack(mut packed: &[u8], frame: &mut [u8], width: usize) {
@@ -459,6 +517,28 @@ mod tests {
         let (before, after) = (soft(4, 128, 128), soft(5, 128, 128));
         let taken = packed(&before, &after, 128).len();
         assert!(taken < after.len() * 2 / 5, "{taken} of {}", after.len());
+    }
+
+    /// A still kept packed comes back as it was, says its size without being
+    /// unpacked, and takes a small part of it; one that packs badly isn't.
+    #[test]
+    fn a_still_kept_packed_comes_back_as_it_was() {
+        let pixels = soft(3, 200, 101);
+        let kept = packed_still(200, 101, &pixels).expect("it packs");
+        assert!(kept.len() < pixels.len() / 2, "{}", kept.len());
+        assert_eq!(still_size(&kept), Some(Size::new(200, 101)));
+        assert!(still_pixels(&kept).expect("its pixels") == pixels);
+        assert!(packed_still(200, 101, &noise(1, pixels.len())).is_none());
+        assert_eq!(still_size(b"\x89PNG\r\n\x1a\n and what follows"), None);
+        assert_eq!(still_pixels(&kept[..11]), None, "cut short");
+    }
+
+    /// The CPU draws from the very bytes, so there it stays as it is.
+    #[test]
+    fn a_still_stays_as_it_is_where_the_cpu_draws() {
+        assert!(!crate::renderer::gpu(), "as the tests draw");
+        let still = still(200, 101, soft(3, 200, 101));
+        assert!(matches!(still, Handle::Rgba { .. }));
     }
 
     /// Bytes that aren't a packed frame's, or are cut short, never fail.

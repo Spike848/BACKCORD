@@ -318,6 +318,15 @@ impl Application {
             self.state.notice = Some("Keep messages under 16 KB.".into());
             return vec![];
         }
+        // As a message sent, but one that was longer already, as one from
+        // when the account had Nitro, may be made shorter: Discord decides.
+        let long = body.trim().chars().count();
+        if let Some(limit) = self.limit_for(&edit.room, &body)
+            && long > limit.max(edit.original.trim().chars().count())
+        {
+            self.state.notice = Some(format!("Discord messages are at most {limit} characters."));
+            return vec![];
+        }
         if self.state.preview {
             self.update_sample(&edit.room, &edit.item, |message| {
                 message.body.clone_from(&body);
@@ -1003,13 +1012,7 @@ impl Application {
         // goes encrypted, so each holds less text.
         #[cfg(feature = "discord")]
         let sealing = crate::security::Sealing::of(&id);
-        #[cfg(feature = "discord")]
-        let limit = self.message_limit(&id).map(|limit| match &sealing {
-            Some(_) => crate::security::Sealing::limit(&body, limit),
-            None => limit,
-        });
-        #[cfg(not(feature = "discord"))]
-        let limit = self.message_limit(&id);
+        let limit = self.limit_for(&id, &body);
         // Discord takes 2,000 characters, 4,000 with Nitro: a longer
         // message goes in parts with Split Long Messages, else not at all.
         let parts = match limit {
@@ -1301,6 +1304,19 @@ impl Application {
             }],
         }));
         effects
+    }
+
+    /// How many characters of `body` a message in `room` holds: fewer than
+    /// [`Self::message_limit`] where it goes encrypted.
+    fn limit_for(&self, room: &str, body: &str) -> Option<usize> {
+        let limit = self.message_limit(room)?;
+        #[cfg(feature = "discord")]
+        if crate::security::Sealing::of(room).is_some() {
+            return Some(crate::security::Sealing::limit(body, limit));
+        }
+        #[cfg(not(feature = "discord"))]
+        let _ = body;
+        Some(limit)
     }
 
     /// How many characters a message in `room` may have: Discord's 2,000,

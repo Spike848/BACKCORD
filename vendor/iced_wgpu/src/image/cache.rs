@@ -197,6 +197,14 @@ impl Cache {
     ) -> Option<Size<u32>> {
         self.receive();
 
+        // BACKCORD port: told without its pixels, which only a frame that
+        // draws it wants.
+        if !self.raster.cache.contains(handle)
+            && let Some(size) = crate::image::raster::packed_size(handle)
+        {
+            return Some(size);
+        }
+
         let image = load_image(
             &mut self.raster.cache,
             &mut self.raster.pending,
@@ -476,8 +484,12 @@ fn load_image<'a>(
         if cfg!(target_arch = "wasm32") {
             // TODO: Concurrent support for Wasm
             cache.insert(handle, Memory::load(handle));
-        } else if let core::image::Handle::Rgba { .. } = handle {
+        } else if matches!(handle, core::image::Handle::Rgba { .. })
+            || crate::image::raster::packed_size(handle).is_some()
+        {
             // Load RGBA handles synchronously, since it's very cheap
+            // BACKCORD port: and those the app keeps packed, so none is
+            // missing from the frame that draws it.
             cache.insert(handle, Memory::load(handle));
         } else if !pending.contains_key(&handle.id()) {
             let _ = pending.insert(handle.id(), Vec::from_iter(callback));

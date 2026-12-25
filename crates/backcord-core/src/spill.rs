@@ -114,7 +114,9 @@ impl Spill {
     /// Reads those at `place` into `bytes`, in place of what it held.
     pub fn read(&self, place: Place, bytes: &mut Vec<u8>) -> Result<()> {
         // What it held stays where it's as long, rather than being cleared
-        // only to be written over.
+        // only to be written over. It takes no more than it must: a GIF's
+        // frame is often a megabyte.
+        bytes.reserve_exact(place.length.saturating_sub(bytes.len()));
         bytes.resize(place.length, 0);
         let mut written = self.written();
         written.file.seek(SeekFrom::Start(place.at))?;
@@ -245,6 +247,19 @@ mod tests {
                 spill.read(places[at], &mut bytes).expect("read");
                 assert!(bytes == pieces[at], "piece {at}");
             }
+        }
+    }
+
+    /// What it's read into takes no more than the longest piece did: pieces
+    /// a little longer each time don't double it.
+    #[test]
+    fn what_its_read_into_stays_as_small_as_it_can() {
+        let spill = Spill::plain().expect("a file");
+        let mut bytes = Vec::new();
+        for length in [100_000, 101_000, 102_000] {
+            let place = spill.write(vec![3; length]).expect("written");
+            spill.read(place, &mut bytes).expect("read");
+            assert!(bytes.capacity() < 110_000, "{}", bytes.capacity());
         }
     }
 

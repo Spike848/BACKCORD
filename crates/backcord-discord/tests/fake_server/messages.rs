@@ -708,7 +708,7 @@ async fn votes_in_and_posts_polls() {
         _ => None,
     })
     .await;
-    assert!(closed.poll.is_some_and(|poll| poll.finalized));
+    assert!(closed.poll.as_ref().is_some_and(|poll| poll.finalized));
     let notice = live_where(&mut live, |event| match event {
         Live::Created(message) if message.system.is_some() => Some(message),
         _ => None,
@@ -745,6 +745,7 @@ async fn votes_in_and_posts_polls() {
     let posted = live_where(&mut live, |event| match event {
         Live::Created(message) => message
             .poll
+            .clone()
             .filter(|poll| poll.question == "Movie tonight?"),
         _ => None,
     })

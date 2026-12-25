@@ -1843,16 +1843,29 @@ pub fn act(
             Task::batch([app.sync(), operation::focus(crate::composer::COMPOSER)])
         }
         MenuAct::ExportMessage => {
-            let notice = match crate::message_tools::export(app.client.state(), &item) {
-                Ok(path) => backcord_iced_kit::i18n::tr("Saved {name}.")
-                    .replace("{name}", &path.display().to_string()),
-                Err(error) => format!(
-                    "{} {error}",
-                    backcord_iced_kit::i18n::tr("Could not export the message:")
-                ),
+            let export = crate::message_tools::export(app.client.state(), &item);
+            // Written off the window's thread: Downloads may be a slow or a
+            // network's folder.
+            let written = async move {
+                let (path, text) = export?;
+                tokio::task::spawn_blocking(move || {
+                    std::fs::write(&path, text).map_err(|error| error.to_string())?;
+                    Ok::<_, String>(path)
+                })
+                .await
+                .map_err(|error| error.to_string())?
             };
-            app.client.dispatch(Action::Notice(notice));
-            Task::batch([app.sync(), focus])
+            let told = |written: Result<std::path::PathBuf, String>| {
+                Message::RiskyNotice(match written {
+                    Ok(path) => backcord_iced_kit::i18n::tr("Saved {name}.")
+                        .replace("{name}", &path.display().to_string()),
+                    Err(error) => format!(
+                        "{} {error}",
+                        backcord_iced_kit::i18n::tr("Could not export the message:")
+                    ),
+                })
+            };
+            Task::batch([Task::perform(written, told), focus])
         }
         MenuAct::FindReply => {
             match crate::message_tools::first_reply(&app.timeline.messages, &item) {

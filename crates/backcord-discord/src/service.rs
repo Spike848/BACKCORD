@@ -1095,17 +1095,18 @@ pub enum Live {
         channel: String,
         message: String,
     },
-    Created(Message),
+    /// Shared, as in the two below: every listener gets a copy of the event.
+    Created(Arc<Message>),
     /// A new message that should notify this account, by its notification settings,
     /// in a server or, with none, a DM; or that only says a keyword of
     /// Keyword Notify, for its list. `verdict` says which, and why
     /// ([`crate::notify_rules`]).
     Notify {
         guild: Option<String>,
-        message: Message,
+        message: Arc<Message>,
         verdict: crate::notify_rules::Verdict,
     },
-    Updated(Message),
+    Updated(Arc<Message>),
     /// Someone reacted to this account's message, which notifies it by its
     /// settings' reaction notifications: in a server or, with none, a DM.
     ReactionNotify {

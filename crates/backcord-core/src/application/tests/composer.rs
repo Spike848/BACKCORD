@@ -395,6 +395,33 @@ fn only_one_message_is_edited_at_a_time_in_a_room() {
     );
 }
 
+/// Discord refuses an edit past its limit, as it does a message: it's told
+/// before it's sent. One longer already may still be made shorter.
+#[cfg(feature = "discord")]
+#[test]
+fn an_edit_too_long_for_discord_stays_open() {
+    let (mut app, room) = super::slash_commands::in_discord_channel();
+    let mut long = message("d:6", true);
+    long.body = "b".repeat(3000);
+    app.apply(Event::Timeline {
+        room,
+        messages: timeline(vec![message("d:5", true), long]),
+    });
+    app.dispatch(Action::Edit("d:5".into()));
+    app.dispatch(Action::SetEditText("a".repeat(2001)));
+    assert!(app.dispatch(Action::SaveEdit).is_empty(), "nothing is sent");
+    assert_eq!(app.state.edit().unwrap().text.len(), 2001);
+    assert!(app.state.sending.is_none());
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("Discord messages are at most 2000 characters.")
+    );
+    app.dispatch(Action::CancelEdit);
+    app.dispatch(Action::Edit("d:6".into()));
+    app.dispatch(Action::SetEditText("b".repeat(2500)));
+    assert_eq!(edit_command(app.dispatch(Action::SaveEdit)).1.len(), 2500);
+}
+
 #[test]
 fn saving_an_edit_that_changed_nothing_just_closes_it() {
     let mut app = editing_app();

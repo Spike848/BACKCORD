@@ -852,7 +852,15 @@ pub fn messages_skeleton<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
 pub(super) fn conversation_start<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let edge = &ctx.lanes.timeline.edge;
     if ctx.state.selected.is_some() && !edge.ready {
-        return messages_skeleton(ctx);
+        // Refused, it says so and tries again on a click.
+        return if edge.failed {
+            let earlier = Message::Timeline(Event::Earlier);
+            container(edge_button(ctx, edge.loading, true, false, earlier))
+                .center(Length::Fill)
+                .into()
+        } else {
+            messages_skeleton(ctx)
+        };
     }
     let theme = ctx.look.theme;
     let mut start = column![].spacing(8).padding(24).width(Length::Fill);

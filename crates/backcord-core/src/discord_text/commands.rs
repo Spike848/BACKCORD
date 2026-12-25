@@ -410,8 +410,13 @@ pub fn command(
             }
             None => {
                 let _ = events.send(Event::RoomError {
-                    room,
+                    room: room.clone(),
                     message: "Could not open this Discord channel.".into(),
+                });
+                let _ = events.send(Event::HistoryLoaded {
+                    room,
+                    direction: Direction::Latest,
+                    history: History::Failed,
                 });
             }
         }
@@ -632,16 +637,39 @@ fn aside(
     done: &UnboundedSender<Done>,
     events: &UnboundedSender<Event>,
 ) {
-    let shown = channels.aside.as_ref();
-    if room.is_some() && room.as_ref() == shown.map(|shown| &shown.room) {
+    if let Some(shown) = channels.aside.as_mut()
+        && room.as_ref() == Some(&shown.room)
+    {
+        // Asked for again, its messages not having come.
+        if let Ok(discord) = discord
+            && !shown.loaded
+        {
+            shown.refresh(discord, done);
+        }
         return;
     }
-    if let (Some(shown), Ok(discord)) = (shown, discord) {
+    if let (Some(shown), Ok(discord)) = (channels.aside.as_ref(), discord) {
         discord.beside(&shown.guild, None);
     }
     channels.close_aside();
-    let (Some(room), Ok(discord)) = (room, discord) else {
+    let Some(room) = room else {
         return;
+    };
+    // One that can't show says so, and offers to try again.
+    let refused = |room: String, why: &str| {
+        let _ = events.send(Event::RoomError {
+            room: room.clone(),
+            message: why.into(),
+        });
+        let _ = events.send(Event::HistoryLoaded {
+            room,
+            direction: Direction::Latest,
+            history: History::Failed,
+        });
+    };
+    let discord = match discord {
+        Ok(discord) => discord,
+        Err(why) => return refused(room, why),
     };
     channels.drafts.load(&room, events);
     // Shown at once as it was kept, while the latest page loads, unless
@@ -660,11 +688,7 @@ fn aside(
         }
     };
     let Some(mut channel) = channel else {
-        let _ = events.send(Event::RoomError {
-            room,
-            message: "Could not open this Discord thread.".into(),
-        });
-        return;
+        return refused(room, "Could not open this Discord thread.");
     };
     if channel.loaded {
         publish(&mut channel, discord, done, events);

@@ -43,8 +43,11 @@ and they're replaced the same way; Animated Background's shader is given its
 new time (`swaps::drew_shader`). A part must paint as many shapes of the same
 kinds each time, what doesn't show transparent, or the window is drawn whole;
 so it is when one that asked wasn't drawn as a part, or stops. A part due
-within half a frame of the screen goes with the frame being made, and a frame
-in which nothing changed isn't presented on Windows. The renderer draws such
+within half a frame of the screen goes with the frame being made. So does a
+picture due up to 6 ms later (`swaps::EARLY`), once its frame is decoded and
+if its last one showed for most of its time: each present costs the same,
+however small the picture. A frame in which nothing changed isn't presented on
+Windows. The renderer draws such
 frames only where they changed, on a copy of the window it keeps meanwhile
 (`vendor/iced_wgpu/src/canvas.rs`).
 

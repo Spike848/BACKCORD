@@ -908,7 +908,14 @@ impl Connection {
                             self.interval = heartbeat(interval);
                         }
                     }
-                    Incoming::Json(op, data) => self.early.push((op, data)),
+                    Incoming::Json(op, data) => {
+                        // Someone who came meanwhile: unknown to DAVE, the
+                        // group left them out, unheard and hearing nothing.
+                        if let Some(user) = announced(op, &data) {
+                            self.dave.recognise(user);
+                        }
+                        self.early.push((op, data));
+                    }
                     Incoming::Dave(event) => {
                         self.early.extend(departed(&event));
                         let out = self.dave.handle(event);
@@ -1144,7 +1151,7 @@ mod tests {
     }
 
     /// A connection to a voice server on this machine that says people leave
-    /// as it opens, and again as it resumes; its identity, and the server's
+    /// as it opens, and again as it resumes, when someone comes too; its identity, and the server's
     /// ends of both WebSockets once it has.
     async fn connected() -> (
         Connection,
@@ -1189,6 +1196,7 @@ mod tests {
             second.next().await.unwrap().unwrap();
             for message in [
                 json!({"op": 13, "d": {"user_id": "9"}, "seq": 2}),
+                json!({"op": 5, "d": {"user_id": "10"}, "seq": 3}),
                 json!({"op": 9, "d": null}),
             ] {
                 second
@@ -1273,7 +1281,12 @@ mod tests {
         let told = connection.handle(message).await.unwrap();
         assert_eq!(told, Some((13, json!({"user_id": "8"}))));
         connection.resume(&identity).await.unwrap();
-        assert_eq!(connection.early, [(13, json!({"user_id": "9"}))]);
+        assert_eq!(
+            connection.early,
+            [(13, json!({"user_id": "9"})), (5, json!({"user_id": "10"})),]
+        );
+        assert!(connection.dave.knows(10), "who came while it resumed");
+        assert!(!connection.dave.knows(9));
         drop(served.await.unwrap());
     }
 
