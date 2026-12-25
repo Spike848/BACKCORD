@@ -666,6 +666,33 @@ async fn makes_group_dms_and_answers_requests() {
     .await;
 }
 
+/// A request's latest message deleted shows the one before it, though
+/// nothing else happens.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn a_requests_deleted_message_gives_way_to_the_one_before() {
+    let Fixture {
+        _fake,
+        discord,
+        server,
+        ..
+    } = Fixture::start("a_requests_deleted_message_gives_way_to_the_one_before").await;
+    let shows = |snapshot: &Snapshot, text: &str| {
+        snapshot.conversations.iter().any(|dm| {
+            dm.name == "Erin"
+                && dm
+                    .preview
+                    .as_ref()
+                    .is_some_and(|preview| preview.text.starts_with(text))
+        })
+    };
+    snapshot_where(&discord, |snapshot| shows(snapshot, "Hi Alice")).await;
+    post_control(server, "/_control/request", "");
+    snapshot_where(&discord, |snapshot| shows(snapshot, "Never mind")).await;
+    post_control(server, "/_control/request?delete", "");
+    snapshot_where(&discord, |snapshot| shows(snapshot, "Hi Alice")).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
 async fn rings_and_befriends() {

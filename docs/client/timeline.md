@@ -13,8 +13,8 @@ their button, its right edge level with theirs (each header button's
 place is noted as it's pressed, `App::header_spot`), and close on Escape, a
 click outside or what they're for; a click on a channel's topic shows it
 in full under its line, its left edge level with the line's, with its
-own line breaks, mentions and links, until Escape, a click outside or
-another room; a button is lit while what it opens shows; the core says which is open, and the
+own line breaks, mentions and links, as they are once it's changed, until
+Escape, a click outside or another room; a button is lit while what it opens shows; the core says which is open, and the
 window keeps only the rows it built while one shows. Pinned Messages lists
 the conversation's pins as found cards (`found::Found`; a message with no
 text of its own says its first embed's and its cards', `found::said`), a

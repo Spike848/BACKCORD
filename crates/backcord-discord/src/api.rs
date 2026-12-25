@@ -568,11 +568,59 @@ impl std::fmt::Display for Stalled {
 
 impl std::error::Error for Stalled {}
 
+/// A request to read that Discord took and never answered, given up after
+/// [`SILENCE`].
+#[derive(Debug)]
+struct Silent;
+
+impl std::fmt::Display for Silent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Discord didn't answer")
+    }
+}
+
+impl std::error::Error for Silent {}
+
+/// How many times in a row a download into a file that broke off goes on
+/// from where it was, after 1, 2, 4 and 8 seconds. It started over from
+/// nothing, only once the person asked again, however little was missing.
+const CONTINUES: u32 = 4;
+#[cfg(not(test))]
+const CONTINUE_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+#[cfg(test)]
+const CONTINUE_WAIT: std::time::Duration = std::time::Duration::from_millis(10);
+/// How much must come between two breaks for the count to start over.
+const FURTHER: u64 = 1024 * 1024;
+
+/// What tells a file apart from a later one at its address, for `If-Range`:
+/// its strong `ETag`, or else when it was last changed.
+fn version(headers: &header::HeaderMap) -> Option<header::HeaderValue> {
+    headers
+        .get(header::ETAG)
+        .filter(|tag| tag.as_bytes().starts_with(b"\""))
+        .or_else(|| headers.get(header::LAST_MODIFIED))
+        .cloned()
+}
+
+/// Whether a request's connection broke before any answer came. One never
+/// connected isn't: that has its own tries.
+fn broke(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<reqwest::Error>()
+        .is_some_and(|error| error.is_request() && !error.is_connect() && !error.is_timeout())
+}
+
 /// How long a download may wait for Discord's next bytes. A connection lost
 /// to a network change or sleep sends nothing more, and without a limit its
 /// downloads would hold their turns, and every download after them would
 /// wait, until BACKCORD closed.
 const STALL: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// How long a GET may wait for its answer to begin. The connection's pings
+/// tell a dead one, not a server that takes the request and says nothing:
+/// a channel's messages then loaded until BACKCORD closed. An answer that
+/// began may take as long as it needs.
+const SILENCE: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Discord's own code and words for a refusal, in its error's chain: `{:#}`
 /// shows them, and [`code`] finds the code.
@@ -636,6 +684,9 @@ pub fn lost(error: &anyhow::Error) -> Option<Lost> {
     if upload && error.is::<Stalled>() {
         return Some(Lost::Upload);
     }
+    if error.is::<Silent>() {
+        return Some(Lost::Unsure);
+    }
     let error = error.downcast_ref::<reqwest::Error>()?;
     if error.is_connect() {
         Some(Lost::Unreached)
@@ -670,6 +721,7 @@ pub fn may_work_later(error: &anyhow::Error) -> bool {
         None => {
             error.downcast_ref::<reqwest::Error>().is_some()
                 || error.downcast_ref::<Stalled>().is_some()
+                || error.downcast_ref::<Silent>().is_some()
         }
     }
 }
@@ -687,6 +739,8 @@ pub struct Api {
     downloads: tokio::sync::Semaphore,
     /// [`STALL`], shorter in tests.
     stall: std::time::Duration,
+    /// [`SILENCE`], shorter in tests.
+    silence: std::time::Duration,
 }
 
 /// Whether a request went with a login other than the current one, so its
@@ -776,6 +830,7 @@ impl Api {
             refusals: Refusals::default(),
             downloads: tokio::sync::Semaphore::new(DOWNLOADS),
             stall: STALL,
+            silence: SILENCE,
         })
     }
 
@@ -5685,7 +5740,8 @@ impl Api {
     }
 
     /// [`Self::read_file`], handing `coming` what came so far with each
-    /// part, and the length told.
+    /// part, and the length told. A connection that breaks on the way goes on
+    /// from where it was once: a preview has tries of its own after that.
     async fn read_file_coming(
         &self,
         url: &str,
@@ -5693,45 +5749,142 @@ impl Api {
         coming: &mut (dyn FnMut(&[u8], Option<u64>) + Send),
     ) -> Result<Vec<u8>> {
         let mut response = self.get_file(url).await?;
-        let told = response.content_length();
+        let mut told = response.content_length();
         if told.is_some_and(|size| size > limit as u64) {
             return Err(TooLarge.into());
         }
+        let version = version(response.headers());
+        let mut breaks = 0;
         let mut data = Vec::with_capacity(told.map_or(0, |size| size as usize));
-        while let Some(chunk) = self.next_chunk(&mut response).await? {
-            data.extend_from_slice(&chunk);
-            if data.len() > limit {
-                return Err(TooLarge.into());
+        loop {
+            let error = match self.next_chunk(&mut response).await {
+                Ok(Some(chunk)) => {
+                    data.extend_from_slice(&chunk);
+                    if data.len() > limit {
+                        return Err(TooLarge.into());
+                    }
+                    coming(&data, told);
+                    continue;
+                }
+                Ok(None) => return Ok(data),
+                Err(error) => error,
+            };
+            let size = data.len() as u64;
+            let goes_on;
+            (response, goes_on) = self
+                .rest(url, version.as_ref(), size, &mut breaks, 1, error)
+                .await?;
+            if !goes_on {
+                data.clear();
+                told = response.content_length();
+                if told.is_some_and(|size| size > limit as u64) {
+                    return Err(TooLarge.into());
+                }
             }
-            coming(&data, told);
         }
-        Ok(data)
     }
 
     /// Downloads a file from Discord's CDN or media proxy into `file` as it
-    /// arrives, as [`Self::download`] does, returning its size.
+    /// arrives, as [`Self::download`] does, returning its size. A connection
+    /// that breaks on the way goes on from where it was ([`CONTINUES`]).
     pub async fn download_into(
         &self,
         url: &str,
         file: &mut std::fs::File,
         limit: u64,
     ) -> Result<u64> {
-        use std::io::Write;
         allowed(url)?;
+        self.fill(url, file, limit).await
+    }
+
+    async fn fill(&self, url: &str, file: &mut std::fs::File, limit: u64) -> Result<u64> {
+        use std::io::{Seek, Write};
         let mut response = self.get_file(url).await?;
         if response.content_length().is_some_and(|size| size > limit) {
             return Err(TooLarge.into());
         }
+        let version = version(response.headers());
         let mut size = 0;
-        while let Some(chunk) = self.next_chunk(&mut response).await? {
-            size += chunk.len() as u64;
-            if size > limit {
-                return Err(TooLarge.into());
+        // The breaks since the file last got further by a good part.
+        let mut breaks = 0;
+        let mut since = 0;
+        loop {
+            let error = match self.next_chunk(&mut response).await {
+                Ok(Some(chunk)) => {
+                    size += chunk.len() as u64;
+                    if size > limit {
+                        return Err(TooLarge.into());
+                    }
+                    file.write_all(&chunk).context("could not keep the file")?;
+                    continue;
+                }
+                Ok(None) => break,
+                Err(error) => error,
+            };
+            if size - since >= FURTHER {
+                breaks = 0;
             }
-            file.write_all(&chunk).context("could not keep the file")?;
+            since = size;
+            let goes_on;
+            (response, goes_on) = self
+                .rest(url, version.as_ref(), size, &mut breaks, CONTINUES, error)
+                .await?;
+            if !goes_on {
+                file.set_len(0)
+                    .and_then(|()| file.rewind())
+                    .context("could not keep the file")?;
+                (size, since) = (0, 0);
+            }
         }
         file.flush().context("could not keep the file")?;
         Ok(size)
+    }
+
+    /// Asks for the rest of the file at `url`, of `version`, after it broke
+    /// off with `error` past `size` bytes, while asking may still work: until
+    /// it broke `most` times, which `breaks` counts. Whether the answer goes
+    /// on from there; else it's the whole of it, as the file changed or no
+    /// ranges are taken.
+    async fn rest(
+        &self,
+        url: &str,
+        version: Option<&header::HeaderValue>,
+        size: u64,
+        breaks: &mut u32,
+        most: u32,
+        mut error: anyhow::Error,
+    ) -> Result<(Response, bool)> {
+        let response = loop {
+            let Some(version) = version.filter(|_| *breaks < most) else {
+                return Err(error);
+            };
+            tokio::time::sleep(CONTINUE_WAIT * 2u32.pow(*breaks)).await;
+            *breaks += 1;
+            tracing::debug!(%error, size, "a download broke off, going on from there");
+            let request = self
+                .files(url)?
+                .get(url)
+                .header(header::RANGE, format!("bytes={size}-"))
+                .header(header::IF_RANGE, version);
+            match self.send_file(request).await {
+                Ok(response) => break response,
+                // Discord's own refusal, a 429 too, isn't asked again.
+                Err(refused) if refused.is::<Refused>() => return Err(refused),
+                Err(again) if may_work_later(&again) => error = again,
+                Err(other) => return Err(other),
+            }
+        };
+        if response.status() != StatusCode::PARTIAL_CONTENT {
+            return Ok((response, false));
+        }
+        let start = response
+            .headers()
+            .get(header::CONTENT_RANGE)
+            .and_then(|value| content_range(value.to_str().ok()?));
+        if start.is_none_or(|(start, _)| start != size) {
+            bail!("Discord sent another part of the file than the one asked for");
+        }
+        Ok((response, true))
     }
 
     /// Asks for an attachment's link signed anew, once its signature ran out.
@@ -6047,12 +6200,19 @@ impl Api {
                 ..crate::devtools::Request::default()
             });
             let started = std::time::Instant::now();
-            let response = client
-                .execute(request)
-                .await
+            let sending = client.execute(request);
+            let response = if method == Method::GET {
+                tokio::time::timeout(self.silence, sending).await
+            } else {
+                // Discord may be doing it still: its answer is waited for.
+                Ok(sending.await)
+            };
+            let response = match response {
                 // Its address may hold a gift's code or a webhook's token.
-                .map_err(reqwest::Error::without_url)
-                .context("Can't reach Discord.");
+                Ok(sent) => sent.map_err(|error| anyhow::Error::new(error.without_url())),
+                Err(_) => Err(Silent.into()),
+            }
+            .context("Can't reach Discord.");
             let mut response = match response {
                 Ok(response) => response,
                 Err(error) => {
@@ -6060,6 +6220,22 @@ impl Api {
                         request.millis = Some(started.elapsed().as_millis() as u64);
                         request.error = Some(format!("{error:#}"));
                     });
+                    // Asking to read changes nothing, so it goes once more
+                    // when a connection long unused, or one of the network
+                    // before, broke under it. Anything else may have been
+                    // done already.
+                    if method == Method::GET
+                        && broke(&error)
+                        && let Some(next) = again
+                    {
+                        tracing::debug!(
+                            path = %crate::devtools::redact_path(&path),
+                            "the connection broke under a request; asking again"
+                        );
+                        request = next;
+                        retried = true;
+                        continue;
+                    }
                     return Err(error);
                 }
             };
@@ -7064,6 +7240,163 @@ mod tests {
             assert!(error.is::<super::Stalled>(), "{error:#}");
             assert!(super::may_work_later(&error));
         }
+    }
+
+    /// A server on this computer that gives `answers` in turn as they are,
+    /// each on a connection it then closes; its address, and the requests it
+    /// got once it gave them all.
+    async fn breaks_off(
+        answers: Vec<&'static str>,
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let asked = tokio::spawn(async move {
+            let mut asked = vec![];
+            for answer in answers {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = String::new();
+                while !request.contains("\r\n\r\n") {
+                    let mut chunk = [0; 4096];
+                    let got = socket.read(&mut chunk).await.unwrap();
+                    assert!(got > 0, "the request was cut short");
+                    request.push_str(&String::from_utf8_lossy(&chunk[..got]));
+                }
+                asked.push(request.to_lowercase());
+                socket.write_all(answer.as_bytes()).await.unwrap();
+                socket.shutdown().await.unwrap();
+            }
+            asked
+        });
+        (base, asked)
+    }
+
+    /// A saved file whose connection broke started over from nothing.
+    #[tokio::test]
+    async fn a_download_that_breaks_off_goes_on_from_there() {
+        let whole = "HTTP/1.1 200 OK\r\netag: \"a\"\r\ncontent-length: 8\r\n\r\nhalf";
+        let rest = "HTTP/1.1 206 Partial Content\r\ncontent-range: bytes 4-7/8\r\ncontent-length: 4\r\n\r\nmore";
+        let changed = "HTTP/1.1 200 OK\r\netag: \"b\"\r\ncontent-length: 3\r\n\r\nnew";
+        let api = super::Api::anonymous().unwrap();
+        for (second, kept) in [(rest, "halfmore"), (changed, "new")] {
+            let (base, asked) = breaks_off(vec![whole, second]).await;
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join("file");
+            let mut file = std::fs::File::create(&path).unwrap();
+            let size = api
+                .fill(&format!("{base}/a.zip"), &mut file, 1 << 10)
+                .await
+                .unwrap();
+            assert_eq!(size, kept.len() as u64);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), kept);
+            let asked = asked.await.unwrap();
+            assert!(!asked[0].contains("\r\nrange:"), "{}", asked[0]);
+            assert!(asked[1].contains("\r\nrange: bytes=4-\r\n"), "{}", asked[1]);
+            assert!(asked[1].contains("\r\nif-range: \"a\"\r\n"), "{}", asked[1]);
+        }
+
+        // Nothing tells whether the rest would be the same file's: it fails.
+        let unknown = "HTTP/1.1 200 OK\r\ncontent-length: 8\r\n\r\nhalf";
+        let (base, _asked) = breaks_off(vec![unknown]).await;
+        let mut file = tempfile::tempfile().unwrap();
+        let url = format!("{base}/a.zip");
+        assert!(api.fill(&url, &mut file, 1 << 10).await.is_err());
+    }
+
+    /// A preview whose connection broke near its end was downloaded again
+    /// from nothing.
+    #[tokio::test]
+    async fn a_preview_that_breaks_off_goes_on_from_there_once() {
+        let whole = "HTTP/1.1 200 OK\r\netag: \"a\"\r\ncontent-length: 8\r\n\r\nhalf";
+        let rest = "HTTP/1.1 206 Partial Content\r\ncontent-range: bytes 4-7/8\r\ncontent-length: 4\r\n\r\nmore";
+        let changed = "HTTP/1.1 200 OK\r\netag: \"b\"\r\ncontent-length: 3\r\n\r\nnew";
+        let api = super::Api::anonymous().unwrap();
+        for (second, kept, told) in [(rest, "halfmore", 8), (changed, "new", 3)] {
+            let (base, asked) = breaks_off(vec![whole, second]).await;
+            let mut last = (vec![], None);
+            let mut coming = |came: &[u8], told: Option<u64>| last = (came.to_vec(), told);
+            let data = api
+                .read_file_coming(&format!("{base}/a.png"), 1 << 10, &mut coming)
+                .await
+                .unwrap();
+            assert_eq!(data, kept.as_bytes());
+            assert_eq!(last, (data, Some(told)));
+            let asked = asked.await.unwrap();
+            assert!(asked[1].contains("\r\nrange: bytes=4-\r\n"), "{}", asked[1]);
+        }
+        let short = "HTTP/1.1 206 Partial Content\r\ncontent-range: bytes 4-7/8\r\ncontent-length: 4\r\n\r\nmo";
+        let (base, _asked) = breaks_off(vec![whole, short]).await;
+        let error = api.read_file(&format!("{base}/a.png"), 1 << 10).await;
+        assert!(super::may_work_later(&error.unwrap_err()));
+    }
+
+    /// A GET Discord took and never answered waited for good. One whose
+    /// answer began goes on, however slowly it comes, and what may have been
+    /// done waits for its answer.
+    #[tokio::test]
+    async fn only_a_get_without_an_answer_gives_up() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let silence = std::time::Duration::from_millis(300);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut api = super::Api::anonymous().unwrap();
+        api.base = format!("http://{}", listener.local_addr().unwrap());
+        api.silence = silence;
+        tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                tokio::spawn(async move {
+                    let mut asked = [0; 4096];
+                    let got = socket.read(&mut asked).await.unwrap();
+                    let asked = String::from_utf8_lossy(&asked[..got]).into_owned();
+                    if asked.starts_with("GET /silent") {
+                        return std::future::pending::<()>().await;
+                    }
+                    if asked.starts_with("POST") {
+                        tokio::time::sleep(silence * 2).await;
+                    }
+                    let head =
+                        b"HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 2\r\n\r\n{";
+                    socket.write_all(head).await.unwrap();
+                    tokio::time::sleep(silence * 2).await;
+                    socket.write_all(b"}").await.unwrap();
+                });
+            }
+        });
+        let asked = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            api.json(api.request(super::Method::GET, "/silent")),
+        );
+        let error = asked.await.expect("it waits for good").unwrap_err();
+        assert_eq!(error.to_string(), "Can't reach Discord.");
+        assert_eq!(super::lost(&error), Some(super::Lost::Unsure));
+        assert!(super::may_work_later(&error));
+        for method in [super::Method::GET, super::Method::POST] {
+            api.json(api.request(method, "/slow")).await.unwrap();
+        }
+    }
+
+    /// Reading goes once more when its connection breaks before an answer;
+    /// what may have been done already doesn't.
+    #[tokio::test]
+    async fn only_reading_goes_again_when_the_connection_breaks() {
+        let answer = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}";
+        let mut api = super::Api::anonymous().unwrap();
+        let (base, asked) = breaks_off(vec!["", answer]).await;
+        api.base = base;
+        api.json(api.request(super::Method::GET, "/x"))
+            .await
+            .unwrap();
+        assert_eq!(asked.await.unwrap().len(), 2);
+
+        let (base, asked) = breaks_off(vec!["", answer]).await;
+        api.base = base;
+        let error = api
+            .json(api.request(super::Method::POST, "/x"))
+            .await
+            .unwrap_err();
+        assert_eq!(super::lost(&error), Some(super::Lost::Unsure));
+        assert!(!asked.is_finished(), "the POST was sent twice");
+        asked.abort();
     }
 
     /// A message sent again after its answer was lost isn't posted twice.

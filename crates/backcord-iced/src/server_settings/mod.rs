@@ -659,7 +659,7 @@ impl Screen {
                 let server = settings.server.clone();
                 return Task::perform(
                     async {
-                        rfd::AsyncFileDialog::new()
+                        crate::file_dialog::new()
                             .set_title(backcord_iced_kit::i18n::tr("Upload a Sound"))
                             // Discord takes MP3 and Ogg sounds.
                             .add_filter("MP3, Ogg", &["mp3", "ogg"])
@@ -1247,7 +1247,7 @@ fn picture_for(state: &AppState) -> Option<PictureFor> {
 fn pick(kind: ServerPicture, to: PictureFor) -> Task<Message> {
     Task::perform(
         async move {
-            rfd::AsyncFileDialog::new()
+            crate::file_dialog::new()
                 .set_title(match kind {
                     ServerPicture::Icon => backcord_iced_kit::i18n::tr("Change Server Icon"),
                     ServerPicture::Banner => backcord_iced_kit::i18n::tr("Upload Server Banner"),

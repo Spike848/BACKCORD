@@ -618,7 +618,7 @@ pub fn save_gif(attachment: &chat::Attachment) -> Option<Task<Message>> {
     let (url, name) = tenor_gif(attachment.url.as_deref()?)?;
     Some(Task::perform(
         async move {
-            rfd::AsyncFileDialog::new()
+            crate::file_dialog::new()
                 .set_title(tr("Save attachment"))
                 .set_file_name(crate::image_viewer::suggested_name(&name))
                 .save_file()

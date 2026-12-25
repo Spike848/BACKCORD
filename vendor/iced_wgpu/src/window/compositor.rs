@@ -610,10 +610,17 @@ impl graphics::Compositor for Compositor {
         if crate::errors::device_lost() {
             return;
         }
+        // BACKCORD port: a canvas is copied to it.
+        let copied = if crate::canvas::wanted() {
+            surface.get_capabilities(&self.adapter).usages
+                & wgpu::TextureUsages::COPY_DST
+        } else {
+            wgpu::TextureUsages::empty()
+        };
         surface.configure(
             &self.engine.device,
             &wgpu::SurfaceConfiguration {
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | copied,
                 format: self.format,
                 present_mode: self.settings.present_mode,
                 width,

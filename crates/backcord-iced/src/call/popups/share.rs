@@ -345,7 +345,7 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
             let count = app.call.listings;
             return Task::perform(
                 async {
-                    rfd::AsyncFileDialog::new()
+                    crate::file_dialog::new()
                         .set_title(tr("Share a video file"))
                         .add_filter(
                             tr("Video"),

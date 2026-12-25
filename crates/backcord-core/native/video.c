@@ -113,9 +113,10 @@ struct vp9_pictures {
   size_t bytes;
 };
 
-/* The highest sample rate BACKCORD plays, past any real file's. A file can
- * claim any, and the resampler's table grows with it. */
-enum { MAX_SAMPLE_RATE = 768000 };
+/* The sample rates BACKCORD plays, past any real file's both ways. A file can
+ * claim any: the resampler's table grows with a high one, and what it makes
+ * of a packet with a low one, by gigabytes for a FLAC frame at 1 Hz. */
+enum { MIN_SAMPLE_RATE = 1000, MAX_SAMPLE_RATE = 768000 };
 
 /* What backcord_video_next returns. */
 enum { END = 0, PICTURE = 1, SOUND = 2, HELD = 3, FAILED = -1, UNSUPPORTED = -2 };
@@ -460,7 +461,7 @@ static void open_sound(struct backcord_video *video) {
   AVCodecContext *context = codec ? avcodec_alloc_context3(codec) : NULL;
   AVFrame *frame = av_frame_alloc();
   if (!context || !frame || avcodec_parameters_to_context(context, parameters) < 0 ||
-      avcodec_open2(context, codec, NULL) < 0 || context->sample_rate <= 0 ||
+      avcodec_open2(context, codec, NULL) < 0 || context->sample_rate < MIN_SAMPLE_RATE ||
       context->sample_rate > MAX_SAMPLE_RATE || context->ch_layout.nb_channels <= 0) {
     avcodec_free_context(&context);
     av_frame_free(&frame);
@@ -856,7 +857,7 @@ static int receive_sound(struct backcord_video *video, int64_t *time_ms) {
   /* Sound that can't be decoded is left out. */
   if (received < 0) return 0;
   int channels = frame->ch_layout.nb_channels;
-  if (channels <= 0 || frame->nb_samples <= 0 || frame->sample_rate <= 0 ||
+  if (channels <= 0 || frame->nb_samples <= 0 || frame->sample_rate < MIN_SAMPLE_RATE ||
       frame->sample_rate > MAX_SAMPLE_RATE) {
     return 0;
   }

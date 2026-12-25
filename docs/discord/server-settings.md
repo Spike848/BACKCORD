@@ -329,7 +329,8 @@ emoji off the list without asking; both show before Discord
 answers, and the list Discord then gives is taken once no other answer is
 still to come. Changes go one after another, in the order they were made.
 The `DELETE` goes 6 seconds later, or as another emoji is
-deleted, another page is chosen or the settings close; till then a bar over
+deleted, another page is chosen, the settings close or another account is
+switched to; till then a bar over
 the page's foot has Undo, which Discord's client hasn't, and the emoji keeps
 its slot. Quitting BACKCORD or losing the connection before that leaves the
 emoji on the server. A refusal stays on the page until the next change; one

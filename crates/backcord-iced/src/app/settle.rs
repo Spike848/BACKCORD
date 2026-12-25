@@ -180,6 +180,16 @@ impl App {
                 Event::PluginPicked(Err(why)) | Event::PluginRemoved(Err(why)) => {
                     cx.client.app.state.notice = Some(backcord_iced_kit::i18n::t(why));
                 }
+                // Nor any other file chosen, nor a video's download, which
+                // starts from a message.
+                event if event.outlives() => {
+                    let mut scratch = Settings::default();
+                    let task = scratch.update(event, &mut cx);
+                    if let Some(note) = scratch.note() {
+                        cx.dispatch(backcord_core::application::Action::Notice(note));
+                    }
+                    return Task::batch([task, self.settle()]);
+                }
                 _ => {}
             }
             return Task::none();

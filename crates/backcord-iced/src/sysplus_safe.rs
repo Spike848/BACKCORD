@@ -322,6 +322,21 @@ pub fn shows_banner(ctx: crate::ctx::Ctx<'_>) -> bool {
     ctx.sysplus.safe || ctx.sysplus.culprit.is_some()
 }
 
+/// What Exit Safe Mode, which restarts, says; also in a call.
+pub fn exit_label(state: &backcord_core::application::AppState) -> &'static str {
+    crate::updates::restart_label(state, "Exit Safe Mode", "Leave the call and exit Safe Mode")
+}
+
+/// What Find the culprit says: in Safe Mode it restarts too.
+pub fn find_label(state: &backcord_core::application::AppState, safe: bool) -> &'static str {
+    let find = "Find the culprit";
+    if safe {
+        crate::updates::restart_label(state, find, "Leave the call and find the culprit")
+    } else {
+        find
+    }
+}
+
 /// The line over the conversation: Safe Mode's, with its way out and the
 /// culprit finder, or the finder's question, and what it found.
 pub fn banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
@@ -343,8 +358,8 @@ pub fn banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 Vec::new()
             } else {
                 vec![
-                    button("Find the culprit", Kind::Plain, Event::FindCulprit),
-                    button("Exit Safe Mode", Kind::Primary, Event::ExitSafe),
+                    button(find_label(ctx.state, true), Kind::Plain, Event::FindCulprit),
+                    button(exit_label(ctx.state), Kind::Primary, Event::ExitSafe),
                 ]
             },
         )
@@ -373,7 +388,11 @@ pub fn banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
                 vec![
                     button("Yes, it still happens", Kind::Primary, Event::Answer(true)),
                     button("No, it's gone", Kind::Primary, Event::Answer(false)),
-                    button("Restart BACKCORD", Kind::Plain, Event::Restart),
+                    button(
+                        crate::updates::restart_backcord(ctx.state),
+                        Kind::Plain,
+                        Event::Restart,
+                    ),
                     button("Cancel", Kind::Ghost, Event::Cancel),
                 ],
             )

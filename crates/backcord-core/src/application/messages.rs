@@ -429,10 +429,8 @@ impl Application {
             .map(|(_, extension)| extension.to_ascii_lowercase())
             .filter(|extension| ["png", "jpg", "jpeg", "gif", "webp"].contains(&extension.as_str()))
             .unwrap_or_else(|| "png".into());
-        let path = std::env::temp_dir().join(format!(
-            "backcord-picture-{}.{extension}",
-            crate::clock::now_ms()
-        ));
+        // Named as the cropper's, so it's removed once read.
+        let path = chat::cut_path("message", &extension);
         self.fast_picture = Some((kind, path.clone(), false));
         self.save_attachment(item, index, path)
     }

@@ -42,7 +42,8 @@ fn an_avatar_lost_in_a_switch_is_asked_for_again() {
 }
 
 /// A chat window shares the main window's login: it neither switches it nor
-/// keeps it, and signs nothing out when Discord refuses it.
+/// keeps it, doesn't sign it out, and signs nothing out when Discord
+/// refuses it.
 #[test]
 #[cfg(feature = "discord")]
 fn a_chat_window_leaves_the_login_to_the_main_window() {
@@ -70,6 +71,17 @@ fn a_chat_window_leaves_the_login_to_the_main_window() {
         assert_eq!(
             app.state.notice.as_deref(),
             Some("Switch accounts in BACKCORD's main window.")
+        );
+    }
+    // Log Out here signed out every window and deleted what's kept.
+    for out in [Action::Logout, Action::LogoutKeeping, Action::UnlinkDiscord] {
+        app.state.notice = None;
+        app.state.account_name = Some("alice".into());
+        assert!(app.dispatch(out).is_empty());
+        assert!(!app.state.busy);
+        assert_eq!(
+            app.state.notice.as_deref(),
+            Some("Sign out in BACKCORD's main window.")
         );
     }
     let refused = app.apply(snapshot(Status::Offline(REFUSED_LOGIN.into())));

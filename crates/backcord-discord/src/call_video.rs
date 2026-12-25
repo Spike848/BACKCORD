@@ -243,6 +243,21 @@ pub(crate) struct Sending {
     pending_captured: Option<std::time::Instant>,
     /// libwebrtc's delay-based detector, on the server's transport feedback.
     delay: Detector,
+    withheld: Withheld,
+}
+
+/// Whether frames were dropped because none could be encrypted, as while the
+/// call's end-to-end encryption is made again: the first to go out after
+/// builds on frames nobody got.
+#[derive(Default)]
+struct Withheld(bool);
+
+impl Withheld {
+    /// Notes a frame that went (`sent`) or was dropped; whether the encoder
+    /// must start anew for it to be of use.
+    fn starts_anew(&mut self, sent: bool, keyframe: bool) -> bool {
+        std::mem::replace(&mut self.0, !sent) && sent && !keyframe
+    }
 }
 
 /// A camera's uplink control, starting at its own bitrate.
@@ -282,6 +297,7 @@ impl Sending {
             pending_timestamp: 0,
             pending_captured: None,
             delay: Detector::default(),
+            withheld: Withheld::default(),
         }
     }
 
@@ -383,7 +399,11 @@ impl Sending {
     /// paced as a stream's ([`schedule`]), and sends those due.
     pub async fn send(&mut self, connection: &mut Connection, frame: Frame) -> Result<()> {
         let encrypting = std::time::Instant::now();
-        let Some(payload) = connection.dave.encrypt(SEND_CODEC, &frame.data) else {
+        let payload = connection.dave.encrypt(SEND_CODEC, &frame.data);
+        if self.withheld.starts_anew(payload.is_some(), frame.keyframe) {
+            self.camera.keyframe.store(true, Ordering::Relaxed);
+        }
+        let Some(payload) = payload else {
             return Ok(());
         };
         let packetizing = std::time::Instant::now();
@@ -1123,6 +1143,21 @@ mod tests {
         assert_eq!(server_keyframe_ms(), Some(5000));
         learn_keyframe_interval(&json!({"keyframe_interval": 0}));
         assert_eq!(server_keyframe_ms(), None, "none again");
+    }
+
+    /// A call's encryption made again drops frames of the camera: the first
+    /// to go out after asks for a keyframe, and no other does.
+    #[test]
+    fn a_camera_starts_anew_once_its_frames_go_out_again() {
+        let mut withheld = Withheld::default();
+        assert!(!withheld.starts_anew(true, true));
+        assert!(!withheld.starts_anew(true, false));
+        assert!(!withheld.starts_anew(false, false));
+        assert!(!withheld.starts_anew(false, false), "none goes out yet");
+        assert!(withheld.starts_anew(true, false));
+        assert!(!withheld.starts_anew(true, false), "asked once");
+        withheld.starts_anew(false, false);
+        assert!(!withheld.starts_anew(true, true), "a keyframe already");
     }
 
     /// This account's camera is announced as Discord's desktop client

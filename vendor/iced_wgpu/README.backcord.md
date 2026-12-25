@@ -53,6 +53,18 @@ Changes, marked `BACKCORD port` in the source:
   layers are presented again. A quad of such a part that shows nothing keeps
   its place. A recording (`src/ghost.rs`) holds the part, and goes on from
   what it showed last.
+- `src/canvas.rs` (new), `draw` and `present` in `src/lib.rs`: a trial, off
+  unless the environment has `BACKCORD_CANVAS=1` as the client starts. A
+  window whose frames only swap pictures or parts (`src/swap.rs`) three times
+  in a row is drawn on a texture of its size that stays, only where they
+  changed (`swap::apply` says where, a shader's own box always), and copied to
+  the screen's, whose textures hold nothing once shown. Drawn as without it: a
+  window drawn anew, a frame that changes over a third of it, one with
+  meshes. The texture takes four bytes a pixel and goes three seconds after
+  the last such frame, or as the window is minimized. Its ground is filled by
+  a shader (`src/shader/ground.wgsl`), as a pass clears all or nothing.
+  `cargo test -p iced_wgpu -- --ignored canvas` compares the pixels with
+  whole frames' on the graphics card.
 - `src/window/compositor.rs` `MEMORY_BLOCK`: the card's memory is asked for
   4 MiB at a time, not 8, so less of it waits half empty. Measured on NVIDIA's
   driver, each byte of the card's a process holds is also a byte of its own

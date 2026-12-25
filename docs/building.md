@@ -156,7 +156,8 @@ dependency in Cargo.toml:
   stretching the letters it has while what holds them grows or shrinks.
 - `deep_filter`: libDF, DeepFilterNet's Rust implementation, from its
   repository at `d375b2d` (crates.io has only its 0.2.5), with the model it
-  builds in, ported from tract 0.21 to tract 0.23.
+  builds in, ported from tract 0.21 to tract 0.23, with that model's networks
+  also written out for AVX2 and FMA, at half of tract's time.
 
 `vendor/x264-src` isn't a patched crate but x264's own C source, unchanged and
 trimmed to what an 8-bit encoder library uses, with a build script in place of

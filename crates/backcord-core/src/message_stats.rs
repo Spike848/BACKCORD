@@ -1,45 +1,33 @@
 //! Message Statistics, in Plugins: how many messages this account sends
 //! each day, from any of its devices, as the gateway tells of them; today,
 //! this week and this month, the days in a row with at least one, and a
-//! daily goal with its own run of days. Kept on this PC in
-//! `message-stats.json`; nothing is sent.
+//! daily goal with its own run of days. Kept on this PC, each account's in a
+//! file of its own ([`crate::account_counts`]); nothing is sent.
 
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
-};
+use std::{collections::BTreeMap, sync::LazyLock};
 
-use backcord_discord::kept_file;
+use backcord_discord::cache::Counts;
 use chrono::{Datelike, Duration, Local, NaiveDate};
 
-static PATH: OnceLock<PathBuf> = OnceLock::new();
-/// What the file keeps: messages by day (`YYYY-MM-DD`), read once.
-static KEPT: Mutex<Option<BTreeMap<String, u32>>> = Mutex::new(None);
+use crate::account_counts::AccountCounts;
 
-/// Keeps Message Statistics in the file at `path`.
-pub fn keep_in(path: PathBuf) {
-    let _ = PATH.set(path);
+/// Messages by day (`YYYY-MM-DD`), for the account signed in.
+static COUNTS: LazyLock<AccountCounts<BTreeMap<String, u32>>> =
+    LazyLock::new(|| AccountCounts::new(Counts::Messages));
+
+/// The account `me` is signed in: its own counts are read.
+pub(crate) fn signed_in(me: &str) {
+    COUNTS.signed_in(me);
 }
 
-fn read() -> BTreeMap<String, u32> {
-    PATH.get()
-        .map(|path| kept_file::read(path))
-        .unwrap_or_default()
+/// Writes what isn't yet on disk, as BACKCORD closes.
+pub(crate) fn flush() {
+    COUNTS.flush();
 }
 
-/// Writes the counts, unless the file is there and couldn't be read.
-fn write(path: &Path, kept: &BTreeMap<String, u32>) {
-    if let Ok(bytes) = serde_json::to_vec(kept)
-        && let Err(error) = kept_file::write(path, bytes)
-    {
-        tracing::warn!(%error, "could not keep Message Statistics");
-    }
-}
-
-fn with<T>(change: impl FnOnce(&mut BTreeMap<String, u32>) -> T) -> T {
-    let mut kept = KEPT.lock().unwrap_or_else(|p| p.into_inner());
-    change(kept.get_or_insert_with(read))
+/// Writes them and lets go of them, as BACKCORD leaves its account.
+pub(crate) fn leave_account() {
+    COUNTS.leave_account();
 }
 
 fn today() -> NaiveDate {
@@ -53,22 +41,15 @@ fn day_key(day: NaiveDate) -> String {
 /// A message this account sent, counted today.
 pub fn sent() {
     let day = day_key(today());
-    with(|kept| {
-        *kept.entry(day).or_default() += 1;
-        if let Some(path) = PATH.get() {
-            write(path, kept);
-        }
+    COUNTS.count(|kept| {
+        let sent = kept.entry(day.clone()).or_default();
+        *sent = sent.saturating_add(1);
     });
 }
 
-/// Forgets every count, in memory and in the file.
+/// Forgets every count of this account, in memory and on disk.
 pub fn clear() {
-    with(BTreeMap::clear);
-    if let Some(path) = PATH.get()
-        && let Err(error) = kept_file::forget(path)
-    {
-        tracing::warn!(%error, "could not delete Message Statistics");
-    }
+    COUNTS.clear();
 }
 
 /// What the statistics show.
@@ -92,7 +73,7 @@ pub struct Summary {
 
 /// The statistics now, with a daily `goal` (0 for none).
 pub fn summary(goal: u32) -> Summary {
-    with(|kept| summarize(kept, today(), goal))
+    COUNTS.shown(|kept| summarize(kept, today(), goal))
 }
 
 fn summarize(kept: &BTreeMap<String, u32>, today: NaiveDate, goal: u32) -> Summary {
@@ -142,28 +123,6 @@ fn summarize(kept: &BTreeMap<String, u32>, today: NaiveDate, goal: u32) -> Summa
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Counts that couldn't be read, or don't read as counts, aren't lost to
-    /// the next message.
-    #[test]
-    fn counts_that_wont_read_are_not_written_over() {
-        let folder = tempfile::tempdir().unwrap();
-        let file = folder.path().join("message-stats.json");
-        let today = BTreeMap::from([("2026-12-09".to_owned(), 1)]);
-        // A folder in the file's place is an error, not no file.
-        std::fs::create_dir(&file).unwrap();
-        assert!(kept_file::read::<BTreeMap<String, u32>>(&file).is_empty());
-        std::fs::remove_dir(&file).unwrap();
-        std::fs::write(&file, b"{\"2026-12").unwrap();
-        write(&file, &today);
-        assert_eq!(std::fs::read(&file).unwrap(), b"{\"2026-12");
-
-        assert!(kept_file::read::<BTreeMap<String, u32>>(&file).is_empty());
-        let aside = std::fs::read(file.with_extension("json.broken")).unwrap();
-        assert_eq!(aside, b"{\"2026-12");
-        write(&file, &today);
-        assert_eq!(kept_file::read::<BTreeMap<String, u32>>(&file), today);
-    }
 
     #[test]
     fn sums_the_week_the_month_and_the_runs() {

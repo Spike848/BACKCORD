@@ -220,7 +220,11 @@ impl<'a> Page<'a> {
         let make = offered.then(|| {
             action(
                 theme,
-                backcord_iced_kit::i18n::tr("Make Portable and Restart"),
+                backcord_iced_kit::i18n::tr(crate::updates::restart_label(
+                    self.cx.state,
+                    "Make Portable and Restart",
+                    "Leave the call, make portable and restart",
+                )),
                 Kind::Plain,
                 Some(Message::Settings(Event::Pref(Pref::MakePortable))),
             )
@@ -415,7 +419,7 @@ impl<'a> Page<'a> {
         let ink = crate::theme::rgb(theme.text);
         let restart = action(
             theme,
-            backcord_iced_kit::i18n::tr("Restart BACKCORD"),
+            backcord_iced_kit::i18n::tr(crate::updates::restart_backcord(self.cx.state)),
             Kind::Plain,
             Some(Message::Settings(Event::Restart)),
         )

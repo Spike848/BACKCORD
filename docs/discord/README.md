@@ -89,7 +89,10 @@ BACKCORD follows the rules Discord documents for every client:
   time), or three minutes without the connection. After op 9 it waits a random one to five
   seconds first, or longer when sessions keep ending. Opening a connection,
   Discord's HELLO and each send give up after 10 seconds, so a dead connection
-  fails rather than hangs. BACKCORD drops a connection without a close frame,
+  fails rather than hangs. A host's addresses are tried 250 ms apart, IPv6 and
+  IPv4 in turn, and the first to answer is used (`net::connect_any`, for voice
+  too), so an address that says nothing, as on a network whose IPv6 leads
+  nowhere, doesn't use up those 10 seconds. BACKCORD drops a connection without a close frame,
   because a close with 1000 or 1001 ends the session.
 - **The network.** The system tells BACKCORD as the network changes and as the
   computer wakes (`network.rs`: on Windows `NotifyUnicastIpAddressChange`,
@@ -106,7 +109,8 @@ BACKCORD follows the rules Discord documents for every client:
   does too (`Action::RetrySync`); never past the hourly IDENTIFY limit, nor
   sooner than asked after op 9. With no network at all, a lost session waits
   up to three minutes for one, and its resume attempts don't count; a change
-  of network has the next go at once. A new session costs an IDENTIFY of the
+  of network has the next go at once, and one already under way 2 seconds to
+  finish (`OLD_NETWORK`) before another goes on the new network. A new session costs an IDENTIFY of the
   hour's ten, which a train's tunnels used up. A lost connection is said only
   once it's lasted 3 seconds, and calls stay as they are meanwhile
   (`Session::run`, `Publisher::offline`). A change of network before READY
@@ -121,7 +125,9 @@ BACKCORD follows the rules Discord documents for every client:
 - **Gateway send limit.** A connection may send 120 commands a minute and is
   closed with 4008 past that. BACKCORD holds commands back at 110, so heartbeats
   always fit. The connection runs in a task of its own, so heartbeats go on
-  time while commands wait.
+  time while commands wait. What nobody waits for (op 30, one for each partial
+  server at a start) leaves 30 of the 110 free (`Command::Later`), so a call
+  joined or a server opened meanwhile goes at once.
 - **Backoff.** Reconnects back off from 2 to 60 seconds, and start over only
   once a session has stayed up for a minute. Each wait is a random 50% to 100%
   of the step, so clients cut off together don't return together. BACKCORD sends
@@ -172,6 +178,16 @@ BACKCORD follows the rules Discord documents for every client:
   download that gets nothing from Discord for 20 seconds gives up, so a
   connection lost to a network change or sleep doesn't hold the queue; while
   requests wait, an HTTP/2 ping that goes unanswered closes that connection.
+  A file being saved, or a GIF being kept, whose connection breaks goes on
+  from the bytes it has, up to four times in a row after 1, 2, 4 and 8 seconds
+  (`Api::fill`: `Range` with `If-Range`, so a file that changed meanwhile
+  comes whole again); a refusal isn't asked again. A GET to Discord's API whose
+  connection breaks before any answer goes once more, within the rate limits;
+  nothing else does, as Discord may have done it already. A GET that Discord
+  doesn't begin to answer within 30 seconds gives up (`SILENCE`); a slow
+  answer that began doesn't, nor does anything but a GET. A preview or picture
+  that breaks off goes on from its bytes once, after a second, before its own
+  tries start it over.
 
 ## Why not an existing bridge
 
@@ -818,7 +834,7 @@ everything. This account's roles in a partial server come from its member in
 
 A partial server with `unable_to_sync_deletes` doesn't say what was deleted.
 BACKCORD waits up to two seconds, as Discord asks, and sends op 30 with the
-Murmur3 hash of each list's ids. Discord answers with DELETED_ENTITY_IDS,
+Murmur3 hash of each list's ids, the server on screen first. Discord answers with DELETED_ENTITY_IDS,
 listing the ids that exist for each list whose hash didn't match, and the rest
 go. If READY sends a partial server that BACKCORD doesn't have, which only a
 cache that doesn't match its versions would cause, the session ends and the

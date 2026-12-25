@@ -154,7 +154,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Citazione come immagine** | Il menu di un messaggio offre Citazione come immagine: un'immagine con avatar, nome e testo, pronta da inviare nella casella di scrittura. |
 | **Mostra link nascosti** | Accanto a un link mascherato, il cui testo nasconde l'indirizzo, compare il sito a cui porta davvero: così vedi subito un link che dice un sito e ne apre un altro. |
 | **Narratore vocale** | Una voce dice chi entra e chi esce dal tuo canale vocale: Roberto di Loquendo, o una voce di Windows. |
-| **Statistiche vocali** | Conta quanto tempo passi in vocale, per canale e per giorno, solo su questo PC. |
+| **Statistiche vocali** | Conta quanto tempo passi in vocale, per canale e per giorno, solo su questo PC e per ogni account a parte. |
 | **Caricamento esterno** | Il + nel composer offre Carica sul servizio scelto: il file va lì e il link finisce nel messaggio. |
 | **Visualizza icone** | Avatar e banner nei profili si aprono grandi con un clic, e i menu di persone e server hanno Visualizza avatar e Visualizza icona. |
 | **Protezione stream** | Mentre sei in diretta nasconde i messaggi sul tuo schermo finché non ne mostri uno, nasconde email e telefono, mostra sessioni, account collegati e link d'invito come puntini (Copia funziona) e trattiene avvisi e suoni dei messaggi; le chiamate squillano comunque. |
@@ -829,7 +829,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Backy Send Trail** | Registra ogni messaggio che invii, inoltri compresi, con cronologia filtrabile ed Elimina selezionati per cancellarne quanti vuoi; un orologio accanto a Posta in arrivo mostra gli strumenti in corso. Spento di default. |
 | **Stalking** | Avvisi e registri locali su stato, dispositivi, attività, vocale e messaggi delle persone che scegli, anche da Stalk nel loro menu. Solo per un uso autorizzato e responsabile: mai per stalking, molestie, doxxing o profilazione non autorizzata. Spento di default. |
 | **Tempo di caricamento messaggi** | Accanto al nome del canale, quanto ci hanno messo ad arrivare i messaggi quando l'hai aperto: quelli salvati su questo PC, poi quelli di Discord. |
-| **Statistiche messaggi** | Conta i messaggi che invii ogni giorno, da qualsiasi tuo dispositivo: oggi, questa settimana e questo mese, il giorno migliore, i giorni di fila e un tuo obiettivo giornaliero. |
+| **Statistiche messaggi** | Conta i messaggi che invii ogni giorno, da qualsiasi tuo dispositivo: oggi, questa settimana e questo mese, il giorno migliore, i giorni di fila e un tuo obiettivo giornaliero. Ogni account ha i suoi. |
 | **Benessere** | Un pannello privato nelle sue impostazioni: quanto BACKCORD è rimasto aperto e in primo piano oggi, i messaggi inviati e le pause, con un promemoria per farne una. |
 | **Controllo remoto OBS** | Avvia e ferma la registrazione e la diretta di OBS Studio, o ne cambia la scena, dalle sue impostazioni, tramite il server WebSocket di OBS su questo PC (OBS 28 o successivo). |
 | **Socket** | Invia messaggi alla chat aperta da altri programmi su questo PC: un socket TCP solo su 127.0.0.1, che li accetta dopo il tuo token segreto. |

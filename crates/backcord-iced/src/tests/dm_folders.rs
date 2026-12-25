@@ -149,6 +149,18 @@ fn a_folders_name_is_kept_by_going_elsewhere_and_let_go_by_escape() {
     assert_eq!(name(&app), "Scuola");
     let _ = app.update(Message::Rail(crate::rail::Event::Home));
 
+    // Gone by the keys, a link or a notification, not a click on a list.
+    app.sidebar.renaming = Some((id.clone(), "Lavoro".into()));
+    app.client
+        .dispatch(backcord_core::application::Action::Navigate(
+            backcord_core::application::Navigation::Favorites,
+        ));
+    let _ = app.sync();
+    assert_eq!(app.sidebar.renaming, None);
+    assert_eq!(name(&app), "Lavoro");
+    app.sidebar.renaming = Some((id.clone(), "Scuola".into()));
+    let _ = app.update(Message::Rail(crate::rail::Event::Home));
+
     // The field's own Escape, then one no field took.
     app.sidebar.renaming = Some((id.clone(), "x".into()));
     let _ = app.update(Message::Side(Event::FolderNameLeft));

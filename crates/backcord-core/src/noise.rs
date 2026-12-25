@@ -175,7 +175,7 @@ mod denoise {
     const _: () = assert!(BLOCK == nnnoiseless::DenoiseState::FRAME_SIZE);
     /// Blocks the denoiser takes at once: a call's 20 ms frame. DeepFilterNet
     /// runs its networks once for both, which took its time per 10 ms from
-    /// 188 us to 143 us. A call sends only whole frames, so the first block
+    /// 188 us to 143 us when tract ran them. A call sends only whole frames, so the first block
     /// waited for the second anyway.
     pub(crate) const PAIR: usize = 2;
 
@@ -269,7 +269,7 @@ mod denoise {
     }
 
     impl Denoiser {
-        /// DeepFilterNet takes about 60 ms to load, unless another runs
+        /// DeepFilterNet takes about 30 ms to load, unless another runs
         /// already ([`Loaded`]). If it doesn't, RNNoise stands in.
         pub(crate) fn new(suppressor: Suppressor, limit: f32) -> Self {
             let network = match suppressor {
@@ -455,7 +455,9 @@ mod denoise {
     }
 
     /// DeepFilterNet's weights, read once for the microphone and every voice
-    /// whose noise is taken out: most of its 39 MiB, and all its 60 ms.
+    /// whose noise is taken out: 8 MiB, and all of its 30 ms to load. They
+    /// run as written out for them (`df::dfn3`) where the processor can,
+    /// which takes half of tract's time.
     /// Each has a state of its own on them, so what one hears never touches
     /// another. They go with the last one running.
     pub(super) struct Loaded(Mutex<Weak<Networks>>);
@@ -468,7 +470,8 @@ mod denoise {
         pub(super) fn denoiser(&self) -> anyhow::Result<DfTract> {
             let settings = RuntimeParams::default()
                 .with_thresholds(-15.0, GAINS_UP_TO, GAINS_UP_TO)
-                .with_frames(PAIR);
+                .with_frames(PAIR)
+                .with_written_out();
             // Held while they're read: a second one asking meanwhile waits
             // for these rather than reading its own.
             let mut loaded = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -645,6 +648,82 @@ mod tests {
         let error: f32 = one.iter().zip(&pairs).map(|(a, b)| (a - b).powi(2)).sum();
         let below = 10.0 * (signal / error).log10();
         assert!(below > 100.0, "pairs differ {below} dB below the signal");
+    }
+
+    /// The networks written out put out what tract's do, far within one
+    /// 16-bit step, and hear as much speech in it: over a voice, clipped at
+    /// its loudest, over noise and over silence, and with the decoders left
+    /// out for a while, as in a pause.
+    #[test]
+    fn deep_filter_net_written_out_sounds_as_tract_runs_it() {
+        const PAIRS: usize = 500;
+        let settings = df::tract::RuntimeParams::default()
+            .with_thresholds(-15.0, 35.0, 35.0)
+            .with_atten_lim(30.0)
+            .with_frames(PAIR);
+        let mut by_tract =
+            df::tract::DfTract::new(df::tract::DfParams::default(), &settings).unwrap();
+        assert!(!by_tract.networks().written_out());
+        let mut written_out = denoise::Loaded::new().denoiser().unwrap();
+        #[cfg(target_arch = "x86_64")]
+        assert_eq!(
+            written_out.networks().written_out(),
+            is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")
+        );
+        written_out.set_atten_lim(30.0);
+        let (mut seed, mut phase) = (5u32, 0.0f32);
+        let (mut worst, mut worst_snr) = (0.0f32, 0.0f32);
+        for pair in 0..PAIRS {
+            let noisy: Vec<f32> = (0..PAIR * BLOCK)
+                .map(|index| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let noise = (seed >> 16) as f32 / 32768.0 - 1.0;
+                    let at = (pair * PAIR * BLOCK + index) as f32 / 48_000.0;
+                    phase += (130.0 + 40.0 * (at * 2.1).sin()) / 48_000.0;
+                    let voice: f32 = (1..20u8)
+                        .map(|harmonic| {
+                            let harmonic = f32::from(harmonic);
+                            (std::f32::consts::TAU * phase * harmonic).sin() / harmonic
+                        })
+                        .sum();
+                    let syllable = (at * 25.0).sin().max(0.0);
+                    match pair / 50 % 5 {
+                        0 => 0.2 * voice * syllable + 0.004 * noise,
+                        1 => 0.01 * noise,
+                        2 => (2.0 * voice * syllable + 0.05 * noise).clamp(-1.0, 1.0),
+                        3 => 0.0,
+                        _ => 0.03 * voice * syllable + 0.02 * noise,
+                    }
+                })
+                .collect();
+            let run = |network: &mut df::tract::DfTract| {
+                network.min_db_thresh = if (300..320).contains(&pair) {
+                    f32::INFINITY
+                } else {
+                    f32::NEG_INFINITY
+                };
+                let (mut clean, mut snr) = (vec![0.0; PAIR * BLOCK], [0.0; PAIR]);
+                network
+                    .process_frames(
+                        ndarray::ArrayView2::from_shape((1, PAIR * BLOCK), &noisy).unwrap(),
+                        ndarray::ArrayViewMut2::from_shape((1, PAIR * BLOCK), &mut clean).unwrap(),
+                        &mut snr,
+                    )
+                    .unwrap();
+                (clean, snr)
+            };
+            let ((clean, snr), (expected, expected_snr)) =
+                (run(&mut written_out), run(&mut by_tract));
+            for (sample, expected) in clean.iter().zip(&expected) {
+                worst = worst.max((sample - expected).abs() * 32768.0);
+            }
+            for (snr, expected) in snr.iter().zip(&expected_snr) {
+                worst_snr = worst_snr.max((snr - expected).abs());
+            }
+        }
+        eprintln!("{worst} of a 16-bit step apart, {worst_snr} dB");
+        assert!(worst < 0.5, "{worst} of a 16-bit step apart");
+        assert!(worst_snr < 0.01, "{worst_snr} dB apart");
     }
 
     /// The microphone and the voices run on the same weights, read once,

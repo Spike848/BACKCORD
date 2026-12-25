@@ -159,16 +159,12 @@ impl Popovers {
                     && let (Some(room), Some(topic)) =
                         (state.selected.clone(), state.topic.as_ref())
                 {
-                    let mut body = markdown::parse_among(
-                        &topic.body,
-                        &topic.mentions,
-                        &topic.emoji,
-                        rgb(cx.theme.mention),
-                        "topic",
-                        |_| true,
-                    );
-                    markdown::with_emoji(&mut body, &topic.emoji);
-                    self.topic = Some(TopicShown { room, under, body });
+                    self.topic = Some(TopicShown {
+                        room,
+                        under,
+                        body: topic_body(topic, cx.theme.mention),
+                        of: topic.clone(),
+                    });
                 }
             }
             Event::Close => self.close(cx),
@@ -395,11 +391,27 @@ pub(crate) fn people_open(state: &AppState) -> bool {
 }
 
 /// The topic in full, while it shows: whose, where its line was, and its
-/// Markdown with its line breaks, laid out once as it opens.
+/// Markdown with its line breaks, laid out as it opens and again when it
+/// changes.
 struct TopicShown {
     room: String,
     under: iced::Rectangle,
     body: Body,
+    /// The topic laid out.
+    of: std::sync::Arc<backcord_core::chat::Topic>,
+}
+
+fn topic_body(topic: &backcord_core::chat::Topic, mention: iced::Color) -> Body {
+    let mut body = markdown::parse_among(
+        &topic.body,
+        &topic.mentions,
+        &topic.emoji,
+        rgb(mention),
+        "topic",
+        |_| true,
+    );
+    markdown::with_emoji(&mut body, &topic.emoji);
+    body
 }
 
 /// A thread as its list shows it: an active one with its newest message,
@@ -535,6 +547,13 @@ pub fn popovers_sync(app: &mut App) {
         state.selected.as_deref() != Some(topic.room.as_str()) || state.topic.is_none()
     }) {
         app.popovers.topic = None;
+    }
+    // Changed while it's read, it reads as the channel's line does.
+    if let (Some(shown), Some(topic)) = (&mut app.popovers.topic, &state.topic)
+        && shown.of != *topic
+    {
+        shown.body = topic_body(topic, app.theme.mention);
+        shown.of = topic.clone();
     }
 }
 

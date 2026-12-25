@@ -67,12 +67,26 @@ pub struct Lyrics {
     pub sent: BTreeSet<String>,
 }
 
-/// Keeps the status to give back, for the next start, or lets it go.
-fn keep_before(app: &mut App) {
-    let lyrics = &app.mq5.lyrics;
-    let text = lyrics.before.as_ref().map(|before| {
-        serde_json::json!({
-            "account": lyrics.account,
+/// The statuses kept to give back, each with its account: an account
+/// switched away from while a line showed gets its own once it's back.
+fn kept_all(app: &App) -> Vec<serde_json::Value> {
+    let text = app.layout.prefs.mq5_text.get(BEFORE);
+    match text.and_then(|text| serde_json::from_str(text).ok()) {
+        Some(serde_json::Value::Array(kept)) => kept,
+        // One alone, as it was kept before.
+        Some(kept @ serde_json::Value::Object(_)) => vec![kept],
+        _ => Vec::new(),
+    }
+}
+
+/// Keeps the status `account` is to be given back, for the next start or
+/// the next time it's linked, or lets it go.
+fn keep_before(app: &mut App, account: Option<&str>, before: Option<&Option<CustomStatus>>) {
+    let mut kept = kept_all(app);
+    kept.retain(|kept| kept["account"].as_str() != account);
+    if let Some(before) = before {
+        kept.push(serde_json::json!({
+            "account": account,
             "status": before.as_ref().map(|status| serde_json::json!({
                 "text": status.text,
                 "emoji": status.emoji,
@@ -80,13 +94,14 @@ fn keep_before(app: &mut App) {
                 "animated": status.emoji_animated,
                 "until": status.expires_at_ms,
             })),
-        })
-        .to_string()
-    });
+        }));
+    }
     let texts = &mut app.layout.prefs.mq5_text;
-    let changed = match text {
-        Some(text) => texts.insert(BEFORE.to_owned(), text.clone()) != Some(text),
-        None => texts.remove(BEFORE).is_some(),
+    let changed = if kept.is_empty() {
+        texts.remove(BEFORE).is_some()
+    } else {
+        let text = serde_json::Value::Array(kept).to_string();
+        texts.insert(BEFORE.to_owned(), text.clone()) != Some(text)
     };
     if changed {
         plugins::keep_text(app.client.root(), &app.layout.prefs);
@@ -95,12 +110,14 @@ fn keep_before(app: &mut App) {
 
 /// The status kept to give back, if it's the linked account's.
 fn kept_before(app: &App) -> Option<Option<CustomStatus>> {
-    let text = app.layout.prefs.mq5_text.get(BEFORE)?;
-    let kept: serde_json::Value = serde_json::from_str(text).ok()?;
     let state = app.client.state();
-    if !state.discord_online || state.discord_user.as_deref() != Some(kept["account"].as_str()?) {
+    if !state.discord_online || !app.layout.prefs.mq5_text.contains_key(BEFORE) {
         return None;
     }
+    let account = state.discord_user.as_deref()?;
+    let kept = kept_all(app)
+        .into_iter()
+        .find(|kept| kept["account"].as_str() == Some(account))?;
     let status = &kept["status"];
     let word = |key: &str| status[key].as_str().map(str::to_owned);
     Some(status.is_object().then(|| CustomStatus {
@@ -128,11 +145,12 @@ fn resume(app: &mut App) {
         .as_ref()
         .filter(|status| status.emoji.is_none() && status.text.starts_with(mark))
         .map(|status| status.text.clone());
+    let account = state.discord_user.clone();
     if line.is_none() && state.custom_status.is_some() {
-        keep_before(app);
+        keep_before(app, account.as_deref(), None);
         return;
     }
-    app.mq5.lyrics.account = state.discord_user.clone();
+    app.mq5.lyrics.account = account;
     app.mq5.lyrics.before = Some(before);
     app.mq5.lyrics.sent.extend(line);
 }
@@ -182,23 +200,39 @@ fn say(app: &mut App, said: String) {
     }
 }
 
-/// Nothing to follow any more: the status goes back to what it was.
+/// Whether `now` was set by hand since the last line, so it's the status to
+/// keep.
+fn set_by_hand(lyrics: &Lyrics, now: Option<&CustomStatus>) -> bool {
+    now.is_some_and(|now| {
+        (now.emoji.is_some() || !lyrics.sent.contains(&now.text))
+            && lyrics
+                .before
+                .as_ref()
+                .is_some_and(|before| before.as_ref() != Some(now))
+    })
+}
+
+/// Nothing to follow any more: the status goes back to what it was, unless
+/// another was set by hand meanwhile.
 pub fn stop(app: &mut App) {
     let lyrics = std::mem::take(&mut app.mq5.lyrics);
     if lyrics.song.is_some() {
         say(app, String::new());
     }
-    if lyrics.before.is_some() {
-        keep_before(app);
-    }
-    // Another account since: its status isn't the one to give back.
-    let Some(before) = lyrics
-        .before
-        .filter(|_| lyrics.account == app.client.state().discord_user)
-    else {
+    // Another account since: its status isn't the one to give back, and the
+    // first one's stays kept until it's linked again; so it does offline,
+    // where giving it back would be lost.
+    let state = app.client.state();
+    if lyrics.before.is_none() || lyrics.account != state.discord_user || !state.discord_online {
         return;
-    };
-    app.client.dispatch(Action::RestoreStatus(before));
+    }
+    keep_before(app, lyrics.account.as_deref(), None);
+    if set_by_hand(&lyrics, app.client.state().custom_status.as_ref()) {
+        return;
+    }
+    if let Some(before) = lyrics.before {
+        app.client.dispatch(Action::RestoreStatus(before));
+    }
 }
 
 /// After each change: turned off while following, it stops.
@@ -215,6 +249,19 @@ pub fn tick(app: &mut App, now_ms: u64) -> Task<Message> {
     if !crate::mq5::on(&app.layout.prefs, Mq5::LyricStatus) {
         stop(app);
         return Task::none();
+    }
+    // Nothing reaches Discord now: a status given back would be lost, and the
+    // line would stay.
+    if !app.client.state().discord_online {
+        return Task::none();
+    }
+    // Switched to another account: what it's to be given back is its own, and
+    // the first one's stays kept.
+    let other = app.mq5.lyrics.account != app.client.state().discord_user;
+    if other && app.mq5.lyrics.before.is_some() {
+        let lyrics = &mut app.mq5.lyrics;
+        (lyrics.before, lyrics.account, lyrics.shown) = (None, None, None);
+        lyrics.sent.clear();
     }
     resume(app);
     let Some(song) = song(&app.client.state().discord_activities).filter(|song| now_ms < song.end)
@@ -265,21 +312,16 @@ pub fn tick(app: &mut App, now_ms: u64) -> Task<Message> {
     let state = app.client.state();
     let lyrics = &mut app.mq5.lyrics;
     // Set by hand since the last line: that's the one to give back now.
-    let by_hand = state.custom_status.as_ref().is_some_and(|now| {
-        (now.emoji.is_some() || !lyrics.sent.contains(&now.text))
-            && lyrics
-                .before
-                .as_ref()
-                .is_some_and(|before| before.as_ref() != Some(now))
-    });
-    if lyrics.before.is_none() || lyrics.account != state.discord_user || by_hand {
+    let by_hand = set_by_hand(lyrics, state.custom_status.as_ref());
+    if lyrics.before.is_none() || by_hand {
         lyrics.account = state.discord_user.clone();
         lyrics.before = Some(state.custom_status.clone());
         lyrics.sent.clear();
     }
     lyrics.sent.insert(status.clone());
     lyrics.shown = Some(status.clone());
-    keep_before(app);
+    let (account, before) = (lyrics.account.clone(), lyrics.before.clone());
+    keep_before(app, account.as_deref(), before.as_ref());
     app.client.dispatch(Action::CycleStatus(status));
     Task::none()
 }
@@ -303,5 +345,33 @@ pub fn came(app: &mut App, key: &str, came: Result<Vec<Line>, String>) {
         let kept = (app.mq5.lyrics.song.take(), app.mq5.lyrics.lines.take());
         stop(app);
         (app.mq5.lyrics.song, app.mq5.lyrics.lines) = kept;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A status set by hand after the song's last line isn't written over as
+    /// the song ends.
+    #[test]
+    fn a_status_set_by_hand_is_told_from_a_line() {
+        let status = |text: &str| CustomStatus {
+            text: text.into(),
+            ..CustomStatus::default()
+        };
+        let lyrics = Lyrics {
+            before: Some(Some(status("mine"))),
+            sent: BTreeSet::from(["♪ la".to_owned()]),
+            ..Lyrics::default()
+        };
+        assert!(!set_by_hand(&lyrics, Some(&status("♪ la"))), "a line");
+        assert!(
+            !set_by_hand(&lyrics, Some(&status("mine"))),
+            "not yet a line"
+        );
+        assert!(!set_by_hand(&lyrics, None));
+        assert!(set_by_hand(&lyrics, Some(&status("busy"))));
+        assert!(!set_by_hand(&Lyrics::default(), Some(&status("busy"))));
     }
 }

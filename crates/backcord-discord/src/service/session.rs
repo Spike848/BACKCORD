@@ -24,7 +24,7 @@ use super::{
     server,
     stream_openings::StreamOpenings,
     tracker::Tracker,
-    voice_join::VoiceJoin,
+    voice_join::{Said, Voice, VoiceJoin},
 };
 use crate::{
     api::Api,
@@ -368,21 +368,24 @@ fn refuse(request: Request, shared: &mut Shared) {
             shared.viewing = channel.clone().map(|channel| (guild.clone(), channel));
             shared.lists.view_offline(&shared.snapshots, guild, channel);
         }
-        // Discord is told now, and the next READY says it.
+        // Unread in what's kept too. Discord is told now, or once the next
+        // session connects.
         Request::MarkUnread {
             channel,
             last,
             mentions,
-            sync: true,
+            sync,
         } => {
+            if let Some(kept) = shared.kept.as_mut() {
+                kept.unreads.mark_unread(&channel, last, mentions);
+            }
             shared.unsent_reads.forget(&channel);
-            let api = shared.api.clone();
-            tokio::spawn(async move {
-                let last = last.to_string();
-                if let Err(error) = api.ack_manual(&channel, &last, mentions).await {
-                    tracing::warn!(%error, "could not mark a Discord channel unread");
-                }
-            });
+            if sync {
+                let account = shared.snapshots.borrow().user_id.clone();
+                let (api, unsent) = (shared.api.clone(), shared.unsent_reads.clone());
+                unsent.hold_unread(&account.unwrap_or_default(), &channel, last, mentions);
+                tokio::spawn(async move { unsent.send_unread(&api, &channel).await });
+            }
         }
         // Read in what's kept, which the next session starts from; it tells
         // Discord too, if Discord can't be told now.
@@ -528,6 +531,7 @@ async fn connected_session(
         tracker,
         shared,
         join: VoiceJoin::new(),
+        said: Said::default(),
         streams: StreamOpenings::new(),
         searches: MemberSearches::default(),
         previews: mpsc::unbounded_channel(),
@@ -599,6 +603,8 @@ struct Session<'a> {
     shared: &'a mut Shared,
     publisher: Publisher,
     join: VoiceJoin,
+    /// What of this account's voice is said again once resumed.
+    said: Said,
     streams: StreamOpenings,
     searches: MemberSearches,
     acks: ReadAcks,
@@ -675,7 +681,12 @@ impl Session<'_> {
     /// Asks which of each unsynced server's channels, roles, emoji and
     /// stickers exist; DELETED_ENTITY_IDS answers.
     async fn sync_deletes(&mut self) -> Result<()> {
-        for guild in std::mem::take(&mut self.unsynced) {
+        let mut unsynced = std::mem::take(&mut self.unsynced);
+        // The server on screen first: with many, the last wait a minute.
+        if let Some((shown, _)) = &self.shared.viewing {
+            unsynced.sort_by_key(|guild| guild != shown);
+        }
+        for guild in unsynced {
             let hashes = self
                 .tracker
                 .servers
@@ -878,6 +889,13 @@ impl Session<'_> {
                 let sent = gateway
                     .update_voice_state(server(&guild), Some(&channel), true, false, false)
                     .await;
+                self.said.voice(Voice {
+                    guild: guild.clone(),
+                    channel: Some(channel.clone()),
+                    mute: true,
+                    deaf: false,
+                    video: false,
+                });
                 self.join.start(guild, channel, reply);
                 sent
             }
@@ -887,6 +905,13 @@ impl Session<'_> {
                 if !self.join.leave(&guild) && !self.tracker.in_voice_here(&guild) {
                     return Ok(());
                 }
+                self.said.voice(Voice {
+                    guild: guild.clone(),
+                    channel: None,
+                    mute: false,
+                    deaf: false,
+                    video: false,
+                });
                 gateway
                     .update_voice_state(server(&guild), None, false, false, false)
                     .await
@@ -900,6 +925,13 @@ impl Session<'_> {
             } => {
                 let (mute, deaf) = crate::client::shown_voice(mute, deaf);
                 let video = crate::client::shown_video(video);
+                self.said.voice(Voice {
+                    guild: guild.clone(),
+                    channel: Some(channel.clone()),
+                    mute,
+                    deaf,
+                    video,
+                });
                 gateway
                     .update_voice_state(server(&guild), Some(&channel), mute, deaf, video)
                     .await
@@ -999,13 +1031,10 @@ impl Session<'_> {
                 self.acks.forget(&channel);
                 self.shared.unsent_reads.forget(&channel);
                 if sync {
+                    let unsent = self.shared.unsent_reads.clone();
+                    unsent.hold_unread(&self.tracker.me, &channel, last, mentions);
                     let api = self.shared.api.clone();
-                    tokio::spawn(async move {
-                        let last = last.to_string();
-                        if let Err(error) = api.ack_manual(&channel, &last, mentions).await {
-                            tracing::warn!(%error, "could not mark a Discord channel unread");
-                        }
-                    });
+                    tokio::spawn(async move { unsent.send_unread(&api, &channel).await });
                 }
                 Ok(())
             }
@@ -1014,6 +1043,7 @@ impl Session<'_> {
                 channel,
                 reply,
             } => {
+                self.said.stream(None);
                 self.streams
                     .go_live(gateway, &self.tracker, guild, channel, reply)
                     .await
@@ -1023,7 +1053,14 @@ impl Session<'_> {
                     .watch(gateway, &self.tracker, stream_key, reply)
                     .await
             }
-            Request::EndStream { stream_key } => self.streams.end(gateway, &stream_key).await,
+            Request::EndStream { stream_key } => {
+                let own = crate::stream::parse(&stream_key)
+                    .is_some_and(|(.., user)| user == self.tracker.me);
+                if own {
+                    self.said.stream(Some(&stream_key));
+                }
+                self.streams.end(gateway, &stream_key).await
+            }
             Request::PauseStream { stream_key, paused } => {
                 gateway.pause_stream(&stream_key, paused).await
             }
@@ -1252,6 +1289,28 @@ impl Session<'_> {
         });
     }
 
+    /// Says again what of this account's voice was lost with the connection
+    /// that died, the session resumed: see [`Said`].
+    async fn voice_again(&mut self) -> Result<()> {
+        if let Some(voice) = self.said.voice_missed(&self.tracker, self.join.waiting()) {
+            tracing::info!("telling Discord again of this account's voice");
+            self.gateway
+                .update_voice_state(
+                    server(&voice.guild),
+                    voice.channel.as_deref(),
+                    voice.mute,
+                    voice.deaf,
+                    voice.video,
+                )
+                .await?;
+        }
+        if let Some(key) = self.said.stream_missed(&self.tracker) {
+            tracing::info!("telling Discord again that this account's stream ended");
+            self.gateway.delete_stream(&key).await?;
+        }
+        Ok(())
+    }
+
     /// New Server Settings: sets those chosen in a server just joined.
     fn new_server_settings(&self, guild: String, body: Value) {
         tracing::info!("New Server Settings: setting a joined server's notifications");
@@ -1396,9 +1455,8 @@ impl Session<'_> {
         }
         // A message request shows its latest message.
         let previewed = match (event, &message) {
-            (Event::MessageCreate | Event::MessageUpdate, Some(message)) => {
-                self.tracker.preview(message)
-            }
+            (Event::MessageCreate, Some(message)) => self.tracker.preview(message),
+            (Event::MessageUpdate, Some(message)) => self.tracker.preview_edited(message),
             (Event::MessageDelete, _) => self.tracker.unpreview(
                 data["channel_id"].as_str().unwrap_or_default(),
                 data["id"].as_str().unwrap_or_default(),
@@ -1407,6 +1465,11 @@ impl Session<'_> {
         };
         if previewed {
             self.publisher.changed();
+            // The one before the latest deleted is asked for now, not once
+            // something else happens.
+            if *event == Event::MessageDelete {
+                self.ask_previews();
+            }
         }
         // A server's message that tells of nothing only moves its unread
         // marks.
@@ -1479,8 +1542,9 @@ impl Session<'_> {
             self.show_bot_members().await?;
             self.publisher.changed();
         }
-        // A server on screen, back from an outage or joined again, says
-        // afresh when its busy voice channels' calls started.
+        // A server viewed, back from an outage or joined again, is
+        // subscribed to again, and says afresh when its busy voice
+        // channels' calls started.
         if *event == Event::GuildCreate
             && data["unavailable"].as_bool() != Some(true)
             && let Some(guild) = data["id"].as_str()
@@ -1545,6 +1609,7 @@ impl Session<'_> {
             self.shared.lists.resumed(&mut self.gateway).await?;
             // What was missed came before it, the other devices' reads too.
             self.resend_reads();
+            self.voice_again().await?;
         }
         if let Some(before) = nick_before {
             self.keep_nickname(data, before);
@@ -1603,8 +1668,6 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// Sends the gateway this session's presence when it changed, and
-    /// waits for the next time being away changes it.
     /// Asks Discord for the latest message of each message request that
     /// shows none, 25 at a time, as its requests list does.
     fn ask_previews(&mut self) {
@@ -1658,6 +1721,8 @@ impl Session<'_> {
         });
     }
 
+    /// Sends the gateway this session's presence when it changed, and
+    /// waits for the next time being away changes it.
     async fn show_presence(&mut self) -> Result<()> {
         let (away, next) = Away::after(
             self.shared.inactive.map(|(since, _)| since),
@@ -1787,9 +1852,30 @@ impl Session<'_> {
 }
 
 impl Session<'_> {
+    /// Tells Discord again of the channels marked unread that it hasn't
+    /// answered for. What READY says of them is from before: they're unread
+    /// here again, with the mentions that came since.
+    fn resend_unread(&mut self) {
+        for (channel, last, mentions) in self.shared.unsent_reads.marked_unread(&self.tracker.me) {
+            let mentions = match self.tracker.unreads.read_mark(&channel) {
+                Some((read, since)) if read > last => mentions.saturating_add(since),
+                Some((read, now)) if read == last => now,
+                _ => mentions,
+            };
+            self.tracker.unreads.mark_unread(&channel, last, mentions);
+            self.tracker.marks_changed();
+            self.publisher.changed();
+            let unsent = self.shared.unsent_reads.clone();
+            unsent.hold_unread(&self.tracker.me, &channel, last, mentions);
+            let api = self.shared.api.clone();
+            tokio::spawn(async move { unsent.send_unread(&api, &channel).await });
+        }
+    }
+
     /// Acknowledges again the reads Discord hasn't answered, held on until
-    /// it does.
+    /// it does, and what was marked unread.
     fn resend_reads(&mut self) {
+        self.resend_unread();
         let unsent = self.shared.unsent_reads.take(&self.tracker.me);
         for (guild, channel, message) in unsent {
             // One read further on another device meanwhile stays there.
@@ -2065,11 +2151,13 @@ mod tests {
                 "channels": [
                     {"id": "11", "name": "general", "type": 0, "last_message_id": "900"},
                     {"id": "12", "name": "other", "type": 0, "last_message_id": "900"},
+                    {"id": "13", "name": "later", "type": 0, "last_message_id": "900"},
                 ],
             }],
             "read_state": {"entries": [
                 {"id": "11", "last_message_id": "500", "mention_count": 0},
                 {"id": "12", "last_message_id": "900", "mention_count": 0},
+                {"id": "13", "last_message_id": "900", "mention_count": 0},
             ]},
         });
         let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2119,6 +2207,18 @@ mod tests {
         let (lost, line) = asked(&http).await;
         assert!(line.starts_with("POST /channels/11/messages/900/ack "));
         drop(lost);
+        // Nor does it take one marked unread, which READY has read.
+        let unread = Request::MarkUnread {
+            channel: "13".into(),
+            last: 400,
+            mentions: 1,
+            sync: true,
+        };
+        refuse(unread, &mut shared);
+        let (lost, line) = asked(&http).await;
+        assert!(line.starts_with("POST /channels/13/messages/400/ack "));
+        drop(lost);
+        let mut snapshots = shared.snapshots.subscribe();
 
         let (connected, _peer) = tokio::join!(Gateway::connect_at(&url, presence), async {
             let (stream, _) = listener.accept().await.unwrap();
@@ -2143,6 +2243,21 @@ mod tests {
                 break;
             }
         }
+
+        // Unread again here, over what READY said.
+        timeout(
+            WAIT,
+            snapshots.wait_for(|snapshot| {
+                snapshot
+                    .servers
+                    .first()
+                    .and_then(|server| server.channel("13"))
+                    .is_some_and(|channel| channel.marks.unread && channel.marks.mentions == 1)
+            }),
+        )
+        .await
+        .unwrap()
+        .unwrap();
 
         session.abort();
     }
@@ -2277,6 +2392,126 @@ mod tests {
                 break;
             }
         }
+
+        session.abort();
+    }
+
+    /// The next voice state this session sends Discord.
+    async fn sent_voice(peer: &mut WebSocketStream<TcpStream>) -> Value {
+        loop {
+            let message = timeout(WAIT, peer.next()).await.unwrap().unwrap().unwrap();
+            if let Message::Text(text) = message {
+                let mut command: Value = serde_json::from_str(text.as_str()).unwrap();
+                if command["op"] == 4 {
+                    return command["d"].take();
+                }
+            }
+        }
+    }
+
+    /// What was muted, or a call left, on a connection already dead never
+    /// reached Discord: the others heard a muted account as open, and saw
+    /// one that left still there.
+    #[tokio::test]
+    async fn a_mute_and_a_leave_lost_in_an_outage_go_once_resumed() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let presence = json!({"status": "online", "since": 0, "activities": [], "afk": false});
+        let ready = json!({
+            "session_id": "mine",
+            "resume_gateway_url": url,
+            "user": {"id": "7", "username": "me"},
+            "guilds": [{
+                "id": "10", "properties": {"name": "Test"},
+                "roles": [{"id": "10", "name": "@everyone", "permissions": "1024"}],
+                "channels": [{"id": "11", "name": "Lounge", "type": 2}],
+            }],
+        });
+        let hello = json!({"op": 10, "d": {"heartbeat_interval": 45_000}}).to_string();
+        let (connected, mut peer) =
+            tokio::join!(Gateway::connect_at(&url, presence.clone()), async {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut peer = accept_async(stream).await.unwrap();
+                peer.send(Message::text(hello.clone())).await.unwrap();
+                // The identify.
+                peer.next().await.unwrap().unwrap();
+                dispatch(&mut peer, 1, "READY", ready).await;
+                peer
+            });
+        let (gateway, ready) = connected.unwrap();
+        let mut api = Api::anonymous().unwrap();
+        // Nothing here asks Discord anything; nobody would answer.
+        api.base = "http://127.0.0.1:9".into();
+        let (live, _) = broadcast::channel(64);
+        let names = Arc::new(RwLock::new(Names::default()));
+        let (_game, activity) = watch::channel(None);
+        let (_music, music) = watch::channel(None);
+        let mut shared = Shared {
+            snapshots: watch::channel(Arc::new(Snapshot::default())).0,
+            live: live.clone(),
+            names: names.clone(),
+            notes: super::super::Notes::default(),
+            api: Arc::new(api),
+            lists: MemberLists::new(vec![], live, names, Presence::Online),
+            presence,
+            activity,
+            game_running: watch::channel(false).1,
+            show_game: watch::channel(true).0,
+            music,
+            spotify: watch::channel(Accounts::default()).0,
+            inactive: None,
+            viewing: None,
+            beside: None,
+            kept: None,
+            unsent_reads: UnsentReads::default(),
+            asked: mpsc::unbounded_channel().1,
+            last: None,
+        };
+        let (requests, mut received) = mpsc::unbounded_channel();
+        let session = tokio::spawn(async move {
+            connected_session(gateway, ready, &mut received, &mut shared).await;
+        });
+        let state = |muted: bool| {
+            json!({"guild_id": "10", "user_id": "7", "channel_id": "11",
+                "session_id": "mine", "self_mute": muted, "self_deaf": false})
+        };
+        let resumed = async |sequence: u64| {
+            let (stream, _) = timeout(WAIT, listener.accept()).await.unwrap().unwrap();
+            let mut peer = accept_async(stream).await.unwrap();
+            peer.send(Message::text(hello.clone())).await.unwrap();
+            let resume = timeout(WAIT, peer.next()).await.unwrap().unwrap().unwrap();
+            let resume: Value = serde_json::from_str(resume.to_text().unwrap()).unwrap();
+            assert_eq!(resume["op"], 6);
+            dispatch(&mut peer, sequence, "RESUMED", json!({})).await;
+            peer
+        };
+
+        dispatch(&mut peer, 2, "VOICE_STATE_UPDATE", state(false)).await;
+        requests
+            .send(Request::SelfState {
+                guild: "10".into(),
+                channel: "11".into(),
+                mute: true,
+                deaf: false,
+                video: false,
+            })
+            .unwrap();
+        assert_eq!(sent_voice(&mut peer).await["self_mute"], true);
+        // The connection dies with it.
+        drop(peer);
+        let mut peer = resumed(3).await;
+        let again = sent_voice(&mut peer).await;
+        assert_eq!(again["channel_id"], "11");
+        assert_eq!(again["self_mute"], true);
+
+        dispatch(&mut peer, 4, "VOICE_STATE_UPDATE", state(true)).await;
+        requests
+            .send(Request::Leave { guild: "10".into() })
+            .unwrap();
+        assert!(sent_voice(&mut peer).await["channel_id"].is_null());
+        drop(peer);
+        let mut peer = resumed(5).await;
+        assert!(sent_voice(&mut peer).await["channel_id"].is_null());
 
         session.abort();
     }

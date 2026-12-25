@@ -916,6 +916,7 @@ impl Media {
                         connection.heartbeat().await?;
                         self.secure(connection);
                     }
+                    look = connection.route.changed() => connection.look(look).await?,
                     _ = keepalive.tick() => {
                         // Voice Relay's pump stopped: the call's socket
                         // reaches nobody, and the call connects again.

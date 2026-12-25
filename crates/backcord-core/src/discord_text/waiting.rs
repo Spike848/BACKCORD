@@ -13,8 +13,8 @@
 //! none goes twice by itself, and a crash loses none that takes long.
 
 use std::{
-    collections::HashSet,
-    path::Path,
+    collections::{BTreeMap, HashSet},
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -45,6 +45,33 @@ const HOLD_TRIES: u32 = 10;
 
 /// One write of the file at a time, each of what waits by then.
 static WRITING: Mutex<()> = Mutex::new(());
+
+/// The files of the messages on disk, by the login's files they're kept in.
+static FILES: Mutex<BTreeMap<u64, Vec<PathBuf>>> = Mutex::new(BTreeMap::new());
+
+/// Notes that `kept` is what's on disk for `session`.
+fn note_files(session: u64, kept: &[Waiting]) {
+    let files: Vec<PathBuf> = kept
+        .iter()
+        .flat_map(|message| &message.files)
+        .map(|file| PathBuf::from(&file.path))
+        .collect();
+    let mut noted = lock(&FILES);
+    if files.is_empty() {
+        noted.remove(&session);
+    } else {
+        noted.insert(session, files);
+    }
+}
+
+/// Whether a message this start kept for the next goes with a file in
+/// `folder`: what's in it mustn't go as BACKCORD closes.
+pub fn waits_in(folder: &Path) -> bool {
+    lock(&FILES)
+        .values()
+        .flatten()
+        .any(|file| file.starts_with(folder))
+}
 
 /// A file of a message waiting: it stays where it is, and what's kept says
 /// whether it's still the same.
@@ -494,7 +521,9 @@ impl Sends {
             written = backcord_discord::cache::keep_waiting(&waiting);
             let mut list = lock(&self.list);
             list.unwritten = !written;
-            if !written {
+            if written {
+                note_files(self.session, &waiting);
+            } else {
                 // The disk still has those before.
                 list.kept = before;
             }
@@ -661,6 +690,31 @@ mod tests {
         assert!(waiting(&sends).is_empty());
     }
 
+    #[test]
+    fn the_folder_of_a_file_that_waits_is_known_until_it_goes() {
+        let folder = tempfile::tempdir().unwrap();
+        let (pasted, other) = (folder.path().join("1"), folder.path().join("2"));
+        let path = pasted.join("image.png");
+        std::fs::create_dir(&pasted).unwrap();
+        std::fs::write(&path, "one").unwrap();
+        let mut waits = message("a", "1");
+        assert!(waits.with_files(&[PendingFile {
+            path,
+            name: "image.png".into(),
+            size: 3,
+            spoiler: false,
+            description: None,
+            voice: None,
+        }]));
+        // No login of a test's.
+        let session = u64::MAX;
+        note_files(session, &[message("a", "2"), waits]);
+        assert!(waits_in(folder.path()) && waits_in(&pasted));
+        assert!(!waits_in(&other));
+        note_files(session, &[message("a", "2")]);
+        assert!(!waits_in(folder.path()));
+    }
+
     #[tokio::test]
     async fn one_that_failed_is_kept_and_holds_nothing_back() {
         let sends = Sends::default();
@@ -676,6 +730,23 @@ mod tests {
         // Cancelled first, it doesn't come back.
         sends.done("2");
         sends.failed("2", "Cancelled.");
+        assert!(waiting(&sends).is_empty());
+    }
+
+    /// One Discord took, whose answer was lost, came as an event before its
+    /// send gave up: kept as failed, it showed as not sent at the next
+    /// start.
+    #[tokio::test]
+    async fn one_that_came_though_its_answer_was_lost_isnt_kept() {
+        let mut open = super::super::open_channel::OpenChannel::new("discord:10:11").unwrap();
+        let sends = Sends::default();
+        open.sends = sends.clone();
+        sends.add(message("discord:10:11", "1"), true, false);
+        assert!(sends.going("1").await);
+        sends.failed("1", "No answer.");
+        assert_eq!(waiting(&sends), ["1"]);
+        // Its event took it from those being sent.
+        assert_eq!(open.sent("1", Err("No answer.".into())), None);
         assert!(waiting(&sends).is_empty());
     }
 

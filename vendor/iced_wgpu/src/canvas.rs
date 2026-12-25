@@ -1,0 +1,749 @@
+//! BACKCORD port: a window kept as it was last drawn, for the frames in which
+//! only pictures or parts moved on ([`crate::swap`]). The screen's own
+//! textures can't be drawn on in part: what one holds after it was shown is
+//! nobody's word. So with this the frame is drawn on a texture the size of
+//! the window that stays, only where it changed, and copied to the screen's
+//! whole.
+//!
+//! It takes the window's size in the graphics card's memory, four bytes a
+//! pixel, so it's there only while such frames follow one another, and goes
+//! [`KEPT`] after the last. A frame that changes over a [`WHOLE`]th of the
+//! window, or draws it anew, goes to the screen as without it.
+//!
+//! Off unless the environment has `BACKCORD_CANVAS=1`.
+
+use crate::Renderer;
+use crate::core::{Color, Rectangle, Size};
+use crate::graphics::Viewport;
+
+use std::cell::Cell;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
+use std::time::{Duration, Instant};
+
+/// How many frames in a row have to change little before it's made: until
+/// then nothing says that more come, and the first on it is drawn whole.
+const FIRST: u32 = 3;
+
+/// A frame that changes more than one part in this many of the window is
+/// drawn whole.
+const WHOLE: u64 = 3;
+
+/// How long it stays after the last frame drawn on it.
+const KEPT: Duration = Duration::from_secs(3);
+
+/// How many places a frame is drawn in at most: each goes through every
+/// layer that reaches it.
+const PLACES: usize = 12;
+
+/// What one more place costs, taken as this many pixels: two are drawn as
+/// one when what lies between them is less.
+const PLACE: u64 = 128 * 128;
+
+/// Whether the environment asks for it. Read once.
+pub(crate) fn wanted() -> bool {
+    static WANTED: OnceLock<bool> = OnceLock::new();
+    *WANTED.get_or_init(|| {
+        std::env::var_os("BACKCORD_CANVAS").is_some_and(|value| value == "1")
+    })
+}
+
+/// What a frame was drawn for: another of any of these is another frame
+/// everywhere.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Seen {
+    size: Size<u32>,
+    scale: f32,
+    ground: [f32; 4],
+    /// The device's errors by then: one may have spoiled what was drawn.
+    errors: u32,
+}
+
+/// Where a frame is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Way {
+    /// On the screen, whole.
+    Screen,
+    /// On the canvas, whole.
+    Whole,
+    /// On the canvas, where it changed.
+    Changed,
+}
+
+/// Which way each frame goes.
+#[derive(Debug, Default)]
+struct Pace {
+    /// How many frames that changed little followed one another.
+    row: u32,
+    /// The frame the canvas holds is the window's last.
+    held: Option<Seen>,
+}
+
+impl Pace {
+    /// The window's layers aren't the last frame's any more.
+    fn anew(&mut self) {
+        *self = Self::default();
+    }
+
+    /// The way of a frame that changes `little` of the last one, or not,
+    /// with a `canvas` there or without.
+    fn next(&mut self, seen: Seen, little: bool, canvas: bool) -> Way {
+        if !little {
+            self.anew();
+            return Way::Screen;
+        }
+        self.row = self.row.saturating_add(1);
+        if canvas && self.held == Some(seen) {
+            return Way::Changed;
+        }
+        if self.row < FIRST {
+            self.held = None;
+            return Way::Screen;
+        }
+        self.held = Some(seen);
+        Way::Whole
+    }
+}
+
+/// How many frames went each way, and how many of the window's pixels those
+/// drawn where they changed drew.
+#[derive(Clone, Copy, Debug, Default)]
+struct Drawn {
+    screen: u32,
+    whole: u32,
+    changed: u32,
+    pixels: u64,
+    of: u64,
+}
+
+thread_local! {
+    /// Those of this thread's windows since they were last told.
+    static DRAWN: Cell<Drawn> = Cell::default();
+}
+
+fn count(add: impl FnOnce(&mut Drawn)) {
+    let mut drawn = DRAWN.get();
+    add(&mut drawn);
+    DRAWN.set(drawn);
+}
+
+/// What it was good for since this was last asked, for the performance
+/// readout; none when it's off.
+pub(crate) fn said() -> Option<String> {
+    wanted().then(|| {
+        let Drawn {
+            screen,
+            whole,
+            changed,
+            pixels,
+            of,
+        } = DRAWN.take();
+        let part = pixels as f64 / of.max(1) as f64 * 100.0;
+        format!(
+            "canvas: {screen} frames on the screen, {whole} whole on it, \
+             {changed} where they changed ({part:.1}% of the window)"
+        )
+    })
+}
+
+/// What a thread beside the window lets go of or makes.
+#[derive(Default)]
+struct Held {
+    canvas: Option<wgpu::Texture>,
+    used: Option<Instant>,
+    ground: Option<Arc<Ground>>,
+    /// A thread makes `ground`, or did.
+    asked: bool,
+}
+
+/// A window's canvas.
+#[derive(Default)]
+pub(crate) struct Canvas {
+    pace: Pace,
+    held: Arc<Mutex<Held>>,
+}
+
+fn lock(held: &Mutex<Held>) -> std::sync::MutexGuard<'_, Held> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Canvas {
+    /// The window is drawn anew, or its last frame wasn't all there.
+    pub(crate) fn anew(&mut self) {
+        self.pace.anew();
+    }
+
+    /// Lets go of it, as the window shows no more.
+    pub(crate) fn release(&mut self) {
+        self.pace.anew();
+        lock(&self.held).canvas = None;
+    }
+
+    /// The way of the frame `seen`, and the canvas and what fills its ground
+    /// unless it's the screen's.
+    fn next(
+        &mut self,
+        engine: &crate::Engine,
+        seen: Seen,
+        little: bool,
+    ) -> Option<(Way, wgpu::Texture, Arc<Ground>)> {
+        let mut held = lock(&self.held);
+        let fits = |canvas: &wgpu::Texture| {
+            (canvas.width(), canvas.height())
+                == (seen.size.width, seen.size.height)
+        };
+        if held.canvas.as_ref().is_some_and(|canvas| !fits(canvas)) {
+            held.canvas = None;
+        }
+        let way = self.pace.next(seen, little, held.canvas.is_some());
+        if way == Way::Screen {
+            return None;
+        }
+        let Some(ground) = held.ground.clone() else {
+            // Its shader is compiled beside the window: the frames go to
+            // the screen meanwhile.
+            self.pace.held = None;
+            if !std::mem::replace(&mut held.asked, true) {
+                Ground::make(engine, Arc::downgrade(&self.held));
+            }
+            return None;
+        };
+        held.used = Some(Instant::now());
+        let canvas = match &held.canvas {
+            Some(canvas) => canvas.clone(),
+            None => {
+                let canvas =
+                    engine.device.create_texture(&wgpu::TextureDescriptor {
+                        label: Some("backcord canvas"),
+                        size: extent(seen.size),
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: engine.format,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                            | wgpu::TextureUsages::COPY_SRC,
+                        view_formats: &[],
+                    });
+                held.canvas = Some(canvas.clone());
+                watch(
+                    engine.device.clone(),
+                    engine.queue.clone(),
+                    Arc::downgrade(&self.held),
+                );
+                canvas
+            }
+        };
+        Some((way, canvas, ground))
+    }
+}
+
+fn extent(size: Size<u32>) -> wgpu::Extent3d {
+    wgpu::Extent3d {
+        width: size.width,
+        height: size.height,
+        depth_or_array_layers: 1,
+    }
+}
+
+/// Lets go of the canvas just made [`KEPT`] after the last frame on it: in a
+/// still window no frame comes to look. The thread ends with it.
+fn watch(device: wgpu::Device, queue: wgpu::Queue, held: Weak<Mutex<Held>>) {
+    let watching = std::thread::Builder::new()
+        .name("backcord-gpu-canvas".to_owned())
+        .spawn(move || {
+            let mut left = KEPT;
+            loop {
+                std::thread::sleep(left);
+                let Some(held) = held.upgrade() else { return };
+                let mut held = lock(&held);
+                // Another canvas, of another size, has a thread of its own;
+                // the first to find it unused lets go of it for both.
+                if held.canvas.is_none() {
+                    return;
+                }
+                let used = held.used.map_or(KEPT, |used| used.elapsed());
+                left = KEPT.saturating_sub(used);
+                if !left.is_zero() {
+                    continue;
+                }
+                held.canvas = None;
+                break;
+            }
+            // NVIDIA's driver gives the memory back once commands come.
+            for _ in 0..crate::GiveBack::AFTER {
+                if crate::errors::device_lost()
+                    || crate::errors::beside(|| crate::nothing(&device, &queue))
+                        .is_none()
+                {
+                    return;
+                }
+                std::thread::sleep(crate::GiveBack::APART);
+            }
+        });
+    if let Err(error) = watching {
+        log::warn!("no thread to let go of the canvas on: {error}");
+    }
+}
+
+/// The window's own colour in the place drawn anew, instead of what was
+/// there: a render pass clears a whole texture or nothing of it.
+pub(crate) struct Ground {
+    pipeline: wgpu::RenderPipeline,
+    colour: wgpu::Buffer,
+    constants: wgpu::BindGroup,
+}
+
+impl Ground {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+    ) -> Self {
+        let layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("backcord ground"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(16),
+                    },
+                    count: None,
+                }],
+            });
+        let colour = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("backcord ground"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let constants = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("backcord ground"),
+            layout: &layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: colour.as_entire_binding(),
+            }],
+        });
+        let shader =
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("backcord ground"),
+                source: wgpu::ShaderSource::Wgsl(
+                    include_str!("shader/ground.wgsl").into(),
+                ),
+            });
+        let layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("backcord ground"),
+                bind_group_layouts: &[&layout],
+                push_constant_ranges: &[],
+            });
+        let pipeline =
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("backcord ground"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            });
+        Self {
+            pipeline,
+            colour,
+            constants,
+        }
+    }
+
+    /// Makes it on a thread, for the canvas `held` is of.
+    fn make(engine: &crate::Engine, held: Weak<Mutex<Held>>) {
+        let (device, format) = (engine.device.clone(), engine.format);
+        let making = std::thread::Builder::new()
+            .name("backcord-gpu-shaders".to_owned())
+            .spawn(move || {
+                let made = crate::errors::beside(|| Self::new(&device, format));
+                if let (Some(made), Some(held)) = (made, held.upgrade()) {
+                    lock(&held).ground = Some(Arc::new(made));
+                }
+            });
+        if let Err(error) = making {
+            log::warn!("no thread to make the canvas's shader on: {error}");
+        }
+    }
+
+    pub(crate) fn set(&self, queue: &wgpu::Queue, colour: [f32; 4]) {
+        queue.write_buffer(&self.colour, 0, bytemuck::cast_slice(&colour));
+    }
+
+    /// Fills the pass's viewport, as far as its scissor lets it.
+    pub(crate) fn fill(&self, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.constants, &[]);
+        pass.draw(0..3, 0..1);
+    }
+}
+
+/// Where a frame changed, in the window's pixels: few places, together all of
+/// it.
+#[derive(Debug)]
+struct Damage {
+    window: Rectangle,
+    scale: f32,
+    places: Vec<Rectangle<u32>>,
+}
+
+fn area(place: &Rectangle<u32>) -> u64 {
+    u64::from(place.width) * u64::from(place.height)
+}
+
+/// The smallest place that has both.
+fn union(a: &Rectangle<u32>, b: &Rectangle<u32>) -> Rectangle<u32> {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    Rectangle {
+        x,
+        y,
+        width: (a.x + a.width).max(b.x + b.width) - x,
+        height: (a.y + a.height).max(b.y + b.height) - y,
+    }
+}
+
+/// What both have.
+fn common(a: &Rectangle<u32>, b: &Rectangle<u32>) -> Option<Rectangle<u32>> {
+    let (x, y) = (a.x.max(b.x), a.y.max(b.y));
+    let (right, bottom) = (
+        (a.x + a.width).min(b.x + b.width),
+        (a.y + a.height).min(b.y + b.height),
+    );
+    (right > x && bottom > y).then(|| Rectangle {
+        x,
+        y,
+        width: right - x,
+        height: bottom - y,
+    })
+}
+
+impl Damage {
+    fn new(viewport: &Viewport) -> Self {
+        Self {
+            window: Rectangle::with_size(viewport.physical_size()).into(),
+            scale: viewport.scale_factor(),
+            places: Vec::new(),
+        }
+    }
+
+    /// What's drawn in `bounds`, in units, changed. The shaders put an edge
+    /// on the nearest pixel's and draw a box half a pixel past it: a pixel
+    /// round the ones it touches has it all.
+    fn add(&mut self, bounds: Rectangle) {
+        let bounds = bounds * self.scale;
+        let (x, y) = (bounds.x.floor() - 1.0, bounds.y.floor() - 1.0);
+        let grown = Rectangle {
+            x,
+            y,
+            width: (bounds.x + bounds.width).ceil() + 1.0 - x,
+            height: (bounds.y + bounds.height).ceil() + 1.0 - y,
+        };
+        if let Some(seen) = self
+            .window
+            .intersection(&grown)
+            .filter(|seen| seen.width >= 1.0 && seen.height >= 1.0)
+        {
+            self.put(Rectangle {
+                x: seen.x as u32,
+                y: seen.y as u32,
+                width: seen.width as u32,
+                height: seen.height as u32,
+            });
+        }
+    }
+
+    fn put(&mut self, mut place: Rectangle<u32>) {
+        let together = |a: &Rectangle<u32>, b: &Rectangle<u32>| {
+            area(&union(a, b)).saturating_sub(area(a) + area(b))
+        };
+        while let Some(other) = self
+            .places
+            .iter()
+            .position(|other| together(other, &place) <= PLACE)
+        {
+            place = union(&self.places.swap_remove(other), &place);
+        }
+        self.places.push(place);
+        if self.places.len() <= PLACES {
+            return;
+        }
+        let nearest = (0..self.places.len())
+            .flat_map(|a| (0..a).map(move |b| (b, a)))
+            .min_by_key(|&(a, b)| together(&self.places[a], &self.places[b]));
+        if let Some((a, b)) = nearest {
+            // The later first, so that the other keeps its place.
+            let b = self.places.swap_remove(b);
+            let a = self.places.swap_remove(a);
+            self.put(union(&a, &b));
+        }
+    }
+
+    fn pixels(&self) -> u64 {
+        self.places.iter().map(area).sum()
+    }
+
+    /// It's little enough to be drawn by itself.
+    fn little(&self) -> bool {
+        let window = self.window.width as u64 * self.window.height as u64;
+        self.pixels() * WHOLE <= window
+    }
+}
+
+impl Renderer {
+    /// Draws the frame prepared by way of the canvas; false when it goes to
+    /// the `screen` as any other. `changed` is what moved on since the last,
+    /// in units; none when the frame isn't the window's (a picture of it).
+    pub(crate) fn render_on_canvas(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        screen: &wgpu::TextureView,
+        clear_color: Option<Color>,
+        viewport: &Viewport,
+        changed: &[Rectangle],
+    ) -> bool {
+        let Some(canvas) = &mut self.canvas else {
+            return false;
+        };
+        let size = viewport.physical_size();
+        let shown = screen.texture();
+        let copied = shown.usage().contains(wgpu::TextureUsages::COPY_DST)
+            && shown.format() == self.engine.format
+            && (shown.width(), shown.height()) == (size.width, size.height);
+        let Some(ground) = clear_color.filter(|_| copied).map(crate::ground)
+        else {
+            canvas.anew();
+            count(|drawn| drawn.screen += 1);
+            return false;
+        };
+
+        let mut damage = Damage::new(viewport);
+        for bounds in changed {
+            damage.add(*bounds);
+        }
+        // A shader may draw anything new, in its own bounds.
+        let mut meshes = false;
+        for layer in self.layers.iter() {
+            meshes |= !layer.triangles.is_empty();
+            for instance in &layer.primitives {
+                if let Some(seen) = instance.bounds.intersection(&layer.bounds)
+                {
+                    damage.add(seen);
+                }
+            }
+        }
+
+        let seen = Seen {
+            size,
+            scale: viewport.scale_factor(),
+            ground,
+            errors: crate::errors::count(),
+        };
+        // Meshes, which BACKCORD draws none of, are drawn through a texture
+        // as large as the window.
+        let little = !meshes && damage.little();
+        let Some((way, texture, filling)) =
+            canvas.next(&self.engine, seen, little)
+        else {
+            count(|drawn| drawn.screen += 1);
+            return false;
+        };
+        count(|drawn| {
+            if way == Way::Changed {
+                drawn.changed += 1;
+                drawn.pixels += damage.pixels();
+                drawn.of += u64::from(size.width) * u64::from(size.height);
+            } else {
+                drawn.whole += 1;
+            }
+        });
+
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        if way == Way::Changed {
+            self.render_places(
+                encoder,
+                &view,
+                &filling,
+                viewport,
+                &damage.places,
+            );
+        } else {
+            // The same ground everywhere as the places drawn after get.
+            filling.set(&self.engine.queue, ground);
+            filling.fill(&mut pass(
+                encoder,
+                &view,
+                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+            ));
+            self.render(encoder, &view, None, viewport);
+        }
+        encoder.copy_texture_to_texture(
+            texture.as_image_copy(),
+            shown.as_image_copy(),
+            extent(size),
+        );
+        true
+    }
+
+    /// Draws the layers anew in each of `places`, over the window's own
+    /// colour, as `render` draws them everywhere.
+    fn render_places(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        canvas: &wgpu::TextureView,
+        ground: &Ground,
+        viewport: &Viewport,
+        places: &[Rectangle<u32>],
+    ) {
+        if places.is_empty() {
+            return;
+        }
+        let scale = viewport.scale_factor();
+        let window = Rectangle::<f32>::from(Rectangle::with_size(
+            viewport.physical_size(),
+        ));
+        let mut pass = pass(encoder, canvas, wgpu::LoadOp::Load);
+        let scissor = |pass: &mut wgpu::RenderPass<'_>, at: Rectangle<u32>| {
+            pass.set_scissor_rect(at.x, at.y, at.width, at.height);
+        };
+
+        for place in places {
+            scissor(&mut pass, *place);
+            ground.fill(&mut pass);
+
+            // Those prepared are counted whether they reach the place or not.
+            let (mut quads, mut texts) = (0, 0);
+            #[cfg(any(feature = "svg", feature = "image"))]
+            let mut images = 0;
+            for layer in self.layers.iter() {
+                let Some(bounds) = window.intersection(&(layer.bounds * scale))
+                else {
+                    continue;
+                };
+                let Some(seen) = bounds.snap() else {
+                    continue;
+                };
+                let seen = common(&seen, place);
+
+                let boxes = layer.quads.borrow();
+                if !boxes.is_empty() {
+                    if let Some(seen) = seen {
+                        self.quad.render(
+                            &self.engine.quad_pipeline,
+                            quads,
+                            seen,
+                            &boxes,
+                            &mut pass,
+                        );
+                    }
+                    quads += 1;
+                }
+
+                if !layer.primitives.is_empty() && seen.is_some() {
+                    let storage = self
+                        .engine
+                        .primitive_storage
+                        .read()
+                        .expect("Read primitive storage");
+                    for instance in &layer.primitives {
+                        let at = instance.bounds * scale;
+                        let Some(seen) = at
+                            .intersection(&bounds)
+                            .and_then(Rectangle::snap)
+                            .and_then(|seen| common(&seen, place))
+                        else {
+                            continue;
+                        };
+                        pass.set_viewport(
+                            at.x, at.y, at.width, at.height, 0.0, 1.0,
+                        );
+                        scissor(&mut pass, seen);
+                        // One that needs a pass of its own draws nothing
+                        // here; BACKCORD has none.
+                        let _ = instance.primitive.draw(&storage, &mut pass);
+                    }
+                    pass.set_viewport(
+                        0.0,
+                        0.0,
+                        window.width,
+                        window.height,
+                        0.0,
+                        1.0,
+                    );
+                }
+
+                #[cfg(any(feature = "svg", feature = "image"))]
+                if !layer.images.borrow().is_empty() {
+                    if let Some(seen) = seen {
+                        self.image.render(
+                            &self.engine.image_pipeline,
+                            images,
+                            seen,
+                            &mut pass,
+                        );
+                    }
+                    images += 1;
+                }
+
+                if !layer.text.is_empty() {
+                    texts += match seen {
+                        Some(seen) => self.text.render(
+                            &self.engine.text_pipeline,
+                            &self.text_viewport,
+                            texts,
+                            &layer.text,
+                            seen,
+                            &mut pass,
+                        ),
+                        None => crate::text::groups(&layer.text),
+                    };
+                }
+            }
+        }
+    }
+}
+
+fn pass<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+    load: wgpu::LoadOp<wgpu::Color>,
+) -> wgpu::RenderPass<'a> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("backcord canvas"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load,
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+    })
+}
+
+#[cfg(test)]
+mod tests;

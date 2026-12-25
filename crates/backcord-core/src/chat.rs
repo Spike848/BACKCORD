@@ -8250,13 +8250,17 @@ const CUT: &str = "backcord-cut-";
 /// Where the cropper writes a picture, a `kind` ("avatar", "banner") cut
 /// just now, until it's read. Those left there unread go first.
 pub fn cut_file(kind: &str, extension: &str) -> PathBuf {
-    let folder = std::env::temp_dir();
-    let now = std::time::SystemTime::now();
-    remove_old_cuts(&folder, now);
-    let stamp = now
+    remove_old_cuts(&std::env::temp_dir(), std::time::SystemTime::now());
+    cut_path(kind, extension)
+}
+
+/// [`cut_file`]'s path alone, for the window's thread: the folder isn't
+/// read.
+pub(crate) fn cut_path(kind: &str, extension: &str) -> PathBuf {
+    let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
-    folder.join(format!("{CUT}{kind}-{stamp}.{extension}"))
+    std::env::temp_dir().join(format!("{CUT}{kind}-{stamp}.{extension}"))
 }
 
 /// Removes [`cut_file`]'s in `folder` an hour old: never read, as the cropper

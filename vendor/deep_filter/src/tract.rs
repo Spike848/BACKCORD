@@ -157,6 +157,10 @@ pub struct RuntimeParams {
     /// BACKCORD: how many hops the networks take per call; see
     /// [`DfTract::process_frames`].
     pub frames: usize,
+    /// BACKCORD: whether the networks run as written out in [`crate::dfn3`],
+    /// for DeepFilterNet 3 in one channel where the processor can, rather
+    /// than by tract.
+    pub written_out: bool,
 }
 impl RuntimeParams {
     pub fn new(
@@ -179,6 +183,7 @@ impl RuntimeParams {
             max_db_df_thresh,
             reduce_mask,
             frames: 1,
+            written_out: false,
         }
     }
     pub fn with_post_filter(mut self, beta: f32) -> Self {
@@ -219,12 +224,19 @@ impl RuntimeParams {
             max_db_df_thresh: 20.,
             reduce_mask: ReduceMask::MEAN,
             frames: 1,
+            written_out: false,
         }
     }
     /// BACKCORD: the networks take `frames` hops per call.
     pub fn with_frames(mut self, frames: usize) -> Self {
         assert!(frames > 0);
         self.frames = frames;
+        self
+    }
+    /// BACKCORD: the networks run as written out in [`crate::dfn3`] if they
+    /// can, else by tract.
+    pub fn with_written_out(mut self) -> Self {
+        self.written_out = true;
         self
     }
 }
@@ -245,12 +257,39 @@ pub struct Networks {
     ch: usize,
     frames: usize,
     reduce_mask: ReduceMask,
-    enc: Arc<TypedSimplePlan>,
-    erb_dec: Arc<TypedSimplePlan>,
-    df_dec: Arc<TypedSimplePlan>,
+    plans: Plans,
+}
+
+/// BACKCORD: how the networks run: by tract, or as written out in
+/// [`crate::dfn3`].
+enum Plans {
+    Tract {
+        enc: Arc<TypedSimplePlan>,
+        erb_dec: Arc<TypedSimplePlan>,
+        df_dec: Arc<TypedSimplePlan>,
+    },
+    #[cfg(target_arch = "x86_64")]
+    WrittenOut(Box<crate::dfn3::Weights>),
+}
+
+/// BACKCORD: what one [`DfTract`] keeps of running them.
+#[derive(Clone)]
+enum States {
+    Tract {
+        enc: Box<TractModel>,
+        erb_dec: Box<TractModel>,
+        df_dec: Box<TractModel>,
+    },
+    #[cfg(target_arch = "x86_64")]
+    WrittenOut(Box<crate::dfn3::State>),
 }
 
 impl Networks {
+    /// BACKCORD: whether they run as written out in [`crate::dfn3`].
+    pub fn written_out(&self) -> bool {
+        !matches!(self.plans, Plans::Tract { .. })
+    }
+
     /// Reads and plans `dfp`'s networks for the channels, hops and mask
     /// reduction of `rp`; the rest of `rp` is each [`DfTract`]'s own.
     pub fn new(dfp: DfParams, rp: &RuntimeParams) -> Result<Self> {
@@ -258,6 +297,17 @@ impl Networks {
         let model_cfg = config.section(Some("deepfilternet")).unwrap();
         let df_cfg = config.section(Some("df")).unwrap();
         let (ch, frames) = (rp.n_ch, rp.frames);
+        #[cfg(target_arch = "x86_64")]
+        if rp.written_out && ch == 1 && crate::dfn3::supported() {
+            let weights = crate::dfn3::Weights::read(dfp.enc, dfp.erb_dec, dfp.df_dec)?;
+            return Ok(Self {
+                config,
+                ch,
+                frames,
+                reduce_mask: rp.reduce_mask.clone(),
+                plans: Plans::WrittenOut(Box::new(weights)),
+            });
+        }
         let enc = init_encoder_from_read(&mut Cursor::new(dfp.enc), df_cfg, ch, frames)?;
         let erb_dec = init_erb_decoder_from_read(
             &mut Cursor::new(dfp.erb_dec),
@@ -269,19 +319,17 @@ impl Networks {
         )?;
         let df_dec =
             init_df_decoder_from_read(&mut Cursor::new(dfp.df_dec), model_cfg, df_cfg, ch, frames)?;
-        let (enc, erb_dec, df_dec) = (
-            enc.into_runnable()?,
-            erb_dec.into_runnable()?,
-            df_dec.into_runnable()?,
-        );
+        let plans = Plans::Tract {
+            enc: enc.into_runnable()?,
+            erb_dec: erb_dec.into_runnable()?,
+            df_dec: df_dec.into_runnable()?,
+        };
         Ok(Self {
             config,
             ch,
             frames,
             reduce_mask: rp.reduce_mask.clone(),
-            enc,
-            erb_dec,
-            df_dec,
+            plans,
         })
     }
 }
@@ -290,9 +338,7 @@ impl Networks {
 pub struct DfTract {
     /// BACKCORD: kept so that who shares them finds them while one runs.
     networks: Arc<Networks>,
-    enc: TractModel,
-    erb_dec: TractModel,
-    df_dec: TractModel,
+    states: States,
     pub lookahead: usize,
     pub df_lookahead: usize,
     pub conv_lookahead: usize,
@@ -357,9 +403,19 @@ impl DfTract {
         let config = &networks.config;
         let model_cfg = config.section(Some("deepfilternet")).unwrap();
         let df_cfg = config.section(Some("df")).unwrap();
-        let enc = SimpleState::new(&networks.enc)?;
-        let erb_dec = SimpleState::new(&networks.erb_dec)?;
-        let df_dec = SimpleState::new(&networks.df_dec)?;
+        let states = match &networks.plans {
+            Plans::Tract {
+                enc,
+                erb_dec,
+                df_dec,
+            } => States::Tract {
+                enc: Box::new(SimpleState::new(enc)?),
+                erb_dec: Box::new(SimpleState::new(erb_dec)?),
+                df_dec: Box::new(SimpleState::new(df_dec)?),
+            },
+            #[cfg(target_arch = "x86_64")]
+            Plans::WrittenOut(_) => States::WrittenOut(Box::new(crate::dfn3::State::new(frames))),
+        };
         #[cfg(feature = "timings")]
         let t1 = Instant::now();
 
@@ -428,9 +484,7 @@ impl DfTract {
 
         let mut m = Self {
             networks: networks.clone(),
-            enc,
-            erb_dec,
-            df_dec,
+            states,
             lookahead,
             conv_lookahead,
             df_lookahead,
@@ -554,6 +608,16 @@ impl DfTract {
     /// BACKCORD: only for networks built for one hop.
     pub fn process_raw(&mut self) -> Result<(f32, Option<Tensor>, Option<Tensor>)> {
         ensure!(self.frames == 1, "process_raw takes one hop");
+        let limits = self.limits();
+        #[allow(irrefutable_let_patterns)] // the only kind off x86-64
+        let States::Tract {
+            enc,
+            erb_dec,
+            df_dec,
+        } = &mut self.states
+        else {
+            bail!("process_raw runs by tract");
+        };
         let spec = self.spec_buf.to_plain_array_view()?;
         let ch = spec.len_of(Axis(0));
 
@@ -572,7 +636,7 @@ impl DfTract {
             );
         }
         // Run encoder
-        let mut enc_emb = self.enc.run(tvec!(
+        let mut enc_emb = enc.run(tvec!(
             self.erb_buf.clone(),
             TValue::from(
                 self.cplx_buf
@@ -590,7 +654,7 @@ impl DfTract {
         let c0 = enc_emb.pop().unwrap();
         let emb = enc_emb.pop().unwrap();
 
-        let (apply_gains, apply_gain_zeros, apply_df) = self.apply_stages(lsnr);
+        let (apply_gains, apply_gain_zeros, apply_df) = stages(lsnr, limits);
 
         log::trace!(
             "Enhancing frame with lsnr {:>5.1} dB. Applying stage 1: {} and stage 2: {}.",
@@ -607,7 +671,7 @@ impl DfTract {
                 enc_emb.pop().unwrap(), // e1
                 enc_emb.pop().unwrap(), // e0
             );
-            let mut m = self.erb_dec.run(dec_input)?;
+            let mut m = erb_dec.run(dec_input)?;
             let mut m = m.pop().unwrap().into_tensor();
             m.remove_axis(1)?;
             m.remove_axis(1)?;
@@ -619,12 +683,7 @@ impl DfTract {
         };
 
         let coefs = if apply_df {
-            let mut coefs = self
-                .df_dec
-                .run(tvec!(emb, c0))?
-                .pop()
-                .unwrap()
-                .into_tensor();
+            let mut coefs = df_dec.run(tvec!(emb, c0))?.pop().unwrap().into_tensor();
             coefs.set_shape(&[ch, self.nb_df, self.df_order, 2])?;
             Some(coefs)
         } else {
@@ -703,7 +762,10 @@ impl DfTract {
         }
         if self.atten_lim.unwrap_or_default() == 1. {
             for f in 0..frames {
-                self.roll(f)?;
+                roll(
+                    &self.specs[f],
+                    [&mut self.rolling_spec_buf_y, &mut self.rolling_spec_buf_x],
+                )?;
             }
             enh.assign(&noisy);
             lsnr.fill(35.);
@@ -732,70 +794,87 @@ impl DfTract {
                 }
             }
         }
-        let mut enc_emb = self.enc.run(tvec!(
-            self.erb_buf.clone(),
-            TValue::from(
-                self.cplx_buf
-                    .clone()
-                    .into_tensor()
-                    .permute_axes(&[0, 3, 1, 2])?
-            )
-        ))?;
-        let estimates = enc_emb.pop().unwrap();
-        let estimates = estimates.try_as_plain_ram()?.as_slice::<f32>()?;
-        ensure!(
-            estimates.len() == frames,
-            "{} SNR estimates for {frames} hops",
-            estimates.len()
-        );
-        lsnr.copy_from_slice(estimates);
-        let c0 = enc_emb.pop().unwrap();
-        let emb = enc_emb.pop().unwrap();
-        let stages: TVec<_> = lsnr.iter().map(|&lsnr| self.apply_stages(lsnr)).collect();
+        let limits = self.limits();
+        let (made_gains, made_coefs);
+        // Gains of shape [n_ch or 1, 1, frames, nb_erb], and coefficients of
+        // shape [n_ch, frames, nb_df, df_order, 2], each made when any hop
+        // needs them.
+        let (stages, gains, coefs): (TVec<_>, &[f32], &[f32]) = match &mut self.states {
+            States::Tract {
+                enc,
+                erb_dec,
+                df_dec,
+            } => {
+                let mut enc_emb = enc.run(tvec!(
+                    self.erb_buf.clone(),
+                    TValue::from(
+                        self.cplx_buf
+                            .clone()
+                            .into_tensor()
+                            .permute_axes(&[0, 3, 1, 2])?
+                    )
+                ))?;
+                let estimates = enc_emb.pop().unwrap();
+                let estimates = estimates.try_as_plain_ram()?.as_slice::<f32>()?;
+                ensure!(
+                    estimates.len() == frames,
+                    "{} SNR estimates for {frames} hops",
+                    estimates.len()
+                );
+                lsnr.copy_from_slice(estimates);
+                let c0 = enc_emb.pop().unwrap();
+                let emb = enc_emb.pop().unwrap();
+                let stages: TVec<_> = lsnr.iter().map(|&lsnr| stages(lsnr, limits)).collect();
+                let gains = if stages.iter().any(|stage| stage.0) {
+                    let dec_input = tvec!(
+                        emb.clone(),
+                        enc_emb.pop().unwrap(), // e3
+                        enc_emb.pop().unwrap(), // e2
+                        enc_emb.pop().unwrap(), // e1
+                        enc_emb.pop().unwrap(), // e0
+                    );
+                    made_gains = erb_dec.run(dec_input)?.pop().unwrap();
+                    made_gains.try_as_plain_ram()?.as_slice::<f32>()?
+                } else {
+                    &[]
+                };
+                let coefs = if stages.iter().any(|stage| stage.2) {
+                    made_coefs = df_dec.run(tvec!(emb, c0))?.pop().unwrap();
+                    made_coefs.try_as_plain_ram()?.as_slice::<f32>()?
+                } else {
+                    &[]
+                };
+                (stages, gains, coefs)
+            }
+            #[cfg(target_arch = "x86_64")]
+            States::WrittenOut(state) => {
+                let Plans::WrittenOut(weights) = &self.networks.plans else {
+                    bail!("the networks written out have no weights");
+                };
+                state.encode(
+                    weights,
+                    self.erb_buf.try_as_plain_ram()?.as_slice::<f32>()?,
+                    self.cplx_buf.try_as_plain_ram()?.as_slice::<f32>()?,
+                    lsnr,
+                );
+                let stages: TVec<_> = lsnr.iter().map(|&lsnr| stages(lsnr, limits)).collect();
+                if stages.iter().any(|stage| stage.0) {
+                    state.make_gains(weights);
+                }
+                if stages.iter().any(|stage| stage.2) {
+                    state.make_coefs(weights);
+                }
+                (stages, state.gains(), state.coefs())
+            }
+        };
         log::trace!("Enhancing frames with lsnr {lsnr:?}: stages {stages:?}.");
-
-        // Gains of shape [n_ch or 1, 1, frames, nb_erb].
-        let gains = if stages.iter().any(|stage| stage.0) {
-            let dec_input = tvec!(
-                emb.clone(),
-                enc_emb.pop().unwrap(), // e3
-                enc_emb.pop().unwrap(), // e2
-                enc_emb.pop().unwrap(), // e1
-                enc_emb.pop().unwrap(), // e0
-            );
-            Some(self.erb_dec.run(dec_input)?.pop().unwrap())
-        } else {
-            None
-        };
-        let gains = gains
-            .as_ref()
-            .map(|gains| gains.to_plain_array_view::<f32>())
-            .transpose()?;
-        // Coefficients of shape [n_ch, frames, nb_df, df_order, 2].
-        let coefs = if stages.iter().any(|stage| stage.2) {
-            let mut coefs = self
-                .df_dec
-                .run(tvec!(emb, c0))?
-                .pop()
-                .unwrap()
-                .into_tensor();
-            coefs.set_shape(&[self.ch, frames, self.nb_df, self.df_order, 2])?;
-            Some(coefs)
-        } else {
-            None
-        };
-        let coefs = coefs
-            .as_ref()
-            .map(|coefs| {
-                coefs.to_plain_array_view::<f32>().map(|view| {
-                    as_arrayview_complex(view, &[self.ch, frames, self.nb_df, self.df_order])
-                })
-            })
-            .transpose()?;
 
         for (f, &(apply_erb, apply_zeros, apply_df)) in stages.iter().enumerate() {
             // Signal model: y = f(s + n) = f(x)
-            self.roll(f)?;
+            roll(
+                &self.specs[f],
+                [&mut self.rolling_spec_buf_y, &mut self.rolling_spec_buf_x],
+            )?;
             if apply_erb || apply_zeros {
                 let mut spec = self
                     .rolling_spec_buf_y
@@ -803,14 +882,13 @@ impl DfTract {
                     .unwrap()
                     .to_plain_array_view_mut::<f32>()?;
                 for (c, mut spec_ch) in spec.axis_iter_mut(Axis(0)).enumerate() {
-                    let frame_gains;
-                    let gains_ch: &[f32] = match (&gains, apply_erb) {
-                        (Some(gains), true) => {
-                            // A mask reduced to one channel applies to all.
-                            frame_gains = gains.slice(s![c.min(gains.shape()[0] - 1), 0, f, ..]);
-                            frame_gains.as_slice().unwrap()
-                        }
-                        _ => &self.m_zeros,
+                    let gains_ch = if apply_erb {
+                        // A mask reduced to one channel applies to all.
+                        let channels = gains.len() / (frames * self.nb_erb);
+                        let at = c.min(channels - 1) * frames + f;
+                        &gains[at * self.nb_erb..][..self.nb_erb]
+                    } else {
+                        &self.m_zeros[..]
                     };
                     self.df_states[0].apply_mask(
                         as_slice_mut_complex(spec_ch.as_slice_mut().unwrap()),
@@ -828,10 +906,14 @@ impl DfTract {
             self.spec_buf
                 .to_plain_array_view_mut::<f32>()?
                 .assign(&spec.to_plain_array_view::<f32>()?);
-            if let (Some(coefs), true) = (&coefs, apply_df) {
+            if apply_df {
+                let coefs = ArrayView4::from_shape(
+                    (self.ch, frames, self.nb_df, self.df_order),
+                    as_slice_complex(coefs),
+                )?;
                 df(
                     &self.rolling_spec_buf_x,
-                    coefs.slice(s![.., f, .., ..]).into_dimensionality()?,
+                    coefs.slice_move(s![.., f, .., ..]),
                     self.nb_df,
                     self.n_freqs,
                     &mut self.spec_buf,
@@ -886,18 +968,6 @@ impl DfTract {
         Ok(())
     }
 
-    /// BACKCORD: moves hop `f`'s noisy spectrum into both rolling buffers, in
-    /// the tensors leaving them rather than new ones.
-    fn roll(&mut self, f: usize) -> Result<()> {
-        let spec = self.specs[f].to_plain_array_view::<f32>()?;
-        for rolling in [&mut self.rolling_spec_buf_y, &mut self.rolling_spec_buf_x] {
-            let mut oldest = rolling.pop_front().unwrap();
-            oldest.to_plain_array_view_mut::<f32>()?.assign(&spec);
-            rolling.push_back(oldest);
-        }
-        Ok(())
-    }
-
     /// For some frames, processing may be skipped based on the current local snr and the defined
     /// thresholds. This methods indiciated whether stage 1 (gains) and stage 2 (DF) can be
     /// skipped.
@@ -913,19 +983,16 @@ impl DfTract {
     ///     - apply_df: Local SNR is greater than `max_db_df_thresh` and the estimated DF coefs
     ///         should be applied
     pub fn apply_stages(&self, lsnr: f32) -> (bool, bool, bool) {
-        if lsnr < self.min_db_thresh {
-            // Only noise detected, just apply a zero mask
-            (false, true, false)
-        } else if lsnr > self.max_db_erb_thresh {
-            // Clean speech signal detected, don't apply any processing
-            (false, false, false)
-        } else if lsnr > self.max_db_df_thresh {
-            // Only little noisy signal detected, just apply 1st stage, skip DF stage
-            (true, false, false)
-        } else {
-            // Regular noisy signal detected, apply 1st and 2nd stage
-            (true, false, true)
-        }
+        stages(lsnr, self.limits())
+    }
+
+    /// BACKCORD: the thresholds [`stages`] takes.
+    fn limits(&self) -> (f32, f32, f32) {
+        (
+            self.min_db_thresh,
+            self.max_db_erb_thresh,
+            self.max_db_df_thresh,
+        )
     }
 
     pub fn set_spec_buffer(&mut self, spec: ArrayView2<f32>) -> Result<()> {
@@ -969,6 +1036,35 @@ impl DfTract {
         )
         .into_dimensionality::<Ix2>()
         .unwrap()
+    }
+}
+
+/// BACKCORD: moves a hop's noisy spectrum into both rolling buffers, in the
+/// tensors leaving them rather than new ones.
+fn roll(spec: &Tensor, buffers: [&mut VecDeque<Tensor>; 2]) -> Result<()> {
+    let spec = spec.to_plain_array_view::<f32>()?;
+    for rolling in buffers {
+        let mut oldest = rolling.pop_front().unwrap();
+        oldest.to_plain_array_view_mut::<f32>()?.assign(&spec);
+        rolling.push_back(oldest);
+    }
+    Ok(())
+}
+
+/// BACKCORD: [`DfTract::apply_stages`] with its three thresholds, lowest first.
+fn stages(lsnr: f32, (noise, gains, coefs): (f32, f32, f32)) -> (bool, bool, bool) {
+    if lsnr < noise {
+        // Only noise detected, just apply a zero mask
+        (false, true, false)
+    } else if lsnr > gains {
+        // Clean speech signal detected, don't apply any processing
+        (false, false, false)
+    } else if lsnr > coefs {
+        // Only little noisy signal detected, just apply 1st stage, skip DF stage
+        (true, false, false)
+    } else {
+        // Regular noisy signal detected, apply 1st and 2nd stage
+        (true, false, true)
     }
 }
 

@@ -28,7 +28,11 @@ pub struct GpuMemory {
 /// read it again: none until one did, or where the GPU's system doesn't tell.
 pub fn gpu_memory() -> Option<String> {
     want_gpu_memory();
-    last_gpu_memory().as_ref().map(said)
+    let held = last_gpu_memory().as_ref().map(said)?;
+    Some(match crate::canvas::said() {
+        Some(canvas) => format!("{held}; {canvas}"),
+        None => held,
+    })
 }
 
 /// Has the next frame read what the renderer holds.

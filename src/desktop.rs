@@ -32,7 +32,7 @@ pub struct Shell {
     tell: OnceLock<Tell>,
     updates: Arc<Mutex<Updating>>,
     /// Where pasted pictures are saved, until BACKCORD closes.
-    pasted: Arc<Mutex<Option<tempfile::TempDir>>>,
+    pasted: Arc<Mutex<Option<Pasted>>>,
 }
 
 /// What the last look at the releases found, and an update under way. The
@@ -79,6 +79,7 @@ impl Shell {
         preview: bool,
         instance: crate::instance::Instance,
     ) -> Arc<Self> {
+        std::thread::spawn(|| tidy_pasted(&std::env::temp_dir(), std::time::SystemTime::now()));
         Arc::new(Self {
             runtime,
             preview,
@@ -89,10 +90,15 @@ impl Shell {
         })
     }
 
-    /// The window closed for good: pasted pictures go. The window keeps
-    /// this shell until the process ends, so nothing drops them.
+    /// The window closed for good: pasted pictures go, but for those of a
+    /// message the next start sends. The window keeps this shell until the
+    /// process ends, so nothing drops them.
     pub fn closed(&self) {
-        drop(self.pasted.lock().map(|mut folder| folder.take()));
+        if let Ok(mut pasted) = self.pasted.lock()
+            && let Some(pasted) = pasted.take()
+        {
+            pasted.close(backcord_core::discord_text::waits_in);
+        }
     }
 
     /// Lets go of the folder, before a restart or an update starts the next
@@ -1037,18 +1043,92 @@ impl backcord_iced::PointerAt for crate::drop::Pointer {
     }
 }
 
+/// What the folders of pasted pictures are named, before a part of their own.
+const PASTED: &str = "backcord-pasted-";
+/// The file in one that's locked as long as its BACKCORD runs.
+const IN_USE: &str = "in-use";
+
+/// A folder of the temporary one for the pictures pasted while BACKCORD runs.
+struct Pasted {
+    /// Let go of before the folder goes: fields drop in this order.
+    _in_use: std::fs::File,
+    folder: tempfile::TempDir,
+}
+
+impl Pasted {
+    fn new(temporary: &Path) -> std::io::Result<Self> {
+        let folder = tempfile::Builder::new()
+            .prefix(PASTED)
+            .tempdir_in(temporary)?;
+        let in_use = std::fs::File::create(folder.path().join(IN_USE))?;
+        in_use.lock()?;
+        Ok(Self {
+            _in_use: in_use,
+            folder,
+        })
+    }
+
+    /// Takes away the pictures but those in a folder that `waits`, which
+    /// [`tidy_pasted`] sees to later.
+    fn close(self, waits: impl Fn(&Path) -> bool) {
+        if !waits(self.folder.path()) {
+            return;
+        }
+        let folder = self.folder.keep();
+        for picture in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = picture.path();
+            if path.is_dir() && !waits(&path) {
+                std::fs::remove_dir_all(path).ok();
+            }
+        }
+    }
+}
+
+/// Takes away the pasted pictures of each BACKCORD that ended without doing
+/// so, as one that was stopped or crashed: the system lets go of its lock.
+/// Like the copies made to upload, they stay two days: a message with one
+/// that waited to be sent goes, or can be tried again, at the next start.
+/// Those a BACKCORD that closed left for one go the same way. A folder
+/// without the file, as BACKCORD made them before, stays a week.
+fn tidy_pasted(temporary: &Path, now: std::time::SystemTime) {
+    const KEPT: std::time::Duration = std::time::Duration::from_secs(2 * 24 * 60 * 60);
+    const UNMARKED: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+    let Ok(entries) = std::fs::read_dir(temporary) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        // The entry's own type: a link's target isn't looked at.
+        if !entry.file_name().to_string_lossy().starts_with(PASTED)
+            || !entry.file_type().is_ok_and(|kind| kind.is_dir())
+        {
+            continue;
+        }
+        let folder = entry.path();
+        let since = std::fs::metadata(&folder)
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|at| now.duration_since(at).ok())
+            .unwrap_or_default();
+        let left = match std::fs::File::open(folder.join(IN_USE)) {
+            Ok(in_use) => since >= KEPT && in_use.try_lock().is_ok(),
+            Err(error) => error.kind() == std::io::ErrorKind::NotFound && since >= UNMARKED,
+        };
+        if left && let Err(error) = std::fs::remove_dir_all(&folder) {
+            tracing::debug!(%error, "could not remove an earlier start's pasted pictures");
+        }
+    }
+}
+
 /// What a paste attaches: files copied in a file manager, or a picture
 /// saved as `image.<extension>` in a folder of its own under `pasted`, as in
 /// Discord; none for text. Blocks while the copying app sends its data.
-fn pasted_files(pasted: &Mutex<Option<tempfile::TempDir>>) -> Option<Vec<PathBuf>> {
+fn pasted_files(pasted: &Mutex<Option<Pasted>>) -> Option<Vec<PathBuf>> {
     match paste::read() {
         paste::Clipboard::Files(files) => Some(files),
         paste::Clipboard::Picture(bytes, extension) => {
             let mut folder = pasted.lock().ok()?;
             if folder.is_none() {
-                *folder = tempfile::Builder::new()
-                    .prefix("backcord-pasted-")
-                    .tempdir()
+                *folder = Pasted::new(&std::env::temp_dir())
                     .inspect_err(
                         |error| tracing::warn!(%error, "could not make a folder for pasted pictures"),
                     )
@@ -1056,7 +1136,7 @@ fn pasted_files(pasted: &Mutex<Option<tempfile::TempDir>>) -> Option<Vec<PathBuf
             }
             let folder = tempfile::Builder::new()
                 .prefix("")
-                .tempdir_in(folder.as_ref()?.path())
+                .tempdir_in(folder.as_ref()?.folder.path())
                 .ok()?
                 .keep();
             let path = folder.join(format!("image.{extension}"));
@@ -1070,6 +1150,64 @@ fn pasted_files(pasted: &Mutex<Option<tempfile::TempDir>>) -> Option<Vec<PathBuf
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a BACKCORD that crashed had pasted goes once it's two days old;
+    /// what one still running has stays, however old.
+    #[test]
+    fn a_crashed_start_s_pasted_pictures_go() {
+        let temporary = tempfile::tempdir().unwrap();
+        let now = std::time::SystemTime::now();
+        let after = |days: u64| now + std::time::Duration::from_secs(days * 24 * 60 * 60);
+        let running = Pasted::new(temporary.path()).unwrap();
+        let kept = running.folder.path().to_path_buf();
+        // Its process gone, nothing locks the file and nothing removed it.
+        let crashed = temporary.path().join("backcord-pasted-crashed");
+        std::fs::create_dir(&crashed).unwrap();
+        std::fs::write(crashed.join(IN_USE), "").unwrap();
+        std::fs::write(crashed.join("image.png"), "a picture").unwrap();
+        // One made before the folders had the file, and another program's.
+        let before = temporary.path().join("backcord-pasted-before");
+        std::fs::create_dir(&before).unwrap();
+        let other = temporary.path().join("other");
+        std::fs::create_dir(&other).unwrap();
+
+        tidy_pasted(temporary.path(), after(1));
+        assert!(crashed.exists(), "a message waiting to go may have it");
+        tidy_pasted(temporary.path(), after(3));
+        assert!(!crashed.exists());
+        assert!(kept.exists() && before.exists());
+        tidy_pasted(temporary.path(), after(8));
+        assert!(!before.exists());
+        assert!(kept.exists() && other.exists());
+
+        drop(running);
+        assert!(!kept.exists(), "one that closes takes its own away");
+    }
+
+    /// A pasted picture of a message that waits to be sent went as BACKCORD
+    /// closed, and the next start couldn't send it.
+    #[test]
+    fn a_pasted_picture_that_waits_to_be_sent_outlives_closing() {
+        let temporary = tempfile::tempdir().unwrap();
+        let pasted = Pasted::new(temporary.path()).unwrap();
+        let folder = pasted.folder.path().to_path_buf();
+        let (waiting, sent) = (folder.join("1"), folder.join("2"));
+        for picture in [&waiting, &sent] {
+            std::fs::create_dir(picture).unwrap();
+            std::fs::write(picture.join("image.png"), "a picture").unwrap();
+        }
+        let file = waiting.join("image.png");
+        pasted.close(|folder| file.starts_with(folder));
+        assert!(file.exists() && !sent.exists());
+        let after = std::time::SystemTime::now() + std::time::Duration::from_secs(3 * 86_400);
+        tidy_pasted(temporary.path(), after);
+        assert!(!folder.exists(), "its lock was let go of");
+
+        let pasted = Pasted::new(temporary.path()).unwrap();
+        let folder = pasted.folder.path().to_path_buf();
+        pasted.close(|_| false);
+        assert!(!folder.exists());
+    }
 
     #[test]
     fn a_failed_look_keeps_the_releases_an_earlier_one_found() {

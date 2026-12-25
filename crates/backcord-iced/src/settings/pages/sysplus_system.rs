@@ -28,21 +28,25 @@ impl<'a> Page<'a> {
         let safe = if state.safe {
             action(
                 theme,
-                tr("Exit Safe Mode"),
+                tr(crate::sysplus_safe::exit_label(self.cx.state)),
                 Kind::Primary,
                 send(Event::ExitSafe),
             )
         } else {
             action(
                 theme,
-                tr("Restart in Safe Mode"),
+                tr(crate::updates::restart_label(
+                    self.cx.state,
+                    "Restart in Safe Mode",
+                    "Leave the call and restart in Safe Mode",
+                )),
                 Kind::Plain,
                 send(Event::RestartSafe),
             )
         };
         let find = action(
             theme,
-            tr("Find the culprit"),
+            tr(crate::sysplus_safe::find_label(self.cx.state, state.safe)),
             Kind::Plain,
             // One search at a time: the banner has its buttons.
             state

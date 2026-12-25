@@ -232,7 +232,10 @@ uplink carries, however much more went out, so when a calm picture turns
 busy at once and sends far past it, one back-off takes the target under
 it. Without a count, as before the second report, it backs off from what
 went out over the last half second; with transport feedback, from what it
-said arrived. From
+said arrived. The loss is judged over at least 20 packets, however many
+reports they take, and when less than a quarter of the target went out, as
+from a calm picture, it lowers the target to 85% of itself: what arrived then
+says nothing of the uplink. From
 80% of the rate it backed off from, each rise adds a hundredth of that rate,
 so it comes back to where the queue built slowly and stays there longer
 before the next back-off; past 115% of it the uplink carries more than it
@@ -416,11 +419,13 @@ back on its own (`Recovery` in `stream_connection.rs`), sharing or
 watching alike. It resumes the voice gateway's session with op 7 (server
 id, session id, token and the last sequence number), at once and again a
 second later, keeping its UDP socket, keys, SSRCs and DAVE group; a sender
-then announces its video (op 12) and shared sound (op 5) again, and a viewer
+then announces its video (op 12) and shared sound (op 5) again and follows a
+codec Discord switched to meanwhile (op 14, replayed), and a viewer
 asks for video (op 15) again. When resuming fails, Discord answers 4006 or
 4009, or the UDP socket fails, it identifies again from scratch, after 2,
-4, then 8 s between tries. On another network than it connected from, it
-identifies again rather than resumes, and three heartbeats unanswered count
+4, then 8 s between tries. On another network than it connected from, which it
+looks into as soon as the system tells of the change, it identifies again
+rather than resumes, and three heartbeats unanswered count
 as a drop, as in a call ([Voice](voice.md)). Capture and encoding go on meanwhile: frames
 that can't go out are dropped, and the first after is a keyframe. The
 stream ends only when 30 s from the first drop pass without it coming back

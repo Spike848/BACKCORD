@@ -52,6 +52,23 @@ pub struct Quad {
     pub snap: u32,
 }
 
+impl Quad {
+    /// BACKCORD port: all it's drawn in, its shadow too, as the shaders
+    /// place it but for the pixel they round to.
+    pub fn extent(&self) -> Rectangle {
+        let ([x, y], [width, height]) = (self.position, self.size);
+        let ([right, down], blur) =
+            (self.shadow_offset, self.shadow_blur_radius);
+        Rectangle {
+            x: x + right.min(0.0) - blur,
+            y: y + down.min(0.0) - blur,
+            // One without a size still has the edge the shader softens.
+            width: (width + right.abs() + blur * 2.0).max(0.01),
+            height: (height + down.abs() + blur * 2.0).max(0.01),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Pipeline {
     solid: solid::Pipeline,
@@ -335,16 +352,40 @@ impl Batch {
     }
 
     /// BACKCORD port: puts the quads of `new` in place of as many of the
-    /// same kinds from `place` on.
-    pub fn replace(&mut self, [solids, gradients]: [usize; 2], new: &Batch) {
-        fn put<T: Copy>(all: &mut [T], from: usize, new: &[T]) {
-            if let Some(old) = all.get_mut(from..from + new.len()) {
-                old.copy_from_slice(new);
+    /// same kinds from `place` on. `differs` hears where those that aren't
+    /// the same were and are, in units.
+    pub fn replace(
+        &mut self,
+        [solids, gradients]: [usize; 2],
+        new: &Batch,
+        mut differs: impl FnMut(Rectangle),
+    ) {
+        fn put<T: Pod>(
+            all: &mut [T],
+            from: usize,
+            new: &[T],
+            mut told: impl FnMut(&T),
+        ) {
+            let Some(old) = all.get_mut(from..from + new.len()) else {
+                return;
+            };
+            for (old, new) in old.iter_mut().zip(new) {
+                if bytemuck::bytes_of(old) != bytemuck::bytes_of(new) {
+                    told(old);
+                    told(new);
+                    *old = *new;
+                }
             }
         }
 
-        put(&mut self.solids, solids, &new.solids);
-        put(&mut self.gradients, gradients, &new.gradients);
+        put(&mut self.solids, solids, &new.solids, |solid| {
+            if solid.shows() {
+                differs(solid.quad.extent());
+            }
+        });
+        put(&mut self.gradients, gradients, &new.gradients, |gradient| {
+            differs(gradient.quad.extent());
+        });
     }
 
     pub fn append(&mut self, batch: &mut Batch) {

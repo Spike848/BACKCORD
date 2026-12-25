@@ -346,6 +346,158 @@ fn the_latest_page_fits_what_was_kept() {
     assert!(ids(&open).is_empty(), "every message deleted");
 }
 
+/// The latest page's own messages reached past what came live since the
+/// connection was back, so those kept from before the outage stayed above
+/// it, with nothing to tell what was missed between them.
+#[test]
+fn messages_missed_in_an_outage_leave_no_silent_gap() {
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.loaded(Load::Latest, shown(page(1000..1050)));
+    open.take_changes();
+    open.missed();
+    // Back online, one comes before the latest page does.
+    open.live(&Live::Created(message("2050", None)));
+    let (_, saved) = open.take_changes().unwrap();
+    assert_eq!(
+        saved.last().map(Message::order),
+        Some(1049),
+        "nothing past the gap goes to disk"
+    );
+    open.loaded(Load::Latest, shown(page(2001..2051)));
+    assert_eq!(ids(&open), (2001..2051).collect::<Vec<_>>());
+    assert!(!open.shown.complete, "the missed ones load above it");
+    // Live events went in since: no gap to look for at the next page.
+    open.loaded(Load::Earlier, shown(page(1951..2001)));
+    open.loaded(Load::Latest, shown(page(2002..2052)));
+    assert_eq!(ids(&open), (1951..2052).collect::<Vec<_>>());
+
+    // Missing no more than the page holds, those kept stay.
+    open.missed();
+    open.live(&Live::Created(message("2060", None)));
+    open.loaded(Load::Latest, shown(page(2011..2061)));
+    assert_eq!(ids(&open), (1951..2061).collect::<Vec<_>>());
+
+    // The page got while connecting is followed by a gap of its own.
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.loaded(Load::Early, shown(page(1000..1050)));
+    open.live(&Live::Created(message("2050", None)));
+    open.loaded(Load::Latest, shown(page(2001..2051)));
+    assert_eq!(ids(&open), (2001..2051).collect::<Vec<_>>());
+}
+
+/// The latest page asked for once a connection is back failed with it still
+/// settling, and what was missed stayed missing until the channel was
+/// opened again.
+#[tokio::test]
+async fn a_failed_latest_page_is_asked_for_again() {
+    use std::cell::{Cell, RefCell};
+    let brief = Duration::from_millis(1);
+    let (asked, told) = (Cell::new(0), RefCell::new(vec![]));
+    let run = async |fails: u32, wanted: u32| {
+        asked.set(0);
+        told.borrow_mut().clear();
+        let ask = || {
+            asked.set(asked.get() + 1);
+            let came = asked.get() > fails;
+            async move {
+                if came {
+                    Ok(shown(page(1..3)))
+                } else {
+                    Err(anyhow::anyhow!("Can't reach Discord."))
+                }
+            }
+        };
+        let tell = |result: Result<Page, String>| told.borrow_mut().push(result.is_ok());
+        ask_latest(brief, ask, || asked.get() < wanted, tell).await;
+        (asked.get(), told.borrow().clone())
+    };
+    assert_eq!(run(2, 99).await, (3, vec![true]), "nothing said of two");
+    assert_eq!(run(5, 99).await, (6, vec![false, true]), "said once");
+    assert_eq!(run(5, 2).await, (2, vec![]), "closed or offline meanwhile");
+}
+
+#[test]
+fn the_latest_page_is_asked_for_again_later_each_time() {
+    let secs = Duration::from_secs;
+    let again = |failed| latest_again(&anyhow::anyhow!("No answer."), failed, secs(1));
+    assert_eq!(
+        [again(1), again(2), again(3)],
+        [1, 2, 4].map(|s| Some(secs(s)))
+    );
+    assert_eq!(again(u32::MAX), Some(secs(60)));
+}
+
+/// The newest page took the place of older messages being read when more
+/// came in an outage than it holds.
+#[test]
+fn older_messages_being_read_stay_after_an_outage() {
+    let mut channels = Channels::default();
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.loaded(Load::Latest, shown(page(1000..1050)));
+    open.visible((1010..=1020).map(|id| format!("d:{id}")).collect());
+    open.missed();
+    open.live(&Live::Created(message("2050", None)));
+    channels.open = Some(open);
+    let (done, _) = tokio::sync::mpsc::unbounded_channel();
+    let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let mut came = |channels: &mut Channels, ids: std::ops::Range<u64>| {
+        finished(
+            Done::History {
+                room: "discord:10:11".into(),
+                load: Load::Latest,
+                generation: channels.open.as_ref().unwrap().generation,
+                result: Ok(shown(page(ids))),
+            },
+            None,
+            channels,
+            &done,
+            &events,
+        );
+        std::iter::from_fn(|| received.try_recv().ok()).any(|event| {
+            matches!(
+                event,
+                Event::HistoryLoaded {
+                    direction: Direction::Later,
+                    history: History::Loaded { present: false, .. },
+                    ..
+                }
+            )
+        })
+    };
+    assert!(came(&mut channels, 2001..2051), "the window is said");
+    let open = channels.open.as_mut().unwrap();
+    assert!(open.detached());
+    assert_eq!(ids(open), (1000..1050).collect::<Vec<_>>());
+    open.present();
+    assert_eq!(ids(open), (2001..2051).collect::<Vec<_>>());
+
+    // Following the newest message, the page shows at once.
+    open.visible((2040..=2050).map(|id| format!("d:{id}")).collect());
+    open.missed();
+    assert!(!came(&mut channels, 3001..3051));
+    let open = channels.open.as_ref().unwrap();
+    assert!(!open.detached());
+    assert_eq!(ids(open), (3001..3051).collect::<Vec<_>>());
+}
+
+/// After an edit, its embed or a page that says no nonce, the message's row
+/// went by another name, as a new one.
+#[test]
+fn a_sent_message_keeps_its_nonce_through_edits_and_pages() {
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.loaded(Load::Latest, shown(page(1000..1050)));
+    open.live(&Live::Created(message("1050", Some("77"))));
+    let nonce = |open: &OpenChannel| open.shown.messages[&1050].nonce.clone();
+    open.edited(Message {
+        content: "changed".into(),
+        edited: true,
+        ..message("1050", None)
+    });
+    assert_eq!(nonce(&open).as_deref(), Some("77"));
+    open.loaded(Load::Latest, shown(page(1001..1051)));
+    assert_eq!(nonce(&open).as_deref(), Some("77"));
+}
+
 #[test]
 fn messages_backcord_does_not_show_still_fill_a_page() {
     let mut open = OpenChannel::new("discord:10:11").unwrap();

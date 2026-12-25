@@ -7205,6 +7205,11 @@ impl Application {
                     DiscordCommand::ForgetAccount(id),
                 ))]
             }
+            // As signing out: the login is the main window's too.
+            Action::UnlinkDiscord if scheduled::chat_window() => {
+                self.state.notice = Some("Sign out in BACKCORD's main window.".into());
+                vec![]
+            }
             Action::UnlinkDiscord => {
                 if self.state.discord_linked && self.state.account.is_some() {
                     vec![Effect::Backend(Command::Discord(DiscordCommand::Unlink))]

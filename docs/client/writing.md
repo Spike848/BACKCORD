@@ -70,14 +70,18 @@ shows while this account's Spotify plays, see [Listen
 Along](../discord/people.md#listen-along)), from Ctrl+V (files
 copied in a file manager, or a picture with no text beside it, which
 the root crate's `paste.rs` reads and saves as `image.<extension>` in a
-folder removed as BACKCORD closes; text otherwise; files are looked for
+folder removed as BACKCORD closes; one a message still waits to be sent
+with, or whose BACKCORD crashed, goes as one starts two days later (a file
+in the folder stays locked while its BACKCORD runs: `desktop.rs`'s
+`tidy_pasted`); text otherwise; files are looked for
 even with ten waiting, so the core says why they can't go, and not where
 files never go, the preview or a channel not to write in, which take the
 text), or dropped on the
 window (winit's drops on X11 and Windows, the root crate's `drop.rs` on
 Wayland, whose data device winit doesn't take). The dialog's files wait in
 the room it was opened in, though another shows by the time it closes: a
-notice then says where. Files over the thread
+notice then says where. Those pasted do too, as a large picture takes a
+moment to be read; a text goes nowhere once another room shows. Files over the thread
 beside below its head go to the thread instead (`uploads.rs`'s
 `over_aside`): on Wayland the desktop says where the drag is; on X11 and
 Windows, where winit says nothing of where, the root crate's
@@ -478,7 +482,10 @@ Discord's "Members can send one message every …". A message sent there
 starts the countdown in its place (`m:ss`, a second at a time from the
 window's subscription), and Enter sends nothing until it ends, as Discord's
 composer holds it; app commands aren't held. The countdown is the window's
-(`Composer::slow_until`) and starts only for the channel's own composer.
+(`Composer::slow_until`) and starts only for the channel's own composer. A
+message that didn't go starts none: once Discord refuses it the countdown
+ends, and once one Send Queue held is cancelled, with no other waiting
+there, it ends when that one would have gone.
 
 The composer's foot counts what's written at its right, as `12/2000`, its
 place kept while nothing is, or an app's command is written, which counts
@@ -492,7 +499,7 @@ pasted past the limit goes as a file at once, as Discord's composer makes
 it (Ctrl+Shift+V keeps it text). As a file, the text is written to
 `message.txt` in a folder of its own under the system's temporary folder
 (`backcord-text-files`, where the next one written deletes those over a
-day old) and waits with the message's files; the
+day old, and BACKCORD as it starts those over two) and waits with the message's files; the
 composer empties once it's staged.
 
 ### Secret Guard, Undo Send and Confirm Mass Mentions

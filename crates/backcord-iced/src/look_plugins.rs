@@ -243,7 +243,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         // A cancelled dialog changes nothing: `FolderIcon` with no picture
         // is Remove, which would drop the folder's picture.
         Event::PickFolderIcon(folder) => Task::future(async {
-            rfd::AsyncFileDialog::new()
+            crate::file_dialog::new()
                 .set_title(tr("Choose a Picture"))
                 .add_filter("PNG, JPEG, WebP", &["png", "jpg", "jpeg", "webp"])
                 .pick_file()

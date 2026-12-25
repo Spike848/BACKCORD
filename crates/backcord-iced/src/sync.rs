@@ -342,8 +342,9 @@ impl App {
     /// Rejoin Voice: the Discord server voice channel this account is in is
     /// kept in `layout.json` as it changes, so a restart, a crash or a
     /// closed BACKCORD finds it there and joins it again once Discord is
-    /// online. Leaving it, or being disconnected from it, while Discord is
-    /// online forgets it: that was meant. A dropped connection doesn't.
+    /// online, muted and deafened as it was (`Layout::hushed`). Leaving it,
+    /// or being disconnected from it, while Discord is online forgets it:
+    /// that was meant. A dropped connection doesn't.
     fn rejoin_voice_sync(&mut self) {
         let state = self.client.state();
         let user = state.discord_user.clone();
@@ -389,6 +390,16 @@ impl App {
             return;
         };
         self.shell.voice_rejoined = true;
+        // It starts as the account was left. A file from before that was
+        // kept doesn't say: muted, never the microphone opened unasked.
+        if let Some(user) = user
+            && !self.layout.hushed.contains_key(&user)
+        {
+            let muted = crate::layout::Hushed::default();
+            self.layout.hushed.insert(user, muted);
+            crate::layout::store_now(self.client.root(), "hushed", &self.layout.hushed);
+        }
+        crate::call::tell_start(self);
         tracing::info!("Rejoin Voice: joining the voice channel left open last time");
         self.client
             .dispatch(backcord_core::application::Action::RequestJoinVoice(room));
@@ -429,6 +440,7 @@ impl App {
 
     pub fn sync(&mut self) -> Task<Message> {
         crate::mp1::on_sync(self);
+        self.composer.follow_unsent(&self.client.state().unsent);
         // Bot Accounts: which privileged intents the bot lacks, said once,
         // in the window's language.
         if let Some(notice) = backcord_core::botlogin::take_notice() {
@@ -444,6 +456,9 @@ impl App {
         let mut kept_offset = None;
         if self.sidebar.filtered_in.as_ref() != Some(&state.navigation) {
             if let Some(left) = self.sidebar.filtered_in.take() {
+                if let Navigation::Server(server) = &left {
+                    self.last_server = Some(server.clone());
+                }
                 let offset = self.sidebar.viewport().offset;
                 self.sidebar.kept_offsets.insert(left, offset);
                 kept_offset = Some(
@@ -456,13 +471,22 @@ impl App {
             }
             self.sidebar.filtered_in = Some(state.navigation.clone());
             self.sidebar.scroll.offset = kept_offset.unwrap_or(0.0);
-            // A folder or category being named belongs to the list left.
-            self.sidebar.renaming = None;
+            // A folder or category being named belongs to the list left: its
+            // name is kept however it was left (a key, a link, a
+            // notification), but never in another account's.
+            let same =
+                self.account.username == state.account_username.as_deref().unwrap_or_default();
+            if same && !self.client.started {
+                crate::sidebar::folders::keep_name(self);
+            } else {
+                self.sidebar.renaming = None;
+            }
             if !self.sidebar.filter.is_empty() {
                 self.sidebar.filter.clear();
                 self.lists_shown = None;
             }
         }
+        let state = self.client.state();
         // The lists and the header change with the rooms and servers, not
         // with each message or presence: they're made again only then.
         let rest = lists_rest(state, &self.theme.id)

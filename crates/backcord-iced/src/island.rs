@@ -442,10 +442,7 @@ fn controls<'a>(ctx: crate::ctx::Ctx<'a>, look: Look) -> Option<Element<'a, Mess
     let wash = Some(Color::from_rgba(1.0, 1.0, 1.0, 0.1));
     let call = |event| Message::Call(event);
     // While the call connects, how it will start.
-    let join = (
-        ctx.layout.unmute_on_join.unwrap_or(true),
-        ctx.layout.deafen_on_join,
-    );
+    let join = ctx.layout.joins(ctx.state.discord_user.as_deref());
     let (mic, mic_ink) = if ctx.account.shown_muted(join) {
         (Icon::MicOff, theme.danger)
     } else {

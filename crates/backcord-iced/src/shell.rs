@@ -1413,10 +1413,7 @@ impl App {
             return;
         };
         let state = self.client.state();
-        let join = (
-            self.layout.unmute_on_join.unwrap_or(true),
-            self.layout.deafen_on_join,
-        );
+        let join = crate::account::joins(self);
         tray.show(desktop::TrayShown {
             // Enable Unread Message Badge off takes the tray's dot away too.
             unread: self.layout.prefs.unread_badge.unwrap_or(true)

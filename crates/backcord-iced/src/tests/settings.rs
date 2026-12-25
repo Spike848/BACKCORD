@@ -32,6 +32,56 @@ fn stored(folder: &tempfile::TempDir) -> serde_json::Value {
     .expect("JSON")
 }
 
+/// A video's download starts from a message, with Settings closed, and says
+/// how it went; and a file chosen as they closed is still taken.
+#[test]
+fn what_was_waited_for_is_kept_with_settings_closed() {
+    let (mut app, folder) = preview();
+    let _ = app.update(Message::Settings(Event::VideoDownloaded(Err(
+        "gone".to_owned()
+    ))));
+    assert_eq!(
+        app.client.state().notice.as_deref(),
+        Some("Couldn't download the video: gone")
+    );
+    let _ = app.update(Message::Settings(Event::SoundPadPicked(vec![
+        "horn.mp3".into(),
+    ])));
+    assert_eq!(stored(&folder)["soundpad_sounds"][0], "horn.mp3");
+    // Not a theme: the notice says so, as the page would.
+    let _ = app.update(Message::Settings(Event::Theme(
+        crate::settings::ThemeEvent::Imported(Some(("notes.json".into(), "{}".into()))),
+    )));
+    assert_eq!(
+        app.client.state().notice.as_deref(),
+        Some("This file is not a BACKCORD theme.")
+    );
+    assert!(app.win.settings.get().is_none());
+}
+
+/// A feature's dialog goes with the page it was over, and Bulk Actions'
+/// lists with Settings, however they close: a notification's click closes
+/// them under the dialog.
+#[test]
+fn a_features_dialog_goes_with_its_page_and_with_settings() {
+    use crate::settings::Extra;
+    let (mut app, _folder) = preview();
+    let bulk = || Message::Settings(Event::Extra(Some(Extra::BulkActions)));
+    open(&mut app, Section::Extras);
+    let _ = app.update(bulk());
+    assert!(app.client.state().mass_actions.is_some());
+    // As the command palette goes to another page.
+    let _ = app.open_settings(Section::Voice);
+    let shown = app.win.settings.get().expect("Settings");
+    assert_eq!(shown.extra_open(), None);
+    assert!(app.client.state().mass_actions.is_none());
+
+    open(&mut app, Section::Extras);
+    let _ = app.update(bulk());
+    let _ = app.close_settings();
+    assert!(app.client.state().mass_actions.is_none());
+}
+
 /// Settings open moving, once: their motion starts as they open, stays
 /// through what's done in them, and turns to closing as they close, the
 /// Settings closed kept, taking nothing, until they've been drawn going.

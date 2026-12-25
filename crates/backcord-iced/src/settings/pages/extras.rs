@@ -4106,7 +4106,7 @@ impl<'a> Page<'a> {
                 (
                     tr("Voice Stats"),
                     tr(
-                        "Counted while the plug-in is on, kept only on this PC in voice-stats.json.",
+                        "Counted while the plug-in is on, kept only on this PC, each account's on its own.",
                     ),
                     rows,
                 )

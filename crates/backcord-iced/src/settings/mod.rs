@@ -1193,6 +1193,7 @@ impl Settings {
         // account, its devices and its standing are read afresh.
         if before != Some(section) {
             self.signing_out = false;
+            self.close_extra(cx);
         }
         if before.is_some_and(|before| before != section && changes_account(before)) {
             cx.dispatch(Action::Security(SecurityInput::Edit(None)));
@@ -1505,7 +1506,7 @@ impl Settings {
             Event::PickPlugin => {
                 return Task::perform(
                     async move {
-                        let file = rfd::AsyncFileDialog::new()
+                        let file = crate::file_dialog::new()
                             .set_title(backcord_iced_kit::i18n::tr("Load Plugin"))
                             .add_filter("plugin.toml, ZIP", &["toml", "zip"])
                             .pick_file()
@@ -1579,7 +1580,7 @@ impl Settings {
                 });
                 return Task::perform(
                     async move {
-                        let file = rfd::AsyncFileDialog::new()
+                        let file = crate::file_dialog::new()
                             .set_title(backcord_iced_kit::i18n::tr("Export Favorites"))
                             .set_file_name("favorite-gifs.json")
                             .add_filter("JSON", &["json"])
@@ -1617,7 +1618,7 @@ impl Settings {
             Event::ImportGifs => {
                 return Task::perform(
                     async {
-                        let file = rfd::AsyncFileDialog::new()
+                        let file = crate::file_dialog::new()
                             .set_title(backcord_iced_kit::i18n::tr("Import Favorites"))
                             .add_filter("JSON, Text", &["json", "txt"])
                             .pick_file()
@@ -1694,7 +1695,7 @@ impl Settings {
                 let root = cx.client.root().to_owned();
                 return Task::perform(
                     async move {
-                        let file = rfd::AsyncFileDialog::new()
+                        let file = crate::file_dialog::new()
                             .set_title(backcord_iced_kit::i18n::tr("Choose a sound"))
                             .add_filter("MP3, Ogg, WAV", &["mp3", "ogg", "wav"])
                             .pick_file()
@@ -1712,7 +1713,7 @@ impl Settings {
             Event::PickStreamPreview => {
                 return Task::perform(
                     async {
-                        rfd::AsyncFileDialog::new()
+                        crate::file_dialog::new()
                             .set_title(backcord_iced_kit::i18n::tr("Choose a Picture"))
                             .add_filter(
                                 "PNG, JPEG, GIF, WebP",
@@ -1728,7 +1729,7 @@ impl Settings {
             Event::PickAppIcon => {
                 return Task::perform(
                     async {
-                        rfd::AsyncFileDialog::new()
+                        crate::file_dialog::new()
                             .set_title(backcord_iced_kit::i18n::tr("Choose a Picture"))
                             .add_filter("PNG, JPEG, WebP", &["png", "jpg", "jpeg", "webp"])
                             .pick_file()
@@ -1758,7 +1759,7 @@ impl Settings {
             Event::PickSoundPad => {
                 return Task::perform(
                     async {
-                        rfd::AsyncFileDialog::new()
+                        crate::file_dialog::new()
                             .set_title(backcord_iced_kit::i18n::tr("Add Sounds"))
                             .add_filter("MP3, Ogg, WAV", &["mp3", "ogg", "wav"])
                             .pick_files()
@@ -1810,7 +1811,7 @@ impl Settings {
             Event::PickVirtualCamera => {
                 return Task::perform(
                     async {
-                        rfd::AsyncFileDialog::new()
+                        crate::file_dialog::new()
                             .add_filter(
                                 backcord_iced_kit::i18n::tr("Picture or GIF"),
                                 &["png", "jpg", "jpeg", "gif", "webp"],
@@ -1848,7 +1849,7 @@ impl Settings {
                 let folder = backcord_core::chat_export::downloads();
                 return Task::perform(
                     async move {
-                        let mut asked = rfd::AsyncFileDialog::new().set_file_name(name);
+                        let mut asked = crate::file_dialog::new().set_file_name(name);
                         if let Some(folder) = folder {
                             asked = asked.set_directory(folder);
                         }
@@ -1893,7 +1894,7 @@ impl Settings {
             Event::PickPackage => {
                 return Task::perform(
                     async {
-                        let path = rfd::AsyncFileDialog::new()
+                        let path = crate::file_dialog::new()
                             .add_filter(
                                 backcord_iced_kit::i18n::tr("Discord data package"),
                                 &["zip"],
@@ -1931,7 +1932,7 @@ impl Settings {
             Event::ImportFriends => {
                 return Task::perform(
                     async {
-                        let path = rfd::AsyncFileDialog::new()
+                        let path = crate::file_dialog::new()
                             .add_filter(backcord_iced_kit::i18n::tr("CSV or text"), &["csv", "txt"])
                             .pick_file()
                             .await
@@ -2019,6 +2020,14 @@ impl Settings {
         Task::none()
     }
 
+    /// A feature's dialog closes as its X closes it, so the core lets go of
+    /// what it held: Bulk Actions' lists, and its search still going.
+    fn close_extra(&mut self, cx: &mut Cx<'_>) {
+        if self.extra.is_some() {
+            drop(self.update(Event::Extra(None), cx));
+        }
+    }
+
     /// Escape closes an open dropdown, a dialog over the page (one Discord
     /// is answering stays), stops recording a key, then closes Settings.
     pub fn escape(&mut self, cx: &mut Cx<'_>) {
@@ -2033,8 +2042,7 @@ impl Settings {
             return;
         }
         if self.extra.is_some() {
-            // As its X closes it, so the core lets go of what it held.
-            drop(self.update(Event::Extra(None), cx));
+            self.close_extra(cx);
             return;
         }
         let security = &cx.state().security;
@@ -2121,6 +2129,13 @@ impl Closes for Settings {
     /// its page stops.
     fn close(&mut self, cx: &mut Cx<'_>, why: Why) {
         self.signing_out = false;
+        // Bulk Actions' search stops with its dialog, which still shows
+        // while Settings are drawn going.
+        if cx.state().mass_actions.is_some() {
+            cx.dispatch(Action::MassActions(
+                backcord_core::application::MassInput::Close,
+            ));
+        }
         // The mic test's call hears again, muted as it was.
         self.end_mic_test(cx);
         if let Some(section) = self.section {
@@ -2904,7 +2919,43 @@ pub struct Build {
     pub version: String,
 }
 
+impl Event {
+    /// Whether it's what a file dialog or a download brought, which is kept
+    /// though Settings closed meanwhile, or were never open.
+    pub fn outlives(&self) -> bool {
+        match self {
+            Self::VideoDownloaded(_) => true,
+            Self::GifsExported(done) => done.is_some(),
+            Self::GifsImported(done) => done.is_some(),
+            Self::SoundPicked(_, picked) => picked.is_some(),
+            Self::StreamPreviewPicked(path)
+            | Self::AppIconPicked(path)
+            | Self::VirtualCameraPicked(path)
+            | Self::FriendsSaved(path) => path.is_some(),
+            Self::SoundPadPicked(paths) => !paths.is_empty(),
+            Self::Theme(ThemeEvent::Imported(text)) => text.is_some(),
+            Self::Theme(ThemeEvent::Exported(note)) => note.is_some(),
+            Self::Backup(backup::Event::Exported(note)) => note.is_some(),
+            Self::Pref(pages::Pref::LocalEdit(pages::localedit::Setting::Picked(.., path))) => {
+                path.is_some()
+            }
+            Self::Clips(pages::ClipsEvent::Located(folder)) => folder.is_some(),
+            _ => false,
+        }
+    }
+}
+
 impl Settings {
+    /// What a page would say of what was just done, for a notice where no
+    /// page is open.
+    pub fn note(&mut self) -> Option<String> {
+        self.theme_note
+            .take()
+            .or_else(|| self.backup.note.take())
+            .or_else(|| self.mass_note.take())
+            .or_else(|| self.sound_note.take())
+    }
+
     /// The feature whose settings' dialog is open, if any.
     pub fn extra_open(&self) -> Option<pages::Extra> {
         self.extra

@@ -414,7 +414,7 @@ pub fn update(mutual: &mut Mutual, event: Event, cx: &mut Cx<'_>) -> Task<Messag
         Event::Import => {
             return Task::perform(
                 async {
-                    let file = rfd::AsyncFileDialog::new()
+                    let file = crate::file_dialog::new()
                         .set_title(tr("Import an export"))
                         .add_filter("JSON", &["json"])
                         .pick_file()

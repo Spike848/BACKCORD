@@ -591,7 +591,7 @@ pub fn update(slot: &mut Option<Crop>, event: Event, cx: &mut Cx<'_>) -> Task<Ev
             let round = crop.round;
             return Task::perform(
                 async move {
-                    rfd::AsyncFileDialog::new()
+                    crate::file_dialog::new()
                         .set_title(title)
                         .add_filter(tr("Pictures"), &["png", "jpg", "jpeg", "gif", "webp"])
                         .pick_file()

@@ -97,6 +97,7 @@ mod shop;
 mod stage;
 mod stickers;
 mod waiting;
+pub use waiting::waits_in;
 mod wipe_dms;
 
 pub use channels::Channels;
@@ -326,6 +327,10 @@ impl Chat {
         };
         let discord = Discord::start(token)?;
         crate::member_collect::serve(discord.clone());
+        // Known already, unless it never connected here.
+        if let Some(me) = discord.snapshots().borrow().user_id.as_deref() {
+            crate::account_counts::signed_in(me);
+        }
         let (done, finished) = tokio::sync::mpsc::unbounded_channel();
         let auto_bump = auto_bump::Task::start(discord.clone(), done.clone());
         // Made once the login's files are in place.
@@ -825,6 +830,9 @@ impl Chat {
     fn take_in(&mut self, wake: Wake, events: &UnboundedSender<Event>) {
         match wake {
             Wake::Snapshot(Some(snapshot)) => {
+                if let Some(me) = snapshot.user_id.as_deref() {
+                    crate::account_counts::signed_in(me);
+                }
                 let online = snapshot.status == Status::Online;
                 if !online && !snapshot.servers.is_empty() {
                     backcord_discord::startup::cached_shown();

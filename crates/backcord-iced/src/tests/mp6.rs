@@ -138,7 +138,8 @@ fn voice_state_export_writes_its_file() {
     std::fs::remove_file(&file).expect("removed");
     let _ = app.shell_sync();
     assert!(!file.exists());
-    // Another file, set in its dialog.
+    // Another file, set in its dialog: the one before says no call is on.
+    std::fs::write(&file, br#"{"connected":true}"#).expect("as in a call");
     let other = folder.path().join("overlay.json");
     set(
         &mut app,
@@ -150,6 +151,11 @@ fn voice_state_export_writes_its_file() {
         stored(&folder)["mp6_text"]["voice_path"],
         other.display().to_string()
     );
+    assert_eq!(read(&file)["connected"], false, "the one before");
+    // BACKCORD closed in a call: the file doesn't say it goes on.
+    std::fs::write(&other, br#"{"connected":true}"#).expect("as in a call");
+    crate::mp6::voice_ended();
+    assert_eq!(read(&other)["connected"], false, "closed");
 }
 
 /// A Spotify song's card offers its copies only with the plugin on.

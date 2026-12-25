@@ -83,6 +83,29 @@ pub fn now_ms() -> u64 {
         })
 }
 
+/// How long the computer has run, without the time it slept: a call it
+/// slept through isn't hours together. Windows' `Instant` counts them.
+#[cfg(windows)]
+pub fn awake() -> std::time::Duration {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn QueryUnbiasedInterruptTime(time: *mut u64) -> i32;
+    }
+    let mut time = 0;
+    // SAFETY: it only writes the time in `time`, which outlives the call.
+    unsafe { QueryUnbiasedInterruptTime(&mut time) };
+    // In tenths of a microsecond.
+    std::time::Duration::from_micros(time / 10)
+}
+
+/// The time since it was first asked, without the time the computer slept:
+/// elsewhere `Instant` leaves that out.
+#[cfg(not(windows))]
+pub fn awake() -> std::time::Duration {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed()
+}
+
 /// Minutes into the local day now, 0 to 1439.
 pub fn local_minute() -> u16 {
     use chrono::Timelike;
@@ -386,6 +409,16 @@ mod tests {
     use chrono::FixedOffset;
 
     use super::*;
+
+    #[test]
+    fn the_clock_of_time_awake_runs() {
+        let before = awake();
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        let passed = awake() - before;
+        // Windows moves it on in steps of up to 16 ms.
+        assert!(passed.as_millis() >= 30, "{passed:?}");
+        assert!(passed.as_secs() < 30, "{passed:?}");
+    }
 
     #[test]
     fn says_how_long_a_voice_session_has_gone_on() {

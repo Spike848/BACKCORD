@@ -635,7 +635,7 @@ struct VoiceEffects {
     /// A voice's frame as the filters change it.
     frame: Vec<i16>,
     /// Each voice's noise reduction, while on: kept for a minute after the
-    /// voice was last heard, as DeepFilterNet takes about 60 ms to load and
+    /// voice was last heard, as DeepFilterNet takes about 30 ms to load and
     /// Discord sends nothing while someone is quiet.
     denoisers: HashMap<u64, Denoised>,
     /// How loud each voice is, while they're evened out: kept as long.
@@ -700,7 +700,7 @@ const DENOISE_LIMIT: f32 = 20.0;
 /// One voice's noise reduction, on the voice's middle, which then plays in
 /// both ears: High quality's DeepFilterNet, as the microphone's, 30 ms
 /// behind, or Low latency's RNNoise, 10 ms behind and far lighter. The
-/// network loads on a thread of its own (DeepFilterNet takes about 60 ms,
+/// network loads on a thread of its own (DeepFilterNet takes about 30 ms,
 /// which in the mix stalled the speakers and crackled); until it's there
 /// the voice plays as it came. It runs on every frame: sleeping while the
 /// voice was quiet jumped its delay each time it woke, and clicked.
@@ -1178,7 +1178,7 @@ impl Drop for Speakers {
 /// The thread that runs a call's microphone, one [`capture`] after another.
 /// Between them, while muted, it waits with the noise suppressor, which
 /// isn't Send, so that unmuting or switching microphones doesn't load
-/// DeepFilterNet again, 0.2 s of a core. It keeps the suppressor's 39 MiB
+/// DeepFilterNet again, about 30 ms. It keeps the suppressor's 8 MiB
 /// until the call drops it, which ends the thread.
 #[derive(Default)]
 pub struct MicrophoneThread(Mutex<Option<mpsc::Sender<CaptureRequest>>>);

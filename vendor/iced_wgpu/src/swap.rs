@@ -154,23 +154,34 @@ pub(crate) fn newest_part(number: u64) -> Option<Arc<[Shape]>> {
     })
 }
 
-/// Puts what [`next`] and [`next_parts`] were given in `layers`.
-pub(crate) fn apply<'a>(layers: impl Iterator<Item = &'a Layer>) {
+/// Puts what [`next`] and [`next_parts`] were given in `layers`. `changed`
+/// gets where what's drawn may differ now, in units.
+pub(crate) fn apply<'a>(
+    layers: impl Iterator<Item = &'a Layer>,
+    mut changed: Option<&mut Vec<Rectangle>>,
+) {
     let next = NEXT.take();
     let parts = NEXT_PARTS.take();
     if next.is_empty() && parts.is_empty() {
         return;
     }
     for layer in layers {
-        layer.replace_parts(&parts);
+        layer.replace_parts(&parts, changed.as_deref_mut());
         if next.is_empty() {
             continue;
         }
         for image in layer.images.borrow_mut().iter_mut() {
-            if let Image::Raster { image, .. } = image
-                && let Some(new) = next.get(&image.handle.id())
-            {
-                image.handle = new.clone();
+            let Image::Raster { image: shown, .. } = &mut *image else {
+                continue;
+            };
+            let Some(new) = next.get(&shown.handle.id()) else {
+                continue;
+            };
+            shown.handle = new.clone();
+            if let Some(changed) = changed.as_deref_mut() {
+                changed.extend(
+                    crate::image::extent(image).intersection(&layer.bounds),
+                );
             }
         }
     }
@@ -283,7 +294,7 @@ mod tests {
         let mut kept = drawn(&old, &still);
         kept.merge();
         next(HashMap::from([(old.id(), new.clone())]));
-        apply(kept.iter());
+        apply(kept.iter(), None);
         kept.merge();
         let mut whole = drawn(&new, &still);
         whole.merge();
@@ -292,8 +303,8 @@ mod tests {
         // The next frame goes in after it; once each.
         let newer = frame(4);
         next(HashMap::from([(new.id(), newer.clone())]));
-        apply(kept.iter());
-        apply(kept.iter());
+        apply(kept.iter(), None);
+        apply(kept.iter(), None);
         let mut whole = drawn(&newer, &still);
         whole.merge();
         assert_eq!(held(&kept), held(&whole));
@@ -387,7 +398,7 @@ mod tests {
             let new = shapes(&frame(2), at, shows);
             assert!(alike(&first, &new));
             next_parts([(one, new.clone())]);
-            apply(kept.iter());
+            apply(kept.iter(), None);
             kept.merge();
             let (mut whole, _) = parts_drawn(&new, &other, &still);
             whole.merge();
@@ -397,14 +408,14 @@ mod tests {
         let (new, newer) =
             (shapes(&frame(6), 1.0, true), shapes(&frame(7), 30.0, true));
         next_parts([(one, new.clone()), (two, newer.clone())]);
-        apply(kept.iter());
+        apply(kept.iter(), None);
         let (mut whole, _) = parts_drawn(&new, &newer, &still);
         whole.merge();
         assert_eq!(all(&kept), all(&whole));
         // Drawn whole since, it takes none put in before.
         next_parts([(one, first)]);
         begins(Instant::now());
-        apply(kept.iter());
+        apply(kept.iter(), None);
         assert_eq!(all(&kept), all(&whole));
     }
 
@@ -438,7 +449,7 @@ mod tests {
         next(HashMap::from([(old.id(), new)]));
         begins(Instant::now());
         let kept = drawn(&old, &still);
-        apply(kept.iter());
+        apply(kept.iter(), None);
         assert_eq!(held(&kept), held(&drawn(&old, &still)));
     }
 

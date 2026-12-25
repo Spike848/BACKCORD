@@ -338,7 +338,7 @@ impl<'a> Page<'a> {
                 ));
                 options.push(form::buttons([action(
                     theme,
-                    tr("Restart BACKCORD"),
+                    tr(crate::updates::restart_backcord(self.cx.state)),
                     Kind::Plain,
                     Some(Message::Settings(crate::settings::Event::Restart)),
                 )

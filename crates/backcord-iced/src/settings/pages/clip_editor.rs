@@ -391,7 +391,7 @@ impl Settings {
                 let id = editor.id;
                 return Task::perform(
                     async {
-                        let file = rfd::AsyncFileDialog::new()
+                        let file = crate::file_dialog::new()
                             .add_filter(
                                 backcord_iced_kit::i18n::tr("Image"),
                                 &["png", "jpg", "jpeg", "webp"],

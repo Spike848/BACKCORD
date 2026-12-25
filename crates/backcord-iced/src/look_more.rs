@@ -379,7 +379,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::PickQr => Task::perform(
             async {
-                let file = rfd::AsyncFileDialog::new()
+                let file = crate::file_dialog::new()
                     .set_title(tr("Choose a Picture"))
                     .add_filter("PNG, JPEG, WebP", &["png", "jpg", "jpeg", "webp"])
                     .pick_file()

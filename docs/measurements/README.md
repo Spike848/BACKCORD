@@ -285,6 +285,18 @@ texture again, layers and all, for each layer more. A page empty for three
 seconds is let go, but one spare
 (`vendor/iced_wgpu/src/image/atlas/pages.rs`).
 
+`BACKCORD_CANVAS=1` has a window in which only pictures or parts move drawn
+where they are, on a texture of its own size, rather than whole
+(`vendor/iced_wgpu/src/canvas.rs`). It's a trial, off by default. To judge it,
+start one build with and without it, at the same window size and with the same
+things moving, and compare Task Manager's share of the GPU, the main thread's
+in `scripts/measure-windows.ps1`, and the private and video memory. The memory
+is a cost, by calculation 4 bytes a pixel: 6 MB at 1500×1000, 20 MB at
+3440×1440. DevTools' Performance, under GPU memory, lists it as `backcord
+canvas` while it's there, and says how many frames went each way and how much
+of the window those on it drew; DevTools itself redraws the window, so close it
+to measure.
+
 The window's swap chain holds three buffers rather than two (at 1920×1080,
 8 MB more), so a frame that takes longer than one refresh isn't missed on the
 screen. A layer's first buffers take 64 KiB rather than 768 KiB. By

@@ -105,7 +105,7 @@ fn save_file(dialog: &ExportDialog) -> Task<Message> {
     let room = dialog.room.clone();
     Task::perform(
         async move {
-            let mut asked = rfd::AsyncFileDialog::new()
+            let mut asked = crate::file_dialog::new()
                 .set_title(tr("Export chat"))
                 .set_file_name(name);
             if let Some(folder) = folder {

@@ -65,7 +65,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let room = app.client.state().selected.clone().unwrap_or_default();
             Task::perform(
                 async {
-                    rfd::AsyncFileDialog::new()
+                    crate::file_dialog::new()
                         .set_title(tr("Upload with Anon.li Drop"))
                         .pick_file()
                         .await

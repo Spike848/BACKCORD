@@ -395,9 +395,11 @@ fn cells(length: f32) -> i32 {
 /// The most cells a side of a button's fire takes: 4096 px.
 const MOST_CELLS: i32 = 2048;
 
-/// How many fire pictures were made, for the tests.
 #[cfg(test)]
-static PICTURES_MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    /// How many fire pictures a test made, on its own thread.
+    static PICTURES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// A small integer hash, the same on every machine.
 fn hash(mut x: u32) -> u32 {
@@ -890,7 +892,7 @@ impl Fire {
             // On the GPU the renderer wants straight RGBA, not BGRA.
             crate::canvas::finish(&mut pixels);
             #[cfg(test)]
-            PICTURES_MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            PICTURES_MADE.with(|made| made.set(made.get() + 1));
             Handle::from_rgba(blaze.width as u32, blaze.height as u32, pixels)
         });
         blaze.picture = Some((key, picture.clone()));
@@ -1010,7 +1012,7 @@ mod tests {
     fn a_fire_makes_a_picture_only_when_it_has_moved_on() {
         let fire = fire(true);
         let mut blaze = Blaze::new(&fire, 0.0);
-        let made = || PICTURES_MADE.load(std::sync::atomic::Ordering::Relaxed);
+        let made = || PICTURES_MADE.with(std::cell::Cell::get);
         let first = fire.picture(&mut blaze).expect("it burns");
         let before = made();
         for _ in 0..100 {

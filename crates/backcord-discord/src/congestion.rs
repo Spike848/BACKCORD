@@ -43,6 +43,13 @@ const NEAR: Duration = Duration::from_millis(25);
 const LOSSY: u8 = 26;
 /// And past which it doesn't rise: 2%.
 const SOME_LOSS: u8 = 5;
+/// The loss is judged over at least this many packets, as libwebrtc's is: a
+/// calm picture sends a handful between two reports, and one lost at random
+/// is past [`LOSSY`].
+const JUDGED: u64 = 20;
+/// Sending less than this share of the target, one in so many, says nothing
+/// of what the uplink carries.
+const CALM: u64 = 4;
 /// Each drop takes the target to this share, in hundredths, of what the
 /// server received.
 const BACK_OFF: u64 = 85;
@@ -152,6 +159,10 @@ pub struct Controller {
     /// out of 256, and the last round trip measured.
     last_lost: Option<u8>,
     last_trip: Option<Duration>,
+    /// The highest sequence number in the last report, and since the loss
+    /// was last judged, the packets sent and those lost, in 256ths.
+    heard: Option<u32>,
+    unjudged: (u64, u64),
     /// Whether it has backed off yet: until then it rises by
     /// [`STARTUP_RAMP`].
     backed_off: bool,
@@ -200,6 +211,8 @@ impl Controller {
             received: None,
             last_lost: None,
             last_trip: None,
+            heard: None,
+            unjudged: (0, 0),
             backed_off: false,
             dropped_at: None,
             acked: None,
@@ -343,6 +356,24 @@ impl Controller {
             .filter(|&received| received <= self.cap * UNLIKELY);
     }
 
+    /// The share of packets lost, out of 256, since it was last judged; none
+    /// until [`JUDGED`] went.
+    fn judge_loss(&mut self, reception: &Reception) -> Option<u8> {
+        let packets = self
+            .heard
+            .replace(reception.highest)
+            .map_or(JUDGED, |before| {
+                u64::from(reception.highest.wrapping_sub(before))
+            });
+        self.unjudged.0 += packets;
+        self.unjudged.1 += packets * u64::from(reception.fraction_lost);
+        if self.unjudged.0 < JUDGED {
+            return None;
+        }
+        let (packets, lost) = std::mem::take(&mut self.unjudged);
+        Some((lost / packets) as u8)
+    }
+
     /// Takes a receiver report about the video, received `now`: the round
     /// trip it measured, if it echoed a sender report this end still
     /// knows, and what it says the server received and lost.
@@ -374,7 +405,8 @@ impl Controller {
             self.queuing = 0;
         }
         let fraction_lost = reception.fraction_lost;
-        let drop = if fraction_lost > LOSSY {
+        let judged = self.judge_loss(reception);
+        let drop = if judged.is_some_and(|lost| lost > LOSSY) {
             Some(Reason::Loss)
         } else if self.queuing >= QUEUING_REPORTS {
             Some(Reason::Queuing)
@@ -418,6 +450,20 @@ impl Controller {
         self.held = Some(now + HOLD);
         self.backed_off = true;
         self.dropped_at = Some(now);
+        // Packets lost from a calm picture: hardly anything went out, so
+        // what arrived would take the target to the floor, and the picture
+        // is blurry for 20 seconds once it moves.
+        let calm = reason == Reason::Loss
+            && self
+                .sending(now)
+                .is_some_and(|sending| sending < self.target / CALM);
+        if calm {
+            let lower = (self.target * BACK_OFF / 100).max(FLOOR);
+            return (lower < self.target).then(|| {
+                self.target = lower;
+                reason
+            });
+        }
         // Below what the uplink carried, which is what arrived while the
         // queue built, however much more went out: a picture that turned
         // busy at once sends far past it. Transport feedback says that
@@ -724,6 +770,26 @@ mod tests {
         );
     }
 
+    /// One packet of a calm picture's few, lost at random, took the target
+    /// from the cap to the floor.
+    #[test]
+    fn a_calm_pictures_lost_packets_leave_most_of_the_target() {
+        let mut uplink = Uplink::new(CAP);
+        uplink.busy(20, Some(ms(40)), 0);
+        assert_eq!(uplink.target(), CAP);
+        // Seven packets between two reports are too few to tell.
+        let mut said = vec![];
+        for _ in 0..3 {
+            uplink.send(ms(500), 150_000, 150_000);
+            said.push(uplink.report(Some(ms(40)), 40));
+        }
+        assert_eq!(said, [None, None, Some(Reason::Loss)]);
+        assert_eq!(uplink.target(), CAP * 85 / 100, "not of what arrived");
+        // A loss that lasts still takes it down.
+        uplink.seconds(40, 1_000_000, Some(ms(40)), 60);
+        assert!(uplink.target() < 4_000_000, "{}", uplink.target());
+    }
+
     #[test]
     fn never_goes_below_the_floor() {
         let mut uplink = Uplink::new(CAP);
@@ -947,7 +1013,10 @@ mod tests {
             None
         );
         // Lost packets back off from what transport feedback said arrived.
-        assert_eq!(uplink.report(Some(ms(40)), 60), Some(Reason::Loss));
+        assert_eq!(
+            uplink.seconds(1, 2_500_000, Some(ms(40)), 60),
+            [Some(Reason::Loss)]
+        );
         assert_eq!(uplink.target(), 850_000);
     }
 }

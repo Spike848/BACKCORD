@@ -94,7 +94,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.call.hench_avatar_error = None;
             return Task::perform(
                 async {
-                    let file = rfd::AsyncFileDialog::new()
+                    let file = crate::file_dialog::new()
                         .set_title(tr("Choose an avatar"))
                         .add_filter(
                             "PNG, JPEG, GIF, WebP",

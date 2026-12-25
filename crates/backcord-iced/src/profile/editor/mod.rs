@@ -768,7 +768,7 @@ impl Editor {
                     .and_then(|core| core.server.clone());
                 return Task::perform(
                     async move {
-                        rfd::AsyncFileDialog::new()
+                        crate::file_dialog::new()
                             .set_title(title)
                             .add_filter(
                                 backcord_iced_kit::i18n::tr("Pictures"),
@@ -934,30 +934,40 @@ impl Editor {
                 let Some(set) = cx.layout.prefs.profile_set_list.get(at).cloned() else {
                     return Task::none();
                 };
-                editor.editing = None;
-                let main = cx
+                // What Discord has isn't here yet: it would replace the texts.
+                let Some(core) = cx
                     .state()
                     .profile_editor
                     .as_ref()
-                    .is_some_and(ProfileEditor::main);
+                    .filter(|core| core.profile.is_some())
+                else {
+                    return Task::none();
+                };
+                editor.editing = None;
+                // A server's preset says nothing of the main profile's
+                // colours, nor of what the server's left to it.
+                let leaves = set.server && core.main();
                 let mut fields = vec![
                     (ProfileText::Name, set.name),
                     (ProfileText::Pronouns, set.pronouns),
                     (ProfileText::Bio, set.bio),
+                    (ProfileText::Colour, set.colour),
+                    (ProfileText::ThemeTop, set.theme_top),
+                    (ProfileText::ThemeBottom, set.theme_bottom),
                 ];
-                if main {
-                    fields.extend([
-                        (ProfileText::Colour, set.colour),
-                        (ProfileText::ThemeTop, set.theme_top),
-                        (ProfileText::ThemeBottom, set.theme_bottom),
-                    ]);
-                }
+                fields
+                    .retain(|(field, text)| core.may_write(*field) && !(leaves && text.is_empty()));
                 for (field, text) in fields {
                     cx.dispatch(Action::WriteProfile { field, text });
                 }
             }
             Event::KeepSet => {
-                let Some(core) = cx.state().profile_editor.as_ref() else {
+                let Some(core) = cx
+                    .state()
+                    .profile_editor
+                    .as_ref()
+                    .filter(|core| core.profile.is_some())
+                else {
                     return Task::none();
                 };
                 let label = if core.name.trim().is_empty() {
@@ -974,6 +984,7 @@ impl Editor {
                     colour: core.colour.clone(),
                     theme_top: core.theme_top.clone(),
                     theme_bottom: core.theme_bottom.clone(),
+                    server: !core.main(),
                 };
                 let sets = &mut cx.layout.prefs.profile_set_list;
                 if sets.len() >= 20 || sets.iter().any(|kept| kept.same(&set)) {

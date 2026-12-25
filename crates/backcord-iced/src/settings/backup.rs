@@ -55,6 +55,7 @@ pub const LEFT_OUT: &[&str] = &[
     "open_folders",
     "collapsed",
     "last_voice",
+    "hushed",
     "channel_tabs",
     "placement",
     "channels",
@@ -435,8 +436,20 @@ pub fn export(root: &Path) -> Value {
     })
 }
 
-/// Writes the backup of `root`'s settings to `path`.
+/// Writes the backup of `root`'s settings to `path`: whole beside it, then
+/// in its place, so a full disk doesn't take the backup that was there.
 pub fn export_to(root: &Path, path: &Path) -> std::io::Result<()> {
+    let mut beside = path.as_os_str().to_owned();
+    beside.push(".tmp");
+    let beside = std::path::PathBuf::from(beside);
+    let written = write_backup(root, &beside).and_then(|()| std::fs::rename(&beside, path));
+    if written.is_err() {
+        std::fs::remove_file(&beside).ok();
+    }
+    written
+}
+
+fn write_backup(root: &Path, path: &Path) -> std::io::Result<()> {
     let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
     serde_json::to_writer_pretty(&mut file, &export(root)).map_err(std::io::Error::other)?;
     // Dropped instead, a full disk's error on its last part would be lost.
@@ -1005,7 +1018,7 @@ impl super::Settings {
 fn export_task(root: std::path::PathBuf) -> iced::Task<crate::app::Message> {
     iced::Task::perform(
         async move {
-            let file = rfd::AsyncFileDialog::new()
+            let file = crate::file_dialog::new()
                 .set_title(tr("Export settings"))
                 .set_file_name("backcord-settings.json")
                 .add_filter("BACKCORD", &["json"])
@@ -1031,7 +1044,7 @@ fn export_task(root: std::path::PathBuf) -> iced::Task<crate::app::Message> {
 fn import_task(root: std::path::PathBuf) -> iced::Task<crate::app::Message> {
     iced::Task::perform(
         async move {
-            let file = rfd::AsyncFileDialog::new()
+            let file = crate::file_dialog::new()
                 .set_title(tr("Import settings"))
                 .add_filter("BACKCORD", &["json"])
                 .pick_file()
@@ -1667,6 +1680,22 @@ mod tests {
         assert_eq!(kept["mq11_text"]["totp_keys"], "MINE-3");
         assert_eq!(kept["proxy"], "socks5://me:MINE-4@proxy.example:1080");
         assert_eq!(kept["clips"]["folder"], "/to/clips");
+    }
+
+    #[test]
+    fn an_export_that_fails_leaves_the_backup_there_was() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let backup = folder.path().join("backup.json");
+        std::fs::write(&backup, b"the last one").expect("a backup");
+        // A folder where it's first written, which fails as a full disk does.
+        let beside = folder.path().join("backup.json.tmp");
+        std::fs::create_dir(&beside).expect("a folder");
+        assert!(export_to(folder.path(), &backup).is_err());
+        assert_eq!(std::fs::read(&backup).expect("kept"), b"the last one");
+        std::fs::remove_dir(&beside).expect("removed");
+        export_to(folder.path(), &backup).expect("exported");
+        assert_ne!(std::fs::read(&backup).expect("written"), b"the last one");
+        assert!(!beside.exists());
     }
 
     /// The background, a sound preset's file and Place Sounds' go with the

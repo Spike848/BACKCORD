@@ -217,6 +217,11 @@ Escape closes it.
 - The Board tab's windows, in the profile editor: adding games, and Edit
   Tags for a favorite game or one in rotation.
 
+The system's file dialogs open one at a time (`file_dialog.rs`): while one
+is up, another button that opens one does nothing. The file chosen, and a
+video's download, are kept if Settings closed meanwhile, a notice saying
+what their page would have (`Event::outlives` in `settings/mod.rs`).
+
 A clicked event, gift or authorization link opens its dialog
 (`link_dialogs.rs`), saying what the core's `event_prompt`, `gift_prompt`
 and `oauth_prompt` say. Each has its title

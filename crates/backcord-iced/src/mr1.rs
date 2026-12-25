@@ -293,7 +293,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::VstBrowse => Task::perform(
             async {
-                let file = rfd::AsyncFileDialog::new()
+                let file = crate::file_dialog::new()
                     .set_title(tr("Choose a VST plugin"))
                     .add_filter("VST 2", &["dll", "so"])
                     .pick_file()

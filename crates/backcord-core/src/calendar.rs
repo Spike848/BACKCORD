@@ -118,8 +118,9 @@ impl Event {
         let time = self.start.time();
         let day = match self.repeat {
             Repeat::Once => (n == 0).then_some(date)?,
-            Repeat::Daily => date + Duration::days(n.into()),
-            Repeat::Weekly => date + Duration::weeks(n.into()),
+            // Past the last day there is, it doesn't come.
+            Repeat::Daily => date.checked_add_signed(Duration::days(n.into()))?,
+            Repeat::Weekly => date.checked_add_signed(Duration::weeks(n.into()))?,
             Repeat::Monthly => add_months(date, n)?,
             Repeat::Yearly => add_months(date, n.checked_mul(12)?)?,
         };
@@ -161,7 +162,10 @@ pub fn upcoming(
                 break;
             };
             times.push((when, event));
-            at = when + Duration::seconds(1);
+            let Some(after) = when.checked_add_signed(Duration::seconds(1)) else {
+                break;
+            };
+            at = after;
         }
     }
     times.sort_by_key(|(when, event)| (*when, event.id));
@@ -186,6 +190,19 @@ pub fn due(
             (when - ahead <= now).then_some((when, event))
         })
         .collect()
+}
+
+/// Since when reminders are still to be looked for, last looked for at
+/// `last`, and what to take as last at the next look. A clock put back an
+/// hour at most, as summer time ends, comes again through times already told
+/// of; one put back further was wrong, and starts from now.
+pub fn looked(last: Option<NaiveDateTime>, now: NaiveDateTime) -> (NaiveDateTime, NaiveDateTime) {
+    let since = last.unwrap_or(now);
+    if since > now && since - now <= Duration::hours(1) {
+        (since, since)
+    } else {
+        (since, now)
+    }
 }
 
 /// The time now, on this computer's clock.
@@ -267,6 +284,38 @@ mod tests {
         assert_eq!(due(&events, tick, at("2026-12-08", "10:00"), 0).len(), 1);
         // However far ahead is asked, the dates hold.
         let _ = due(&events, before, tick, i64::MAX);
+    }
+
+    /// As summer time ends the hour before three comes twice: its reminder
+    /// comes once.
+    #[test]
+    fn an_hour_that_comes_twice_reminds_once() {
+        let events = vec![event(1, at("2026-10-25", "02:30"), Repeat::Daily)];
+        let mut last = None;
+        let mut told = 0;
+        for time in [
+            "02:00", "02:30", "02:59", "02:00", "02:30", "02:59", "03:10",
+        ] {
+            let now = at("2026-10-25", time);
+            let (since, next) = looked(last, now);
+            told += due(&events, since, now, 0).len();
+            last = Some(next);
+        }
+        assert_eq!(told, 1);
+        // A clock that was a day ahead doesn't hold back the day's.
+        let (since, now) = (at("2026-10-26", "12:00"), at("2026-10-25", "12:00"));
+        assert_eq!(looked(Some(since), now).1, now);
+    }
+
+    /// An event on the last day there is, as a setup from someone else may
+    /// hold, took the window down as the calendar showed.
+    #[test]
+    fn an_event_on_the_last_day_there_is_doesnt_panic() {
+        let last = NaiveDate::MAX.and_time(NaiveTime::from_hms_opt(23, 59, 59).unwrap());
+        for repeat in Repeat::ALL {
+            let events = vec![event(1, last, repeat)];
+            assert_eq!(upcoming(&events, at("2026-12-08", "00:00"), 4).len(), 1);
+        }
     }
 
     #[test]

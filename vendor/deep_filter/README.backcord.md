@@ -51,5 +51,20 @@ Networks shared by several users, marked `BACKCORD:` too:
   `DfTract::networks` gives them for another to share. `DfTract::new` plans
   its own, as before.
 
+The networks written out, marked `BACKCORD:` too:
+
+- `src/dfn3.rs` runs DeepFilterNet 3's three networks as written out for AVX2
+  and FMA, with the weights read from the same graphs, rather than by tract.
+  `RuntimeParams::written_out` (`with_written_out`) asks for it; it's off by
+  default, and tract still runs them for more than one channel and on a
+  processor without either. The sums keep to 32 bits and mostly to tract's
+  order: over nine minute-long signals the output was within 0.08 of a 16-bit
+  step of tract's. Keeping the recurrent units' weights in 16 bits instead
+  was no faster at a call's pace and up to 44 steps off on clipped speech.
+  Another model needs another such file: it checks each weight's shape, not
+  how the graph joins them.
+- `Networks` and `DfTract` hold either kind (`Plans`, `States`);
+  `process_frames` runs either, and `process_raw` only tract's.
+
 Update by copying a newer commit's `libDF` over these and porting the changes
 again.

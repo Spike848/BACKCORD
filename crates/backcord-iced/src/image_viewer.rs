@@ -436,7 +436,7 @@ pub fn save(item: String, index: usize, state: &AppState) -> Task<Message> {
         .unwrap_or_else(|| "attachment".into());
     Task::perform(
         async move {
-            rfd::AsyncFileDialog::new()
+            crate::file_dialog::new()
                 .set_title(backcord_iced_kit::i18n::tr("Save attachment"))
                 .set_file_name(name)
                 .save_file()
@@ -469,7 +469,7 @@ pub fn save_all(item: String, state: &AppState) -> Task<Message> {
     }
     Task::perform(
         async move {
-            let folder = rfd::AsyncFileDialog::new()
+            let folder = crate::file_dialog::new()
                 .set_title(backcord_iced_kit::i18n::tr("Save all attachments in"))
                 .pick_folder()
                 .await?;

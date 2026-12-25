@@ -871,6 +871,15 @@ pub fn finished(
                 (Ok(page), Some(channel)) => {
                     let detached = channel.detached();
                     let loading_earlier = channel.loading_earlier;
+                    // Older messages being read stay, a window from now on,
+                    // which is said before it shows.
+                    if main && load.newest() && channel.keep_reading(&page) {
+                        let _ = events.send(Event::HistoryLoaded {
+                            room: room.clone(),
+                            direction: Direction::Later,
+                            history: channel.history(),
+                        });
+                    }
                     channel.loaded(load, page);
                     if main && load == Load::Earlier {
                         channel.let_go_below_view();

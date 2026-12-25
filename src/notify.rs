@@ -758,23 +758,34 @@ mod windows {
     /// Names BACKCORD and its icon to Windows by its app ID, which a toast needs from
     /// an app without a package. The installer's Start menu shortcut can't do it, as
     /// a portable copy hasn't got one.
+    ///
+    /// Without the icon, which a full disk doesn't take, they show all the
+    /// same.
     fn register(folder: &Path) -> anyhow::Result<ToastNotifier> {
+        let key = format!(r"Software\Classes\AppUserModelId\{}", crate::icon::APP_ID);
+        crate::protocol::set_string(&key, Some("DisplayName"), "BACKCORD")
+            .context("registering BACKCORD's name")?;
+        if let Err(error) = register_icon(folder, &key) {
+            tracing::warn!(error = format!("{error:#}"), "notifications have no icon");
+        }
+        ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(crate::icon::APP_ID))
+            .context("starting toasts")
+    }
+
+    /// Keeps BACKCORD's icon in `folder` and names it to Windows under `key`.
+    fn register_icon(folder: &Path, key: &str) -> anyhow::Result<()> {
         std::fs::create_dir_all(folder).context("making the notifications folder")?;
         let icon = folder.join("icon.png");
         let png = super::icon_png().context("BACKCORD's icon has no 256-pixel picture")?;
         if std::fs::read(&icon).ok().as_deref() != Some(png) {
             std::fs::write(&icon, png).context("writing the notification icon")?;
         }
-        let key = format!(r"Software\Classes\AppUserModelId\{}", crate::icon::APP_ID);
-        crate::protocol::set_string(&key, Some("DisplayName"), "BACKCORD")
-            .context("registering BACKCORD's name")?;
         let icon = icon
             .to_str()
             .context("the data folder's path isn't Unicode")?;
-        crate::protocol::set_string(&key, Some("IconUri"), icon)
+        crate::protocol::set_string(key, Some("IconUri"), icon)
             .context("registering BACKCORD's icon")?;
-        ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(crate::icon::APP_ID))
-            .context("starting toasts")
+        Ok(())
     }
 
     /// The group of the toasts of conversations, each tagged by its own.

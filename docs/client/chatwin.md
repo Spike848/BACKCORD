@@ -108,8 +108,9 @@ its standard output:
   it was sending goes first, as when BACKCORD quits. The list of windows open
   is emptied, so none opens again as the next account's;
 - `ended` ends it too: the account was signed out in the main window
-  (`chatwin::signed_out`). The chat window writes nothing more of it on the
-  way (`cache::let_go`), or it would put back what Log Out deleted;
+  (`chatwin::signed_out`), the only one that does it: Log Out in a chat window
+  says to do it there. The chat window writes nothing more of it on the way
+  (`cache::let_go`), or it would put back what Log Out deleted;
 - the input closing means the BACKCORD that opened it ended, by any path, and
   the chat window ends too;
 - the window writes `focus 1` or `focus 0` as its conversation comes to the
@@ -134,7 +135,7 @@ closed. What a chat window announced and hadn't sent as it ended is forgotten
 two seconds later, so no other message goes in its place. Discord sends a large
 server's messages only to a session that asked for them, so the main window
 asks for those of the chat windows' servers (`chatwin::hear_servers`) as one
-opens and each time it connects, whatever it shows itself. If the main window
+opens or closes and each time it connects, whatever it shows itself. If the main window
 ends first, the chat windows end too: the messages already queued are in
 `discord-auto-delete.json` for the next start, and one sent in the moment
 between isn't deleted.

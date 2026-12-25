@@ -50,6 +50,10 @@
 //!   `discord-mutual-scanner-latest.json`; see `backcord_core::presence_lab`
 //!   and `backcord_core::mutual_scanner`. What's apart, of these and the two
 //!   above, goes in the whole one as BACKCORD closes ([`Halves`]).
+//! - `discord-voice-stats.json` and `discord-message-stats.json`: what Voice
+//!   Stats and Message Statistics count for this account; see [`counts`] for
+//!   `voice-stats.json` and `message-stats.json`, where every account was
+//!   counted together before.
 //! - `Stalking/`: Stalking's logs, a folder for each account and in it one
 //!   for each person stalked, plain JSON a day, as the Stalker plug-in it
 //!   ports writes them; see `backcord_core::stalking`.
@@ -90,10 +94,12 @@
 //! CDN, aren't, nor the videos and sounds played lately, gone once BACKCORD
 //! closes.
 
+mod counts;
 mod media;
 mod packed;
 mod sealed;
 
+pub use counts::{Added as CountsAdded, Counts, CountsOf, joined as joined_counts};
 pub use media::{
     BUDGETS as MEDIA_BUDGETS, DEFAULT_BUDGET as DEFAULT_MEDIA_BUDGET, Usage as MediaUsage,
 };
@@ -1969,7 +1975,7 @@ fn set_aside_folder(login: &str) -> Option<PathBuf> {
 /// The files that are one login's alone, beside the account's. Switch
 /// Accounts sets them aside, a refreshed login relabels them and unlinking
 /// deletes them, so a file left out of here is lost.
-fn login_files() -> [Option<PathBuf>; 18] {
+fn login_files() -> [Option<PathBuf>; 20] {
     [
         file(),
         account_latest_file(),
@@ -1989,6 +1995,8 @@ fn login_files() -> [Option<PathBuf>; 18] {
         secret_chats_file(),
         scheduled_messages_file(),
         badge_farm_file(),
+        Counts::Voice.file(),
+        Counts::Messages.file(),
     ]
 }
 
@@ -3505,7 +3513,12 @@ fn take_back(login: &str) {
             ) else {
                 continue;
             };
-            match write_sealed_held(&file, &merged(older, newer)) {
+            let both = if Counts::are_in(&file) {
+                counts::added(older, newer)
+            } else {
+                merged(older, newer)
+            };
+            match write_sealed_held(&file, &both) {
                 Ok(()) => delete_kept(&waiting),
                 Err(error) => tracing::warn!(%error, "could not put back what an account left"),
             }
@@ -5049,6 +5062,8 @@ mod tests {
             sticker_packs().is_none(),
             "unlinking deletes the sticker packs"
         );
+
+        counts::each_accounts_counts_are_its_own(&directory, KEY);
 
         // Forgetting every saved account, as a reset does, takes their own
         // windows' folders; a name that isn't an id takes nothing.

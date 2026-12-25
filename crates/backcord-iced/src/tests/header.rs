@@ -505,6 +505,20 @@ fn a_click_on_the_topic_shows_it_in_full_until_escape_or_another_room() {
         shows(&app, "Plans for game night.\nBring snacks."),
         "its own lines"
     );
+    // Changed meanwhile, it shows as it is now.
+    let topic = |body: &str| {
+        Some(std::sync::Arc::new(backcord_core::chat::Topic {
+            body: body.into(),
+            ..Default::default()
+        }))
+    };
+    change(&mut app, |state| {
+        state.topic = topic("Moved to Friday.\nCome.");
+    });
+    assert!(shows(&app, "Moved to Friday.\nCome."), "the new topic");
+    change(&mut app, |state| {
+        state.topic = topic("Plans for game night.\nBring snacks.");
+    });
     escape(&mut app);
     assert!(!crate::header_popovers::popover_open(&app));
     let _ = app.update(Message::Popover(crate::header_popovers::Event::Topic));

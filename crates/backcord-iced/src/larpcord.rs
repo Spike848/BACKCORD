@@ -914,7 +914,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let account = app.larpcord.account.clone();
             return Task::perform(
                 async move {
-                    let file = rfd::AsyncFileDialog::new()
+                    let file = crate::file_dialog::new()
                         .set_title(tr("Choose a picture"))
                         .add_filter(
                             "PNG, JPEG, WebP, GIF",

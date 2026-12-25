@@ -809,7 +809,7 @@ impl Settings {
 fn import_theme() -> iced::Task<Message> {
     iced::Task::perform(
         async {
-            let file = rfd::AsyncFileDialog::new()
+            let file = crate::file_dialog::new()
                 .set_title(backcord_iced_kit::i18n::tr("Import theme"))
                 .add_filter("BACKCORD", &["json"])
                 .pick_file()
@@ -880,7 +880,7 @@ fn export_theme(cx: &Cx<'_>) -> iced::Task<Message> {
     };
     iced::Task::perform(
         async move {
-            let file = rfd::AsyncFileDialog::new()
+            let file = crate::file_dialog::new()
                 .set_title(backcord_iced_kit::i18n::tr("Export theme"))
                 .set_file_name(format!("{stem}.json"))
                 .add_filter("BACKCORD", &["json"])
@@ -1163,7 +1163,7 @@ impl<'a> Page<'a> {
                 ));
                 chooser.push(form::buttons([action(
                     theme,
-                    tr("Restart BACKCORD"),
+                    tr(crate::updates::restart_backcord(self.cx.state)),
                     Kind::Plain,
                     Some(Message::Settings(SettingsEvent::Restart)),
                 )

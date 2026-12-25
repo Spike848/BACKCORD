@@ -373,6 +373,7 @@ fn spotify_lyrics_status_follows_the_song_line_by_line() {
     };
     let mine = before.clone();
     super::change(&mut app, |state| {
+        state.discord_online = true;
         state.custom_status = Some(mine);
         state.discord_activities = vec![spotify("A Song")].into();
     });
@@ -436,6 +437,71 @@ fn spotify_lyrics_status_follows_the_song_line_by_line() {
     crate::mq5::sync(&mut app);
     assert_eq!(app.mq5.lyrics.shown, None);
     assert_eq!(app.mq5.lyrics.song, None);
+}
+
+/// The status to give back waits while Discord is offline, and for an
+/// account switched away from while a line showed until it's back.
+#[test]
+fn a_status_to_give_back_waits_for_its_account() {
+    use backcord_core::chat::CustomStatus;
+    let status = |text: &str| {
+        Some(CustomStatus {
+            text: text.into(),
+            ..Default::default()
+        })
+    };
+    let tick = |app: &mut App, at: u64| {
+        let _ = crate::mq5_lyrics::tick(app, at);
+    };
+    let sing = |app: &mut App, user: &str, mine: &str| {
+        super::change(app, |state| {
+            state.discord_online = true;
+            state.discord_user = Some(user.into());
+            state.custom_status = status(mine);
+            state.discord_activities = vec![spotify("A Song")].into();
+        });
+        tick(app, 1000);
+        let _ = app.update(Message::Mq5(Mq5Event::LyricsCame(
+            "A Song\nAn Artist".into(),
+            Ok(backcord_core::mq5_lyrics::parse("[00:01.00] la")),
+        )));
+        tick(app, 3000);
+    };
+    let (mut app, _folder) = preview();
+    set(&mut app, Setting::On(Mq5::LyricStatus, true));
+    sing(&mut app, "1", "one's");
+    assert_eq!(app.mq5.lyrics.before, Some(status("one's")));
+    // The song ends offline: nothing could be given back yet.
+    super::change(&mut app, |state| {
+        state.discord_online = false;
+        state.discord_activities = Vec::new().into();
+    });
+    tick(&mut app, 4000);
+    assert_eq!(app.mq5.lyrics.before, Some(status("one's")));
+    // Another account is switched to, and sings too.
+    sing(&mut app, "2", "two's");
+    assert_eq!(app.mq5.lyrics.before, Some(status("two's")));
+    // Back and forth in one song: the line the first still has isn't what it's
+    // to be given back.
+    sing(&mut app, "1", "♪ la");
+    assert_eq!(app.mq5.lyrics.before, Some(status("one's")));
+    sing(&mut app, "2", "two's");
+    assert_eq!(app.mq5.lyrics.before, Some(status("two's")));
+    super::change(&mut app, |state| {
+        state.discord_activities = Vec::new().into();
+    });
+    tick(&mut app, 4000);
+    assert_eq!(app.mq5.lyrics.before, None, "given back");
+    let kept = |app: &App| app.layout.prefs.mq5_text.get("lyrics_before").cloned();
+    let waiting = kept(&app).expect("the first one's waits");
+    assert!(waiting.contains("one's") && !waiting.contains("two's"));
+    // The first is back, its status still the line.
+    super::change(&mut app, |state| {
+        state.discord_user = Some("1".into());
+        state.custom_status = status("♪ la");
+    });
+    tick(&mut app, 4000);
+    assert_eq!(kept(&app), None, "given back");
 }
 
 /// System Media Controls' dialog says nothing plays when no player does,

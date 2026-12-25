@@ -284,7 +284,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Choose(icon) => {
             return Task::perform(
                 async move {
-                    let file = rfd::AsyncFileDialog::new()
+                    let file = crate::file_dialog::new()
                         .set_title(backcord_iced_kit::i18n::tr("Choose an icon"))
                         .add_filter(
                             backcord_iced_kit::i18n::tr("Pictures"),

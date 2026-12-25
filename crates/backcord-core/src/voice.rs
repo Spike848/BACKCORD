@@ -1351,10 +1351,10 @@ impl Chosen {
         }
     }
 
-    /// Takes a choice of device or quality made while a Matrix call connects,
-    /// and keeps it at once, as the next call reads the file again; any other
+    /// Takes a choice of device or quality made while a call connects, and
+    /// keeps it at once, as the next call reads the file again; any other
     /// command does nothing.
-    #[cfg(any(feature = "matrix", test))]
+    #[cfg(any(feature = "discord", feature = "matrix", test))]
     pub(crate) fn choose(path: Option<&Path>, state: &mut State, command: Command) {
         match command {
             Command::Microphone(id) => {

@@ -72,6 +72,9 @@ pub struct Composer {
     /// When this account may send again in the slowed channels it sent in
     /// last, by room; each goes once it's passed.
     pub slow_until: Vec<(String, std::time::Instant)>,
+    /// This account's messages Discord didn't have yet as the countdowns
+    /// last looked at them ([`Composer::follow_unsent`]).
+    unsent: std::sync::Arc<Vec<backcord_core::chat::UnsentMessage>>,
     /// The fields' spellcheck.
     pub spelling: crate::spelling::Spelling,
     /// The draft translated before it's sent, with Translate before
@@ -209,6 +212,45 @@ impl Composer {
             .find(|(slowed, _)| slowed == room)
             .and_then(|(_, until)| until.checked_duration_since(now))
             .filter(|left| !left.is_zero())
+    }
+
+    /// A message that didn't go starts no slowmode: once one is refused, its
+    /// channel's countdown ends, and once one held back is cancelled, it
+    /// ends when that one would have gone.
+    pub fn follow_unsent(
+        &mut self,
+        unsent: &std::sync::Arc<Vec<backcord_core::chat::UnsentMessage>>,
+    ) {
+        use backcord_core::chat::Delivery;
+        if std::sync::Arc::ptr_eq(&self.unsent, unsent) {
+            return;
+        }
+        let before = std::mem::replace(&mut self.unsent, unsent.clone());
+        for message in unsent.iter() {
+            let known = before.iter().find(|known| known.item == message.item);
+            if message.delivery == Delivery::Failed
+                && known.is_none_or(|known| known.delivery != Delivery::Failed)
+            {
+                self.slow_until
+                    .retain(|(slowed, _)| *slowed != message.room);
+            }
+        }
+        for gone in before.iter() {
+            // One that goes stops being held before it leaves.
+            let Delivery::Queued(until) = gone.delivery else {
+                continue;
+            };
+            let left = until.duration_since(std::time::SystemTime::now());
+            if let Ok(left) = left
+                && unsent.iter().all(|other| other.room != gone.room)
+                && let Some((_, slowed)) = self
+                    .slow_until
+                    .iter_mut()
+                    .find(|(slowed, _)| *slowed == gone.room)
+            {
+                *slowed = (*slowed).min(std::time::Instant::now() + left);
+            }
+        }
     }
 }
 
@@ -656,13 +698,16 @@ fn stage_text(app: &mut App, text: &str, empties: bool) -> Task<Message> {
 /// How long a long message's file is kept, for its upload.
 const TEXT_FILE_KEPT: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
+/// The folder of the temporary folder long messages' files are in.
+pub(crate) const TEXT_FILES: &str = "backcord-text-files";
+
 /// Writes `text` to [`TEXT_FILE`] in a new folder of the system's
 /// temporary folder, and deletes those older than [`TEXT_FILE_KEPT`].
 fn text_file(text: &str) -> std::io::Result<std::path::PathBuf> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
-    let all = std::env::temp_dir().join("backcord-text-files");
+    let all = std::env::temp_dir().join(TEXT_FILES);
     for old in std::fs::read_dir(&all).into_iter().flatten().flatten() {
         // Each folder is named after the time it was made.
         if old
@@ -974,14 +1019,18 @@ fn paste(app: &App, which: Writing) -> Task<Message> {
         Writing::Aside => state.aside_can_attach() || full(state.aside_staged()),
         _ => false,
     };
-    if files_go && let Some(read) = crate::desktop::desktop().paste_reader() {
+    let aside = which == Writing::Aside;
+    if files_go
+        && let Some(room) = crate::uploads::room_of(app, aside)
+        && let Some(read) = crate::desktop::desktop().paste_reader()
+    {
         return Task::perform(
             async move { tokio::task::spawn_blocking(read).await.ok().flatten() },
             move |files| {
-                Message::Write(Event::Uploads(if which == Writing::Aside {
-                    Uploads::ClipboardAside(files)
+                Message::Write(Event::Uploads(if aside {
+                    Uploads::ClipboardAside(room, files)
                 } else {
-                    Uploads::Clipboard(files)
+                    Uploads::Clipboard(room, files)
                 }))
             },
         );

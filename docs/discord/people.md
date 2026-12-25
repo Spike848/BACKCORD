@@ -708,8 +708,9 @@ through the media proxy, and `spotify:`, `youtube:` and `twitch:` keys from
 those services' image hosts, which downloads allow for this alone; keys with
 anything but plain characters show no picture. A game Discord detected has no
 pictures, so its card shows the game's icon, which BACKCORD asks for once per
-game with `GET /applications/public?application_ids={id}` and downloads from
-`/app-icons/`. Application pictures stay in the picture cache. The timers tick
+game with `GET /applications/public?application_ids={id}`, those that show
+within 40 ms in one request, 20 at most (`application_icons.rs`), and downloads
+from `/app-icons/`. Application pictures stay in the picture cache. The timers tick
 once a second, and only while a profile with one shows; the same clock ticks
 every 15 seconds for
 [busy voice channels' times](voice.md#how-long-a-channels-call-has-gone-on)
@@ -1237,7 +1238,8 @@ addresses, so a frame seen once comes with its card; the first time,
 Every frame the shop sells is known ahead. Once a Discord account connects
 with Show profile frames or Play profile effects on, `DiscordCommand::ProfileFrames` reads
 `discord-profile-frames.json`, the frames kept from earlier sessions, and,
-once that list is a day old, asks for the shop's catalog,
+once that list is a day old, asks for the shop's catalog (ten seconds
+later when there are kept ones to show, so the first channel loads first),
 `GET /collectibles-categories/v2`: every category the shop has sold, some
 3 MB and about a hundred frames, each frame's product as
 `/collectibles-products/{sku}` gives it, a group's variants among them.
@@ -1610,7 +1612,8 @@ a lock in place of the pencil on each of them.
 
 Change Avatar and Change Banner use the file chooser attachments use, then
 the cropper: what's framed is cut to a file in the temporary folder, removed
-once read, or by the next cut an hour or more later if it never was. A moving picture (a GIF, or an animated PNG or WebP where the
+once read, or by the next cut an hour or more later if it never was; a
+message's picture set as either from its menu is downloaded to such a file. A moving picture (a GIF, or an animated PNG or WebP where the
 account may have a moving avatar) is cut into a GIF of all its frames, at
 most 1024 pixels wide, or 1360 for a banner, and made smaller rather than
 shorter when it's over 10 MB. Each frame keeps up to 256 colours of its own,

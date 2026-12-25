@@ -434,6 +434,36 @@ fn emoji_change_at_once_and_create_only_changes_its_own() {
     assert!(app.state.server_settings.as_ref().unwrap().error.is_some());
 }
 
+/// The keybind switches accounts over the open settings: what was deleted
+/// there went with them, never told to Discord.
+#[test]
+fn switching_accounts_sends_the_emoji_deletion_that_waits() {
+    let mut app = granting(permission::MANAGE_GUILD_EXPRESSIONS);
+    app.state.busy = false;
+    open(
+        &mut app,
+        SettingsSection::Emoji,
+        ServerSettingsPage::Emoji {
+            emojis: vec![emoji("5", false, "2"), emoji("6", false, "2")],
+            settings: settings(0, &[]),
+        },
+    );
+    let deleted = app.dispatch(Action::Emoji(EmojiInput::Delete("6".into())));
+    assert!(deleted.is_empty(), "Undo can still put it back");
+    let switched = app.dispatch(Action::SwitchAccount(Some("987654".into())));
+    assert!(matches!(
+        switched.as_slice(),
+        [
+            Effect::Backend(Command::Discord(DiscordCommand::Emoji {
+                action: EmojiAction::Delete(id),
+                ..
+            })),
+            ..,
+            Effect::Backend(Command::Discord(DiscordCommand::Switch { .. })),
+        ] if id == "6"
+    ));
+}
+
 #[test]
 fn a_deleted_emoji_can_be_put_back_until_it_goes_to_discord() {
     let mut app = granting(permission::MANAGE_GUILD_EXPRESSIONS);

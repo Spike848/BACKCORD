@@ -204,22 +204,31 @@ impl Run {
         }
     }
 
+    /// The newest message the latest page leaves a gap after: a full one
+    /// that starts after all that's kept, or after one of `missed`, the
+    /// newest known each time live events stopped. Those that came live
+    /// since don't fill it.
+    fn gap(&self, page: &Page, missed: &[u64]) -> Option<u64> {
+        let since = page.oldest.filter(|_| page.full)?;
+        let newest = self.messages.keys().next_back();
+        let ends = missed.iter().chain(newest).copied();
+        ends.filter(|&end| end < since).max()
+    }
+
     /// Fits the latest page to what's kept: messages kept within its span
     /// that it lacks were deleted while the channel wasn't followed, and
-    /// kept ones older than a full page that starts after them leave a gap,
-    /// so they go; returns whether they did.
-    fn fit(&mut self, page: &Page) -> bool {
+    /// kept ones with a gap after them ([`Self::gap`]) go; returns whether
+    /// there was one.
+    fn fit(&mut self, page: &Page, missed: &[u64]) -> bool {
         let since = page.oldest.filter(|_| page.full).unwrap_or(0);
-        if page.full
-            && self
-                .messages
-                .keys()
-                .next_back()
-                .is_some_and(|&newest| newest < since)
-        {
-            *self = Self::default();
-            return true;
+        let gap = self.gap(page, missed);
+        if let Some(gap) = gap {
+            *self = Self {
+                messages: self.messages.split_off(&(gap + 1)),
+                ..Self::default()
+            };
         }
+        let gap = gap.is_some();
         let Some(last) = page.messages.last() else {
             // A full page of messages BACKCORD doesn't show says nothing of
             // what's kept; a short one is the whole channel.
@@ -227,7 +236,7 @@ impl Run {
                 self.messages.clear();
                 self.hidden = None;
             }
-            return false;
+            return gap;
         };
         let until = last.order();
         let listed: HashSet<u64> = page.messages.iter().map(Message::order).collect();
@@ -241,7 +250,7 @@ impl Run {
                 || message.ephemeral
                 || message.deleted
         });
-        false
+        gap
     }
 
     /// Keeps only the newest `count`; the older ones load again.
@@ -282,6 +291,74 @@ pub enum Load {
     Later,
     /// Those around a snowflake, which show as a window in place of the rest.
     Around(u64),
+}
+
+/// How long after the latest page first failed it's asked for again, twice
+/// as long each time, and the longest between two.
+const LATEST_AGAIN: std::time::Duration = std::time::Duration::from_secs(1);
+const LATEST_LONGEST: std::time::Duration = std::time::Duration::from_secs(60);
+/// The latest page's failures before the channel says so, unless Discord
+/// asks to wait longer than [`LATEST_QUIET`].
+const LATEST_TRIES: u32 = 3;
+const LATEST_QUIET: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How long to wait before asking for the latest page again after `error`,
+/// its `failed`th failure, `first` being the first wait: at least as long as
+/// Discord asks. None for a lasting refusal, as of a channel it won't show.
+pub(super) fn latest_again(
+    error: &anyhow::Error,
+    failed: u32,
+    first: std::time::Duration,
+) -> Option<std::time::Duration> {
+    if backcord_discord::api::lasting_refusal(error) {
+        return None;
+    }
+    let wait = first
+        .saturating_mul(1 << failed.saturating_sub(1).min(16))
+        .min(LATEST_LONGEST);
+    let asked = backcord_discord::api::slow_down(error).unwrap_or_default();
+    Some(wait.max(asked))
+}
+
+/// Asks for the latest page until it comes, Discord refuses it for good or
+/// it's no longer `wanted`: live events follow from it alone, so what one
+/// that failed would have brought stayed missing. `tell` gets the page, or
+/// once why it keeps failing.
+pub(super) async fn ask_latest<Asked>(
+    first: std::time::Duration,
+    ask: impl Fn() -> Asked,
+    wanted: impl Fn() -> bool,
+    tell: impl Fn(Result<Page, String>),
+) where
+    Asked: Future<Output = anyhow::Result<Page>>,
+{
+    let mut failed = 0;
+    let mut told = false;
+    loop {
+        let error = match ask().await {
+            Ok(page) => return tell(Ok(page)),
+            Err(error) => error,
+        };
+        if !wanted() {
+            return;
+        }
+        failed += 1;
+        let Some(wait) = latest_again(&error, failed, first) else {
+            if !told {
+                tell(Err(error.to_string()));
+            }
+            return;
+        };
+        tracing::debug!(%error, failed, "the latest messages are asked for again");
+        if !told && (failed >= LATEST_TRIES || wait > LATEST_QUIET) {
+            told = true;
+            tell(Err(error.to_string()));
+        }
+        tokio::time::sleep(wait).await;
+        if !wanted() {
+            return;
+        }
+    }
 }
 
 impl Load {
@@ -354,6 +431,12 @@ pub struct OpenChannel {
     /// and every live event since went in. Reopened while it is, it shows
     /// what it kept without asking again.
     pub(super) synced: bool,
+    /// The newest message known each time live events stopped, until the
+    /// latest page comes: what came between it and the next may be missing.
+    missed: Vec<u64>,
+    /// Held while the latest page is wanted: until the channel closes or
+    /// it's asked for anew, which the one before then leaves to it.
+    latest_wanted: Arc<()>,
     /// Its messages changed since they last went to disk.
     dirty: bool,
     pub(super) pictures: HashMap<String, Option<Arc<Picture>>>,
@@ -440,6 +523,7 @@ impl OpenChannel {
             open.shown.messages.insert(message.order(), message);
             open.loaded = true;
         }
+        open.missed();
         Some(open)
     }
 
@@ -464,6 +548,8 @@ impl OpenChannel {
             generation: 0,
             loaded: false,
             synced: false,
+            missed: Vec::new(),
+            latest_wanted: Arc::default(),
             dirty: false,
             pictures: HashMap::new(),
             requested: HashSet::new(),
@@ -511,6 +597,41 @@ impl OpenChannel {
     /// them. It loads its latest page again when it next opens.
     pub(super) fn missed(&mut self) {
         self.synced = false;
+        let run = self.latest.as_ref().unwrap_or(&self.shown);
+        let newest = run.messages.keys().next_back().copied().unwrap_or(0);
+        if self.missed.last() != Some(&newest) {
+            self.missed.push(newest);
+        }
+    }
+
+    /// The latest `page` leaves a gap after older messages being read: they
+    /// become a window, as a jump's, rather than go from under the reader,
+    /// and what was missed loads as it's read down to. Returns whether they
+    /// did; following the newest message, the page takes their place. Only
+    /// for the channel's own timeline: a thread beside it shows no windows.
+    pub(super) fn keep_reading(&mut self, page: &Page) -> bool {
+        if self.detached() || self.focusing {
+            return false;
+        }
+        let messages = &self.shown.messages;
+        let (Some(gap), Some((_, read))) = (self.shown.gap(page, &self.missed), self.in_view())
+        else {
+            return false;
+        };
+        let newest = messages.range(..=gap).next_back();
+        // An earlier outage's gap among them would stay.
+        let another = messages.first_key_value().is_some_and(|(first, _)| {
+            let mut missed = self.missed.iter();
+            missed.any(|end| end >= first && *end < gap)
+        });
+        if another || newest.is_none_or(|(newest, _)| read >= *newest) {
+            return false;
+        }
+        self.latest = Some(Run {
+            messages: self.shown.messages.split_off(&(gap + 1)),
+            ..Run::default()
+        });
+        true
     }
 
     /// Loads the page before the oldest shown message, unless one is on
@@ -610,6 +731,31 @@ impl OpenChannel {
         let (discord, done) = (discord.clone(), done.clone());
         let (room, guild, channel) = (self.room.clone(), self.guild.clone(), self.channel.clone());
         let generation = self.generation;
+        if load == Load::Latest {
+            self.latest_wanted = Arc::default();
+            let latest = Arc::downgrade(&self.latest_wanted);
+            self.tasks.spawn(async move {
+                ask_latest(
+                    LATEST_AGAIN,
+                    || discord.history(&guild, &channel, Span::Latest),
+                    // Offline, it's asked for anew once back.
+                    || {
+                        latest.strong_count() > 0
+                            && discord.snapshots().borrow().status == Status::Online
+                    },
+                    |result| {
+                        let _ = done.send(Done::History {
+                            room: room.clone(),
+                            load,
+                            generation,
+                            result,
+                        });
+                    },
+                )
+                .await;
+            });
+            return;
+        }
         self.tasks.spawn(async move {
             let span = match (load, anchor.as_deref()) {
                 (Load::Earlier, Some(id)) => Span::Before(id),
@@ -643,7 +789,13 @@ impl OpenChannel {
                     self.synced = true;
                 }
                 let run = self.latest.as_mut().unwrap_or(&mut self.shown);
-                let gap = run.fit(&page);
+                let gap = run.fit(&page, &self.missed);
+                if load == Load::Latest {
+                    self.missed.clear();
+                } else if let Some(last) = page.messages.last() {
+                    // Live events follow only later.
+                    self.missed = vec![last.order()];
+                }
                 // Only a page that's the whole channel says where it starts:
                 // older messages kept stay before a full one.
                 if !page.full {
@@ -749,6 +901,8 @@ impl OpenChannel {
     /// messages: a window goes. Decoded previews are owned by the shared
     /// byte-bounded cache.
     pub(super) fn shelve(&mut self) {
+        // One that fails now isn't asked for again: opening does.
+        self.latest_wanted = Arc::default();
         self.present();
         self.trim(KEPT_MESSAGES);
         self.pictures.clear();
@@ -797,7 +951,18 @@ impl OpenChannel {
             return None;
         }
         let newest = &self.latest.as_ref().unwrap_or(&self.shown).messages;
-        let kept = || newest.values().filter(|message| !message.ephemeral);
+        // Those before an outage, until the latest page fills what it
+        // missed: read again, nothing would tell of the gap.
+        let ends = newest.keys().next().zip(newest.keys().next_back());
+        let until = ends.and_then(|(first, last)| {
+            let missed = self.missed.iter().copied();
+            missed.filter(|end| end >= first && end < last).min()
+        });
+        let newest = newest.range(..=until.unwrap_or(u64::MAX));
+        let kept = || {
+            let messages = newest.clone().map(|(_, message)| message);
+            messages.filter(|message| !message.ephemeral)
+        };
         let skip = kept()
             .count()
             .saturating_sub(backcord_discord::cache::CHANNEL_MESSAGES);
@@ -1617,11 +1782,17 @@ impl OpenChannel {
                 None
             }
             Err(error) => {
-                // One cancelled while it waited or its files went is gone.
-                let pending = self
+                // One cancelled while it waited or its files went is gone, and
+                // so is one that came though its answer was lost: neither is
+                // kept as not sent.
+                let Some(pending) = self
                     .pending
                     .iter_mut()
-                    .find(|pending| pending.nonce == nonce)?;
+                    .find(|pending| pending.nonce == nonce)
+                else {
+                    self.sends.done(nonce);
+                    return None;
+                };
                 tracing::warn!(%error, "Discord didn't take a message");
                 pending.failed = true;
                 pending.queued = None;
@@ -3925,14 +4096,19 @@ fn chat_reactors(people: Vec<backcord_discord::service::Reactor>) -> Vec<crate::
         .collect()
 }
 
-/// Gives a message a page brings again what Message Logger kept of the copy
-/// it replaces, the words said before its edits, which Discord's copy never
-/// carries.
+/// Gives a message a page brings again what Discord's copy lacks, from the
+/// copy it replaces: the words said before its edits, which Message Logger
+/// kept, and the nonce it was sent with, which its row goes by, if it's not
+/// said again.
 fn keep_history(known: Option<&mut Message>, message: &mut Message) {
-    if let Some(known) = known
-        && message.history.is_empty()
-    {
+    let Some(known) = known else {
+        return;
+    };
+    if message.history.is_empty() {
         message.history = std::mem::take(&mut known.history);
+    }
+    if message.nonce.is_none() {
+        message.nonce = known.nonce.take();
     }
 }
 
@@ -3967,7 +4143,11 @@ fn change(
             {
                 history.push(std::mem::take(&mut known.content));
             }
+            // Its row here goes by the nonce it was sent with, which an
+            // update may not say.
+            let nonce = message.nonce.clone().or_else(|| known.nonce.take());
             *known = Message {
+                nonce,
                 reactions,
                 poll,
                 reply,

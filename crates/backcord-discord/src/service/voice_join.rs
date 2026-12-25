@@ -15,6 +15,65 @@ use crate::{event::Event, gateway::Dispatch};
 
 const JOIN_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// What this session last told Discord of this account's voice. A
+/// connection may be dead for a while before it's known to be, and what was
+/// written into it never came: once the session resumed, what Discord shows
+/// otherwise is said again.
+#[derive(Default)]
+pub(super) struct Said {
+    voice: Option<Voice>,
+    /// This account's stream it ended last, by its key, until it shares
+    /// again.
+    stream_ended: Option<String>,
+}
+
+/// A voice state as this account asked for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Voice {
+    pub(super) guild: String,
+    /// Where it is, or none as it left voice.
+    pub(super) channel: Option<String>,
+    pub(super) mute: bool,
+    pub(super) deaf: bool,
+    pub(super) video: bool,
+}
+
+impl Said {
+    pub(super) fn voice(&mut self, voice: Voice) {
+        self.voice = Some(voice);
+    }
+
+    /// Notes that this account shares its screen, or with a key that it
+    /// ended the stream of it.
+    pub(super) fn stream(&mut self, ended: Option<&str>) {
+        self.stream_ended = ended.map(str::to_owned);
+    }
+
+    /// The voice state to say again, the events missed all taken in: a
+    /// channel left where Discord still has this account, a join still
+    /// waited for (`joining`), or another mute, deafening or camera than
+    /// shown. Not one for a channel someone moved this account out of.
+    pub(super) fn voice_missed(&self, tracker: &Tracker, joining: bool) -> Option<Voice> {
+        let said = self.voice.as_ref()?;
+        let missed = match &said.channel {
+            None => tracker.in_voice_here(&said.guild),
+            Some(_) if joining => true,
+            Some(channel) => tracker.own_voice(&said.guild).is_some_and(|(at, shown)| {
+                at == channel && shown != (said.mute, said.deaf, said.video)
+            }),
+        };
+        missed.then(|| said.clone())
+    }
+
+    /// The stream this account ended that Discord still shows live.
+    pub(super) fn stream_missed(&self, tracker: &Tracker) -> Option<String> {
+        self.stream_ended
+            .as_ref()
+            .filter(|key| tracker.shares(key))
+            .cloned()
+    }
+}
+
 /// The voice join under way, if any.
 pub(super) struct VoiceJoin {
     pending: Option<Pending>,

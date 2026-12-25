@@ -7,6 +7,7 @@
 
 use std::{
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
     time::Duration,
 };
 
@@ -149,7 +150,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Copy(words) => iced::clipboard::write(words),
         Event::SaveCover(url, name) => Task::perform(
             async move {
-                rfd::AsyncFileDialog::new()
+                crate::file_dialog::new()
                     .set_title(tr("Save picture"))
                     .set_file_name(name)
                     .save_file()
@@ -357,16 +358,42 @@ pub(crate) fn write_whole(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Resu
     std::fs::rename(&beside, path)
 }
 
+/// The files Voice State Export has written, for [`voice_ended`].
+static EXPORTED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Leaves the file at `path` saying no call is on.
+fn no_call(path: &Path) {
+    write_whole(path, voice_json(&Default::default())).ok();
+}
+
+/// The file at `path` isn't written any more: it's left saying so.
+fn left(path: &Path) {
+    no_call(path);
+    EXPORTED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .retain(|exported| exported != path);
+}
+
+/// BACKCORD ends, and its call with it: Voice State Export's files don't go
+/// on saying one is on.
+pub fn voice_ended() {
+    let exported = std::mem::take(&mut *EXPORTED.lock().unwrap_or_else(PoisonError::into_inner));
+    for path in exported {
+        no_call(&path);
+    }
+}
+
 /// After each change: writes the call again when what the file says of it
-/// changed, in the main window. Turned off, the file is left saying no
-/// call is on.
+/// changed, in the main window. Turned off, or set to another file, the
+/// one before is left saying no call is on.
 pub fn voice_sync(app: &mut App) {
     if crate::chatwin::is_child() {
         return;
     }
     if !on(&app.layout.prefs, Mp6::VoiceExport) {
         if let Some((path, _)) = app.mp6.voice.take() {
-            write_whole(&path, voice_json(&Default::default())).ok();
+            left(&path);
         }
         return;
     }
@@ -379,6 +406,17 @@ pub fn voice_sync(app: &mut App) {
         .is_some_and(|(at, written)| *at == path && *written == json)
     {
         return;
+    }
+    if let Some((before, _)) = &app.mp6.voice
+        && *before != path
+    {
+        left(before);
+    }
+    {
+        let mut exported = EXPORTED.lock().unwrap_or_else(PoisonError::into_inner);
+        if !exported.contains(&path) {
+            exported.push(path.clone());
+        }
     }
     let shown = match write_whole(&path, &json) {
         Ok(()) => path.display().to_string(),

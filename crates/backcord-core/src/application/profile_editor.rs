@@ -956,8 +956,14 @@ impl Application {
             });
         effects.extend(worn.and_then(|sku| self.ask_profile_effect(sku)));
         // Fast PFP: the picture downloaded for it goes in now.
-        if let Some((kind, path, true)) = self.fast_picture.take() {
-            effects.extend(self.pick_profile_picture(kind, path));
+        // One still on its way stays, for the editor its coming opens.
+        if let Some((kind, path, _)) = self.fast_picture.take_if(|(_, _, came)| *came) {
+            let read = self.pick_profile_picture(kind, path.clone());
+            // Nothing reads it, as without the Nitro a banner takes.
+            if read.is_empty() && crate::chat::is_cut(&path) {
+                let _ = std::fs::remove_file(&path);
+            }
+            effects.extend(read);
         }
         effects
     }

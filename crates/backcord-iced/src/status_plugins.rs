@@ -3,6 +3,7 @@
 //! count and break reminder, Steam Status Sync, DeArrow's titles as they
 //! come, and Spotify Activity Toggle's button on the account card.
 
+use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
@@ -13,12 +14,16 @@ use iced::{Subscription, Task};
 use crate::{
     app::{App, Message},
     ctx::{Ctx, Pref as Shown, Request},
+    layout,
     pictures::Icon,
     settings::presence_plugins::{self, Plugin, SPOTIFY_HIDDEN},
 };
 
 /// How often it looks.
 const EVERY: Duration = Duration::from_secs(5);
+/// Ticks this far apart, in milliseconds, weren't late: the computer slept
+/// between them, or Wellbeing was off.
+const MISSED_MS: u64 = 60_000;
 /// Wellbeing's day is kept this often.
 const KEEP_EVERY_SECS: u64 = 60;
 /// Wellbeing's day, in `presence_text`.
@@ -36,12 +41,27 @@ pub enum Event {
 #[derive(Default)]
 struct Running {
     wellbeing: Option<Wellbeing>,
+    /// When Wellbeing last ticked, in Unix milliseconds: that clock goes on
+    /// while the computer sleeps, on every system.
+    ticked: Option<u64>,
     /// Seconds since the day was last kept.
     unkept: u64,
+    /// The data folder of what was counted since, for [`keep_last`].
+    counted: Option<PathBuf>,
     /// The status Steam was last told.
     steam: Option<String>,
     /// DeArrow's answers already shown.
     dearrow: u64,
+}
+
+impl Running {
+    /// What was counted in the day since it was last kept, to keep: the data
+    /// folder it goes in, and the day.
+    fn take_kept(&mut self) -> Option<(PathBuf, String)> {
+        let root = self.counted.take()?;
+        let day = &self.wellbeing.as_ref()?.today;
+        Some((root, serde_json::to_string(day).ok()?))
+    }
 }
 
 static RUNNING: LazyLock<Mutex<Running>> = LazyLock::new(Mutex::default);
@@ -54,6 +74,16 @@ fn running() -> std::sync::MutexGuard<'static, Running> {
 
 fn today() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
+/// The seconds nothing told Wellbeing of between its tick at `ticked` and
+/// the one `now`.
+fn missed_secs(ticked: Option<u64>, now: u64) -> u64 {
+    let gap = ticked.map_or(0, |ticked| now.saturating_sub(ticked));
+    if gap < MISSED_MS {
+        return 0;
+    }
+    gap / 1000 - EVERY.as_secs()
 }
 
 /// Wellbeing's day as kept, or a new one.
@@ -104,19 +134,16 @@ fn tick(app: &mut App) -> Task<Message> {
             .unwrap_or(60);
         let in_front = app.shell.focused;
         let secs = EVERY.as_secs();
-        remind = wellbeing_of(&mut running, app).tick(
-            &today(),
-            secs,
-            in_front,
-            after.saturating_mul(60),
-        );
+        let now = backcord_core::clock::now_ms();
+        let missed = missed_secs(running.ticked.replace(now), now);
+        let wellbeing = wellbeing_of(&mut running, app);
+        wellbeing.missed(missed);
+        remind = wellbeing.tick(&today(), secs, in_front, after.saturating_mul(60));
+        running.counted = Some(app.client.root().to_owned());
         running.unkept += secs;
         if running.unkept >= KEEP_EVERY_SECS {
             running.unkept = 0;
-            keep = running
-                .wellbeing
-                .as_ref()
-                .and_then(|wellbeing| serde_json::to_string(&wellbeing.today).ok());
+            keep = running.take_kept().map(|(_, day)| day);
         }
     }
     let mut steam = None;
@@ -176,7 +203,22 @@ pub fn sent(app: &App) {
     if Plugin::Wellbeing.on(&app.layout.prefs) {
         let mut running = running();
         wellbeing_of(&mut running, app).sent(&today());
+        running.counted = Some(app.client.root().to_owned());
     }
+}
+
+/// Keeps what Wellbeing counted since it last did, as BACKCORD closes: the
+/// day's last minute, with the messages sent in it. `layout.json` has it once
+/// [`layout::flush_all`] writes it.
+pub fn keep_last() {
+    let counted = running().take_kept();
+    if let Some((root, day)) = counted {
+        keep_day(&root, day);
+    }
+}
+
+fn keep_day(root: &Path, day: String) {
+    layout::store_in(root, "presence_text", WELLBEING_DAY, day);
 }
 
 /// Wellbeing's panel: today's lines, in English for the window to translate.
@@ -267,6 +309,46 @@ pub fn activity_icons(activities: &[backcord_core::chat::Activity]) -> Vec<(Icon
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_long_gap_between_ticks_is_missed_time() {
+        let at = 1_000_000;
+        assert_eq!(missed_secs(None, at), 0, "the first");
+        assert_eq!(missed_secs(Some(at), at + 5_000), 0);
+        assert_eq!(missed_secs(Some(at), at + 12_000), 0, "only late");
+        assert_eq!(missed_secs(Some(at), at + 3_600_000), 3_595, "asleep");
+        assert_eq!(missed_secs(Some(at), at - 9_000), 0, "a clock put back");
+    }
+
+    /// What was counted since the day was last kept is kept as BACKCORD
+    /// closes, beside the plug-ins' other texts.
+    #[test]
+    fn the_last_minute_is_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut wellbeing = Wellbeing::new(None, "2026-12-08");
+        wellbeing.sent("2026-12-08");
+        let mut running = Running {
+            wellbeing: Some(wellbeing),
+            ..Running::default()
+        };
+        assert_eq!(running.take_kept(), None, "nothing since");
+        running.counted = Some(folder.path().to_owned());
+        layout::store(
+            folder.path(),
+            "presence_text",
+            serde_json::json!({"plex_url": "http://localhost"}),
+        );
+        let (root, day) = running.take_kept().unwrap();
+        keep_day(&root, day);
+        assert!(layout::flush(folder.path()));
+        let kept = std::fs::read(folder.path().join("layout.json")).unwrap();
+        let kept: serde_json::Value = serde_json::from_slice(&kept).unwrap();
+        let texts = &kept["presence_text"];
+        assert_eq!(texts["plex_url"], "http://localhost");
+        let day: Day = serde_json::from_str(texts[WELLBEING_DAY].as_str().unwrap()).unwrap();
+        assert_eq!(day.sent, 1);
+        assert_eq!(running.take_kept(), None, "once");
+    }
 
     #[test]
     fn steam_follows_discords_statuses() {

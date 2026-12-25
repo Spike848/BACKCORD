@@ -15,6 +15,16 @@ pub struct Solid {
     pub quad: Quad,
 }
 
+impl Solid {
+    /// BACKCORD port: whether anything of it can be seen.
+    pub fn shows(&self) -> bool {
+        let seen = |color: color::Packed| color.components()[3] > 0.0;
+        seen(self.color)
+            || seen(self.quad.shadow_color)
+            || (self.quad.border_width > 0.0 && seen(self.quad.border_color))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Pipeline {
     pipeline: wgpu::RenderPipeline,

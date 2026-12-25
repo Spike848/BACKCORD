@@ -66,6 +66,15 @@ pub fn text_layers() -> (u64, u64) {
 
 pub type Batch = Vec<Item>;
 
+/// BACKCORD port: how many of its items `State::prepare` prepared, which
+/// `State::render` counts.
+pub(crate) fn groups(batch: &Batch) -> usize {
+    batch
+        .iter()
+        .filter(|item| matches!(item, Item::Group { .. }))
+        .count()
+}
+
 #[derive(Debug)]
 pub enum Item {
     Group {

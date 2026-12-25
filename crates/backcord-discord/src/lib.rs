@@ -8,6 +8,7 @@ pub mod anonli;
 pub mod api;
 pub mod app_directory;
 pub mod app_store;
+mod application_icons;
 pub mod auto_bump;
 pub mod badge_farm;
 pub mod badges;

@@ -150,7 +150,11 @@ pub fn asks<M>(key: &Key, shell: &mut Shell<'_, M>, now: Instant, request: Redra
         return;
     };
     if !alone() {
-        shell.request_redraw_at(request);
+        shell.request_redraw_at(if due <= now {
+            RedrawRequest::NextFrame
+        } else {
+            request
+        });
         return;
     }
     pictures::at(due);

@@ -949,6 +949,34 @@ fn files_alone_send_on_enter_without_text() {
     );
 }
 
+/// A picture pasted takes a moment to be read: it waits in the channel it was
+/// pasted in, not in the one gone to meanwhile, and nor does a text.
+#[test]
+fn a_paste_stays_in_the_channel_it_was_made_in() {
+    use backcord_core::application::{Action, Navigation};
+    let (mut app, folder) = super::server::discord_server(
+        backcord_core::backcord_discord::ready::permission::ATTACH_FILES,
+        |_, _| {},
+    );
+    app.client
+        .dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.client
+        .dispatch(Action::SelectRoom("discord:10:11".into()));
+    let _ = app.sync();
+    super::change(&mut app, |state| state.selected = None);
+    let picture = folder.path().join("cat.png");
+    std::fs::write(&picture, "not really a picture").expect("a file");
+    let pasted = |files| crate::uploads::Event::Clipboard("discord:10:11".into(), files);
+    let read = crate::uploads::update(&mut app, pasted(None));
+    assert_eq!(read.units(), 0, "no text is read");
+    let _ = crate::uploads::update(&mut app, pasted(Some(vec![picture])));
+    assert!(app.client.state().staged().is_empty(), "nothing here");
+    super::change(&mut app, |state| {
+        state.selected = Some("discord:10:11".into());
+    });
+    assert_eq!(app.client.state().staged().len(), 1, "it waits there");
+}
+
 #[test]
 fn the_typing_lines_words_breathe_while_animations_play_and_hold_still_otherwise() {
     use iced::{Settings, window};
@@ -1152,6 +1180,55 @@ fn slowmode_shows_and_counts_down_after_a_message() {
         !shows(&app, "Slowmode is enabled."),
         "managers aren't slowed"
     );
+}
+
+/// A message Discord refused, or one cancelled while Send Queue held it,
+/// started no slowmode there: the countdown went on all the same, up to six
+/// hours, and held the next message back.
+#[test]
+fn a_message_that_didnt_go_leaves_no_slowmode_countdown() {
+    use backcord_core::chat::{Delivery, Event as Told, UnsentMessage};
+    use std::time::{Duration, Instant, SystemTime};
+    let room = "discord:10:11";
+    let (mut app, _folder) = in_general_slowed(0, 21_600);
+    let tell = |app: &mut crate::app::App, item: &str, delivery: Option<Delivery>| {
+        let unsent = delivery.map(|delivery| UnsentMessage {
+            room: room.into(),
+            item: item.into(),
+            body: "hi".into(),
+            delivery,
+            kept: true,
+            editable: true,
+            report: None,
+        });
+        let unsent = std::sync::Arc::new(unsent.into_iter().collect());
+        app.client.apply(Told::Unsent(unsent));
+        let _ = app.sync();
+    };
+    let counts = |app: &mut crate::app::App, hours: u64| {
+        let until = Instant::now() + Duration::from_secs(hours * 3600);
+        app.composer.slow_until = vec![(room.into(), until)];
+    };
+    counts(&mut app, 6);
+    tell(&mut app, "n:1", Some(Delivery::Sending));
+    assert!(app.composer.cooling(room).is_some(), "it may still go");
+    tell(&mut app, "n:1", Some(Delivery::Failed));
+    assert!(app.composer.cooling(room).is_none(), "refused");
+    // The next goes, and starts one the row of the refused leaves alone.
+    counts(&mut app, 6);
+    tell(&mut app, "n:1", Some(Delivery::Failed));
+    assert!(app.composer.cooling(room).is_some());
+    tell(&mut app, "n:1", None);
+    assert!(app.composer.cooling(room).is_some());
+    // One held until the first's countdown ends, then cancelled.
+    counts(&mut app, 12);
+    let ends = SystemTime::now() + Duration::from_secs(6 * 3600);
+    tell(&mut app, "n:2", Some(Delivery::Queued(ends)));
+    assert!(app.composer.cooling(room) > Some(Duration::from_secs(11 * 3600)));
+    tell(&mut app, "n:2", None);
+    let left = app.composer.cooling(room).expect("the first's countdown");
+    assert!(left <= Duration::from_secs(6 * 3600));
+    assert!(left > Duration::from_secs(5 * 3600));
 }
 
 /// App Lock: with a password set, the window locks, a wrong password keeps

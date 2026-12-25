@@ -931,6 +931,7 @@ impl Settings {
             }
             Pref::NewPreset => {
                 new_preset(cx);
+                keep_presets(cx);
             }
             Pref::DeletePreset => {
                 let voice = &mut cx.layout.voice;
@@ -2705,7 +2706,6 @@ fn new_preset(cx: &mut Cx<'_>) -> usize {
         .push(crate::layout::SoundPreset { name, files });
     let index = voice.sound_presets.len() - 1;
     voice.sound_preset = Some(index);
-    keep_presets(cx);
     index
 }
 

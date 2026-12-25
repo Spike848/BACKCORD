@@ -435,6 +435,15 @@ pub fn hear_servers(app: &mut App) {
     if is_child() {
         return;
     }
+    // One closed by its own close button, or that died, says nothing here.
+    let ended = WINDOWS.with_borrow_mut(|windows| {
+        let before = windows.len();
+        windows.retain(|_, open| open.alive());
+        windows.len() < before
+    });
+    if ended {
+        HEARD.set(false);
+    }
     if !app.client.state().discord_online {
         if !WINDOWS.with_borrow(HashMap::is_empty) {
             HEARD.set(false);
@@ -1010,6 +1019,25 @@ pub fn set_focused(room: &str, focused: bool) {
         if let Some(open) = windows.get(room) {
             open.focused.store(focused, Ordering::Relaxed);
         }
+    });
+}
+
+/// Has the chat window of `room` end as its own close button ends it: its
+/// process is over, and nothing told this window.
+#[cfg(test)]
+pub fn end_by_hand(room: &str) {
+    // This test's own program, which only lists its tests and ends.
+    let mut child = std::process::Command::new(std::env::current_exe().expect("this test"))
+        .arg("--list")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("a process");
+    let pipe = child.stdin.take().expect("its input");
+    child.wait().expect("its end");
+    WINDOWS.with_borrow_mut(|windows| {
+        windows.get_mut(room).expect("its window").process = Some((child, pipe));
     });
 }
 

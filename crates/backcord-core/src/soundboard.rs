@@ -693,7 +693,6 @@ impl Files {
     }
 }
 
-/// A sound's file, MP3 or Ogg, as 48 kHz interleaved stereo.
 /// The sound `id`'s samples: from the call's kept files, or downloaded
 /// and kept there.
 async fn load(discord: &Discord, files: &Mutex<Files>, id: &str) -> Result<Vec<i16>> {
@@ -709,6 +708,7 @@ async fn load(discord: &Discord, files: &Mutex<Files>, id: &str) -> Result<Vec<i
     tokio::task::spawn_blocking(move || decode(&data)).await?
 }
 
+/// A sound's file, MP3 or Ogg, as 48 kHz interleaved stereo.
 pub(crate) fn decode(data: &[u8]) -> Result<Vec<i16>> {
     decode_up_to(data, LONGEST_SECONDS)
 }
@@ -767,6 +767,33 @@ mod tests {
             assert!(loudest > 3000, "{name} peaks at {loudest}");
         }
         assert!(decode(b"not a sound").is_err());
+    }
+
+    /// A small file that claims a sample a second would take gigabytes at
+    /// 48 kHz, and BACKCORD with it.
+    #[test]
+    fn a_sound_of_an_absurdly_low_rate_is_refused() {
+        // A WAV file of 4096 silent samples, 16-bit mono.
+        let wav = |rate: u32| {
+            let mut file = b"RIFF".to_vec();
+            file.extend(8228u32.to_le_bytes());
+            file.extend(b"WAVEfmt ");
+            file.extend(16u32.to_le_bytes());
+            file.extend([1, 0, 1, 0]);
+            file.extend(rate.to_le_bytes());
+            file.extend((rate * 2).to_le_bytes());
+            file.extend([2, 0, 16, 0]);
+            file.extend(b"data");
+            file.extend(8192u32.to_le_bytes());
+            file.resize(44 + 8192, 0);
+            file
+        };
+        let half_a_second = decode(&wav(8_000)).unwrap().len();
+        assert!(
+            (40_000..=50_000).contains(&half_a_second),
+            "{half_a_second}"
+        );
+        assert!(decode(&wav(1)).is_err());
     }
 
     #[test]

@@ -66,6 +66,12 @@ impl Application {
             self.reset();
             vec![]
         } else if self.state.account.is_some() {
+            // The login is the main window's too, and would go with what's
+            // kept of the account.
+            if scheduled::chat_window() {
+                self.state.notice = Some("Sign out in BACKCORD's main window.".into());
+                return vec![];
+            }
             // The account's deletions stop, and what Undo Send held waits
             // as its room's draft, before the session goes.
             let mut effects = self.stop_every_deletion();
@@ -648,8 +654,9 @@ impl Application {
     /// device's and stays: the window doesn't tell it again, and it saves
     /// back what it reads here, so the DM list's folders would be lost.
     pub(super) fn reset(&mut self) {
-        // The call goes with its account, and nothing more is told of it.
-        crate::voice_stats::finish();
+        // The call goes with its account, and nothing more is told of it; so
+        // do what Voice Stats and Message Statistics count.
+        crate::account_counts::leave_account();
         self.forget_exit_leave();
         let was = std::mem::take(self);
         self.reaction_uses = was.reaction_uses;

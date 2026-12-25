@@ -410,6 +410,57 @@ fn network_changed() -> std::io::Error {
     )
 }
 
+/// How long the voice server has to answer after the network changed,
+/// before the call asks whether its way there did.
+#[cfg(not(test))]
+const ANSWERS_WITHIN: Duration = Duration::from_secs(2);
+#[cfg(test)]
+const ANSWERS_WITHIN: Duration = Duration::from_millis(50);
+
+/// What to do about the network having changed under a connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Look {
+    /// Ask the server for a sign of life.
+    Ask,
+    /// It had its time to give one.
+    Judge,
+}
+
+/// Notices a network that changed under a connection as the system tells of
+/// it. The heartbeats alone took up to two of their intervals: the first to
+/// go unanswered, the second to ask why, the call silent meanwhile.
+pub(crate) struct Route {
+    network: tokio::sync::watch::Receiver<u64>,
+    /// When the server's answer is due.
+    due: Option<tokio::time::Instant>,
+    unanswered: bool,
+}
+
+impl Route {
+    fn new() -> Self {
+        Self {
+            network: crate::network::changes(),
+            due: None,
+            unanswered: false,
+        }
+    }
+
+    /// Waits until there's something to do about the network: a change
+    /// that comes while an answer is due is looked into after it. Cancel
+    /// safe.
+    pub(crate) async fn changed(&mut self) -> Look {
+        if let Some(due) = self.due {
+            tokio::time::sleep_until(due).await;
+            self.due = None;
+            return Look::Judge;
+        }
+        crate::network::changed(&mut self.network).await;
+        self.due = Some(tokio::time::Instant::now() + ANSWERS_WITHIN);
+        self.unanswered = true;
+        Look::Ask
+    }
+}
+
 fn reader_gone() -> std::io::Error {
     std::io::Error::new(
         std::io::ErrorKind::BrokenPipe,
@@ -602,6 +653,8 @@ pub(crate) struct Connection {
     pub external: String,
     /// The heartbeats sent since the server last answered one.
     unanswered: u32,
+    /// Whether the network changed under it.
+    pub route: Route,
 }
 
 /// The heartbeats a stream's server may leave unanswered before its
@@ -626,6 +679,9 @@ impl Connection {
     /// knowing `known` are in the call.
     pub async fn open(identity: &Identity, codecs: Value, known: &[u64]) -> Result<Self> {
         let url = gateway_url(&identity.endpoint)?;
+        // A stream's worker has no Discord session to have asked for it.
+        crate::network::watch();
+        let route = Route::new();
         let (noted, started) = crate::devtools::websocket(url.as_str());
         let connected = timeout(HANDSHAKE, websocket::connect(url.as_str()))
             .await
@@ -805,6 +861,7 @@ impl Connection {
             mode,
             external,
             unanswered: 0,
+            route,
         })
     }
 
@@ -889,6 +946,23 @@ impl Connection {
             .into());
         }
         self.unanswered += 1;
+        self.beat().await
+    }
+
+    /// The network changed: a heartbeat asks whether the server still
+    /// answers, and when none came in time and the way there leaves from
+    /// another address now, the connection is over. One that still answers
+    /// goes on, as with a VPN that only takes the new connections.
+    pub async fn look(&mut self, look: Look) -> Result<()> {
+        match look {
+            Look::Ask if self.relay_ended() => Err(reader_gone().into()),
+            Look::Ask => self.beat().await,
+            Look::Judge if self.route.unanswered && self.moved() => Err(network_changed().into()),
+            Look::Judge => Ok(()),
+        }
+    }
+
+    async fn beat(&mut self) -> Result<()> {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as u64);
@@ -924,6 +998,7 @@ impl Connection {
             Incoming::Json(op, data) => {
                 if op == 6 {
                     self.unanswered = 0;
+                    self.route.unanswered = false;
                 }
                 if let Some(user) = announced(op, &data) {
                     self.dave.recognise(user);
@@ -1068,10 +1143,14 @@ mod tests {
         udp
     }
 
-    /// Who leaves is told to the call as well as to DAVE, also when it's
-    /// said while the connection opens or resumes.
-    #[tokio::test]
-    async fn who_leaves_is_told_to_the_call() {
+    /// A connection to a voice server on this machine that says people leave
+    /// as it opens, and again as it resumes; its identity, and the server's
+    /// ends of both WebSockets once it has.
+    async fn connected() -> (
+        Connection,
+        Identity,
+        tokio::task::JoinHandle<impl Send + use<>>,
+    ) {
         let (udp, _) = voice_server(0).await;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("ws://{}", listener.local_addr().unwrap());
@@ -1130,7 +1209,60 @@ mod tests {
             group: 1,
             dave_key: None,
         };
-        let mut connection = Connection::open(&identity, json!([]), &[]).await.unwrap();
+        let connection = Connection::open(&identity, json!([]), &[]).await.unwrap();
+        (connection, identity, served)
+    }
+
+    /// A call on another network was silent until two heartbeats had come
+    /// due. The change itself has the server asked, and a socket left on the
+    /// old network's address ends the connection when no answer comes; one
+    /// that answers, or whose way there didn't change, goes on.
+    #[tokio::test]
+    async fn a_changed_network_is_looked_into_at_once() {
+        let (mut connection, _, _served) = connected().await;
+        let soon = Duration::from_secs(5);
+        assert!(
+            timeout(ANSWERS_WITHIN * 3, connection.route.changed())
+                .await
+                .is_err(),
+            "nothing changed"
+        );
+        // (the socket is on the old address, the server answers, it goes on)
+        let mut cases = vec![(false, false, true)];
+        // macOS has no second address of this computer's to be left on.
+        if !cfg!(target_os = "macos") {
+            cases.extend([(true, true, true), (true, false, false)]);
+        }
+        for (old, answers, goes_on) in cases {
+            if old {
+                let server = connection.udp.peer_addr().unwrap();
+                let left = UdpSocket::bind("127.0.0.2:0").await.unwrap();
+                left.connect(server).await.unwrap();
+                connection.udp = Arc::new(left);
+            }
+            crate::network::nudge();
+            let look = timeout(soon, connection.route.changed()).await.unwrap();
+            assert_eq!(look, Look::Ask);
+            connection.look(look).await.unwrap();
+            if answers {
+                let answer = Incoming::Json(6, json!({"t": 1}));
+                connection.handle(answer).await.unwrap();
+            }
+            let look = timeout(soon, connection.route.changed()).await.unwrap();
+            assert_eq!(look, Look::Judge);
+            let judged = connection.look(look).await;
+            assert_eq!(judged.is_ok(), goes_on, "{old} {answers}");
+            if let Err(error) = judged {
+                assert!(error.is::<std::io::Error>(), "{error:#}");
+            }
+        }
+    }
+
+    /// Who leaves is told to the call as well as to DAVE, also when it's
+    /// said while the connection opens or resumes.
+    #[tokio::test]
+    async fn who_leaves_is_told_to_the_call() {
+        let (mut connection, identity, served) = connected().await;
         assert_eq!(
             std::mem::take(&mut connection.early),
             [(13, json!({"user_id": "6"})), (13, json!({"user_id": "7"})),]

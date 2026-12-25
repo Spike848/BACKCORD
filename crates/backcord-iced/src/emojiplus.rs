@@ -410,7 +410,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::PickFont => Task::perform(
             async {
-                rfd::AsyncFileDialog::new()
+                crate::file_dialog::new()
                     .set_title(tr("Choose an Emoji Font"))
                     .add_filter("TrueType, OpenType", &["ttf", "otf", "ttc"])
                     .pick_file()

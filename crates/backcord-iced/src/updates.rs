@@ -95,6 +95,21 @@ pub fn in_call(state: &backcord_core::application::AppState) -> bool {
     state.voice.active() || crate::chatwin::calling()
 }
 
+/// What a button that restarts BACKCORD says, in English: `label`, or
+/// `in_a_call` during one, which restarting ends.
+pub fn restart_label(
+    state: &backcord_core::application::AppState,
+    label: &'static str,
+    in_a_call: &'static str,
+) -> &'static str {
+    if in_call(state) { in_a_call } else { label }
+}
+
+/// Restart BACKCORD, or that it leaves the call, as the updater's says.
+pub fn restart_backcord(state: &backcord_core::application::AppState) -> &'static str {
+    restart_label(state, "Restart BACKCORD", "Leave the call and restart")
+}
+
 /// Whether an update is ready and only the call going on holds it.
 pub fn held_by_call(state: &backcord_core::application::AppState) -> bool {
     in_call(state)

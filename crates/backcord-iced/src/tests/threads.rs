@@ -251,6 +251,35 @@ fn files_dropped_with_shift_are_sent_at_once_unless_something_is_written() {
     assert!(app.client.state().sending.is_some(), "sent as let go");
 }
 
+/// A file that had to be made smaller first is still sent at once where it
+/// was let go with Shift; not from another channel, where it waits.
+#[test]
+fn files_made_ready_after_a_drop_with_shift_are_sent_where_they_were_dropped() {
+    use crate::uploads::Event;
+    let (mut app, folder) = thread_beside();
+    change(&mut app, |state| {
+        state.preview = false;
+        state.trusted = true;
+        for room in &mut state.rooms {
+            Arc::make_mut(room).encrypted = true;
+        }
+    });
+    let file = folder.path().join("notes.txt");
+    std::fs::write(&file, "seeds").expect("a file");
+    let room = app.client.state().selected.clone().expect("a channel");
+    let ready = |direct| Event::Split(room.clone(), direct, Ok(vec![file.clone()]));
+    change(&mut app, |state| state.selected = None);
+    let _ = crate::uploads::update(&mut app, ready(true));
+    assert!(app.client.state().sending.is_none(), "another room shows");
+    change(&mut app, |state| state.selected = Some(room.clone()));
+    let _ = crate::uploads::update(&mut app, Event::Unstage(0));
+    let _ = crate::uploads::update(&mut app, ready(false));
+    assert!(app.client.state().sending.is_none(), "let go without Shift");
+    let _ = crate::uploads::update(&mut app, Event::Unstage(0));
+    let _ = crate::uploads::update(&mut app, ready(true));
+    assert!(app.client.state().sending.is_some(), "sent as made ready");
+}
+
 #[test]
 fn files_dropped_where_search_hides_the_thread_go_to_the_channel() {
     use crate::uploads::Event;

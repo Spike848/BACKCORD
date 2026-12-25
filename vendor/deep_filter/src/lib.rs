@@ -35,6 +35,9 @@ mod capi;
 pub mod logging;
 #[cfg(feature = "tract")]
 pub mod tract;
+// BACKCORD: DeepFilterNet 3 written out.
+#[cfg(all(feature = "tract", target_arch = "x86_64"))]
+mod dfn3;
 
 #[cfg(feature = "wasm")]
 mod wasm;

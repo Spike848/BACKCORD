@@ -260,6 +260,28 @@ impl Progress {
         }
     }
 
+    /// Takes out what only a clock put back leaves ahead of `now`: a fish
+    /// that would bite in a year, a plant not planted yet, a fire that
+    /// holds more than it can. Whether there was any.
+    pub fn settle(&mut self, now: u64) -> bool {
+        let mut settled = false;
+        let mut at_most = |kept: &mut u64, most: u64| {
+            if *kept > most {
+                *kept = most;
+                settled = true;
+            }
+        };
+        if let Some(cast) = &mut self.cast {
+            at_most(&mut cast.at, now);
+            at_most(&mut cast.bite, now + BITE_MOST);
+        }
+        for plot in self.plots.iter_mut().flatten() {
+            at_most(&mut plot.planted, now);
+        }
+        at_most(&mut self.fire_until, now + FIRE_MOST);
+        settled
+    }
+
     /// The next number from the dice, below `below`.
     fn roll(&mut self, below: u64, now: u64) -> u64 {
         if self.dice == 0 {
@@ -1177,6 +1199,29 @@ mod tests {
         }
         assert_eq!(progress.fire_until, now + FIRE_MOST, "it holds so much");
         assert_eq!(progress.fire(now), 1.0);
+    }
+
+    /// Played with the clock a year ahead, which is then put right: the
+    /// line bites, the plant grows and the fire goes out all the same.
+    #[test]
+    fn a_clock_put_back_leaves_nothing_stuck() {
+        let now = 9_000_000;
+        let ahead = now + 365 * 24 * HOUR;
+        let mut progress = Progress::default();
+        progress.plots.resize(PLOTS, None);
+        progress.sow(0, "sunflower", ahead);
+        progress.cast(ahead);
+        progress.add_log(ahead);
+        assert!(progress.settle(now));
+        assert!(!progress.settle(now), "once");
+        assert!(progress.biting(now + BITE_MOST));
+        assert_eq!(progress.harvest(0, now + 5 * MINUTE), Some(2));
+        assert_eq!(progress.fire(now + FIRE_MOST), 0.0);
+        // What's as it should be stays.
+        progress.cast(now);
+        let cast = progress.cast;
+        assert!(!progress.settle(now + 1));
+        assert_eq!(progress.cast, cast);
     }
 
     #[test]

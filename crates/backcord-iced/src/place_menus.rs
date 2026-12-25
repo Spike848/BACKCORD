@@ -234,8 +234,6 @@ fn bypass_list(app: &App, id: &str) -> (crate::settings::People, String) {
     (people, network_id(id).to_owned())
 }
 
-/// A thread's header's More, beside its channel or in full view: its
-/// menu without Mark as read.
 /// Server Info's card, where the server's menu was: a line for each fact,
 /// which a click copies.
 pub fn open_server_info(app: &mut App, server: String, at: Point) -> Task<Message> {
@@ -292,6 +290,8 @@ pub fn open_server_info(app: &mut App, server: String, at: Point) -> Task<Messag
     operation::focus(NOBODY)
 }
 
+/// A thread's header's More, beside its channel or in full view: its
+/// menu without Mark as read.
 pub fn open_thread_more(app: &mut App, room: &str, at: Point) -> Task<Message> {
     let choices = app.client.app.thread_more_choices(room);
     place_menu(app, room, at, false, choices)
@@ -874,6 +874,11 @@ pub fn sub_act(
                 (NotificationChange::SuppressRoles(_), Some(on)) => {
                     NotificationChange::SuppressRoles(on)
                 }
+                (NotificationChange::SuppressHighlights(_), Some(on)) => {
+                    NotificationChange::SuppressHighlights(on)
+                }
+                (NotificationChange::MuteEvents(_), Some(on)) => NotificationChange::MuteEvents(on),
+                (NotificationChange::MobilePush(_), Some(on)) => NotificationChange::MobilePush(on),
                 (change, _) => change,
             };
             Some(Action::ChangeNotifications { place, change })
@@ -1037,8 +1042,6 @@ impl Notify {
     }
 }
 
-/// The levels a server's notification submenu offers, the one that
-/// applies checked, then its switches.
 /// A server's Privacy Settings, as boxes to tick: its members' DMs,
 /// whether it sees the activity, and whether its members can join it.
 fn server_privacy(privacy: &backcord_core::chat::Privacy, server: &str) -> Vec<MenuRow> {
@@ -1072,6 +1075,8 @@ fn server_privacy(privacy: &backcord_core::chat::Privacy, server: &str) -> Vec<M
     .collect()
 }
 
+/// The levels a server's notification submenu offers, the one that
+/// applies checked, then its switches.
 fn server_levels(known: &backcord_core::chat::ServerNotifications) -> Vec<MenuRow> {
     let current = known.own.level.unwrap_or(known.own.inherited);
     let mut rows: Vec<MenuRow> = [

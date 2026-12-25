@@ -258,6 +258,11 @@ pub fn place_videos(app: &mut App) {
         app.call.leaving.forget();
     }
     let (slots, focused, tiles, content) = stage(app);
+    // A tile that went from under the pointer never says it left: the call's
+    // details were then read, and the window built, every second.
+    if !shown || app.call.pointed.is_some_and(|place| place >= slots.len()) {
+        app.call.pointed = None;
+    }
     let height = stage_size(app).height;
     // Where the stage is scrolled to now: with fewer tiles it scrolls less
     // far, or not at all, and off screen its scroll starts again at the
@@ -837,7 +842,8 @@ pub fn voice_description(app: &App) -> String {
 
 /// The next call starts muted.
 pub fn joins_muted(app: &App) -> bool {
-    !app.layout.unmute_on_join.unwrap_or(true) || app.layout.deafen_on_join
+    let (unmuted, deafened) = crate::account::joins(app);
+    !unmuted || deafened
 }
 
 /// A voice channel this account isn't in: what it is, and a way to join.

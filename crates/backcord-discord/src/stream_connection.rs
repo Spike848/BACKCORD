@@ -970,6 +970,11 @@ async fn sending(
             resume(&mut connection, identity, shared, recovery, error).await?;
             let interval = connection.interval;
             heartbeat = tokio::time::interval_at(Instant::now() + interval, interval);
+            // Said while it was away: a codec a viewer who came meanwhile
+            // needs, or their picture stays black.
+            for (op, data) in std::mem::take(&mut connection.early) {
+                follow_server(shared, op, &data, &offered, &withdrawn);
+            }
             // A size change may have been lost with the connection.
             announce(&mut connection, size, fps).await?;
         }
@@ -1088,6 +1093,9 @@ async fn sending(
             _ = heartbeat.tick() => if let Err(error) = connection.heartbeat().await {
                 dropped = Some(error);
             },
+            look = connection.route.changed() => if let Err(error) = connection.look(look).await {
+                dropped = Some(error);
+            },
             message = receive(&mut connection.ws, &mut connection.seq) => {
                 let handled = match message {
                     Ok(message) => connection.handle(message).await,
@@ -1109,22 +1117,7 @@ async fn sending(
                     // At a character's start: within one, truncate panics.
                     text.truncate(text.floor_char_boundary(400));
                     tracing::debug!(op, data = %text, "the stream server said");
-                    if op == 14 {
-                        crate::call_video::learn_keyframe_interval(&data);
-                    }
-                    // Session update: a viewer can't decode the codec, or the
-                    // one who couldn't left.
-                    if op == 14
-                        && let Some(codec) = data["video_codec"].as_str().and_then(Codec::from_name)
-                    {
-                        if offered.contains(&codec) && !withdrawn.contains(&codec) {
-                            tracing::info!(?codec, "Discord switched the stream's codec");
-                            *lock(&shared.chosen) = Some(codec);
-                            shared.keyframe.store(true, Ordering::Relaxed);
-                        } else {
-                            tracing::warn!(?codec, "Discord asked for a codec BACKCORD didn't offer");
-                        }
-                    }
+                    follow_server(shared, op, &data, &offered, &withdrawn);
                     // Tell whoever connected about the video again, in case
                     // the server doesn't pass it on to late viewers.
                     if op == 11
@@ -1238,6 +1231,25 @@ async fn sending(
                 sent = Sent::default();
             }
         }
+    }
+}
+
+/// Follows a session update (op 14) the stream's server sent a streamer: a
+/// viewer can't decode the codec, or the one who couldn't left.
+fn follow_server(shared: &Shared, op: u64, data: &Value, offered: &[Codec], withdrawn: &[Codec]) {
+    if op != 14 {
+        return;
+    }
+    crate::call_video::learn_keyframe_interval(data);
+    let Some(codec) = data["video_codec"].as_str().and_then(Codec::from_name) else {
+        return;
+    };
+    if offered.contains(&codec) && !withdrawn.contains(&codec) {
+        tracing::info!(?codec, "Discord switched the stream's codec");
+        *lock(&shared.chosen) = Some(codec);
+        shared.keyframe.store(true, Ordering::Relaxed);
+    } else {
+        tracing::warn!(?codec, "Discord asked for a codec BACKCORD didn't offer");
     }
 }
 
@@ -1515,6 +1527,7 @@ pub(crate) async fn idle_view(
                 return Ok(());
             }
             _ = heartbeat.tick() => connection.heartbeat().await?,
+            look = connection.route.changed() => connection.look(look).await?,
             _ = keepalive.tick() => {
                 let mut packet = [0u8; 8];
                 packet[..4].copy_from_slice(&connection.ssrc.to_be_bytes());
@@ -1604,6 +1617,9 @@ async fn receiving(
                 return Ok(());
             }
             _ = heartbeat.tick() => if let Err(error) = connection.heartbeat().await {
+                dropped = Some(error);
+            },
+            look = connection.route.changed() => if let Err(error) = connection.look(look).await {
                 dropped = Some(error);
             },
             message = receive(&mut connection.ws, &mut connection.seq) => {
@@ -1887,6 +1903,31 @@ mod tests {
     }
 
     use super::*;
+
+    /// What Discord says of the codec is followed whether it comes live or
+    /// was kept while the connection resumed, only within what's offered.
+    #[test]
+    fn a_streamer_follows_the_codec_discord_switches_to() {
+        let shared = Shared::new((320, 180));
+        let offered = [Codec::Av1, Codec::H265, Codec::H264];
+        let withdrawn = [Codec::H265];
+        *lock(&shared.chosen) = Some(Codec::Av1);
+        shared.keyframe.store(false, Ordering::Relaxed);
+        for (op, data) in [
+            (13, json!({"user_id": "9"})),
+            (14, json!({"video_codec": "H265"})),
+            (14, json!({"video_codec": "VP8"})),
+            (14, json!({})),
+        ] {
+            follow_server(&shared, op, &data, &offered, &withdrawn);
+        }
+        assert_eq!(*lock(&shared.chosen), Some(Codec::Av1));
+        assert!(!shared.keyframe.load(Ordering::Relaxed));
+        let h264 = json!({"video_codec": "H264"});
+        follow_server(&shared, 14, &h264, &offered, &withdrawn);
+        assert_eq!(*lock(&shared.chosen), Some(Codec::H264));
+        assert!(shared.keyframe.load(Ordering::Relaxed), "a keyframe first");
+    }
 
     /// A TLS connection Discord cut without close_notify, as rustls and
     /// tungstenite report it.

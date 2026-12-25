@@ -337,7 +337,7 @@ impl<'a> Page<'a> {
         if crate::tunnel::changed(prefs) {
             let restart = action(
                 theme,
-                tr("Restart BACKCORD"),
+                tr(crate::updates::restart_backcord(self.cx.state)),
                 Kind::Plain,
                 Some(Message::Settings(Event::Restart)),
             )

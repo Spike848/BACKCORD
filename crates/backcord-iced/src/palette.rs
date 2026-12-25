@@ -345,7 +345,11 @@ pub fn commands(app: &App) -> Vec<Command> {
         };
         add(
             "Actions",
-            tr(entry.name).to_owned(),
+            tr(match entry.act {
+                Act::Restart => crate::updates::restart_backcord(state),
+                _ => entry.name,
+            })
+            .to_owned(),
             entry.group,
             entry.icon,
             detail,

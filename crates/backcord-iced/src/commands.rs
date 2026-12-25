@@ -78,7 +78,7 @@ pub fn command_file(app: &App, index: usize) -> Task<Message> {
     };
     Task::perform(
         async {
-            rfd::AsyncFileDialog::new()
+            crate::file_dialog::new()
                 .set_title(backcord_iced_kit::i18n::tr("Choose a file"))
                 .pick_file()
                 .await

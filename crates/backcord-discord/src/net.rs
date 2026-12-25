@@ -23,6 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use futures_util::{StreamExt, stream::FuturesUnordered};
 use rustls::{ClientConfig, pki_types::ServerName};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf},
@@ -609,19 +610,72 @@ pub(crate) async fn through(
     }
 }
 
-/// Connects to the first of `host`'s addresses that answers.
+/// How long an address has to answer before the next is tried beside it:
+/// what browsers wait (RFC 8305, "Happy Eyeballs").
+const APART: Duration = Duration::from_millis(250);
+
+/// Connects to the first of `host`'s addresses that answers. One that says
+/// nothing holds the rest up for [`APART`] alone: a network whose IPv6 leads
+/// nowhere took 21 s to say so on Windows, longer than the gateway waits to
+/// connect, so it never reached the addresses that worked.
 pub(crate) async fn connect_any(host: &str, port: u16) -> io::Result<TcpStream> {
-    let mut last = io::Error::new(io::ErrorKind::NotFound, format!("no address for {host}"));
-    for ip in resolve(host).await? {
-        match TcpStream::connect(SocketAddr::new(ip, port)).await {
-            Ok(stream) => {
-                let _ = stream.set_nodelay(true);
-                return Ok(stream);
-            }
-            Err(error) => last = error,
+    let addresses = by_turns(resolve(host).await?);
+    let connect = |ip| TcpStream::connect(SocketAddr::new(ip, port));
+    let stream = first_to_answer(addresses, APART, connect)
+        .await
+        .unwrap_or_else(|| {
+            Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("no address for {host}"),
+            ))
+        })?;
+    let _ = stream.set_nodelay(true);
+    Ok(stream)
+}
+
+/// `addresses` with IPv6 and IPv4 in turn, the kind the system put first
+/// still first: a kind that doesn't work holds up the other for one turn.
+fn by_turns(addresses: Vec<IpAddr>) -> Vec<IpAddr> {
+    let six = addresses.first().is_some_and(IpAddr::is_ipv6);
+    let (first, other): (Vec<_>, Vec<_>) =
+        addresses.into_iter().partition(|ip| ip.is_ipv6() == six);
+    let (mut first, mut other) = (first.into_iter(), other.into_iter());
+    let mut turns = Vec::with_capacity(first.len() + other.len());
+    loop {
+        let (one, two) = (first.next(), other.next());
+        if one.is_none() && two.is_none() {
+            return turns;
+        }
+        turns.extend(one.into_iter().chain(two));
+    }
+}
+
+/// What the first of `addresses` to answer gives, the next tried once the
+/// last failed or has been silent for `apart`; the last failure when none
+/// answers, and none for no addresses.
+async fn first_to_answer<T, F: Future<Output = io::Result<T>>>(
+    addresses: Vec<IpAddr>,
+    apart: Duration,
+    connect: impl Fn(IpAddr) -> F,
+) -> Option<io::Result<T>> {
+    let mut waiting = addresses.into_iter();
+    let mut trying = FuturesUnordered::new();
+    trying.push(connect(waiting.next()?));
+    loop {
+        let next = tokio::select! {
+            answer = trying.next() => match answer? {
+                Ok(connected) => return Some(Ok(connected)),
+                Err(error) => match waiting.next() {
+                    None if trying.is_empty() => return Some(Err(error)),
+                    next => next,
+                },
+            },
+            () = tokio::time::sleep(apart), if !waiting.as_slice().is_empty() => waiting.next(),
+        };
+        if let Some(ip) = next {
+            trying.push(connect(ip));
         }
     }
-    Err(last)
 }
 
 /// `host`'s addresses: itself if it's one, this computer for its own name,
@@ -938,6 +992,52 @@ pub(crate) fn percent_decode(part: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The addresses were tried one after the other: a silent one held up
+    /// those that worked until the gateway gave up connecting.
+    #[tokio::test]
+    async fn an_address_that_says_nothing_doesnt_hold_up_the_next() {
+        let [silent, refuses, works] =
+            ["2001:db8::1", "192.0.2.1", "192.0.2.2"].map(|ip| ip.parse::<IpAddr>().unwrap());
+        let connect = |ip: IpAddr| async move {
+            if ip == silent {
+                std::future::pending::<()>().await;
+            }
+            if ip == refuses {
+                return Err(io::Error::from(io::ErrorKind::ConnectionRefused));
+            }
+            Ok(ip)
+        };
+        let soon = Duration::from_millis(10);
+        let try_all = |addresses: Vec<IpAddr>| async move {
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                first_to_answer(addresses, soon, connect),
+            )
+            .await
+            .expect("it doesn't wait for the silent one")
+        };
+        let reached = try_all(vec![silent, refuses, works]).await;
+        assert_eq!(reached.unwrap().unwrap(), works);
+        let failed = try_all(vec![refuses, refuses]).await.unwrap();
+        assert_eq!(failed.unwrap_err().kind(), io::ErrorKind::ConnectionRefused);
+        assert!(try_all(Vec::new()).await.is_none());
+    }
+
+    #[test]
+    fn both_kinds_of_address_are_tried_in_turn() {
+        let ips =
+            |all: &[&str]| -> Vec<IpAddr> { all.iter().map(|ip| ip.parse().unwrap()).collect() };
+        assert_eq!(
+            by_turns(ips(&["2001:db8::1", "2001:db8::2", "192.0.2.1"])),
+            ips(&["2001:db8::1", "192.0.2.1", "2001:db8::2"])
+        );
+        assert_eq!(
+            by_turns(ips(&["192.0.2.1", "192.0.2.2"])),
+            ips(&["192.0.2.1", "192.0.2.2"])
+        );
+        assert!(by_turns(Vec::new()).is_empty());
+    }
 
     #[test]
     fn proxies_backcord_takes() {

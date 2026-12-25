@@ -327,7 +327,7 @@ fn save(name: String, saved: String) -> Task<Message> {
     let folder = backcord_core::chat_export::downloads();
     Task::perform(
         async move {
-            let mut asked = rfd::AsyncFileDialog::new()
+            let mut asked = crate::file_dialog::new()
                 .set_title(tr("Save"))
                 .set_file_name(name);
             if let Some(folder) = folder {

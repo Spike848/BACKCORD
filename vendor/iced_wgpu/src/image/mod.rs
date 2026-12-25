@@ -27,6 +27,37 @@ pub use crate::graphics::Image;
 
 pub type Batch = Vec<Image>;
 
+/// BACKCORD port: all a picture is drawn in, in units: its box turned round
+/// its middle, cut to its clip. Empty when that leaves nothing.
+pub(crate) fn extent(image: &Image) -> Rectangle {
+    let (bounds, clip_bounds, turn) = match image {
+        Image::Raster {
+            image,
+            bounds,
+            clip_bounds,
+        } => (bounds, clip_bounds, f32::from(image.rotation)),
+        Image::Vector {
+            svg,
+            bounds,
+            clip_bounds,
+        } => (bounds, clip_bounds, f32::from(svg.rotation)),
+    };
+    let (sin, cos) = (turn.sin().abs(), turn.cos().abs());
+    let turned = Size::new(
+        bounds.width * cos + bounds.height * sin,
+        bounds.width * sin + bounds.height * cos,
+    );
+    let center = bounds.center();
+    Rectangle {
+        x: center.x - turned.width / 2.0,
+        y: center.y - turned.height / 2.0,
+        width: turned.width,
+        height: turned.height,
+    }
+    .intersection(clip_bounds)
+    .unwrap_or(Rectangle::new(center, Size::ZERO))
+}
+
 #[derive(Debug, Clone)]
 pub struct Pipeline {
     raw: wgpu::RenderPipeline,
@@ -235,10 +266,15 @@ pub struct State {
     prepare_layer: usize,
     nearest_instances: Vec<Instance>,
     linear_instances: Vec<Instance>,
+    /// Where a picture prepared wasn't there to draw yet, in units, while
+    /// there's a canvas that has to know.
+    pub missing: Vec<Rectangle>,
+    /// There is one.
+    watched: bool,
 }
 
 impl State {
-    pub fn new() -> Self {
+    pub fn new(watched: bool) -> Self {
         Self {
             constants: None,
             instances: Gathered::new(
@@ -249,6 +285,8 @@ impl State {
             prepare_layer: 0,
             nearest_instances: Vec::new(),
             linear_instances: Vec::new(),
+            missing: Vec::new(),
+            watched,
         }
     }
 
@@ -273,8 +311,8 @@ impl State {
 
         let mut atlas: Option<Arc<wgpu::BindGroup>> = None;
 
-        for image in images {
-            match &image {
+        for drawn in images {
+            match drawn {
                 #[cfg(feature = "image")]
                 Image::Raster {
                     image,
@@ -317,6 +355,8 @@ impl State {
                                 }
                             },
                         );
+                    } else if self.watched {
+                        self.missing.push(self::extent(drawn));
                     }
                 }
                 #[cfg(not(feature = "image"))]
@@ -364,6 +404,8 @@ impl State {
                             atlas_entry,
                             &mut self.nearest_instances,
                         );
+                    } else if self.watched {
+                        self.missing.push(self::extent(drawn));
                     }
                 }
                 #[cfg(not(feature = "svg"))]

@@ -407,7 +407,8 @@ impl Fx {
     /// [`Fx::go`] with nothing else of the window drawn, once its frame is
     /// due; whether it moved.
     fn alone(&self, going: &mut Going, now: Instant) -> (Step, bool) {
-        if self.every(going.governor.level).is_some()
+        if going.governor.level < STILL
+            && self.every(going.governor.level).is_some()
             && let Some(due) = going.pace.0
             && now < due
         {

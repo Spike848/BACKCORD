@@ -632,7 +632,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let name = format!("{name}-frame-{}.png", index + 1);
             Task::perform(
                 async move {
-                    rfd::AsyncFileDialog::new()
+                    crate::file_dialog::new()
                         .set_title(tr("Save picture"))
                         .set_file_name(name)
                         .save_file()

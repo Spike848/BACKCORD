@@ -469,6 +469,52 @@ fn the_viewer_steps_through_a_messages_images() {
     assert!(app.state.viewer.is_none(), "another room closes it");
 }
 
+/// Fast PFP's download is a file of the cropper's, which reading removes,
+/// and an editor opened while it's on its way doesn't lose it.
+#[test]
+fn a_messages_picture_for_the_profile_is_kept_until_read_and_no_longer() {
+    let mut app = connected();
+    app.state.discord_user = Some("1".into());
+    app.apply(Event::Timeline {
+        room: "dm".into(),
+        messages: timeline(vec![ChatMessage {
+            id: "m".into(),
+            item: "e:m".into(),
+            attachments: vec![chat::Attachment {
+                name: "cat.png".into(),
+                image: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }]),
+    });
+    let effects = app.dispatch(Action::SetPictureFrom {
+        item: "e:m".into(),
+        index: 0,
+        kind: chat::ProfilePicture::Avatar,
+    });
+    let [Effect::Backend(Command::SaveAttachment { room, path, .. })] = effects.as_slice() else {
+        panic!("{} effects", effects.len());
+    };
+    assert!(chat::is_cut(path), "{path:?}");
+    let own = || Event::OwnProfile {
+        server: None,
+        result: Ok(Default::default()),
+    };
+    app.edit_profile();
+    app.apply(own());
+    app.apply(Event::Saved {
+        room: room.clone(),
+        name: path.file_name().unwrap().to_string_lossy().into_owned(),
+        result: Ok(()),
+    });
+    assert!(app.apply(own()).iter().any(|effect| matches!(
+        effect,
+        Effect::Backend(Command::Discord(DiscordCommand::ProfilePicture { path: read, .. }))
+            if read == path
+    )));
+}
+
 #[test]
 fn a_picture_with_an_address_is_copied_to_the_clipboard() {
     let mut app = connected();

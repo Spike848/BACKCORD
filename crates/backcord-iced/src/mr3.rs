@@ -112,6 +112,7 @@ fn idle(app: &mut App, change: impl FnOnce(&mut Progress, u64) -> Option<String>
     let root = app.client.root().to_owned();
     let progress = app.mr3.idle.get_or_insert_with(|| Progress::read(&root));
     let now = backcord_core::clock::now_ms();
+    progress.settle(now);
     let said = change(progress, now);
     progress.keep(&root);
     if let Some(said) = said {
@@ -187,7 +188,15 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             progress.add_log(now);
             None
         }),
-        Event::Tick => Task::none(),
+        Event::Tick => {
+            let now = backcord_core::clock::now_ms();
+            if let Some(progress) = &mut app.mr3.idle
+                && progress.settle(now)
+            {
+                progress.keep(app.client.root());
+            }
+            Task::none()
+        }
         Event::Play(act) => mr3_play::update(app, act),
         Event::Buddy { user, room } => {
             let windows = plugins::text_of(&app.layout.prefs, plugins::MSN_WINDOWS) != "off";

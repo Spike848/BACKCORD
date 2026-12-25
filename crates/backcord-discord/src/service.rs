@@ -1808,9 +1808,8 @@ pub struct Discord {
     listed_threads: Arc<Mutex<HashMap<String, Value>>>,
     /// New DMs started lately, which Discord limits; see [`Self::dm_with`].
     new_dms: Arc<Mutex<limits::Window>>,
-    /// The addresses of the icons of applications activities showed, by
-    /// id; none for one without an icon.
-    application_icons: Arc<Mutex<HashMap<String, Option<String>>>>,
+    /// The addresses of the icons of applications activities showed.
+    application_icons: Arc<crate::application_icons::ApplicationIcons>,
     /// Requests held back for two-factor authentication, waiting for the
     /// person; see [`Self::stepping_up`].
     mfa: Arc<mfa::Prompts>,
@@ -4731,6 +4730,7 @@ impl Discord {
         if cache::profile_frames_are_fresh(kept.fetched) && effects_kept {
             return;
         }
+        tokio::time::sleep(frames_wait(kept.fetched, effects_kept)).await;
         let answer = match self.api.collectibles_categories().await {
             Ok(answer) => answer,
             Err(error) => {
@@ -7881,26 +7881,12 @@ impl Discord {
 
     /// The address of an application's icon, asked of Discord once.
     async fn application_icon(&self, application: &str) -> Result<Option<String>> {
-        let lock = || {
-            self.application_icons
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-        };
-        if let Some(known) = lock().get(application) {
-            return Ok(known.clone());
-        }
-        let found = self.api.public_applications(&[application]).await?;
-        let found = found
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|found| found["id"] == application);
-        if let Some(found) = found {
-            activity::learn_application(found);
-        }
-        let icon = found.and_then(activity::icon_url);
-        lock().insert(application.to_owned(), icon.clone());
-        Ok(icon)
+        self.application_icons
+            .find(application, |ids| async move {
+                let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+                self.api.public_applications(&ids).await
+            })
+            .await
     }
 
     /// Downloads a file from Discord's CDN into `file` as it arrives,
@@ -8817,6 +8803,18 @@ async fn follow_spotify(
     }
 }
 
+/// How long after a start the shop's catalog, some 3 MB, is asked for its
+/// frames and effects, when those kept came at `fetched`: they show
+/// meanwhile, and the channel being opened needn't share the connection with
+/// it. At once when nothing's kept.
+fn frames_wait(fetched: u64, effects_kept: bool) -> Duration {
+    if fetched > 0 && effects_kept {
+        Duration::from_secs(10)
+    } else {
+        Duration::ZERO
+    }
+}
+
 /// A message to `channel` that Discord didn't take, for DevTools.
 fn message_failed(channel: &str, error: &anyhow::Error) {
     crate::devtools::event(
@@ -8833,6 +8831,14 @@ fn message_failed(channel: &str, error: &anyhow::Error) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The day's catalog came down as the first channel loaded.
+    #[test]
+    fn kept_frames_let_the_first_channel_load_before_the_catalog() {
+        assert!(frames_wait(1, true) >= Duration::from_secs(5));
+        assert_eq!(frames_wait(0, true), Duration::ZERO, "none to show");
+        assert_eq!(frames_wait(1, false), Duration::ZERO, "no effects kept");
+    }
 
     /// A captcha closed before buying never let the purchase go: it isn't
     /// one to check on before trying again, as a lost answer is.

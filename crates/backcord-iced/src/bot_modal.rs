@@ -91,7 +91,7 @@ impl Shown {
                 let form = form.id.clone();
                 return Task::perform(
                     async {
-                        rfd::AsyncFileDialog::new()
+                        crate::file_dialog::new()
                             .set_title(backcord_iced_kit::i18n::tr("Choose files"))
                             .pick_files()
                             .await

@@ -632,7 +632,7 @@ fn export(page: &Page) -> Task<Message> {
     );
     Task::perform(
         async move {
-            let file = rfd::AsyncFileDialog::new()
+            let file = crate::file_dialog::new()
                 .set_title(tr("Export filtered logs"))
                 .set_file_name(&name)
                 .add_filter("JSON", &["json"])

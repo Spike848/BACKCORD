@@ -51,6 +51,151 @@ fn navigate_to_current_call_shows_the_call() {
     assert_eq!(app.client.state().selected.as_deref(), Some(room.as_str()));
 }
 
+/// The voice commands the core sent since last asked, by name.
+fn told_the_call(app: &mut App) -> Vec<&'static str> {
+    use backcord_core::chat::Command as Sent;
+    std::mem::take(&mut app.client.sent)
+        .into_iter()
+        .filter_map(|command| match command {
+            Sent::Voice(voice::Command::Join(_)) => Some("join"),
+            Sent::Voice(voice::Command::Mute(true)) => Some("mute"),
+            Sent::Voice(voice::Command::Mute(false)) => Some("unmute"),
+            Sent::Voice(voice::Command::Deafen(true)) => Some("deafen"),
+            Sent::Voice(voice::Command::Deafen(false)) => Some("undeafen"),
+            Sent::Voice(voice::Command::DeafenUnmuted) => Some("deafen unmuted"),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Lounge in a Discord server this account ("1") may join.
+fn lounge_to_join() -> (App, tempfile::TempDir) {
+    use backcord_core::backcord_discord::ready::permission;
+    super::server::discord_server(permission::CONNECT | permission::SPEAK, |_, _| {})
+}
+
+/// The call in Lounge as the voice thread says it is: muted, deafened, and
+/// whether undeafening unmutes.
+fn lounge_says(app: &mut App, muted: bool, deafened: bool, unmutes: bool) {
+    change(app, |state| {
+        state.voice.phase = voice::Phase::Connected;
+        state.voice.room = Some("discord:10:14".into());
+        state.voice.muted = muted;
+        state.voice.deafened = deafened;
+        state.voice.unmute_on_undeafen = unmutes;
+    });
+}
+
+/// What the file holds after a call in Lounge left open, its last word
+/// `says`: BACKCORD is killed, nothing put away.
+fn killed_in_lounge(says: (bool, bool, bool)) -> crate::layout::Layout {
+    let (mut app, folder) = lounge_to_join();
+    // Joined muted, as every join is, then as the person has it.
+    lounge_says(&mut app, true, false, false);
+    lounge_says(&mut app, false, false, false);
+    lounge_says(&mut app, says.0, says.1, says.2);
+    crate::layout::flush(folder.path());
+    crate::layout::Layout::read(folder.path())
+}
+
+/// Rejoin Voice joins again as the person was, by what the file kept: muted,
+/// the call is never told to open the microphone, which nothing else does;
+/// deafened, it's deafened; from a file that doesn't say, it's muted.
+#[test]
+fn a_restart_joins_again_muted_and_deafened_as_it_was() {
+    for (says, silenced, told) in [
+        (Some((true, false, false)), (true, false), vec![]),
+        (Some((true, true, false)), (true, true), vec!["deafen"]),
+        (
+            Some((true, true, true)),
+            (true, true),
+            vec!["deafen unmuted"],
+        ),
+        (Some((false, false, false)), (false, false), vec!["unmute"]),
+        // An older version's file.
+        (None, (true, false), vec![]),
+    ] {
+        let mut kept = killed_in_lounge(says.unwrap_or((false, false, false)));
+        assert!(kept.last_voice.is_some());
+        if says.is_none() {
+            kept.hushed.clear();
+        }
+        let (mut app, _folder) = lounge_to_join();
+        app.layout.hushed = kept.hushed;
+        if says.is_some() {
+            assert_eq!(crate::account::silenced(&app), silenced, "before any call");
+        }
+        app.client.sent.clear();
+        app.layout.last_voice = kept.last_voice;
+        let _ = app.sync();
+        assert_eq!(told_the_call(&mut app), ["join"], "{says:?}");
+        assert_eq!(crate::account::silenced(&app), silenced, "as it connects");
+        lounge_says(&mut app, true, false, false);
+        assert_eq!(told_the_call(&mut app), told, "{says:?}");
+    }
+}
+
+/// Muted in a call, the next one starts muted too, whoever starts it, until
+/// the account's microphone is turned on; another account's isn't muted by
+/// it, nor is its own mute undone by the other.
+#[test]
+fn a_mute_outlives_its_call_and_is_its_accounts_own() {
+    let (mut app, _folder) = lounge_to_join();
+    lounge_says(&mut app, true, false, false);
+    lounge_says(&mut app, false, false, false);
+    lounge_says(&mut app, true, false, false);
+    // Over, the call says muted and hearing whatever it was.
+    change(&mut app, |state| state.voice = voice::State::default());
+    assert_eq!(crate::account::silenced(&app), (true, false));
+    app.client.sent.clear();
+    lounge_says(&mut app, true, false, false);
+    assert!(told_the_call(&mut app).is_empty(), "no microphone");
+    change(&mut app, |state| state.voice = voice::State::default());
+
+    app.client.app.state.discord_user = Some("2".into());
+    assert_eq!(crate::account::silenced(&app), (false, false));
+    crate::call::toggle_on_join(&mut app, false);
+    crate::call::toggle_on_join(&mut app, false);
+    assert_eq!(crate::account::silenced(&app), (false, false));
+    app.client.app.state.discord_user = Some("1".into());
+    assert_eq!(crate::account::silenced(&app), (true, false), "its own");
+    crate::call::toggle_on_join(&mut app, false);
+    assert_eq!(crate::account::silenced(&app), (false, false));
+}
+
+/// Whatever restarts BACKCORD says so when that ends a call, as the updater
+/// does: Safe Mode's button, its banner's and the command palette's.
+#[test]
+fn what_restarts_says_it_leaves_the_call() {
+    use crate::settings::{Event as Settings, Section};
+    let offers = |app: &App, name: &str| {
+        crate::palette::commands(app)
+            .iter()
+            .any(|command| command.found.name == name)
+    };
+    let (mut app, _folder, _) = in_call();
+    assert!(offers(&app, "Leave the call and restart"));
+    assert!(!offers(&app, "Restart BACKCORD"));
+    app.shell.frame.height = 2400.0;
+    crate::window_bar::fit_window(&mut app);
+    let _ = app.update(crate::app::Message::Settings(Settings::Open(
+        Section::Extras,
+    )));
+    assert!(shows(&app, "Leave the call and restart in Safe Mode"));
+    assert!(
+        shows(&app, "Find the culprit"),
+        "which restarts nothing yet"
+    );
+    let _ = app.update(crate::app::Message::Settings(Settings::Close));
+    app.sysplus.safe = true;
+    assert!(shows(&app, "Leave the call and exit Safe Mode"));
+    assert!(shows(&app, "Leave the call and find the culprit"));
+    let _ = crate::call::update(&mut app, Event::Leave);
+    let _ = app.sync();
+    assert!(shows(&app, "Exit Safe Mode"));
+    assert!(offers(&app, "Restart BACKCORD"));
+}
+
 /// The voice and video keybinds act on the call this account is in, as
 /// Discord's: the camera, the soundboard (held, or pressed again), the
 /// voice channel's chat, Go Live's window and leaving; out of a call they
@@ -2450,7 +2595,12 @@ fn a_stages_audience_searches_counts_hands_and_welcomes() {
     assert!(shows(&app, "Bob") && !shows(&app, "Carol"));
     let _ = update(&mut app, StageEvent::Search("zed".into()));
     assert!(shows(&app, "No audience members matching \"zed\""));
-    let _ = update(&mut app, StageEvent::Search(String::new()));
+    // Another stage starts without it.
+    super::change(&mut app, |state| {
+        state.voice.room = Some("discord:10:15".into());
+    });
+    assert_eq!(app.call.audience_search, "");
+    super::change(&mut app, |state| state.voice.room = Some(room.into()));
 
     let _ = update(&mut app, StageEvent::InviteFriends);
     let _ = app.sync();
@@ -3812,6 +3962,25 @@ fn a_watched_streams_tile_says_how_it_comes() {
     assert!(!shows(&app, "1280×720 · 30 FPS · H264"));
     let _ = crate::call::update(&mut app, Event::Point(place, true));
     assert!(shows(&app, "1280×720 · 30 FPS · H264"));
+    // Their next stream starts at 720 lines: that's all it ever was.
+    let _ = crate::call::update(&mut app, Event::Point(place, false));
+    let again = app.client.state().voice.watching[0].clone();
+    change(&mut app, |state| state.voice.watching.clear());
+    change(&mut app, |state| state.voice.watching.push(again));
+    let _ = crate::call::update(&mut app, Event::Second);
+    assert!(!shows(&app, "Reduced quality"));
+}
+
+/// The tile under the pointer goes with whoever it was, and never says the
+/// pointer left it: the call's details aren't read for it any longer.
+#[test]
+fn a_tile_gone_from_under_the_pointer_is_let_go() {
+    let (mut app, _folder, _) = in_call();
+    let (slots, ..) = crate::call::stage::stage(&app);
+    let _ = crate::call::update(&mut app, Event::Point(slots.len(), true));
+    assert!(app.call.pointed.is_some());
+    let _ = app.sync();
+    assert_eq!(app.call.pointed, None);
 }
 
 /// This account's live screen says when the network's estimate holds it

@@ -52,7 +52,8 @@ pub fn counts() -> bool {
 /// How many written messages came in a channel after the last one read,
 /// as the gateway brought them while counting was on. Discord doesn't say
 /// how many a channel's unread messages are, only up to where it was read,
-/// so a channel already unread before the first counted has `more`.
+/// so a channel already unread before the first counted has `more`, and so
+/// has one with messages Discord told of without sending them.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
@@ -135,6 +136,14 @@ impl Unreads {
     /// `channel_updates`. Whole ones replace what was kept.
     pub fn from_ready_with(ready: &Value, kept: Option<Self>) -> Self {
         let mut unreads = kept.unwrap_or_default();
+        // Where the channels with a tally were read to, which the tally is
+        // since.
+        let tallied: Vec<(String, u64)> = unreads
+            .counts
+            .keys()
+            .chain(unreads.pinged.keys())
+            .map(|channel| (channel.clone(), unreads.read_to(channel)))
+            .collect();
         if ready["read_state"]["partial"] != true {
             unreads.reads.clear();
             unreads.in_servers = Some(HashSet::new());
@@ -173,15 +182,33 @@ impl Unreads {
         for settings in entries(&ready["user_guild_settings"]) {
             unreads.learn_settings(settings);
         }
+        // Read elsewhere, or marked unread, while disconnected.
+        for (channel, was) in tallied {
+            if unreads.read_to(&channel) != was {
+                unreads.counts.remove(&channel);
+                unreads.pinged.remove(&channel);
+            }
+        }
         unreads
     }
 
-    /// A channel object's newest message.
+    /// Where a channel's own read state says it was read to; 0 without one.
+    fn read_to(&self, channel: &str) -> u64 {
+        self.reads.get(channel).map_or(0, |read| read.last)
+    }
+
+    /// A channel object's newest message. One past those that came leaves
+    /// messages uncounted.
     pub fn learn_channel(&mut self, channel: &Value) {
         if let (Some(id), Some(last)) = (
             channel["id"].as_str(),
             snowflake(&channel["last_message_id"]),
         ) {
+            if last > self.last_message(id)
+                && let Some(count) = self.counts.get_mut(id)
+            {
+                count.more = true;
+            }
             self.newer(id, last);
         }
     }
@@ -693,6 +720,13 @@ impl Unreads {
         self.counts.remove(channel);
     }
 
+    /// The last message read of a channel and the mentions after it, where
+    /// there's a read state of it.
+    pub fn read_mark(&self, channel: &str) -> Option<(u64, u64)> {
+        let read = self.reads.get(channel)?;
+        Some((read.last, read.mentions))
+    }
+
     /// Whether the notification settings keep @everyone and @here, and role
     /// mentions, from calling on this account in a server.
     pub fn suppressed(&self, guild: &str) -> (bool, bool) {
@@ -1067,6 +1101,45 @@ mod tests {
                 more: true
             }
         );
+        set_counts(false);
+    }
+
+    /// A count stayed exact though Discord told of messages it didn't send,
+    /// and went on after a reconnect from messages read elsewhere meanwhile.
+    #[test]
+    fn a_count_follows_what_was_missed_and_read_elsewhere() {
+        let mut unreads = read_general();
+        let roles = HashMap::new();
+        let send = |unreads: &mut Unreads, id: &str| {
+            let message = json!({"id": id, "channel_id": "11", "guild_id": "10", "type": 0,
+                "author": {"id": "2"}});
+            unreads.apply(&Event::MessageCreate, &message, "1", &roles);
+        };
+        let count = |messages, more| Count { messages, more };
+        set_counts(true);
+        send(&mut unreads, "600");
+        send(&mut unreads, "601");
+        let told = |last: &str| json!({"guild_id": "10", "updated_channels": [{"id": "11", "last_message_id": last}]});
+        unreads.apply(&Event::PassiveUpdateV2, &told("601"), "1", &roles);
+        assert_eq!(unreads.count("11"), count(2, false), "none missed");
+        unreads.apply(&Event::PassiveUpdateV2, &told("605"), "1", &roles);
+        assert_eq!(unreads.count("11"), count(2, true));
+        unreads.pinged.insert("11".into(), 1);
+        // A new session with the channel read no further: they go on.
+        let ready = |read: &str| {
+            json!({"read_state": {"partial": true, "entries": [
+                {"id": "11", "last_message_id": read, "mention_count": 0},
+            ]}, "user_guild_settings": {"partial": true}})
+        };
+        let same = Unreads::from_ready_with(&ready("500"), Some(unreads.clone()));
+        assert_eq!(same.count("11"), count(2, true));
+        assert_eq!(same.pinged.get("11"), Some(&1));
+        // Read on another device meanwhile, the next message is the first.
+        let mut read = Unreads::from_ready_with(&ready("605"), Some(unreads));
+        assert_eq!(read.count("11"), Count::default());
+        assert!(read.pinged.is_empty());
+        send(&mut read, "606");
+        assert_eq!(read.count("11"), count(1, false));
         set_counts(false);
     }
 

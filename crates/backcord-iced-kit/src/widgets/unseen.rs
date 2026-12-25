@@ -97,11 +97,17 @@ mod tests {
     };
 
     use super::*;
-    use crate::{testing::Message, widgets::flames};
+    use crate::{
+        testing::Message,
+        widgets::{flames, live::set_game_mode, motion::set_reduce_motion},
+    };
 
     /// What a window of `view` asks for at each of `events`, one after
     /// another.
     fn asks(view: Element<'_, Message>, events: &[iced::Event]) -> Vec<RedrawRequest> {
+        // This test's own, whatever those beside it switch on.
+        set_game_mode(false);
+        set_reduce_motion(false);
         crate::testing::install_fonts();
         let mut renderer = iced_test::futures::futures::executor::block_on(iced::Renderer::new(
             Font::DEFAULT,

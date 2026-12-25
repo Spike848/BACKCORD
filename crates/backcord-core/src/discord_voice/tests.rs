@@ -361,9 +361,17 @@ async fn a_call_that_cant_connect_says_why() {
             .await
             .contains("ignored")
     );
-    let (_commands, mut received) = mpsc::unbounded_channel();
-    let (snapshots, _states) = watch::channel(State::default());
+    let (commands, mut received) = mpsc::unbounded_channel();
+    let (snapshots, states) = watch::channel(State::default());
     let mut state = State::default();
+    // Chosen while it connects, which left it out: the next stream went at
+    // the quality before.
+    let chosen = StreamQuality {
+        fps: 15,
+        ..state.quality
+    };
+    assert_ne!(chosen, state.quality);
+    commands.send(Command::StreamQuality(chosen)).unwrap();
     let result = tokio::time::timeout(
         Duration::from_secs(20),
         call(
@@ -386,6 +394,8 @@ async fn a_call_that_cant_connect_says_why() {
         ),
         "{error}"
     );
+    assert_eq!(state.quality, chosen);
+    assert_eq!(states.borrow().quality, chosen, "the menu shows it at once");
 }
 
 /// Discord's client keeps the user's own mute apart from deafening:
@@ -554,4 +564,64 @@ async fn a_call_someone_disconnects_ends_with_an_error() {
         "You were disconnected from the voice channel."
     );
     assert_eq!(states.borrow().phase, Phase::Leaving);
+}
+
+/// A voice server that gives the session up (4006) while Discord still
+/// counts this account in the call: the call asks for a server again and goes
+/// on, where it ended.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs testing/fake_discord.ts and BACKCORD_DISCORD_TEST_SERVER"]
+async fn a_call_its_voice_server_gives_up_goes_on() {
+    assert!(
+        backcord_discord::client::test_server().is_some(),
+        "set BACKCORD_DISCORD_TEST_SERVER to the fake Discord"
+    );
+    let _alone = CALLS.lock().await;
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let discord = Discord::start(backcord_discord::token::load().unwrap()).unwrap();
+    let mut online = discord.snapshots();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        online.wait_for(|snapshot| snapshot.status == Status::Online),
+    )
+    .await
+    .expect("the fake Discord answers")
+    .unwrap();
+    let (commands, mut received) = mpsc::unbounded_channel();
+    let (snapshots, mut states) = watch::channel(State::default());
+    let mut state = State::default();
+    let call = call(
+        &discord,
+        "1400000000000000100",
+        "1400000000000000103",
+        &mut state,
+        &mut received,
+        &snapshots,
+        None,
+    );
+    let steps = async {
+        for (wait, phase) in [
+            (20, Phase::Connected),
+            (20, Phase::Reconnecting),
+            (60, Phase::Connected),
+        ] {
+            if phase == Phase::Reconnecting {
+                control("/_control/voice-drop?code=4006").await;
+            }
+            tokio::time::timeout(
+                Duration::from_secs(wait),
+                states.wait_for(|state| state.phase == phase),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("the call never got to {phase:?}"))
+            .unwrap();
+        }
+        commands.send(Command::Leave).unwrap();
+    };
+    tokio::pin!(call);
+    tokio::select! {
+        ended = &mut call => panic!("the call ended: {ended:?}"),
+        () = steps => {}
+    }
+    call.await.unwrap();
 }

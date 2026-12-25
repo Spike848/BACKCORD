@@ -76,7 +76,11 @@ session (a resume replays what was missed) or BACKCORD falls behind on
 events. Otherwise it loads the latest page in the background and fits it
 in: messages kept within the page's
 span that it lacks were deleted meanwhile, and when a full page starts after
-everything kept, more came than a page holds, so only the page stays. The UI
+the newest message known when live events stopped, more came than a page
+holds, so what's older goes, even with live messages come since; those don't
+go to disk until the page does. Scrolled up in the open channel, the older
+messages stay as a window instead, as a jump's, and what was missed loads
+below them. The UI
 keeps the same 40 channels' last timeline and member list (the newest 200
 messages of the eight closed last, 100 of the others), so going back shows
 them before the chat side answers, without "Loading messages...". Channels also
@@ -86,7 +90,11 @@ same way. While BACKCORD is still connecting, at the start or after switching
 account, the open channel's newest page is asked for at once (`Load::Early`),
 so new messages show without waiting for READY; a failure then says nothing,
 and the latest page is asked for again once online, as live events only
-follow from there.
+follow from there. A latest page that fails is asked for again by itself while
+the channel is open and online, after 1 s, then twice as long each time up to
+a minute, and never sooner than Discord asks. The error shows at the third
+failure, or at once when Discord asks for more than 10 s; a lasting refusal,
+such as a channel it won't show, shows at once and isn't asked again.
 
 All channels share one cache for decoded preview pixels, with least
 recently used eviction: 8 MiB, and on a display sharper than one to one twice
@@ -167,8 +175,9 @@ Reads within that second go together: one channel as its own
 acknowledgement (sent once more after 2 s when the network failed), several, as when a server is marked read from its menu, in
 one `POST /read-states/ack-bulk` of up to 100 channels, as the official
 client does. More than 100 go as batches one after another, 300 ms apart,
-each sent again after 2, 4, 6 and 8 s when Discord turns it down, and a
-group waits for the one before it.
+each sent again after 2, 4, 6 and 8 s when Discord turns it down, without the
+channels read or marked unread since, and a group waits for the one before
+it.
 Before it does, BACKCORD notes the channel's last read message, from READY's read
 state or the last acknowledgement since, and the "New" divider goes above the
 first message after it from someone else. Snowflakes order messages, so the
@@ -554,7 +563,9 @@ BACKCORD is back, rather than showing an error.
   the next ones come at a new size; paused, the one showing is redrawn,
   which moving back to it would hold up while playing. MP4, MOV, M4V, WebM
   and MKV play, with H264, VP8, VP9 or AV1 pictures in 4:2:0, 4:2:2 or 4:4:4 at
-  8 or 10 bits, or 4:2:0 at 12, and AAC, Opus, MP3, Vorbis or FLAC sound;
+  8 or 10 bits, or 4:2:0 at 12, and AAC, Opus, MP3, Vorbis or FLAC sound
+  (of 1 to 768 kHz, as any sound file: one that claims less would take
+  gigabytes resampled);
   HEVC (H.265), which iPhones record, plays at 8 or 10 bits where BACKCORD
   builds FFmpeg's HEVC decoder for Go Live (`vendor/ffmpeg-src`, Linux and
   Windows on x86-64): libwebrtc's FFmpeg reads the file and `native/hevc.c`
@@ -713,7 +724,8 @@ BACKCORD is back, rather than showing an error.
   other is as BACKCORD closes, so none goes twice by itself, unless the file
   can't be written. Switching accounts leaves them to the account they're
   from. Of a message with files, the files' paths, sizes and times are kept,
-  not copies: one changed or gone by then has it show as not sent. Of several BACKCORDs on one
+  not copies: one changed or gone by then has it show as not sent. A pasted
+  picture among them stays in its temporary folder (`waiting::waits_in`). Of several BACKCORDs on one
   folder, such as chat windows, the one holding `discord-waiting.lock` keeps
   and sends them; the others' wait in memory.
 - Markdown shows as Discord's client shows it. Bold, italics, underline,
@@ -1517,10 +1529,12 @@ counts DM mentions everywhere. Discord sends back
 state as any acknowledgement does. BACKCORD sets it at once, drops a read of
 the channel still waiting to go, or in a bulk batch not yet sent or being
 sent again, so an older read can't mark it read after, and puts the "New" divider above the
-message. With "Mark messages read on Discord" off it stays in BACKCORD, as
-reads do. The channel then isn't read again while it shows, even with its
-newest message in view, until another channel or thread opens, as in
-Discord's client.
+message. Lost with the network, it goes once more after 2 s, and again once
+connected or resumed (`UnsentReads` holds it as it does reads), when the
+channel is unread here again over what READY says. With "Mark messages read
+on Discord" off it stays in BACKCORD, as reads do. The channel then isn't
+read again while it shows, even with its newest message in view, until
+another channel or thread opens, as in Discord's client.
 
 Discord's client also marks a thread it isn't in, or an archived one, after
 joining it or opening it again; BACKCORD offers Mark Unread only in threads
@@ -1534,8 +1548,10 @@ messages are unread there. With Unread Count Badge on
 (`unread::set_counts`), `Unreads` counts each written message from
 someone else that MESSAGE_CREATE brings after the read state
 (`unread::Count`, never saved): `more` when the channel was already
-unread before the first counted. Sending there, MESSAGE_ACK and reading it
-clear the count; the server's marks carry it while the channel is unread.
+unread before the first counted, or Discord told of a newer message without
+sending it (PASSIVE_UPDATE, a new READY). Sending there, MESSAGE_ACK and
+reading it clear the count, and so does a new READY with the channel read
+elsewhere; the server's marks carry it while the channel is unread.
 
 Message Peek (`peek::set_on`) keeps the latest message of every DM as a
 message request's is kept (`Tracker::preview`, cut to 120 characters,
@@ -1543,7 +1559,9 @@ message request's is kept (`Tracker::preview`, cut to 120 characters,
 MESSAGE_UPDATE, and for the 15 latest DMs whose message isn't known,
 `GET /channels/{id}/messages?limit=1` once each, one after another
 (`Tracker::peeks_wanted`, sent through the requests' supplemental data's
-path). MESSAGE_DELETE of the one kept asks again.
+path). MESSAGE_DELETE of the one kept asks again at once. An older message
+edited is never taken for the latest (`Tracker::preview_edited`), and Message
+Peek turned off and on again asks again.
 
 ### Message link cards
 

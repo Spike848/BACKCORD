@@ -214,7 +214,7 @@ impl App {
                 let name = crate::image_viewer::suggested_name(&file_name(&url));
                 Task::perform(
                     async move {
-                        rfd::AsyncFileDialog::new()
+                        crate::file_dialog::new()
                             .set_title(backcord_iced_kit::i18n::tr("Save picture"))
                             .set_file_name(name)
                             .save_file()

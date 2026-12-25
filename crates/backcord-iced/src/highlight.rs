@@ -695,11 +695,16 @@ fn scan(grammar: &Grammar, code: &str) -> Vec<(Range<usize>, Tint)> {
     marked
 }
 
+/// How far an attribute's closing bracket is looked for: a file of nothing
+/// but `#[` lines would be read to its end for each.
+const LONGEST_ATTRIBUTE: usize = 1024;
+
 /// Where the attribute that starts at `at` in `code` ends: past the
 /// bracket that closes its first, brackets in it and strings passed over;
-/// its line's end when none does.
+/// its line's end when none does within [`LONGEST_ATTRIBUTE`].
 fn attribute_end(code: &str, at: usize) -> usize {
     let bytes = code.as_bytes();
+    let bytes = &bytes[..bytes.len().min(at + LONGEST_ATTRIBUTE)];
     let mut depth = 0_usize;
     let mut index = at;
     while index < bytes.len() {
@@ -895,6 +900,19 @@ mod tests {
             tinted("cpp", "#include <x>\nint a;"),
             [("#include <x>", Tint::Meta), ("int", Tint::Keyword)]
         );
+    }
+
+    /// Somebody's file of attributes left open doesn't hold the window up:
+    /// each is looked through so far, then ends with its line.
+    #[test]
+    fn an_attribute_left_open_ends_with_its_line() {
+        let far = format!("#[\n{}] fn", " ".repeat(LONGEST_ATTRIBUTE));
+        assert_eq!(
+            tinted("rust", &far),
+            [("#[", Tint::Meta), ("fn", Tint::Keyword)]
+        );
+        let open = "#[\n".repeat(1000);
+        assert_eq!(tinted("rust", &open).len(), 1000);
     }
 
     #[test]

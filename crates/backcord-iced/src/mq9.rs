@@ -253,7 +253,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         ),
         Event::PickModFile => Task::perform(
             async {
-                let file = rfd::AsyncFileDialog::new()
+                let file = crate::file_dialog::new()
                     .set_title(tr("Another mod's settings or theme"))
                     .add_filter("JSON, CSS", &["json", "css"])
                     .pick_file()

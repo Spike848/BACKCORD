@@ -1009,32 +1009,26 @@ pub(crate) async fn call(
                     discord.leave(guild);
                     return Ok(());
                 }
-                // Used once the call connects.
-                Some(Command::Microphone(id)) => {
-                    state.microphone = Some(id.clone());
-                    Chosen::change(remembered, |kept| kept.microphone = Some(id));
+                Some(Command::Devices) => {
+                    let _ = devices(state);
+                    snapshots.send_replace(state.clone());
                 }
-                Some(Command::Speaker(id)) => {
-                    state.speaker = Some(id.clone());
-                    Chosen::change(remembered, |kept| kept.speaker = Some(id));
-                    speakers_opening = open_discord_speakers(state, &played);
-                }
-                Some(Command::Camera(id)) => {
-                    state.camera = Some(id.clone());
-                    Chosen::change(remembered, |kept| kept.camera = Some(id));
-                }
-                Some(Command::CameraQuality(quality)) => {
-                    state.camera_quality = quality;
-                    Chosen::change(remembered, |kept| kept.camera_quality = quality);
-                }
-                Some(Command::Devices) => { let _ = devices(state); }
                 // As the call then starts.
                 Some(command @ (Command::Mute(_) | Command::Deafen(_) | Command::DeafenUnmuted)) => {
                     silence_joining(state, &command);
                     hearing.set_deafened(state.deafened);
                     snapshots.send_replace(state.clone());
                 }
-                _ => {}
+                // A device or a quality is used once the call connects,
+                // which the speakers open for already.
+                Some(command) => {
+                    let speaker = matches!(command, Command::Speaker(_));
+                    Chosen::choose(remembered, state, command);
+                    if speaker {
+                        speakers_opening = open_discord_speakers(state, &played);
+                    }
+                    snapshots.send_replace(state.clone());
+                }
             },
             () = &mut deadline => {
                 tracing::warn!(kind = kind(guild), "Discord voice took too long to connect");
@@ -1268,6 +1262,8 @@ pub(crate) async fn call(
         let mut following: Following = None;
         let lost = tokio::time::sleep(MOVE_GRACE);
         tokio::pin!(lost);
+        // When the call last asked for a voice server because it had none.
+        let mut asked_again: Option<tokio::time::Instant> = None;
         // The gateway's connection dropped: the call ends once `gateway_lost`
         // comes, unless the gateway is back meanwhile.
         let mut gateway_away = false;
@@ -2475,7 +2471,24 @@ pub(crate) async fn call(
                     }
                 }
                 () = &mut lost, if dropped && following.is_none() && !gateway_away => {
-                    bail!("Discord voice disconnected. Join again to reconnect.");
+                    // Discord still counts this account in the call, so its
+                    // voice server gave the session up (4006), or the network
+                    // was away: the call asks for a server again, as Discord's
+                    // client does. Once in a while only, and not after being
+                    // disconnected, which takes the account out of the call.
+                    let lately = asked_again.is_some_and(|at| at.elapsed() < ASK_AGAIN);
+                    if was_moved || lately || !in_call(&discord_states.borrow(), &channel, &me) {
+                        bail!("Discord voice disconnected. Join again to reconnect.");
+                    }
+                    tracing::info!("the voice connection is lost; asking for the call again");
+                    asked_again = Some(tokio::time::Instant::now());
+                    following = Some(Box::pin(follow_channel(
+                        call.mover(),
+                        discord.clone(),
+                        guild.to_owned(),
+                        channel.clone(),
+                        None,
+                    )));
                 }
                 () = &mut gateway_lost, if gateway_away => bail!(GATEWAY_LOST),
                 changed = discord_states.changed() => {
@@ -2545,6 +2558,10 @@ const NO_SPEAKERS: &str =
     "BACKCORD can't open any speakers, so you can't hear the call yet. It keeps trying.";
 const SPEAKERS_NOT_SWITCHED: &str =
     "Could not switch speakers. Refresh devices and choose another.";
+
+/// How long after a call that lost its voice server asked for one the next
+/// loss ends it, rather than asking again.
+const ASK_AGAIN: Duration = Duration::from_secs(60);
 
 /// How long connecting to the voice server a call moved to may take.
 const MOVE_TIMEOUT: Duration = Duration::from_secs(15);

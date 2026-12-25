@@ -2498,7 +2498,7 @@ fn save_ics(cx: &Cx<'_>, event: &str) -> Task<Message> {
         })
         .collect();
     Task::future(async move {
-        let picked = rfd::AsyncFileDialog::new()
+        let picked = crate::file_dialog::new()
             .set_title(tr("Download ICS file"))
             .set_file_name(backcord_core::saved_files::safe_name(
                 &format!("{name}.ics"),
@@ -2521,7 +2521,7 @@ fn pick_picture(
 ) -> Task<Message> {
     Task::perform(
         async move {
-            let file = rfd::AsyncFileDialog::new()
+            let file = crate::file_dialog::new()
                 .set_title(title)
                 .add_filter(
                     "PNG, JPG, GIF, WebP",

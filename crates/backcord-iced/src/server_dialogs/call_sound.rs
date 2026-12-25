@@ -26,7 +26,7 @@ fn input(input: SoundInput) -> Message {
 pub(super) fn pick_file() -> Task<Message> {
     Task::perform(
         async {
-            rfd::AsyncFileDialog::new()
+            crate::file_dialog::new()
                 .set_title(tr("Upload a Sound"))
                 .add_filter("MP3, Ogg", &["mp3", "ogg"])
                 .pick_file()

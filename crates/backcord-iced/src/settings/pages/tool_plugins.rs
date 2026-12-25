@@ -872,7 +872,7 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
             let count = members.len();
             Task::perform(
                 async move {
-                    let file = rfd::AsyncFileDialog::new()
+                    let file = crate::file_dialog::new()
                         .set_title(tr("Export Members"))
                         .set_file_name(format!("members-{}.json", file_safe(&place)))
                         .add_filter("JSON", &["json"])
@@ -1030,11 +1030,12 @@ pub fn run_job(app: &mut crate::app::App, job: Job) -> Task<Message> {
                 return Task::none();
             }
             let now = calendar::now();
-            let since = CALENDAR_LOOKED
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .replace(now)
-                .unwrap_or(now);
+            let since = {
+                let mut last = CALENDAR_LOOKED.lock().unwrap_or_else(|p| p.into_inner());
+                let (since, next) = calendar::looked(*last, now);
+                *last = Some(next);
+                since
+            };
             let events = calendar::parse(text_of(prefs, "calendar_events"));
             let before = number(prefs, "calendar_remind", 0) as i64;
             for (when, event) in calendar::due(&events, since, now, before) {

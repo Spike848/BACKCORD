@@ -104,6 +104,39 @@ fn leaving_with_changes_not_saved_waits_for_a_second_try() {
     assert!(!is_open(&app));
 }
 
+/// A preset kept from a server's profile leaves the main profile's colour,
+/// and the texts the server's left empty.
+#[test]
+fn a_servers_preset_leaves_the_main_profiles_colour_and_what_it_lacks() {
+    let mut app = open();
+    app.layout.prefs.profile_set_list = Vec::new();
+    change(&mut app, |state| {
+        let editor = state.profile_editor.as_mut().expect("open");
+        editor.server = Some("10".into());
+        editor.name = String::new();
+        editor.pronouns = "they/them".into();
+    });
+    let _ = app.update(edit(EditorEvent::KeepSet));
+    assert_eq!(app.layout.prefs.profile_set_list.len(), 1);
+    change(&mut app, |state| {
+        let editor = state.profile_editor.as_mut().expect("open");
+        editor.server = None;
+        editor.name = "Alice".into();
+        editor.pronouns = String::new();
+        editor.colour = "#336699".into();
+    });
+    let _ = app.update(edit(EditorEvent::LoadSet(0)));
+    let editor = app.client.state().profile_editor.as_ref().expect("open");
+    assert_eq!(
+        (
+            editor.name.as_str(),
+            editor.pronouns.as_str(),
+            editor.colour.as_str()
+        ),
+        ("Alice", "they/them", "#336699")
+    );
+}
+
 /// The editor's chips hold their faces in their middles: the profile
 /// edited over its top left corner, and the server tag worn.
 #[test]

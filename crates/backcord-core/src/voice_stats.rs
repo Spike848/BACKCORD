@@ -1,22 +1,53 @@
 //! Voice Stats: how long this account spends in each voice channel, kept by
-//! day in `voice-stats.json` beside the other data, only while the plug-in
-//! is on.
+//! day in a file of its own ([`crate::account_counts`]), only while the
+//! plug-in is on.
 
 use std::{
     collections::BTreeMap,
-    path::PathBuf,
-    sync::{Mutex, OnceLock},
-    time::Instant,
+    sync::{LazyLock, Mutex},
+    time::Duration,
 };
 
+use backcord_discord::cache::Counts;
 use serde::{Deserialize, Serialize};
 
-static PATH: OnceLock<PathBuf> = OnceLock::new();
+use crate::{account_counts::AccountCounts, clock::awake};
+
+/// What's counted for the account signed in.
+static COUNTS: LazyLock<AccountCounts<Kept>> = LazyLock::new(|| AccountCounts::new(Counts::Voice));
 
 /// The call going on: its room, its name and since when.
-static CURRENT: Mutex<Option<(String, String, Instant)>> = Mutex::new(None);
+static CURRENT: Mutex<Option<(String, String, Since)>> = Mutex::new(None);
 
-/// What the file keeps: seconds by day (`YYYY-MM-DD`) and room, and each
+/// When something began: by the clock on the wall, for its day, and by
+/// [`awake`], for how long it lasts.
+#[derive(Clone, Copy, Debug)]
+struct Since {
+    at: chrono::DateTime<chrono::Local>,
+    awake: Duration,
+}
+
+impl Since {
+    fn now() -> Self {
+        Self {
+            at: chrono::Local::now(),
+            awake: awake(),
+        }
+    }
+
+    /// The seconds from then until `now` on [`awake`]'s clock, and when on
+    /// the wall's they had gone by.
+    fn until(&self, now: Duration) -> (chrono::DateTime<chrono::Local>, u64) {
+        let seconds = now.saturating_sub(self.awake).as_secs();
+        (self.at + chrono::Duration::seconds(seconds as i64), seconds)
+    }
+
+    fn seconds(&self) -> u64 {
+        self.until(awake()).1
+    }
+}
+
+/// What's kept: seconds by day (`YYYY-MM-DD`) and room, and each
 /// room's last name.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Kept {
@@ -45,7 +76,7 @@ pub struct Summary {
 }
 
 /// Those in the call with this account now: name and since when, by id.
-static WITH: Mutex<BTreeMap<String, (String, Instant)>> = Mutex::new(BTreeMap::new());
+static WITH: Mutex<BTreeMap<String, (String, Since)>> = Mutex::new(BTreeMap::new());
 
 /// Adds `seconds` with the person `id`, last named `name`.
 fn add_person(kept: &mut Kept, id: &str, name: &str, seconds: u64) {
@@ -55,115 +86,38 @@ fn add_person(kept: &mut Kept, id: &str, name: &str, seconds: u64) {
     }
 }
 
-fn write(kept: &Kept) {
-    let Some(path) = PATH.get() else {
-        return;
-    };
-    match serde_json::to_vec(kept) {
-        Ok(bytes) => {
-            // Whole or not at all: a write cut short (a crash, the power
-            // going) leaves the last one, never half a file.
-            let fresh = path.with_extension("json.new");
-            if let Err(error) =
-                std::fs::write(&fresh, bytes).and_then(|()| std::fs::rename(&fresh, path))
-            {
-                tracing::warn!(%error, "could not keep Voice Stats");
-            }
-        }
-        Err(error) => tracing::warn!(%error, "could not write Voice Stats"),
-    }
-}
-
 /// The others in the call with this account now, by user id and name:
 /// the time with those who went, or with everyone once the call ends
-/// (none), goes in the file.
+/// (none), is counted.
 pub fn with_people(now: &[(String, String)]) {
     let mut with = WITH.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let gone: Vec<String> = with
-        .keys()
-        .filter(|id| !now.iter().any(|(person, _)| person == *id))
-        .cloned()
+    let gone: Vec<(String, String, u64)> = with
+        .extract_if(.., |id, _| !now.iter().any(|(person, _)| person == id))
+        .filter_map(|(id, (name, since))| {
+            let seconds = since.seconds();
+            (seconds > 0).then_some((id, name, seconds))
+        })
         .collect();
     if !gone.is_empty() {
-        let found = read();
-        let readable = found.is_some();
-        let mut kept = found.unwrap_or_default();
-        let mut changed = false;
-        for id in gone {
-            if let Some((name, since)) = with.remove(&id) {
-                let seconds = since.elapsed().as_secs();
-                if seconds > 0 {
-                    add_person(&mut kept, &id, &name, seconds);
-                    changed = true;
-                }
+        COUNTS.count(|kept| {
+            for (id, name, seconds) in &gone {
+                add_person(kept, id, name, *seconds);
             }
-        }
-        if changed && readable {
-            write(&kept);
-        }
+        });
     }
     if crate::extras::voice_stats() {
         for (id, name) in now {
             with.entry(id.clone())
-                .or_insert_with(|| (name.clone(), Instant::now()));
+                .or_insert_with(|| (name.clone(), Since::now()));
         }
     } else {
         with.clear();
     }
 }
 
-/// Keeps Voice Stats in the file at `path`.
-pub fn keep_in(path: PathBuf) {
-    let _ = PATH.set(path);
-}
-
-/// What the file keeps, nothing before there's one; none when it's there
-/// but couldn't be read, which must not be written over.
-fn read() -> Option<Kept> {
-    let Some(path) = PATH.get() else {
-        return Some(Kept::default());
-    };
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Some(Kept::default());
-        }
-        Err(error) => {
-            tracing::warn!(%error, "Voice Stats' file couldn't be read");
-            return None;
-        }
-    };
-    Some(serde_json::from_slice(&bytes).unwrap_or_else(|error| {
-        // One that can't be read is kept aside, not written over: the
-        // history in it isn't lost to the next call's save.
-        tracing::warn!(%error, "Voice Stats' file can't be read; kept as voice-stats.json.broken");
-        let _ = std::fs::rename(path, path.with_extension("json.broken"));
-        Kept::default()
-    }))
-}
-
-/// The file's times and size as [`summary`] last read it, and what it kept.
-type Seen = (Option<std::time::SystemTime>, u64, Kept);
-
-/// What the file keeps, read again only once it changed: Settings' page
-/// asks at each draw.
-fn read_again() -> Kept {
-    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
-    let Some(file) = PATH.get().and_then(|path| std::fs::metadata(path).ok()) else {
-        return Kept::default();
-    };
-    let (modified, size) = (file.modified().ok(), file.len());
-    let mut seen = SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((at, long, kept)) = &*seen
-        && (*at, *long) == (modified, size)
-    {
-        return kept.clone();
-    }
-    let Some(kept) = read() else {
-        return Kept::default();
-    };
-    *seen = Some((modified, size, kept.clone()));
-    kept
+/// The account `me` is signed in: its own counts are read.
+pub(crate) fn signed_in(me: &str) {
+    COUNTS.signed_in(me);
 }
 
 /// Off, with no call or person counted: nothing to tell it of a call.
@@ -208,9 +162,14 @@ fn by_day<Tz: chrono::TimeZone>(
     parts
 }
 
-/// Adds `seconds` in `room` up to now, each day its own share.
-fn add_call(kept: &mut Kept, room: &str, name: &str, seconds: u64) {
-    for (day, seconds) in by_day(&chrono::Local::now(), seconds) {
+/// Adds the `seconds` in `room` up to `end`, each day its own share.
+fn add_call(
+    kept: &mut Kept,
+    room: &str,
+    name: &str,
+    (end, seconds): (chrono::DateTime<chrono::Local>, u64),
+) {
+    for (day, seconds) in by_day(&end, seconds) {
         add(
             kept,
             &day.format("%Y-%m-%d").to_string(),
@@ -235,7 +194,7 @@ fn add(kept: &mut Kept, day: &str, room: &str, name: &str, seconds: u64) {
 }
 
 /// The call this account is in now (room and name), or none: the time of
-/// the one before goes in the file.
+/// the one before is counted.
 pub fn in_call(now: Option<(&str, &str)>) {
     let mut current = CURRENT
         .lock()
@@ -250,16 +209,12 @@ pub fn in_call(now: Option<(&str, &str)>) {
         return;
     }
     if let Some((room, name, since)) = current.take() {
-        let seconds = since.elapsed().as_secs();
-        if seconds > 0
-            && PATH.get().is_some()
-            && let Some(mut kept) = read()
-        {
-            add_call(&mut kept, &room, &name, seconds);
-            write(&kept);
+        let time = since.until(awake());
+        if time.1 > 0 {
+            COUNTS.count(|kept| add_call(kept, &room, &name, time));
         }
     }
-    *current = now.map(|(room, name)| (room.to_owned(), name.to_owned(), Instant::now()));
+    *current = now.map(|(room, name)| (room.to_owned(), name.to_owned(), Since::now()));
 }
 
 /// Keeps the time of the call going on, which ends with no more word of
@@ -267,24 +222,32 @@ pub fn in_call(now: Option<(&str, &str)>) {
 pub fn finish() {
     in_call(None);
     with_people(&[]);
+    COUNTS.flush();
+}
+
+/// [`finish`], and lets go of the account's counts: the next one's are its
+/// own.
+pub(crate) fn leave_account() {
+    finish();
+    COUNTS.leave_account();
 }
 
 /// What's kept, with the call going on counted in.
 pub fn summary() -> Summary {
-    let mut kept = read_again();
+    let mut kept = COUNTS.shown(Kept::clone);
     if let Some((room, name, since)) = CURRENT
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .as_ref()
     {
-        add_call(&mut kept, room, name, since.elapsed().as_secs());
+        add_call(&mut kept, room, name, since.until(awake()));
     }
     for (id, (name, since)) in WITH
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .iter()
     {
-        add_person(&mut kept, id, name, since.elapsed().as_secs());
+        add_person(&mut kept, id, name, since.seconds());
     }
     summarize(&kept, chrono::Local::now().date_naive())
 }
@@ -365,6 +328,26 @@ mod tests {
         assert_eq!(
             by_day(&end, 86_400 + 3600),
             vec![(february, 1800), (day(1), 86_400), (day(2), 1800)]
+        );
+    }
+
+    /// A call an hour long that the computer then slept through until
+    /// morning is an hour, on the evening it was.
+    #[test]
+    fn the_time_asleep_isnt_time_in_the_call() {
+        use chrono::TimeZone;
+        let evening = chrono::Local
+            .with_ymd_and_hms(2026, 3, 1, 20, 0, 0)
+            .unwrap();
+        let since = Since {
+            at: evening,
+            awake: Duration::from_secs(500),
+        };
+        let (end, seconds) = since.until(Duration::from_secs(500 + 3600));
+        assert_eq!(seconds, 3600);
+        assert_eq!(
+            by_day(&end, seconds),
+            vec![(chrono::NaiveDate::from_ymd_opt(2026, 3, 1).unwrap(), 3600)]
         );
     }
 

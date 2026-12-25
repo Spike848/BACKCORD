@@ -861,14 +861,17 @@ impl Playout {
                 whole.saturating_duration_since(at) > Duration::from_secs(1)
             });
         if restart {
+            // Those before it may still wait: decoded after it, they would
+            // spoil the pictures that follow.
+            let due = self.last_due.map_or(whole, |last| last.max(whole));
             *self = Self {
                 origin: Some(whole),
                 last: Some((timestamp, 0)),
+                last_due: Some(due),
                 ..Self::default()
             };
             self.lateness.push_back((whole, 0.0));
-            self.last_due = Some(whole);
-            return whole;
+            return due;
         }
         self.last = Some((timestamp, extended));
         let origin = self.origin.unwrap_or(whole);
@@ -983,6 +986,27 @@ mod tests {
         assert!(!stalled(at(1000), at(3000)), "a slow one");
         assert!(stalled(at(1000), at(6000)));
         assert!(!stalled(at(2000), at(1000)), "one just come");
+    }
+
+    /// A sender whose clock starts over while a late frame of its old one
+    /// still waits: the new one's first is decoded after it.
+    #[test]
+    fn a_clock_started_over_keeps_the_frames_in_order() {
+        let start = Instant::now();
+        let mut playout = Playout::default();
+        let (mut whole, mut last) = (start, start);
+        // The network bunches them, so the last, on time, waits for its turn.
+        for frame in 0..30u32 {
+            let late = Duration::from_millis([30, 15, 0][frame as usize % 3]);
+            whole = start + Duration::from_micros(u64::from(frame) * 33_333) + late;
+            last = playout.due(frame * 3000, whole);
+        }
+        let now = whole + Duration::from_millis(5);
+        assert!(last > now, "it still waits");
+        assert_eq!(playout.due(900_000_000, now), last);
+        // Nothing waits after a pause.
+        let later = now + Duration::from_secs(5);
+        assert_eq!(playout.due(900_450_000, later), later);
     }
 
     /// Frames filmed 33 ms apart that the network bunched, coming up to

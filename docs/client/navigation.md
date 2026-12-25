@@ -337,7 +337,8 @@ dragged wider takes a new cut. The row ends with
 the mic, headphones and Settings. The avatar and the name open the
 status's popover once Discord is linked. The mic and headphones mute and
 deafen in a call, greyed while it leaves; out of
-one they set whether the next call starts unmuted or deafened, and while one
+one they show and set whether the next call starts unmuted or deafened, as the
+last one was left ([voice](../discord/voice.md)), and while one
 connects how that one does (`Account::sets_join`): pressed then, a keybind
 or the overlay's too, it counts once the call is through. Each is joined
 to the caret that opens its input or output menu, each half lit on its own

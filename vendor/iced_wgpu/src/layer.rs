@@ -80,11 +80,17 @@ impl Layer {
 
     /// BACKCORD port: puts the new shapes of its parts, by their numbers, in
     /// the last ones' places, drawn as those were. They're as many, of the
-    /// same kinds.
+    /// same kinds. `changed` gets where what they draw differs, in units.
     pub(crate) fn replace_parts(
         &self,
         new: &HashMap<u64, Arc<[crate::swap::Shape]>>,
+        mut changed: Option<&mut Vec<Rectangle>>,
     ) {
+        let mut differs = |at: Rectangle| {
+            if let Some(changed) = changed.as_deref_mut() {
+                changed.extend(at.intersection(&self.bounds));
+            }
+        };
         for part in &self.parts {
             let Some(shapes) = new.get(&part.number) else {
                 continue;
@@ -99,15 +105,19 @@ impl Layer {
             });
             crate::fade::set_fade(outer);
 
-            self.quads
-                .borrow_mut()
-                .replace(part.quads, drawn.quads.get_mut());
+            self.quads.borrow_mut().replace(
+                part.quads,
+                drawn.quads.get_mut(),
+                &mut differs,
+            );
             let mut images = self.images.borrow_mut();
             for (old, new) in images
                 .iter_mut()
                 .skip(part.images)
                 .zip(drawn.images.get_mut().drain(..))
             {
+                differs(image::extent(old));
+                differs(image::extent(&new));
                 *old = new;
             }
         }

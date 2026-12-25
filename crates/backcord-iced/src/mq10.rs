@@ -303,7 +303,9 @@ pub struct State {
     /// Wallpaper Colours: its settings as last looked at, and the picture
     /// asked for and its time then.
     wall_key: Option<String>,
-    wall_asked: Option<(PathBuf, Option<SystemTime>)>,
+    /// The picture last asked for, as it was, and whether for a dark theme:
+    /// Matugen's colours have one for each.
+    wall_asked: Option<(PathBuf, Option<SystemTime>, bool)>,
 }
 
 #[derive(Clone, Debug)]
@@ -1267,9 +1269,10 @@ fn wall_look(app: &mut App, again: bool) -> Task<Message> {
     }
     // Looked at again as its settings change, and on the clock.
     let key = format!(
-        "{}\n{}",
+        "{}\n{}\n{}",
         text_of(prefs, plugins::WALL_SOURCE),
-        prefs.backdrop.as_deref().unwrap_or_default()
+        prefs.backdrop.as_deref().unwrap_or_default(),
+        app.theme_solid.dark
     );
     if !again && app.mq10.wall_key.as_deref() == Some(key.as_str()) {
         return Task::none();
@@ -1308,12 +1311,12 @@ fn wall_look(app: &mut App, again: bool) -> Task<Message> {
 /// Asks for the colour of `source`, changed at `modified`, unless it was
 /// the picture last asked for.
 fn wall_ask(app: &mut App, source: PathBuf, modified: Option<SystemTime>) -> Task<Message> {
-    let asked = Some((source.clone(), modified));
+    let dark = app.theme_solid.dark;
+    let asked = Some((source.clone(), modified, dark));
     if app.mq10.wall_asked == asked {
         return Task::none();
     }
     app.mq10.wall_asked = asked;
-    let dark = app.theme_solid.dark;
     Task::perform(
         async move {
             let path = source.clone();
@@ -1384,7 +1387,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
         }
         Event::WallCame(source, colour) => {
-            let current = app.mq10.wall_asked.as_ref().map(|(path, _)| path);
+            let current = app.mq10.wall_asked.as_ref().map(|(path, ..)| path);
             if current == Some(&source)
                 && is_on(&app.layout.prefs, Mq10::WallpaperColours)
                 && colour != wall_colour()
@@ -1501,6 +1504,20 @@ mod tests {
             .insert(Mq10::WindowMaterial.key().to_owned(), true);
         assert!(!made_clear(), "tests draw an opaque window");
         assert_eq!(material_solid(&prefs), None);
+    }
+
+    /// Matugen's file has a colour for a dark theme and one for a light one:
+    /// it's read again as the theme goes from one to the other.
+    #[test]
+    fn a_picture_is_asked_for_again_as_the_theme_turns_light() {
+        let (mut app, _folder) = crate::tests::preview();
+        let picture = PathBuf::from("wall.json");
+        app.theme_solid.dark = true;
+        let _ = wall_ask(&mut app, picture.clone(), None);
+        assert_eq!(app.mq10.wall_asked, Some((picture.clone(), None, true)));
+        app.theme_solid.dark = false;
+        let _ = wall_ask(&mut app, picture.clone(), None);
+        assert_eq!(app.mq10.wall_asked, Some((picture, None, false)));
     }
 
     #[test]

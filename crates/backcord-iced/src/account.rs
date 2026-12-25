@@ -117,13 +117,16 @@ impl Account {
     }
 }
 
+/// How this account's next call starts: unmuted, and deafened.
+pub(crate) fn joins(app: &App) -> (bool, bool) {
+    let user = app.client.state().discord_user.as_deref();
+    app.layout.joins(user)
+}
+
 /// How this account shows muted and deafened: as it is in the call, or how
 /// it joins one, while it's in none or the call connects.
 pub(crate) fn silenced(app: &App) -> (bool, bool) {
-    let join = (
-        app.layout.unmute_on_join.unwrap_or(true),
-        app.layout.deafen_on_join,
-    );
+    let join = joins(app);
     (
         app.account.shown_muted(join),
         app.account.shown_deafened(join),
@@ -469,10 +472,7 @@ fn account_row<'a>(ctx: crate::ctx::Ctx<'a>, docked: bool) -> Element<'a, Messag
             .interaction(iced::mouse::Interaction::Pointer),
         None => names,
     };
-    let join = (
-        ctx.layout.unmute_on_join.unwrap_or(true),
-        ctx.layout.deafen_on_join,
-    );
+    let join = ctx.layout.joins(ctx.state.discord_user.as_deref());
     let (mic, mic_label) = if account.shown_muted(join) {
         (
             Icon::MicOff,

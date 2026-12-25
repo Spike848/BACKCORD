@@ -17,7 +17,11 @@ click on the channel, or its line in the dock, does that. Discord's client goes
 to the channel as it joins only when its chat has a mention, where it opens the
 chat, and from buttons that say so, such as Join Voice on a voice channel's
 popout, which BACKCORD doesn't have. Calls start with the microphone on unless
-Settings turns that off, mute and deafen show in Discord, and a voice gate
+the account card turned that off or the account was last muted or deafened in a
+call: as in Discord's client, that outlives the call, a restart, a crash and a
+kill (`Layout::hushed` in `layout.json`, by account, written as it changes), and
+the card shows it before any call. Rejoin Voice joins so too, and muted from a
+file that doesn't say. Mute and deafen show in Discord, and a voice gate
 sends audio only during speech. Audio goes through `audio_io.rs`, PulseAudio
 on Linux and WASAPI on Windows, and libwebrtc's processing module; see the
 [Windows guide](../windows-beta.md#discord-voice-on-windows) for what's been checked there.
@@ -161,9 +165,10 @@ call has connected, so a join that fails never listened. Mute and Deafen
 pressed while it connects count: the window's toggles then set how calls start
 (`toggle_on_join`), which acts as the call connects, and a command that comes
 another way, as an automation's, is kept by the call (`silence_joining`) and not
-undone by those preferences (`Application::silenced_joining`). The log has the
-milliseconds since asking, at info level: "Discord named the call's voice
-server", "the call's voice server is ready" and "the call's speakers play".
+undone by those preferences (`Application::silenced_joining`). A device, a
+camera's or a stream's quality chosen meanwhile shows at once and counts too
+(`Chosen::choose`). The log has the milliseconds since asking, at info
+level: "Discord named the call's voice server", "the call's voice server is ready" and "the call's speakers play".
 
 ### Quality of Service
 
@@ -371,7 +376,10 @@ pause was long, and the start of speech was held back by up to half the pause
 voice gateway drops, the connection resumes with op 7, and connects again
 from scratch if resuming fails. If that fails too, it tries again, up to
 three times in a row, waiting longer each time, then waits five seconds for
-Discord to move the call before it ends. Leaving, or a move to another
+Discord to move the call. With no move, and Discord still counting the account
+in the channel, the call asks for a voice server again, as Discord's client
+does, at most once a minute (`ASK_AGAIN`); it ends when that fails, or when
+someone disconnected the account. Leaving, or a move to another
 voice server, doesn't wait for a try to end, a call's first one neither.
 Devices open on a thread of their own, so a slow headset holds up nothing.
 While no speakers open, the call goes on, says so, and tries again every five
@@ -386,8 +394,11 @@ socket is still bound to the old one's address: before resuming, and at a
 heartbeat (every five seconds) while the one before is unanswered, the
 connection asks the system which address the voice server is now reached from
 (`rerouted` in `voice_connection.rs`, which sends nothing), and connects afresh
-if it's another. So a call is back about ten seconds after a switch of Wi-Fi
-or a VPN, rather than twenty, and isn't silent then.
+if it's another. When the system tells of a change (`network.rs`), it doesn't
+wait for the heartbeats: it sends one at once, and looks at the address 2
+seconds later if no answer came (`Route`, `Connection::look`). So a call or a
+stream is back a few seconds after a switch of Wi-Fi or a VPN, and one whose
+connection still works isn't touched.
 
 While the voice connection is away for more than a second, the call says
 "Reconnecting voice..." and stays as it is (`CallStats::reconnecting`,
@@ -395,8 +406,13 @@ While the voice connection is away for more than a second, the call says
 ends it: the voices have a connection of their own, so the call goes on for up
 to a minute (`GATEWAY_GRACE`), keeping its people on screen. When the gateway
 resumes, the call only tells Discord again whether it's muted, deafened and
-filming, since what changed as the connection died may never have reached it;
-when it's back in a new session, which Discord
+filming, since what changed as the connection died may never have reached it.
+An outage too short for the call to notice (under three seconds) loses such
+words too, so the session keeps what it said last (`Said` in
+`service/voice_join.rs`) and compares it with what Discord tells once it
+resumes: a mute, a deafen, a camera or a leave Discord missed is said again,
+as are a join still waited for and the end of the account's own stream while
+Discord still shows it live. When it's back in a new session, which Discord
 doesn't count in the call, BACKCORD asks for the channel again and moves the
 call to the voice server it names. The new session knows none of the call's
 streams either, so once the call is joined BACKCORD goes live again, with the
@@ -567,8 +583,8 @@ which then plays in both ears. Each voice's network loads on a thread of
 its own, the voice playing as it came until it's there, so the speakers
 never wait on it; in DeepFilterNet's pauses of noise alone, half a second
 of it, only its encoder runs, a third of its work. DeepFilterNet's weights,
-most of its 39 MiB, are read once for the microphone and every voice
-(`noise::Loaded`): each runs on them with a state of its own, and they go
+8 MiB, are read once for the microphone and every voice (`noise::Loaded`):
+each runs on them with a state of its own, 0.3 MiB, and they go
 with the last one. Each voice's network is kept a minute after it was last heard,
 since Discord sends nothing while someone is quiet.
 
@@ -1116,8 +1132,8 @@ what the speakers played as each block is read. A suppressor ahead of it
 changes the microphone in ways the speakers' sound doesn't, which can leave
 more echo than cancelling first would, and DeepFilterNet puts the
 microphone 30 ms later, a delay AEC3's own search finds. DeepFilterNet runs its networks once for
-both, which took it from 188 µs to 143 µs per 10 ms on a Ryzen 9 9900X, and
-each block comes out as it would alone. The call sends only whole 20 ms
+both, which took it from 188 µs to 143 µs per 10 ms on a Ryzen 9 9900X when
+tract ran them, and each block comes out as it would alone. The call sends only whole 20 ms
 frames, so the first block waited for the second anyway, and what's sent is
 no later. In voice activity the 100 ms the gate sends from before it opens
 stays queued ahead of the voice until it shuts. Push to talk has no such
@@ -1131,7 +1147,12 @@ tract (crate `deep_filter`; the code and the model's weights are MIT or
 Apache-2.0). crates.io has only libDF 0.2.5, from before DeepFilterNet 3, so
 BACKCORD takes the repository's last commit, `d375b2d`, in `vendor/deep_filter`,
 ported to tract 0.23 and taking several hops per call, and its `default-model`
-feature builds the 8 MB model into BACKCORD. It runs both of its stages on every
+feature builds the 8 MB model into BACKCORD. Where the processor has AVX2 and
+FMA, its networks run as written out in `dfn3.rs` there rather than by tract:
+at a call's pace, where each pair finds the weights gone from the processor's
+nearer caches, a voice took 0.30 ms per 10 ms rather than 0.58 ms, and each
+of three 0.21 ms rather than 0.43 ms (i9-14900KS), within a tenth of a 16-bit
+step of the same sound. It runs both of its stages on every
 block but in a pause or while push to talk sends nothing, as libDF's command
 line does on every block. The library's defaults skip deep filtering above
 20 dB SNR, which dulled clean speech and took up to 5 dB off speech over a
@@ -1156,7 +1177,7 @@ button beside Leave in the call panel turns suppression off, shown red while
 it's off, and on again to the kind last used, wherever it was chosen:
 DeepFilterNet unless RNNoise was. A BACKCORD call has no such button, as WebRTC
 suppresses its noise. A
-call going on switches at its next pair, after DeepFilterNet's 60 ms load if
+call going on switches at its next pair, after DeepFilterNet's 30 ms load if
 switching to it.
 
 The microphone's thread keeps an estimate of how much audio waits in the
@@ -1175,7 +1196,7 @@ Windows saying the microphone lost audio before it was read
 (`AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY`).
 
 Muting closes the microphone, but the call's microphone thread,
-`backcord-discord-in`, waits with the suppressor until the call ends, 39 MiB
+`backcord-discord-in`, waits with the suppressor until the call ends, 8 MiB
 for DeepFilterNet (shared with the voices whose noise is taken out), so unmuting or switching microphones doesn't load it
 again. What it kept from before made no difference: after 30 s of another
 room, the PESQ of what the gate sent moved by at most 0.02.

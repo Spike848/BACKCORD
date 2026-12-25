@@ -109,7 +109,11 @@ pub fn network_banner<'a>(ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Messag
             button("Retry", Kind::Primary, Event::Retry),
         ]
     } else {
-        vec![button("Restart BACKCORD", Kind::Plain, Event::Retry)]
+        vec![button(
+            crate::updates::restart_backcord(ctx.state),
+            Kind::Plain,
+            Event::Retry,
+        )]
     };
     Some(line(ctx, Icon::TriangleAlert, words, buttons))
 }

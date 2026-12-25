@@ -58,12 +58,14 @@ pub enum Event {
     Spoiler(usize),
     /// Reorder Attachments: (aside, index, later).
     Move(bool, usize, bool),
-    /// A paste found files or a picture, or nothing to attach (text).
-    Clipboard(Option<Vec<PathBuf>>),
+    /// A paste in this room found files or a picture, or nothing to attach
+    /// (text): a large picture takes a moment, and another room may show by
+    /// then.
+    Clipboard(String, Option<Vec<PathBuf>>),
     /// The same for the thread beside the channel's message.
     UnstageAside(usize),
     SpoilerAside(usize),
-    ClipboardAside(Option<Vec<PathBuf>>),
+    ClipboardAside(String, Option<Vec<PathBuf>>),
     /// A file's preview was made, or couldn't be.
     Preview(PathBuf, Option<Arc<Picture>>),
     /// Files dragged over the window, dropped (one at a time), the drop
@@ -82,8 +84,9 @@ pub enum Event {
     Understood,
     /// Compress or Split Large Files made ready the files chosen in this
     /// room: all of them, parts in place of the large ones, or why it
-    /// couldn't.
-    Split(String, Result<Vec<PathBuf>, String>),
+    /// couldn't; and whether they were dropped with Shift, to be sent at
+    /// once.
+    Split(String, bool, Result<Vec<PathBuf>, String>),
 }
 
 /// The platform's pointer over the window, while files hover over it.
@@ -139,7 +142,7 @@ pub fn pick_files(
 ) -> Task<Message> {
     Task::perform(
         async {
-            rfd::AsyncFileDialog::new()
+            crate::file_dialog::new()
                 .set_title(backcord_iced_kit::i18n::tr("Attach files"))
                 .pick_files()
                 .await
@@ -173,7 +176,7 @@ fn follow_drop(app: &mut App) {
 }
 
 /// The open room, or the thread beside it with `aside`.
-fn room_of(app: &App, aside: bool) -> Option<String> {
+pub(crate) fn room_of(app: &App, aside: bool) -> Option<String> {
     let state = app.client.state();
     if aside {
         state.aside.as_ref().map(|aside| aside.room.clone())
@@ -183,12 +186,13 @@ fn room_of(app: &App, aside: bool) -> Option<String> {
 }
 
 /// Split Large Files: the files larger than `room` takes, cut in parts off
-/// the window's thread, then chosen as the others are; none when nothing
-/// needs it.
+/// the window's thread, then chosen as the others are, or sent at once with
+/// `direct`; none when nothing needs it.
 fn split_first(
     app: &mut App,
     files: &[std::path::PathBuf],
     room: Option<String>,
+    direct: bool,
 ) -> Option<Task<Message>> {
     // Compress Large Files, in Plugins: pictures and videos made smaller
     // first; what still doesn't fit is split, when that's on too.
@@ -250,7 +254,7 @@ fn split_first(
                 .await
                 .unwrap_or_else(|_| Err("BACKCORD couldn't split the file.".into()))
             },
-            move |split| Message::Write(Write::Uploads(Event::Split(room, split))),
+            move |split| Message::Write(Write::Uploads(Event::Split(room, direct, split))),
         ),
     ]))
 }
@@ -258,21 +262,25 @@ fn split_first(
 /// How long the copies made to upload stay in the temporary folder.
 const COPIES_KEPT: std::time::Duration = std::time::Duration::from_secs(2 * 24 * 60 * 60);
 
+/// The folders of the temporary folder the copies made to upload are in.
+const COPIES: [&str; 10] = [
+    "backcord-split",
+    "backcord-compressed",
+    "backcord-gif-converter",
+    "backcord-voice-messages",
+    "backcord-encrypted-zips",
+    "backcord-speech",
+    "backcord-quote",
+    crate::composer::TEXT_FILES,
+    backcord_core::security::OUTGOING_FOLDER,
+    crate::mq1_markup::FOLDER,
+];
+
 /// Takes away the old copies made to upload, whatever made them, as BACKCORD
 /// starts, off the window's thread.
 pub(crate) fn tidy_all() {
     std::thread::spawn(|| {
-        for folder in [
-            "backcord-split",
-            "backcord-compressed",
-            "backcord-gif-converter",
-            "backcord-voice-messages",
-            "backcord-encrypted-zips",
-            "backcord-speech",
-            "backcord-quote",
-            backcord_core::security::OUTGOING_FOLDER,
-            crate::mq1_markup::FOLDER,
-        ] {
+        for folder in COPIES {
             tidy(&std::env::temp_dir().join(folder));
         }
     });
@@ -364,19 +372,48 @@ fn stage_in(app: &mut App, room: String, files: Vec<PathBuf>) -> Task<Message> {
     Task::batch([app.sync(), crate::composer::refocus(app)])
 }
 
+/// The clipboard's text in the field of `room`, or of the thread beside with
+/// `aside`: nowhere once another shows there.
+fn paste_text(app: &App, room: &str, aside: bool) -> Task<Message> {
+    if room_of(app, aside).as_deref() != Some(room) {
+        return Task::none();
+    }
+    let which = if aside {
+        composer::Writing::Aside
+    } else {
+        composer::Writing::Draft
+    };
+    iced::clipboard::read().map(move |text| Message::Write(Write::Pasted(which, text, false)))
+}
+
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Attach => attach(app),
-        Event::Split(room, Ok(files)) => {
+        Event::Split(room, direct, Ok(files)) => {
             app.client.app.state.notice = None;
-            stage_in(app, room, files)
+            // Sent at once only where they were dropped, all of them.
+            let here = room_of(app, false).as_ref() == Some(&room);
+            let aside = !here && room_of(app, true).as_ref() == Some(&room);
+            let at_once = direct && (here || aside) && goes_at_once(app.client.state(), aside);
+            let count = files.len();
+            let staged = stage_in(app, room, files);
+            let state = app.client.state();
+            let waiting = if aside {
+                state.aside_staged().len()
+            } else {
+                state.staged().len()
+            };
+            if !at_once || waiting != count {
+                return staged;
+            }
+            Task::batch([staged, send_staged(app, aside), app.sync()])
         }
-        Event::Split(_, Err(why)) => {
+        Event::Split(_, _, Err(why)) => {
             app.client.app.state.notice = Some(backcord_iced_kit::i18n::t(why));
             app.sync()
         }
         Event::Chosen(room, files) => {
-            if let Some(task) = split_first(app, &files, Some(room.clone())) {
+            if let Some(task) = split_first(app, &files, Some(room.clone()), false) {
                 return task;
             }
             stage_in(app, room, files)
@@ -397,31 +434,12 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             });
             app.sync()
         }
-        Event::Clipboard(Some(files)) => {
-            let room = room_of(app, false);
-            if let Some(task) = split_first(app, &files, room) {
-                return task;
-            }
-            app.client.dispatch(Action::Stage(files));
-            app.sync()
+        // They go where they were pasted, as those chosen do.
+        Event::Clipboard(room, Some(files)) | Event::ClipboardAside(room, Some(files)) => {
+            update(app, Event::Chosen(room, files))
         }
-        Event::Clipboard(None) => iced::clipboard::read()
-            .map(|text| Message::Write(Write::Pasted(composer::Writing::Draft, text, false))),
-        Event::ClipboardAside(Some(files)) => {
-            let room = room_of(app, true);
-            if let Some(task) = split_first(app, &files, room) {
-                return task;
-            }
-            if !files.is_empty() {
-                app.client.dispatch(Action::StageAside(files));
-            }
-            Task::batch([
-                app.sync(),
-                iced::widget::operation::focus(crate::thread::COMPOSER),
-            ])
-        }
-        Event::ClipboardAside(None) => iced::clipboard::read()
-            .map(|text| Message::Write(Write::Pasted(composer::Writing::Aside, text, false))),
+        Event::Clipboard(room, None) => paste_text(app, &room, false),
+        Event::ClipboardAside(room, None) => paste_text(app, &room, true),
         Event::UnstageAside(index) => {
             app.client.dispatch(Action::UnstageAside(index));
             app.sync()
@@ -525,22 +543,18 @@ fn dropped(app: &mut App) -> Task<Message> {
         return app.sync();
     }
     let room = room_of(app, aside);
-    if let Some(task) = split_first(app, &paths, room) {
+    let direct = app.uploads.drop.direct;
+    if let Some(task) = split_first(app, &paths, room, direct) {
         return task;
     }
     if let Some(refusal) = refusal {
         app.uploads.drop.refusal = Some((refusal.title().to_owned(), refusal.help()));
         return Task::none();
     }
-    let at_once = app.uploads.drop.direct && goes_at_once(app.client.state(), aside);
+    let at_once = direct && goes_at_once(app.client.state(), aside);
     app.client.dispatch(stage(paths));
-    // As Enter would send them, past the same questions and slowmode.
-    let sent = if !at_once {
-        Task::none()
-    } else if aside && !app.client.state().aside_staged().is_empty() {
-        crate::thread::send_aside_gated(app, crate::sendguard::Passed::default())
-    } else if !aside && !app.client.state().staged().is_empty() {
-        composer::send(app)
+    let sent = if at_once {
+        send_staged(app, aside)
     } else {
         Task::none()
     };
@@ -550,6 +564,18 @@ fn dropped(app: &mut App) -> Task<Message> {
         crate::composer::refocus(app)
     };
     Task::batch([sent, app.sync(), focus])
+}
+
+/// Sends the files waiting, if any does, as Enter would: past the same
+/// questions and slowmode.
+fn send_staged(app: &mut App, aside: bool) -> Task<Message> {
+    if aside && !app.client.state().aside_staged().is_empty() {
+        crate::thread::send_aside_gated(app, crate::sendguard::Passed::default())
+    } else if !aside && !app.client.state().staged().is_empty() {
+        composer::send(app)
+    } else {
+        Task::none()
+    }
 }
 
 /// Whether a point of the window is over the thread beside the
@@ -1007,6 +1033,13 @@ mod tests {
         super::tidy(folder.path());
         assert!(!old.exists() && new.exists() && made.exists());
         super::tidy(&folder.path().join("none"));
+    }
+
+    /// A long message's text sent as a file doesn't stay on the disk for
+    /// want of another one.
+    #[test]
+    fn long_messages_files_are_tidied_as_backcord_starts() {
+        assert!(super::COPIES.contains(&crate::composer::TEXT_FILES));
     }
 
     /// Compress Large Files: a picture too large comes back as a JPEG that

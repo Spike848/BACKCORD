@@ -81,6 +81,13 @@ impl Wellbeing {
         due
     }
 
+    /// `secs` went by that no tick told of: the computer slept, or it was
+    /// off. Nobody was in front, so it's time out of the window, a break
+    /// when it's long enough, and not time open.
+    pub fn missed(&mut self, secs: u64) {
+        self.away = self.away.saturating_add(secs);
+    }
+
     /// A message was sent on `date`.
     pub fn sent(&mut self, date: &str) {
         self.on(date);
@@ -126,6 +133,20 @@ mod tests {
         wellbeing.sent("2026-12-09");
         assert_eq!(wellbeing.today.sent, 1);
         assert_eq!(wellbeing.today.active_secs, 0);
+    }
+
+    #[test]
+    fn a_night_asleep_is_a_break() {
+        let mut wellbeing = Wellbeing::new(None, "2026-12-08");
+        wellbeing.tick("2026-12-08", 3300, true, 3600);
+        wellbeing.missed(8 * 3600);
+        assert!(
+            !wellbeing.tick("2026-12-08", 600, true, 3600),
+            "ten minutes in front, not over an hour"
+        );
+        assert_eq!(wellbeing.since_break, 600);
+        assert_eq!(wellbeing.today.breaks, 1);
+        assert_eq!(wellbeing.today.open_secs, 3900, "asleep isn't open");
     }
 
     #[test]

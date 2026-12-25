@@ -128,6 +128,7 @@ mod app_lock;
 mod auto_purge;
 mod custom_icon;
 mod eye_glow;
+mod file_dialog;
 mod file_hosts;
 mod file_view;
 mod folder_colour;
@@ -515,6 +516,7 @@ pub fn run(
 /// any thread, Windows signing out or shutting down (`src/session_end.rs`),
 /// which ends the process without closing its window.
 pub fn save_last() {
+    status_plugins::keep_last();
     layout::flush_all();
     chatwin::flush();
     backcord_core::backcord_discord::name_history::flush();
@@ -525,7 +527,8 @@ pub fn save_last() {
     backcord_core::message_log::flush();
     backcord_core::send_trail::flush();
     backcord_core::mutual_scanner::flush();
-    backcord_core::voice_stats::finish();
+    backcord_core::account_counts::flush();
+    mp6::voice_ended();
     // The account too, saved off this thread. Nobody waits for it but the
     // process.
     backcord_core::backcord_discord::cache::finish_saving(LAST_SAVE);

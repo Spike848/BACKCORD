@@ -166,11 +166,22 @@ pub fn placed(app: &App) -> Rectangle {
     }
 }
 
+/// What the picture keeps clear of: a voice channel's Join and who is in it,
+/// while they show. The place is as last drawn, so it outlives them.
+fn kept_clear(app: &App) -> Rectangle {
+    use crate::call::stage::{voice_here, voice_selected};
+    if voice_selected(app) && !voice_here(app) {
+        app.call.keep_clear.get()
+    } else {
+        Rectangle::default()
+    }
+}
+
 /// The picture let go after a resize: it stays there, moved clear of what
 /// the view under it keeps clear (a voice channel's Join and who is in it).
 pub(super) fn drop_corner(app: &mut App) {
     let area = area(app);
-    let placed = clear_of(placed(app), app.call.keep_clear.get(), area);
+    let placed = clear_of(placed(app), kept_clear(app), area);
     app.call.pip = Some(placed);
     app.call.drag = None;
     app.call.resize = None;
@@ -185,7 +196,7 @@ pub(super) fn drop_carried(app: &mut App) -> bool {
     let dragged = app.call.carried.moving();
     app.call.carried.let_go();
     if dragged {
-        app.call.pip = Some(clear_of(from + by, app.call.keep_clear.get(), area));
+        app.call.pip = Some(clear_of(from + by, kept_clear(app), area));
     }
     dragged
 }
@@ -736,6 +747,32 @@ mod tests {
             rect(480.0, 420.0, 320.0)
         );
         assert_eq!(fit_in(rect(0.0, 0.0, 2000.0), area).width, 800.0);
+    }
+
+    /// A channel's Join keeps the picture off it while it shows, not once
+    /// another room took its place.
+    #[test]
+    fn a_join_no_longer_shown_moves_nothing() {
+        use backcord_core::application::Action;
+        let (mut app, _folder) = crate::tests::preview();
+        let open = |app: &mut App, room: &str| {
+            app.client.dispatch(Action::SelectRoom(room.into()));
+            let _ = app.sync();
+        };
+        let let_go = |app: &mut App| {
+            let before = placed(app);
+            app.call.keep_clear.set(before);
+            drop_corner(app);
+            placed(app) != before
+        };
+        // Joined, left, and its channel opened: its Join shows.
+        open(&mut app, "lounge");
+        open(&mut app, "lounge");
+        let _ = crate::call::update(&mut app, Event::Leave);
+        let _ = app.sync();
+        assert!(let_go(&mut app), "clear of the Join");
+        open(&mut app, "general");
+        assert!(!let_go(&mut app), "nothing is there");
     }
 
     #[test]

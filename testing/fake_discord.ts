@@ -57,7 +57,8 @@
 // latest speaking value, and whether it ever said it was speaking. POST /_control/bob-speak makes Bob say two
 // seconds of a tone in every call Alice is in. POST /_control/voice-drop closes her call's voice
 // connections with 4015, as a voice server restarting does, for them to
-// resume with op 7. POST /_control/voice-discovery?off makes the voice
+// resume with op 7, or with ?code=4006 gives her session up: it neither
+// resumes nor identifies again until op 4 asks for a voice server. POST /_control/voice-discovery?off makes the voice
 // server ignore UDP address discovery, so that joining fails as a blocked
 // network makes it, and without ?off answer again. Each call connection gets an RTCP receiver report about
 // its audio every 50 packets, as Discord's voice server sends; POST
@@ -112,7 +113,9 @@
 // server with her, sent a message request, and Frank one Discord marked as
 // spam; PUT and DELETE /channels/{id}/recipients/@me accept and ignore them,
 // and GET /users/@me/message-requests/supplemental-data gives their latest
-// messages. Erin also sent her a friend request; see "relationships" below.
+// messages; POST /_control/request makes Erin write again in hers, and with
+// ?delete delete her latest there. Erin also sent her a friend request; see
+// "relationships" below.
 // POST /_control/call makes Bob call her; see "DM calls" below.
 // Bob and Carol are her friends; POST /users/@me/channels opens a DM, as with
 // Carol, whom she has none with yet, or with several people makes a group DM,
@@ -6081,7 +6084,9 @@ function gatewayMessage(ws: Socket, text: string) {
       moved(ALICE, before, ws.data.origin);
       // Joining from another session, as after a client that never left,
       // moves the voice state to this one, which gets a voice server too.
-      if (channel && (before?.channel !== channel || before.session !== ws.data.session)) {
+      // So does asking again once the voice server gave the session up.
+      if (channel && (before?.channel !== channel || before.session !== ws.data.session || voiceGone)) {
+        voiceGone = false;
         const server = guild
           ? { guild_id: guild, token: VOICE_TOKEN }
           : { guild_id: null, channel_id: channel, token: callToken(channel) };
@@ -6427,6 +6432,9 @@ const voiceSockets = new Set<Socket>();
 /** The token Alice's voice session holds now: a connection identifying
  *  with the one before is no longer valid, as on Discord. */
 let voiceToken = VOICE_TOKEN;
+/** Whether POST /_control/voice-drop?code=4006 gave Alice's voice session up,
+ *  until she asks for a voice server again. */
+let voiceGone = false;
 /** Whether POST /_control/voice-discovery?off has the voice server ignore
  *  address discovery. */
 let discoveryOff = false;
@@ -14090,7 +14098,14 @@ const server = Bun.serve<SocketData>({
     }
     if (req.method === "POST" && path === "/_control/voice-drop") {
       const calls = [...voiceSockets].filter((ws) => !ws.data.stream && ws.data.callKey);
-      for (const ws of calls) ws.close(4015, "Voice server crashed.");
+      if (url.searchParams.get("code") === "4006") {
+        voiceToken = MOVED_VOICE_TOKEN;
+        voiceGone = calls.length > 0;
+        callSessions.clear();
+        for (const ws of calls) ws.close(4006, "Session is no longer valid.");
+      } else {
+        for (const ws of calls) ws.close(4015, "Voice server crashed.");
+      }
       return new Response(`dropped ${calls.length} call connection(s)\n`, { status: calls.length ? 200 : 409 });
     }
     if (req.method === "POST" && path === "/_control/voice-move") {
@@ -14509,6 +14524,17 @@ const server = Bun.serve<SocketData>({
       const message = post(DM_DAVE, users.dave, `Hi Alice, it's Dave (${messages.get(DM_DAVE)!.length + 1})`, Date.now());
       dispatch("MESSAGE_CREATE", dispatched(message, origin));
       return new Response("Dave wrote\n");
+    }
+    if (req.method === "POST" && path === "/_control/request") {
+      if (url.searchParams.has("delete")) {
+        const gone = messages.get(REQUEST_ERIN)!.pop()!;
+        byId.delete(gone.id);
+        dispatch("MESSAGE_DELETE", { id: gone.id, channel_id: REQUEST_ERIN });
+        return new Response("Erin deleted a message\n");
+      }
+      const message = post(REQUEST_ERIN, strangers.erin!, "Never mind, I found it", Date.now());
+      dispatch("MESSAGE_CREATE", dispatched(message, origin));
+      return new Response("Erin wrote\n");
     }
     if (req.method === "POST" && path === "/_control/call") {
       const channel = url.searchParams.has("group") ? WEEKEND : DM_BOB;

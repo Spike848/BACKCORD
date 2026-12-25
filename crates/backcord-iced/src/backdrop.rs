@@ -1102,7 +1102,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Pick => {
             return Task::perform(
                 async move {
-                    let file = rfd::AsyncFileDialog::new()
+                    let file = crate::file_dialog::new()
                         .set_title(backcord_iced_kit::i18n::tr("Choose a background"))
                         .add_filter(
                             backcord_iced_kit::i18n::tr("Pictures and videos"),
@@ -1272,7 +1272,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::PickIcon => {
             return Task::perform(
                 async move {
-                    let file = rfd::AsyncFileDialog::new()
+                    let file = crate::file_dialog::new()
                         .set_title(backcord_iced_kit::i18n::tr("Choose an icon"))
                         .add_filter(
                             backcord_iced_kit::i18n::tr("Pictures and videos"),

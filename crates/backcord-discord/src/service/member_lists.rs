@@ -48,7 +48,7 @@ pub(super) struct MemberLists {
     names: Arc<RwLock<Names>>,
     /// Servers with a channel on screen or pointed at, the latest last;
     /// the last [`MOST_VIEWED`] are subscribed again after reconnecting,
-    /// and all in `windows`.
+    /// and all in `windows` and the one on screen.
     viewing: Vec<String>,
     /// The servers with a chat window open (`chatwin.rs` in backcord-iced),
     /// which stay in `viewing` whatever is opened since: this session
@@ -186,7 +186,8 @@ impl MemberLists {
     }
 
     /// Notes `guild` opened or pointed at, the latest; whether it's new.
-    /// Only the last [`MOST_VIEWED`] are kept, beside the chat windows'.
+    /// Only the last [`MOST_VIEWED`] are kept, beside the chat windows' and
+    /// the one on screen.
     fn note_viewed(&mut self, guild: &str) -> bool {
         let new = match self.viewing.iter().position(|kept| kept == guild) {
             Some(at) => {
@@ -203,15 +204,17 @@ impl MemberLists {
         new
     }
 
-    /// Leaves the last [`MOST_VIEWED`] servers viewed, and every one with a
-    /// chat window open.
+    /// Leaves the last [`MOST_VIEWED`] servers viewed, every one with a chat
+    /// window open, and the one on screen: pointing at 20 others on the rail
+    /// left it out, and it went silent once the connection came back.
     fn forget_oldest(&mut self) {
-        let windows = &self.windows;
-        let others = self.viewing.iter().filter(|guild| !windows.contains(guild));
+        let (windows, on_screen) = (&self.windows, &self.on_screen);
+        let stays = |guild: &String| windows.contains(guild) || on_screen.as_ref() == Some(guild);
+        let others = self.viewing.iter().filter(|guild| !stays(guild));
         let mut over = others.count().saturating_sub(MOST_VIEWED);
         if over > 0 {
             self.viewing.retain(|guild| {
-                let goes = over > 0 && !windows.contains(guild);
+                let goes = over > 0 && !stays(guild);
                 over -= usize::from(goes);
                 !goes
             });
@@ -331,15 +334,37 @@ impl MemberLists {
         Ok(())
     }
 
-    /// Asks again when the calls of a server asked this session, or on
-    /// screen, started, as it comes back from an outage or is joined again,
-    /// having lost its times when it went.
+    /// A server came back from an outage or was joined again. One opened or
+    /// pointed at is subscribed to again, as its subscription went with it,
+    /// and Discord's client does. One asked this session, or on screen, is
+    /// asked again when its calls started, having lost its times.
     pub(super) async fn server_back(&mut self, gateway: &mut Gateway, guild: &str) -> Result<()> {
+        if let Some((channel, window)) = self.subscribe_back(guild) {
+            gateway
+                .subscribe_window(guild, channel.as_deref(), window)
+                .await?;
+        }
         if self.asked.contains_key(guild) || self.on_screen.as_deref() == Some(guild) {
             self.asked.remove(guild);
             self.ask(gateway, guild).await?;
         }
         Ok(())
+    }
+
+    /// What to subscribe to of a server that came back: the channel whose
+    /// member list is on screen, if it's this server's, and where that's
+    /// scrolled to. None for a server neither opened nor pointed at.
+    fn subscribe_back(&mut self, guild: &str) -> Option<(Option<String>, usize)> {
+        self.subscribed.remove(guild);
+        if !self.viewing.iter().any(|viewed| viewed == guild) {
+            return None;
+        }
+        let Some(list) = self.shown.as_ref().filter(|list| list.guild() == guild) else {
+            return Some((None, 0));
+        };
+        self.subscribed
+            .insert(guild.to_owned(), list.readers().to_owned());
+        Some((Some(list.channel().to_owned()), list.window()))
     }
 
     /// Notes a channel on screen while Discord can't be told, and shows the
@@ -863,6 +888,49 @@ mod tests {
         assert!(lists.note_windows(Vec::new()).is_empty());
         assert_eq!(lists.viewing.len(), MOST_VIEWED);
         assert_eq!(lists.viewing.first().map(String::as_str), Some("140"));
+    }
+
+    /// Pointing at 20 other servers on the rail left the one on screen out of
+    /// those subscribed again: after a lost connection, a large server's
+    /// messages and member list stopped with it still open.
+    #[tokio::test]
+    async fn the_server_on_screen_stays_subscribed_whatever_is_pointed_at() {
+        let (live, _) = broadcast::channel(8);
+        let mut lists = MemberLists::new(Vec::new(), live, Arc::default(), Presence::Online);
+        lists.on_screen = Some("1".into());
+        lists.note_viewed("1");
+        for guild in 100..160 {
+            lists.note_viewed(&guild.to_string());
+        }
+        assert_eq!(lists.viewing.len(), MOST_VIEWED + 1);
+        assert_eq!(lists.viewing[..2], ["1", "140"]);
+        // Another on screen, it's as any other.
+        lists.on_screen = Some("159".into());
+        lists.note_viewed("159");
+        assert_eq!(lists.viewing.len(), MOST_VIEWED + 1);
+        lists.note_viewed("200");
+        assert!(!lists.viewing.contains(&"1".to_owned()));
+    }
+
+    /// A server left and joined again, or back from an outage, was taken as
+    /// subscribed to still, and nothing asked Discord for it again.
+    #[tokio::test]
+    async fn a_server_that_came_back_is_subscribed_to_again() {
+        let (live, _) = broadcast::channel(8);
+        let mut lists = MemberLists::new(Vec::new(), live, Arc::default(), Presence::Online);
+        assert_eq!(lists.subscribe_back("10"), None, "never opened");
+        lists.note_viewed("10");
+        lists.note_viewed("20");
+        lists.subscribed.insert("10".into(), "everyone".into());
+        // Another server's list is on screen: the server alone, and its own
+        // list is asked for as it's opened.
+        lists.shown = Some(MemberList::new("20".into(), "21".into(), "everyone".into()));
+        assert_eq!(lists.subscribe_back("10"), Some((None, 0)));
+        assert!(!lists.subscribed.contains_key("10"));
+        // Its list on screen, with it.
+        assert!(lists.unsent());
+        assert_eq!(lists.subscribe_back("20"), Some((Some("21".into()), 0)));
+        assert!(!lists.unsent());
     }
 
     #[tokio::test]

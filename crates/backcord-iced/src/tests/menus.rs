@@ -273,6 +273,36 @@ fn a_servers_menu_shows_and_changes_its_notifications() {
     );
 }
 
+/// A switch of the servers' notifications turned over and back in the menu,
+/// which stays open, sends the one it shows both times.
+#[test]
+fn a_servers_notification_switches_turn_back_in_the_same_menu() {
+    let (mut app, _folder) = discord_server(0, |_, _| {});
+    open_place(&mut app, SERVER, Point::new(100.0, 100.0), false);
+    let at = index(&app, "Notification settings");
+    let _ = app.update(Message::Menu(crate::menus::Event::Light(at)));
+    // Suppress Highlights, Mute New Events, Mobile Push Notifications.
+    for row in [6, 7, 8] {
+        let _ = app.update(Message::Menu(crate::menus::Event::SubChoose(row)));
+        let _ = app.update(Message::Menu(crate::menus::Event::SubChoose(row)));
+    }
+    let sent: Vec<_> = changes(&mut app)
+        .into_iter()
+        .map(|(_, change)| change)
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            NotificationChange::SuppressHighlights(true),
+            NotificationChange::SuppressHighlights(false),
+            NotificationChange::MuteEvents(true),
+            NotificationChange::MuteEvents(false),
+            NotificationChange::MobilePush(false),
+            NotificationChange::MobilePush(true),
+        ]
+    );
+}
+
 #[test]
 fn notification_settings_open_from_the_servers_menu_as_a_dialog() {
     use backcord_core::backcord_discord::notifications::{Level, Override};

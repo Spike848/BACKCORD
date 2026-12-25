@@ -93,6 +93,8 @@ pub mod geometry;
 
 mod belt;
 mod buffer;
+// BACKCORD port: a window kept, drawn on where it changed.
+mod canvas;
 mod color;
 mod engine;
 mod quad;
@@ -158,6 +160,9 @@ pub struct Renderer {
     staging_belt: crate::belt::StagingBelt,
     /// BACKCORD port: when its last frame was drawn for the window.
     presented: Option<std::time::Instant>,
+    /// BACKCORD port: where the frames that change little are drawn, when
+    /// it's asked for.
+    canvas: Option<canvas::Canvas>,
 }
 
 impl Renderer {
@@ -176,9 +181,10 @@ impl Renderer {
             text: text::State::new(),
             text_viewport: engine.text_pipeline.create_viewport(&engine.device),
             presented: None,
+            canvas: canvas::wanted().then(canvas::Canvas::default),
 
             #[cfg(any(feature = "svg", feature = "image"))]
-            image: image::State::new(),
+            image: image::State::new(canvas::wanted()),
 
             #[cfg(any(feature = "svg", feature = "image"))]
             image_cache: std::cell::RefCell::new(engine.create_image_cache()),
@@ -199,6 +205,7 @@ impl Renderer {
         clear_color: Option<Color>,
         target: &wgpu::TextureView,
         viewport: &Viewport,
+        changed: Option<Vec<Rectangle>>,
     ) -> wgpu::CommandEncoder {
         let mut encoder = self.engine.device.create_command_encoder(
             &wgpu::CommandEncoderDescriptor {
@@ -206,8 +213,33 @@ impl Renderer {
             },
         );
 
+        #[cfg(any(feature = "svg", feature = "image"))]
+        let missing = self.image.missing.len();
         self.prepare(&mut encoder, viewport);
-        self.render(&mut encoder, target, clear_color, viewport);
+        // BACKCORD port: the window's frame, on its canvas if it can be.
+        #[cfg_attr(
+            not(any(feature = "svg", feature = "image")),
+            expect(unused_mut, reason = "only pictures come late")
+        )]
+        let kept = changed.is_some_and(|mut changed| {
+            // A picture that wasn't there may be now, and the other way
+            // round.
+            #[cfg(any(feature = "svg", feature = "image"))]
+            {
+                changed.extend_from_slice(&self.image.missing);
+                drop(self.image.missing.drain(..missing));
+            }
+            self.render_on_canvas(
+                &mut encoder,
+                target,
+                clear_color,
+                viewport,
+                &changed,
+            )
+        });
+        if !kept {
+            self.render(&mut encoder, target, clear_color, viewport);
+        }
 
         // BACKCORD port: the same frame again, for the glass over it.
         if let Some(copy) =
@@ -259,14 +291,18 @@ impl Renderer {
         let text = &self.engine.text_pipeline;
         text.limit(moving.then_some(LETTERS_A_FRAME));
         swap::presented();
-        swap::apply(self.layers.iter());
-        let encoder = self.draw(clear_color, frame, viewport);
+        let mut changed = self.canvas.is_some().then(Vec::new);
+        swap::apply(self.layers.iter(), changed.as_mut());
+        let encoder = self.draw(clear_color, frame, viewport, changed);
         let text = &self.engine.text_pipeline;
         text.limit(None);
-        if text.unfinished()
-            && let Some(wake) = ON_UNFINISHED.get()
-        {
-            wake();
+        if text.unfinished() {
+            if let Some(canvas) = &mut self.canvas {
+                canvas.anew();
+            }
+            if let Some(wake) = ON_UNFINISHED.get() {
+                wake();
+            }
         }
 
         self.submit(encoder)
@@ -304,10 +340,13 @@ impl Renderer {
         self.layers = layer::Stack::new();
         self.quad = quad::State::new();
         self.triangle = None;
+        if let Some(canvas) = &mut self.canvas {
+            canvas.release();
+        }
         self.text.release();
         #[cfg(any(feature = "svg", feature = "image"))]
         {
-            self.image = image::State::new();
+            self.image = image::State::new(self.canvas.is_some());
             *self.image_cache.get_mut() = self.engine.create_image_cache();
         }
         self.staging_belt =
@@ -378,7 +417,7 @@ impl Renderer {
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
-        let mut encoder = self.draw(Some(background_color), &view, viewport);
+        let mut encoder = self.draw(Some(background_color), &view, viewport, None);
 
         let texture = crate::color::convert(
             &self.engine.device,
@@ -603,19 +642,12 @@ impl Renderer {
                     ops: wgpu::Operations {
                         load: match clear_color {
                             Some(background_color) => wgpu::LoadOp::Clear({
-                                let [r, g, b, a] =
-                                    graphics::color::pack(background_color)
-                                        .components();
+                                let [r, g, b, a] = ground(background_color);
 
-                                // BACKCORD port: premultiplied, as every
-                                // shader writes the frame (and the
-                                // desktop composes a see-through window):
-                                // a straight see-through clear would add
-                                // its colour over the desktop, too bright.
                                 wgpu::Color {
-                                    r: f64::from(r * a),
-                                    g: f64::from(g * a),
-                                    b: f64::from(b * a),
+                                    r: f64::from(r),
+                                    g: f64::from(g),
+                                    b: f64::from(b),
                                     a: f64::from(a),
                                 }
                             }),
@@ -847,6 +879,26 @@ impl Renderer {
     }
 }
 
+/// BACKCORD port: what a frame is cleared to for this colour: premultiplied,
+/// as every shader writes the frame (and the desktop composes a see-through
+/// window). A straight see-through clear would add its colour over the
+/// desktop, too bright.
+fn ground(color: Color) -> [f32; 4] {
+    let [r, g, b, a] = graphics::color::pack(color).components();
+    [r * a, g * a, b * a, a]
+}
+
+/// BACKCORD port: sends the GPU commands that do nothing.
+fn nothing(device: &wgpu::Device, queue: &wgpu::Queue) {
+    let mut encoder =
+        device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("iced_wgpu nothing"),
+        });
+    encoder.insert_debug_marker("nothing");
+    let _ = queue.submit([encoder.finish()]);
+    let _ = device.poll(wgpu::PollType::Poll);
+}
+
 /// BACKCORD port: has the driver give back what was just let go of. NVIDIA's
 /// keeps the memory, the process's as much as the card's, until commands come
 /// a second or two later, and a minimized window sends none. A thread sends
@@ -861,8 +913,6 @@ fn give_back(
     queue: wgpu::Queue,
     storage: std::sync::Weak<std::sync::RwLock<primitive::Storage>>,
 ) {
-    const APART: std::time::Duration = std::time::Duration::from_secs(1);
-
     let sending = std::thread::Builder::new()
         .name("backcord-gpu-rest".to_owned())
         .spawn(move || {
@@ -880,14 +930,7 @@ fn give_back(
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .rest();
                     drop(storage);
-                    let mut encoder = device.create_command_encoder(
-                        &wgpu::CommandEncoderDescriptor {
-                            label: Some("iced_wgpu nothing"),
-                        },
-                    );
-                    encoder.insert_debug_marker("nothing");
-                    let _ = queue.submit([encoder.finish()]);
-                    let _ = device.poll(wgpu::PollType::Poll);
+                    nothing(&device, &queue);
                     waits
                 });
                 let Some(waits) = sent else {
@@ -896,7 +939,7 @@ fn give_back(
                 if !times.again(waits) {
                     return;
                 }
-                std::thread::sleep(APART);
+                std::thread::sleep(GiveBack::APART);
             }
         });
     if let Err(error) = sending {
@@ -913,6 +956,8 @@ struct GiveBack {
 }
 
 impl GiveBack {
+    /// How long between one and the next.
+    const APART: std::time::Duration = std::time::Duration::from_secs(1);
     /// What the driver needs to hear after the last thing went.
     const AFTER: u32 = 4;
     /// The most of them, whatever waits: another window may go on drawing
@@ -991,6 +1036,10 @@ impl core::Renderer for Renderer {
 
     fn reset(&mut self, new_bounds: Rectangle) {
         self.layers.reset(new_bounds);
+        // BACKCORD port: it's drawn anew.
+        if let Some(canvas) = &mut self.canvas {
+            canvas.anew();
+        }
     }
 
     fn allocate_image(

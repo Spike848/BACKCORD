@@ -5019,6 +5019,7 @@ Joining as	Entri come
 Add an Account	Aggiungi un account
 Switching accounts...	Cambio account in corso...
 Switch accounts in BACKCORD's main window.	Cambia account nella finestra principale di BACKCORD.
+Sign out in BACKCORD's main window.	Esci dalla finestra principale di BACKCORD.
 Look for a newer BACKCORD.	Cerca una versione più recente di BACKCORD.
 Checking for updates…	Ricerca aggiornamenti…
 BACKCORD is up to date.	BACKCORD è aggiornato.
@@ -7156,7 +7157,7 @@ TIME IN VOICE	TEMPO IN VOCALE
 TOP CHANNELS	CANALI PIÙ USATI
 Last 7 days	Ultimi 7 giorni
 Total	Totale
-Counted while the plug-in is on, kept only on this PC in voice-stats.json.	Conteggiato mentre il plugin è attivo, salvato solo su questo PC in voice-stats.json.
+Counted while the plug-in is on, kept only on this PC, each account's on its own.	Conteggiato mentre il plugin è attivo, salvato solo su questo PC, ogni account per conto suo.
 year	anno
 years	anni
 month	mese
@@ -12194,6 +12195,10 @@ Windows has BACKCORD's notifications turned off.	Le notifiche di BACKCORD sono d
 Desktop notifications don't work here.	Le notifiche desktop non funzionano qui.
 Windows' notification settings	Impostazioni notifiche di Windows
 Leave the call and restart	Esci dalla chiamata e riavvia
+Leave the call and restart in Safe Mode	Esci dalla chiamata e riavvia in modalità sicura
+Leave the call and exit Safe Mode	Esci dalla chiamata e dalla modalità sicura
+Leave the call and find the culprit	Esci dalla chiamata e trova il colpevole
+Leave the call, make portable and restart	Esci dalla chiamata, rendi portatile e riavvia
 Attachment: {}	Allegato: {}
 Post guidelines can be up to {} characters.	Le linee guida dei post possono avere al massimo {} caratteri.
 Give each trait with an emoji some words too.	Aggiungi delle parole a ogni tratto che ha un'emoji.

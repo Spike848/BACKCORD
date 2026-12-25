@@ -601,7 +601,7 @@ pub fn menu_act(
                 focus,
                 Task::perform(
                     async {
-                        rfd::AsyncFileDialog::new()
+                        crate::file_dialog::new()
                             .set_title(tr("Convert to GIF"))
                             .pick_file()
                             .await
@@ -735,7 +735,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::PickFolder => Task::perform(
             async {
-                rfd::AsyncFileDialog::new()
+                crate::file_dialog::new()
                     .set_title(tr("Image Folder"))
                     .pick_folder()
                     .await

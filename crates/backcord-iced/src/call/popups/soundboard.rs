@@ -479,7 +479,7 @@ pub(crate) fn download(app: &App, id: String, name: String) -> Task<Message> {
     let file = format!("{}.mp3", crate::image_viewer::suggested_name(&name));
     Task::perform(
         async move {
-            rfd::AsyncFileDialog::new()
+            crate::file_dialog::new()
                 .set_title(backcord_iced_kit::i18n::tr("Download Sound"))
                 .set_file_name(file)
                 .save_file()

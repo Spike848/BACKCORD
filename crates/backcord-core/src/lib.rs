@@ -19,6 +19,7 @@ use anyhow::Context;
 /// chat model shares its types; the `discord` feature is what connects.
 pub use backcord_discord;
 
+pub mod account_counts;
 pub mod application;
 #[cfg(feature = "discord")]
 pub mod attenuation;
@@ -528,8 +529,6 @@ pub fn keep_discord_files(root: &std::path::Path) {
     backcord_discord::cache::keep_in(root.join("discord-account.json"));
     backcord_discord::explore::keep_in(root.join("disboard-servers.json"));
     backcord_discord::scam_links::keep_in(root.join("scam-links.txt"));
-    crate::voice_stats::keep_in(root.join("voice-stats.json"));
-    crate::message_stats::keep_in(root.join("message-stats.json"));
 }
 
 /// The pictures and previews Discord accounts keep on disk, as Settings ›

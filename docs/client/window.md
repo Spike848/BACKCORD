@@ -24,7 +24,9 @@ The renderer is chosen once as BACKCORD starts (`graphics::plan`):
 Settings → Advanced → Render with the GPU, on by default, unless
 `--renderer gpu|software` says otherwise for that start.
 The window system allows one renderer per process, so a changed setting
-applies from the next start, which Advanced's Restart BACKCORD makes.
+applies from the next start, which Advanced's Restart BACKCORD makes. In a
+call, that button and every other that restarts BACKCORD say they leave it
+(`updates::restart_label`), as the updater's does.
 `renderer::choose` lets only the chosen renderer start (each vendored one
 has a switch, as iced's own choice between them reads only
 `ICED_BACKEND`), before any picture is made, as each takes pictures in its

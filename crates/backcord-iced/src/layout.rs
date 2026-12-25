@@ -35,6 +35,35 @@ pub struct LastVoice {
     pub room: String,
 }
 
+/// How an account's microphone and hearing were left: muted by its own mute,
+/// and deafened, which leaves that mute as it was beneath. What a file
+/// doesn't say counts as muted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Hushed {
+    pub muted: bool,
+    pub deafened: bool,
+}
+
+impl Default for Hushed {
+    fn default() -> Self {
+        Self {
+            muted: true,
+            deafened: false,
+        }
+    }
+}
+
+impl Hushed {
+    /// As a call going on has it.
+    pub fn of(voice: &backcord_core::voice::State) -> Self {
+        Self {
+            muted: voice.muted && !voice.unmute_on_undeafen,
+            deafened: voice.deafened,
+        }
+    }
+}
+
 /// An Activity allowed to be authorized with an account: its name, and the
 /// scopes it was allowed.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -97,6 +126,10 @@ pub struct Layout {
     /// last closed, crashed or restarted, which it joins again; none once
     /// it was left.
     pub last_voice: Option<LastVoice>,
+    /// How each Discord account was last muted and deafened, by user id, as
+    /// Discord's client remembers it: its next call starts so, after a
+    /// restart, a crash or a kill too ([`Layout::joins`]).
+    pub hushed: BTreeMap<String, Hushed>,
     /// Long messages fold to twelve lines, with Show more.
     pub collapse_long: bool,
     /// The sites whose masked links open without asking, by host, as
@@ -284,6 +317,9 @@ pub struct ProfileSet {
     pub colour: String,
     pub theme_top: String,
     pub theme_bottom: String,
+    /// Kept from a server's profile, which has no colours, and whose empty
+    /// texts are the main profile's.
+    pub server: bool,
 }
 
 impl ProfileSet {
@@ -2322,6 +2358,17 @@ impl Layout {
 }
 
 impl Layout {
+    /// How `user`'s next call starts: unmuted, and deafened. Muted or
+    /// deafened when either the choice for calls or how the account was left
+    /// says so.
+    pub fn joins(&self, user: Option<&str>) -> (bool, bool) {
+        let left = user.and_then(|user| self.hushed.get(user));
+        (
+            self.unmute_on_join.unwrap_or(true) && left.is_none_or(|left| !left.muted),
+            self.deafen_on_join || left.is_some_and(|left| left.deafened),
+        )
+    }
+
     /// Reads `layout.json`; a missing or unreadable file keeps nothing. A
     /// key this client can't read (of the wrong type, or from another
     /// version) loses only itself, not every other setting.
@@ -2612,6 +2659,16 @@ fn pending() -> MutexGuard<'static, BTreeMap<PathBuf, Waiting>> {
 /// Keeps `value` under `key` in `layout.json`, leaving the rest as it is:
 /// written a second after the changes stop.
 pub fn store(root: &Path, key: &str, value: impl serde::Serialize) {
+    keep(root, key, value, false);
+}
+
+/// As [`store`], written at once, by the writer's thread: what a crash or a
+/// kill straight after mustn't lose.
+pub fn store_now(root: &Path, key: &str, value: impl serde::Serialize) {
+    keep(root, key, value, true);
+}
+
+fn keep(root: &Path, key: &str, value: impl serde::Serialize, now: bool) {
     // A chat window (Pop Out Chat) leaves the file to the main window.
     if sysplus_held(key) || crate::chatwin::is_child() {
         return;
@@ -2621,7 +2678,34 @@ pub fn store(root: &Path, key: &str, value: impl serde::Serialize) {
         .entry(root.to_owned())
         .or_insert_with(|| Waiting::new(root))
         .set(key, Some(value));
-    writer().send(()).ok();
+    writer().send(now).ok();
+}
+
+/// Keeps `value` under `inner` of the map kept under `key`, leaving the
+/// map's others as they are, for one who hasn't the map at hand as BACKCORD
+/// closes. A file that can't be read now is left alone.
+pub fn store_in(root: &Path, key: &str, inner: &str, value: impl serde::Serialize) {
+    if sysplus_held(key) || crate::chatwin::is_child() {
+        return;
+    }
+    let value = serde_json::to_value(value).expect("layout values serialize");
+    let mut pending = pending();
+    let waiting = pending
+        .entry(root.to_owned())
+        .or_insert_with(|| Waiting::new(root));
+    let mut map = waiting
+        .layout
+        .as_ref()
+        .and_then(|layout| layout.get(key))
+        .cloned()
+        .unwrap_or_else(|| serde_json::Value::Object(Default::default()));
+    if waiting.layout.is_none() || !map.is_object() {
+        return;
+    }
+    map[inner] = value;
+    waiting.set(key, Some(map));
+    drop(pending);
+    writer().send(false).ok();
 }
 
 /// Takes `key` out of `layout.json`, so it reads as its default: written
@@ -2634,7 +2718,7 @@ pub fn forget(root: &Path, key: &str) {
         .entry(root.to_owned())
         .or_insert_with(|| Waiting::new(root))
         .set(key, None);
-    writer().send(()).ok();
+    writer().send(false).ok();
 }
 
 thread_local! {
@@ -2711,18 +2795,24 @@ fn on_disk(root: &Path) -> Option<serde_json::Value> {
     )
 }
 
-/// The thread that writes the layouts a while after their last change.
-fn writer() -> &'static mpsc::Sender<()> {
-    static WRITER: OnceLock<mpsc::Sender<()>> = OnceLock::new();
+/// The thread that writes the layouts a while after their last change, or
+/// at once when told so.
+fn writer() -> &'static mpsc::Sender<bool> {
+    static WRITER: OnceLock<mpsc::Sender<bool>> = OnceLock::new();
     WRITER.get_or_init(|| {
-        let (sender, changes) = mpsc::channel();
+        let (sender, changes) = mpsc::channel::<bool>();
         let spawned = std::thread::Builder::new()
             .name("backcord-layout".into())
             .spawn(move || {
-                while changes.recv().is_ok() {
+                while let Ok(mut now) = changes.recv() {
                     // Each change waits out the next, up to a point.
                     let first = std::time::Instant::now();
-                    while first.elapsed() < WRITE_BY && changes.recv_timeout(WRITE_AFTER).is_ok() {}
+                    while !now
+                        && first.elapsed() < WRITE_BY
+                        && let Ok(next) = changes.recv_timeout(WRITE_AFTER)
+                    {
+                        now = next;
+                    }
                     flush_all();
                 }
             });

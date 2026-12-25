@@ -119,6 +119,10 @@ impl std::error::Error for Invalidated {}
 /// a margin for heartbeats.
 const SEND_LIMIT: usize = 110;
 const SEND_WINDOW: Duration = Duration::from_secs(60);
+/// Of those 110, the ones [`Command::Later`]s leave free: a start with a
+/// hundred servers may ask what was deleted in each, and a call joined or a
+/// server opened then waited up to a minute behind them.
+const KEPT_FREE: usize = 30;
 /// Discord allows 5 presence updates in 20 seconds, which the web client
 /// keeps to.
 const PRESENCE_LIMIT: usize = 5;
@@ -162,6 +166,12 @@ const RESUME_WAIT: Duration = Duration::from_millis(10);
 const PROBE: Duration = Duration::from_secs(5);
 #[cfg(test)]
 const PROBE: Duration = Duration::from_millis(300);
+/// How long a try to resume may still take once the network changed under
+/// it, before the next goes on the new one.
+#[cfg(not(test))]
+const OLD_NETWORK: Duration = Duration::from_secs(2);
+#[cfg(test)]
+const OLD_NETWORK: Duration = Duration::from_millis(100);
 /// How long a session whose connection was lost is kept to resume, most of
 /// it while there's no network at all. A new one costs an IDENTIFY, of which
 /// a train's tunnels would use up the hour's.
@@ -282,6 +292,9 @@ pub struct Dispatch {
 /// A command for the connection's task.
 enum Command {
     Send(u64, Value),
+    /// One nobody waits for, which goes once those that someone may wait
+    /// for have room left: see [`KEPT_FREE`].
+    Later(u64, Value),
     /// Close the connection, which ends the session.
     Close,
 }
@@ -449,6 +462,7 @@ impl Gateway {
             session_id: None,
             resume_url: None,
             limiter,
+            later: VecDeque::new(),
             presences: Limiter::new(PRESENCE_LIMIT, presence_window()),
             presence: None,
             resumes: 0,
@@ -513,16 +527,27 @@ impl Gateway {
     /// Queues a command, which goes when Discord's send limit allows,
     /// after resuming the session if the connection was lost.
     async fn send(&mut self, op: u64, data: Value) -> Result<()> {
+        self.queue(Command::Send, op, data).await
+    }
+
+    /// Queues a command as [`Self::send`] or, with [`Command::Later`],
+    /// behind those someone may wait for.
+    async fn queue(
+        &mut self,
+        command: fn(u64, Value) -> Command,
+        op: u64,
+        data: Value,
+    ) -> Result<()> {
         // Bot Accounts: only what a bot may send, as a bot sends it.
         if self.bot {
             for (op, data) in crate::botlogin::commands(op, data) {
-                if self.commands.send(Command::Send(op, data)).is_err() {
+                if self.commands.send(command(op, data)).is_err() {
                     return Err(self.ended().await);
                 }
             }
             return Ok(());
         }
-        if self.commands.send(Command::Send(op, data)).is_ok() {
+        if self.commands.send(command(op, data)).is_ok() {
             return Ok(());
         }
         Err(self.ended().await)
@@ -541,9 +566,11 @@ impl Gateway {
     /// Asks which of a server's channels, roles, emoji and stickers exist,
     /// with the hashes of those BACKCORD has (see
     /// [`crate::ready::Server::entity_hashes`]), for a partial server whose
-    /// deletes Discord couldn't say. DELETED_ENTITY_IDS answers.
+    /// deletes Discord couldn't say. DELETED_ENTITY_IDS answers. One goes
+    /// for each such server, so they leave room for other commands.
     pub async fn request_deleted_entities(&mut self, hashes: Value) -> Result<()> {
-        self.send(REQUEST_DELETED_ENTITY_IDS, hashes).await
+        self.queue(Command::Later, REQUEST_DELETED_ENTITY_IDS, hashes)
+            .await
     }
 
     /// Tells Discord this session's status and activities.
@@ -1007,6 +1034,11 @@ impl Limiter {
 
     /// When the next command may go.
     fn free_at(&mut self, now: Instant) -> Instant {
+        self.free_under(self.limit, now)
+    }
+
+    /// When fewer than `limit` commands have gone in the last window.
+    fn free_under(&mut self, limit: usize, now: Instant) -> Instant {
         while self
             .sent
             .front()
@@ -1014,9 +1046,9 @@ impl Limiter {
         {
             self.sent.pop_front();
         }
-        match self.sent.front() {
-            Some(oldest) if self.sent.len() >= self.limit => *oldest + self.window,
-            _ => now,
+        match self.sent.len().checked_sub(limit) {
+            Some(over) => self.sent.get(over).map_or(now, |sent| *sent + self.window),
+            None => now,
         }
     }
 }
@@ -1040,6 +1072,9 @@ struct Connection {
     session_id: Option<String>,
     resume_url: Option<String>,
     limiter: Limiter,
+    /// The [`Command::Later`]s waiting, oldest first, for the connection
+    /// after this one too.
+    later: VecDeque<(u64, Value)>,
     /// Presence updates, which Discord allows 5 of in 20 seconds; the
     /// latest waits, replacing any before it, while that's used up.
     presences: Limiter,
@@ -1094,6 +1129,8 @@ impl Connection {
             let now = Instant::now();
             let free_at = self.limiter.free_at(now);
             let presence_at = self.presences.free_at(now).max(free_at);
+            let most_later = self.limiter.limit.saturating_sub(KEPT_FREE).max(1);
+            let later_at = self.limiter.free_under(most_later, now);
             tokio::select! {
                 () = tokio::time::sleep_until(self.next_heartbeat) => {
                     if !self.acked {
@@ -1132,6 +1169,17 @@ impl Connection {
                     }
                     *held = None;
                 }
+                () = tokio::time::sleep_until(later_at),
+                    if held.is_none() && !self.later.is_empty() =>
+                {
+                    if let Some((op, data)) = self.later.pop_front()
+                        && let Err(error) = self.write(op, &data).await
+                    {
+                        // It didn't go: the next connection sends it.
+                        self.later.push_front((op, data));
+                        return Err(error);
+                    }
+                }
                 () = tokio::time::sleep_until(presence_at), if self.presence.is_some() => {
                     if let Some(presence) = self.presence.take() {
                         self.presences.sent.push_back(Instant::now());
@@ -1150,6 +1198,7 @@ impl Connection {
                         }
                         *held = Some((op, data));
                     }
+                    Some(Command::Later(op, data)) => self.later.push_back((op, data)),
                     Some(Command::Close) | None => {
                         let _ = timeout(IO_TIMEOUT, self.socket.close(None)).await;
                         return Ok(());
@@ -1366,9 +1415,21 @@ impl Connection {
                 }
             }
             self.resumes += 1;
-            match self.reconnect(&url, &session_id).await {
-                Ok(()) => return Ok(()),
-                Err(error) => tracing::warn!(%error, "could not resume the gateway session"),
+            network.mark_unchanged();
+            tokio::select! {
+                resumed = self.reconnect(&url, &session_id) => match resumed {
+                    Ok(()) => return Ok(()),
+                    Err(error) => tracing::warn!(%error, "could not resume the gateway session"),
+                },
+                // A try begun on the network of before would wait out its
+                // whole time on it, and count: the next goes on the new one.
+                () = async {
+                    crate::network::changed(&mut network).await;
+                    tokio::time::sleep(OLD_NETWORK).await;
+                } => {
+                    tracing::info!("the network changed, trying again to resume the gateway session");
+                    self.resumes = 0;
+                }
             }
         }
     }
@@ -1646,6 +1707,7 @@ mod tests {
             session_id: None,
             resume_url: None,
             limiter: limiter(),
+            later: VecDeque::new(),
             presences: Limiter::new(PRESENCE_LIMIT, presence_window()),
             presence: None,
             resumes: 0,
@@ -1920,6 +1982,23 @@ mod tests {
         assert!(error.downcast_ref::<Closed>().is_some_and(Closed::is_final));
     }
 
+    /// A resume begun before the network came back waited out its whole time
+    /// on the old one before the next try.
+    #[tokio::test]
+    async fn a_resume_stuck_on_the_old_network_goes_again_on_the_new() {
+        let discord = Discord::new().await;
+        let (gateway, peer) = discord.session(SLOW_HEARTBEAT, limiter()).await;
+        drop(peer);
+        // Takes the connection and says nothing, as a dead network does.
+        let (_silent, _) = discord.listener.accept().await.unwrap();
+        crate::network::nudge();
+        let mut peer = timeout(IO_TIMEOUT / 2, discord.accept(SLOW_HEARTBEAT))
+            .await
+            .expect("it waits on the old network");
+        assert_eq!(peer.command().await["op"], RESUME);
+        drop(gateway);
+    }
+
     #[tokio::test]
     async fn a_session_that_cant_resume_ends_after_a_few_tries() {
         let discord = Discord::new().await;
@@ -2003,6 +2082,36 @@ mod tests {
         let later = now + Duration::from_secs(1);
         assert_eq!(limiter.free_at(later), later, "the oldest one aged out");
         assert_eq!(limiter.sent.len(), 1);
+    }
+
+    /// Asking what was deleted in each of a hundred servers used the whole
+    /// minute's commands, and a call joined then waited behind them.
+    #[tokio::test]
+    async fn what_nobody_waits_for_leaves_room_for_the_rest() {
+        let discord = Discord::new().await;
+        let window = Duration::from_secs(3);
+        // Room for three of them, one of which IDENTIFY took.
+        let limiter = Limiter::new(KEPT_FREE + 3, window);
+        let (mut gateway, mut peer) = discord.session(SLOW_HEARTBEAT, limiter).await;
+        let started = Instant::now();
+        for _ in 0..KEPT_FREE + 10 {
+            gateway.request_deleted_entities(json!({})).await.unwrap();
+        }
+        gateway
+            .update_voice_state(Some("a"), Some("b"), false, false, false)
+            .await
+            .unwrap();
+        let mut before = 0;
+        while peer.command().await["op"] == REQUEST_DELETED_ENTITY_IDS {
+            before += 1;
+        }
+        assert!(before <= 2, "{before} went first");
+        assert!(started.elapsed() < window / 2, "the call waited");
+        // They go too, as the window passes.
+        for _ in before..3 {
+            assert_eq!(peer.command().await["op"], REQUEST_DELETED_ENTITY_IDS);
+        }
+        assert!(started.elapsed() >= window / 2, "past their share");
     }
 
     #[tokio::test]

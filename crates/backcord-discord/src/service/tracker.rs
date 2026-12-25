@@ -1859,6 +1859,31 @@ impl Tracker {
             .is_some_and(|entry| !self.elsewhere(entry))
     }
 
+    /// Where this session's call in `guild` is, and whether Discord shows
+    /// this account muted, deafened and filming there, by itself.
+    pub(super) fn own_voice(&self, guild: &str) -> Option<(&str, (bool, bool, bool))> {
+        self.voice
+            .get(&(guild.to_owned(), self.me.clone()))
+            .filter(|entry| !self.elsewhere(entry))
+            .map(|entry| {
+                let shown = (entry.muted, entry.deafened, entry.video);
+                (entry.channel.as_str(), shown)
+            })
+    }
+
+    /// Whether Discord shows this session's stream of `key` live.
+    pub(super) fn shares(&self, key: &str) -> bool {
+        let Some((guild, channel, _)) = stream::parse(key).filter(|(.., user)| *user == self.me)
+        else {
+            return false;
+        };
+        self.voice
+            .get(&(guild.to_owned(), self.me.clone()))
+            .is_some_and(|entry| {
+                entry.streaming && entry.channel == channel && !self.elsewhere(entry)
+            })
+    }
+
     /// Notes when a voice channel's session started, or with none that it
     /// ended; returns whether that changed.
     fn voice_start(&mut self, channel: &str, started: Option<u64>) -> bool {
@@ -2205,9 +2230,13 @@ impl Tracker {
             .filter(|private| private.request)
             .map(|private| private.id.as_str())
             .collect();
-        let peeking = crate::peek::on();
-        self.previews
-            .retain(|id, _| peeking || requests.contains(id.as_str()));
+        // With Message Peek off, a DM's goes, and that it was asked for with
+        // it: turned on again, its message is asked for again.
+        if !crate::peek::on() {
+            self.previews.retain(|id, _| requests.contains(id.as_str()));
+            self.previews_asked
+                .retain(|id| requests.contains(id.as_str()));
+        }
         let wanted: Vec<String> = requests
             .into_iter()
             .filter(|id| !self.previews.contains_key(*id) && !self.previews_asked.contains(*id))
@@ -2260,6 +2289,16 @@ impl Tracker {
     /// Message Peek on in any DM, unless a newer one is; returns whether
     /// the preview changed.
     pub(super) fn preview(&mut self, message: &Message) -> bool {
+        self.keep_preview(message, false)
+    }
+
+    /// [`Self::preview`] of a message edited: where none is known, only the
+    /// channel's latest is kept, as an older one says nothing of the latest.
+    pub(super) fn preview_edited(&mut self, message: &Message) -> bool {
+        self.keep_preview(message, true)
+    }
+
+    fn keep_preview(&mut self, message: &Message, edited: bool) -> bool {
         let channel = &message.channel_id;
         let peeking = crate::peek::on();
         let Some(private) = self.private.iter().find(|private| private.id == *channel) else {
@@ -2280,11 +2319,12 @@ impl Tracker {
         if !request && !peeking {
             return false;
         }
-        if self
-            .previews
-            .get(channel)
-            .is_some_and(|known| known.id.parse::<u64>().ok() > message.id.parse().ok())
-        {
+        let id = message.id.parse::<u64>().ok();
+        let older = match self.previews.get(channel) {
+            Some(known) => known.id.parse::<u64>().ok() > id,
+            None => edited && Some(self.unreads.last_message(channel)) > id,
+        };
+        if older {
             return false;
         }
         let text = self
@@ -5572,8 +5612,8 @@ mod tests {
         );
         assert_eq!(
             tracker.peeks_wanted(),
-            ["30"],
-            "20 was asked for already, as a request"
+            ["30", "20"],
+            "what 20 showed as a request went as it was accepted"
         );
         assert!(tracker.peeks_wanted().is_empty());
         let peek = |tracker: &mut Tracker| {
@@ -5596,6 +5636,42 @@ mod tests {
         assert_eq!(preview.text.chars().count(), crate::peek::KEPT + 1);
         crate::peek::set_on(false);
         assert_eq!(peek(&mut tracker), None);
+
+        // Off, what was kept goes; on again, it's asked for again.
+        assert!(tracker.previews_wanted().is_empty());
+        crate::peek::set_on(true);
+        assert_eq!(tracker.peeks_wanted(), ["30", "20"]);
+        crate::peek::set_on(false);
+    }
+
+    #[test]
+    fn an_older_message_edited_is_no_dms_latest() {
+        let ready = json!({
+            "user": {"id": "1", "username": "me"},
+            "users": [{"id": "2", "username": "ann"}],
+            "private_channels": [
+                {"id": "20", "type": 1, "recipient_ids": ["2"], "last_message_id": "600"},
+            ],
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let message = |id: &str, content: &str| {
+            crate::message::parse(&json!({
+                "id": id, "channel_id": "20", "content": content,
+                "author": {"id": "2", "username": "ann"},
+            }))
+            .unwrap()
+        };
+        crate::peek::set_on(true);
+        assert!(!tracker.preview_edited(&message("500", "An old one, edited")));
+        assert!(tracker.preview_edited(&message("600", "The latest, edited")));
+        assert!(!tracker.preview_edited(&message("500", "Edited again")));
+        // The latest deleted: the one before it, asked of Discord, is kept
+        // though the channel's last id is newer.
+        assert!(tracker.unpreview("20", "600"));
+        assert!(tracker.put_previews(&json!([{"message_preview": {
+            "id": "500", "channel_id": "20", "content": "Hello", "author": {"id": "2"},
+        }}])));
+        crate::peek::set_on(false);
     }
 
     #[test]

@@ -247,6 +247,23 @@ pub(super) fn read_link(app: &mut App) {
     }
 }
 
+/// Forgets how large a stream no longer watched, or a camera now off, came:
+/// another it begins may be smaller without being held back. Told here too,
+/// as nothing may read the details meanwhile ([`read_link`]).
+pub(super) fn forget_ended(app: &mut App) {
+    let voice = &app.client.state().voice;
+    app.call
+        .details
+        .tallest
+        .retain(|key, _| match key.strip_prefix("stream:") {
+            Some(user) => voice.watching.iter().any(|watching| watching.user == user),
+            None => voice
+                .participants
+                .iter()
+                .any(|person| person.id == *key && person.video.is_some()),
+        });
+}
+
 /// The key a camera or stream coming in goes by in the window's videos.
 pub fn video_key(video: &backcord_core::voice::IncomingVideo) -> String {
     if video.stream {

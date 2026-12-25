@@ -480,9 +480,11 @@ impl App {
         let selected = state.selected.clone();
         let at = order
             .iter()
-            .position(|(id, _)| Some(id) == selected.as_ref())
-            .unwrap_or(0);
+            .position(|(id, _)| Some(id) == selected.as_ref());
         let count = order.len();
+        // With none of them open, the first comes first going down, and the
+        // last going up.
+        let at = at.unwrap_or(if down { count.saturating_sub(1) } else { 0 });
         let found = (1..=count)
             .map(|step| {
                 if down {
@@ -538,7 +540,8 @@ impl App {
     /// the server left last.
     fn previous_server(&mut self) -> Task<Message> {
         match self.client.state().navigation.clone() {
-            // `go_to` keeps the server left as the last one.
+            // `App::sync` keeps the server left as the last one, however it
+            // was left.
             Navigation::Server(_) => self.go_to(None),
             Navigation::DirectMessages | Navigation::Favorites => match self.last_server.clone() {
                 Some(id)
@@ -558,9 +561,6 @@ impl App {
 
     /// Opens a server, or with `None` the DMs, as the rail does.
     fn go_to(&mut self, place: Option<String>) -> Task<Message> {
-        if let Navigation::Server(id) = &self.client.state().navigation {
-            self.last_server = Some(id.clone());
-        }
         match place {
             Some(id) => self.update(Message::Rail(crate::rail::Event::Server(id))),
             None => self.update(Message::Rail(crate::rail::Event::Home)),

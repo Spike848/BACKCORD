@@ -433,7 +433,7 @@ pub fn pick_file(field: Field, prefs: &Prefs) -> Task<Message> {
     let place = (target.kind, target.id.clone());
     Task::perform(
         async {
-            rfd::AsyncFileDialog::new()
+            crate::file_dialog::new()
                 .set_title(tr("Choose a Picture"))
                 .add_filter("PNG, JPEG, WebP, GIF", &edits::PICTURES)
                 .pick_file()

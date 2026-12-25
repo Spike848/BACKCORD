@@ -1307,7 +1307,8 @@ the `Mr3` layer, over Settings.
   30 seconds after the cast and waits to be reeled in (twelve fish, by
   rarity, in a collection), an aquarium where the fish caught swim, and a
   fireplace that burns 20 minutes a log (3 hours at most). Kept in
-  `mr3-idle.json` in the data folder.
+  `mr3-idle.json` in the data folder. A clock put back leaves nothing
+  stuck ahead of it (`Progress::settle`).
 - **Plugin Playground** (Tools, `mr3_play.rs`, sandbox in
   `backcord_core::mr3_playground`): an editor for a Luau plug-in, its name
   and permissions, run against a fake server, channel and friend with the

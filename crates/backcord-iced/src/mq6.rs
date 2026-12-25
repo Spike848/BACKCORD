@@ -266,7 +266,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Save(link, title) => Task::perform(
             async move {
                 let bytes = backcord_core::backcord_discord::plugin_fetch::get(link).await?;
-                let Some(file) = rfd::AsyncFileDialog::new()
+                let Some(file) = crate::file_dialog::new()
                     .set_title(tr("Save sound"))
                     .set_file_name(file_name(&title, &bytes))
                     .save_file()

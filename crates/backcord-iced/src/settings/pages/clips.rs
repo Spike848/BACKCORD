@@ -168,7 +168,7 @@ impl Settings {
             ClipsEvent::EditLocation => {
                 return Task::perform(
                     async {
-                        rfd::AsyncFileDialog::new()
+                        crate::file_dialog::new()
                             .set_title(backcord_iced_kit::i18n::tr("Storage Location"))
                             .pick_folder()
                             .await

@@ -889,8 +889,8 @@ impl Application {
     }
 
     /// What was deleted on Emoji or Stickers and still waits, sent as the
-    /// page is left.
-    pub(super) fn leave_expressions(&mut self) -> Vec<Effect> {
+    /// page is left, or its account.
+    pub(in crate::application) fn leave_expressions(&mut self) -> Vec<Effect> {
         let Some(settings) = &mut self.state.server_settings else {
             return vec![];
         };

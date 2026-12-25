@@ -1330,6 +1330,9 @@ impl Application {
         // deletions stop, and what Undo Send held waits in its composer.
         let mut effects = self.stop_every_deletion();
         effects.extend(self.sendguard_put_back());
+        // An emoji deleted that Undo could still bring back goes now, as when
+        // its page closes: the settings close with the account.
+        effects.extend(self.leave_expressions());
         self.leave_place(to.is_some());
         self.state.busy = true;
         self.state.notice = Some("Switching accounts...".into());
@@ -1340,7 +1343,6 @@ impl Application {
         effects
     }
 
-    /// Forgets the Discord account after it was unlinked.
     /// Discord refused the saved login (4004): it was signed out, from
     /// Devices, by a new password or a security check, and won't connect
     /// again. Rather than "can't connect" under the profile and in every
@@ -1408,6 +1410,7 @@ impl Application {
         Some(effects)
     }
 
+    /// Forgets the Discord account after it was unlinked.
     pub(super) fn forget_discord(&mut self) -> Vec<Effect> {
         // Its deletions stop: they'd go on with the login just forgotten.
         let mut effects = self.stop_every_deletion();

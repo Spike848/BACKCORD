@@ -59,9 +59,10 @@ pub enum Event {
 /// What they keep while BACKCORD runs.
 #[derive(Default)]
 pub struct State {
-    /// Trophies: since when the call's time is uncounted, the part of a
-    /// minute left over, and when the day is looked at next.
-    voice_since: Option<Instant>,
+    /// Trophies: since when the call's time is uncounted, on the clock of
+    /// the time awake (a night asleep in a call isn't time in it), the part
+    /// of a minute left over, and when the day is looked at next.
+    voice_since: Option<Duration>,
     voice_left: Duration,
     look_due: Option<Instant>,
     /// Taskbar Call Buttons: what the desktop was last told.
@@ -499,20 +500,21 @@ pub fn synced(app: &mut App) {
         app.mq7.voice_since = None;
         return;
     }
-    let now = Instant::now();
+    let awake = backcord_core::clock::awake();
     // The time since the last look counts as the call ends, too.
     let since = app.mq7.voice_since.take();
     if app.client.state().voice.active() {
-        app.mq7.voice_since = Some(now);
+        app.mq7.voice_since = Some(awake);
     }
     if let Some(since) = since {
-        app.mq7.voice_left += now.saturating_duration_since(since);
+        app.mq7.voice_left += awake.saturating_sub(since);
         let minutes = app.mq7.voice_left.as_secs() / 60;
         if minutes > 0 {
             app.mq7.voice_left -= Duration::from_secs(minutes * 60);
             add(app, VOICE, minutes);
         }
     }
+    let now = Instant::now();
     if app.mq7.look_due.is_some_and(|due| now < due) {
         return;
     }
@@ -589,7 +591,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let root = app.client.root().to_owned();
             Task::perform(
                 async move {
-                    let file = rfd::AsyncFileDialog::new()
+                    let file = crate::file_dialog::new()
                         .set_title(tr("Choose a sound"))
                         .add_filter("MP3, Ogg, WAV", &["mp3", "ogg", "wav"])
                         .pick_file()
@@ -660,7 +662,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             Task::perform(
                 async move {
-                    let file = rfd::AsyncFileDialog::new()
+                    let file = crate::file_dialog::new()
                         .set_title(tr("Export Pack"))
                         .set_file_name("backcord-sounds.json")
                         .save_file()
@@ -691,7 +693,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let root = app.client.root().to_owned();
             Task::perform(
                 async move {
-                    let file = rfd::AsyncFileDialog::new()
+                    let file = crate::file_dialog::new()
                         .set_title(tr("Import Pack"))
                         .add_filter("JSON", &["json"])
                         .pick_file()

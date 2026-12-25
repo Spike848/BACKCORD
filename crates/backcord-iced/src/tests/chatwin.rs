@@ -652,6 +652,12 @@ fn a_chat_windows_server_is_heard_while_its_open() {
     chatwin::signed_out(folder.path());
     assert_eq!(told(&mut app), [Vec::<String>::new()]);
     assert!(told(&mut app).is_empty());
+    // One closed by its own button left its server among them for good.
+    let _ = app.update(Message::ChatWin(Event::Open("discord:10:11".into())));
+    assert_eq!(told(&mut app), [["discord:10"]]);
+    chatwin::end_by_hand("discord:10:11");
+    assert_eq!(told(&mut app), [Vec::<String>::new()]);
+    assert!(told(&mut app).is_empty());
 }
 
 #[test]

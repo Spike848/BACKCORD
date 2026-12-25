@@ -92,7 +92,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let room = app.client.state().selected.clone().unwrap_or_default();
             Task::perform(
                 async move {
-                    rfd::AsyncFileDialog::new()
+                    crate::file_dialog::new()
                         .set_title(title)
                         .pick_file()
                         .await

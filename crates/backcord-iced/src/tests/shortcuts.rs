@@ -95,6 +95,42 @@ fn ctrl_alt_and_the_arrows_step_through_the_dms_and_servers() {
     assert_eq!(place(&app), Navigation::Server("coop".into()));
 }
 
+/// The server left with a click on the rail counts too: the keys went back
+/// only to one they had left themselves.
+#[test]
+fn ctrl_alt_right_goes_back_to_a_server_left_with_the_mouse() {
+    let (mut app, _folder) = preview();
+    let friends = Navigation::Server("friends".into());
+    assert_eq!(app.client.state().navigation, friends);
+    let _ = app.update(Message::Rail(crate::rail::Event::Home));
+    assert_eq!(
+        app.client.state().navigation,
+        Navigation::DirectMessages,
+        "left"
+    );
+    let right = Key::Named(key::Named::ArrowRight);
+    press(&mut app, right, Modifiers::CTRL | Modifiers::ALT);
+    assert_eq!(app.client.state().navigation, friends);
+}
+
+/// With no channel open, the first unread one is the list's first: it was
+/// passed over for the second.
+#[test]
+fn with_nothing_open_the_first_unread_channel_is_stepped_to_first() {
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        for room in state.rooms.iter_mut().map(std::sync::Arc::make_mut) {
+            room.unread = 0;
+            room.mentions = 0;
+        }
+    });
+    unread(&mut app, "general", 0);
+    unread(&mut app, "games", 0);
+    change(&mut app, |state| state.selected = None);
+    press(&mut app, arrow(true), Modifiers::ALT | Modifiers::SHIFT);
+    assert_eq!(selected(&app).as_deref(), Some("general"));
+}
+
 #[test]
 fn unread_and_mentioning_channels_are_stepped_to_across_servers_and_escape_reads_them() {
     let (mut app, _folder) = preview();
