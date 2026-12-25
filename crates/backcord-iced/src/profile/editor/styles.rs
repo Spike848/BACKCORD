@@ -50,6 +50,8 @@ pub(super) fn customize<'a>(
             .size(12)
             .color(theme.muted)
     };
+    // The avatar, one just picked too, `side` across.
+    let face = |side: f32| ctx.face(shown.face(side));
     // The account's nameplate fills its tile, playing and as strong as
     // under the pointer, with the avatar and name over it, as the
     // account card composes it; without one, the empty row and add.
@@ -57,7 +59,7 @@ pub(super) fn customize<'a>(
         match crate::members::account_plate(ctx, 42.0, true, true) {
             Some((plate, palette)) => PlateRow::new(
                 row![
-                    ctx.avatar(profile.avatar.as_deref(), &profile.name, 35.0, 17.5, 1.0),
+                    face(35.0),
                     elide(profile.name.as_str())
                         .size(16)
                         .font(BOLD)
@@ -76,7 +78,7 @@ pub(super) fn customize<'a>(
             .account()
             .into(),
             None => row![
-                ctx.avatar(profile.avatar.as_deref(), &profile.name, 26.0, 13.0, 1.0),
+                face(26.0),
                 container(Space::new())
                     .width(Length::Fill)
                     .height(12)
@@ -98,29 +100,13 @@ pub(super) fn customize<'a>(
         None,
         choose(CollectibleKind::Nameplate),
     );
-    // The picture's moving version, on its tile, where it has one.
-    let playing = |url: Option<&str>, side: f32| {
-        let size = Size::new(side, side);
-        url.and_then(backcord_core::chat::moving_banner)
-            .and_then(|url| ctx.moving(&url, size, iced::Rectangle::with_size(size), true))
-    };
-    let avatar =
-        cell(
-            ctx,
-            match playing(profile.avatar.as_deref(), 72.0) {
-                Some(moving) => moving
-                    .forever()
-                    .still(profile.avatar.as_deref().and_then(|url| {
-                        crate::profile::profile_picture(ctx, shown, url, 72, 72, true)
-                    }))
-                    .radius(36.0)
-                    .into(),
-                None => ctx.avatar(profile.avatar.as_deref(), &profile.name, 72.0, 36.0, 1.0),
-            },
-            100.0,
-            None,
-            avatar_enabled.then(|| message(Event::Pick(ProfilePicture::Avatar))),
-        );
+    let avatar = cell(
+        ctx,
+        face(72.0),
+        100.0,
+        None,
+        avatar_enabled.then(|| message(Event::Pick(ProfilePicture::Avatar))),
+    );
     let decoration = cell(
         ctx,
         if profile.decoration.is_some() {
@@ -198,21 +184,34 @@ pub(super) fn customize<'a>(
         .banner
         .as_deref()
         .and_then(|url| crate::profile::profile_picture(ctx, shown, url, 100, 100, true));
-    let banner_moving = playing(profile.banner.as_deref(), 100.0);
+    let size = Size::new(100.0, 100.0);
+    let banner_moving = crate::profile::profile_moving(
+        ctx,
+        shown,
+        profile.banner.as_deref(),
+        size,
+        iced::Rectangle::with_size(size),
+    );
     let banner_face: Element<'a, Message> = match (banner_moving, banner_still) {
         (Some(moving), still) => moving.forever().still(still).radius(6.0).into(),
-        (None, Some(still)) => Pic::new(still, Size::new(100.0, 100.0)).radius(6.0).into(),
-        (None, None) if accent.is_none() => text(backcord_iced_kit::i18n::tr("No banner"))
-            .size(14)
-            .color(theme.muted)
-            .into(),
+        (None, Some(still)) => Pic::new(still, size).radius(6.0).into(),
+        (None, None) if accent.is_none() && profile.banner.is_none() => {
+            text(backcord_iced_kit::i18n::tr("No banner"))
+                .size(14)
+                .color(theme.muted)
+                .into()
+        }
         (None, None) => Space::new().into(),
     };
+    // Under a picture that's see-through lies the theme, as on the card.
+    let banner_fill = theme_fill
+        .filter(|_| profile.banner.is_some())
+        .or(accent.map(|accent| (accent, accent)));
     let banner = cell(
         ctx,
         banner_face,
         100.0,
-        accent.map(|accent| (accent, accent)),
+        banner_fill,
         banner_enabled.then(|| message(Event::Pick(ProfilePicture::Banner))),
     );
     let effect = cell(

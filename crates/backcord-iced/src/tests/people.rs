@@ -1621,6 +1621,50 @@ fn view_full_bio_shows_when_the_bio_is_taller_than_three_lines_as_laid_out() {
     assert!(!shows(&app, "View full bio"), "a bio that fits doesn't");
 }
 
+/// On the card too, a link after more spaces than its line has room for
+/// starts at the bio's left, not indented by those left over.
+#[test]
+fn a_cards_link_after_a_run_of_spaces_starts_at_the_left() {
+    use iced_test::selector::Candidate;
+    let (mut app, _folder) = preview();
+    let user = app
+        .client
+        .state()
+        .members
+        .iter()
+        .flatten()
+        .flat_map(|members| members.iter())
+        .find(|member| member.name == "Riley")
+        .map(|member| member.id.clone())
+        .expect("Riley in the preview");
+    let _ = app.open_card(user, Point::new(400.0, 200.0));
+    let gap = " ".repeat(27);
+    let bio = format!("   *Organismo infettivo pluricellulare*{gap}https://discord.gg/backdoor666");
+    change(&mut app, move |state| {
+        let view = Arc::make_mut(state.profile.as_mut().expect("the card"));
+        view.profile.bio = bio;
+    });
+    let mut ui =
+        iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+    let bounds = ui
+        .find(|candidate: Candidate<'_>| match candidate {
+            Candidate::Text {
+                content,
+                visible_bounds: Some(bounds),
+                ..
+            } if content.contains("Organismo infettivo") => Some(bounds),
+            _ => None,
+        })
+        .expect("the bio");
+    assert!((bounds.height - 36.0).abs() < 0.5, "two lines: {bounds:?}");
+    ui.point_at(Point::new(bounds.x + 2.0, bounds.y + 27.0));
+    ui.simulate(iced_test::simulator::click());
+    let pressed = ui
+        .into_messages()
+        .any(|message| matches!(message, Message::Link(link, _) if link.contains("backdoor666")));
+    assert!(pressed, "the link starts at the left");
+}
+
 #[test]
 fn a_hidden_member_list_keeps_no_lines_and_builds_them_again_when_shown() {
     let (mut app, _folder) = preview();

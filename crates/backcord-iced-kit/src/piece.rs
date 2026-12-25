@@ -35,6 +35,12 @@ pub type PartNo = u16;
 /// Where a body's parts are in a selection: the piece its first part is
 /// (0 and 1 are the author and time).
 pub const FIRST_PART: PartNo = 2;
+
+/// The text of a span that is room alone, as wide as its size, such as
+/// inline code's either side: a space an em wide, and a word joiner, so no
+/// line breaks between it and what it's by. See [`Piece::pads`].
+pub const PAD: &str = "\u{2003}\u{2060}";
+
 /// A place in the timeline's text: the message (by its place in the
 /// timeline), the piece of it (0 author, 1 time, 2 text), and the line and
 /// byte in that piece.
@@ -145,6 +151,8 @@ pub struct Piece<'a, M> {
     pictures: Vec<(usize, iced::advanced::image::Handle)>,
     /// Pictures that move, drawn over spans the same way.
     moving: Vec<(usize, Box<dyn Moving + 'a>)>,
+    /// The spans that are [`PAD`]s, by place, in order.
+    pads: Vec<usize>,
     /// Where the link last pressed is from the press, for a card that
     /// opens under it.
     spot: Option<&'a std::cell::Cell<Rectangle>>,
@@ -203,6 +211,7 @@ impl<'a, M> Piece<'a, M> {
             selected: Part::None,
             pictures: Vec::new(),
             moving: Vec::new(),
+            pads: Vec::new(),
             highlight: Color::TRANSPARENT,
             spot: None,
             unlined: None,
@@ -270,6 +279,13 @@ impl<'a, M> Piece<'a, M> {
     /// Pictures that move, over its spans as [`Self::pictures`] are.
     pub fn moving(mut self, moving: Vec<(usize, Box<dyn Moving + 'a>)>) -> Self {
         self.moving = moving;
+        self
+    }
+
+    /// The spans that are [`PAD`]s, by place, in order: they take room, and
+    /// are no part of the text it reports, or that a selection counts.
+    pub fn pads(mut self, pads: Vec<usize>) -> Self {
+        self.pads = pads;
         self
     }
 
@@ -348,7 +364,7 @@ impl<'a, M> Piece<'a, M> {
             row: self.row,
             part: self.part,
             line: cursor.line,
-            index: cursor.index,
+            index: without_pads(&self.spans, &self.pads, cursor.line, cursor.index),
         }
     }
 }
@@ -367,6 +383,58 @@ struct State {
     reported: Option<Mark>,
     /// The span under the pointer whose link has a title, and the title.
     titled: Option<(usize, String)>,
+}
+
+/// Where the byte `index` of `line`, as laid out with its [`PAD`]s, is in
+/// the text without them.
+fn without_pads(
+    spans: &[Span<'_, &str, Font>],
+    pads: &[usize],
+    line: usize,
+    index: usize,
+) -> usize {
+    let mut before = 0;
+    for start in pads_in(spans, pads, line) {
+        let laid = start + before;
+        if index <= laid {
+            break;
+        }
+        if index < laid + PAD.len() {
+            return start;
+        }
+        before += PAD.len();
+    }
+    index - before
+}
+
+/// Where the byte `index` of `line` of the text is as laid out, with the
+/// [`PAD`]s before it.
+fn with_pads(spans: &[Span<'_, &str, Font>], pads: &[usize], line: usize, index: usize) -> usize {
+    let before = pads_in(spans, pads, line)
+        .take_while(|start| *start < index)
+        .count();
+    index.saturating_add(before * PAD.len())
+}
+
+/// Where each of `line`'s [`PAD`]s is in the text without them, in order.
+fn pads_in(
+    spans: &[Span<'_, &str, Font>],
+    pads: &[usize],
+    line: usize,
+) -> impl Iterator<Item = usize> {
+    let (mut at, mut index, mut next) = (0, 0, 0);
+    pads.iter().filter_map(move |&pad| {
+        for span in &spans[next..pad] {
+            let text: &str = &span.text;
+            at += text.matches('\n').count();
+            index = match text.rfind('\n') {
+                Some(end) => text.len() - end - 1,
+                None => index + text.len(),
+            };
+        }
+        next = pad + 1;
+        (at == line).then_some(index)
+    })
 }
 
 impl State {
@@ -511,7 +579,11 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
         }
         JOINED.with_borrow_mut(|joined| {
             joined.clear();
-            joined.extend(self.spans.iter().map(|span| &*span.text));
+            let text = self.spans.iter().enumerate();
+            joined.extend(
+                text.filter(|(index, _)| !self.pads.contains(index))
+                    .map(|(_, span)| &*span.text),
+            );
             operation.text(None, layout.bounds(), joined);
         });
     }
@@ -667,10 +739,13 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
                 cosmic_text::Cursor::new(0, 0),
                 cosmic_text::Cursor::new(usize::MAX, usize::MAX),
             )),
-            Part::Range(from, to) => Some((
-                cosmic_text::Cursor::new(from.0, from.1),
-                cosmic_text::Cursor::new(to.0, to.1),
-            )),
+            Part::Range(from, to) => {
+                let laid = |(line, index)| {
+                    let index = with_pads(&self.spans, &self.pads, line, index);
+                    cosmic_text::Cursor::new(line, index)
+                };
+                Some((laid(from), laid(to)))
+            }
         };
         if let Some((from, to)) = range {
             for run in state.paragraph.buffer().layout_runs() {
@@ -751,10 +826,19 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
                 })
                 .collect();
             if let Some(highlight) = span.highlight {
-                for region in &regions {
+                for (line, region) in regions.iter().enumerate() {
+                    // Its sides' padding is where it starts and ends, not
+                    // where it wraps.
+                    let mut padding = span.padding;
+                    if line > 0 {
+                        padding.left = 0.0;
+                    }
+                    if line + 1 < regions.len() {
+                        padding.right = 0.0;
+                    }
                     let region = Rectangle::new(
-                        region.position() - iced::Vector::new(span.padding.left, span.padding.top),
-                        region.size() + Size::new(span.padding.x(), span.padding.y()),
+                        region.position() - iced::Vector::new(padding.left, padding.top),
+                        region.size() + Size::new(padding.x(), padding.y()),
                     );
                     renderer.fill_quad(
                         renderer::Quad {
@@ -1010,6 +1094,100 @@ mod tests {
     fn a_new_text_size_shapes_it_again() {
         assert_eq!(piece(16.0).shaped_stamp(), piece(16.0).shaped_stamp());
         assert_ne!(piece(16.0).shaped_stamp(), piece(20.0).shaped_stamp());
+    }
+
+    /// `content` wrapped in `width`: where each of its lines starts in it,
+    /// and how wide the line is.
+    fn wrapped(content: &str, width: f32) -> Vec<(usize, f32)> {
+        let paragraph = Paragraph::with_text(text::Text {
+            content,
+            bounds: Size::new(width, f32::INFINITY),
+            size: Pixels(14.0),
+            line_height: LineHeight::Absolute(Pixels(18.0)),
+            font: REGULAR,
+            align_x: text::Alignment::Default,
+            align_y: iced::alignment::Vertical::Top,
+            shaping: text::Shaping::Advanced,
+            wrapping: Wrapping::WordOrGlyph,
+        });
+        let runs = paragraph.buffer().layout_runs();
+        runs.map(|run| {
+            assert!(run.glyphs[0].x < 0.01, "{content:?}: a line starts inside");
+            (run.glyphs[0].start, run.line_w)
+        })
+        .collect()
+    }
+
+    /// Of a long run of spaces at a soft wrap, all but two began the next
+    /// line, which looked indented by as many.
+    #[test]
+    fn spaces_at_a_soft_wrap_dont_start_the_next_line() {
+        let words = "Organismo infettivo pluricellulare";
+        let room = one_line(words, 14.0, 18.0).min_width() + 30.0;
+        for count in [1, 2, 3, 9, 16, 40, 200] {
+            let text = format!("{words}{}discord.gg/backdoor666", " ".repeat(count));
+            let lines = wrapped(&text, room);
+            let starts: Vec<usize> = lines.iter().map(|(start, _)| *start).collect();
+            assert_eq!(starts, [0, words.len() + count], "{count} spaces");
+            assert!(lines[0].1 <= room, "{count} spaces: {lines:?} in {room}");
+        }
+        // After a line break as written they stay, and those that end the
+        // text add no line.
+        assert_eq!(wrapped("a\n   b", 200.0).len(), 2);
+        assert_eq!(wrapped("a\n   b", 200.0)[1].0, 0);
+        assert_eq!(
+            wrapped(&format!("{words}{}", " ".repeat(200)), room).len(),
+            1
+        );
+    }
+
+    /// Inline code's room at its sides is no part of the text a selection
+    /// counts and copies.
+    #[test]
+    fn a_selection_counts_no_pads() {
+        // "a\nb" "[pad]" "code" "[pad]" "c"
+        let spans = ["a\nb", PAD, "code", PAD, "c"].map(Span::new);
+        let (pads, pad) = ([1, 3], PAD.len());
+        for (index, laid) in [(0, 0), (1, 1), (2, 2 + pad), (5, 5 + pad), (6, 6 + 2 * pad)] {
+            assert_eq!(with_pads(&spans, &pads, 1, index), laid, "{index}");
+            assert_eq!(without_pads(&spans, &pads, 1, laid), index, "{laid}");
+        }
+        assert_eq!(without_pads(&spans, &pads, 1, 1 + pad), 1, "past the pad");
+        assert_eq!(without_pads(&spans, &pads, 1, 2), 1, "in the pad");
+        assert_eq!(with_pads(&spans, &pads, 0, 1), 1, "another line");
+        assert_eq!(with_pads(&spans, &pads, 1, usize::MAX), usize::MAX);
+    }
+
+    /// The room is as wide as its size says, and goes to the next line
+    /// with its code.
+    #[test]
+    fn a_pad_takes_its_size_and_stays_by_its_code() {
+        let shaped = |room: f32| {
+            let pad = || Span::<(), Font>::new(PAD).size(2.8);
+            let spans = [Span::new("some "), pad(), Span::new("code"), pad()];
+            Paragraph::with_spans(text::Text {
+                content: &spans[..],
+                bounds: Size::new(room, f32::INFINITY),
+                size: Pixels(14.0),
+                line_height: LineHeight::Absolute(Pixels(18.0)),
+                font: REGULAR,
+                align_x: text::Alignment::Default,
+                align_y: iced::alignment::Vertical::Top,
+                shaping: text::Shaping::Advanced,
+                wrapping: Wrapping::WordOrGlyph,
+            })
+        };
+        let line = shaped(f32::INFINITY);
+        let before = line.span_bounds(0)[0];
+        let code = line.span_bounds(2)[0];
+        let gap = code.x - before.x - before.width;
+        assert!((gap - 2.8).abs() < 0.05, "{before:?} {code:?}");
+        let after = line.min_width() - code.x - code.width;
+        assert!((after - 2.8).abs() < 0.05, "{after}");
+        assert!((line.min_height() - 18.0).abs() < 0.01, "as tall as text");
+        // Room for the pad alone after "some ".
+        let code = shaped(before.width + 4.0).span_bounds(2)[0];
+        assert!((code.x - 2.8).abs() < 0.05 && code.y > 17.0, "{code:?}");
     }
 
     #[test]

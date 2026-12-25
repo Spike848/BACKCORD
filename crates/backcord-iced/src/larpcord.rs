@@ -433,6 +433,7 @@ pub fn dress(profile: &mut Profile, larp: &Larp) {
     if !larp.bio.trim().is_empty() {
         larp.bio.trim().clone_into(&mut profile.bio);
         profile.bio_emoji.clear();
+        profile.bio_mentions.clear();
     }
     set(&mut profile.pronouns, &larp.pronouns);
     if let Some(seconds) = created_at(&larp.created) {

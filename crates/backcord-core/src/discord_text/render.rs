@@ -1282,6 +1282,22 @@ pub(super) fn chat_badges(badges: Vec<backcord_discord::profile::Badge>) -> Vec<
         .collect()
 }
 
+/// A bio in Discord's form as the profile will show it, for the editor's
+/// card: its times, its custom emoji by name, and tags in code as typed. A
+/// person's tag, whose name only the service knows, stays one.
+pub fn written_bio(bio: &str) -> crate::chat::Topic {
+    let names = backcord_discord::message::Names::default();
+    let (body, mentions) = names.render_mentions(None, bio);
+    crate::chat::Topic {
+        body,
+        mentions: mentions
+            .into_iter()
+            .map(|mention| mentioned(None, mention, |_| None))
+            .collect(),
+        emoji: emoji_in(bio),
+    }
+}
+
 pub(super) fn chat_profile(
     discord: &Discord,
     guild: &str,
@@ -1294,6 +1310,11 @@ pub(super) fn chat_profile(
         .find(|server| server.id == guild)
         .map(|server| &*server.server);
     let bio_emoji = profile.bio.as_deref().map(emoji_in).unwrap_or_default();
+    let (bio, bio_mentions) = profile
+        .bio
+        .as_deref()
+        .map(|bio| rendered(discord, server, bio))
+        .unwrap_or_default();
     Profile {
         // Mark User: the name held.
         name: backcord_discord::local_names::held(&profile.user_id)
@@ -1323,10 +1344,8 @@ pub(super) fn chat_profile(
         banner: backcord_discord::people_plus::banner(&profile.user_id).or(profile.banner),
         accent: profile.accent,
         pronouns: profile.pronouns.unwrap_or_default(),
-        bio: profile
-            .bio
-            .map(|bio| discord.render(server, &bio))
-            .unwrap_or_default(),
+        bio,
+        bio_mentions,
         roles: server
             .map(|server| server.named_roles(&profile.roles))
             .unwrap_or_default()

@@ -305,6 +305,20 @@ impl Players {
             animated.pixels,
             self.scale.get(),
         );
+        self.shows(animated)
+    }
+
+    /// `picture` playing at its own pixels, stretched over `at`, whose size
+    /// may change with each view, as a picture being zoomed: one player
+    /// serves them all.
+    pub fn zoomed(&self, picture: &Arc<CorePicture>, size: Size, at: Rectangle) -> Animated<'_> {
+        let mut animated = Animated::new(picture.clone(), size, at, true, self);
+        animated.pixels = (picture.width, picture.height);
+        self.shows(animated)
+    }
+
+    /// Notes that the view being built shows `animated`.
+    fn shows<'a>(&self, mut animated: Animated<'a>) -> Animated<'a> {
         animated.thrift = self.thrift.get();
         animated.covered = self.covered.get();
         let key = animated.key();

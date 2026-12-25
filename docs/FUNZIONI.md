@@ -345,7 +345,7 @@ Ogni singola cosa che BACKCORD sa fare, nessuna esclusa.
 | **Server Profiles Toolbox** | L'editor del profilo ha gli Strumenti profilo: Copia profilo, Incolla profilo e, nel profilo di un server, Reimposta profilo server, così nome, pronomi e bio passano da un profilo all'altro. |
 | **Account Panel Server Profile** | Un clic destro sul tuo nome nel pannello account, in basso a sinistra, apre il tuo profilo come lo mostra il server in cui sei. |
 | **I Remember You** | Conserva su questo PC tutte le persone e tutti i server che il tuo account ha avuto tra amici, DM e server, con i loro nomi, nel caso uno vada perso: le sue impostazioni li elencano. |
-| **Better Image Editor** | Un nuovo avatar o banner viene inquadrato prima di essere applicato: trascinalo, ingrandiscilo e viene ritagliato nella forma giusta. |
+| **Better Image Editor** | Cambiando avatar o banner si riapre l'ultima immagine scelta, inquadrata come l'avevi lasciata, per ogni profilo. |
 | **Unlocked Avatar Zoom** | Inquadrando un nuovo avatar o banner lo zoom arriva fino a 12 volte invece di 3, per prendere una piccola parte di un'immagine grande. |
 | **Avatar veloce** | Aggiunge Imposta come avatar e Imposta come banner al menu di un'immagine in chat: si apre l'editor del profilo con l'immagine, da salvare lì. |
 | **Set di profilo** | Aggiunge Preset profilo all'editor del profilo: tieni nome, pronomi, bio e colori con Salva come preset, poi carica un preset nell'editor con un clic e salvalo. |

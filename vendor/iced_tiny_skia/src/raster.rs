@@ -127,20 +127,27 @@ impl Pipeline {
                 );
             } else if right > left && bottom > top {
                 let (width, height) = ((right - left) as u32, (bottom - top) as u32);
-                // Patch 36: a picture zoomed far past the frame has only
-                // the part inside the clip scaled, and none of it kept.
+                let nearest = filter_method == raster::FilterMethod::Nearest;
+                let shown = (handle.id(), width, height, nearest);
+                let x0 = left.max(clip_bounds.x.round() as i32).max(0);
+                let y0 = top.max(clip_bounds.y.round() as i32).max(0);
+                let x1 = right
+                    .min((clip_bounds.x + clip_bounds.width).round() as i32)
+                    .min(pixels.width() as i32);
+                let y1 = bottom
+                    .min((clip_bounds.y + clip_bounds.height).round() as i32)
+                    .min(pixels.height() as i32);
+                // Patch 36: a picture zoomed far past the frame, or past
+                // the part of it that shows, has only the part inside the
+                // clip scaled, and none of it kept.
                 let frame = u64::from(pixels.width()) * u64::from(pixels.height());
-                if radius == [0.0; 4]
-                    && u64::from(width) * u64::from(height) > MOST_KEPT * frame
-                {
-                    let x0 = left.max(clip_bounds.x.round() as i32).max(0);
-                    let y0 = top.max(clip_bounds.y.round() as i32).max(0);
-                    let x1 = right
-                        .min((clip_bounds.x + clip_bounds.width).round() as i32)
-                        .min(pixels.width() as i32);
-                    let y1 = bottom
-                        .min((clip_bounds.y + clip_bounds.height).round() as i32)
-                        .min(pixels.height() as i32);
+                let whole = u64::from(width) * u64::from(height);
+                let seen = (x1 - x0).max(0) as u64 * (y1 - y0).max(0) as u64;
+                let far = whole > MOST_KEPT * frame
+                    || whole > frame
+                        && whole > MOST_KEPT * seen
+                        && !self.resized.borrow().copies.contains_key(&shown);
+                if radius == [0.0; 4] && far {
                     if x0 < x1 && y0 < y1 {
                         let part = crate::blit::resized_part(
                             image.data(),
@@ -148,7 +155,7 @@ impl Pipeline {
                             image.height(),
                             width,
                             height,
-                            filter_method == raster::FilterMethod::Nearest,
+                            nearest,
                             (
                                 (x0 - left) as u32..(x1 - left) as u32,
                                 (y0 - top) as u32..(y1 - top) as u32,
@@ -170,15 +177,7 @@ impl Pipeline {
                     return;
                 }
                 let mut resized = self.resized.borrow_mut();
-                let copy = resized.of(
-                    (
-                        handle.id(),
-                        width,
-                        height,
-                        filter_method == raster::FilterMethod::Nearest,
-                    ),
-                    image,
-                );
+                let copy = resized.of(shown, image);
                 crate::blit::blit(
                     copy, width, height, left, top, clip_bounds, radius, opacity, opaque,
                     pixels,
@@ -332,7 +331,9 @@ struct Resized {
 
 /// BACKCORD port (patch 36): how many times the frame's pixels a picture may
 /// cover and still have a copy of all of it kept. The picture viewer's, at
-/// eight times its fitted size, took hundreds of megabytes at each step.
+/// eight times its fitted size, took hundreds of megabytes at each step. One
+/// larger than the frame keeps none either while it covers as many times
+/// what shows of it: a GIF zoomed in a small box is new on every frame.
 const MOST_KEPT: u64 = 4;
 
 /// BACKCORD port (patch 24): a picture as drawn: its handle, the whole
@@ -542,16 +543,20 @@ mod tests {
             });
             (frame, pipeline.resized.borrow().copies.len())
         };
-        let (zoomed, kept) = drawn(1200);
-        assert_eq!(kept, 0);
-        let whole = crate::blit::resized(&source, 16, 16, 1200, 1200, false);
-        let expected = framed(&mut |pixels| {
-            crate::blit::blit(
-                &whole, 1200, 1200, -50, -30, clip, [0.0; 4], 256, true, pixels,
-            );
-        });
-        assert!(zoomed == expected, "other pixels than the whole copy's");
-        // One about the frame's size is scaled once and kept.
-        assert_eq!(drawn(150).1, 1);
+        // Far past the frame, and past it and what the clip shows.
+        for side in [1200_u16, 150] {
+            let (zoomed, kept) = drawn(side);
+            assert_eq!(kept, 0, "{side}");
+            let across = u32::from(side);
+            let whole = crate::blit::resized(&source, 16, 16, across, across, false);
+            let expected = framed(&mut |pixels| {
+                crate::blit::blit(
+                    &whole, across, across, -50, -30, clip, [0.0; 4], 256, true, pixels,
+                );
+            });
+            assert!(zoomed == expected, "other pixels than the whole copy's");
+        }
+        // One no larger than the frame is scaled once and kept.
+        assert_eq!(drawn(90).1, 1);
     }
 }

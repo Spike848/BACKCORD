@@ -1253,6 +1253,9 @@ impl ShapeLine {
                 );
             }
         } else {
+            // BACKCORD port: a line ended at a blank, and the blanks after
+            // it hang there rather than start the next line.
+            let mut hanging = false;
             for (span_index, span) in self.spans.iter().enumerate() {
                 let mut word_range_width = 0.;
                 let mut width_before_last_blank = 0.;
@@ -1263,6 +1266,12 @@ impl ShapeLine {
                     // incongruent directions
                     let mut fitting_start = (span.words.len(), 0);
                     for (i, word) in span.words.iter().enumerate().rev() {
+                        // BACKCORD port: see `hanging`.
+                        if hanging && word.blank {
+                            fitting_start = (i, 0);
+                            continue;
+                        }
+                        hanging = false;
                         let word_width = word.width(font_size);
 
                         // Addition in the same order used to compute the final width, so that
@@ -1373,6 +1382,7 @@ impl ShapeLine {
                             if word.blank {
                                 word_range_width = 0.;
                                 fitting_start = (i, 0);
+                                hanging = true;
                             } else {
                                 word_range_width = word_width;
                                 fitting_start = (i + 1, 0);
@@ -1391,6 +1401,12 @@ impl ShapeLine {
                     // congruent direction
                     let mut fitting_start = (0, 0);
                     for (i, word) in span.words.iter().enumerate() {
+                        // BACKCORD port: see `hanging`.
+                        if hanging && word.blank {
+                            fitting_start = (i + 1, 0);
+                            continue;
+                        }
+                        hanging = false;
                         let word_width = word.width(font_size);
                         if current_visual_line.w + (word_range_width + word_width)
                             <= width_opt.unwrap_or(f32::INFINITY)
@@ -1494,6 +1510,7 @@ impl ShapeLine {
                             if word.blank {
                                 word_range_width = 0.;
                                 fitting_start = (i + 1, 0);
+                                hanging = true;
                             } else {
                                 word_range_width = word_width;
                                 fitting_start = (i, 0);

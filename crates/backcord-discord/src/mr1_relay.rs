@@ -39,7 +39,14 @@ pub enum Mode {
 /// The mode, and the SOCKS5 server for voice (none: the proxy's).
 static SETTING: RwLock<(Mode, Option<String>)> = RwLock::new((Mode::Off, None));
 /// What the last call's connection did, for Settings to show.
+#[cfg(not(test))]
 static LAST: Mutex<Option<String>> = Mutex::new(None);
+#[cfg(test)]
+thread_local! {
+    /// Each test's own: they run side by side, and one's call wrote over
+    /// what another had just read.
+    static LAST: Mutex<Option<String>> = const { Mutex::new(None) };
+}
 
 /// How long the relay has to be set up and answer address discovery
 /// before a call with a fallback goes straight.
@@ -85,14 +92,22 @@ pub(crate) fn set_from(mode: &str, server: Option<String>) {
 
 /// What the last call's connection did with the relay, in a sentence.
 pub fn last() -> Option<String> {
-    LAST.lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone()
+    with_last(|last| last.clone())
+}
+
+#[cfg(not(test))]
+fn with_last<T>(read: impl FnOnce(&mut Option<String>) -> T) -> T {
+    read(&mut LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+}
+
+#[cfg(test)]
+fn with_last<T>(read: impl FnOnce(&mut Option<String>) -> T) -> T {
+    LAST.with(|last| read(&mut last.lock().unwrap_or_else(|poisoned| poisoned.into_inner())))
 }
 
 fn note(what: String) {
     tracing::info!(what, "Voice Relay");
-    *LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(what);
+    with_last(|last| *last = Some(what));
 }
 
 /// The mode and the SOCKS5 server calls go through, if they go through one;

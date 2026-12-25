@@ -5,7 +5,7 @@
 use crate::widgets::scroll_view;
 use backcord_core::{
     application::{BIO_LIMIT, NAME_LIMIT, PRONOUNS_LIMIT, ProfileEditor, ProfileText},
-    chat::{self, ProfilePicture},
+    chat::ProfilePicture,
 };
 use iced::{
     Alignment, Color, Element, Length, Padding, Point, Rectangle, Size,
@@ -26,8 +26,8 @@ use crate::{
 };
 
 use super::{
-    AVATAR, BIO, CONNECTIONS, Editor, Event, NAME, PRONOUNS, Pop, Text, heading, hover_edit, item,
-    message,
+    AVATAR, BIO, CONNECTIONS, Editor, Event, NAME, OUTLINE_PAD, PRONOUNS, Pop, Text, heading,
+    hover_edit, item, message,
 };
 
 /// The card's middle: the banner and avatar, then each text, then the
@@ -201,11 +201,13 @@ pub(super) fn editor_top<'a>(
     let still = profile.banner.as_deref().and_then(|url| {
         crate::profile::profile_picture(ctx, shown, url, width as u32, banner_height as u32, true)
     });
-    let moving = profile
-        .banner
-        .as_deref()
-        .and_then(chat::moving_banner)
-        .and_then(|url| ctx.moving(&url, banner_size, Rectangle::with_size(banner_size), true));
+    let moving = crate::profile::profile_moving(
+        ctx,
+        shown,
+        profile.banner.as_deref(),
+        banner_size,
+        Rectangle::with_size(banner_size),
+    );
     if let Some(moving) = moving {
         banner = banner.push(moving.forever().still(still));
     } else if let Some(still) = still {
@@ -812,7 +814,8 @@ pub(super) fn editor_bio<'a>(
     } else {
         Length::Fill
     };
-    let mut bio = column![head].spacing(6);
+    // 6 px under its heading, the outline's own room counted.
+    let mut bio = column![head].spacing(if writing { 6.0 } else { 6.0 - OUTLINE_PAD[0] });
     if writing {
         // As Discord's: a box the card's width, as far from its right as
         // its left, so nothing reaches under the card's edge or frame; the
@@ -879,12 +882,15 @@ pub(super) fn editor_bio<'a>(
             Some(body) => crate::profile::body::bio_view(ctx, body, inks, Mode::Side, None, ""),
             None => text(placeholder).size(14).color(inks.ink3).into(),
         };
-        bio = bio.push(hover_edit(
+        let shown = hover_edit(
             container(shown).width(width),
             ready && enabled,
             message(Event::Edit(Some(Text::Bio))),
             inks.ink,
-        ));
+        );
+        // The text starts where its heading does, and the outline reaches
+        // out to the left of both.
+        bio = bio.push(container(shown).padding(Padding::ZERO.left(-OUTLINE_PAD[1])));
         if left < 0 {
             bio = bio.push(count);
         }

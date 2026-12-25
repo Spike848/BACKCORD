@@ -320,6 +320,10 @@ pub(super) fn command(
         DiscordCommand::ProfilePicture { kind, path } => {
             tokio::task::spawn_blocking(move || {
                 let result = read_picture(&path, kind);
+                // One BACKCORD cut for this isn't needed any more.
+                if crate::chat::is_cut(&path) {
+                    let _ = std::fs::remove_file(&path);
+                }
                 let _ = events.send(Event::ProfilePicture { kind, path, result });
             });
         }
@@ -605,13 +609,36 @@ pub(super) fn main_bodies(change: &ProfileChange) -> (Value, Value) {
 /// from its middle to a square avatar or a 17 by 6 banner, at most
 /// [`AVATAR`] or [`BANNER`], with a preview at the editor's size. Only the
 /// file to send and the preview stay; the decoded picture goes. An animated
-/// GIF goes as it is, so it stays animated.
+/// GIF goes as it is, so it stays animated, and its preview plays.
 pub(super) fn read_picture(path: &Path, kind: ProfilePicture) -> Result<PickedPicture, String> {
     let (largest, preview) = match kind {
         ProfilePicture::Avatar => (AVATAR, AVATAR_PREVIEW),
         ProfilePicture::Banner => (BANNER, BANNER_PREVIEW),
     };
-    read_shaped(path, largest, preview, "a profile picture")
+    let mut picked = read_shaped(path, largest, preview, "a profile picture")?;
+    if picked.mime == "image/gif"
+        && let Some(moving) = moving_preview(&picked.data, preview)
+    {
+        picked.preview = Arc::new(moving);
+    }
+    Ok(picked)
+}
+
+/// The moving picture in `data`, whole and playing, twice as large as the
+/// preview's place needs, for a sharp screen; none for a still.
+fn moving_preview(data: &[u8], place: (u32, u32)) -> Option<Picture> {
+    let (width, height) = image::ImageReader::new(std::io::Cursor::new(data))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()?;
+    let scale = f64::max(
+        f64::from(place.0 * 2) / f64::from(width),
+        f64::from(place.1 * 2) / f64::from(height),
+    );
+    let side = |side: u32| (f64::from(side) * scale).ceil() as u32;
+    crate::chat::decode_picture(data, side(width), side(height))
+        .filter(|picture| picture.animation.is_some())
 }
 
 /// The picture at `path` as Discord's client sends it: cropped from its
@@ -655,6 +682,10 @@ pub(super) fn read_shaped(
         tracing::info!(%error, "could not decode {what}");
         not_a_picture()
     })?;
+    // A GIF may say it's 0 by 0.
+    if decoded.width() == 0 || decoded.height() == 0 {
+        return Err(not_a_picture());
+    }
     let cropped = crop(&decoded, largest);
     drop(decoded);
     let small = cropped.thumbnail_exact(preview.0, preview.1).into_rgba8();
@@ -856,6 +887,61 @@ mod tests {
         let (top, bottom) = (sent.get_pixel(16, 2), sent.get_pixel(16, 29));
         assert!(top[0] > 200 && top[2] < 60, "{top:?}");
         assert!(bottom[2] > 200 && bottom[0] < 60, "{bottom:?}");
+    }
+
+    /// What's sent is the file as it is, and the editor shows it moving.
+    #[test]
+    fn a_gifs_preview_moves() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("moving");
+        let mut data = Vec::new();
+        let mut encoder = image::codecs::gif::GifEncoder::new(&mut data);
+        for shade in [10, 200] {
+            let pixel = image::Rgba([shade, 0, 0, 255]);
+            let frame = image::RgbaImage::from_pixel(600, 300, pixel);
+            encoder.encode_frame(image::Frame::new(frame)).unwrap();
+        }
+        drop(encoder);
+        std::fs::write(&path, &data).unwrap();
+        for kind in [ProfilePicture::Avatar, ProfilePicture::Banner] {
+            let picked = read_picture(&path, kind).unwrap();
+            assert_eq!((picked.mime, &*picked.data), ("image/gif", &data[..]));
+            let animation = picked.preview.animation.as_ref().expect("it plays");
+            assert_eq!(animation.delays.len(), 2);
+        }
+    }
+
+    /// One pixel wide or tall and thousands the other way.
+    #[test]
+    fn a_thin_gifs_preview_moves_too() {
+        for (width, height) in [(1, 4096), (4096, 1), (1, 1)] {
+            let mut data = Vec::new();
+            let mut encoder = image::codecs::gif::GifEncoder::new(&mut data);
+            for shade in [10, 200] {
+                let pixel = image::Rgba([shade, 0, 0, 255]);
+                let frame = image::RgbaImage::from_pixel(width, height, pixel);
+                encoder.encode_frame(image::Frame::new(frame)).unwrap();
+            }
+            drop(encoder);
+            for place in [AVATAR_PREVIEW, BANNER_PREVIEW] {
+                let preview = moving_preview(&data, place).expect("it moves");
+                assert_eq!((preview.width, preview.height), (width, height));
+            }
+        }
+    }
+
+    #[test]
+    fn a_gif_of_no_size_isnt_a_picture() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("empty.gif");
+        // 0 by 0, with a frame of one pixel.
+        let mut data = b"GIF89a\0\0\0\0\x80\0\0\0\0\0\xff\xff\xff".to_vec();
+        data.extend(b",\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0;");
+        std::fs::write(&path, &data).unwrap();
+        assert_eq!(
+            read_picture(&path, ProfilePicture::Avatar).unwrap_err(),
+            "empty.gif isn't a PNG, JPG, GIF or WebP picture."
+        );
     }
 
     #[test]

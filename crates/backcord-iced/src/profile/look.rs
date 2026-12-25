@@ -221,16 +221,12 @@ impl Look {
             tabs.push(Tab::Servers);
         }
         let bio = (!profile.bio.trim().is_empty()).then(|| {
-            let mut body = crate::markdown::parse_among(
+            Arc::new(crate::markdown::parse_bio(
                 &profile.bio,
-                &[],
+                &profile.bio_mentions,
                 &profile.bio_emoji,
                 link,
-                "bio",
-                |_| true,
-            );
-            crate::markdown::with_emoji(&mut body, &profile.bio_emoji);
-            Arc::new(body)
+            ))
         });
         Self {
             thought: match &live {

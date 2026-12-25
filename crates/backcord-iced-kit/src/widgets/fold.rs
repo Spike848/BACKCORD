@@ -10,6 +10,9 @@ use iced::{
 
 use super::Renderer;
 
+/// How far a piece of text's grounds may reach past its sides.
+const OVERHANG: f32 = 4.0;
+
 /// A body that folds once it's longer than `long` pixels: folded, it's cut
 /// off at `cut`, and `more` (Show more, or Show less unfolded) shows under
 /// it, `gap` below; a short body shows whole, without it.
@@ -20,6 +23,9 @@ pub struct Fold<'a, M> {
     long: f32,
     cut: f32,
     gap: f32,
+    /// How many lines of text show folded, and each part's line height
+    /// ([`Fold::lines`]).
+    lines: Option<(usize, Vec<f32>)>,
 }
 
 impl<'a, M> Fold<'a, M> {
@@ -35,8 +41,40 @@ impl<'a, M> Fold<'a, M> {
             long,
             cut,
             gap,
+            lines: None,
         }
     }
+
+    /// Cuts after `count` lines of text whatever their sizes and the space
+    /// between them, where the body is a column whose parts' lines are
+    /// `heights` tall: a heading's aren't the text's.
+    pub fn lines(mut self, count: usize, heights: Vec<f32>) -> Self {
+        self.lines = Some((count, heights));
+        self
+    }
+}
+
+/// Where `body`, a column of parts with lines `heights` tall, is cut to show
+/// `count` lines: its end when it has no more.
+fn cut_after(body: &layout::Node, count: usize, heights: &[f32]) -> f32 {
+    let mut left = count;
+    for (part, line) in body.children().iter().zip(heights) {
+        // Its text is innermost, first in each box round it.
+        let (mut text, mut top) = (part, part.bounds().y);
+        while let Some(inner) = text.children().first() {
+            text = inner;
+            top += inner.bounds().y;
+        }
+        let lines = (text.bounds().height / line).round().max(1.0) as usize;
+        if lines > left {
+            return top + left as f32 * line;
+        }
+        left -= lines;
+        if left == 0 {
+            return part.bounds().y + part.bounds().height;
+        }
+    }
+    body.size().height
 }
 
 impl<M> Fold<'_, M> {
@@ -158,6 +196,10 @@ impl<M> Widget<M, Theme, Renderer> for Fold<'_, M> {
         let body = self.parts[0]
             .as_widget_mut()
             .layout(&mut tree.children[0], renderer, &loose);
+        if let Some((count, heights)) = &self.lines {
+            self.cut = cut_after(&body, *count, heights);
+            self.long = self.cut + 1.0;
+        }
         let long = body.size().height > self.long;
         tree.state.downcast_mut::<FoldState>().long = long;
         if !long {
@@ -307,8 +349,16 @@ impl<M> Widget<M, Theme, Renderer> for Fold<'_, M> {
         if long && self.folded {
             let cursor = self.body_cursor(long, body, cursor);
             // A layer's clip replaces the one around it, so it keeps to
-            // what the list shows of the body.
-            if let Some(shown) = self.cut_of(body).intersection(viewport) {
+            // what the list shows of the body. Inline code's ground and a
+            // mention's start a little before their text: only the height
+            // is cut.
+            let cut = self.cut_of(body);
+            let cut = Rectangle {
+                x: cut.x - OVERHANG,
+                width: cut.width + OVERHANG * 2.0,
+                ..cut
+            };
+            if let Some(shown) = cut.intersection(viewport) {
                 renderer.with_layer(shown, |renderer| {
                     self.parts[0].as_widget().draw(
                         &tree.children[0],
@@ -366,5 +416,28 @@ impl<M> Widget<M, Theme, Renderer> for Fold<'_, M> {
 impl<'a, M: 'a> From<Fold<'a, M>> for Element<'a, M> {
     fn from(fold: Fold<'a, M>) -> Self {
         Element::new(fold)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A part `height` tall in a box that leaves `above` over it, at `y`.
+    fn part(y: f32, above: f32, height: f32) -> layout::Node {
+        let text = layout::Node::new(Size::new(100.0, height)).move_to((0.0, above));
+        layout::Node::with_children(Size::new(100.0, above + height), vec![text]).move_to((0.0, y))
+    }
+
+    #[test]
+    fn a_fold_cuts_after_whole_lines_of_any_size() {
+        // A heading of one 27 px line under 8 px, then four 18 px lines
+        // under 8 px: 54 px, three plain lines, would cut the first of them in two.
+        let parts = vec![part(0.0, 8.0, 27.0), part(35.0, 8.0, 72.0)];
+        let body = layout::Node::with_children(Size::new(100.0, 115.0), parts);
+        assert_eq!(cut_after(&body, 3, &[27.0, 18.0]), 43.0 + 36.0);
+        assert_eq!(cut_after(&body, 1, &[27.0, 18.0]), 35.0);
+        assert_eq!(cut_after(&body, 5, &[27.0, 18.0]), 115.0, "all of it");
+        assert_eq!(cut_after(&body, 9, &[27.0, 18.0]), 115.0);
     }
 }

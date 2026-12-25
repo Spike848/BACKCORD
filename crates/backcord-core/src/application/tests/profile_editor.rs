@@ -791,6 +791,35 @@ fn a_bio_kept_with_spaces_at_its_edges_is_unchanged() {
     });
     let editor = app.state.profile_editor.as_ref().unwrap();
     assert!(editor.change().is_none());
+    // Written there, they're saved: they indent its first line.
+    app.dispatch(Action::WriteProfile {
+        field: ProfileText::Bio,
+        text: "   *hi  *\n ".into(),
+    });
+    let editor = app.state.profile_editor.as_ref().unwrap();
+    let bio = editor.change().and_then(|change| change.bio);
+    assert_eq!(bio.as_deref(), Some("   *hi  *\n "));
+    app.dispatch(Action::SaveProfile);
+    app.apply(Event::ProfileSaved {
+        server: None,
+        result: Ok(()),
+    });
+    let editor = app.state.profile_editor.as_ref().unwrap();
+    assert_eq!(editor.profile.as_ref().unwrap().bio, "   *hi  *\n ");
+    // Nothing but blanks is no bio.
+    app.apply(Event::OwnProfile {
+        server: None,
+        result: Ok(OwnProfile {
+            name: "Ann".into(),
+            ..Default::default()
+        }),
+    });
+    app.dispatch(Action::WriteProfile {
+        field: ProfileText::Bio,
+        text: " \n".into(),
+    });
+    let editor = app.state.profile_editor.as_ref().unwrap();
+    assert!(editor.change().is_none());
 }
 
 #[test]

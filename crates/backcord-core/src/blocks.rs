@@ -88,6 +88,18 @@ pub fn split(markdown: &str) -> Option<Vec<Block>> {
 
 /// [`split`], with GitHub's tables among the blocks when `tables` is on.
 pub fn split_with(markdown: &str, tables: bool) -> Option<Vec<Block>> {
+    split_among(markdown, true, tables)
+}
+
+/// [`split`] of a profile's bio, whose only blocks are quotes and fenced
+/// code: Discord's client reads `# ` and `-# ` there as typed.
+pub fn split_bio(markdown: &str) -> Option<Vec<Block>> {
+    split_among(markdown, false, false)
+}
+
+/// The blocks of [`split`], headings and subtext among them where
+/// `headings` allows and tables where `tables` does.
+fn split_among(markdown: &str, headings: bool, tables: bool) -> Option<Vec<Block>> {
     let maybe = markdown.contains("```")
         || (tables && markdown.contains('|') && markdown.contains('-'))
         || markdown.split('\n').any(|line| {
@@ -98,14 +110,14 @@ pub fn split_with(markdown: &str, tables: bool) -> Option<Vec<Block>> {
         return None;
     }
     let mut blocks = Vec::new();
-    for part in scan(markdown, true, tables) {
+    for part in scan(markdown, true, headings, tables) {
         match part {
             Part::Block(kind, range) => blocks.push(Block {
                 kind,
                 quoted: false,
                 runs: vec![range],
             }),
-            Part::Quote(lines) => quote(markdown, &lines, &mut blocks, tables),
+            Part::Quote(lines) => quote(markdown, &lines, &mut blocks, headings, tables),
         }
     }
     match blocks.as_slice() {
@@ -117,7 +129,13 @@ pub fn split_with(markdown: &str, tables: bool) -> Option<Vec<Block>> {
 
 /// A quote's blocks, from its `lines` of `markdown`. An empty quote still
 /// shows, as an empty line.
-fn quote(markdown: &str, lines: &[Range<usize>], blocks: &mut Vec<Block>, tables: bool) {
+fn quote(
+    markdown: &str,
+    lines: &[Range<usize>],
+    blocks: &mut Vec<Block>,
+    headings: bool,
+    tables: bool,
+) {
     // Its text as one, and where each of its lines starts in it.
     let mut text = String::new();
     let mut starts = Vec::with_capacity(lines.len());
@@ -129,7 +147,7 @@ fn quote(markdown: &str, lines: &[Range<usize>], blocks: &mut Vec<Block>, tables
         text.push_str(&markdown[line.clone()]);
     }
     let first = blocks.len();
-    for part in scan(&text, false, tables) {
+    for part in scan(&text, false, headings, tables) {
         if let Part::Block(kind, range) = part {
             let runs = lines
                 .iter()
@@ -164,9 +182,9 @@ enum Part {
     Quote(Vec<Range<usize>>),
 }
 
-/// `text`'s parts, with quotes among them where `quotes` allows, and
-/// tables where `tables` does.
-fn scan(text: &str, quotes: bool, tables: bool) -> Vec<Part> {
+/// `text`'s parts, with quotes among them where `quotes` allows, headings
+/// and subtext where `headings` does, and tables where `tables` does.
+fn scan(text: &str, quotes: bool, headings: bool, tables: bool) -> Vec<Part> {
     let bytes = text.as_bytes();
     let spoilers = crate::spoiler::spans(text);
     let mut spoilers = spoilers.iter().peekable();
@@ -206,7 +224,7 @@ fn scan(text: &str, quotes: bool, tables: bool) -> Vec<Part> {
                 (start, at, fresh) = (end, end, true);
                 continue;
             }
-            if let Some((kind, content, end)) = heading(text, at, fresh) {
+            if headings && let Some((kind, content, end)) = heading(text, at, fresh) {
                 flush(&mut parts, start, at);
                 parts.push(Part::Block(kind, content));
                 (start, at, fresh) = (end, end, true);

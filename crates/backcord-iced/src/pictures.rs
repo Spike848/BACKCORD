@@ -1002,6 +1002,9 @@ pub struct Face<'a> {
     /// The speaking ring, top and foot colours: over the picture's edge
     /// and under its decoration, as Discord's.
     pub ring: Option<(iced::Color, iced::Color)>,
+    /// The picture itself, for one with no address yet: just picked in the
+    /// profile editor, and not saved.
+    pub picked: Option<Arc<Picture>>,
 }
 
 impl<'a> Face<'a> {
@@ -1020,6 +1023,7 @@ impl<'a> Face<'a> {
             dotted: false,
             round: false,
             ring: None,
+            picked: None,
         }
     }
 
@@ -1369,6 +1373,30 @@ fn sharp_side(side: u32, scale: f32, own: u32) -> u32 {
     ((side as f32 * scale).round() as u32).min(own).max(side)
 }
 
+/// `picture` cut to cover `width` by `height`, each pixel one of its own:
+/// coarse, but it costs the pixels drawn, not the picture's.
+fn rough(picture: &Picture, width: u32, height: u32) -> Option<Handle> {
+    if picture.width == 0 || picture.height == 0 || width == 0 || height == 0 {
+        return None;
+    }
+    let (own_width, own_height) = (u64::from(picture.width), u64::from(picture.height));
+    let (to_width, to_height) = (u64::from(width), u64::from(height));
+    // The middle, in the shape it's drawn in.
+    let across = (own_height * to_width / to_height).clamp(1, own_width);
+    let down = (own_width * to_height / to_width).clamp(1, own_height);
+    let (left, top) = ((own_width - across) / 2, (own_height - down) / 2);
+    let source: &[u8] = &picture.rgba;
+    let mut pixels = Vec::with_capacity((to_width * to_height * 4) as usize);
+    for y in 0..to_height {
+        let row = (top + y * down / to_height) * own_width + left;
+        for x in 0..to_width {
+            let at = ((row + x * across / to_width) * 4) as usize;
+            pixels.extend_from_slice(source.get(at..at + 4)?);
+        }
+    }
+    Some(Handle::from_rgba(width, height, pixels))
+}
+
 impl<'a> crate::ctx::Ctx<'a> {
     /// The picture at `url` at `width` by `height`: the core's own pixels
     /// when it came at that size, else a copy made once (cut to cover the
@@ -1408,6 +1436,14 @@ impl<'a> crate::ctx::Ctx<'a> {
                 .get(picture, width, height, cover);
         }
         self.fit_here(picture, width, height, cover)
+    }
+
+    /// [`Self::fit`], cut to cover the size, for a picture that takes
+    /// another's place: until its copy comes a rough one shows, so its place
+    /// doesn't go bare between the two.
+    pub fn fit_now(self, picture: &Arc<Picture>, width: u32, height: u32) -> Option<Handle> {
+        self.fit(picture, width, height, true)
+            .or_else(|| rough(picture, width, height))
     }
 
     /// `picture`'s copy at `width` by `height`, made in the view being built
@@ -1520,10 +1556,20 @@ impl<'a> crate::ctx::Ctx<'a> {
     /// still it's given, or else the picture's own first frame where that
     /// fits as it is.
     pub fn moving(self, url: &str, size: Size, at: Rectangle, cover: bool) -> Option<Animated<'a>> {
+        self.playing(self.state.pictures.get(url)?, size, at, cover)
+    }
+
+    /// [`Self::moving`], of a picture at hand; none for a still one.
+    pub fn playing(
+        self,
+        picture: &Arc<Picture>,
+        size: Size,
+        at: Rectangle,
+        cover: bool,
+    ) -> Option<Animated<'a>> {
         if !self.plays {
             return None;
         }
-        let picture = self.state.pictures.get(url)?;
         picture.animation.as_ref()?;
         self.pictures.players.at_scale(self.scale);
         Some(self.pictures.animated(picture, size, at, cover))
@@ -1744,6 +1790,7 @@ impl<'a> crate::ctx::Ctx<'a> {
             dotted,
             round,
             ring,
+            picked,
         } = face;
         // Under a decoration, drawn for a round avatar, it stays round
         // whatever the roundness of avatars says.
@@ -1754,14 +1801,21 @@ impl<'a> crate::ctx::Ctx<'a> {
         };
         let square = Size::new(size, size);
         // A moving avatar plays, its still showing until its first frame.
-        let moving = play
-            .then(|| url.and_then(backcord_core::chat::moving_banner))
-            .flatten()
-            .and_then(|moving| self.moving(&moving, square, Rectangle::with_size(square), true));
-        let mut layers = match moving {
-            Some(moving) => {
-                let pixels = (size * self.scale).round() as u32;
-                let still = url.and_then(|url| self.avatar_picture(url, pixels));
+        let at = Rectangle::with_size(square);
+        let moving = match &picked {
+            _ if !play => None,
+            Some(picture) => self.playing(picture, square, at, true),
+            None => url
+                .and_then(backcord_core::chat::moving_banner)
+                .and_then(|moving| self.moving(&moving, square, at, true)),
+        };
+        let pixels = (size * self.scale).round() as u32;
+        let own = picked
+            .as_ref()
+            .and_then(|picture| self.fit_now(picture, pixels, pixels));
+        let mut layers = match (moving, own) {
+            (Some(moving), own) => {
+                let still = own.or_else(|| url.and_then(|url| self.avatar_picture(url, pixels)));
                 stack![
                     moving
                         .forever()
@@ -1770,7 +1824,10 @@ impl<'a> crate::ctx::Ctx<'a> {
                         .still(still)
                 ]
             }
-            None => {
+            (None, Some(own)) => {
+                stack![Pic::square(own, size).radius(radius).opacity(opacity)]
+            }
+            (None, None) => {
                 stack![self.avatar_tinted(url, name, key.unwrap_or(name), size, radius, opacity)]
             }
         };
@@ -1855,6 +1912,26 @@ mod tests {
         animation.delays.iter_mut().for_each(|due| *due = delay);
         animation.plays = 0;
         Arc::new(picture)
+    }
+
+    #[test]
+    fn a_rough_copy_is_the_pictures_middle() {
+        // Four pixels by two, each its column's number.
+        let rgba: Vec<u8> = (0..8u8).flat_map(|at| [at % 4; 4]).collect();
+        let picture = backcord_core::chat::Picture {
+            width: 4,
+            height: 2,
+            rgba: backcord_core::chat::Pixels::new(4, 2, rgba),
+            ..Default::default()
+        };
+        let own: &[u8] = &picture.rgba;
+        let iced::advanced::image::Handle::Rgba { pixels, .. } =
+            super::rough(&picture, 2, 2).expect("made")
+        else {
+            panic!("pixels");
+        };
+        assert_eq!(pixels[..8], own[4..12], "the two in the middle");
+        assert!(super::rough(&picture, 0, 2).is_none());
     }
 
     /// A copy asked for by rows a scroll went past isn't waited for: the

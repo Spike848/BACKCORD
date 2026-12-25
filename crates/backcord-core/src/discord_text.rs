@@ -102,6 +102,7 @@ mod wipe_dms;
 pub use channels::Channels;
 pub use commands::{command, finished, live};
 pub use open_channel::{Load, OpenChannel};
+pub use render::written_bio;
 pub(crate) use render::{emoji_in, mentioned};
 
 /// Discord's message length limit without Nitro, in characters.

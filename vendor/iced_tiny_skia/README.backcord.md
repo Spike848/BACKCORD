@@ -232,8 +232,11 @@ iced_tiny_skia and carrying each marked change over.
    picture that covers more than four times the frame's pixels has only what
    shows of it scaled, as it's drawn, and no copy kept. With patch 24 the
    picture viewer's, at eight times its fitted size, was scaled whole at each
-   step of the zoom: hundreds of megabytes. The pixels are the same. A test
-   in `raster.rs`.
+   step of the zoom: hundreds of megabytes. So has one larger than the
+   frame that covers more than four times what shows of it, unless its copy
+   is there already: a GIF zoomed in the profile editor's cropper was scaled
+   whole for each of its frames. The pixels are the same. A test in
+   `raster.rs`.
 37. `layer.rs` `same_text`: two paragraphs are the same when they're one
    allocation, as in iced_wgpu's `text.rs`. Stock compared their sizes and
    not their words, so where rows changed places a name as wide as the one

@@ -1531,7 +1531,8 @@ fn a_replaced_metadata_scan_keeps_out_the_old_reports() {
 fn a_cut_of_a_replaced_picture_doesnt_close_the_editor() {
     use backcord_core::chat::ProfilePicture;
 
-    use crate::crop_step::{Crop, Event, ZOOM, update};
+    use crate::crop_step::{Crop, Event, Made, ZOOM, update};
+    let made = |path: &str| Some(std::sync::Arc::new(Made::new(path.into())));
     let (mut app, _folder) = preview();
     let (crop, _) = Crop::open(
         ProfilePicture::Avatar,
@@ -1539,6 +1540,7 @@ fn a_cut_of_a_replaced_picture_doesnt_close_the_editor() {
         "/a.png".into(),
         None,
         ZOOM,
+        true,
         false,
     );
     let old = crop.round;
@@ -1551,7 +1553,7 @@ fn a_cut_of_a_replaced_picture_doesnt_close_the_editor() {
     let new = slot.as_ref().expect("still open").round;
     let _ = update(
         &mut slot,
-        Event::Saved(old, Some("/a-cut.png".into())),
+        Event::Saved(old, made("/a-cut.png")),
         &mut crate::ctx::cx!(app),
     );
     assert!(slot.is_some(), "the old cut doesn't apply");
@@ -1566,7 +1568,7 @@ fn a_cut_of_a_replaced_picture_doesnt_close_the_editor() {
     );
     let _ = update(
         &mut slot,
-        Event::Saved(new, Some("/b-cut.png".into())),
+        Event::Saved(new, made("/b-cut.png")),
         &mut crate::ctx::cx!(app),
     );
     assert!(slot.is_none(), "the new picture's cut applies");

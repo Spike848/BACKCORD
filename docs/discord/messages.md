@@ -710,7 +710,8 @@ BACKCORD is back, rather than showing an error.
   and sends them; the others' wait in memory.
 - Markdown shows as Discord's client shows it. Bold, italics, underline,
   strikethrough, inline code, lists and links are runs of styled text
-  (`crates/backcord-iced/src/markdown.rs`, and the same in bios), read by
+  (`crates/backcord-iced/src/markdown.rs`; a bio has no lists, headings or
+  subtext, see [people](people.md)), read by
   Discord's own rules, not CommonMark's (`markdown/inline.rs`): styles open
   and close inside words, `*like this *` is italic, of two styles that open
   together the longer wins, and what doesn't close shows as typed. A list is
@@ -727,7 +728,11 @@ BACKCORD is back, rather than showing an error.
   by Discord's rules, read from its web client, before anything else changes
   the text. Each is then drawn apart, spaced as Discord's client spaces them,
   with its mentions, emoji and spoilers. Code shows as typed, in the system's
-  monospace font, without highlighting. Discord shows headings and lists only
+  monospace font, without highlighting; inline code at 85% of the size of the
+  text it's in, in a box with a thin edge whose sides' room moves the text by
+  it (`Ctx::laid_runs`) and is no part of what's copied (`Piece::pads`).
+  Spaces where a line wraps all hang at its end, so the next starts at the
+  left; those after a written line break stay. Discord shows headings and lists only
   in messages from 22 March 2023; BACKCORD shows them in older ones too. Rules
   (`---`) and lines under a line (`===`), which Discord doesn't have, show as
   typed. Embeds' descriptions and field values, pinned messages and search

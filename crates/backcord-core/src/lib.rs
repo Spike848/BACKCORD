@@ -114,6 +114,7 @@ pub mod message_stats;
 pub mod metadata_scan;
 pub mod meter;
 pub mod mic_gain;
+pub mod moving_crop;
 pub mod mp3_scope;
 #[cfg(feature = "discord")]
 pub mod mutual_scanner;

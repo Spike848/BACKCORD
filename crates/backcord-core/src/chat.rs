@@ -1541,8 +1541,10 @@ pub struct Profile {
     pub banner: Option<String>,
     pub accent: Option<u32>,
     pub pronouns: String,
-    /// Their "About me", as Markdown.
+    /// Their "About me", as Markdown, its blanks as they wrote them.
     pub bio: String,
+    /// The people, channels and times the bio names, by where each is in it.
+    pub bio_mentions: Vec<crate::mention::Mentioned>,
     pub presence: Option<Presence>,
     pub activity: Option<String>,
     pub activities: Activities,
@@ -8218,6 +8220,71 @@ pub enum ProfilePicture {
     Banner,
 }
 
+/// How the files the profile editor's cropper writes begin.
+const CUT: &str = "backcord-cut-";
+
+/// Where the cropper writes a picture, a `kind` ("avatar", "banner") cut
+/// just now, until it's read. Those left there unread go first.
+pub fn cut_file(kind: &str, extension: &str) -> PathBuf {
+    let folder = std::env::temp_dir();
+    let now = std::time::SystemTime::now();
+    remove_old_cuts(&folder, now);
+    let stamp = now
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    folder.join(format!("{CUT}{kind}-{stamp}.{extension}"))
+}
+
+/// Removes [`cut_file`]'s in `folder` an hour old: never read, as the cropper
+/// or BACKCORD was closed meanwhile, or the disk was full.
+fn remove_old_cuts(folder: &std::path::Path, now: std::time::SystemTime) {
+    const OLD: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+    for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let ours = file
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(CUT));
+        let old = || {
+            let written = file.metadata().and_then(|file| file.modified());
+            written.is_ok_and(|written| now.duration_since(written).is_ok_and(|age| age > OLD))
+        };
+        if ours && old() {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
+}
+
+#[cfg(test)]
+mod cut_file_tests {
+    use super::*;
+
+    #[test]
+    fn a_cut_left_behind_goes_after_an_hour() {
+        let folder = tempfile::tempdir().unwrap();
+        let cut = folder.path().join(format!("{CUT}avatar-1.gif"));
+        let other = folder.path().join("avatar-1.gif");
+        std::fs::write(&cut, "cut").unwrap();
+        std::fs::write(&other, "other").unwrap();
+        let now = std::time::SystemTime::now();
+        remove_old_cuts(folder.path(), now);
+        assert!(cut.exists());
+        let later = now + std::time::Duration::from_secs(2 * 60 * 60);
+        remove_old_cuts(folder.path(), later);
+        assert!(!cut.exists() && other.exists());
+        assert!(is_cut(&cut_file("avatar", "gif")));
+        assert!(!is_cut(&cut), "of another folder");
+    }
+}
+
+/// Whether `path` is one of [`cut_file`]'s.
+pub fn is_cut(path: &std::path::Path) -> bool {
+    path.parent() == Some(std::env::temp_dir().as_path())
+        && path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(CUT))
+}
+
 /// A picture chosen for a profile: the file Discord takes, by its type and
 /// bytes, and a preview at the size the editor shows it.
 #[derive(Clone, Debug)]
@@ -10185,6 +10252,21 @@ fn webp_delays(data: &[u8]) -> Option<Vec<u32>> {
     Some(delays)
 }
 
+/// The size of the animated GIF, PNG or WebP in `data`, how long each of its
+/// frames shows in milliseconds, and the frames; none for a still picture.
+pub(crate) fn moving_frames(data: &[u8]) -> Option<((u32, u32), Vec<u32>, image::Frames<'_>)> {
+    let format = match image::guess_format(data).ok()? {
+        image::ImageFormat::Gif => AnimationFormat::Gif,
+        image::ImageFormat::Png => AnimationFormat::Png,
+        image::ImageFormat::WebP => AnimationFormat::WebP,
+        _ => return None,
+    };
+    let delays = frame_delays(data, format)?;
+    (delays.len() > 1).then_some(())?;
+    let (size, frames) = image_frames(std::io::Cursor::new(data), format)?;
+    Some((size, delays, frames))
+}
+
 /// An animated GIF, PNG or WebP's size and frames, which decode as they're
 /// taken; none for a still picture.
 fn image_frames<'a>(
@@ -10229,7 +10311,7 @@ fn image_frames<'a>(
 /// A frame as RGBA at `width` by `height`, which it's no smaller than,
 /// averaged premultiplied as [`shrunk`] does so its see-through edges
 /// keep no dark rim.
-fn shrink(mut frame: image::RgbaImage, width: u32, height: u32) -> Vec<u8> {
+pub(crate) fn shrink(mut frame: image::RgbaImage, width: u32, height: u32) -> Vec<u8> {
     if frame.dimensions() == (width, height) {
         return frame.into_raw();
     }

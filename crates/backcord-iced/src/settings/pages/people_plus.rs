@@ -124,7 +124,7 @@ impl Switch {
             ),
             Switch::BetterImageEditor => (
                 "Better Image Editor",
-                "A new avatar or banner is framed before it goes on: drag it, zoom it, and it's cut to shape. The last picture and its framing are remembered for each profile and open again next time.",
+                "Changing an avatar or banner opens on the last picture you chose, framed as you left it, for each profile.",
             ),
             Switch::UnlockedAvatarZoom => (
                 "Unlocked Avatar Zoom",

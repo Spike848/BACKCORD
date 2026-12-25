@@ -176,6 +176,14 @@ const EMOJI_MARK_STR: &str = "\u{2003}";
 /// A custom emoji's picture against its text's size, as Discord's 22 px in
 /// 16 px text.
 pub const EMOJI_SCALE: f32 = 1.375;
+/// Inline code's size against the text's it's in, as Discord's 85%.
+const CODE_SCALE: f32 = 0.85;
+/// The room at either side of inline code in its box, against the text's
+/// size, which moves the text beside it.
+const CODE_PAD: f32 = 0.2;
+/// How tall inline code's box is against the text's size: 17.5 px in 14 px
+/// text, in the middle of its line.
+const CODE_TALL: f32 = 1.25;
 
 /// One piece of text: literal text, or a custom emoji found by its `:name:`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -438,7 +446,43 @@ pub fn parse_among(
     item: &str,
     revealed: impl Fn(usize) -> bool,
 ) -> Body {
-    let split = blocks::split_with(markdown, tables()).unwrap_or_else(|| {
+    parse_in(
+        markdown, mentions, emoji, link_color, item, &revealed, false,
+    )
+}
+
+/// [`parse_among`] of a profile's bio, as Discord's client reads one:
+/// lists, headings and subtext are a message's alone, so `- `, `# ` and
+/// `-# ` show as typed. Its spoilers show, and emoji alone aren't large.
+pub fn parse_bio(
+    markdown: &str,
+    mentions: &[Mentioned],
+    emoji: &[backcord_core::chat::CustomEmoji],
+    link_color: u32,
+) -> Body {
+    let shown = |_: usize| true;
+    let mut body = parse_in(markdown, mentions, emoji, link_color, "bio", &shown, true);
+    with_emoji(&mut body, emoji);
+    body.jumbo = false;
+    body
+}
+
+/// [`parse_among`], or [`parse_bio`] of a `bio`.
+fn parse_in(
+    markdown: &str,
+    mentions: &[Mentioned],
+    emoji: &[backcord_core::chat::CustomEmoji],
+    link_color: u32,
+    item: &str,
+    revealed: &dyn Fn(usize) -> bool,
+    bio: bool,
+) -> Body {
+    let split = if bio {
+        blocks::split_bio(markdown)
+    } else {
+        blocks::split_with(markdown, tables())
+    };
+    let split = split.unwrap_or_else(|| {
         vec![Block {
             kind: Kind::Text,
             quoted: false,
@@ -500,9 +544,9 @@ pub fn parse_among(
                 emoji,
                 link_color,
                 item,
-                revealed: &revealed,
+                revealed,
                 spoilers,
-                lists: block.kind == Kind::Text,
+                lists: !bio && block.kind == Kind::Text,
             };
             let runs = if block.kind == Kind::Table {
                 table = Some(Box::new(Table::of(&mut reader)));
@@ -1223,7 +1267,46 @@ pub struct Look {
     pub ink: Color,
 }
 
+impl Look {
+    /// A part's text size, by its shape and whether the body is large emoji
+    /// alone.
+    fn size_of(self, shape: Shape, jumbo: bool) -> f32 {
+        match shape {
+            Shape::Heading(1) => self.size * 1.5,
+            Shape::Heading(2) => self.size * 1.25,
+            Shape::Subtext | Shape::Code => self.size * 0.875,
+            Shape::Text if jumbo => self.size * 2.2,
+            Shape::Heading(_) | Shape::Text | Shape::Table => self.size,
+        }
+    }
+
+    /// The height of a part's lines.
+    pub fn line_of(self, shape: Shape, jumbo: bool) -> f32 {
+        let ratio = self.line_height / self.size;
+        (self.size_of(shape, jumbo) * ratio).round()
+    }
+}
+
 pub use crate::piece::FIRST_PART;
+
+/// Runs as a piece takes them: their spans, which of those are the room at
+/// inline code's sides, and the custom emoji's pictures, by their spans'
+/// places.
+#[derive(Default)]
+struct Laid<'c> {
+    spans: Vec<Span<'c, &'c str, Font>>,
+    pads: Vec<usize>,
+    pictures: Vec<(usize, iced::advanced::image::Handle)>,
+    moving: Vec<(usize, Box<dyn crate::piece::Moving + 'c>)>,
+}
+
+impl Laid<'_> {
+    fn pad(&mut self, width: f32) {
+        self.pads.push(self.spans.len());
+        self.spans
+            .push(span(crate::piece::PAD).font(REGULAR).size(width));
+    }
+}
 
 /// A heading's span: bold, its slant and inline code's face kept.
 fn emboldened<'a>(span: Span<'a, &'a str, Font>) -> Span<'a, &'a str, Font> {
@@ -1325,10 +1408,11 @@ impl<'c> crate::ctx::Ctx<'c> {
         if run.code {
             // A faint ground of the text's own ink, as Discord's client
             // draws inline code: seen on any ground, an embed's included,
-            // where the panel's colour vanished.
+            // where the panel's colour vanished. Its edge and its room are
+            // [`Self::laid_runs`]'s.
             piece = piece
                 .background(Color {
-                    a: 0.12,
+                    a: 0.03,
                     ..theme.text
                 })
                 .border(crate::style::round(3))
@@ -1340,6 +1424,70 @@ impl<'c> crate::ctx::Ctx<'c> {
                 .border(crate::style::round(2));
         }
         piece
+    }
+
+    /// `runs` as a piece's spans, in text of `size` on lines of
+    /// `line_height` with custom emoji `side` across (`sizes`). Inline code
+    /// (`boxed`; a block's has the block's) is smaller, in a box with a
+    /// thin edge a shade lighter than its ground, whose room at the sides
+    /// moves the text by it.
+    fn laid_runs(
+        self,
+        runs: impl Iterator<Item = &'c Run>,
+        ink: Color,
+        sizes: (f32, f32, f32),
+        boxed: bool,
+    ) -> Laid<'c> {
+        let (size, line_height, side) = sizes;
+        let room = size * CODE_PAD;
+        let upright = (size * CODE_TALL - line_height) / 2.0;
+        let edge = Color {
+            a: 0.1,
+            ..self.look.theme.text
+        };
+        let mut laid = Laid::default();
+        let mut runs = runs.peekable();
+        let mut inside = false;
+        let in_box = |run: &Run| boxed && run.code && run.emoji.is_none();
+        while let Some(run) = runs.next() {
+            let mut shown = self.run_span(run, ink);
+            if let Some((url, _)) = &run.emoji {
+                let index = laid.spans.len();
+                let playing = self.playing_emoji(url, side as u32, &self.pictures.players);
+                if let Some(playing) = playing {
+                    laid.moving.push((index, Box::new(playing)));
+                } else if let Some(picture) = self.sharp_picture(url, side as u32, false) {
+                    laid.pictures.push((index, picture));
+                }
+                shown = shown.size(side);
+            }
+            if !in_box(run) {
+                laid.spans.push(shown);
+                inside = false;
+                continue;
+            }
+            // Code in several runs, a search's words marked in it, is in
+            // one box.
+            let starts = !inside;
+            inside = runs.peek().is_some_and(|next| in_box(next));
+            if starts {
+                laid.pad(room);
+            }
+            shown = shown.size(size * CODE_SCALE).padding(Padding {
+                top: upright,
+                bottom: upright,
+                left: if starts { room } else { 0.0 },
+                right: if inside { 0.0 } else { room },
+            });
+            if starts && !inside && !run.highlight {
+                shown = shown.border(crate::style::edge(edge, 4.0));
+            }
+            laid.spans.push(shown);
+            if !inside {
+                laid.pad(room);
+            }
+        }
+        laid
     }
 
     /// A body's parts, one under another: headings and subtext at their
@@ -1425,50 +1573,37 @@ impl<'c> crate::ctx::Ctx<'c> {
             let number = first.saturating_add(
                 crate::piece::PartNo::try_from(index).unwrap_or(crate::piece::PartNo::MAX),
             );
-            let ratio = look.line_height / look.size;
-            let (size, ink) = match part.shape {
-                Shape::Heading(1) => (look.size * 1.5, theme.text),
-                Shape::Heading(2) => (look.size * 1.25, theme.text),
-                Shape::Heading(_) => (look.size, theme.text),
-                Shape::Subtext => (look.size * 0.875, theme.secondary),
-                Shape::Code => (look.size * 0.875, theme.text),
-                Shape::Table => (look.size, look.ink),
-                Shape::Text if body.jumbo => (look.size * 2.2, look.ink),
-                Shape::Text => (look.size, look.ink),
+            let size = look.size_of(part.shape, body.jumbo);
+            let line_height = look.line_of(part.shape, body.jumbo);
+            let ink = match part.shape {
+                Shape::Heading(_) | Shape::Code => theme.text,
+                Shape::Subtext => theme.secondary,
+                Shape::Table | Shape::Text => look.ink,
             };
             let shown: Element<'c, Message> = if let Some(table) = &part.table {
-                self.table_view(table, size, (size * ratio).round(), ink)
+                self.table_view(table, size, line_height, ink)
             } else {
                 let side = (size * EMOJI_SCALE).round();
-                let mut pictures = Vec::new();
-                let mut moving: Vec<(usize, Box<dyn crate::piece::Moving + 'c>)> = Vec::new();
-                let mut spans: Vec<_> = part
-                    .runs
-                    .iter()
-                    .enumerate()
-                    .map(|(index, run)| {
-                        let span = self.run_span(run, ink);
-                        if let Some((url, _)) = &run.emoji {
-                            let playing =
-                                self.playing_emoji(url, side as u32, &self.pictures.players);
-                            if let Some(playing) = playing {
-                                moving.push((index, Box::new(playing)));
-                            } else if let Some(picture) =
-                                self.sharp_picture(url, side as u32, false)
-                            {
-                                pictures.push((index, picture));
-                            }
-                            return span.size(side);
-                        }
-                        match part.shape {
-                            Shape::Heading(_) => emboldened(span),
-                            Shape::Code => span.background(
-                                run.ground.map_or(Color::TRANSPARENT, crate::style::hex),
-                            ),
-                            _ => span,
-                        }
-                    })
-                    .collect();
+                let block = part.shape == Shape::Code;
+                let sizes = (size, line_height, side);
+                let Laid {
+                    mut spans,
+                    pads,
+                    pictures,
+                    moving,
+                } = self.laid_runs(part.runs.iter(), ink, sizes, !block);
+                if matches!(part.shape, Shape::Heading(_)) {
+                    spans = spans.into_iter().map(emboldened).collect();
+                } else if block {
+                    // A block's code has no pads: a span for each run.
+                    let runs = spans.into_iter().zip(&part.runs);
+                    spans = runs
+                        .map(|(span, run)| {
+                            let ground = run.ground.map_or(Color::TRANSPARENT, crate::style::hex);
+                            span.background(ground)
+                        })
+                        .collect();
+                }
                 // Text's own spans keep their places, which pictures go by.
                 let mark = mark.filter(|_| index + 1 == body.parts.len());
                 if let Some(mark) = mark {
@@ -1482,9 +1617,10 @@ impl<'c> crate::ctx::Ctx<'c> {
                 let mut piece = Piece::new(spans, row, number, Message::Link, Message::Select)
                     .unlined(backcord_core::emoji::card::LINK)
                     .item(item.clone())
+                    .pads(pads)
                     .pictures(pictures)
                     .moving(moving)
-                    .size(size, (size * ratio).round())
+                    .size(size, line_height)
                     .color(ink)
                     .fill()
                     // Text in no timeline's row (a found card's) selects
@@ -1612,30 +1748,18 @@ impl<'c> crate::ctx::Ctx<'c> {
         for (index, cells) in table.rows.iter().enumerate() {
             let mut line = row![].width(Length::Fill);
             for (column, runs) in cells.iter().enumerate() {
-                let mut pictures = Vec::new();
-                let mut moving: Vec<(usize, Box<dyn crate::piece::Moving + 'c>)> = Vec::new();
-                let spans: Vec<_> = runs
-                    .iter()
-                    .enumerate()
-                    .map(|(at, run)| {
-                        let span = self.run_span(run, ink);
-                        if let Some((url, _)) = &run.emoji {
-                            if let Some(playing) =
-                                self.playing_emoji(url, side as u32, &self.pictures.players)
-                            {
-                                moving.push((at, Box::new(playing)));
-                            } else if let Some(picture) =
-                                self.sharp_picture(url, side as u32, false)
-                            {
-                                pictures.push((at, picture));
-                            }
-                            return span.size(side);
-                        }
-                        if index == 0 { emboldened(span) } else { span }
-                    })
-                    .collect();
+                let Laid {
+                    mut spans,
+                    pads,
+                    pictures,
+                    moving,
+                } = self.laid_runs(runs.iter(), ink, (size, line_height, side), true);
+                if index == 0 {
+                    spans = spans.into_iter().map(emboldened).collect();
+                }
                 let piece = Piece::new(spans, usize::MAX, 0, Message::Link, Message::Select)
                     .unlined(backcord_core::emoji::card::LINK)
+                    .pads(pads)
                     .pictures(pictures)
                     .moving(moving)
                     .size(size, line_height)
@@ -1697,28 +1821,17 @@ impl<'c> crate::ctx::Ctx<'c> {
     /// room does: its styles and links, and its custom emoji's pictures,
     /// `emoji_side` big, moving while pictures play.
     pub fn body_line(self, body: &'c Body, look: Look, emoji_side: u32) -> Element<'c, Message> {
-        let mut pictures = Vec::new();
-        let mut moving: Vec<(usize, Box<dyn crate::piece::Moving + 'c>)> = Vec::new();
-        let spans: Vec<_> = body
-            .parts
-            .iter()
-            .flat_map(|part| &part.runs)
-            .enumerate()
-            .map(|(index, run)| {
-                let span = self.run_span(run, look.ink);
-                let Some((url, _)) = &run.emoji else {
-                    return span;
-                };
-                if let Some(playing) = self.playing_emoji(url, emoji_side, &self.pictures.players) {
-                    moving.push((index, Box::new(playing)));
-                } else if let Some(picture) = self.sharp_picture(url, emoji_side, false) {
-                    pictures.push((index, picture));
-                }
-                span.size(emoji_side as f32)
-            })
-            .collect();
+        let runs = body.parts.iter().flat_map(|part| &part.runs);
+        let sizes = (look.size, look.line_height, emoji_side as f32);
+        let Laid {
+            spans,
+            pads,
+            pictures,
+            moving,
+        } = self.laid_runs(runs, look.ink, sizes, true);
         Piece::new(spans, usize::MAX, 0, Message::Link, Message::Select)
             .unlined(backcord_core::emoji::card::LINK)
+            .pads(pads)
             .pictures(pictures)
             .moving(moving)
             .size(look.size, look.line_height)
@@ -1822,6 +1935,26 @@ mod tests {
             .parts
             .remove(0)
             .runs
+    }
+
+    /// A bio's "- " was drawn as a list's bullet; Discord shows it, and a
+    /// heading's or subtext's marker, as typed there.
+    #[test]
+    fn a_bio_has_no_lists_or_headings() {
+        let typed = "# a\n-# b\n- https://example.com\n  - d\n1. e";
+        let body = parse_bio(&format!("{typed}\n> *f*\n`g`"), &[], &[], 0);
+        let shown: Vec<_> = body.parts.iter().map(Part::plain).collect();
+        assert_eq!(shown, [typed, "f", "g"]);
+        assert!(body.parts[1].quoted && body.parts[1].runs[0].italic);
+        assert!(body.parts[2].runs[0].code);
+        let link = body.parts[0]
+            .runs
+            .iter()
+            .find_map(|run| run.link.as_deref());
+        assert_eq!(link, Some("https://example.com"));
+        // A message's stay.
+        let body = parse("- a", &[], 0, "m", |_| true);
+        assert_eq!(body.plain(), "\u{2022} a");
     }
 
     /// A name of underscores, as many servers' blank emoji have, or between

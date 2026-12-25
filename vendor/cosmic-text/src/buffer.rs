@@ -514,6 +514,17 @@ impl Buffer {
             }
         }
 
+        // BACKCORD port: a cursor among the blanks left out at a soft wrap is
+        // at the end of the line they hang from.
+        let hung = layout.iter().rposition(|layout_line| {
+            let first = layout_line.glyphs.iter().map(|glyph| glyph.start).min();
+            first.is_some_and(|first| first < cursor.index)
+        });
+        if let Some(layout_i) = hung {
+            let end = layout[layout_i].glyphs.len();
+            return Some(LayoutCursor::new(cursor.line, layout_i, end));
+        }
+
         // Fall back to start of line
         //TODO: should this be the end of the line?
         Some(LayoutCursor::new(cursor.line, 0, 0))

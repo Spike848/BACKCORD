@@ -241,8 +241,8 @@ pub struct Shown {
     /// The name drawn with its whole style, at each size it shows at (the
     /// editor's card and its tile), and what it was drawn of.
     name: RefCell<Vec<StyledName>>,
-    /// Pictures chosen in the editor and not yet sent, by the names its
-    /// card gives them.
+    /// Pictures chosen in the editor, not yet sent or just saved, by the
+    /// names its card gives them.
     picked: RefCell<HashMap<String, Arc<backcord_core::chat::Picture>>>,
     /// The avatar's colour, by its address, once it has arrived.
     avatar_colour: RefCell<Option<(String, u32)>>,
@@ -263,6 +263,31 @@ impl Shown {
             avatar_colour: Default::default(),
             popover: false,
             came: None,
+        }
+    }
+
+    /// Takes in the pictures picked in the editor, by the names its card
+    /// gives them; what was drawn of those gone goes.
+    fn pick(&mut self, picked: HashMap<String, Arc<chat::Picture>>) {
+        let gone = |url: &str| url.starts_with(editor::PICKED) && !picked.contains_key(url);
+        self.pictures.get_mut().retain(|url, _| !gone(url));
+        self.avatar_colour.get_mut().take_if(|(url, _)| gone(url));
+        *self.picked.get_mut() = picked;
+    }
+
+    /// Whether `url` names a picture picked in the editor.
+    fn picks(&self, url: Option<&str>) -> bool {
+        url.is_some_and(|url| self.picked.borrow().contains_key(url))
+    }
+
+    /// The avatar `size` across, one just picked in the editor too, for
+    /// [`crate::ctx::Ctx::face`].
+    pub(crate) fn face(&self, size: f32) -> crate::pictures::Face<'_> {
+        let profile = self.look.profile();
+        let url = profile.avatar.as_deref();
+        crate::pictures::Face {
+            picked: url.and_then(|url| self.picked.borrow().get(url).cloned()),
+            ..crate::pictures::Face::new(url, &profile.name, size)
         }
     }
 
@@ -1167,7 +1192,12 @@ pub(crate) fn profile_picture(
     // A banner or a large avatar drawn smaller: the fitter's thread copies
     // it, and keeps the copy while it shows.
     if large && (picture.width, picture.height) != (width, height) {
-        let fitted = ctx.fit(picture, width, height, cover);
+        // One just picked takes the place of what showed: never bare.
+        let fitted = if picked.is_some() {
+            ctx.fit_now(picture, width, height)
+        } else {
+            ctx.fit(picture, width, height, cover)
+        };
         if url.contains("/banners/") {
             note_banner(url, width, height, fitted.is_some());
         }
@@ -1191,6 +1221,22 @@ pub(crate) fn profile_picture(
         .or_default()
         .insert((width, height), handle.clone());
     Some(handle)
+}
+
+/// The avatar or banner at `url` playing, where it moves: a card's once it
+/// came, and one picked in the editor from its own file.
+pub(crate) fn profile_moving<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    shown: &Shown,
+    url: Option<&str>,
+    size: iced::Size,
+    at: iced::Rectangle,
+) -> Option<crate::animated::Animated<'a>> {
+    let url = url?;
+    if let Some(picture) = shown.picked.borrow().get(url) {
+        return ctx.playing(picture, size, at, true);
+    }
+    ctx.moving(&chat::moving_banner(url)?, size, at, true)
 }
 
 /// Logs a banner's copy as it is waited for and as it comes, once each, to

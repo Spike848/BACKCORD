@@ -118,9 +118,12 @@ member list, the DMs, and the lists still to come build on it.
   Along](../discord/people.md#listen-along)), the mutual line
   (which opens the full profile on its tab; in the docked card with no
   mutual friend it leads with the first three mutual servers' icons, 16 px
-  and overlapping, then the servers' count), the bio cut to three lines,
-  here and beside a DM,
-  with View full bio, the roles (two and a "+N", which uncovers the rest
+  and overlapping, then the servers' count), the bio cut to three lines
+  (whole ones, whatever their sizes: `Fold::lines`), here and beside a DM,
+  with View full bio, its text 14 px on 18 px lines wherever it shows,
+  the editor included, so it breaks and indents alike, under a "Bio" heading
+  on the full profile and in the editor (12 px, semibold, as Member Since and
+  Connections there), the roles (two and a "+N", which uncovers the rest
   as the card grows; a gradient or holographic one's dot in all
   its colours), and a box that messages them. Where this
   account has Manage Roles in the open channel's server and Discord's profile
@@ -202,7 +205,17 @@ member list, the DMs, and the lists still to come build on it.
   parts (a moving banner plays; with no banner, accent or theme, the
   avatar's colour lies behind it) and made again only when the core's
   editor changes; a picture
-  just chosen shows from the core's preview of it. Each text is edited in
+  just chosen shows from the core's preview of it, playing if it moves
+  (`profile::profile_moving`), on the card and in every preview over it
+  (`Shown::face`), and goes on showing once it's saved (`editor::Pick`), so
+  the card doesn't wait for Discord's copy. Before that it's framed in the cropper
+  (`crop_step.rs`): the whole picture under a circle, or the banner's
+  shape, dragged (past the frame's edges too, until the button lifts) or
+  moved with the arrows, zoomed with the wheel or the slider, moving while
+  it's framed, and smaller in a window without room for it; Apply or Enter
+  cuts it, a moving one into a GIF with every frame
+  (`backcord_core::moving_crop`), Use Original sends it whole. Closed while
+  it cuts, the file goes with it (`crop_step::Made`). Each text is edited in
   place: the name and pronouns turn into fields when clicked, the bio into
   a text box of its own as Discord's (Enter breaks a line): the card's
   width, as far from its right as from its left, its Markdown shown as

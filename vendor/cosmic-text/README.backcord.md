@@ -23,3 +23,10 @@ Changes, marked `BACKCORD port` in the source:
    skipped DM Sans (one variable face, weight 400) and Twemoji as named
    fallbacks and took whichever loaded face came first, such as a Chinese
    font's plain ❤ before Twemoji's.
+3. `src/shape.rs`, `src/buffer.rs`: the blanks at a soft wrap all hang at
+   the end of the line, as a browser's `white-space: pre-wrap` has them.
+   Stock, one blank past the edge was left out and one more dropped, and the
+   rest of a long run began the next line, which looked indented. Blanks
+   after a written line break stay. A cursor among those left out is at the
+   end of the line they hang from (`Buffer::layout_cursor`), not at the
+   paragraph's start.

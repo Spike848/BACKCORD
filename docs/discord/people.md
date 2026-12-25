@@ -563,8 +563,8 @@ Discord's does: Enter opens or starts the DM with them and sends what it
 holds there, without touching the DM's own composer. The box shows only for
 someone BACKCORD can message, never for this account;
 right-clicking a DM and choosing "Profile" opens the full one. A one-to-one
-DM shows its other person's profile in a panel on the right, with the bio in
-full and the mutual servers and friends. Mutual servers show their icon and
+DM shows its other person's profile in a panel on the right, with the bio
+cut to three lines and the mutual servers and friends. Mutual servers show their icon and
 the person's nickname there; clicking one opens a card beside it with the
 server's banner, member count (from READY's `member_count`), channel count
 and "Go to server". Mutual friends show their avatar and status dot;
@@ -1500,8 +1500,15 @@ The editor shows each as its `:name:`, and saving writes a `:name:` back in
 Discord's form: the bio's own emoji first, then any server's this account is
 in. Discord decides whether the account may use it. A custom emoji written
 or picked into the bio is kept with the bio's own, its picture asked for,
-so the card's preview shows it, still or moving, as it will once saved. A
-theme hidden in the bio (Fake Profile Themes' 3y3 code) stays in the field,
+so the card's preview shows it, still or moving, as it will once saved. The
+bio is saved as written, the spaces and lines at its edges too, which show as
+the others do; one of nothing else is saved empty. Its mentions and times show
+as a message's do, on their pills (`Profile::bio_mentions`); the preview reads
+it the same way (`discord_text::written_bio`), but a person's mention shows
+there as its tag. Emoji alone aren't large, as only a message's are, and
+`- `, `# ` and `-# ` show as typed: Discord's client reads lists, headings
+and subtext in messages alone (`markdown::parse_bio`). Quotes, code, links
+and the inline styles show as a message's. A theme hidden in the bio (Fake Profile Themes' 3y3 code) stays in the field,
 invisible, and counts towards its limit, so saving keeps it; the preview
 leaves it out, as the card does. Another code pasted there takes its place
 (`profile::newest_theme`).
@@ -1601,7 +1608,14 @@ with Nitro", or "Upgrade Nitro" with a lesser Nitro, which opens
 `https://discord.com/nitro`. BACKCORD shows the offer under the name, and
 a lock in place of the pencil on each of them.
 
-Change Avatar and Change Banner use the file chooser attachments use. BACKCORD
+Change Avatar and Change Banner use the file chooser attachments use, then
+the cropper: what's framed is cut to a file in the temporary folder, removed
+once read, or by the next cut an hour or more later if it never was. A moving picture (a GIF, or an animated PNG or WebP where the
+account may have a moving avatar) is cut into a GIF of all its frames, at
+most 1024 pixels wide, or 1360 for a banner, and made smaller rather than
+shorter when it's over 10 MB. Each frame keeps up to 256 colours of its own,
+counting only what changed since the one before; one that plays faster than
+the 50 frames a second a GIF shows loses some, to last as long. BACKCORD
 reads the picture off the UI thread, as Discord's cropper sends it: the
 middle square of an avatar, at most 1024 pixels, and the middle 17 by 6 of
 a banner, at most 2400 by 848, from a PNG, JPG, GIF or WebP under 10 MB,

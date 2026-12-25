@@ -39,6 +39,26 @@ fn text_alone_has_no_blocks() {
     }
 }
 
+/// Discord's client reads headings and subtext in messages, not in bios.
+#[test]
+fn a_bio_has_quotes_and_code_but_no_headings() {
+    assert_eq!(split_bio("# One\n-# small\n- https://example.com"), None);
+    let markdown = "# One\n> -# two\n```\nthree\n```";
+    let blocks = split_bio(markdown).expect("blocks");
+    let blocks: Vec<_> = blocks
+        .iter()
+        .map(|block| (block.kind, block.quoted, block.text(markdown)))
+        .collect();
+    assert_eq!(
+        blocks,
+        [
+            (Kind::Text, false, "# One".into()),
+            (Kind::Text, true, "-# two".into()),
+            (Kind::Code, false, "three".into()),
+        ]
+    );
+}
+
 #[test]
 fn headings_take_one_to_three_hashes_and_a_space() {
     assert_eq!(

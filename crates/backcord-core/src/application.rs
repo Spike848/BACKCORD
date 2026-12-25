@@ -5275,12 +5275,17 @@ impl Application {
                 .and_then(chat::moving_banner),
         );
         // The profile editor's preview, and its tile, wear the profile's
-        // frame and effect, and show its moving banner.
-        let editing = state
+        // frame and effect, and show its moving banner: a server's own, or
+        // the main profile's.
+        let own = state
             .profile_editor
             .as_ref()
-            .and_then(|editor| editor.profile.as_ref())
-            .map(|own| &own.fallback);
+            .and_then(|editor| editor.profile.as_ref());
+        banners.extend(
+            own.and_then(|own| own.banner.as_deref())
+                .and_then(chat::moving_banner),
+        );
+        let editing = own.map(|own| &own.fallback);
         shown.extend(
             editing
                 .and_then(|profile| profile.effect.as_deref())

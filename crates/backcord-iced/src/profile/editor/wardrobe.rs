@@ -377,7 +377,7 @@ fn plate_preview<'a>(
     let face = row![
         ctx.face(Face {
             dot: Some((presence, rgb(theme.raised), Point::new(20.0, 20.0))),
-            ..Face::new(profile.avatar.as_deref(), &profile.name, 32.0)
+            ..shown.face(32.0)
         }),
         elide(profile.name.as_str())
             .size(16)
@@ -432,7 +432,7 @@ fn decoration_preview<'a>(ctx: crate::ctx::Ctx<'a>, shown: &'a Shown) -> Element
             decoration,
             play: true,
             dot: dot.then(|| (presence, rgb(sunken), corner)),
-            ..Face::new(profile.avatar.as_deref(), &profile.name, size)
+            ..shown.face(size)
         })
     };
     let ground = move |_: &iced::Theme| rounded(sunken, 8);

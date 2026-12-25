@@ -403,6 +403,33 @@ fn a_cards_frame_and_moving_banner_go_with_it() {
     }
 }
 
+/// The moving banner of a server's own profile stays while its editor is
+/// open: let go of, it never played there, and downloaded over and over.
+#[test]
+fn the_edited_profiles_own_moving_banner_stays_while_its_editor_is_open() {
+    let mut app = connected();
+    let banner = "https://cdn.discordapp.com/guilds/10/users/1/banners/a_77.webp?size=600";
+    let moving = chat::moving_banner(banner).expect("it moves");
+    app.state.profile_editor = Some(ProfileEditor {
+        server: Some("discord:10".into()),
+        profile: Some(chat::OwnProfile {
+            banner: Some(banner.into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    app.requested_pictures.insert(moving.clone());
+    app.apply(Event::Picture {
+        url: moving.clone(),
+        picture: Arc::new(Picture::default()),
+    });
+    app.dispatch(Action::CloseAside);
+    assert!(app.state.pictures.contains_key(&moving), "it plays");
+    app.state.profile_editor = None;
+    app.dispatch(Action::CloseAside);
+    assert!(!app.state.pictures.contains_key(&moving), "it goes with it");
+}
+
 /// The window's copies of the channels closed shrink with the Discord
 /// side's: all but the last few keep only their newest messages.
 #[test]

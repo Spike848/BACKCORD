@@ -128,10 +128,10 @@ impl Mode {
     }
 }
 
-/// A section's title on a card, as Discord writes it: small, bold, in the
-/// card's ink.
-fn title<'a>(words: &'a str, ink: Color) -> Element<'a, Message> {
-    text(words).size(12).font(BOLD).color(ink).into()
+/// A section's title on a card, as Discord writes it: 12 px, semibold, in
+/// the card's ink.
+pub(super) fn title<'a>(words: &'a str, ink: Color) -> Element<'a, Message> {
+    text(words).size(12).font(SEMIBOLD).color(ink).into()
 }
 
 /// A thought's bubble over a profile's top: two dots, each `(x, y,
@@ -306,7 +306,13 @@ pub(super) fn profile_body<'a>(
     }
     if let Some(bio) = &look.bio {
         let row = bio_row(ctx.profiles, shown);
-        body = body.push(12, bio_view(ctx, bio, &inks, mode, row, &profile.id));
+        let mut bio = bio_view(ctx, bio, &inks, mode, row, &profile.id);
+        // Headed on the full profile alone, as Discord's.
+        if mode.large() {
+            let heading = title(backcord_iced_kit::i18n::tr("Bio"), inks.ink);
+            bio = column![heading, bio].spacing(6).into();
+        }
+        body = body.push(12, bio);
     } else if waiting {
         body = body.push(
             13,
@@ -831,11 +837,13 @@ fn profile_top<'a>(
     // colour on a themed card), else the raised grey.
     let banner_size = Size::new(width, banner_height);
     let top_corners = [12.0, 12.0, 0.0, 0.0];
-    let moving = profile
-        .banner
-        .as_deref()
-        .and_then(chat::moving_banner)
-        .and_then(|url| ctx.moving(&url, banner_size, Rectangle::with_size(banner_size), true));
+    let moving = crate::profile::profile_moving(
+        ctx,
+        shown,
+        profile.banner.as_deref(),
+        banner_size,
+        Rectangle::with_size(banner_size),
+    );
     let still = profile.banner.as_deref().and_then(|url| {
         crate::profile::profile_picture(ctx, shown, url, width as u32, banner_height as u32, true)
     });
@@ -858,12 +866,18 @@ fn profile_top<'a>(
     if let Some(moving) = moving {
         banner = banner.push(moving.forever().radius_each(top_corners).still(still));
     } else if let Some(still) = still {
-        let still: Element<'a, Message> = come::reveal(
-            Pic::new(still, banner_size).radius_each(top_corners),
-            crate::widgets::motion::key(&("profile-banner", &profile.banner)),
-            std::time::Duration::ZERO,
-            come::Under::default(),
-        );
+        let still = Pic::new(still, banner_size).radius_each(top_corners);
+        // One picked in the editor takes the last one's place at once.
+        let still: Element<'a, Message> = if shown.picks(profile.banner.as_deref()) {
+            still.into()
+        } else {
+            come::reveal(
+                still,
+                crate::widgets::motion::key(&("profile-banner", &profile.banner)),
+                std::time::Duration::ZERO,
+                come::Under::default(),
+            )
+        };
         banner = banner.push(still);
     }
     // View Icons: the banner opens large.
@@ -979,13 +993,17 @@ pub(super) fn profile_avatar<'a>(
     });
     // A moving avatar plays, as Discord's profiles play it.
     let face_at = Rectangle::new(Point::new(6.0, 6.0), Size::new(size, size));
-    let moving = profile
-        .avatar
-        .as_deref()
-        .and_then(chat::moving_banner)
-        .and_then(|url| ctx.moving(&url, ring_size, face_at, true));
+    let moving =
+        crate::profile::profile_moving(ctx, shown, profile.avatar.as_deref(), ring_size, face_at);
     let face: Element<'a, Message> = match (moving, still) {
         (Some(moving), still) => moving.forever().radius(face_radius).still(still).into(),
+        // One picked in the editor takes the last one's place at once.
+        (None, Some(picture)) if shown.picks(profile.avatar.as_deref()) => {
+            Pic::new(picture, ring_size)
+                .at(face_at)
+                .radius(face_radius)
+                .into()
+        }
         (None, Some(picture)) => come::reveal(
             Pic::new(picture, ring_size).at(face_at).radius(face_radius),
             crate::widgets::motion::key(&("profile-avatar", &profile.avatar)),
@@ -1760,10 +1778,11 @@ pub(super) fn bio_view<'a>(
     row: Option<usize>,
     user: &str,
 ) -> Element<'a, Message> {
-    let size: f32 = if mode.full() { 14.0 } else { 13.0 };
-    let line_height = (size * 1.3).round();
+    // Discord's 14 px on 18 px lines wherever it shows, so a line breaks
+    // and an indent falls alike on the card, the panel and in the editor.
+    let line_height = 18.0;
     let look = markdown::Look {
-        size,
+        size: 14.0,
         line_height,
         ink: inks.ink,
     };
@@ -1786,7 +1805,7 @@ pub(super) fn bio_view<'a>(
     // Cut to three lines as laid out, with the link under them only
     // when the whole bio is taller than the three lines.
     let three = line_height * 3.0;
-    Fold::new(
+    let fold = Fold::new(
         shown,
         key_button(
             backcord_iced_kit::i18n::tr("View full bio"),
@@ -1805,8 +1824,24 @@ pub(super) fn bio_view<'a>(
         ),
         true,
         (three + 2.0, three, 6.0),
-    )
-    .into()
+    );
+    // A code block's lines aren't as tall as the text's, and parts have
+    // space between them.
+    if let [
+        markdown::Part {
+            shape: markdown::Shape::Text,
+            quoted: false,
+            ..
+        },
+    ] = bio.parts.as_slice()
+    {
+        return fold.into();
+    }
+    let heights = bio
+        .parts
+        .iter()
+        .map(|part| look.line_of(part.shape, bio.jumbo));
+    fold.lines(3, heights.collect()).into()
 }
 
 /// How old the Discord account with the id `id` is, from the time in its

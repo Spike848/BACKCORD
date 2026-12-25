@@ -882,7 +882,7 @@ fn style_previews<'a>(
         blur_radius: blur,
     };
     // The profile's card.
-    let mut avatar = stack![ctx.avatar(profile.avatar.as_deref(), name, 80.0, 40.0, 1.0)];
+    let mut avatar = stack![ctx.face(shown.face(80.0))];
     if let Some(dot) = profile
         .presence
         .and_then(|presence| ctx.mark(Mark::Dot(presence, rgb(inks.start))))
@@ -932,11 +932,7 @@ fn style_previews<'a>(
     let family = family(font);
     let message_card = container(stack![
         Space::new().width(320).height(85),
-        placed(
-            ctx.avatar(profile.avatar.as_deref(), name, 40.0, 20.0, 1.0),
-            20.0,
-            22.0
-        ),
+        placed(ctx.face(shown.face(40.0)), 20.0, 22.0),
         placed(
             text(name)
                 .size(18)
@@ -963,11 +959,7 @@ fn style_previews<'a>(
     // A member row.
     let member = container(stack![
         Space::new().width(282).height(50),
-        placed(
-            ctx.avatar(profile.avatar.as_deref(), name, 32.0, 16.0, 1.0),
-            10.0,
-            9.0
-        ),
+        placed(ctx.face(shown.face(32.0)), 10.0, 9.0),
         placed(
             style_name(ctx, window, font, effect, key, name, (17.0, 600)),
             52.0,

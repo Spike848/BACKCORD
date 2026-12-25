@@ -391,8 +391,12 @@ impl ProfileEditor {
             ),
         ]
         .into_iter()
-        .find(|(_, text, kept, limit)| {
-            text.chars().count() > *limit && kept.is_none_or(|kept| text.trim() != kept.trim())
+        .find(|(field, text, kept, limit)| {
+            let changed = |kept: &String| match field {
+                ProfileText::Bio => *text != kept,
+                _ => text.trim() != kept.trim(),
+            };
+            text.chars().count() > *limit && kept.is_none_or(changed)
         })
         .map(|(field, ..)| field)
     }
@@ -404,7 +408,8 @@ impl ProfileEditor {
         }
         let profile = self.profile.as_ref()?;
         // Spaces or lines at the edges, which Discord may have kept, change
-        // nothing: what's saved goes without them.
+        // nothing: what's saved goes without them. The bio's show, so it
+        // goes as written.
         let text = |field: ProfileText, written: &str, kept: &str| {
             let written = written.trim();
             (self.may_write(field) && written != kept.trim()).then(|| written.to_owned())
@@ -420,7 +425,11 @@ impl ProfileEditor {
         let change = ProfileChange {
             name: text(ProfileText::Name, &self.name, &profile.name),
             pronouns: text(ProfileText::Pronouns, &self.pronouns, &profile.pronouns),
-            bio: text(ProfileText::Bio, &self.bio, &profile.bio),
+            bio: {
+                let written = shown_bio(&self.bio);
+                (self.may_write(ProfileText::Bio) && written != shown_bio(&profile.bio))
+                    .then(|| written.to_owned())
+            },
             avatar: picture(ProfilePicture::Avatar, &self.avatar, &profile.avatar),
             banner: picture(ProfilePicture::Banner, &self.banner, &profile.banner),
             primary_server: self
@@ -1249,7 +1258,7 @@ impl Application {
                 if let Some(profile) = editor.profile.as_mut() {
                     sent.name.trim().clone_into(&mut profile.name);
                     sent.pronouns.trim().clone_into(&mut profile.pronouns);
-                    sent.bio.trim().clone_into(&mut profile.bio);
+                    shown_bio(&sent.bio).clone_into(&mut profile.bio);
                     profile.accent = parse_colour(&sent.colour).ok().flatten();
                     // Its games have their names and pictures already.
                     if let Some(board) = &sent.board {
@@ -1285,6 +1294,12 @@ impl Application {
         }
         vec![Effect::OpenPage(NITRO_PAGE.into())]
     }
+}
+
+/// A bio as it's saved: with every blank written, as those at its edges show
+/// too, and empty when it's nothing else.
+fn shown_bio(bio: &str) -> &str {
+    if bio.trim().is_empty() { "" } else { bio }
 }
 
 /// A bio's custom emoji with the address of its picture, which says whether

@@ -811,6 +811,59 @@ fn a_bio_of_code_italics_and_blanks_shows_in_its_field() {
     }
 }
 
+/// A bio as Discord's client shows it: its link, after a run of spaces the
+/// line has no room for, starts at the text's left (it was indented by the
+/// spaces left over), its dash is a dash, not a bullet, its lines are 18 px
+/// apart, and it starts where its heading does.
+#[test]
+fn a_bio_shows_in_the_editor_as_on_discord() {
+    use iced_test::selector::Candidate;
+    let code = "`discord.gg/backdoor666 [-] [\u{25a2}] [X]`";
+    let end = "https://discord.gg/backdoor666\n\n- https://github.com/Spike848";
+    let gap = " ".repeat(27);
+    for bio in [
+        format!("{code}\n   *Organismo infettivo pluricellulare*{gap}{end}"),
+        format!("{code}\n\u{3164}*Organismo infettivo pluricellulare\u{a0}\u{a0}*{gap}{end}"),
+    ] {
+        let mut app = open();
+        let written = bio.clone();
+        change(&mut app, move |state| {
+            state.profile_editor.as_mut().expect("open").bio = written;
+        });
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        let mut text = |holds: &str| {
+            ui.find(|candidate: Candidate<'_>| match candidate {
+                Candidate::Text {
+                    content,
+                    visible_bounds: Some(bounds),
+                    ..
+                } if content == holds || (holds != "Bio" && content.contains(holds)) => {
+                    Some((content.to_owned(), bounds))
+                }
+                _ => None,
+            })
+            .expect(holds)
+        };
+        let (_, heading) = text("Bio");
+        let (shown, bounds) = text("Organismo infettivo");
+        assert!((bounds.x - heading.x).abs() < 0.5, "{bounds:?} {heading:?}");
+        assert!((bounds.height - 5.0 * 18.0).abs() < 0.5, "{bounds:?}");
+        assert!(shown.starts_with("discord.gg"), "no pad in it: {shown:?}");
+        assert!(
+            shown.ends_with("\n- https://github.com/Spike848"),
+            "{shown:?}"
+        );
+        // The third line's first letter is the link's.
+        ui.point_at(iced::Point::new(bounds.x + 2.0, bounds.y + 45.0));
+        ui.simulate(iced_test::simulator::click());
+        let pressed = ui.into_messages().any(|message| {
+            matches!(message, Message::Link(link, _) if link == "https://discord.gg/backdoor666")
+        });
+        assert!(pressed, "the link starts at the left: {bio:?}");
+    }
+}
+
 /// The editor at `width` by `height`, with a name and pronouns as long
 /// as Discord takes, which the card must hold.
 fn open_long(width: f32, height: f32) -> App {
@@ -1096,4 +1149,162 @@ fn the_avatars_menu_offers_the_last_ones() {
     });
     let _ = app.update(edit(EditorEvent::RecentAvatar("7".into())));
     assert!(shows(&app, BAR), "worn once saved");
+}
+
+/// The avatar just chosen shows, and plays, in the previews of the windows
+/// over the editor too, which drew its name's initial in its place.
+#[test]
+fn a_picked_avatar_plays_in_every_preview() {
+    use crate::profile::name_style::Event as Style;
+    use backcord_core::{
+        application::PictureEdit,
+        chat::{CollectibleKind, PickedPicture, Wardrobe},
+    };
+    let mut app = open();
+    let face = super::animated_emoji();
+    let avatar = PictureEdit::New(PickedPicture {
+        mime: "image/gif",
+        data: std::sync::Arc::from(&b"gif"[..]),
+        preview: face.clone(),
+        studio: None,
+    });
+    change(&mut app, |state| {
+        let core = state.profile_editor.as_mut().expect("open");
+        core.premium = 2;
+        core.avatar = avatar;
+        core.picture_edits += 1;
+        core.wardrobe = Wardrobe::Loaded {
+            owned: Vec::new(),
+            shop: Vec::new(),
+        };
+    });
+    // Whether the view shows it playing `side` across.
+    let plays = |app: &App, side: u32| {
+        super::redraw(app);
+        let address = std::sync::Arc::as_ptr(&face) as usize;
+        let shown = app.win.pictures.players.shown();
+        shown
+            .iter()
+            .any(|key| key.0 == address && key.1.abs_diff(side) <= 1)
+    };
+    assert!(!plays(&app, 80) && !plays(&app, 32));
+    let _ = app.update(edit(EditorEvent::Style(Style::Open)));
+    for side in [80, 40, 32] {
+        assert!(plays(&app, side), "{side} across, beside the name's style");
+    }
+    let _ = app.update(edit(EditorEvent::Style(Style::Close)));
+    let _ = app.update(edit(EditorEvent::Wardrobe(Some(
+        CollectibleKind::Decoration,
+    ))));
+    for side in [152, 40, 32] {
+        assert!(plays(&app, side), "{side} across, in a decoration");
+    }
+    let _ = app.update(edit(EditorEvent::Wardrobe(Some(
+        CollectibleKind::Nameplate,
+    ))));
+    assert!(plays(&app, 32), "on a nameplate");
+}
+
+/// A moving avatar and banner just chosen play on the card before they're
+/// saved, and in the cropper before that.
+#[test]
+fn a_moving_picture_plays_before_its_saved() {
+    use backcord_core::{
+        application::PictureEdit,
+        chat::{PickedPicture, ProfilePicture},
+    };
+    let mut app = open();
+    let (face, banner, framed) = (
+        super::animated_emoji(),
+        super::animated_emoji(),
+        super::animated_emoji(),
+    );
+    let picked = |preview: &std::sync::Arc<backcord_core::chat::Picture>| {
+        PictureEdit::New(PickedPicture {
+            mime: "image/gif",
+            data: std::sync::Arc::from(&b"gif"[..]),
+            preview: preview.clone(),
+            studio: None,
+        })
+    };
+    let (avatar_edit, banner_edit) = (picked(&face), picked(&banner));
+    change(&mut app, |state| {
+        let core = state.profile_editor.as_mut().expect("open");
+        core.premium = 2;
+        core.avatar = avatar_edit;
+        core.banner = banner_edit;
+        core.picture_edits += 1;
+    });
+    let plays = |app: &App, picture: &std::sync::Arc<backcord_core::chat::Picture>| {
+        super::redraw(app);
+        let address = std::sync::Arc::as_ptr(picture) as usize;
+        let keys = app.win.pictures.players.keys();
+        keys.iter().any(|key| key.0 == address)
+    };
+    assert!(plays(&app, &face), "the avatar");
+    assert!(plays(&app, &banner), "the banner");
+
+    let _ = app.update(edit(EditorEvent::Picked(
+        ProfilePicture::Avatar,
+        None,
+        "/moving.gif".into(),
+    )));
+    assert!(shows(&app, "Edit Avatar"), "framed with no plug-in on");
+    assert!(shows(&app, "Loading…"));
+    let editor = app.profiles.editor.get().expect("open");
+    let round = editor.cropping().expect("the cropper is open");
+    let _ = app.update(edit(EditorEvent::Crop(crate::crop_step::Event::Loaded(
+        round,
+        Some(framed.clone()),
+    ))));
+    assert!(plays(&app, &framed), "in the cropper");
+}
+
+/// The cropper's words stay inside its card, off its edges, in Italian and
+/// in windows from the least to one narrower than the picture's stage.
+#[test]
+fn the_croppers_words_stay_inside_its_card() {
+    use backcord_core::chat::ProfilePicture;
+    use iced_test::selector::Candidate;
+    let _italian = backcord_iced_kit::i18n::italian_here();
+    let mut app = open();
+    let _ = app.update(edit(EditorEvent::Picked(
+        ProfilePicture::Banner,
+        None,
+        "/moving.gif".into(),
+    )));
+    let editor = app.profiles.editor.get().expect("open");
+    let round = editor.cropping().expect("the cropper is open");
+    let _ = app.update(edit(EditorEvent::Crop(crate::crop_step::Event::Loaded(
+        round,
+        Some(super::animated_emoji()),
+    ))));
+    for (width, height) in [(1000.0, 600.0), (560.0, 480.0), (320.0, 640.0)] {
+        app.shell.frame = iced::Size::new(width, height);
+        crate::window_bar::fit_window(&mut app);
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
+        let dimmed = iced::widget::Id::new(crate::controls::DIMMED);
+        let mut words: Vec<(String, iced::Rectangle)> = Vec::new();
+        let _ = ui.find(|candidate: Candidate<'_>| {
+            match candidate {
+                Candidate::Text {
+                    content, bounds, ..
+                } if !content.trim().is_empty() => words.push((content.to_owned(), bounds)),
+                // What's under the cropper's own dim isn't its.
+                Candidate::Container { id: Some(id), .. } if *id == dimmed => words.clear(),
+                _ => {}
+            }
+            None::<()>
+        });
+        assert!(words.iter().any(|(word, _)| word == "Modifica banner"));
+        let card = f32::min(width - 48.0, 516.0);
+        let left = (width - card) / 2.0;
+        for (word, at) in words {
+            assert!(
+                at.x >= left + 12.0 && at.x + at.width <= left + card - 12.0,
+                "{word:?} at {at:?} in a window {width} wide"
+            );
+        }
+    }
 }

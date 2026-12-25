@@ -12,7 +12,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use backcord_core::{
-    application::{Action, AppState, ProfileEditor, ProfileText, ProfileView},
+    application::{Action, AppState, PictureEdit, ProfileEditor, ProfileText, ProfileView},
     chat::{self, ProfilePicture},
 };
 use iced::{
@@ -27,7 +27,7 @@ use crate::{
     controls::{lights, placed},
     ctx::{Cx, Focus, Request},
     field::{self, Draft},
-    fonts::{BOLD, MEDIUM, SEMIBOLD},
+    fonts::{BOLD, SEMIBOLD},
     looks,
     pictures::Icon,
     slot::{Closes, Slot, Why},
@@ -140,7 +140,7 @@ pub enum Event {
     LoadSet(usize),
     KeepSet,
     ForgetSet(usize),
-    /// Better Image Editor and Unlocked Avatar Zoom: in the framing.
+    /// In the cropper.
     Crop(crate::crop_step::Event),
     /// Server Profiles Toolbox: copy, paste or reset the profile.
     Toolbox(crate::people_plus::Tool),
@@ -247,8 +247,7 @@ pub struct Editor {
     board: Option<board::Picker>,
     /// The game on the board whose tags show to change, by its list and id.
     tagging: Option<(backcord_core::chat::BoardList, String)>,
-    /// Better Image Editor and Unlocked Avatar Zoom: a new picture being
-    /// framed.
+    /// A new avatar or banner being framed.
     crop: Option<crate::crop_step::Crop>,
     /// Leaving was just refused for changes not saved: the next try leaves.
     refused: bool,
@@ -257,9 +256,68 @@ pub struct Editor {
     shake: crate::form::Shake,
     /// The core's editor and lists changes its card was made at.
     made: (u64, u64),
+    /// The avatar and the banner last picked, while the card shows them.
+    picks: [Option<Pick>; 2],
+}
+
+/// An avatar or banner picked in the editor. The card goes on showing it
+/// once it's saved, under the same name, so nothing goes bare or starts over
+/// while Discord's copy of it downloads.
+struct Pick {
+    /// Its name on the card ([`picked_url`]).
+    name: String,
+    picture: Arc<chat::Picture>,
+    /// [`ProfileEditor::picture_edits`] while it waited to be saved: gone
+    /// from the core with no edit since, it was saved.
+    edits: u32,
+    /// Once saved, the address the profile has since, if any.
+    saved: Option<Option<String>>,
+}
+
+impl Pick {
+    /// `slot`, the pick of `kind`, after the core's editor changed. Whether
+    /// the card shows it.
+    fn follow(slot: &mut Option<Self>, kind: ProfilePicture, core: &ProfileEditor) -> bool {
+        if let (_, Some(picture)) = core.picture(kind) {
+            *slot = Some(Self {
+                name: picked_url(kind, picture),
+                picture: picture.clone(),
+                edits: core.picture_edits,
+                saved: None,
+            });
+            return true;
+        }
+        let (Some(pick), Some(profile)) = (slot.as_mut(), core.profile.as_ref()) else {
+            *slot = None;
+            return false;
+        };
+        let (edit, address) = match kind {
+            ProfilePicture::Avatar => (&core.avatar, &profile.avatar),
+            ProfilePicture::Banner => (&core.banner, &profile.banner),
+        };
+        let recent = kind == ProfilePicture::Avatar && core.recent_avatar.is_some();
+        let kept = matches!(edit, PictureEdit::Keep) && !recent;
+        match &pick.saved {
+            None if kept && pick.edits == core.picture_edits => {
+                pick.saved = Some(address.clone());
+            }
+            Some(saved) if saved == address => {}
+            _ => {
+                *slot = None;
+                return false;
+            }
+        }
+        kept
+    }
 }
 
 impl Editor {
+    /// The number of the picture in the cropper, while it's open.
+    #[cfg(test)]
+    pub fn cropping(&self) -> Option<u32> {
+        self.crop.as_ref().map(|crop| crop.round)
+    }
+
     /// The bio's field, for the pictures of the emoji it holds.
     pub fn bio(&self) -> &Draft {
         &self.bio
@@ -291,6 +349,7 @@ impl Editor {
             nudges: 0,
             shake: crate::form::Shake::default(),
             made: (0, 0),
+            picks: [None, None],
         }
     }
 
@@ -342,7 +401,7 @@ fn preview(state: &AppState, editor: &ProfileEditor) -> ProfileView {
     // A picture just chosen goes by a name of its own, which the card's
     // pictures take from the editor (`Shown::picked`).
     let picture = |kind: ProfilePicture, own: Option<&String>| match editor.picture(kind) {
-        (_, Some(_)) => Some(picked_url(kind, editor.picture_edits)),
+        (_, Some(picture)) => Some(picked_url(kind, picture)),
         (Some(kept), None) => Some(kept.to_owned()),
         (None, None) => own.cloned(),
     };
@@ -386,10 +445,19 @@ fn preview(state: &AppState, editor: &ProfileEditor) -> ProfileView {
     } else {
         name
     };
-    // A theme hidden in the bio doesn't show, as on the card once saved.
-    let bio = written(&editor.bio, fallback.map(|own| &own.bio));
-    let bio = backcord_core::backcord_discord::profile::hidden_theme(&bio)
-        .map_or(bio, |(_, shown)| shown);
+    // The bio with the blanks at its edges, which indent its first line, and
+    // read as the profile's is. A theme hidden in it doesn't show, as on the
+    // card once saved.
+    let (bio, bio_mentions, bio_emoji) = if editor.bio.trim().is_empty() {
+        fallback
+            .map(|own| (own.bio.clone(), own.bio_mentions.clone(), Vec::new()))
+            .unwrap_or_default()
+    } else {
+        let hidden = backcord_core::backcord_discord::profile::hidden_theme(&editor.bio);
+        let bio = hidden.as_ref().map_or(&editor.bio, |(_, shown)| shown);
+        let shown = backcord_core::discord_text::written_bio(bio);
+        (shown.body, shown.mentions, shown.emoji)
+    };
     let profile = chat::Profile {
         // The account's own while Discord's answer is awaited, so the card
         // keeps its own tabs.
@@ -409,15 +477,19 @@ fn preview(state: &AppState, editor: &ProfileEditor) -> ProfileView {
         ),
         accent: accent.or_else(|| fallback.and_then(|own| own.accent)),
         pronouns: written(&editor.pronouns, fallback.map(|own| &own.pronouns)),
-        // Its times as the profile shows them, as Discord's preview does.
-        bio: backcord_core::clock::render_timestamps(&chat::named_emoji(&bio).0),
+        bio,
+        bio_mentions,
         // Its custom emoji, written `:name:`, with their pictures, still or
         // moving, as the profile shows them once saved.
-        bio_emoji: editor
-            .bio_emoji
-            .iter()
-            .chain(fallback.into_iter().flat_map(|own| &own.bio_emoji))
-            .cloned()
+        bio_emoji: bio_emoji
+            .into_iter()
+            .chain(
+                editor
+                    .bio_emoji
+                    .iter()
+                    .chain(fallback.into_iter().flat_map(|own| &own.bio_emoji))
+                    .cloned(),
+            )
             .collect(),
         created: fallback.and_then(|own| own.created.clone()),
         joined: fallback.and_then(|own| own.joined.clone()),
@@ -466,13 +538,17 @@ fn preview(state: &AppState, editor: &ProfileEditor) -> ProfileView {
     }
 }
 
-/// A chosen picture's name on the card, new with each choice.
-fn picked_url(kind: ProfilePicture, edits: u32) -> String {
+/// How the names of the pictures picked begin, which no address does.
+pub(super) const PICKED: &str = "picked:";
+
+/// A chosen picture's name on the card: its own for as long as it's held,
+/// whatever else is chosen, so what was drawn of it stays.
+fn picked_url(kind: ProfilePicture, picture: &Arc<chat::Picture>) -> String {
     let kind = match kind {
         ProfilePicture::Avatar => "avatar",
         ProfilePicture::Banner => "banner",
     };
-    format!("picked:{kind}:{edits}")
+    format!("{PICKED}{kind}:{:x}", Arc::as_ptr(picture) as usize)
 }
 
 /// A server's Discord id, from BACKCORD's id for it.
@@ -509,17 +585,25 @@ impl Editor {
         if self.made == made && spoofed && stands {
             return;
         }
-        let view = Arc::new(preview(state, core));
+        let mut view = preview(state, core);
+        let mut picked = std::collections::HashMap::new();
+        let shown = [
+            (ProfilePicture::Avatar, &mut view.profile.avatar),
+            (ProfilePicture::Banner, &mut view.profile.banner),
+        ];
+        for (slot, (kind, url)) in self.picks.iter_mut().zip(shown) {
+            if Pick::follow(slot, kind, core)
+                && let Some(pick) = slot
+            {
+                *url = Some(pick.name.clone());
+                picked.insert(pick.name.clone(), pick.picture.clone());
+            }
+        }
+        let view = Arc::new(view);
         if *self.shown.look.view != *view || !spoofed || !stands {
             self.shown.look = crate::profile::look::Look::new(state, &view, None, &[], link);
         }
-        let mut picked = std::collections::HashMap::new();
-        for kind in [ProfilePicture::Avatar, ProfilePicture::Banner] {
-            if let (_, Some(preview)) = core.picture(kind) {
-                picked.insert(picked_url(kind, core.picture_edits), preview.clone());
-            }
-        }
-        *self.shown.picked.borrow_mut() = picked;
+        self.shown.pick(picked);
         self.made = made;
         // The bio's field follows the core while it isn't being written.
         if self.editing != Some(Text::Bio) && self.bio.text() != core.bio {
@@ -710,10 +794,7 @@ impl Editor {
                 {
                     return Task::none();
                 }
-                if let Some(task) = open_crop(editor, kind, path.clone(), cx) {
-                    return task;
-                }
-                cx.dispatch(Action::PickProfilePicture { kind, path });
+                return open_crop(editor, kind, path, cx);
             }
             Event::Crop(event) => {
                 return crate::crop_step::update(&mut editor.crop, event, cx)
@@ -1069,15 +1150,15 @@ fn close_button<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     .into()
 }
 
-/// A section's heading on the card: the main profile's in its card's
-/// words, a server's in capitals.
+/// A section's heading on the card: the main profile's as the full
+/// profile's, a server's in capitals.
 fn heading<'a>(
     main: bool,
     words: &'a str,
     inks: &crate::profile::look::Inks,
 ) -> Element<'a, Message> {
     if main {
-        text(words).size(14).font(MEDIUM).color(inks.ink).into()
+        crate::profile::body::title(words, inks.ink)
     } else {
         text(words.to_uppercase())
             .size(12)
@@ -1086,6 +1167,10 @@ fn heading<'a>(
             .into()
     }
 }
+
+/// How far [`hover_edit`]'s outline is from its text, above and at its
+/// sides.
+const OUTLINE_PAD: [f32; 2] = [4.0, 7.0];
 
 /// What says a text can be changed: an outline around it while pointed at,
 /// as Discord's editor draws it (1 px of 17% of the card's ink, white on a
@@ -1098,7 +1183,7 @@ fn hover_edit<'a>(
 ) -> Element<'a, Message> {
     let outline = Color { a: 0.17, ..ink };
     button(content)
-        .padding([4, 7])
+        .padding(OUTLINE_PAD)
         .on_press_maybe(enabled.then_some(pressed))
         .style(move |_, status| button::Style {
             background: None,
@@ -1130,7 +1215,7 @@ pub(super) fn editor_pictures(ctx: crate::ctx::Ctx<'_>) -> Vec<String> {
     ]
     .into_iter()
     .flatten()
-    .filter(|url| !url.starts_with("picked:"))
+    .filter(|url| !url.starts_with(PICKED))
     .collect();
     let decoration = cosmetics.decoration(profile.decoration.as_deref());
     urls.extend(decoration.map(str::to_owned));
@@ -1530,26 +1615,23 @@ fn editor_tabs<'a>(
     .into()
 }
 
-/// Better Image Editor and Unlocked Avatar Zoom: frames the picture chosen
-/// at `path` before it goes on; none with both off, when it goes as it is.
+/// Opens the cropper on the picture chosen at `path`: framed as it was last
+/// with Better Image Editor, and further in with Unlocked Avatar Zoom.
 fn open_crop(
     editor: &mut Editor,
     kind: ProfilePicture,
     path: std::path::PathBuf,
     cx: &Cx<'_>,
-) -> Option<Task<Message>> {
+) -> Task<Message> {
     use crate::settings::people_plus::Switch;
     let prefs = &cx.layout.prefs;
     let remember = Switch::BetterImageEditor.on(prefs);
     let unlocked = Switch::UnlockedAvatarZoom.on(prefs);
-    if !remember && !unlocked {
-        return None;
-    }
-    let server = cx
-        .state()
-        .profile_editor
-        .as_ref()
-        .and_then(|core| core.server.clone());
+    let core = cx.state().profile_editor.as_ref();
+    let server = core.and_then(|core| core.server.clone());
+    // A moving avatar takes Nitro; without it an animated PNG or WebP goes
+    // still.
+    let moves = kind == ProfilePicture::Banner || core.is_some_and(ProfileEditor::animated);
     let target = crate::crop_step::target(kind, server.as_deref());
     let kept = remember
         .then(|| prefs.image_framings.get(&target))
@@ -1559,9 +1641,10 @@ fn open_crop(
     } else {
         crate::crop_step::ZOOM
     };
-    let (crop, task) = crate::crop_step::Crop::open(kind, target, path, kept, most, remember);
+    let (crop, task) =
+        crate::crop_step::Crop::open(kind, target, path, kept, most, moves, remember);
     editor.crop = Some(crop);
-    Some(task.map(|event| message(Event::Crop(event))))
+    task.map(|event| message(Event::Crop(event)))
 }
 
 /// Better Image Editor: the last picture of this profile's `kind`, opened
@@ -1585,7 +1668,7 @@ fn open_remembered(
     if !path.is_file() {
         return None;
     }
-    open_crop(editor, kind, path, cx)
+    Some(open_crop(editor, kind, path, cx))
 }
 
 #[cfg(test)]
@@ -1603,5 +1686,152 @@ mod tests {
         };
         let view = preview(&AppState::default(), &editor);
         assert_eq!(view.profile.bio, "Hello there");
+    }
+
+    /// The blanks at a bio's edges show, a time is a time, and a tag in code
+    /// is as typed: the preview read them otherwise than the profile.
+    #[test]
+    fn the_preview_reads_a_bio_as_the_profile_does() {
+        let editor = ProfileEditor {
+            profile: Some(chat::OwnProfile::default()),
+            bio: "  *hi  *\n`<t:0:R> <:pog:5>` <t:0:F>\n ".into(),
+            ..Default::default()
+        };
+        let view = preview(&AppState::default(), &editor);
+        let bio = &view.profile.bio;
+        assert!(bio.starts_with("  *hi  *\n`<t:0:R> <:pog:5>` "), "{bio}");
+        assert!(bio.ends_with("\n "), "{bio}");
+        assert!(!bio.contains("<t:0:F>"), "{bio}");
+        assert_eq!(view.profile.bio_mentions.len(), 1, "the time out of code");
+        // Laid out, the time is on its pill, as in a message.
+        let state = AppState::default();
+        let look = crate::profile::look::Look::new(&state, &Arc::new(view), None, &[], 0);
+        let bio = look.bio.expect("a bio");
+        let links = bio.parts.iter().flat_map(|part| &part.runs);
+        let times = links.filter_map(|run| run.link.as_deref());
+        assert_eq!(times.filter(|link| crate::markdown::timed(link)).count(), 1);
+    }
+
+    /// Emoji alone show at the text's size in a bio: only a message's are
+    /// large.
+    #[test]
+    fn a_bio_of_emoji_alone_isnt_large() {
+        let editor = ProfileEditor {
+            profile: Some(chat::OwnProfile::default()),
+            bio: "😀😀".into(),
+            ..Default::default()
+        };
+        let state = AppState::default();
+        let view = Arc::new(preview(&state, &editor));
+        let look = crate::profile::look::Look::new(&state, &view, None, &[], 0);
+        assert!(!look.bio.expect("a bio").jumbo);
+    }
+
+    const OLD: &str = "https://cdn/banners/1/old.webp?size=600";
+    const NEW: &str = "https://cdn/banners/1/a_new.webp?size=600";
+
+    /// The main profile's editor, its banner at [`OLD`].
+    fn edited() -> (AppState, Editor) {
+        let mut state = AppState::default();
+        state.profile_editor = Some(ProfileEditor {
+            profile: Some(chat::OwnProfile {
+                banner: Some(OLD.into()),
+                ..Default::default()
+            }),
+            premium: 2,
+            ..Default::default()
+        });
+        let editor = Editor::open(&state, 0);
+        (state, editor)
+    }
+
+    /// `change` in the core's editor, which the window's takes in.
+    fn change(
+        state: &mut AppState,
+        editor: &mut Editor,
+        change: impl FnOnce(&mut ProfileEditor),
+    ) -> chat::Profile {
+        change(state.edited_profile().expect("open"));
+        let core = state.profile_editor.as_ref().expect("open");
+        editor.sync(state, core, 0);
+        editor.shown.look.profile().clone()
+    }
+
+    fn picture() -> PictureEdit {
+        PictureEdit::New(chat::PickedPicture {
+            mime: "image/gif",
+            data: Arc::from(&b"gif"[..]),
+            preview: Arc::new(chat::Picture::default()),
+            studio: None,
+        })
+    }
+
+    fn pick_banner(state: &mut AppState, editor: &mut Editor) -> String {
+        let card = change(state, editor, |core| {
+            core.banner = picture();
+            core.picture_edits += 1;
+        });
+        let banner = card.banner.expect("the one picked");
+        assert!(editor.shown.picks(Some(&banner)));
+        banner
+    }
+
+    /// Choosing an avatar leaves the banner picked before it as it was: a
+    /// new name would draw it anew. Reset and Undo let go of each.
+    #[test]
+    fn a_picked_picture_keeps_its_name_while_the_other_changes() {
+        let (mut state, mut editor) = edited();
+        let banner = pick_banner(&mut state, &mut editor);
+        let card = change(&mut state, &mut editor, |core| {
+            core.avatar = picture();
+            core.picture_edits += 1;
+        });
+        assert_eq!(card.banner.as_deref(), Some(&*banner));
+        assert!(editor.shown.picks(card.avatar.as_deref()));
+        let card = change(&mut state, &mut editor, |core| {
+            core.avatar = PictureEdit::Keep;
+            core.banner = PictureEdit::Reset;
+            core.picture_edits += 1;
+        });
+        assert_eq!((card.avatar, card.banner), (None, None));
+        let card = change(&mut state, &mut editor, |core| {
+            core.banner = PictureEdit::Keep;
+            core.picture_edits += 1;
+        });
+        assert_eq!(card.banner.as_deref(), Some(OLD));
+        assert!(!editor.shown.picks(Some(&banner)), "let go of");
+    }
+
+    /// Once saved, the banner picked goes on showing in place of the address
+    /// Discord gave it, whose picture hasn't come, until that changes.
+    #[test]
+    fn a_saved_picture_stays_on_the_card() {
+        let (mut state, mut editor) = edited();
+        let banner = pick_banner(&mut state, &mut editor);
+        let saved = |core: &mut ProfileEditor| {
+            core.banner = PictureEdit::Keep;
+            core.profile.as_mut().expect("loaded").banner = Some(NEW.into());
+        };
+        let card = change(&mut state, &mut editor, saved);
+        assert_eq!(card.banner.as_deref(), Some(&*banner));
+        assert!(editor.shown.picks(Some(&banner)));
+        // Undoing something else since goes back to it.
+        let card = change(&mut state, &mut editor, |core| core.picture_edits += 1);
+        assert_eq!(card.banner.as_deref(), Some(&*banner));
+        let card = change(&mut state, &mut editor, |core| {
+            core.profile.as_mut().expect("loaded").banner = Some(OLD.into());
+        });
+        assert_eq!(card.banner.as_deref(), Some(OLD), "changed elsewhere");
+    }
+
+    /// Saved, but not read back: the old banner doesn't come back.
+    #[test]
+    fn a_saved_picture_stays_when_the_profile_cant_be_read_back() {
+        let (mut state, mut editor) = edited();
+        let banner = pick_banner(&mut state, &mut editor);
+        let card = change(&mut state, &mut editor, |core| {
+            core.banner = PictureEdit::Keep;
+        });
+        assert_eq!(card.banner.as_deref(), Some(&*banner));
     }
 }
