@@ -179,6 +179,31 @@ fn redraws(app: &App) -> usize {
     count.saturating_sub(1)
 }
 
+/// What moves in a window that can't be seen has it redrawn once a second,
+/// not with every frame of the screen, and at its own pace as it's back.
+#[test]
+fn a_window_that_cant_be_seen_redraws_once_a_second() {
+    use crate::{desktop::Heard, shell::Event};
+    let (mut app, _folder) = super::preview();
+    let id = iced::window::Id::unique();
+    app.shell.window = Some(id);
+    app.layout.prefs.snowfall = Some(true);
+    let _ = app.sync();
+    assert!(redraws(&app) > 30, "it snows: {}", redraws(&app));
+    let hear = |app: &mut App, unseen| {
+        let _ = app.update(Message::Shell(Event::Heard(Heard::Unseen(unseen))));
+    };
+    hear(&mut app, true);
+    // The first moments as ever, for what may still be coming in.
+    let resting = redraws(&app);
+    hear(&mut app, false);
+    let shown = redraws(&app);
+    assert!(resting < 45 && shown > 55, "{resting} of {shown}");
+    hear(&mut app, true);
+    let _ = app.update(Message::Shell(Event::Focused(id, true)));
+    assert!(!app.shell.unseen, "in front, it's seen");
+}
+
 fn wakes(app: &mut App, window: Duration) -> Wakes {
     let subscriptions = into_recipes(app.subscription()).len();
     let redraws = redraws(app);
@@ -342,6 +367,20 @@ fn ticks_where(
     });
     runtime.shutdown_background();
     count
+}
+
+/// An account window looks for a voice channel handed over every two
+/// seconds: with none, it isn't built again for it.
+#[test]
+fn an_account_window_wakes_only_for_a_channel_handed_over() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("join.json");
+    let looks = |joining| crate::mr1::join_checks(joining, file.clone());
+    let window = Duration::from_millis(2500);
+    assert_eq!(ticks_of(looks(false), window), 0, "none handed over");
+    assert_eq!(ticks_of(looks(true), window), 1, "joining one");
+    std::fs::write(&file, "{}").unwrap();
+    assert_eq!(ticks_of(looks(false), window), 1);
 }
 
 /// Turns on the card named `name`, as its switch does.

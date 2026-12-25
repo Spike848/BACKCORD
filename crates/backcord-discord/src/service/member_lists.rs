@@ -65,8 +65,10 @@ pub(super) struct MemberLists {
     /// The group DM on screen, whose members BACKCORD lists itself.
     group: Option<String>,
     /// Member lists of channels shown lately, newest last, to show again at
-    /// once while Discord sends them afresh.
-    kept: Vec<MemberList>,
+    /// once while Discord sends them afresh. Shared with those the cache
+    /// saves: one changes through [`Arc::make_mut`], and only when it does,
+    /// or every list would be there twice.
+    kept: Vec<Arc<MemberList>>,
     /// The member list of the channel on screen, while connected.
     shown: Option<MemberList>,
     /// The readers each server's subscription lists, while connected.
@@ -80,7 +82,7 @@ pub(super) struct MemberLists {
 
 impl MemberLists {
     pub(super) fn new(
-        kept: Vec<MemberList>,
+        kept: Vec<Arc<MemberList>>,
         live: broadcast::Sender<Live>,
         names: Arc<RwLock<Names>>,
         own: Presence,
@@ -528,8 +530,8 @@ impl MemberLists {
         }
         // Or a list kept from before, which Discord still sends.
         if !changed {
-            for kept in &mut self.kept {
-                if kept.apply(data, &mut names) {
+            for kept in self.kept.iter_mut().filter(|kept| kept.takes(data)) {
+                if Arc::make_mut(kept).apply(data, &mut names) {
                     break;
                 }
             }
@@ -549,8 +551,8 @@ impl MemberLists {
             cache::keep_lists(
                 self.kept
                     .iter()
-                    .chain(self.shown.as_ref())
                     .cloned()
+                    .chain(self.shown.clone().map(Arc::new))
                     .collect(),
             );
         }
@@ -565,8 +567,13 @@ impl MemberLists {
     /// list on screen changed, which the session shows a moment later with
     /// the presences after it ([`Self::show_presences`]).
     pub(super) fn presence(&mut self, data: &Value) -> bool {
-        for kept in &mut self.kept {
-            kept.presence(data);
+        if let (Some(guild), Some(user)) = (data["guild_id"].as_str(), data["user"]["id"].as_str())
+        {
+            for kept in &mut self.kept {
+                if kept.guild() == guild && kept.lists(user) {
+                    Arc::make_mut(kept).presence(data);
+                }
+            }
         }
         self.shown.as_mut().is_some_and(|list| list.presence(data))
     }
@@ -583,7 +590,9 @@ impl MemberLists {
     /// changed.
     pub(super) fn member_left(&mut self, tracker: &Tracker, guild: &str, user: &str) -> bool {
         for kept in &mut self.kept {
-            kept.left(guild, user);
+            if kept.guild() == guild && kept.lists(user) {
+                Arc::make_mut(kept).left(guild, user);
+            }
         }
         let Some(list) = self.shown.as_mut() else {
             return false;
@@ -600,8 +609,13 @@ impl MemberLists {
     /// Someone joined a server, maybe again: the rows Discord sends for
     /// them show, though they left before.
     pub(super) fn member_joined(&mut self, guild: &str, user: &str) {
-        for list in self.shown.iter_mut().chain(&mut self.kept) {
+        if let Some(list) = self.shown.as_mut() {
             list.joined(guild, user);
+        }
+        for kept in &mut self.kept {
+            if kept.lost(guild, user) {
+                Arc::make_mut(kept).joined(guild, user);
+            }
         }
     }
 
@@ -760,7 +774,7 @@ impl MemberLists {
         }
         self.kept
             .retain(|kept| kept.guild() != list.guild() || kept.readers() != list.readers());
-        self.kept.push(list);
+        self.kept.push(Arc::new(list));
         if self.kept.len() > LISTS {
             self.kept.remove(0);
         }
@@ -776,7 +790,7 @@ impl MemberLists {
             .position(|list| list.guild() == guild && list.readers() == readers)
         {
             Some(index) => {
-                let mut list = self.kept.remove(index);
+                let mut list = Arc::unwrap_or_clone(self.kept.remove(index));
                 list.show_for(channel);
                 list
             }
@@ -921,6 +935,41 @@ mod tests {
         assert_eq!(members.len(), 1);
     }
 
+    /// The lists the cache saves are the service's own, not a second copy of
+    /// each: only one that changes is copied, and what's saved stays.
+    #[tokio::test]
+    async fn a_kept_list_is_copied_only_when_it_changes() {
+        let (live, _) = broadcast::channel(8);
+        let mut lists = MemberLists::new(Vec::new(), live, Arc::default(), Presence::Online);
+        for readers in ["everyone", "3007946959"] {
+            let mut list = MemberList::new("10".into(), "11".into(), readers.into());
+            list.apply(&sync(readers), &mut Names::default());
+            lists.keep(list);
+        }
+        let saved = lists.kept.clone();
+        let shared = |lists: &MemberLists| {
+            let both = lists.kept.iter().zip(&saved);
+            both.map(|(kept, saved)| Arc::ptr_eq(kept, saved))
+                .collect::<Vec<_>>()
+        };
+        // Someone neither lists, someone in another server, and one joining.
+        let presence = |guild: &str, user: &str| json!({"guild_id": guild, "user": {"id": user}, "status": "idle", "activities": []});
+        lists.presence(&presence("10", "3"));
+        lists.presence(&presence("20", "2"));
+        lists.member_joined("10", "2");
+        assert_eq!(shared(&lists), [true, true]);
+        // Discord counts one of them again.
+        let tracker = Tracker::from_ready("1".into(), &json!({}), lists.names.clone());
+        let counted = json!({"guild_id": "10", "id": "everyone", "member_count": 7, "ops": []});
+        lists.update(&tracker, &counted);
+        assert_eq!(shared(&lists), [false, true]);
+        assert_eq!(lists.kept[0].count(), Some(7));
+        assert_eq!(saved[0].count(), Some(1), "what's being saved stays");
+        // Bob, in both, goes idle.
+        lists.presence(&presence("10", "2"));
+        assert_eq!(shared(&lists), [false, false]);
+    }
+
     #[tokio::test]
     async fn someone_who_left_leaves_every_list_of_the_server() {
         let (live, mut shown) = broadcast::channel(8);
@@ -930,7 +979,7 @@ mod tests {
         // A list kept from another channel, and the one on screen.
         let mut kept = MemberList::new("10".into(), "12".into(), "3007946959".into());
         kept.apply(&sync("3007946959"), &mut names.write().unwrap());
-        lists.kept.push(kept);
+        lists.kept.push(Arc::new(kept));
         lists.shown = Some(MemberList::new("10".into(), "11".into(), "everyone".into()));
         lists.update(&tracker, &sync("everyone"));
         while shown.try_recv().is_ok() {}

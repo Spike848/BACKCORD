@@ -4,7 +4,7 @@ use crate::quad;
 use crate::text;
 use crate::triangle;
 
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 /// BACKCORD port: what `thread` made; one that panicked panics here.
 fn made<T>(thread: std::thread::ScopedJoinHandle<'_, T>) -> T {
@@ -21,7 +21,9 @@ pub struct Engine {
 
     pub(crate) quad_pipeline: quad::Pipeline,
     pub(crate) text_pipeline: text::Pipeline,
-    pub(crate) triangle_pipeline: triangle::Pipeline,
+    /// BACKCORD port: made with the first mesh drawn; see [`Self::triangles`].
+    pub(crate) triangle_pipeline: Arc<OnceLock<triangle::Pipeline>>,
+    antialiasing: Option<Antialiasing>,
     #[cfg(any(feature = "image", feature = "svg"))]
     pub(crate) image_pipeline: crate::image::Pipeline,
     pub(crate) primitive_storage: Arc<RwLock<primitive::Storage>>,
@@ -34,26 +36,23 @@ impl Engine {
         device: wgpu::Device,
         queue: wgpu::Queue,
         format: wgpu::TextureFormat,
-        antialiasing: Option<Antialiasing>, // TODO: Initialize AA pipelines lazily
+        antialiasing: Option<Antialiasing>,
         shell: Shell,
     ) -> Self {
         // BACKCORD port: the shaders compiled at once, each kind of pipeline
         // on a thread of its own, while the window waits for all of them.
         #[cfg(any(feature = "image", feature = "svg"))]
         let backend = _adapter.get_info().backend;
-        let (quad_pipeline, triangle_pipeline, _image) =
+        let (quad_pipeline, _image) =
             std::thread::scope(|threads| {
                 let quad =
                     threads.spawn(|| quad::Pipeline::new(&device, format));
-                let triangle = threads.spawn(|| {
-                    triangle::Pipeline::new(&device, format, antialiasing)
-                });
                 #[cfg(any(feature = "image", feature = "svg"))]
                 let image =
                     crate::image::Pipeline::new(&device, format, backend);
                 #[cfg(not(any(feature = "image", feature = "svg")))]
                 let image = ();
-                (made(quad), made(triangle), image)
+                (made(quad), image)
             });
 
         Self {
@@ -61,7 +60,8 @@ impl Engine {
 
             quad_pipeline,
             text_pipeline: text::Pipeline::new(&device, &queue, format),
-            triangle_pipeline,
+            triangle_pipeline: Arc::new(OnceLock::new()),
+            antialiasing,
             #[cfg(any(feature = "image", feature = "svg"))]
             image_pipeline: _image,
 
@@ -73,6 +73,19 @@ impl Engine {
             queue,
             _shell: shell,
         }
+    }
+
+    /// BACKCORD port: what draws meshes, made the first time one is drawn.
+    /// BACKCORD draws none, and stock compiled its three pipelines at every
+    /// start.
+    pub(crate) fn triangles(&self) -> &triangle::Pipeline {
+        self.triangle_pipeline.get_or_init(|| {
+            triangle::Pipeline::new(
+                &self.device,
+                self.format,
+                self.antialiasing,
+            )
+        })
     }
 
     /// BACKCORD port: this engine, made before there was a window, telling

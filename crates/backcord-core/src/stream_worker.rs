@@ -985,9 +985,11 @@ impl Sink {
             crate::mr2_webshare::offer(small_width, small_height, rgba);
         }
         let thumbnail_due = self.preview_due.is_some_and(|due| due <= Instant::now());
+        // Nor while nobody sees it, as behind the game being shared.
         let drawn = self
             .previewed
-            .is_none_or(|at| at.elapsed() >= PREVIEW_EVERY);
+            .is_none_or(|at| at.elapsed() >= PREVIEW_EVERY)
+            && !self.writer.unseen();
         if drawn || thumbnail_due {
             self.previewed = Some(Instant::now());
             let preview = fit(width, height, PREVIEW_WIDTH, PREVIEW_HEIGHT);
@@ -1550,6 +1552,59 @@ fn clip_oldest(
     })
 }
 
+/// When a picture was filmed, after one that wasn't made: the clock started
+/// over at this one if it did at that.
+fn filmed_after(
+    unmade: Option<Option<(u64, bool)>>,
+    filmed: Option<(u64, bool)>,
+) -> Option<(u64, bool)> {
+    let restarted = matches!(unmade, Some(Some((_, true))));
+    filmed.map(|(micros, restart)| (micros, restart || restarted))
+}
+
+/// Makes a watched stream's `picture` for the UI, within the largest size
+/// and the limit's height, if any, and says at what size.
+fn show_picture(
+    writer: &mut Writer,
+    picture: &crate::decode::Picture<'_>,
+    filmed: Option<(u64, bool)>,
+    (max_width, max_height): (u32, u32),
+    limit_height: u32,
+) -> (u32, u32) {
+    let (width, height) = (picture.width, picture.height);
+    // The colours Discord's client and BACKCORD send a stream of this
+    // height in.
+    let colours = Colours::of_stream(height);
+    let (max_width, max_height) = if limit_height > 0 {
+        (
+            max_width.min(limit_height * 16 / 9),
+            max_height.min(limit_height),
+        )
+    } else {
+        (max_width, max_height)
+    };
+    // At the size the UI shows it, smaller or larger, as Discord draws
+    // a stream; within a limit, or not shown yet, as it comes.
+    let made_at = writer
+        .shown()
+        .filter(|_| limit_height == 0)
+        .map(|(bounds, grow)| crate::picture::fit_shown(width, height, bounds, grow))
+        .filter(|&(width, height)| writer.fits(width, height));
+    let (width, height) = if let Some(made_at) = made_at {
+        made_at
+    } else if writer.fits(width, height) && width <= max_width && height <= max_height {
+        (width, height)
+    } else {
+        fit(width, height, max_width, max_height)
+    };
+    let fill = |pixels: &mut [u8]| picture.i420().to_rgba_as(pixels, width, height, colours);
+    match filmed {
+        Some(filmed) => writer.write_filmed(width, height, filmed, fill),
+        None => writer.write(width, height, fill),
+    }
+    (width, height)
+}
+
 /// Shows someone's stream: whole frames from the connection, held until
 /// they're due ([`Playout`]), decoded, then scaled down if they don't fit,
 /// and plays its sound.
@@ -1588,6 +1643,9 @@ fn watch(
     let mut last_shown: Option<Instant> = None;
     let mut second = crate::video_in::Second::default();
     let mut viewing = crate::video_in::Viewing::default();
+    // The last picture, decoded but not made for the UI, which saw none:
+    // when it was filmed.
+    let mut owed: Option<Option<(u64, bool)>> = None;
     // The size the stream last decoded at, and the frames the decoder
     // holds back for their pictures, which a clip keeps at their own size.
     let mut decoded_size = None;
@@ -1646,6 +1704,21 @@ fn watch(
             .front()
             .is_some_and(|(due, _)| *due <= Instant::now() || held.len() > PLAYOUT_HELD);
         let Some((due, frame)) = due.then(|| held.pop_front()).flatten() else {
+            // Seen again: a stream that stands still sends nothing more, so
+            // its last picture is made now.
+            if owed.is_some()
+                && !writer.unseen()
+                && let Some(filmed) = owed.take()
+                && let Some(picture) = decoder.as_ref().and_then(Decoder::last)
+            {
+                show_picture(
+                    &mut writer,
+                    &picture,
+                    filmed,
+                    (max_width, max_height),
+                    limit_height,
+                );
+            }
             continue;
         };
         if decoder
@@ -1757,37 +1830,20 @@ fn watch(
         }
         last_shown = Some(Instant::now());
         viewing.shown(Instant::now());
-        let (width, height) = (picture.width, picture.height);
-        // The colours Discord's client and BACKCORD send a stream of this
-        // height in.
-        let colours = Colours::of_stream(height);
-        let (max_width, max_height) = if limit_height > 0 {
-            (
-                max_width.min(limit_height * 16 / 9),
-                max_height.min(limit_height),
-            )
-        } else {
-            (max_width, max_height)
-        };
-        // At the size the UI shows it, smaller or larger, as Discord draws
-        // a stream; within a limit, or not shown yet, as it comes.
-        let made_at = writer
-            .shown()
-            .filter(|_| limit_height == 0)
-            .map(|(bounds, grow)| crate::picture::fit_shown(width, height, bounds, grow))
-            .filter(|&(width, height)| writer.fits(width, height));
-        let (width, height) = if let Some(made_at) = made_at {
-            made_at
-        } else if writer.fits(width, height) && width <= max_width && height <= max_height {
-            (width, height)
-        } else {
-            fit(width, height, max_width, max_height)
-        };
-        let fill = |pixels: &mut [u8]| picture.i420().to_rgba_as(pixels, width, height, colours);
-        match filmed {
-            Some(filmed) => writer.write_filmed(width, height, filmed, fill),
-            None => writer.write(width, height, fill),
+        let filmed = filmed_after(owed.take(), filmed);
+        // Nobody sees it, as with the window minimised: decoded, as the next
+        // builds on it, but not scaled and coloured.
+        if writer.unseen() {
+            owed = Some(filmed);
+            continue;
         }
+        let (width, height) = show_picture(
+            &mut writer,
+            &picture,
+            filmed,
+            (max_width, max_height),
+            limit_height,
+        );
         if !shown {
             shown = true;
             tracing::info!(width, height, codec = ?frame.codec, "showing the stream");
@@ -4515,6 +4571,75 @@ mod tests {
         assert_eq!((shown.width(), shown.height()), (512, 288));
         sink.frame(&mut picture, Instant::now()).unwrap();
         assert_eq!(sink.thumbnail, None, "the next one comes minutes later");
+    }
+
+    /// Behind the game it shares, BACKCORD's own view of the stream isn't
+    /// drawn, but for Discord's preview of it, until the window takes one.
+    #[test]
+    fn a_shared_screens_view_rests_while_nobody_sees_it() {
+        let frames = Frames::create(PREVIEW_WIDTH, PREVIEW_HEIGHT).unwrap();
+        let (_controls, received) = channel::channel();
+        let mut sink = Sink {
+            clips: crate::clips::Recorder::new(0),
+            writer: Writer::open(&frames.path().unwrap()).unwrap(),
+            controls: received,
+            server: None,
+            sound: false,
+            video: None,
+            fps: 60,
+            effort: Effort::Light,
+            hardware: false,
+            decodes: false,
+            started: Instant::now(),
+            streaming: false,
+            preview_due: None,
+            thumbnail: None,
+            lost: None,
+            reopen: false,
+            requested: None,
+            previewed: None,
+            window: None,
+            media_only: false,
+            blur: false,
+            cursor: true,
+            recapture: false,
+            media: None,
+            prepared: None,
+            unsent: 0,
+        };
+        let mut picture = I420Buffer::new(PREVIEW_WIDTH, PREVIEW_HEIGHT);
+        let (y, u, v) = picture.data_mut();
+        y.fill(126);
+        u.fill(128);
+        v.fill(128);
+        sink.frame(&mut picture, Instant::now()).unwrap();
+        assert!(sink.previewed.take().is_some());
+        sink.writer.unread_for(Duration::from_secs(5));
+        sink.frame(&mut picture, Instant::now()).unwrap();
+        assert!(sink.previewed.is_none(), "not drawn");
+        sink.preview_due = Some(Instant::now());
+        sink.frame(&mut picture, Instant::now()).unwrap();
+        assert!(sink.thumbnail.is_some(), "Discord's preview still goes out");
+        sink.previewed = None;
+        sink.writer.unread_for(Duration::from_secs(5));
+        assert!(frames.take(|_, _, _| ()).is_some());
+        sink.frame(&mut picture, Instant::now()).unwrap();
+        assert!(sink.previewed.is_some(), "drawn once it's seen again");
+    }
+
+    #[test]
+    fn a_clock_started_over_at_a_picture_not_made_is_the_nexts() {
+        assert_eq!(filmed_after(None, Some((9, false))), Some((9, false)));
+        let started_over = Some(Some((3, true)));
+        assert_eq!(
+            filmed_after(started_over, Some((9, false))),
+            Some((9, true))
+        );
+        assert_eq!(filmed_after(started_over, None), None);
+        assert_eq!(
+            filmed_after(Some(Some((3, false))), Some((9, false))),
+            Some((9, false))
+        );
     }
 
     #[test]

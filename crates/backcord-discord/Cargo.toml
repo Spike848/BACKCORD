@@ -25,6 +25,8 @@ davey = "0.1.4"
 # (src/dave_keys.rs), in the version davey uses.
 p256 = "0.13"
 rand = "0.9"
+# How many threads openmls, under davey, works out keys on (src/dave.rs).
+rayon = "1"
 # Linking by QR code: Discord's remote login encrypts what it sends with the
 # client's RSA key, OAEP with SHA-256.
 rsa = { version = "0.9", features = ["getrandom"] }

@@ -13,8 +13,7 @@ mod raster;
 #[cfg(feature = "svg")]
 mod vector;
 
-use crate::Buffer;
-use crate::buffer::Kept;
+use crate::buffer::{Gathered, Kept};
 use crate::core::border;
 use crate::core::{Rectangle, Size, Transformation};
 use crate::graphics::Shell;
@@ -226,8 +225,12 @@ impl Pipeline {
     }
 }
 
-#[derive(Default)]
+/// BACKCORD port: every layer's pictures are placed by one buffer, and all
+/// layers read the same constants. Stock had a buffer of each for every layer,
+/// kept for as long as the window.
 pub struct State {
+    constants: Option<Constants>,
+    instances: Gathered<Instance>,
     layers: Vec<Layer>,
     prepare_layer: usize,
     nearest_instances: Vec<Instance>,
@@ -236,27 +239,34 @@ pub struct State {
 
 impl State {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            constants: None,
+            instances: Gathered::new(
+                "iced_wgpu::image instance buffer",
+                Instance::INITIAL,
+            ),
+            layers: Vec::new(),
+            prepare_layer: 0,
+            nearest_instances: Vec::new(),
+            linear_instances: Vec::new(),
+        }
     }
 
+    /// Takes the next layer's pictures, uploading those that are new.
     pub fn prepare(
         &mut self,
-        pipeline: &Pipeline,
         device: &wgpu::Device,
-        belt: &mut crate::belt::StagingBelt,
         encoder: &mut wgpu::CommandEncoder,
         cache: &mut Cache,
         images: &Batch,
-        transformation: Transformation,
+        #[cfg_attr(
+            not(feature = "svg"),
+            expect(unused_variables, reason = "only an SVG is drawn at it")
+        )]
         scale: f32,
     ) {
         if self.layers.len() <= self.prepare_layer {
-            self.layers.push(Layer::new(
-                device,
-                &pipeline.constant_layout,
-                &pipeline.nearest_sampler,
-                &pipeline.linear_sampler,
-            ));
+            self.layers.push(Layer::default());
         }
 
         let layer = &mut self.layers[self.prepare_layer];
@@ -365,19 +375,32 @@ impl State {
             layer.push(atlas, &self.nearest_instances, &self.linear_instances);
         }
 
-        layer.prepare(
-            device,
-            encoder,
-            belt,
-            transformation,
-            scale,
-            &self.nearest_instances,
-            &self.linear_instances,
-        );
+        layer.first = self.instances.push(&self.nearest_instances);
+        let _ = self.instances.push(&self.linear_instances);
 
         self.prepare_layer += 1;
         self.nearest_instances.clear();
         self.linear_instances.clear();
+    }
+
+    /// Writes the places of the pictures taken, once every layer's are.
+    pub fn upload(
+        &mut self,
+        pipeline: &Pipeline,
+        device: &wgpu::Device,
+        belt: &mut crate::belt::StagingBelt,
+        encoder: &mut wgpu::CommandEncoder,
+        transformation: Transformation,
+        scale: f32,
+    ) {
+        if self.prepare_layer == 0 {
+            return;
+        }
+
+        self.constants
+            .get_or_insert_with(|| Constants::new(device, pipeline))
+            .update(device, encoder, belt, transformation, scale);
+        self.instances.upload(device, encoder, belt);
     }
 
     pub fn render<'a>(
@@ -387,7 +410,11 @@ impl State {
         bounds: Rectangle<u32>,
         render_pass: &mut wgpu::RenderPass<'a>,
     ) {
-        if let Some(layer) = self.layers.get(layer) {
+        if let (Some(layer), Some(constants), Some(instances)) = (
+            self.layers.get(layer),
+            &self.constants,
+            self.instances.slice(),
+        ) {
             render_pass.set_pipeline(&pipeline.raw);
 
             render_pass.set_scissor_rect(
@@ -397,7 +424,8 @@ impl State {
                 bounds.height,
             );
 
-            layer.render(render_pass);
+            render_pass.set_vertex_buffer(0, instances);
+            layer.render(constants, render_pass);
         }
     }
 
@@ -410,18 +438,24 @@ impl State {
     }
 }
 
+/// BACKCORD port: what every picture of the window is placed by, with each of
+/// the two ways to scale it.
 #[derive(Debug)]
-struct Layer {
+struct Constants {
     uniforms: wgpu::Buffer,
-    /// BACKCORD port: what the two buffers hold.
-    kept_uniforms: Kept,
-    kept_instances: Kept,
-    instances: Buffer<Instance>,
+    /// What `uniforms` holds.
+    kept: Kept,
+    nearest: wgpu::BindGroup,
+    linear: wgpu::BindGroup,
+}
+
+#[derive(Debug, Default)]
+struct Layer {
+    /// BACKCORD port: where its pictures begin in the window's buffer.
+    first: usize,
     nearest: Vec<Group>,
-    nearest_layout: wgpu::BindGroup,
     nearest_total: usize,
     linear: Vec<Group>,
-    linear_layout: wgpu::BindGroup,
     linear_total: usize,
 }
 
@@ -431,13 +465,8 @@ struct Group {
     instance_count: usize,
 }
 
-impl Layer {
-    fn new(
-        device: &wgpu::Device,
-        constant_layout: &wgpu::BindGroupLayout,
-        nearest_sampler: &wgpu::Sampler,
-        linear_sampler: &wgpu::Sampler,
-    ) -> Self {
+impl Constants {
+    fn new(device: &wgpu::Device, pipeline: &Pipeline) -> Self {
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("iced_wgpu::image uniforms buffer"),
             size: mem::size_of::<Uniforms>() as u64,
@@ -445,128 +474,64 @@ impl Layer {
             mapped_at_creation: false,
         });
 
-        let instances = Buffer::new(
-            device,
-            "iced_wgpu::image instance buffer",
-            Instance::INITIAL,
-            wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        );
-
-        let nearest_layout =
+        let group = |sampler| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("iced_wgpu::image constants bind group"),
-                layout: constant_layout,
+                layout: &pipeline.constant_layout,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: wgpu::BindingResource::Buffer(
-                            wgpu::BufferBinding {
-                                buffer: &uniforms,
-                                offset: 0,
-                                size: None,
-                            },
-                        ),
+                        resource: uniforms.as_entire_binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
-                        resource: wgpu::BindingResource::Sampler(
-                            nearest_sampler,
-                        ),
+                        resource: wgpu::BindingResource::Sampler(sampler),
                     },
                 ],
-            });
-
-        let linear_layout =
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("iced_wgpu::image constants bind group"),
-                layout: constant_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::Buffer(
-                            wgpu::BufferBinding {
-                                buffer: &uniforms,
-                                offset: 0,
-                                size: None,
-                            },
-                        ),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(
-                            linear_sampler,
-                        ),
-                    },
-                ],
-            });
+            })
+        };
+        let nearest = group(&pipeline.nearest_sampler);
+        let linear = group(&pipeline.linear_sampler);
 
         Self {
             uniforms,
-            kept_uniforms: Kept::default(),
-            kept_instances: Kept::default(),
-            instances,
-            nearest: Vec::new(),
-            nearest_layout,
-            nearest_total: 0,
-            linear: Vec::new(),
-            linear_layout,
-            linear_total: 0,
+            kept: Kept::default(),
+            nearest,
+            linear,
         }
     }
 
-    fn prepare(
+    fn update(
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         belt: &mut crate::belt::StagingBelt,
         transformation: Transformation,
         scale_factor: f32,
-        nearest: &[Instance],
-        linear: &[Instance],
     ) {
         let uniforms = Uniforms {
             transform: transformation.into(),
             scale_factor,
             _padding: [0.0; 3],
         };
-
         let bytes = bytemuck::bytes_of(&uniforms);
-        let errors = crate::errors::count();
 
-        if self.kept_uniforms.changed(&[bytes], errors) {
-            belt.write_buffer(
-                encoder,
-                &self.uniforms,
-                0,
-                (bytes.len() as u64).try_into().expect("Sized uniforms"),
-                device,
-            )
-            .copy_from_slice(bytes);
-        }
-
-        // BACKCORD port: the pictures where they were, still there.
-        if !self.kept_instances.changed(
-            &[bytemuck::cast_slice(nearest), bytemuck::cast_slice(linear)],
-            errors,
-        ) {
+        if !self.kept.changed(&[bytes], crate::errors::count()) {
             return;
         }
 
-        let _ = self
-            .instances
-            .resize(device, self.nearest_total + self.linear_total);
-
-        let mut offset = 0;
-
-        if !nearest.is_empty() {
-            offset += self.instances.write(device, encoder, belt, 0, nearest);
-        }
-
-        if !linear.is_empty() {
-            let _ = self.instances.write(device, encoder, belt, offset, linear);
-        }
+        belt.write_buffer(
+            encoder,
+            &self.uniforms,
+            0,
+            (bytes.len() as u64).try_into().expect("Sized uniforms"),
+            device,
+        )
+        .copy_from_slice(bytes);
     }
+}
 
+impl Layer {
     fn push(
         &mut self,
         atlas: &Arc<wgpu::BindGroup>,
@@ -596,13 +561,15 @@ impl Layer {
         }
     }
 
-    fn render<'a>(&'a self, render_pass: &mut wgpu::RenderPass<'a>) {
-        render_pass.set_vertex_buffer(0, self.instances.slice(..));
-
-        let mut offset = 0;
+    fn render<'a>(
+        &'a self,
+        constants: &'a Constants,
+        render_pass: &mut wgpu::RenderPass<'a>,
+    ) {
+        let mut offset = self.first as u32;
 
         if !self.nearest.is_empty() {
-            render_pass.set_bind_group(0, &self.nearest_layout, &[]);
+            render_pass.set_bind_group(0, &constants.nearest, &[]);
 
             for group in &self.nearest {
                 render_pass.set_bind_group(1, group.atlas.as_ref(), &[]);
@@ -614,7 +581,7 @@ impl Layer {
         }
 
         if !self.linear.is_empty() {
-            render_pass.set_bind_group(0, &self.linear_layout, &[]);
+            render_pass.set_bind_group(0, &constants.linear, &[]);
 
             for group in &self.linear {
                 render_pass.set_bind_group(1, group.atlas.as_ref(), &[]);
@@ -651,7 +618,9 @@ struct Instance {
 }
 
 impl Instance {
-    pub const INITIAL: usize = 20;
+    /// BACKCORD port: for the whole window, in the 64 KiB a buffer takes on
+    /// Direct3D 12 anyway; stock had 20 for each layer.
+    pub const INITIAL: usize = 512;
 }
 
 #[repr(C)]

@@ -262,7 +262,8 @@ The sections:
   **forth and back**, slowing softly at each end (`moving.rs`, core's
   `boomerang.rs`): its first 12 s are decoded once off the UI thread, at up
   to 1280×720 (640×360 with a blur) and some 30 pictures a second, and
-  kept packed in memory; a thread makes the one due. A video's sound isn't
+  kept packed, the first 2 MiB in memory and the rest in a temporary file
+  that goes with it; a thread makes the one due. A video's sound isn't
   played. Its first picture shows until it's ready, and is what glass and
   panels blur. It holds still with Reduce motion, in Game Mode and
   while Animate holds other pictures. An exported theme or a backup carries
@@ -471,7 +472,7 @@ picture, a pixel a cell, is made anew once for each frame shown (at most
 four to a step), or as it changed its tone or strength; while it holds
 still, the one made is drawn again, so the GPU uploads nothing. It holds its
 last frame, and asks for none, while Messages' Animate is set to never,
-the window is minimized, or it isn't in front in Game Mode or with Animate
+the window is minimized or can't be seen, or it isn't in front in Game Mode or with Animate
 set to only while focused; else it burns on in a loop, even with nobody
 using BACKCORD
 (`pictures::flames_move`). The dock's row

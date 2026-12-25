@@ -1,4 +1,4 @@
-use crate::{Cache, CacheKey, GlyphDetails, text_render::ContentType};
+use crate::{Cache, CacheKey, GlyphDetails, GlyphToRender, text_render::ContentType};
 use etagere::{Allocation, BucketedAtlasAllocator, size2};
 use lru::LruCache;
 use rustc_hash::FxHasher;
@@ -227,6 +227,9 @@ pub struct TextAtlas {
     pub left: Option<std::time::Duration>,
     /// BACKCORD port: some were, since this was last put back.
     pub left_out: bool,
+    /// BACKCORD port: the room each text's glyphs are written in on their way
+    /// to its buffer; empty between two.
+    pub(crate) vertices: Vec<GlyphToRender>,
 }
 
 impl TextAtlas {
@@ -270,6 +273,7 @@ impl TextAtlas {
             color_mode,
             left: None,
             left_out: false,
+            vertices: Vec::new(),
         }
     }
 

@@ -32,9 +32,10 @@
 //! - `discord-auto-delete.json`: the messages Auto Delete has yet to
 //!   delete, by channel and message id, with when each goes; see
 //!   `service/auto_delete.rs`.
-//! - `discord-message-log.json` and `discord-message-log/`: Message
-//!   Logger's log of deleted and edited messages, and the files of deleted
-//!   ones, when Settings keep them; see `backcord_core::message_log`.
+//! - `discord-message-log.json`, `discord-message-log-latest.json` and
+//!   `discord-message-log/`: Message Logger's log of deleted and edited
+//!   messages, its newest entries, and the files of deleted ones, when
+//!   Settings keep them; see `backcord_core::message_log`.
 //! - `discord-send-trail.json`: Backy Scanner's Send Trail, the messages
 //!   this account sent while it recorded; see `backcord_core::send_trail`.
 //! - `discord-presence-lab.json` and `discord-mutual-scanner.json`: Backy
@@ -172,7 +173,7 @@ static LOGIN: Mutex<Option<String>> = Mutex::new(None);
 /// The key they're encrypted with, while the credential store gives one.
 static KEY: Mutex<Option<Key>> = Mutex::new(None);
 /// The member lists to save with the account, as the service last kept them.
-static LISTS: Mutex<Vec<MemberList>> = Mutex::new(Vec::new());
+static LISTS: Mutex<Vec<Arc<MemberList>>> = Mutex::new(Vec::new());
 /// Held while a login's files come in ([`load`]) or go, and for the moment a
 /// file takes its place ([`commit`]), so one of the login switched away from,
 /// ending after the next one started, goes aside with its files, not in the
@@ -195,7 +196,7 @@ struct Saved {
     #[serde(default)]
     names: SavedNames,
     #[serde(default)]
-    lists: Vec<MemberList>,
+    lists: Vec<Arc<MemberList>>,
     /// What the next IDENTIFY tells Discord BACKCORD has, saved with the
     /// servers whose versions it goes with; none in a cache from before.
     #[serde(default)]
@@ -208,7 +209,7 @@ struct Saved {
 struct Saving<'a> {
     snapshot: &'a Snapshot,
     names: LockedNames<'a>,
-    lists: &'a [MemberList],
+    lists: &'a [Arc<MemberList>],
     state: Option<&'a ClientState>,
 }
 
@@ -228,7 +229,7 @@ impl Serialize for LockedNames<'_> {
 pub(crate) struct Loaded {
     pub snapshot: Snapshot,
     pub names: Names,
-    pub lists: Vec<MemberList>,
+    pub lists: Vec<Arc<MemberList>>,
     pub state: Option<ClientState>,
 }
 
@@ -826,6 +827,11 @@ fn message_log_file() -> Option<PathBuf> {
     Some(file()?.with_file_name("discord-message-log.json"))
 }
 
+/// The entries logged since [`message_log_file`] was last written.
+fn message_log_latest_file() -> Option<PathBuf> {
+    Some(file()?.with_file_name("discord-message-log-latest.json"))
+}
+
 /// Stalking's logs, beside the account cache: a folder for each account,
 /// plain JSON as the Stalker plug-in it ports writes them; see
 /// `backcord_core::stalking`.
@@ -849,19 +855,58 @@ pub fn message_log<T: DeserializeOwned>() -> Option<T> {
     read_sealed(&message_log_file()?, "the message log")
 }
 
-/// Keeps Message Logger's log for this login, encrypted; none deletes it.
-pub fn keep_message_log(log: Option<&impl Serialize>) {
-    let Some(file) = message_log_file() else {
-        return;
+/// The newest entries of Message Logger's log for this login, as
+/// [`keep_message_log_latest`] kept them. It reads the disk, as
+/// [`message_log`] does.
+pub fn message_log_latest<T: DeserializeOwned>() -> Option<T> {
+    read_sealed(
+        &message_log_latest_file()?,
+        "the message log's newest entries",
+    )
+}
+
+/// Keeps Message Logger's whole log for this login, encrypted, and deletes
+/// the newest entries kept apart, which it has; none deletes both. Whether
+/// it's kept.
+pub fn keep_message_log(log: Option<&impl Serialize>) -> bool {
+    let (Some(file), Some(latest)) = (message_log_file(), message_log_latest_file()) else {
+        return false;
     };
     let Some(log) = log else {
         // Only a login whose files are read: without its key nothing was
         // read, and "none" would delete what it kept.
+        let _ = delete_mine(&latest);
         let _ = delete_mine(&file);
-        return;
+        return true;
+    };
+    let Some(owner) = Owner::now().filter(|_| keeps_files()) else {
+        return false;
     };
     if let Err(error) = write_sealed(&file, log) {
         tracing::warn!(%error, "could not keep the message log");
+        return false;
+    }
+    // Only now, so a crash in between loses none: an entry in both is read
+    // once. After a switch the one in place is another account's.
+    let _swapping = lock(&SWAPPING);
+    if owner.here() {
+        let _ = delete_mine_held(&latest);
+    }
+    true
+}
+
+/// Keeps the entries logged since the whole log was last written
+/// ([`keep_message_log`]), encrypted; none deletes them.
+pub fn keep_message_log_latest(entries: Option<&impl Serialize>) {
+    let Some(file) = message_log_latest_file() else {
+        return;
+    };
+    let Some(entries) = entries else {
+        let _ = delete_mine(&file);
+        return;
+    };
+    if let Err(error) = write_sealed(&file, entries) {
+        tracing::warn!(%error, "could not keep the message log's newest entries");
     }
 }
 
@@ -1115,15 +1160,20 @@ pub fn retain_logged_files(kept: &std::collections::HashSet<String>, size: u64) 
 /// Deletes Message Logger's log for this login, what waits to go back into it
 /// ([`take_back`]) too, and its files: the person emptied it.
 pub fn clear_message_log() {
-    let Some(file) = message_log_file().filter(|_| keeps_files()) else {
+    if !keeps_files() {
         return;
-    };
+    }
     {
         let _swapping = lock(&SWAPPING);
-        for kept in beside(&file).into_iter().chain([mine(&file)]) {
-            if this_logins(&kept) {
-                delete_kept(&kept);
-                lock(&UNREAD).remove(&kept);
+        for file in [message_log_file(), message_log_latest_file()]
+            .into_iter()
+            .flatten()
+        {
+            for kept in beside(&file).into_iter().chain([mine(&file)]) {
+                if this_logins(&kept) {
+                    delete_kept(&kept);
+                    lock(&UNREAD).remove(&kept);
+                }
             }
         }
     }
@@ -1131,12 +1181,15 @@ pub fn clear_message_log() {
 }
 
 /// Whether Message Logger's log for this login is all there as it's read:
-/// not while its file won't read, nor while part of it waits beside to go
-/// back in. Until it is, the log doesn't name every file it kept.
+/// not while one of its files won't read, nor while part of it waits beside to
+/// go back in. Until it is, the log doesn't name every file it kept.
 pub fn message_log_whole() -> bool {
-    message_log_file().is_none_or(|file| {
-        !unread(&mine(&file)) && !beside(&file).iter().any(|waiting| this_logins(waiting))
-    })
+    [message_log_file(), message_log_latest_file()]
+        .into_iter()
+        .flatten()
+        .all(|file| {
+            !unread(&mine(&file)) && !beside(&file).iter().any(|waiting| this_logins(waiting))
+        })
 }
 
 fn favorite_gifs_file() -> Option<PathBuf> {
@@ -1679,7 +1732,7 @@ fn set_aside_folder(login: &str) -> Option<PathBuf> {
 /// The files that are one login's alone, beside the account's. Switch
 /// Accounts sets them aside, a refreshed login relabels them and unlinking
 /// deletes them, so a file left out of here is lost.
-fn login_files() -> [Option<PathBuf>; 13] {
+fn login_files() -> [Option<PathBuf>; 14] {
     [
         file(),
         favorite_gifs_file(),
@@ -1687,6 +1740,7 @@ fn login_files() -> [Option<PathBuf>; 13] {
         drafts_file(),
         waiting_file(),
         message_log_file(),
+        message_log_latest_file(),
         send_trail_file(),
         presence_lab_file(),
         mutual_scanner_file(),
@@ -1805,6 +1859,11 @@ fn mine(file: &Path) -> PathBuf {
 /// nothing was read, so nothing is deleted.
 fn delete_mine(file: &Path) -> std::io::Result<()> {
     let _swapping = lock(&SWAPPING);
+    delete_mine_held(file)
+}
+
+/// [`delete_mine`] with [`SWAPPING`] held.
+fn delete_mine_held(file: &Path) -> std::io::Result<()> {
     let Some(login) = current_login().filter(|_| keeps_files()) else {
         return Ok(());
     };
@@ -2227,8 +2286,9 @@ fn write_sealed_with(
     })
 }
 
-/// The member lists to save with the account from now on.
-pub(crate) fn keep_lists(lists: Vec<MemberList>) {
+/// The member lists to save with the account from now on, shared with the
+/// service that keeps them.
+pub(crate) fn keep_lists(lists: Vec<Arc<MemberList>>) {
     *lock(&LISTS) = lists;
 }
 
@@ -3247,7 +3307,7 @@ fn save_for(
     login: &str,
     snapshot: &Snapshot,
     names: &RwLock<Names>,
-    lists: &[MemberList],
+    lists: &[Arc<MemberList>],
     state: Option<&ClientState>,
 ) -> anyhow::Result<()> {
     let (Some(file), Some(key)) = (file(), current_key()) else {
@@ -3969,6 +4029,18 @@ mod tests {
         assert_eq!(message_log::<Vec<String>>(), None);
         keep_message_log(Some(&vec!["entry".to_owned()]));
         assert_eq!(message_log::<Vec<String>>(), Some(vec!["entry".to_owned()]));
+        // Its newest entries are kept apart, until the whole log is written.
+        keep_message_log_latest(Some(&["Secret plan"]));
+        assert_eq!(
+            message_log_latest::<Vec<String>>().unwrap(),
+            ["Secret plan"]
+        );
+        assert_eq!(message_log::<Vec<String>>().unwrap(), ["entry"]);
+        let sealed = std::fs::read(message_log_latest_file().unwrap()).unwrap();
+        assert!(!sealed.windows(6).any(|window| window == b"Secret"));
+        assert!(keep_message_log(Some(&["entry"])));
+        assert!(!message_log_latest_file().unwrap().exists());
+        keep_message_log_latest(Some(&["newer"]));
         assert!(!keep_logged_file("../x", b"no"));
         assert!(keep_logged_file("5-0", b"picture"));
         assert!(keep_logged_file("6-0", b"another"));
@@ -4070,6 +4142,7 @@ mod tests {
         assert_eq!(badge_farm::<Vec<String>>(), None);
         assert_eq!(favorite_gifs(), None);
         assert_eq!(message_log::<Vec<String>>(), None);
+        assert_eq!(message_log_latest::<Vec<String>>(), None);
         save("other", others, &other("Olive"), Names::default());
         keep_favorite_gifs(&[]);
         let back = load("token", Some(KEY));
@@ -4077,6 +4150,7 @@ mod tests {
         assert_eq!(back.names.name("10", "2"), Some("Bobby"));
         assert!(favorite_gifs().is_some_and(|gifs| !gifs.is_empty()));
         assert_eq!(message_log::<Vec<String>>(), Some(vec!["entry".to_owned()]));
+        assert_eq!(message_log_latest::<Vec<String>>().unwrap(), ["newer"]);
         assert_eq!(
             badge_farm::<Vec<String>>(),
             Some(vec!["ledger".to_owned()]),
@@ -4127,6 +4201,7 @@ mod tests {
         assert_eq!(profile("10", "2"), Some(bob("Bobby")));
         assert!(favorite_gifs().is_some());
         assert!(message_log::<Vec<String>>().is_some());
+        assert_eq!(message_log_latest::<Vec<String>>().unwrap(), ["newer"]);
         assert_eq!(logged_file("7-0").as_deref(), Some(&b"kept"[..]));
         assert_eq!(private_bookmarks(), vec![bookmark]);
         assert_eq!(

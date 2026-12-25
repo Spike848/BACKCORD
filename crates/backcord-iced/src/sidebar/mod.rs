@@ -383,7 +383,7 @@ const DM_FOLDER: f32 = 34.0;
 const IN_FOLDER: f32 = 12.0;
 /// A row's own small button: a voice channel's Open chat, a category's "+".
 const CHAT_BUTTON: f32 = 24.0;
-const PERSON: f32 = 30.0;
+pub(crate) const PERSON: f32 = 30.0;
 /// A voice channel's status line under its row.
 const STATUS: f32 = 16.0;
 const GAP: f32 = 2.0;
@@ -544,8 +544,13 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Boxed(area, done) => return boxed(app, area, done),
         Event::Scrolled(viewport) => {
+            let was = app.sidebar.scroll.height;
             app.sidebar.scroll = Scroll::of(viewport);
-            return app.ask();
+            // Another size may show more elsewhere too.
+            if (app.sidebar.scroll.height - was).abs() > 1.0 {
+                return app.ask();
+            }
+            return app.ask_scrolled(crate::sync::Scrolled::Sidebar);
         }
         Event::Resize(by) => {
             let from = *app.sidebar.drag.get_or_insert(width(&app.layout));

@@ -10,6 +10,8 @@ use std::{
     sync::{LazyLock, RwLock},
 };
 
+use crate::voice_compressor::rung_out;
+
 static ON: crate::shared::Shared<bool> = crate::shared::Shared::<bool>::new(false);
 /// Where each person is, by Discord user id: left -1 to right 1, front -1
 /// to back 1.
@@ -194,7 +196,7 @@ impl Comb {
 
     fn process(&mut self, input: f32, feedback: f32, damp: f32) -> f32 {
         let output = self.buffer[self.at];
-        self.store = output * (1.0 - damp) + self.store * damp;
+        self.store = rung_out(output * (1.0 - damp) + self.store * damp);
         self.buffer[self.at] = input + self.store * feedback;
         self.at = (self.at + 1) % self.buffer.len();
         output
@@ -218,7 +220,7 @@ impl AllPass {
     fn process(&mut self, input: f32) -> f32 {
         let buffered = self.buffer[self.at];
         let output = buffered - input;
-        self.buffer[self.at] = input + buffered * 0.5;
+        self.buffer[self.at] = rung_out(input + buffered * 0.5);
         self.at = (self.at + 1) % self.buffer.len();
         output
     }
@@ -310,6 +312,22 @@ mod tests {
         // In the middle, as it comes.
         set_place("41", 0.0, 0.0);
         assert!(room.place(41, &tone).is_none());
+    }
+
+    /// Once nobody speaks the reverb rings out to nothing, rather than go
+    /// round for ever as numbers slow to reckon with.
+    #[test]
+    fn the_reverb_rings_out() {
+        let mut room = Room::default();
+        let mut frame = vec![8_000i16; 1920];
+        room.reverberate(&mut frame, 1.0);
+        for _ in 0..50 * 40 {
+            room.reverberate(&mut [0; 1920], 1.0);
+        }
+        let reverb = room.reverb.as_ref().expect("still on");
+        let combs = reverb.combs.iter().flatten().flat_map(|comb| &comb.buffer);
+        let passes = reverb.passes.iter().flatten().flat_map(|pass| &pass.buffer);
+        assert!(combs.chain(passes).all(|&sample| sample == 0.0));
     }
 
     #[test]

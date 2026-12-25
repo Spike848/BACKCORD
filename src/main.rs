@@ -69,6 +69,8 @@ mod web_video;
 mod window_corners;
 #[cfg(all(windows, feature = "desktop"))]
 mod window_place;
+#[cfg(all(windows, feature = "desktop"))]
+mod window_unseen;
 
 use anyhow::{Context, Result, bail};
 use backcord_core::{cli, logging, runtime::BackgroundRuntime};

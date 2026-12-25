@@ -88,6 +88,9 @@ pub struct Shell {
     /// only redraws it (clocks, moving icons) waits. Windows says so with a
     /// size of nothing.
     pub minimized: bool,
+    /// The window can't be seen, as the desktop said ([`Heard::Unseen`]):
+    /// what moves in it asks for no frames (`widgets::unseen`).
+    pub unseen: bool,
     pub maximized: bool,
     pub full_screen: bool,
     /// The size the window had while it wasn't maximized, which one made
@@ -493,6 +496,10 @@ impl App {
             }
             Event::CloseRequested(_) => Task::none(),
             Event::Focused(id, focused) if self.shell.window == Some(id) => {
+                // In front, it's seen, whatever was heard last.
+                if focused {
+                    self.shell.unseen = false;
+                }
                 self.focus_changed(focused);
                 if !focused {
                     crate::hardening::window_unfocused(&self.layout.prefs);
@@ -688,7 +695,12 @@ impl App {
             Event::LongMinimized(sized) => match self.shell.window {
                 // Its picture asked for while it has no pixels, which the
                 // vendored renderer takes for giving back what it holds.
-                Some(id) if self.long_minimized(sized) => window::screenshot(id).discard(),
+                Some(id) if self.long_minimized(sized) => {
+                    let shown = self.pictures_shown(false);
+                    self.client.app.window_went(shown);
+                    self.win.pictures.prune();
+                    window::screenshot(id).discard()
+                }
                 _ => Task::none(),
             },
         }
@@ -910,6 +922,10 @@ impl App {
         match heard {
             Heard::System => self.system_changed(),
             Heard::Left => crate::app_lock::left(self),
+            Heard::Unseen(unseen) => {
+                self.shell.unseen = unseen;
+                Task::none()
+            }
             Heard::GpuLost => self.gpu_lost(),
             Heard::Tray(TrayChoice::Open) => {
                 self.shell.token = desktop::desktop().tray_token();
@@ -1157,6 +1173,7 @@ impl App {
         }
         backcord_core::backcord_discord::startup::window_opened();
         crate::graphics::worked(self.client.root(), &mut self.layout.prefs);
+        self.shell.unseen = false;
         // Made again as it was: minimized, or behind another app, it isn't
         // what the person looks at.
         let back = self.shell.back.take().unwrap_or(Back {
@@ -1283,6 +1300,8 @@ impl App {
         if self.shell.window.is_none() {
             return Task::none();
         }
+        let shown = self.pictures_shown(false);
+        self.client.app.window_went(shown);
         Task::batch([
             self.drop_window(),
             after(RELEASE_AFTER, Message::Shell(Event::Release)),
@@ -1362,6 +1381,7 @@ impl App {
         crate::call::stage::place_videos(self);
         self.win.pictures.forget();
         self.win.icons.forget();
+        crate::picker::forget_made();
         settled
     }
 

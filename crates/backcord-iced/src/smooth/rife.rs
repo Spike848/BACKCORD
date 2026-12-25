@@ -14,8 +14,6 @@
 //! picture is both frames warped by the flow to the time asked, blended by
 //! the mask.
 
-use std::sync::OnceLock;
-
 /// The network's passes, in WGSL.
 pub const SHADER: &str = include_str!("rife.wgsl");
 
@@ -64,7 +62,7 @@ impl Layer {
 }
 
 /// Each block's layers' shapes: (outputs, inputs, kernel, stride).
-fn shapes() -> Vec<(usize, usize, usize, usize)> {
+pub fn shapes() -> Vec<(usize, usize, usize, usize)> {
     let mut shapes = Vec::new();
     for (width, inputs) in WIDTHS.into_iter().zip(INPUTS) {
         shapes.push((width / 2, inputs, 3, 2));
@@ -91,36 +89,33 @@ fn half(bits: u16) -> f32 {
     }
 }
 
-/// The network's 44 layers, read once.
-pub fn model() -> &'static [Layer] {
-    static MODEL: OnceLock<Vec<Layer>> = OnceLock::new();
-    MODEL.get_or_init(|| {
-        let mut at = 0;
-        shapes()
-            .into_iter()
-            .map(|(outputs, inputs, kernel, stride)| {
-                let count = outputs * inputs * kernel * kernel;
-                let weights = WEIGHTS[at..at + count * 2]
-                    .chunks_exact(2)
-                    .map(|bytes| half(u16::from_le_bytes([bytes[0], bytes[1]])))
-                    .collect();
-                at += count * 2;
-                let bias = WEIGHTS[at..at + outputs * 4]
-                    .chunks_exact(4)
-                    .map(|bytes| f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
-                    .collect();
-                at += outputs * 4;
-                Layer {
-                    outputs,
-                    inputs,
-                    kernel,
-                    stride,
-                    weights,
-                    bias,
-                }
-            })
-            .collect()
-    })
+/// The network's 44 layers in order, each read as it's asked for: all of
+/// them take 21 MB as f32s, which only the GPU needs to keep.
+pub fn layers() -> impl Iterator<Item = Layer> {
+    let mut at = 0;
+    shapes()
+        .into_iter()
+        .map(move |(outputs, inputs, kernel, stride)| {
+            let count = outputs * inputs * kernel * kernel;
+            let weights = WEIGHTS[at..at + count * 2]
+                .chunks_exact(2)
+                .map(|bytes| half(u16::from_le_bytes([bytes[0], bytes[1]])))
+                .collect();
+            at += count * 2;
+            let bias = WEIGHTS[at..at + outputs * 4]
+                .chunks_exact(4)
+                .map(|bytes| f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+                .collect();
+            at += outputs * 4;
+            Layer {
+                outputs,
+                inputs,
+                kernel,
+                stride,
+                weights,
+                bias,
+            }
+        })
 }
 
 /// How much smaller than the model has it each block works for a frame of

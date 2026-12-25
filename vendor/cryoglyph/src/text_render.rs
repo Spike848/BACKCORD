@@ -2,8 +2,7 @@ use crate::{
     ColorMode, FontSystem, GlyphDetails, GlyphToRender, GpuCacheStatus, PrepareError, RenderError,
     SwashCache, SwashContent, TextArea, TextAtlas, Viewport,
 };
-use std::{num::NonZeroU64, slice};
-use wgpu::util::StagingBelt;
+use std::slice;
 use wgpu::{
     Buffer, BufferDescriptor, BufferUsages, COPY_BUFFER_ALIGNMENT, CommandEncoder,
     DepthStencilState, Device, Extent3d, MultisampleState, Origin3d, Queue, RenderPass,
@@ -12,11 +11,9 @@ use wgpu::{
 
 /// A text renderer that uses cached glyphs to render text into an existing render pass.
 pub struct TextRenderer {
-    staging_belt: StagingBelt,
     vertex_buffer: Buffer,
     vertex_buffer_size: u64,
     pipeline: RenderPipeline,
-    glyph_vertices: Vec<GlyphToRender>,
     glyphs_to_render: u32,
 }
 
@@ -39,16 +36,18 @@ impl TextRenderer {
         let pipeline = atlas.get_or_create_pipeline(device, multisample, depth_stencil);
 
         Self {
-            staging_belt: StagingBelt::new(vertex_buffer_size),
             vertex_buffer,
             vertex_buffer_size,
             pipeline,
-            glyph_vertices: Vec::new(),
             glyphs_to_render: 0,
         }
     }
 
     /// Prepares all of the provided text areas for rendering.
+    ///
+    /// BACKCORD port: `upload` writes the bytes it's given at the start of the
+    /// buffer. Stock, each renderer had a staging belt of its own, whose chunks
+    /// stayed for as long as it did.
     pub fn prepare_with_depth<'a>(
         &mut self,
         device: &Device,
@@ -60,9 +59,12 @@ impl TextRenderer {
         text_areas: impl IntoIterator<Item = TextArea<'a>>,
         cache: &mut SwashCache,
         mut metadata_to_depth: impl FnMut(usize) -> f32,
+        upload: impl FnOnce(&mut CommandEncoder, &Buffer, &[u8]),
     ) -> Result<(), PrepareError> {
-        self.staging_belt.recall();
-        self.glyph_vertices.clear();
+        // BACKCORD port: the renderers of an atlas write their glyphs in the
+        // same room, one after another; stock, each kept its own.
+        let mut glyph_vertices = std::mem::take(&mut atlas.vertices);
+        glyph_vertices.clear();
 
         let resolution = viewport.resolution();
 
@@ -236,7 +238,7 @@ impl TextRenderer {
 
                     let depth = metadata_to_depth(glyph.metadata);
 
-                    self.glyph_vertices.push(GlyphToRender {
+                    glyph_vertices.push(GlyphToRender {
                         pos: [across.at, down.at],
                         size: [across.length, down.length],
                         uv: [across.from, down.from],
@@ -255,14 +257,14 @@ impl TextRenderer {
             }
         }
 
-        self.glyphs_to_render = self.glyph_vertices.len() as u32;
+        self.glyphs_to_render = glyph_vertices.len() as u32;
 
-        let will_render = !self.glyph_vertices.is_empty();
-        if !will_render {
+        if glyph_vertices.is_empty() {
+            atlas.vertices = glyph_vertices;
             return Ok(());
         }
 
-        let vertices = self.glyph_vertices.as_slice();
+        let vertices = glyph_vertices.as_slice();
         let vertices_raw = unsafe {
             slice::from_raw_parts(
                 vertices as *const _ as *const u8,
@@ -271,15 +273,7 @@ impl TextRenderer {
         };
 
         if self.vertex_buffer_size >= vertices_raw.len() as u64 {
-            self.staging_belt
-                .write_buffer(
-                    encoder,
-                    &self.vertex_buffer,
-                    0,
-                    NonZeroU64::new(vertices_raw.len() as u64).expect("Non-empty vertices"),
-                    device,
-                )
-                .copy_from_slice(vertices_raw);
+            upload(encoder, &self.vertex_buffer, vertices_raw);
         } else {
             self.vertex_buffer.destroy();
 
@@ -292,12 +286,9 @@ impl TextRenderer {
 
             self.vertex_buffer = buffer;
             self.vertex_buffer_size = buffer_size;
-
-            self.staging_belt.finish();
-            self.staging_belt = StagingBelt::new(buffer_size);
         }
 
-        self.staging_belt.finish();
+        atlas.vertices = glyph_vertices;
 
         Ok(())
     }
@@ -312,6 +303,7 @@ impl TextRenderer {
         viewport: &Viewport,
         text_areas: impl IntoIterator<Item = TextArea<'a>>,
         cache: &mut SwashCache,
+        upload: impl FnOnce(&mut CommandEncoder, &Buffer, &[u8]),
     ) -> Result<(), PrepareError> {
         self.prepare_with_depth(
             device,
@@ -323,6 +315,7 @@ impl TextRenderer {
             text_areas,
             cache,
             zero_depth,
+            upload,
         )
     }
 

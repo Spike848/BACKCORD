@@ -58,18 +58,18 @@ const INSET: f32 = 8.0;
 /// further off lets go of its own.
 const REACH: f32 = 3.0;
 
-/// The most Unicode emoji pictures kept for the session: a few screens of
-/// the grid and the rail, some 5 KB each.
+/// The most Unicode emoji pictures kept while the window is open: a few
+/// screens of the grid and the rail, some 5 KB each.
 const MADE_MOST: usize = 2000;
 
-/// Unicode emoji pictures made this session, by emoji and size.
+/// Unicode emoji pictures made for this window, by emoji and size.
 fn made() -> &'static std::sync::Mutex<HashMap<(&'static str, u32), Handle>> {
     static MADE: OnceLock<std::sync::Mutex<HashMap<(&'static str, u32), Handle>>> = OnceLock::new();
     MADE.get_or_init(Default::default)
 }
 
-/// Emoji Packs: the pictures made from the emoji font before go, as the
-/// font is another now.
+/// The pictures made go: with the window, or as Emoji Packs changes the
+/// font they were made from.
 pub fn forget_made() {
     if let Ok(mut made) = made().lock() {
         made.clear();
@@ -291,8 +291,8 @@ impl Emoji {
     }
 
     /// A Unicode emoji's picture at `size`, made once while it's in sight,
-    /// and kept for the session ([`made`]), so coming back to the tab
-    /// draws none of them again.
+    /// and kept until the window closes ([`made`]), so coming back to the
+    /// tab draws none of them again.
     fn picture(&self, key: &'static str, size: u32) -> Option<Handle> {
         self.used.borrow_mut().insert((key, size));
         if let Some(handle) = self.pictures.borrow().get(&(key, size)) {
@@ -1125,7 +1125,20 @@ impl<'a> View<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::rank;
+    use super::{made, rank};
+
+    /// They stayed for the session, in the tray too, where nobody sees them.
+    #[test]
+    fn closing_the_window_lets_go_of_the_emoji_pictures_made() {
+        // No emoji of that name or size, so no test beside this one makes it.
+        let key = ("the closed window's", 1);
+        let (mut app, _folder) = crate::tests::preview();
+        app.shell.window = Some(iced::window::Id::unique());
+        let picture = super::Handle::from_rgba(1, 1, vec![0; 4]);
+        made().lock().unwrap().insert(key, picture);
+        let _ = app.close_window();
+        assert!(!made().lock().unwrap().contains_key(&key));
+    }
 
     #[test]
     fn a_search_puts_the_closest_names_first() {

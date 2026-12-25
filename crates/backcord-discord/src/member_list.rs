@@ -279,6 +279,16 @@ impl MemberList {
         &self.readers
     }
 
+    /// Whether a member list update is this list's.
+    pub fn takes(&self, data: &Value) -> bool {
+        data["guild_id"] == self.guild.as_str() && data["id"] == self.readers.as_str()
+    }
+
+    /// Whether `user` left `guild`, its server, and their row stays.
+    pub fn lost(&self, guild: &str, user: &str) -> bool {
+        guild == self.guild && self.gone.contains(user)
+    }
+
     /// How many people can read the channel, once Discord has said.
     pub fn count(&self) -> Option<u64> {
         self.count
@@ -339,7 +349,7 @@ impl MemberList {
     /// `user` joined `guild`, maybe again: a row Discord sends for them
     /// shows. Their row itself comes with Discord's operation.
     pub fn joined(&mut self, guild: &str, user: &str) {
-        if guild == self.guild {
+        if self.lost(guild, user) {
             self.gone.remove(user);
         }
     }
@@ -353,7 +363,7 @@ impl MemberList {
     /// Returns whether this list changed. Updates to other lists, such as the
     /// one of a channel shown before, are left out.
     pub fn apply(&mut self, data: &Value, names: &mut Names) -> bool {
-        if data["guild_id"] != self.guild.as_str() || data["id"] != self.readers.as_str() {
+        if !self.takes(data) {
             return false;
         }
         let ops = data["ops"].as_array().map_or(&[][..], Vec::as_slice);

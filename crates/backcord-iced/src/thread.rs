@@ -275,17 +275,25 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             // Where it was read, before its rows wrap to another width.
             let reading = aside.reading();
             aside.from_end = viewport.absolute_offset().y;
-            aside.height = viewport.bounds().height;
+            let was = std::mem::replace(&mut aside.height, viewport.bounds().height);
+            let mut resized = (aside.height - was).abs() > 1.0;
             let width = viewport.bounds().width + 1.0;
             let mut kept = Task::none();
             if (width - aside.width).abs() > 1.0 {
+                resized = true;
                 aside.width = width;
                 aside.heights.clear();
                 let same = aside.messages.clone();
                 measure_aside(app, &same, true);
                 kept = keep_aside(app, reading);
             }
-            Task::batch([kept, aside_report(app), app.ask()])
+            // Another size may show more elsewhere too.
+            let ask = if resized {
+                app.ask()
+            } else {
+                app.ask_scrolled(crate::sync::Scrolled::Messages)
+            };
+            Task::batch([kept, aside_report(app), ask])
         }
         Event::Report => {
             if let Some(aside) = &mut app.aside {

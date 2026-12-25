@@ -300,6 +300,7 @@ impl backcord_iced::Desktop for Shell {
                 handle.hwnd.get() as _,
                 Arc::new(move || heard(Heard::System)),
             );
+            crate::window_unseen::attach(handle.hwnd.get() as _, tell.clone());
             // What changed while no window was there to hear it.
             tell(Heard::System);
         }

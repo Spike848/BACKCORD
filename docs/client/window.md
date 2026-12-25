@@ -66,9 +66,12 @@ minutes, BACKCORD starts again on the CPU instead, in Safe Mode if it was,
 and joins the voice channel again as after any restart (Rejoin Voice).
 
 Minimized for ten seconds, the window's renderer gives back its pictures'
-textures and the buffers they went through (`Event::LongMinimized`: a
-screenshot asked of a window without pixels, which the vendored renderer
-takes for that); its next frame uploads again what it shows.
+textures, the buffers they and everything else drawn went through and the
+last frame's layers (`Event::LongMinimized`: a screenshot asked of a window
+without pixels, which the vendored renderer takes for that); its next frame
+uploads again what it shows. NVIDIA's driver keeps memory let go of until
+commands come a second or two later, so a thread sends it a few that do
+nothing.
 
 Each frame the CPU renderer presents tells the compositor only what
 differs from the frame before (a scrolled list's part of the window, say),
@@ -183,7 +186,13 @@ so only the main window's sets the layout's. A size of nothing, as Windows
 gives a minimized window, marks it minimized (`Shell::minimized`): what
 only redraws it (the title bar's clock and readout, the Dynamic Island's
 tick, World Clock, Custom Icons' moving pictures) waits while it is, as in
-the tray (`App::window_shows`). In view but not in front, the readout reads
+the tray (`App::window_shows`). Open but not to be seen, on a virtual
+desktop that isn't shown, behind the lock screen or with the display off
+(`Heard::Unseen`, `src/window_unseen.rs`, on Windows), the window is
+redrawn at most once a second (`widgets::unseen` in the kit), and a
+stream's frames redraw nothing unless another window of BACKCORD's is open.
+So does what lies under a call over the whole window, while its chat isn't
+beside it. In view but not in front, the readout reads
 and redraws every 5 seconds instead of each.
 The window's size while it isn't maximized, and whether it was, are kept
 in `layout.json` (`placement`, in the desktop's own units, so the zoom

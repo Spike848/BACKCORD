@@ -313,11 +313,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             let Some(after) = after(&app.layout.prefs) else {
                 return Task::none();
             };
-            let quiet =
-                Duration::from_millis(backcord_core::clock::now_ms().saturating_sub(
-                    crate::away::LAST_USE.load(std::sync::atomic::Ordering::Relaxed),
-                ));
-            if app.lock.locked || quiet < after {
+            if app.lock.locked || quiet() < after {
                 return Task::none();
             }
             // A chat window in use locks once it's been quiet itself.
@@ -400,10 +396,24 @@ fn current(app: &mut App) -> (bool, Task<Message>) {
     (known, wait)
 }
 
-/// The timer that locks after the time without use, while it may.
+/// How long nobody has used the window.
+fn quiet() -> Duration {
+    Duration::from_millis(
+        backcord_core::clock::now_ms()
+            .saturating_sub(crate::away::LAST_USE.load(std::sync::atomic::Ordering::Relaxed)),
+    )
+}
+
+/// The timer that locks after the time without use, while it may. It tells
+/// the window only once that has passed.
 pub fn subscription(app: &App) -> Option<Subscription<Message>> {
-    (armed(&app.layout.prefs) && !app.lock.locked && after(&app.layout.prefs).is_some())
-        .then(|| iced::time::every(EVERY).map(|_| message(Event::Check)))
+    let after =
+        after(&app.layout.prefs).filter(|_| armed(&app.layout.prefs) && !app.lock.locked)?;
+    Some(
+        iced::time::every(EVERY)
+            .with(after)
+            .filter_map(|(after, _)| (quiet() >= after).then_some(message(Event::Check))),
+    )
 }
 
 /// A notification while locked: that a message or a call came, and nothing

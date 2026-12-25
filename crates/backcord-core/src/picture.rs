@@ -509,6 +509,8 @@ struct Buffers {
     spare: Vec<Box<dyn FrameBuffer>>,
     /// Buffers made, including the one being written.
     made: usize,
+    /// The frames written since the UI last took one.
+    unread: crate::frames::Unread,
 }
 
 impl Buffers {
@@ -637,12 +639,21 @@ impl Feed {
                 stamp.restart |= buffers.fresh_stamp.is_some_and(|older| older.restart);
             }
             buffers.fresh_stamp = Some(stamp);
+            buffers.unread.made(Instant::now());
         }
         frame_made();
     }
 
+    /// Whether the next frame needn't be made: the UI has taken none for a
+    /// while, so nobody sees them, as with the window minimised, and the last
+    /// is recent. False again as soon as the UI takes one.
+    pub fn unseen(&self) -> bool {
+        self.lock().unread.rests(Instant::now())
+    }
+
     /// Writes each picture it's given into this feed, at the size it shows.
-    /// Off screen, pictures go nowhere.
+    /// Off screen, pictures go nowhere, and while nobody sees them they're
+    /// made once a second ([`Self::unseen`]).
     pub fn sink(&self) -> impl FnMut(&I420<'_>) + Send + 'static {
         let mut sink = self.turning_sink();
         move |picture| sink(picture, Turn::default())
@@ -679,6 +690,9 @@ impl Feed {
         let feed = self.clone();
         let mut turned = vec![];
         move |picture, turn, colours| {
+            if feed.unseen() {
+                return;
+            }
             let quarter = turn.turns % 2 == 1;
             let (upright_width, upright_height) = turn.upright(picture.width, picture.height);
             let Some((width, height)) = feed.size_for(upright_width, upright_height) else {
@@ -711,8 +725,11 @@ impl Feed {
     }
 
     /// The next frame written was filmed as `stamp` says.
-    pub fn stamp_next(&self, stamp: Stamp) {
-        self.lock().next_stamp = Some(stamp);
+    pub fn stamp_next(&self, mut stamp: Stamp) {
+        let mut buffers = self.lock();
+        // A start over at a picture that wasn't made is this one's.
+        stamp.restart |= buffers.next_stamp.is_some_and(|unmade| unmade.restart);
+        buffers.next_stamp = Some(stamp);
     }
 
     /// Calls `show` with the newest frame, if one came since the last call.
@@ -729,6 +746,7 @@ impl Feed {
     ) -> Option<T> {
         let mut buffers = self.lock();
         let fresh = buffers.fresh.take()?;
+        buffers.unread.taken();
         let stamp = buffers.fresh_stamp.take();
         let shown = show(fresh.as_ref(), stamp);
         // The one before last can't be on screen any more.
@@ -799,6 +817,53 @@ mod tests {
         feed.show_at(None);
         assert_eq!(feed.lock().made, 0);
         assert!(feed.lock().shown.is_none());
+    }
+
+    /// A camera's pictures while the window is minimised: decoded, but not
+    /// scaled and coloured until the window takes one again.
+    #[test]
+    fn a_feed_nobody_takes_from_rests() {
+        let feed = Feed::new();
+        feed.show_at(Some((2, 2)));
+        let mut sink = feed.sink();
+        let mut film = |light: u8| {
+            sink(&I420 {
+                width: 2,
+                height: 2,
+                y: &[light; 4],
+                u: &[128],
+                v: &[128],
+                strides: [2, 1, 1],
+            });
+        };
+        film(40);
+        // None taken for over a second, the last one made just now.
+        let now = Instant::now();
+        let long_ago = now.checked_sub(std::time::Duration::from_secs(5)).unwrap();
+        let mut unread = crate::frames::Unread::default();
+        unread.made(long_ago);
+        unread.made(now);
+        feed.lock().unread = unread;
+        assert!(feed.unseen());
+        let start = Stamp {
+            filmed: now,
+            restart: true,
+        };
+        feed.stamp_next(start);
+        film(200);
+        feed.stamp_next(Stamp {
+            restart: false,
+            ..start
+        });
+        let dark = feed.take(first).expect("the one made before");
+        assert!(dark < 100, "{dark}");
+        assert!(!feed.unseen(), "taken: they're made again");
+        film(200);
+        let (light, stamp) = feed
+            .take_stamped(|buffer, stamp| (first(buffer), stamp.unwrap()))
+            .unwrap();
+        assert!(light > 150, "{light}");
+        assert!(stamp.restart, "the start over it missed is told");
     }
 
     #[test]

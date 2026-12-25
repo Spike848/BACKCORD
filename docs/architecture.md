@@ -44,6 +44,9 @@ channels. The service publishes an `Arc<Snapshot>` on a watch channel;
 at most one goes each 16 ms, or each 250 ms while the window is minimized or
 in the tray and only a server's unread marks or member counts changed
 (`Publisher::counted`): notifications, calls, DMs and all else keep their pace.
+A passive update, which servers not on screen send every so often, goes out
+only when the snapshot shows something new (`Publisher::perhaps`,
+`Snapshot::same`).
 `crates/backcord-core/src/discord_text.rs` receives it and passes it on as
 `Event::Discord`, which `show_snapshot` in `application/discord_account.rs`
 applies. `discord.rs` turns a snapshot into rooms and servers, making again
@@ -123,7 +126,7 @@ distant decoded handles. A report goes out at once after a quiet spell and at mo
 while the view moves; reports reject old rooms,
 and refresh when temporary message ids become server event ids even if the
 row count stays the same. Discord's recent channels share an LRU cache
-of decoded preview pixels, 8 MiB and up to 48 MiB on sharper displays; closing a channel clears its own preview handles
+of decoded previews (their pixels, and a GIF's file where it isn't on the disk), 8 MiB and up to 48 MiB on sharper displays; closing a channel clears its own preview handles
 and the remembered application's handles. Active rows can hold additional
 images outside the cache budget.
 
@@ -145,7 +148,7 @@ the one showing, the picture nearest running out first; a pass of 1 MiB or less
 (6 MiB in the Shop) is kept as drawn and replayed without decoding, within a
 bound for all of them (`Room` in `pictures.rs`). A larger one that loops is kept as
 what changes from frame to frame (`pictures/tape.rs`), 4 MiB each and 48 MiB in all
-at most, and past that decodes each pass. A player no view shows any more rests at its
+at most, and holds only a tenth of a second ready, three frames at the least; past that it decodes each pass. A player no view shows any more rests at its
 frame for 30 seconds, 32 MiB in all, and goes on from there when it shows again. One
 view copies about 32,000 pixels of small pictures itself (`VIEW_FIT_PIXELS`);
 the rest show from their own pixels until the fitter's thread has made their copies. Frames are made at the

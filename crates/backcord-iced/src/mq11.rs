@@ -240,12 +240,32 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
         subscriptions
             .push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Mq11(Event::Tick)));
     }
-    if ceiling_mb(prefs).is_some() && !crate::chatwin::is_child() {
-        subscriptions.push(
-            iced::time::every(Duration::from_secs(5)).map(|_| Message::Mq11(Event::MemoryCheck)),
-        );
+    if let Some(ceiling) = ceiling_mb(prefs).filter(|_| !crate::chatwin::is_child()) {
+        let checks = iced::time::every(Duration::from_secs(5));
+        subscriptions.push(if app.win.settings.is_open() {
+            // Its dialog shows the memory as it is now.
+            checks.map(|_| Message::Mq11(Event::MemoryCheck))
+        } else {
+            checks.with(ceiling).filter_map(|(ceiling, _)| {
+                /// The peak and the ceiling the window last heard of.
+                static TOLD: std::sync::Mutex<Option<(u64, u64)>> = std::sync::Mutex::new(None);
+                let reading = mq11_memory::read()?;
+                let now = mq11_memory::megabytes(reading.now);
+                let peak = mq11_memory::megabytes(reading.peak);
+                let mut told = TOLD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                memory_news(now, peak, ceiling, &mut told)
+                    .then_some(Message::Mq11(Event::MemoryCheck))
+            })
+        });
     }
     subscriptions
+}
+
+/// Whether Memory Ceiling's check has something to do: memory over the
+/// ceiling to hand back, or a peak or a ceiling other than those `told`,
+/// which it then is. Otherwise the window isn't built again for it.
+fn memory_news(now: u64, peak: u64, ceiling: u64, told: &mut Option<(u64, u64)>) -> bool {
+    told.replace((peak, ceiling)) != Some((peak, ceiling)) || now > ceiling
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
@@ -367,4 +387,21 @@ pub fn take_start_action(app: &mut App) -> Task<Message> {
 /// `--repair`: puts `layout.json`'s checked copy back in `root`.
 pub fn repair(root: &Path) -> Result<(), String> {
     mq11_integrity::repair(root, LAYOUT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::memory_news;
+
+    #[test]
+    fn memory_under_its_ceiling_wakes_the_window_only_for_a_new_peak() {
+        let mut told = None;
+        assert!(memory_news(200, 300, 500, &mut told), "the first");
+        assert!(!memory_news(250, 300, 500, &mut told));
+        assert!(memory_news(310, 310, 500, &mut told), "a new peak");
+        assert!(!memory_news(200, 310, 500, &mut told));
+        assert!(memory_news(200, 310, 250, &mut told), "another ceiling");
+        assert!(memory_news(260, 310, 250, &mut told));
+        assert!(memory_news(260, 310, 250, &mut told), "still over it");
+    }
 }

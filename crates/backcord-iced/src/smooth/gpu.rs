@@ -54,10 +54,10 @@ const PARAMS_STRIDE: u64 = 256;
 const PARAMS_BYTES: u64 = 80;
 
 /// The weights, as f32s: about 21 MB.
-fn weight_bytes() -> u64 {
-    rife::model()
-        .iter()
-        .map(|layer| packed_len(layer) as u64 * 16)
+pub(crate) fn weight_bytes() -> u64 {
+    rife::shapes()
+        .into_iter()
+        .map(|(outputs, inputs, kernel, _)| packed_len(outputs, inputs, kernel) as u64 * 16)
         .sum()
 }
 
@@ -82,12 +82,12 @@ fn compilation() -> wgpu::PipelineCompilationOptions<'static> {
 }
 
 /// A layer's vectors as the shader reads them, its bias after.
-fn packed_len(layer: &Layer) -> usize {
-    let groups_in = layer.inputs.div_ceil(4);
-    if layer.transposed() {
+fn packed_len(outputs: usize, inputs: usize, kernel: usize) -> usize {
+    let groups_in = inputs.div_ceil(4);
+    if kernel == 4 {
         groups_in * 16 * 6 * 4 + 6
     } else {
-        layer.outputs / 8 * groups_in * 9 * 8 + layer.outputs / 4
+        outputs / 8 * groups_in * 9 * 8 + outputs / 4
     }
 }
 
@@ -98,7 +98,8 @@ fn packed_len(layer: &Layer) -> usize {
 /// weigh nothing.
 pub fn pack(layer: &Layer) -> Vec<f32> {
     let groups_in = layer.inputs.div_ceil(4);
-    let mut out = Vec::with_capacity(packed_len(layer) * 4);
+    let length = packed_len(layer.outputs, layer.inputs, layer.kernel) * 4;
+    let mut out = Vec::with_capacity(length);
     let weight = |output: usize, input: usize, y: usize, x: usize| {
         if input < layer.inputs {
             layer.weight(output, input, y, x)
@@ -145,7 +146,7 @@ pub fn pack(layer: &Layer) -> Vec<f32> {
     }
     out.extend_from_slice(&layer.bias);
     // The bias's last vector filled out.
-    out.resize(packed_len(layer) * 4, 0.0);
+    out.resize(length, 0.0);
     out
 }
 
@@ -248,25 +249,26 @@ impl Passes {
                 cache: None,
             })
         };
-        let mut floats = Vec::new();
-        let mut offsets = Vec::new();
-        for layer in rife::model() {
-            let start = floats.len() / 4;
-            floats.extend(pack(layer));
-            let bias = floats.len() / 4 - layer.outputs.div_ceil(4);
-            offsets.push((start as u32, bias as u32));
-        }
         let weights = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("ai smoothness weights"),
-            size: floats.len() as u64 * 4,
+            size: weight_bytes(),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let bytes: Vec<u8> = floats
-            .iter()
-            .flat_map(|value| value.to_le_bytes())
-            .collect();
-        queue.write_buffer(&weights, 0, &bytes);
+        // A layer at a time, so the whole network is never held here too.
+        let mut offsets = Vec::new();
+        let mut start = 0;
+        for layer in rife::layers() {
+            let floats = pack(&layer);
+            let bytes: Vec<u8> = floats
+                .iter()
+                .flat_map(|value| value.to_le_bytes())
+                .collect();
+            queue.write_buffer(&weights, start as u64 * 16, &bytes);
+            let end = start + floats.len() / 4;
+            offsets.push((start as u32, (end - layer.outputs.div_ceil(4)) as u32));
+            start = end;
+        }
         Self {
             conv_s1: pipeline("conv_s1"),
             conv_s2: pipeline("conv_s2"),

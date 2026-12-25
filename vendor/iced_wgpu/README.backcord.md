@@ -39,7 +39,14 @@ Changes, marked `BACKCORD port` in the source:
   isn't WARP is there, and keeps it for the next window.
 - `src/window/compositor.rs` `screenshot`, `src/lib.rs` `Renderer::release`:
   a screenshot of a window without pixels, a minimized one, gives back its
-  renderer's pictures and staging belt, and comes back empty.
+  renderer's pictures, layers, buffers and staging belt, and comes back
+  empty. `give_back` then sends the card commands that do nothing, once a
+  second for four seconds: NVIDIA's driver keeps what was let go of, in the
+  process's memory too, until some come.
+- `src/window/compositor.rs` `MEMORY_BLOCK`: the card's memory is asked for
+  4 MiB at a time, not 8, so less of it waits half empty. Measured on NVIDIA's
+  driver, each byte of the card's a process holds is also a byte of its own
+  private memory.
 - `src/image/frames.rs` (new), `src/image/cache.rs`, `src/image/raster.rs`
   `trim`, `src/image/atlas.rs` `exactly` and `clear`: a picture of 640 by
   360 or more, or larger than an atlas layer, has a texture of its exact
@@ -61,13 +68,20 @@ Changes, marked `BACKCORD port` in the source:
   `poll`, which holds the locks a frame needs to be submitted and shown
   (`fence` and `snatchable_lock` in wgpu-core 27), so the window stood
   still meanwhile.
-- `src/buffer.rs` `Kept`, `src/quad.rs`, `src/quad/solid.rs`,
-  `src/quad/gradient.rs`, `src/image/mod.rs`: a layer's quads, pictures and
-  uniforms are written to the GPU only when they differ from what its
-  buffers hold, or after an error of the device's. Stock wrote every
-  layer's each frame. A layer starts with room for 500 quads, and none for
-  gradients until it has one, rather than 768 KiB made and cleared for 2,000
-  of each.
+- `src/buffer.rs` `Gathered`, `Kept`, `src/quad.rs`, `src/image/mod.rs`: the
+  quads of every layer are in one buffer, their gradients in another and the
+  pictures' places in a third, and all layers read the same uniforms. Only
+  what differs from the last frame is written, or all of it after an error of
+  the device's. Stock had buffers of its own for each layer, at least 64 KiB
+  each on Direct3D 12, and wrote them all each frame.
+- `src/layer.rs` `draws_nothing`: a quad with no colour, border or shadow to
+  see, a button's at rest, isn't drawn. Stock blended each of its pixels with
+  nothing.
+- `src/image/raster.rs` `SWEEP`: pictures drawn no more are looked for every
+  two seconds too. Stock looked only once a new one had come, and kept a
+  closed picture's texture until two more did.
+- `src/text.rs` `prepare`: glyphs go through the frame's staging belt, not one
+  for each group of text (`vendor/cryoglyph`, change 4).
 - `src/window/compositor.rs` `FRAMES_AHEAD`: two frames may wait to be
   shown, not one, so one that takes more than a refresh, processor and card
   together, isn't missed on the screen. It costs a third buffer of the
@@ -101,9 +115,10 @@ Changes, marked `BACKCORD port` in the source:
   when the window's surface takes that card; the pipelines are made again
   if its format or antialiasing differ, and all of it if the card does. With
   no such adapter, an instance of every backend is made, as stock does.
-- `src/engine.rs` `Engine::new`: the quads', triangles' and pictures'
-  pipelines are made at once, on three threads, as compiling their shaders
-  is most of the work and the window waits for all of them.
+- `src/engine.rs` `Engine::new`: the quads' and pictures' pipelines are made
+  at once, on two threads, as compiling their shaders is most of the work and
+  the window waits for both. The meshes' are made with the first mesh drawn
+  (`Engine::triangles`): BACKCORD draws none.
 - `src/memory.rs` (new), `src/window/compositor.rs` `present`: what the
   renderer's buffers and textures take on the GPU, by name (`gpu_memory`),
   read in the next frame when the app asks.

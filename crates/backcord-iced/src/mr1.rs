@@ -227,11 +227,25 @@ pub fn subscriptions(app: &App) -> Vec<Subscription<Message>> {
         );
     }
     if is_account_window() {
-        subscriptions.push(
-            iced::time::every(Duration::from_secs(2)).map(|_| Message::Mr1(Event::JoinCheck)),
-        );
+        subscriptions.push(join_checks(
+            app.mr1.join.is_some(),
+            app.client.root().join(JOIN_FILE),
+        ));
     }
     subscriptions
+}
+
+/// Double Call's look for a voice channel handed over in `file`, off the
+/// window's thread: the window hears of it only once one is there, or while
+/// it's `joining` one.
+pub(crate) fn join_checks(joining: bool, file: std::path::PathBuf) -> Subscription<Message> {
+    let looks = iced::time::every(Duration::from_secs(2));
+    if joining {
+        return looks.map(|_| Message::Mr1(Event::JoinCheck));
+    }
+    looks
+        .with(file)
+        .filter_map(|(file, _)| file.exists().then_some(Message::Mr1(Event::JoinCheck)))
 }
 
 /// Whether this BACKCORD is an account's window of its own.

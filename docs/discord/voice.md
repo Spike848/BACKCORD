@@ -121,7 +121,10 @@ goes back to version 0, for someone whose app has no DAVE, unencrypted frames
 of others pass for up to 120 s before the switch, and for 10 s after the way
 back up. The call warns (`call_stats.rs`'s `Alarm`) when its encryption
 stopped after it had been on, and when for 5 s its group is being made again,
-while nothing is sent, or has someone in it the call doesn't show.
+while nothing is sent, or has someone in it the call doesn't show. openmls
+works the group's keys out on at most four threads (`dave::few_threads`), started
+with the first encrypted call; left alone it starts one for each of the
+processor's, 32 on a large one, which stay.
 
 BACKCORD's current audio path runs inside LiveKit's libwebrtc. Discord voice
 needs its own Opus encoding and decoding plus the same audio processing.
@@ -1430,6 +1433,12 @@ buffer dropped as too old (more than 250 ms waiting); `late_p99_us` and
 most datagrams a tick read before playing and the longest that took;
 `speakers`, and the frames they `skipped` (to cut delay) and `concealed`;
 and `dave_dropped`, audio packets DAVE dropped.
+
+The call's details list what that thread's time goes to over about the last
+ten seconds: `20 ms audio tick` how late ticks came, `audio tick` the whole of
+each, and within it `decode voices` (Opus), `mix voices` (each voice's effects,
+the noise reduction by far the heaviest, room mode and the mix) and `encode
+microphone` (widening and Opus); `receive packet` is each datagram, decrypted.
 
 ## Fake Mute and Fake Deafen
 

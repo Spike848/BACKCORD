@@ -2,10 +2,17 @@
 //! or a video chosen as the window's background or the DM home's icon. Its
 //! pictures are decoded once, in order, and kept small (packed, or whole
 //! when they're an icon's), as a video can't be decoded backwards; one is
-//! then read from any place at once. It slows to a stop at either end and
-//! sets off the other way, so the loop has no jump.
+//! then read from any place at once. The first few stay in memory and the
+//! rest go to a file of its own ([`Shelf`]), or 12 seconds would take tens
+//! of megabytes for as long as BACKCORD runs. It slows to a stop at either
+//! end and sets off the other way, so the loop has no jump.
 
-use std::path::Path;
+use std::{
+    fs::File,
+    io::{Read as _, Seek as _, SeekFrom, Write as _},
+    path::Path,
+    sync::{Mutex, PoisonError},
+};
 
 /// The most of it kept, in ms, and how many pictures a second.
 const MOST_MS: u32 = 12_000;
@@ -17,16 +24,94 @@ const QUALITY: u8 = 88;
 /// How long it takes to stop at an end, and to set off again, at the most.
 const TURN_MS: f32 = 700.0;
 
-enum Kept {
-    Whole(Vec<u8>),
-    /// As a JPEG, or a PNG for one with see-through parts.
-    Packed(Vec<u8>),
+/// The bytes of its pictures kept in memory: all of a short, small one.
+const IN_MEMORY: usize = 2 * 1024 * 1024;
+/// The most of them in memory where no file can be made: it plays as far as
+/// they go.
+const WITHOUT_FILE: usize = 64 * 1024 * 1024;
+
+/// Pictures' bytes, one after another.
+#[derive(Default)]
+struct Shelf {
+    kept: Vec<Place>,
+    /// Those in memory take this much.
+    memory: usize,
+    /// The system's temporary folder has it, and it goes as this drops, or
+    /// with the process.
+    file: Option<Mutex<File>>,
+    end: u64,
+    /// No file could be made, or it took no more.
+    full: bool,
+}
+
+enum Place {
+    Memory(Box<[u8]>),
+    File { at: u64, length: usize },
+}
+
+impl Shelf {
+    /// Keeps `bytes` after the others; whether there was room.
+    fn keep(&mut self, bytes: Vec<u8>) -> bool {
+        if self.memory + bytes.len() > IN_MEMORY {
+            if !self.full {
+                match self.write(&bytes) {
+                    Ok(place) => {
+                        self.kept.push(place);
+                        return true;
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "a moving background stays in memory");
+                        self.full = true;
+                    }
+                }
+            }
+            if self.memory + bytes.len() > WITHOUT_FILE {
+                return false;
+            }
+        }
+        self.memory += bytes.len();
+        self.kept.push(Place::Memory(bytes.into_boxed_slice()));
+        true
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<Place> {
+        let file = match &mut self.file {
+            Some(file) => file,
+            none => none.insert(Mutex::new(tempfile::tempfile()?)),
+        };
+        let file = file.get_mut().unwrap_or_else(PoisonError::into_inner);
+        // Past one cut short, too.
+        file.seek(SeekFrom::Start(self.end))?;
+        file.write_all(bytes)?;
+        let at = self.end;
+        self.end += bytes.len() as u64;
+        Ok(Place::File {
+            at,
+            length: bytes.len(),
+        })
+    }
+
+    fn read(&self, index: usize) -> Option<std::borrow::Cow<'_, [u8]>> {
+        match self.kept.get(index)? {
+            Place::Memory(bytes) => Some((&**bytes).into()),
+            Place::File { at, length } => {
+                let mut file = self.file.as_ref()?.lock().ok()?;
+                file.seek(SeekFrom::Start(*at)).ok()?;
+                let mut bytes = vec![0; *length];
+                file.read_exact(&mut bytes).ok()?;
+                Some(bytes.into())
+            }
+        }
+    }
 }
 
 pub struct Boomerang {
     pub width: u32,
     pub height: u32,
-    frames: Vec<Kept>,
+    /// Its pictures: as RGBA when they're `whole`, else each as a JPEG, or
+    /// a PNG for one with see-through parts.
+    frames: Shelf,
+    whole: bool,
     /// When each one's over, in ms from the first's start.
     ends: Vec<u32>,
 }
@@ -48,7 +133,8 @@ impl Boomerang {
         let mut made = Self {
             width,
             height,
-            frames: Vec::new(),
+            frames: Shelf::default(),
+            whole: width * height <= WHOLE,
             ends: Vec::new(),
         };
         let mut end = 0;
@@ -57,26 +143,29 @@ impl Boomerang {
                 continue;
             };
             each(&mut rgba, width, height);
-            made.frames.push(if width * height <= WHOLE {
-                Kept::Whole(rgba)
+            let bytes = if made.whole {
+                rgba
             } else {
-                Kept::Packed(packed(&rgba, width, height)?)
-            });
+                packed(&rgba, width, height)?
+            };
+            if !made.frames.keep(bytes) {
+                break;
+            }
             end += delay.clamp(1, 1000);
             made.ends.push(end);
             if end >= MOST_MS {
                 break;
             }
         }
-        (made.frames.len() > 1).then_some(made)
+        (made.len() > 1).then_some(made)
     }
 
     pub fn len(&self) -> usize {
-        self.frames.len()
+        self.frames.kept.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.frames.is_empty()
+        self.frames.kept.is_empty()
     }
 
     /// The picture showing `ms` after it began to play.
@@ -84,18 +173,17 @@ impl Boomerang {
         let length = self.ends.last().copied().unwrap_or(1).max(1);
         let place = place(ms, length as f32) as u32;
         let index = self.ends.partition_point(|end| *end <= place);
-        index.min(self.frames.len().saturating_sub(1))
+        index.min(self.len().saturating_sub(1))
     }
 
     /// The picture at `index`, as RGBA.
     pub fn frame(&self, index: usize) -> Option<Vec<u8>> {
-        match self.frames.get(index)? {
-            Kept::Whole(rgba) => Some(rgba.clone()),
-            Kept::Packed(data) => {
-                let picture = image::load_from_memory(data).ok()?;
-                Some(picture.into_rgba8().into_raw())
-            }
+        let bytes = self.frames.read(index)?;
+        if self.whole {
+            return Some(bytes.into_owned());
         }
+        let picture = image::load_from_memory(&bytes).ok()?;
+        Some(picture.into_rgba8().into_raw())
     }
 }
 
@@ -162,6 +250,35 @@ mod tests {
         assert!((place(2100, length) - place(2000, length) - 100.0).abs() < 0.1);
         // One shorter than two turns still gets to its end.
         assert!((place(150, 100.0) - 100.0).abs() < 0.01);
+    }
+
+    /// However long it is, only the first few of its pictures stay in
+    /// memory, and each reads back as it was, in any order.
+    #[test]
+    fn a_long_ones_pictures_go_to_a_file() {
+        let mut shelf = Shelf::default();
+        let picture = |index: usize| vec![index as u8; IN_MEMORY / 4 + index];
+        for index in 0..20 {
+            assert!(shelf.keep(picture(index)));
+        }
+        assert!(shelf.memory <= IN_MEMORY, "{} in memory", shelf.memory);
+        for index in (0..20).rev().chain([7, 0, 19]) {
+            assert!(shelf.read(index).expect("kept")[..] == picture(index)[..]);
+        }
+        assert!(shelf.read(20).is_none());
+    }
+
+    #[test]
+    fn with_no_file_it_stays_in_memory_up_to_its_most() {
+        let mut shelf = Shelf {
+            full: true,
+            ..Shelf::default()
+        };
+        let mut kept = 0;
+        while shelf.keep(vec![0; WITHOUT_FILE / 8]) {
+            kept += 1;
+        }
+        assert_eq!((kept, shelf.memory), (8, WITHOUT_FILE));
     }
 
     #[test]

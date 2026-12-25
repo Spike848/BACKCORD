@@ -79,12 +79,25 @@ impl Timer {
             Due::Nothing
         }
     }
+
+    /// Whether a look at now, in the call room if any, would do anything.
+    fn wants(&self, room: Option<&str>, now: Instant) -> bool {
+        if self.room.as_deref() != room {
+            return true;
+        }
+        self.ends.is_some_and(|ends| {
+            let left = ends.saturating_duration_since(now);
+            left.is_zero() || (left <= WARNS && !self.warned)
+        })
+    }
 }
 
 static TIMER: Mutex<Timer> = Mutex::new(Timer::new());
 /// Input Mode per Channel's rule for the call: 0 none, 1 voice activity,
 /// 2 push to talk.
 static MODE: AtomicU8 = AtomicU8::new(0);
+/// The MODE the keybinds were last watched for.
+static WATCHED: AtomicU8 = AtomicU8::new(0);
 /// Something above is under way, so the clock ticks once more to end it.
 static BUSY: AtomicBool = AtomicBool::new(false);
 
@@ -182,14 +195,41 @@ pub fn synced(app: &App) {
 }
 
 /// Their clock, while a call is on and one of them is, or one has
-/// something to end.
+/// something to end. A look that finds nothing to do sends no message, which
+/// would build the window again twice a second; with Settings open each
+/// does, for the time left it shows.
 pub fn subscription(app: &App) -> Option<Subscription<Message>> {
     let prefs = &app.layout.prefs;
     let on = [Mp4::SleepTimer, Mp4::InputModePerChannel]
         .into_iter()
         .any(|mp4| page::is_on(prefs, mp4));
     let needed = (on && app.client.state().voice.active()) || BUSY.load(Ordering::Relaxed);
-    needed.then(|| iced::time::every(EVERY).map(|_| Message::Mp4Voice(Event::Tick)))
+    needed.then(|| {
+        let looks = iced::time::every(EVERY);
+        if app.win.settings.is_open() {
+            return looks.map(|_| Message::Mp4Voice(Event::Tick));
+        }
+        looks
+            .with(timed_room(app))
+            .filter_map(|(room, _)| due(room.as_deref()).then_some(Message::Mp4Voice(Event::Tick)))
+    })
+}
+
+/// The call Call Sleep Timer runs for, if it's on.
+fn timed_room(app: &App) -> Option<String> {
+    let voice = &app.client.state().voice;
+    let timed = voice.active() && page::is_on(&app.layout.prefs, Mp4::SleepTimer);
+    voice.room.clone().filter(|_| timed)
+}
+
+/// Whether a tick has something to do, in the timed call room if any.
+fn due(room: Option<&str>) -> bool {
+    let mode = MODE.load(Ordering::Relaxed);
+    let timer = lock(&TIMER);
+    timer.wants(room, Instant::now())
+        || mode != WATCHED.load(Ordering::Relaxed)
+        // Over: the clock stops.
+        || (mode == 0 && timer.room.is_none() && BUSY.load(Ordering::Relaxed))
 }
 
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
@@ -201,19 +241,18 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
 fn tick(app: &mut App) -> Task<Message> {
     let now = Instant::now();
     let prefs = &app.layout.prefs;
-    let voice = &app.client.state().voice;
-    let active = voice.active();
-    let room = voice.room.as_deref().filter(|_| active);
+    let room = timed_room(app);
 
     let due = {
         let mut timer = lock(&TIMER);
-        let timed = room.filter(|_| page::is_on(prefs, Mp4::SleepTimer));
         let lasts = Duration::from_secs(page::sleep_minutes(prefs) * 60);
-        timer.step(timed, lasts, now)
+        timer.step(room.as_deref(), lasts, now)
     };
 
     let busy = lock(&TIMER).room.is_some();
-    BUSY.store(busy || MODE.load(Ordering::Relaxed) != 0, Ordering::Relaxed);
+    let mode = MODE.load(Ordering::Relaxed);
+    BUSY.store(busy || mode != 0, Ordering::Relaxed);
+    WATCHED.store(mode, Ordering::Relaxed);
 
     let mut tasks = vec![crate::keybinds::watch_keybinds(app)];
     match due {
@@ -261,5 +300,27 @@ mod tests {
         // Moving to another channel starts it again too.
         assert_eq!(timer.step(Some("c"), lasts, at(18 * 60)), Due::Nothing);
         assert_eq!(timer.ends, Some(at(18 * 60) + lasts));
+    }
+
+    #[test]
+    fn a_look_that_does_nothing_sends_no_tick() {
+        let mut timer = Timer::new();
+        let start = Instant::now();
+        let lasts = Duration::from_secs(15 * 60);
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        assert!(!timer.wants(None, at(0)), "no call");
+        assert!(timer.wants(Some("a"), at(0)), "a call to time");
+        timer.step(Some("a"), lasts, at(0));
+        for seconds in [1, 60, 14 * 60 - 1] {
+            assert!(!timer.wants(Some("a"), at(seconds)), "{seconds} s in");
+        }
+        assert!(timer.wants(Some("a"), at(14 * 60)), "to warn");
+        assert_eq!(timer.step(Some("a"), lasts, at(14 * 60)), Due::Warn);
+        assert!(!timer.wants(Some("a"), at(14 * 60 + 1)));
+        assert!(timer.wants(Some("a"), at(15 * 60)), "to leave");
+        assert_eq!(timer.step(Some("a"), lasts, at(15 * 60)), Due::Leave);
+        assert!(!timer.wants(Some("a"), at(16 * 60)));
+        assert!(timer.wants(Some("b"), at(16 * 60)), "another call");
+        assert!(timer.wants(None, at(16 * 60)), "out of it");
     }
 }

@@ -29,6 +29,10 @@ pub const DEFAULT_FILE_BUDGET_MB: u64 = 250;
 pub const LARGEST_FILE: u64 = 50 * 1024 * 1024;
 /// How long changes rest before the log is written: one write for a burst.
 const SAVE_AFTER: Duration = Duration::from_secs(2);
+/// How many entries are written apart from the log before it's written
+/// whole again: a busy account logs one every few seconds, and a full log is
+/// megabytes.
+const LATEST: usize = 250;
 
 /// What became of a message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,33 +179,89 @@ pub fn ids(text: &str) -> Vec<String> {
 #[derive(Debug, Default)]
 pub struct Log {
     pub entries: Vec<Entry>,
+    /// How many of them, from the oldest, the whole log on disk has.
+    kept: usize,
+    /// One of those changed or went, or the whole log on disk isn't this one.
+    rewrite: bool,
+}
+
+/// What a write puts on disk.
+#[derive(Debug, PartialEq, Eq)]
+enum Part {
+    Whole(Vec<Entry>),
+    /// Those the whole log on disk hasn't.
+    Latest(Vec<Entry>),
 }
 
 impl Log {
+    /// The log as it was on disk: the whole one, and the entries written
+    /// apart since. One in both, after a crash between the two, counts once.
+    fn read(whole: Vec<Entry>, latest: Vec<Entry>) -> Self {
+        let mut log = Self {
+            kept: whole.len(),
+            entries: whole,
+            rewrite: false,
+        };
+        for entry in latest {
+            log.put(entry);
+        }
+        log
+    }
+
+    /// What's to be written now: only the newest entries, unless there are
+    /// more than [`LATEST`] or the others changed. A whole log counts as
+    /// written from here on.
+    fn part(&mut self) -> Part {
+        let latest = self.entries.get(self.kept..).unwrap_or_default();
+        if !self.rewrite && latest.len() <= LATEST {
+            return Part::Latest(latest.to_vec());
+        }
+        self.kept = self.entries.len();
+        self.rewrite = false;
+        Part::Whole(self.entries.clone())
+    }
+
     /// Adds an entry; the oldest past [`MOST`] go.
     pub fn add(&mut self, entry: Entry) {
         self.entries.push(entry);
         let over = self.entries.len().saturating_sub(MOST);
         self.entries.drain(..over);
+        self.kept = self.kept.saturating_sub(over);
+    }
+
+    /// Adds an entry in place of the same one there.
+    fn put(&mut self, entry: Entry) {
+        self.remove(&entry.id, entry.at);
+        self.add(entry);
     }
 
     /// Notes that the file at `index` of the entry for message `id` at
     /// `at` was kept as `name`.
     pub fn saved(&mut self, id: &str, at: u64, index: usize, name: String) -> bool {
-        let file = self
+        let place = self
             .entries
-            .iter_mut()
-            .rev()
-            .find(|entry| entry.id == id && entry.at == at)
-            .and_then(|entry| entry.files.get_mut(index));
-        file.map(|file| file.saved = Some(name)).is_some()
+            .iter()
+            .rposition(|entry| entry.id == id && entry.at == at);
+        let Some(place) = place else {
+            return false;
+        };
+        let Some(file) = self.entries[place].files.get_mut(index) else {
+            return false;
+        };
+        file.saved = Some(name);
+        self.rewrite |= place < self.kept;
+        true
     }
 
     /// Takes out the entry for message `id` at `at`.
     pub fn remove(&mut self, id: &str, at: u64) -> bool {
+        let is_it = |entry: &Entry| entry.id == id && entry.at == at;
         let before = self.entries.len();
-        self.entries
-            .retain(|entry| !(entry.id == id && entry.at == at));
+        let kept = self.entries.iter().take(self.kept);
+        let kept = kept.filter(|entry| is_it(entry)).count();
+        self.entries.retain(|entry| !is_it(entry));
+        self.kept -= kept;
+        self.rewrite |= kept > 0;
         self.entries.len() != before
     }
 
@@ -220,10 +280,13 @@ impl Log {
     /// Forgets the files kept but for those `left`; whether any went.
     pub fn retain_files(&mut self, left: &HashSet<String>) -> bool {
         let mut gone = false;
-        for file in self.entries.iter_mut().flat_map(|entry| &mut entry.files) {
-            if file.saved.as_ref().is_some_and(|name| !left.contains(name)) {
-                file.saved = None;
-                gone = true;
+        for (place, entry) in self.entries.iter_mut().enumerate() {
+            for file in &mut entry.files {
+                if file.saved.as_ref().is_some_and(|name| !left.contains(name)) {
+                    file.saved = None;
+                    gone = true;
+                    self.rewrite |= place < self.kept;
+                }
             }
         }
         gone
@@ -251,6 +314,8 @@ impl Store {
 static STORE: Mutex<Store> = Mutex::new(Store {
     log: Log {
         entries: Vec::new(),
+        kept: 0,
+        rewrite: false,
     },
     owner: None,
     session: 0,
@@ -305,6 +370,7 @@ pub fn set_settings(settings: Settings) {
         if earlier.keep && !settings.keep {
             cache::keep_message_log(None::<&()>);
         } else if settings.keep && !earlier.keep {
+            store().log.rewrite = true;
             write();
         }
         if (earlier.files, earlier.file_budget) != (settings.files, settings.file_budget) {
@@ -357,14 +423,19 @@ pub fn load(me: &str) {
         let mut store = store();
         if store.owner.as_deref() == Some(me) && store.whole {
             store.session = session;
+            // Logged out of in between, its files went.
+            store.log.rewrite = true;
             return;
         }
     }
-    let kept: Vec<Entry> = if with_settings(|settings| settings.keep) {
-        cache::message_log().unwrap_or_default()
+    let kept = if with_settings(|settings| settings.keep) {
+        Log::read(
+            cache::message_log().unwrap_or_default(),
+            cache::message_log_latest().unwrap_or_default(),
+        )
     } else {
         cache::keep_message_log(None::<&()>);
-        vec![]
+        Log::default()
     };
     let whole = cache::message_log_whole();
     {
@@ -373,12 +444,11 @@ pub fn load(me: &str) {
         if ours && store.session == session {
             return;
         }
-        let caught = std::mem::replace(&mut store.log.entries, kept);
+        let caught = std::mem::replace(&mut store.log, kept);
         if store.owner.is_none() || ours {
-            for entry in caught {
+            for entry in caught.entries {
                 // One here is newer than the same as it was kept.
-                store.log.remove(&entry.id, entry.at);
-                store.log.add(entry);
+                store.log.put(entry);
             }
         }
         store.whole = whole;
@@ -416,7 +486,7 @@ pub fn remove(id: &str, at: u64) {
 
 /// Empties the log, on disk too, with its files.
 pub fn clear() {
-    store().log.entries.clear();
+    store().log = Log::default();
     VERSION.fetch_add(1, Ordering::Relaxed);
     if cache::keeps_files() {
         std::thread::spawn(cache::clear_message_log);
@@ -477,18 +547,31 @@ pub fn flush() {
     }
 }
 
-/// Writes the log, unless it isn't kept, wasn't read yet, or is the
-/// account's before a switch.
+/// Writes what changed of the log, unless it isn't kept, wasn't read yet, or
+/// is the account's before a switch.
 fn write() {
-    let entries = {
-        let store = store();
+    /// Held by the one writing, so an older one never lands last.
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    if !with_settings(|settings| settings.keep) {
+        return;
+    }
+    let part = {
+        let mut store = store();
         if !store.on_disk() {
             return;
         }
-        store.log.entries.clone()
+        store.log.part()
     };
-    if with_settings(|settings| settings.keep) {
-        cache::keep_message_log(Some(&entries));
+    match part {
+        Part::Whole(entries) => {
+            if !cache::keep_message_log(Some(&entries)) {
+                store().log.rewrite = true;
+            }
+        }
+        Part::Latest(entries) => {
+            cache::keep_message_log_latest((!entries.is_empty()).then_some(&entries));
+        }
     }
 }
 
@@ -542,6 +625,66 @@ mod tests {
         assert!(log.file_names().is_empty());
         assert!(log.remove("4", 4));
         assert!(!log.remove("4", 4));
+    }
+
+    /// How many entries a write puts on disk, and whether it's all of them.
+    fn written(log: &mut Log) -> (usize, bool) {
+        match log.part() {
+            Part::Whole(entries) => (entries.len(), true),
+            Part::Latest(entries) => (entries.len(), false),
+        }
+    }
+
+    #[test]
+    fn a_new_entry_doesnt_write_the_whole_log_again() {
+        let whole: Vec<Entry> = (0..MOST as u64)
+            .map(|at| entry(&at.to_string(), at))
+            .collect();
+        let mut log = Log::read(whole.clone(), vec![]);
+        for at in 0..LATEST as u64 {
+            log.add(entry("new", MOST as u64 + at));
+            assert_eq!(written(&mut log), (at as usize + 1, false));
+        }
+        // A deleted message's file saved a moment later, and one of the new
+        // ones taken out, are still only the newest entries'.
+        assert!(log.saved("new", MOST as u64, 0, "new-0".into()));
+        assert!(log.remove("new", MOST as u64 + 1));
+        assert_eq!(written(&mut log), (LATEST - 1, false));
+        // Read again, it's the same log.
+        let Part::Latest(latest) = log.part() else {
+            panic!("only the newest");
+        };
+        let again = Log::read(whole, latest);
+        assert_eq!(again.entries.last(), log.entries.last());
+        assert_eq!(again.entries.len(), MOST);
+        assert_eq!(again.file_names(), log.file_names());
+        // Too many apart: the whole log, once.
+        log.add(entry("new", 2 * MOST as u64));
+        log.add(entry("new", 2 * MOST as u64 + 1));
+        assert_eq!(written(&mut log), (log.entries.len(), true));
+        assert_eq!(written(&mut log), (0, false));
+    }
+
+    #[test]
+    fn an_older_entry_changed_writes_the_whole_log() {
+        let read = || {
+            let mut older = entry("1", 1);
+            older.files[0].saved = Some("1-0".into());
+            Log::read(vec![older, entry("2", 2)], vec![entry("3", 3)])
+        };
+        assert_eq!(written(&mut read()), (1, false));
+        let mut log = read();
+        assert!(log.remove("1", 1));
+        assert_eq!(written(&mut log), (2, true));
+        let mut log = read();
+        assert!(log.saved("2", 2, 0, "2-0".into()));
+        assert_eq!(written(&mut log), (3, true));
+        let mut log = read();
+        assert!(log.retain_files(&HashSet::new()));
+        assert_eq!(written(&mut log), (3, true));
+        // In both files, after a crash between the two writes: once.
+        let log = Log::read(vec![entry("1", 1), entry("2", 2)], vec![entry("2", 2)]);
+        assert_eq!(log.entries, [entry("1", 1), entry("2", 2)]);
     }
 
     #[test]

@@ -33,6 +33,10 @@ const IDLE: Duration = Duration::from_secs(10);
 /// again as it loops, and a large one's three a slow frame among them.
 const AHEAD_BYTES: usize = 3 * 1024 * 1024;
 const AHEAD: std::ops::RangeInclusive<usize> = 3..=8;
+/// How long the frames held ready last for a picture that plays from its
+/// tape, in milliseconds, within the same bounds: none waits for a file to
+/// open or decode, so it needs no more.
+const TAPED_AHEAD: u64 = 100;
 /// The frames left behind in one turn by a picture that starts further on:
 /// the thread's other pictures get theirs in between.
 const SKIPS: usize = 4;
@@ -129,6 +133,7 @@ impl Decoding {
                 held: 0,
                 ready: VecDeque::new(),
                 ahead: (AHEAD_BYTES / bytes.max(1)).clamp(*AHEAD.start(), *AHEAD.end()),
+                taped: false,
                 loops,
                 rests: false,
                 broken: false,
@@ -234,6 +239,8 @@ struct Stream {
     held: usize,
     /// How many it holds ready.
     ahead: usize,
+    /// Its passes come from its tape from now on ([`TAPED_AHEAD`]).
+    taped: bool,
     loops: bool,
     /// Its pass ended, and no other is wanted yet.
     rests: bool,
@@ -244,7 +251,16 @@ struct Stream {
 
 impl Stream {
     fn wants(&self) -> bool {
-        !self.broken && !self.rests && self.frames() < self.ahead
+        !self.broken && !self.rests && self.frames() < self.most()
+    }
+
+    /// How many frames it holds ready now.
+    fn most(&self) -> usize {
+        if !self.taped {
+            return self.ahead;
+        }
+        let lasting = TAPED_AHEAD.div_ceil(self.pace.max(1)) as usize;
+        lasting.clamp(*AHEAD.start(), self.ahead)
     }
 
     /// The frames ready to show. A pass's end isn't one: counted, a large
@@ -484,11 +500,14 @@ impl Worker {
             if matches!(made, Ready::Broken) {
                 passes.remove(&id);
             }
-            let held = passes.get(&id).map_or(0, |pass| pass.bytes(&job));
+            let pass = passes.get(&id);
+            let held = pass.map_or(0, |pass| pass.bytes(&job));
+            let taped = pass.is_some_and(|pass| matches!(pass.taping, Taping::Whole(_)));
             drop(job);
             state = self.state();
             if let Some(stream) = state.streams.get_mut(&id) {
                 stream.held = held;
+                stream.taped = taped;
                 match made {
                     Ready::Frame(frame, stands) => stream.ready.push_back(Some((frame, stands))),
                     Ready::Ended => {
@@ -685,6 +704,7 @@ mod tests {
             pace,
             held: 0,
             ahead: 8,
+            taped: false,
             loops: true,
             rests: false,
             broken: false,
@@ -694,6 +714,54 @@ mod tests {
         state.streams.insert(1, stream(1, 100));
         state.streams.insert(2, stream(3, 16));
         assert_eq!(state.pick().map(|(id, _)| id), Some(2), "48 ms against 100");
+    }
+
+    /// Played from its tape, a small picture holds fewer frames ready than
+    /// while it's decoded.
+    #[test]
+    fn a_taped_picture_holds_fewer_frames_ready() {
+        let picture = picture(60, 45);
+        let decoding = Decoding::start(&picture, (picture.width, picture.height), false, true, 0)
+            .expect("a thread");
+        let held = || {
+            settle(&decoding);
+            let state = decoding.worker.state();
+            let stream = &state.streams[&decoding.id];
+            (stream.taped, stream.frames())
+        };
+        // Its eight frames, before its first pass is known to have ended.
+        assert_eq!(held(), (false, 8));
+        for _ in 0..24 {
+            settle(&decoding);
+            assert!(!matches!(decoding.take(), Ready::Broken | Ready::NotYet));
+        }
+        // They show for 120 ms each: the least.
+        assert_eq!(held(), (true, 3));
+    }
+
+    /// A fast one keeps a tenth of a second ready, within what a decoded one
+    /// of its size does.
+    #[test]
+    fn a_fast_taped_picture_keeps_more_ready() {
+        let picture = picture(60, 45);
+        let most = |pace: u64, ahead: usize| {
+            Stream {
+                job: job(&picture, 1, 0),
+                ready: VecDeque::new(),
+                pace,
+                held: 0,
+                ahead,
+                taped: true,
+                loops: true,
+                rests: false,
+                broken: false,
+                served: 0,
+            }
+            .most()
+        };
+        assert_eq!(most(16, 8), 7);
+        assert_eq!(most(10, 8), 8);
+        assert_eq!(most(16, 3), 3, "a large one");
     }
 
     /// One asked for a single pass decodes no frame of the next until it's

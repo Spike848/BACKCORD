@@ -280,21 +280,29 @@ impl Switch {
 /// A switch's press and release clips, mono, -1 to 1, in [`SLOTS`]' order.
 type Clips = std::sync::Arc<Vec<Vec<f32>>>;
 
-/// The switches' clips, each decoded the first time it sounds and kept.
-static CLIPS: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<Switch, Option<Clips>>>,
-> = std::sync::LazyLock::new(Default::default);
+/// The clips of the switch that sounded last, decoded as it first does:
+/// one takes up to 768 KB, and only the one chosen is heard.
+struct Held(Option<(Switch, Option<Clips>)>);
 
-/// `switch`'s clips, decoded once; none for Classic or one that won't
-/// decode.
+impl Held {
+    fn clips(&mut self, switch: Switch) -> Option<Clips> {
+        if let Some((held, clips)) = &self.0
+            && *held == switch
+        {
+            return clips.clone();
+        }
+        let clips = switch.recording().and_then(decode_clips);
+        self.0 = Some((switch, clips.clone()));
+        clips
+    }
+}
+
+/// `switch`'s clips; none for Classic or one that won't decode.
 fn clips(switch: Switch) -> Option<Clips> {
-    let mut known = CLIPS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    known
-        .entry(switch)
-        .or_insert_with(|| decode_clips(switch.recording()?))
-        .clone()
+    static HELD: std::sync::Mutex<Held> = std::sync::Mutex::new(Held(None));
+    HELD.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clips(switch)
 }
 
 #[cfg(feature = "discord")]
@@ -461,6 +469,22 @@ mod tests {
         assert!(long.len() <= MOST_LETTERS * length(0.07) * 2);
         let pauses = animalese(&format!("a{}", ".".repeat(1_999)), 1.0);
         assert!(pauses.len() <= length(MOST_SECONDS + 0.2) * 2);
+    }
+
+    /// Another switch chosen, the one before's clips go; the same one's
+    /// aren't decoded again.
+    #[test]
+    #[cfg(feature = "discord")]
+    fn only_the_switch_heard_last_keeps_its_clips() {
+        let mut held = Held(None);
+        let blue = held.clips(Switch::Blue).expect("it decodes");
+        let again = held.clips(Switch::Blue).expect("it decodes");
+        assert!(std::sync::Arc::ptr_eq(&blue, &again), "decoded once");
+        let kept = std::sync::Arc::downgrade(&blue);
+        drop((blue, again));
+        assert!(kept.upgrade().is_some(), "kept while it's the one heard");
+        assert!(held.clips(Switch::Red).is_some());
+        assert!(kept.upgrade().is_none(), "let go of for the next");
     }
 
     #[test]

@@ -638,6 +638,7 @@ dependencies = [
  "p256",
  "pbkdf2 0.12.2",
  "rand 0.9.5",
+ "rayon",
  "regex",
  "reqwest 0.13.5",
  "rsa",

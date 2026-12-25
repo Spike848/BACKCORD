@@ -193,6 +193,8 @@ struct Software {
     raw: *mut Raw,
     decode: DecodeFn,
     free: FreeFn,
+    /// The last frame's picture, in the decoder's memory until the next.
+    last: Option<RawPicture>,
 }
 
 pub struct Decoder {
@@ -404,6 +406,16 @@ impl Decoder {
             None => Ok(None),
         }
     }
+
+    /// The last frame's picture again, as [`Self::decode`] gave it: none
+    /// when that frame gave none.
+    pub fn last(&self) -> Option<Picture<'_>> {
+        match (&self.hardware, &self.software) {
+            (Some(gpu), _) => Some(gpu.picture()).filter(|picture| picture.width > 0),
+            (None, Some(software)) => software.last(self.codec),
+            (None, None) => None,
+        }
+    }
 }
 
 /// Opens the graphics card's decoder on a thread of its own. Nothing comes
@@ -475,7 +487,12 @@ impl Software {
         if raw.is_null() {
             bail!("could not start the {codec:?} decoder");
         }
-        Ok(Self { raw, decode, free })
+        Ok(Self {
+            raw,
+            decode,
+            free,
+            last: None,
+        })
     }
 
     /// What the last picture decoded said of its colours: its matrix, when
@@ -507,6 +524,8 @@ impl Software {
             u_stride: 0,
             v_stride: 0,
         };
+        // The call lets go of the last one.
+        self.last = None;
         // SAFETY: the frame outlives the call; the picture points into the
         // decoder, which `Picture` borrows.
         let decoded = unsafe { (self.decode)(self.raw, frame.as_ptr(), frame.len(), &mut raw) };
@@ -522,31 +541,40 @@ impl Software {
                 {
                     bail!("the {codec:?} decoder gave an empty picture");
                 }
-                let (width, height) = (raw.width as u32, raw.height as u32);
-                let chroma = height.div_ceil(2) as usize;
-                let (said, full_range) = self.colour(codec);
-                // SAFETY: the decoder's planes hold `height` rows of luma and
-                // half as many of each chroma plane, at these strides.
-                let plane = |data: *const c_uchar, stride: c_int, rows: usize| unsafe {
-                    std::slice::from_raw_parts(data, stride as usize * rows)
-                };
-                Ok(Some(Picture {
-                    width,
-                    height,
-                    y: plane(raw.y, raw.y_stride, height as usize),
-                    u: plane(raw.u, raw.u_stride, chroma),
-                    v: plane(raw.v, raw.v_stride, chroma),
-                    strides: [
-                        raw.y_stride as u32,
-                        raw.u_stride as u32,
-                        raw.v_stride as u32,
-                    ],
-                    said,
-                    full_range,
-                    skipped: 0,
-                }))
+                self.last = Some(raw);
+                Ok(self.last(codec))
             }
         }
+    }
+
+    /// The last frame's picture; none when it gave none.
+    fn last(&self, codec: Codec) -> Option<Picture<'_>> {
+        let raw = self.last.as_ref()?;
+        let (width, height) = (raw.width as u32, raw.height as u32);
+        let chroma = height.div_ceil(2) as usize;
+        let (said, full_range) = self.colour(codec);
+        // SAFETY: the decoder's planes hold `height` rows of luma and half as
+        // many of each chroma plane, at these strides, checked positive as
+        // they came, and stay until its next frame, before which `decode`
+        // forgets them.
+        let plane = |data: *const c_uchar, stride: c_int, rows: usize| unsafe {
+            std::slice::from_raw_parts(data, stride as usize * rows)
+        };
+        Some(Picture {
+            width,
+            height,
+            y: plane(raw.y, raw.y_stride, height as usize),
+            u: plane(raw.u, raw.u_stride, chroma),
+            v: plane(raw.v, raw.v_stride, chroma),
+            strides: [
+                raw.y_stride as u32,
+                raw.u_stride as u32,
+                raw.v_stride as u32,
+            ],
+            said,
+            full_range,
+            skipped: 0,
+        })
     }
 }
 
@@ -615,6 +643,12 @@ mod tests {
         assert_eq!((picture.width, picture.height), (320, 180), "{codec:?}");
         let mut rgba = vec![0; 320 * 180 * 4];
         picture.to_rgba(&mut rgba);
+        // The same again until the next frame, and gone once that fails.
+        let mut again = vec![0; 320 * 180 * 4];
+        let last = decoder.last().expect("the last picture");
+        assert_eq!((last.width, last.height), (320, 180));
+        last.to_rgba(&mut again);
+        assert!(again == rgba, "{codec:?}'s last picture is the same");
         assert!(rgba.chunks_exact(4).all(|pixel| pixel[3] == 255));
         let colours: std::collections::HashSet<_> =
             rgba.chunks_exact(4).map(|pixel| pixel[0] / 32).collect();
@@ -623,6 +657,7 @@ mod tests {
             "{codec:?} decoded to a picture, not a flat colour"
         );
         assert!(decoder.decode(b"not video").is_err() || codec != Codec::Vp8);
+        assert!(codec != Codec::Vp8 || decoder.last().is_none());
     }
 
     /// A graphics card that decodes `good` frames, then fails.

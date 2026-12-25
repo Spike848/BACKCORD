@@ -117,6 +117,7 @@ pub mod sorted;
 pub mod tile_motion;
 pub mod turn;
 pub mod unroll;
+pub mod unseen;
 mod zoom;
 
 pub use self::{

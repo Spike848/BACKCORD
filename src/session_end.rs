@@ -5,7 +5,8 @@
 //! for its answer, a few seconds at most, and by then all is written.
 //!
 //! The same window hears Windows being locked and the computer going to
-//! sleep, for App Lock, and the uninstaller asking BACKCORD to quit
+//! sleep, for App Lock, what hides every window (`src/window_unseen.rs`),
+//! and the uninstaller asking BACKCORD to quit
 //! (`src/uninstall.rs`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -124,6 +125,7 @@ fn listen() {
                 "could not listen for Windows being locked"
             );
         }
+        crate::window_unseen::listen(window);
         let mut message: MSG = std::mem::zeroed();
         while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
             DispatchMessageW(&message);
@@ -151,6 +153,7 @@ unsafe extern "system" fn procedure(
         }
         return 0;
     }
+    crate::window_unseen::heard(message, wparam, lparam);
     let left = message == WM_WTSSESSION_CHANGE && wparam == WTS_SESSION_LOCK as usize
         || message == WM_POWERBROADCAST && wparam == PBT_APMSUSPEND as usize;
     if left && let Some(tell) = TELL.get() {

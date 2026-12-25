@@ -243,7 +243,7 @@ pub struct Made {
 /// `scale` times smaller than the model has it.
 pub fn interpolate(first: &Tensor, second: &Tensor, time: f32, scale: u32) -> Made {
     let (height, width) = (first.height, first.width);
-    let layers = rife::model();
+    let layers: Vec<Layer> = rife::layers().collect();
     let time_plane = Tensor {
         channels: 1,
         height,

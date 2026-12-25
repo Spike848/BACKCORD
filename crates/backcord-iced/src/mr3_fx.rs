@@ -297,7 +297,12 @@ impl Pace {
         every: Option<Duration>,
         period: Duration,
     ) -> Option<Duration> {
-        let before = self.0;
+        // Not drawn for about a second, it couldn't be seen
+        // (`widgets::unseen`): it starts again, and none of it was late.
+        let rested = backcord_iced_kit::widgets::unseen::UNSEEN * 9 / 10;
+        let before = self
+            .0
+            .filter(|due| now.saturating_duration_since(*due) < rested);
         let Some(every) = every else {
             self.0 = Some(now + period);
             return before.map(|due| now.saturating_duration_since(due));
@@ -937,6 +942,21 @@ mod tests {
             pace.frame(start + screen * 12, None, screen),
             Some(screen * 2)
         );
+    }
+
+    /// Redrawn once a second while it can't be seen, it isn't late, or it
+    /// would come back with less detail, or still.
+    #[test]
+    fn a_background_that_rested_unseen_is_not_late() {
+        let start = Instant::now();
+        let screen = Duration::from_micros(6_944);
+        for every in [None, Some(Duration::from_micros(33_333))] {
+            let mut pace = Pace::default();
+            for second in 0..20 {
+                let now = start + backcord_iced_kit::widgets::unseen::UNSEEN * second;
+                assert_eq!(pace.frame(now, every, screen), None);
+            }
+        }
     }
 
     #[test]

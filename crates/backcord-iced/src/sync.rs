@@ -35,6 +35,22 @@ use crate::{
 /// Rows built beyond each edge of a list's viewport.
 pub const MARGIN: f32 = 300.0;
 
+/// A list whose scrolling asks for its rows' pictures ([`App::ask_scrolled`]).
+#[derive(Clone, Copy, Debug)]
+pub enum Scrolled {
+    /// The chat's messages, or the thread's beside it.
+    Messages,
+    Sidebar,
+    Members,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times every picture the window shows was gathered
+    /// ([`App::pictures_shown`]).
+    pub static WHOLE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 /// A list's viewport, as its scrollable last reported it.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Scroll {
@@ -89,6 +105,10 @@ pub struct Measuring<'a> {
 
 /// Most faces of servers' voice cards fetched ahead at once.
 const CARD_PICTURES: usize = 60;
+/// The people under a voice channel whose pictures are kept, past those in
+/// view on either side: several screens of them, so scrolling finds them
+/// ready, but not the hundreds in a stage's crowd.
+const PEOPLE_AHEAD: usize = 50;
 
 /// What the rail, the sidebar, the header and the history's edge are made
 /// from, as one number: the rooms' and servers' changes, and the rest
@@ -1128,12 +1148,15 @@ impl App {
 
     /// The timeline's viewport moved or changed size.
     pub fn timeline_scrolled(&mut self, viewport: Viewport) -> Task<Message> {
+        let was = self.timeline.height;
         self.timeline.from_end = viewport.absolute_offset().y;
         self.timeline.height = viewport.bounds().height;
+        let mut resized = (self.timeline.height - was).abs() > 1.0;
         self.timeline.place.set(viewport.bounds());
         self.timeline.at_end = self.timeline.from_end <= 2.0;
         let width = viewport.bounds().width;
         if (width - self.timeline.width).abs() > 1.0 {
+            resized = true;
             self.timeline.width = width;
             self.timeline.heights.clear();
             let same = self.timeline.messages.clone();
@@ -1148,7 +1171,13 @@ impl App {
             return Task::batch([back, self.report(), self.ask()]);
         }
         crate::playback::volume_sync(self);
-        Task::batch([self.report(), self.ask()])
+        // Another size may show more elsewhere too.
+        let ask = if resized {
+            self.ask()
+        } else {
+            self.ask_scrolled(Scrolled::Messages)
+        };
+        Task::batch([self.report(), ask])
     }
 
     /// Tells the core which rows are in view, at most every 50 ms.
@@ -1187,22 +1216,12 @@ impl App {
     /// core doesn't have and hasn't asked for, each once. The whole list
     /// may name a picture twice: it's made to say what stays.
     pub fn pictures_shown(&self, missing: bool) -> Vec<String> {
+        #[cfg(test)]
+        WHOLE.set(WHOLE.get() + 1);
         let state = self.client.state();
         let cosmetics = state.cosmetics;
-        // Whatever moves plays wherever it shows (`pictures::plays`), so
-        // each still's moving picture is wanted with it: decided here for
-        // them all. The window's focus or its being minimized doesn't count,
-        // or they'd be let go and fetched again each time.
-        let prefs = &self.layout.prefs;
-        let play = crate::mp5_animate::everywhere(
-            prefs.animate,
-            prefs.reduce_motion == Some(true),
-            false,
-            true,
-        );
-        // Whether those of decorations and nameplates are, too; none where
-        // what shows them names its own.
-        let all = play.then_some(cosmetics.moving);
+        // None where what shows them names its own.
+        let all = self.moving_wanted();
         let follow = std::cell::Cell::new(all);
         let mut urls: Vec<String> = Vec::new();
         // After every still, which stand in for them until they come.
@@ -1349,40 +1368,7 @@ impl App {
             }
             follow.set(all);
         }
-        let mut top = 0.0;
-        let viewport = self.sidebar.viewport();
-        let (from, to) = (
-            viewport.offset - MARGIN,
-            viewport.offset + viewport.height + MARGIN,
-        );
-        for row in &self.sidebar.rows {
-            let height = row.height();
-            if let crate::sidebar::SideRow::Room(room) = row
-                && top + height >= from
-                && top <= to
-            {
-                want(room.avatar.as_deref());
-                want(room.status.emoji.as_deref());
-                for emoji in &room.peek_emoji {
-                    want(Some(&emoji.picture));
-                }
-                want(room.decoration.as_deref());
-                want(room.tag.as_ref().and_then(|(_, badge)| badge.as_deref()));
-                want(room.nameplate.as_ref().map(|(plate, _)| &**plate));
-                for person in &room.people {
-                    want(person.avatar.as_deref());
-                    // The server tag's badge after their name, which
-                    // otherwise came only once something else (their
-                    // profile) had fetched it.
-                    want(
-                        cosmetics
-                            .tag(person.tag.as_ref())
-                            .and_then(|tag| tag.badge.as_deref()),
-                    );
-                }
-            }
-            top += height;
-        }
+        self.side_pictures(&mut want);
         for url in self.cards.pictures(&self.client.app, &self.profiles) {
             want(Some(&url));
         }
@@ -1493,113 +1479,8 @@ impl App {
                 want(Some(&emoji.picture));
             }
         }
-        let (first, last) = self.timeline.in_view(MARGIN);
-        let main = (first..last).map(|index| {
-            (
-                &self.timeline.messages[index],
-                self.timeline.looks.get(index),
-            )
-        });
-        let aside = self.aside.iter().flat_map(|aside| {
-            crate::thread::aside_rows_in_view(self)
-                .map(move |index| (&aside.messages[index], aside.looks.get(index)))
-        });
-        for (message, look) in main.chain(aside) {
-            // Show Badges in Chat's badges by the author's name.
-            for (hash, _) in look
-                .and_then(|look| look.author.as_deref())
-                .into_iter()
-                .flat_map(|tags| &tags.badges)
-            {
-                want(Some(crate::server_plugins::badge_url(hash).as_str()));
-            }
-            // Who Reacted's faces in its reaction chips.
-            for url in crate::server_plugins::face_pictures(state, message) {
-                want(Some(url));
-            }
-            if let Some(reply) = &message.reply {
-                want(reply.avatar.as_deref());
-                for emoji in &reply.emoji {
-                    want(Some(&emoji.picture));
-                }
-            }
-            if let Some(used) = &message.used {
-                want(used.avatar.as_deref());
-            }
-            for emoji in &message.emoji {
-                want(Some(&emoji.picture));
-            }
-            for sound in &message.sounds {
-                want(sound.picture.as_deref());
-            }
-            // Twitch Emotes: the emotes its text names.
-            if let Some(look) = look {
-                crate::emojiplus::pictures_of(&look.body.body, |url| want(Some(url)));
-            }
-            // Its cards' authors' and footers' icons.
-            for embed in &message.embeds {
-                want(embed.author_icon.as_deref());
-                want(embed.footer_icon.as_deref());
-            }
-            // The cards of the messages it links to: their authors and
-            // custom emoji.
-            for link in look.iter().flat_map(|look| &look.body.linked) {
-                if let Some(backcord_core::application::MessageCard::Found(linked)) =
-                    state.message_cards.get(&link.message)
-                {
-                    want(linked.avatar.as_deref());
-                    for emoji in &linked.emoji {
-                        want(Some(&emoji.picture));
-                    }
-                }
-            }
-            if !look.is_some_and(|look| look.first) {
-                continue;
-            }
-            want(message.avatar.as_deref());
-            // Message Listening Cover's album cover.
-            want(
-                look.and_then(|look| look.author.as_deref())
-                    .and_then(|tags| tags.cover.as_ref())
-                    .map(|(cover, _)| cover.as_str()),
-            );
-            let decoration = cosmetics.decoration(message.decoration.as_deref());
-            want(decoration);
-            want(
-                cosmetics
-                    .tag(message.tag.as_ref())
-                    .and_then(|tag| tag.badge.as_deref()),
-            );
-            // The message under the pointer, where it alone plays.
-            if prefs.animate == crate::layout::Animate::Pointed
-                && self.pointed.message.as_deref() == Some(message.item.as_str())
-            {
-                for still in [decoration, message.avatar.as_deref()] {
-                    want(
-                        still
-                            .and_then(|url| looks::moving_face(url, cosmetics.moving))
-                            .as_deref(),
-                    );
-                }
-            }
-        }
-        let (first, last) = self
-            .roster
-            .scroll
-            .range(self.roster.lines.len(), pitch(), TOP);
-        for line in &self.roster.lines[first..last] {
-            match line {
-                MemberLine::Heading { icon, .. } => want(icon.as_deref()),
-                MemberLine::Member(look) => {
-                    want(look.avatar.as_deref());
-                    want(look.decoration.as_deref());
-                    want(look.nameplate.as_ref().map(|(picture, _)| &**picture));
-                    want(look.role_icon.as_deref());
-                    want(look.tag.as_ref().and_then(|(_, badge)| badge.as_deref()));
-                    want(look.status.emoji.as_deref());
-                }
-            }
-        }
+        self.row_pictures(&mut want);
+        self.roster_pictures(&mut want);
         for url in crate::members::activity_pictures(self) {
             want(Some(url));
         }
@@ -1730,11 +1611,241 @@ impl App {
         urls
     }
 
+    /// Whether whatever moves plays wherever it shows (`pictures::plays`),
+    /// so each still's moving picture is wanted with it: decided here for
+    /// them all, and whether those of decorations and nameplates are, too.
+    /// The window's focus or its being minimized doesn't count, or they'd
+    /// be let go and fetched again each time.
+    fn moving_wanted(&self) -> Option<bool> {
+        let prefs = &self.layout.prefs;
+        crate::mp5_animate::everywhere(
+            prefs.animate,
+            prefs.reduce_motion == Some(true),
+            false,
+            true,
+        )
+        .then_some(self.client.state().cosmetics.moving)
+    }
+
+    /// The pictures of the sidebar's rows in view.
+    fn side_pictures(&self, want: &mut impl FnMut(Option<&str>)) {
+        let state = self.client.state();
+        let cosmetics = state.cosmetics;
+        let in_call = state.voice.room.as_deref().filter(|_| state.voice.active());
+        let mut top = 0.0;
+        let viewport = self.sidebar.viewport();
+        let (from, to) = (
+            viewport.offset - MARGIN,
+            viewport.offset + viewport.height + MARGIN,
+        );
+        for row in &self.sidebar.rows {
+            let height = row.height();
+            if let crate::sidebar::SideRow::Room(room) = row
+                && top + height >= from
+                && top <= to
+            {
+                want(room.avatar.as_deref());
+                want(room.status.emoji.as_deref());
+                for emoji in &room.peek_emoji {
+                    want(Some(&emoji.picture));
+                }
+                want(room.decoration.as_deref());
+                want(room.tag.as_ref().and_then(|(_, badge)| badge.as_deref()));
+                want(room.nameplate.as_ref().map(|(plate, _)| &**plate));
+                // The call this account is in lists them in its own order.
+                let (first, last) = if in_call == Some(room.id.as_str()) {
+                    (0, room.people.len())
+                } else {
+                    let start = top + room.people_offset();
+                    let person = crate::sidebar::PERSON;
+                    let (first, last) = viewport.range(room.people.len(), person, start);
+                    (
+                        first.saturating_sub(PEOPLE_AHEAD),
+                        (last + PEOPLE_AHEAD).min(room.people.len()),
+                    )
+                };
+                for person in &room.people[first..last] {
+                    want(person.avatar.as_deref());
+                    // The server tag's badge after their name, which
+                    // otherwise came only once something else (their
+                    // profile) had fetched it.
+                    want(
+                        cosmetics
+                            .tag(person.tag.as_ref())
+                            .and_then(|tag| tag.badge.as_deref()),
+                    );
+                }
+            }
+            top += height;
+        }
+    }
+
+    /// The pictures of the messages in view, the chat's and the thread's
+    /// beside it.
+    fn row_pictures(&self, want: &mut impl FnMut(Option<&str>)) {
+        let state = self.client.state();
+        let cosmetics = state.cosmetics;
+        let prefs = &self.layout.prefs;
+        let (first, last) = self.timeline.in_view(MARGIN);
+        let main = (first..last).map(|index| {
+            (
+                &self.timeline.messages[index],
+                self.timeline.looks.get(index),
+            )
+        });
+        let aside = self.aside.iter().flat_map(|aside| {
+            crate::thread::aside_rows_in_view(self)
+                .map(move |index| (&aside.messages[index], aside.looks.get(index)))
+        });
+        for (message, look) in main.chain(aside) {
+            // Show Badges in Chat's badges by the author's name.
+            for (hash, _) in look
+                .and_then(|look| look.author.as_deref())
+                .into_iter()
+                .flat_map(|tags| &tags.badges)
+            {
+                want(Some(crate::server_plugins::badge_url(hash).as_str()));
+            }
+            // Who Reacted's faces in its reaction chips.
+            for url in crate::server_plugins::face_pictures(state, message) {
+                want(Some(url));
+            }
+            if let Some(reply) = &message.reply {
+                want(reply.avatar.as_deref());
+                for emoji in &reply.emoji {
+                    want(Some(&emoji.picture));
+                }
+            }
+            if let Some(used) = &message.used {
+                want(used.avatar.as_deref());
+            }
+            for emoji in &message.emoji {
+                want(Some(&emoji.picture));
+            }
+            for sound in &message.sounds {
+                want(sound.picture.as_deref());
+            }
+            // Twitch Emotes: the emotes its text names.
+            if let Some(look) = look {
+                crate::emojiplus::pictures_of(&look.body.body, |url| want(Some(url)));
+            }
+            // Its cards' authors' and footers' icons.
+            for embed in &message.embeds {
+                want(embed.author_icon.as_deref());
+                want(embed.footer_icon.as_deref());
+            }
+            // The cards of the messages it links to: their authors and
+            // custom emoji.
+            for link in look.iter().flat_map(|look| &look.body.linked) {
+                if let Some(backcord_core::application::MessageCard::Found(linked)) =
+                    state.message_cards.get(&link.message)
+                {
+                    want(linked.avatar.as_deref());
+                    for emoji in &linked.emoji {
+                        want(Some(&emoji.picture));
+                    }
+                }
+            }
+            if !look.is_some_and(|look| look.first) {
+                continue;
+            }
+            want(message.avatar.as_deref());
+            // Message Listening Cover's album cover.
+            want(
+                look.and_then(|look| look.author.as_deref())
+                    .and_then(|tags| tags.cover.as_ref())
+                    .map(|(cover, _)| cover.as_str()),
+            );
+            let decoration = cosmetics.decoration(message.decoration.as_deref());
+            want(decoration);
+            want(
+                cosmetics
+                    .tag(message.tag.as_ref())
+                    .and_then(|tag| tag.badge.as_deref()),
+            );
+            // The message under the pointer, where it alone plays.
+            if prefs.animate == crate::layout::Animate::Pointed
+                && self.pointed.message.as_deref() == Some(message.item.as_str())
+            {
+                for still in [decoration, message.avatar.as_deref()] {
+                    want(
+                        still
+                            .and_then(|url| looks::moving_face(url, cosmetics.moving))
+                            .as_deref(),
+                    );
+                }
+            }
+        }
+    }
+
+    /// The pictures of the member list's rows in view.
+    fn roster_pictures(&self, want: &mut impl FnMut(Option<&str>)) {
+        let (first, last) = self
+            .roster
+            .scroll
+            .range(self.roster.lines.len(), pitch(), TOP);
+        for line in &self.roster.lines[first..last] {
+            match line {
+                MemberLine::Heading { icon, .. } => want(icon.as_deref()),
+                MemberLine::Member(look) => {
+                    want(look.avatar.as_deref());
+                    want(look.decoration.as_deref());
+                    want(look.nameplate.as_ref().map(|(picture, _)| &**picture));
+                    want(look.role_icon.as_deref());
+                    want(look.tag.as_ref().and_then(|(_, badge)| badge.as_deref()));
+                    want(look.status.emoji.as_deref());
+                }
+            }
+        }
+    }
+
+    /// Asks for missing pictures after `list` was scrolled: only its rows
+    /// are looked through, as a scroll brings no others into view. Every
+    /// other list's were asked for when they changed ([`Self::ask`]), and
+    /// looking through them all for each step of a scroll cost more than
+    /// the step itself.
+    pub fn ask_scrolled(&mut self, list: Scrolled) -> Task<Message> {
+        if self.asking || !self.scrolled_lacks(list) {
+            return Task::none();
+        }
+        self.ask_soon()
+    }
+
+    /// Whether a picture of `list`'s rows in view is neither here nor
+    /// asked for, its moving one included, as in [`Self::wanted`].
+    fn scrolled_lacks(&self, list: Scrolled) -> bool {
+        let state = self.client.state();
+        let moving = self.moving_wanted();
+        let lacks = |url: &str| {
+            !state.pictures.contains_key(url) && !self.client.app.picture_requested(url)
+        };
+        let mut found = false;
+        let mut want = |url: Option<&str>| {
+            let Some(url) = url.filter(|url| !found && !url.is_empty()) else {
+                return;
+            };
+            found = lacks(url)
+                || moving
+                    .and_then(|cosmetics| looks::moving_face(url, cosmetics))
+                    .is_some_and(|moving| lacks(&moving));
+        };
+        match list {
+            Scrolled::Messages => self.row_pictures(&mut want),
+            Scrolled::Sidebar => self.side_pictures(&mut want),
+            Scrolled::Members => self.roster_pictures(&mut want),
+        }
+        found
+    }
+
     /// Asks for missing pictures in one batch 50 ms from now.
     pub fn ask(&mut self) -> Task<Message> {
         if self.asking || self.wanted().is_empty() {
             return Task::none();
         }
+        self.ask_soon()
+    }
+
+    fn ask_soon(&mut self) -> Task<Message> {
         self.asking = true;
         after(timeline::ASK_EVERY, Message::AskPictures)
     }

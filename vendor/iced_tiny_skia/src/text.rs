@@ -304,7 +304,8 @@ fn draw(
 /// once `ROOM` more have been made than were kept last time, those not drawn
 /// since then go. Nothing goes while nothing new is made. Stock counted
 /// frames: 300 of a small moving part, a second or two, and every glyph on
-/// the screen outside it went, all rasterized again by the next scroll.
+/// the screen outside it went, all rasterized again by the next scroll. So
+/// does `ROOM_BYTES` more: a few thousand emoji take tens of megabytes.
 #[derive(Debug, Clone)]
 struct Kept<K, V> {
     entries: FxHashMap<K, Used<V>>,
@@ -312,6 +313,26 @@ struct Kept<K, V> {
     trims: usize,
     /// How many were kept by the last one.
     stayed: usize,
+    /// What they all take, and what those kept by the last one did.
+    bytes: usize,
+    stayed_bytes: usize,
+}
+
+/// BACKCORD port (patch 33): what a thing kept takes besides itself.
+trait Bytes {
+    fn bytes(&self) -> usize;
+}
+
+impl Bytes for Glyph {
+    fn bytes(&self) -> usize {
+        std::mem::size_of_val(self.pixels.as_slice())
+    }
+}
+
+impl Bytes for Shape {
+    fn bytes(&self) -> usize {
+        self.coverage.len()
+    }
 }
 
 /// BACKCORD port (patch 29): each says itself when it was last drawn, so
@@ -324,35 +345,45 @@ struct Used<V> {
     at: usize,
 }
 
-impl<K: Eq + Hash, V> Kept<K, V> {
+impl<K: Eq + Hash, V: Bytes> Kept<K, V> {
     const ROOM: usize = 4 * 1024;
+    const ROOM_BYTES: usize = 8 * 1024 * 1024;
 
     fn new() -> Self {
         Self {
             entries: FxHashMap::default(),
             trims: 0,
             stayed: 0,
+            bytes: 0,
+            stayed_bytes: 0,
         }
     }
 
     /// The one kept as `key`, or `make`'s, kept from now on.
     fn of(&mut self, key: K, make: impl FnOnce() -> V) -> &V {
         let trims = self.trims;
-        let used = self.entries.entry(key).or_insert_with(|| Used {
-            value: make(),
-            at: trims,
+        let bytes = &mut self.bytes;
+        let used = self.entries.entry(key).or_insert_with(|| {
+            let value = make();
+            *bytes += value.bytes();
+            Used { value, at: trims }
         });
         used.at = trims;
         &used.value
     }
 
     fn trim(&mut self) {
-        if self.entries.len() <= self.stayed + Self::ROOM {
+        if self.entries.len() <= self.stayed + Self::ROOM
+            && self.bytes <= self.stayed_bytes + Self::ROOM_BYTES
+        {
             return;
         }
         let trims = self.trims;
         self.entries.retain(|_, used| used.at == trims);
         self.stayed = self.entries.len();
+        self.bytes =
+            self.entries.values().map(|used| used.value.bytes()).sum();
+        self.stayed_bytes = self.bytes;
         self.entries.shrink_to(self.stayed + Self::ROOM);
         self.trims += 1;
     }
@@ -687,6 +718,35 @@ mod tests {
             assert!(kept.entries.len() <= room * 2 + 2);
         }
         assert!(!kept.entries.contains_key(&1), "not drawn since long");
+    }
+
+    impl Bytes for usize {
+        fn bytes(&self) -> usize {
+            0
+        }
+    }
+
+    impl Bytes for Vec<u8> {
+        fn bytes(&self) -> usize {
+            self.len()
+        }
+    }
+
+    /// BACKCORD port (patch 33): a few large glyphs, emoji, go by what they
+    /// take, long before there are thousands; one still drawn stays.
+    #[test]
+    fn large_glyphs_go_by_their_bytes() {
+        const EACH: usize = 64 * 1024;
+        let mut kept = Kept::<usize, Vec<u8>>::new();
+        let room = Kept::<usize, Vec<u8>>::ROOM_BYTES;
+        for at in 0..1_000 {
+            let _ = kept.of(at, || vec![0; EACH]);
+            let _ = kept.of(0, || panic!("drawn all along, and made again"));
+            kept.trim();
+            let held = kept.entries.len() * EACH;
+            assert_eq!(kept.bytes, held);
+            assert!(held <= 2 * (room + EACH));
+        }
     }
 
     /// BACKCORD port (patch 33): a text whose colour moves is rasterized

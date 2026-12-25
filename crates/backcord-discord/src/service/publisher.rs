@@ -45,6 +45,13 @@ pub(super) struct Publisher {
     /// What changed can wait for the window: `at` is [`HIDDEN_GAP`] after
     /// the last snapshot, and the window's return is sooner.
     unhurried: bool,
+    /// Something surely changed; without it, what's the same as the last
+    /// snapshot isn't sent: see [`Self::perhaps`].
+    sure: bool,
+    /// What [`Names::state`] said as the last snapshot went out.
+    ///
+    /// [`Names::state`]: crate::message::Names::state
+    names: Option<(u64, usize)>,
     published: Instant,
     /// The connection is lost while the session waits to resume, for long
     /// enough to say so.
@@ -58,6 +65,8 @@ impl Publisher {
             snapshots,
             stale: false,
             unhurried: false,
+            sure: false,
+            names: None,
             published: Instant::now(),
             offline: false,
             at: Box::pin(tokio::time::sleep(Duration::ZERO)),
@@ -66,6 +75,20 @@ impl Publisher {
 
     /// Notes that the account changed, so a snapshot goes out soon.
     pub(super) fn changed(&mut self) {
+        self.sure = true;
+        self.soon();
+    }
+
+    /// Notes that the account may have changed, as with the passive updates
+    /// of servers not on screen, most of which tell of messages in channels
+    /// already unread or muted: as [`Self::changed`], but a snapshot that
+    /// shows nothing new isn't sent, as each one sent has the window made
+    /// again.
+    pub(super) fn perhaps(&mut self) {
+        self.soon();
+    }
+
+    fn soon(&mut self) {
         if !self.stale || self.unhurried {
             self.stale = true;
             self.unhurried = false;
@@ -77,6 +100,7 @@ impl Publisher {
     /// marks do: as [`Self::changed`], but with the window out of sight it
     /// gathers with those after it for longer.
     pub(super) fn counted(&mut self) {
+        self.sure = true;
         if !HIDDEN.load(Ordering::SeqCst) {
             self.changed();
         } else if !self.stale {
@@ -114,7 +138,8 @@ impl Publisher {
         }
     }
 
-    /// Publishes the account as it is now.
+    /// Publishes the account as it is now, unless it only may have changed
+    /// and shows as it did.
     pub(super) fn publish(&mut self, tracker: &mut Tracker, lists: &MemberLists) {
         let mut snapshot = tracker.snapshot();
         snapshot.listed = lists.listed();
@@ -123,7 +148,14 @@ impl Publisher {
             let words = crate::network::words().unwrap_or(super::session::RECONNECTING);
             snapshot.status = super::Status::Offline(words.to_owned());
         }
-        self.snapshots.send_replace(Arc::new(snapshot));
+        let names = snapshot.names.read().state();
+        let same =
+            !self.sure && self.names == Some(names) && snapshot.same(&self.snapshots.borrow());
+        if !same {
+            self.snapshots.send_replace(Arc::new(snapshot));
+            self.names = Some(names);
+        }
+        self.sure = false;
         self.published = Instant::now();
         self.stale = false;
         self.unhurried = false;
@@ -132,7 +164,63 @@ impl Publisher {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
+    use crate::{event::Event, member_list::Presence};
+
+    /// Every passive update made the window again, though most say what
+    /// already showed.
+    #[tokio::test]
+    async fn what_only_may_have_changed_goes_out_when_it_did() {
+        let ready = json!({
+            "user": {"id": "1", "username": "me"},
+            "guilds": [{"id": "10", "properties": {"name": "Test"}, "channels": [
+                {"id": "11", "name": "general", "type": 0, "position": 0},
+                {"id": "12", "name": "Lounge", "type": 2, "position": 0},
+            ]}],
+        });
+        let names = Arc::default();
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Arc::clone(&names));
+        let (live, _) = tokio::sync::broadcast::channel(8);
+        let lists = MemberLists::new(Vec::new(), live, names, Presence::Online);
+        let (snapshots, mut watcher) = watch::channel(Arc::new(Snapshot::default()));
+        let mut publisher = Publisher::new(snapshots);
+        publisher.changed();
+        publisher.publish(&mut tracker, &lists);
+        assert!(watcher.has_changed().unwrap());
+
+        let mut sent = |tracker: &mut Tracker, update: Value| {
+            watcher.mark_unchanged();
+            tracker.apply(&Event::PassiveUpdateV2, &update);
+            publisher.perhaps();
+            assert!(publisher.stale());
+            publisher.publish(tracker, &lists);
+            assert!(!publisher.stale());
+            watcher.has_changed().unwrap()
+        };
+        let message = |id: &str| json!({"guild_id": "10", "updated_channels": [{"id": "11", "last_message_id": id}]});
+        let latest = "9000000000000000000";
+        assert!(sent(&mut tracker, message(latest)), "unread now");
+        let later = "9000000000000000001";
+        assert!(!sent(&mut tracker, message(later)), "unread already");
+        let joined = json!({"guild_id": "10", "updated_voice_states": [
+            {"user_id": "2", "channel_id": "12", "session_id": "a"},
+        ]});
+        assert!(sent(&mut tracker, joined.clone()), "someone joined voice");
+        assert!(!sent(&mut tracker, joined), "they're there already");
+        let member = json!({"guild_id": "10", "updated_members": [
+            {"user": {"id": "3", "username": "cid"}, "roles": []},
+        ]});
+        assert!(sent(&mut tracker, member.clone()), "someone new is known");
+        assert!(!sent(&mut tracker, member));
+
+        // What surely changed goes out whatever it shows.
+        watcher.mark_unchanged();
+        publisher.changed();
+        publisher.publish(&mut tracker, &lists);
+        assert!(watcher.has_changed().unwrap());
+    }
 
     /// How long the next snapshot is from now.
     fn left(publisher: &Publisher) -> Duration {

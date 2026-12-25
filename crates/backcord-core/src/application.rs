@@ -5141,6 +5141,18 @@ impl Application {
         self.window_pictures = pictures.into_iter().collect();
     }
 
+    /// The window went out of sight, to the tray or minimized, showing
+    /// `pictures`: those off screen go now, rather than wait there for as
+    /// long as no others come. What it showed stays, so it comes back whole.
+    pub fn window_went(&mut self, pictures: Vec<String>) {
+        self.window_shows(pictures);
+        let before = self.state.pictures.len();
+        self.let_go_off_screen();
+        if self.state.pictures.len() != before {
+            self.state.picture_changes += 1;
+        }
+    }
+
     /// Whether a message jumped to is still on its way into view.
     pub fn seeks(&self) -> bool {
         self.seeking.is_some()
@@ -5657,7 +5669,7 @@ impl Application {
             .pictures
             .iter()
             .filter(|(url, _)| is_custom_emoji(url))
-            .map(|(_, picture)| picture.rgba.len())
+            .map(|(_, picture)| picture.bytes())
             .sum();
         self.emoji_bytes_kept = self.emoji_bytes;
         (self.state.pictures.len() != before, called_off)
@@ -5698,7 +5710,7 @@ impl Application {
         // With those before this one, which the window had time to say what
         // it shows since.
         let heavy = self.picture_bytes > KEPT_PICTURE_BYTES;
-        let bytes = picture.rgba.len();
+        let bytes = picture.bytes();
         if emoji {
             self.emoji_bytes += bytes;
         } else {
@@ -5712,6 +5724,11 @@ impl Application {
         if others <= KEPT_PICTURES.max(2 * self.pictures_kept) && !heavy {
             return;
         }
+        self.let_go_off_screen();
+    }
+
+    /// Forgets the pictures nothing on screen shows, but custom emoji's.
+    fn let_go_off_screen(&mut self) {
         self.picture_bytes = 0;
         let aside = self
             .state

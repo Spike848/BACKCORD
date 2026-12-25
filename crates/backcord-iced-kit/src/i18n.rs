@@ -170,27 +170,58 @@ pub fn t(english: impl AsRef<str> + Into<String>) -> String {
         return english.into();
     }
     let english = english.as_ref();
-    // Two generations: past 10,000 the older goes, and what was asked
-    // since stays, rather than every translation going at once.
-    static KNOWN: OnceLock<Mutex<[HashMap<String, String>; 2]>> = OnceLock::new();
+    static KNOWN: OnceLock<Mutex<Known>> = OnceLock::new();
     let known = KNOWN.get_or_init(Mutex::default);
-    if let Ok(mut known) = known.lock() {
-        if let Some(italian) = known[0].get(english) {
-            return italian.clone();
-        }
-        if let Some(italian) = known[1].remove(english) {
-            known[0].insert(english.to_owned(), italian.clone());
-            return italian;
-        }
+    if let Ok(mut known) = known.lock()
+        && let Some(italian) = known.get(english)
+    {
+        return italian;
     }
     let italian = translate(english, 0);
     if let Ok(mut known) = known.lock() {
-        if known[0].len() > 10_000 {
-            known[1] = std::mem::take(&mut known[0]);
-        }
-        known[0].insert(english.to_owned(), italian.clone());
+        known.keep(english, italian.clone());
     }
     italian
+}
+
+/// The translations [`t`] made lately, in two generations: as the newer
+/// fills up the older goes, and what was asked since stays, rather than
+/// every translation going at once.
+#[derive(Default)]
+struct Known {
+    newer: HashMap<String, String>,
+    older: HashMap<String, String>,
+    /// What the newer takes, about.
+    bytes: usize,
+}
+
+impl Known {
+    /// The most bytes a generation takes: some thousands of labels, many
+    /// times what a window shows.
+    const MOST: usize = 1 << 20;
+    /// What an entry takes beside its texts: two `String`s, their
+    /// allocations and the map's room.
+    const ENTRY: usize = 96;
+
+    fn get(&mut self, english: &str) -> Option<String> {
+        if let Some(italian) = self.newer.get(english) {
+            return Some(italian.clone());
+        }
+        let (english, italian) = self.older.remove_entry(english)?;
+        self.keep(&english, italian.clone());
+        Some(italian)
+    }
+
+    fn keep(&mut self, english: &str, italian: String) {
+        let bytes = english.len() + italian.len() + Self::ENTRY;
+        if self.bytes + bytes > Self::MOST {
+            self.older = std::mem::take(&mut self.newer);
+            self.bytes = 0;
+        }
+        if self.newer.insert(english.to_owned(), italian).is_none() {
+            self.bytes += bytes;
+        }
+    }
 }
 
 fn translate(english: &str, depth: u8) -> String {
@@ -452,6 +483,26 @@ fn push_word(out: &mut String, word: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// However long the texts, the translations kept stay within two
+    /// generations, and one asked for again outlives the older's end.
+    #[test]
+    fn the_translations_kept_are_bounded_by_bytes() {
+        let mut known = Known::default();
+        known.keep("asked", "chiesto".to_owned());
+        let long = "x".repeat(4000);
+        for n in 0..2000 {
+            known.keep(&format!("{n} {long}"), long.clone());
+            assert_eq!(known.get("asked").as_deref(), Some("chiesto"));
+        }
+        let held: usize = [&known.newer, &known.older]
+            .into_iter()
+            .flatten()
+            .map(|(english, italian)| english.len() + italian.len())
+            .sum();
+        assert!(held <= 2 * Known::MOST, "{held} bytes");
+        assert!(known.newer.len() + known.older.len() > 100, "still a cache");
+    }
 
     /// "Silenziato fino a 21:41" and "fino a Domani" read wrong.
     #[test]

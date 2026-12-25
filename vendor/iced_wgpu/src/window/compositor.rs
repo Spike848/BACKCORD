@@ -27,6 +27,13 @@ pub struct Compositor {
 /// late frame is made up for before the screen has none.
 const FRAMES_AHEAD: u32 = 2;
 
+/// BACKCORD port: how much of the card's memory is asked for at once, for
+/// buffers and small textures to share: the least the allocator takes, and
+/// one of the pages small pictures are on. Nothing of it is given back while
+/// anything in it is used, and on NVIDIA's driver each byte is a byte of the
+/// process's own memory too. wgpu's own least, `MemoryUsage`, is 8 MiB.
+const MEMORY_BLOCK: u64 = 4 * 1024 * 1024;
+
 /// A compositor error.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
@@ -159,7 +166,10 @@ async fn request_device(
                 label: Some("iced_wgpu::window::compositor device descriptor"),
                 required_features: wgpu::Features::empty(),
                 required_limits: required_limits.clone(),
-                memory_hints: wgpu::MemoryHints::MemoryUsage,
+                memory_hints: wgpu::MemoryHints::Manual {
+                    suballocated_device_memory_block_size: MEMORY_BLOCK
+                        ..MEMORY_BLOCK + 1,
+                },
                 trace: wgpu::Trace::Off,
                 experimental_features: wgpu::ExperimentalFeatures::disabled(),
             })

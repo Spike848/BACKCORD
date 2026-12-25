@@ -383,11 +383,12 @@ impl Hooks<Message> for Breathe {
         &mut self,
         state: &mut Breath,
         event: &iced::Event,
-        _: At,
+        at: At,
         shell: &mut iced::advanced::Shell<'_, Message>,
         child: &mut Inner<'_, '_, Message>,
     ) {
         if self.plays
+            && at.bounds.intersects(&at.viewport)
             && let iced::Event::Window(window::Event::RedrawRequested(now)) = event
         {
             state.began.get_or_insert(*now);

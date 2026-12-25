@@ -218,7 +218,8 @@ iced_tiny_skia and carrying each marked change over.
    next scroll or hover rasterized them all in one frame. Each is rasterized
    once and coloured for each colour it's drawn in, so a name whose colour
    moves isn't rasterized on every frame. Texts laid out as they're drawn
-   stay likewise, where stock dropped each one a frame didn't draw. Tests in
+   stay likewise, where stock dropped each one a frame didn't draw. Enough
+   new ones is 4,096, or 8 MiB of them, which some emoji take. Tests in
    `text.rs` count what's rasterized.
 34. `blit.rs` `resized`: each source row is stretched once and kept for the
    rows sampling it, and two rows are mixed at a time with no branch. A

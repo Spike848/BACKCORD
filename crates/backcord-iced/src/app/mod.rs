@@ -23,6 +23,7 @@ mod message;
 mod screens;
 mod settle;
 mod subscription;
+mod unhurried;
 mod view;
 #[cfg(test)]
 pub(crate) use view::CHOSEN_FACE;
@@ -789,6 +790,8 @@ impl App {
         let keys = self.follow_keys(popups);
         crate::web_video::follow(self);
         self.video.show_bar(crate::playback::bar_shown(self));
+        self.video
+            .set_unseen(self.shell.unseen && !self.others_show());
         // The bar comes and goes with full screen, and the room under it
         // with it.
         crate::window_bar::fit_window(self);

@@ -163,3 +163,93 @@ fn at_rest_no_list_is_made() {
     let _ = app.sync();
     assert_eq!(app.lists_seen.made, (before.0 + 1, before.1 + 1));
 }
+
+/// A scroll looks through the rows it brings into view, not through every
+/// picture the window shows, and still asks for one that's missing.
+#[test]
+fn a_scroll_looks_for_the_pictures_of_its_own_rows_alone() {
+    use crate::sync::{Scrolled, WHOLE};
+    const FAR: &str = "https://cdn.discordapp.com/avatars/7/far.webp?size=128";
+    let (mut app, _folder) = preview();
+    super::long_history(&mut app, 200);
+    super::scroll_up(&mut app, 1.0);
+    change(&mut app, |state| {
+        let messages = Arc::make_mut(&mut state.messages);
+        Arc::make_mut(&mut messages[0]).avatar = Some(FAR.into());
+    });
+    // All that shows at the newest message is here.
+    let here = app.pictures_shown(true);
+    assert!(!here.iter().any(|url| url == FAR), "far up");
+    change(&mut app, |state| {
+        for url in here {
+            state.pictures.insert(url, Arc::default());
+        }
+    });
+    app.asking = false;
+    WHOLE.set(0);
+    for list in [Scrolled::Messages, Scrolled::Sidebar, Scrolled::Members] {
+        let _ = app.ask_scrolled(list);
+        assert!(!app.asking, "{list:?}");
+    }
+    let whole = *app.timeline.tops.last().expect("rows");
+    app.timeline.from_end = whole - app.timeline.height;
+    let _ = app.ask_scrolled(Scrolled::Messages);
+    assert!(app.asking, "its avatar came into view");
+    assert_eq!(WHOLE.get(), 0);
+}
+
+/// A stage's crowd is hundreds: only the pictures of those near the list's
+/// view are asked for and kept, and the others' once it's scrolled to them.
+#[test]
+fn a_crowd_in_a_voice_channel_asks_only_for_the_faces_near() {
+    use crate::sidebar::SideRow;
+    use backcord_core::chat::VoicePerson;
+    let (mut app, _folder) = in_a_server();
+    let face =
+        |index: usize| format!("https://cdn.discordapp.com/avatars/{index}/crowd.webp?size=128");
+    let voice = app
+        .sidebar
+        .rows
+        .iter()
+        .find_map(|row| match row {
+            SideRow::Room(room) if room.voice => Some(room.id.clone()),
+            _ => None,
+        })
+        .expect("the server's voice channel");
+    change(&mut app, |state| {
+        // In no call, which lists its people in its own order.
+        state.voice.room = None;
+        let mut rooms = state.rooms.iter_mut();
+        let room = rooms.find(|room| room.id == voice).expect("listed");
+        Arc::make_mut(room).people = (0..500)
+            .map(|index| VoicePerson {
+                id: index.to_string(),
+                name: format!("Person {index}"),
+                avatar: Some(face(index)),
+                ..VoicePerson::default()
+            })
+            .collect();
+    });
+    app.make_lists();
+    let crowd = |app: &App| {
+        app.pictures_shown(false)
+            .into_iter()
+            .filter(|url| url.contains("/crowd.webp"))
+            .collect::<std::collections::HashSet<_>>()
+    };
+    let listed = app
+        .sidebar
+        .rows
+        .iter()
+        .any(|row| matches!(row, SideRow::Room(room) if room.people.len() == 500));
+    assert!(listed, "the channel's row shows them");
+    let near = crowd(&app);
+    assert!(near.contains(&face(0)), "in view");
+    // The server's card in the rail asks for some ahead, too.
+    assert!(near.len() < 250, "{} asked for", near.len());
+    assert!(!near.contains(&face(499)), "far below");
+    app.sidebar.scroll.offset = 250.0 * 30.0;
+    let far = crowd(&app);
+    assert!(far.contains(&face(250)), "scrolled to");
+    assert!(far.len() < 250, "{} asked for", far.len());
+}

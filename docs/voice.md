@@ -246,7 +246,10 @@ as people come and go. Whenever the tiles, their size, the scroll or the
 large tile change, `call::stage::place_videos` tells each feed where its
 tile shows, so each feed is made at its tile's size in physical pixels, and
 only while the tile is in view. A tile scrolled away, or a call whose window
-is closed to the tray, makes no pictures and keeps no buffers. While the
+is closed to the tray, makes no pictures and keeps no buffers. A camera the
+window hasn't drawn for a second (minimised, or covered by Settings) is still
+decoded, but made into a picture once a second (`Feed::unseen`), and redraws
+nothing until it's drawn again. While the
 call is off screen, one camera shows in the corner (`call/corner.rs`), made
 at the corner's size: the large tile's, or else, with no stream to show
 there, the first of someone else's. The others make none. The CPU renderer

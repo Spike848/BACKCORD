@@ -2626,8 +2626,9 @@ impl PixelBuffer for Vec<u8> {
     }
 }
 
-/// Makes a buffer for a `width` by `height` picture holding `rgba`.
-pub type MakePixels = fn(u32, u32, &[u8]) -> Box<dyn PixelBuffer>;
+/// Makes `rgba`, a `width` by `height` picture's pixels, a buffer: it's given
+/// them to change where they are rather than in a copy.
+pub type MakePixels = fn(u32, u32, Vec<u8>) -> Box<dyn PixelBuffer>;
 
 static MAKE_PIXELS: std::sync::OnceLock<MakePixels> = std::sync::OnceLock::new();
 
@@ -2639,7 +2640,7 @@ pub fn set_pixel_buffers(make: MakePixels) {
 impl Pixels {
     pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Self {
         let buffer = match MAKE_PIXELS.get() {
-            Some(make) => make(width, height, &rgba),
+            Some(make) => make(width, height, rgba),
             None => Box::new(rgba),
         };
         Self { buffer }
@@ -2855,6 +2856,19 @@ impl Picture {
             },
         };
         Box::new(frames.take(animation.delays.len()))
+    }
+
+    /// The bytes it takes in memory: its pixels, and an animation's file
+    /// where that isn't on the disk, which can be a hundred times as much.
+    pub fn bytes(&self) -> usize {
+        let file = match &self.animation {
+            Some(Animation {
+                file: AnimationFile::Memory(data),
+                ..
+            }) => data.len(),
+            _ => 0,
+        };
+        self.rgba.len() + file
     }
 
     /// Whether it can no longer play, as its file went: downloaded again,
@@ -11666,10 +11680,12 @@ mod tests {
             )
         };
         assert!(memory(&picture));
+        assert_eq!(picture.bytes(), picture.rgba.len() + data.len());
         let kept = directory.path().join("kept.gif");
         std::fs::write(&kept, &data).unwrap();
         picture.read_from(KeptPicture::Plain(kept.clone()), "");
         assert!(!memory(&picture));
+        assert_eq!(picture.bytes(), picture.rgba.len());
         assert_eq!(picture.frames().collect::<Vec<_>>(), frames);
         // Gone, it has no frames, and its first stays.
         std::fs::remove_file(&kept).unwrap();

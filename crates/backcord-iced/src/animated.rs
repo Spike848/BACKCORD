@@ -29,7 +29,8 @@ use crate::{
 /// going back over a Shop's card.
 const RESTING_BYTES: usize = 32 * 1024 * 1024;
 /// How long it keeps them: views go on being built for as long as anything
-/// happens, and one built after this lets them go.
+/// happens, and one built after this lets them go, as does the look at the
+/// budget while others play.
 const RESTING: Duration = Duration::from_secs(30);
 
 /// How often the budget over all moving pictures is looked at again.
@@ -37,6 +38,46 @@ const BALANCE: Duration = Duration::from_secs(1);
 /// The time between two of the screen's own frames where it doesn't say, at
 /// 60 a second.
 const REFRESH: Duration = Duration::from_micros(16_667);
+
+/// The shortest beat moving pictures are brought onto ([`beat`]), and the
+/// least time their player shows a frame, in milliseconds.
+const LEAST_BEAT: u32 = 10;
+
+/// The time every frame of a picture with these `delays` lasts a whole
+/// number of, which its frames may all fall due on; none for one whose
+/// delays share less than [`LEAST_BEAT`].
+fn beat(delays: &[u32]) -> Option<Duration> {
+    let shared = delays.iter().fold(0, |shared, delay| {
+        let (mut shared, mut left) = (shared, (*delay).max(LEAST_BEAT));
+        while left > 0 {
+            (shared, left) = (left, shared % left);
+        }
+        shared
+    });
+    (shared >= LEAST_BEAT).then(|| Duration::from_millis(u64::from(shared)))
+}
+
+/// How far, in ns, to move a frame due at `due` towards the nearest of the
+/// beats counted from `began`: a sixteenth of one at the most, so nothing
+/// shows of it, and a picture is on the beat within eight frames.
+fn towards_beat(due: Instant, began: Instant, beat: Duration) -> i64 {
+    let beat = i64::try_from(beat.as_nanos()).unwrap_or(i64::MAX).max(1);
+    let since = due.saturating_duration_since(began).as_nanos();
+    let past = i64::try_from(since % u128::from(beat.unsigned_abs())).unwrap_or(0);
+    let away = if past > beat / 2 { beat - past } else { -past };
+    let most = (beat / 16).max(1);
+    away.clamp(-most, most)
+}
+
+/// `at`, moved by so many ns.
+fn moved(at: Instant, by: i64) -> Instant {
+    let length = Duration::from_nanos(by.unsigned_abs());
+    if by < 0 {
+        at.checked_sub(length).unwrap_or(at)
+    } else {
+        at + length
+    }
+}
 
 /// A moving picture on screen: its decoder, made on the first redraw that
 /// finds it in view, and the frame showing.
@@ -49,6 +90,9 @@ pub struct Playing {
     /// Where its player starts, once made: the frame and pass the picture
     /// was at at another size.
     from: Option<(usize, u32)>,
+    /// How much later than its player says its frames show, in ns, to fall
+    /// due with other pictures' ([`towards_beat`]).
+    late: i64,
 }
 
 /// A moving picture by its core picture and the size in the display's
@@ -238,6 +282,8 @@ impl Players {
         }
         self.balanced.set(Some((now, spent)));
         self.ask_refresh();
+        // Those gone too long go though no view is built meanwhile.
+        self.resting.borrow_mut().settle(now);
         // Microseconds of decoding over those the threads had, in hundredths.
         let had = (took.as_micros() as u64).max(1) * decode_threads() as u64;
         let load = spent.saturating_sub(before) * 100 / had;
@@ -402,6 +448,7 @@ impl Players {
                             frame: Some(frame.clone()),
                             first: None,
                             from: place,
+                            late: 0,
                         }
                     });
                 }
@@ -655,6 +702,7 @@ impl Animated<'_> {
                 frame: None,
                 first: None,
                 from: None,
+                late: 0,
             });
             if let Some(place) = entry.from.take() {
                 player = player.resumed(place);
@@ -678,16 +726,28 @@ impl Animated<'_> {
         // The frame nearest to this one of the screen's: what falls due
         // sooner than halfway to its next shows now.
         let half = self.players.refresh.get().unwrap_or(REFRESH) / 2;
-        if let Some(due) = player.due()
+        if let Some(due) = player.due().map(|due| moved(due, entry.late))
             && due <= now + half
-            && let Some(frame) = player.next_frame(due.max(now))
+            && let Some(frame) = player.next_frame(moved(due.max(now), -entry.late))
         {
             // In the renderer's order and fitted to the size drawn already,
             // so it's copied in one to one.
             entry.frame = Some(frame);
             entry.first = None;
+            // Each picture began when it happened to: left so, a few of them
+            // fall due at every frame of the screen, and each redraws the
+            // whole window. On one beat, those as fast share their redraws.
+            if let Some(animation) = self.picture.animation.as_ref()
+                && let Some(beat) = beat(&animation.delays)
+                && let Some(due) = player.due()
+            {
+                let began = backcord_iced_kit::widgets::motion::began();
+                entry.late += towards_beat(moved(due, entry.late), began, beat);
+            }
         }
-        player.due().map(|due| self.players.paced(due, now))
+        player
+            .due()
+            .map(|due| self.players.paced(moved(due, entry.late), now))
     }
 
     /// The frame showing, or the still until there is one, laid out at
@@ -924,7 +984,8 @@ mod tests {
         assert_eq!(players.resting_bytes(), 0, "taken to play");
         hide();
         let later = Instant::now() + RESTING + Duration::from_secs(1);
-        players.resting.borrow_mut().settle(later);
+        // No view is built, but another picture plays on.
+        players.balance(later);
         assert_eq!(players.resting_bytes(), 0, "gone too long");
     }
 
@@ -971,6 +1032,44 @@ mod tests {
             (55..=64).contains(&redraws),
             "{redraws} in 60 of the screen's"
         );
+    }
+
+    /// Sixteen pictures of three paces, each begun when it happened to, come
+    /// to share their redraws, and none is ever moved by more than a
+    /// sixteenth of its frame's time.
+    #[test]
+    fn pictures_begun_apart_come_to_redraw_together() {
+        let ms = Duration::from_millis;
+        let began = Instant::now();
+        let delays = [40_u32, 50, 100];
+        let mut due: Vec<(Instant, u32)> = (0..16_u64)
+            .map(|at| (began + ms(1000 + at * 37), delays[at as usize % 3]))
+            .collect();
+        let mut redraws = std::collections::BTreeSet::new();
+        for (due, delay) in &mut due {
+            let beat = beat(&[*delay, *delay]).expect("a beat");
+            assert_eq!(beat, ms(u64::from(*delay)));
+            while *due < began + ms(5000) {
+                let by = towards_beat(*due, began, beat);
+                assert!(by.unsigned_abs() <= beat.as_nanos() as u64 / 16);
+                *due = moved(*due, by) + beat;
+                if *due >= began + ms(4000) && *due < began + ms(5000) {
+                    redraws.insert(*due);
+                }
+            }
+        }
+        // 25 and 20 a second, five of them at once; those of 100 ms are all
+        // among the 20. Apart, they'd be up to 300.
+        assert_eq!(redraws.len(), 40);
+    }
+
+    #[test]
+    fn a_beat_is_what_every_delay_is_made_of() {
+        let ms = Duration::from_millis;
+        assert_eq!(beat(&[60, 90, 30]), Some(ms(30)));
+        assert_eq!(beat(&[0, 40]), Some(ms(10)), "shown for 10 at the least");
+        assert_eq!(beat(&[33, 33, 34]), None, "left as it falls");
+        assert_eq!(beat(&[]), None);
     }
 
     /// A picture under a screen over the whole window asks for no frame, and

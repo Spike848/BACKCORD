@@ -345,7 +345,7 @@ impl Cache {
         #[cfg(feature = "image")]
         {
             self.receive();
-            self.raster.cache.trim(|id, page, entry, _bind_group| {
+            self.raster.cache.trim(now, |id, page, entry, _bind_group| {
                 if let Some(page) = page {
                     self.pages.remove(page, entry, now);
                     return;
@@ -510,7 +510,9 @@ mod worker {
                 backend,
                 texture_layout,
                 shell: shell.clone(),
-                belt: crate::belt::StagingBelt::new(4 * 1024 * 1024),
+                // BACKCORD port: 4 MiB stock, one of which stayed mapped once
+                // it had been used. A larger picture gets a chunk its size.
+                belt: crate::belt::StagingBelt::new(super::CHUNK_SIZE),
                 jobs: jobs_receiver,
                 output: work_sender,
                 quit: quit_receiver,

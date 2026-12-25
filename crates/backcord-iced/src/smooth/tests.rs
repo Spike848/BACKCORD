@@ -75,8 +75,12 @@ fn the_shader_validates() {
 
 #[test]
 fn the_network_has_rife_v4_6s_weights() {
-    let layers = rife::model();
+    let layers: Vec<rife::Layer> = rife::layers().collect();
     assert_eq!(layers.len(), 44);
+    // Written one after another, they fill the GPU's buffer to its end,
+    // whose size is worked out without reading any of them.
+    let packed: usize = layers.iter().map(|layer| gpu::pack(layer).len() * 4).sum();
+    assert_eq!(packed as u64, gpu::weight_bytes());
     let count: usize = layers
         .iter()
         .map(|layer| layer.weights.len() + layer.bias.len())

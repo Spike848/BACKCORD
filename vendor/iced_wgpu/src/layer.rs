@@ -15,6 +15,17 @@ use crate::triangle;
 
 pub type Stack = layer::Stack<Layer>;
 
+/// BACKCORD port: whether nothing of a quad shows: no colour, border or
+/// shadow, as a plain button's or a row's at rest. Stock had the graphics card
+/// blend every pixel of it with nothing.
+fn draws_nothing(quad: &renderer::Quad, background: &Background) -> bool {
+    let unseen = |color: Color| color.a <= 0.0;
+
+    matches!(background, Background::Color(color) if unseen(*color))
+        && (quad.border.width <= 0.0 || unseen(quad.border.color))
+        && unseen(quad.shadow.color)
+}
+
 #[derive(Debug)]
 pub struct Layer {
     pub bounds: Rectangle,
@@ -44,6 +55,12 @@ impl Layer {
         background: Background,
         transformation: Transformation,
     ) {
+        // BACKCORD port: the group fade.
+        let background = crate::fade::background(background);
+        if draws_nothing(&quad, &background) {
+            return;
+        }
+
         let bounds = quad.bounds * transformation;
 
         let quad = Quad {
@@ -62,7 +79,7 @@ impl Layer {
             snap: quad.snap as u32,
         };
 
-        self.quads.add(quad, &crate::fade::background(background));
+        self.quads.add(quad, &background);
     }
 
     pub fn draw_paragraph(
@@ -410,5 +427,41 @@ impl Default for Layer {
             pending_meshes: Vec::new(),
             pending_text: Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A quad with nothing to show isn't sent to the graphics card; one with
+    /// a colour, a border or a shadow is.
+    #[test]
+    fn a_quad_of_no_colour_is_not_drawn() {
+        let mut layer = Layer::default();
+        let mut draw = |quad: renderer::Quad, color: Color| {
+            layer.quads.clear();
+            layer.draw_quad(quad, color.into(), Transformation::IDENTITY);
+            !layer.quads.is_empty()
+        };
+        let plain = renderer::Quad {
+            bounds: Rectangle::new(Point::ORIGIN, core::Size::new(40.0, 20.0)),
+            ..renderer::Quad::default()
+        };
+        assert!(!draw(plain, Color::TRANSPARENT));
+        assert!(draw(plain, Color::WHITE));
+
+        let mut outlined = plain;
+        outlined.border.width = 1.0;
+        outlined.border.color = Color::TRANSPARENT;
+        assert!(!draw(outlined, Color::TRANSPARENT));
+        // It covers the edge of a fill, which shows.
+        assert!(draw(outlined, Color::WHITE));
+        outlined.border.color = Color::WHITE;
+        assert!(draw(outlined, Color::TRANSPARENT));
+
+        let mut raised = plain;
+        raised.shadow.color = Color::BLACK;
+        assert!(draw(raised, Color::TRANSPARENT));
     }
 }

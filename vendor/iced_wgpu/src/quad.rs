@@ -4,7 +4,7 @@ mod solid;
 use gradient::Gradient;
 use solid::Solid;
 
-use crate::buffer::Kept;
+use crate::buffer::{Gathered, Kept};
 use crate::core::{Background, Rectangle, Transformation};
 use crate::graphics;
 use crate::graphics::color;
@@ -13,15 +13,12 @@ use bytemuck::{Pod, Zeroable};
 
 use std::mem;
 
-/// BACKCORD port: the quads a new layer's buffer has room for, 64 KiB, the
-/// least Direct3D 12 gives a buffer. Stock, 2,000 of each kind, 768 KiB,
-/// were made and cleared for every layer, a popup's many at once in the
-/// frame it opened, though few hold more than some quads. A fuller one
-/// grows, and stays so.
-const INITIAL_INSTANCES: usize = 500;
+/// BACKCORD port: the quads the window's buffer has room for at first: 64 KiB,
+/// the least Direct3D 12 gives a buffer. More make it grow, and it stays so.
+const INITIAL_INSTANCES: usize = 512;
 
 /// BACKCORD port: the same for gradients, which are larger.
-const INITIAL_GRADIENTS: usize = 250;
+const INITIAL_GRADIENTS: usize = 256;
 
 /// The properties of a quad.
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -62,36 +59,61 @@ pub struct Pipeline {
     constant_layout: wgpu::BindGroupLayout,
 }
 
-#[derive(Default)]
+/// BACKCORD port: every layer's quads are in one buffer for each kind, and all
+/// layers read the same constants. Stock had a buffer of each for every layer,
+/// kept for as long as the window.
 pub struct State {
-    layers: Vec<Layer>,
-    prepare_layer: usize,
+    constants: Option<Constants>,
+    solids: Gathered<Solid>,
+    gradients: Gathered<Gradient>,
+    /// Where each layer's solid quads begin, and its gradients.
+    layers: Vec<(usize, usize)>,
 }
 
 impl State {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            constants: None,
+            solids: Gathered::new(
+                "iced_wgpu.quad.solid.buffer",
+                INITIAL_INSTANCES,
+            ),
+            gradients: Gathered::new(
+                "iced_wgpu.quad.gradient.buffer",
+                INITIAL_GRADIENTS,
+            ),
+            layers: Vec::new(),
+        }
     }
 
-    pub fn prepare(
+    /// Takes the next layer's quads.
+    pub fn prepare(&mut self, quads: &Batch) {
+        let solids = self.solids.push(&quads.solids);
+        let gradients = self.gradients.push(&quads.gradients);
+        self.layers.push((solids, gradients));
+    }
+
+    /// Writes the quads taken, once every layer's are.
+    pub fn upload(
         &mut self,
         pipeline: &Pipeline,
         device: &wgpu::Device,
         belt: &mut crate::belt::StagingBelt,
         encoder: &mut wgpu::CommandEncoder,
-        quads: &Batch,
         transformation: Transformation,
         scale: f32,
     ) {
-        if self.layers.len() <= self.prepare_layer {
-            self.layers
-                .push(Layer::new(device, &pipeline.constant_layout));
+        if self.layers.is_empty() {
+            return;
         }
 
-        let layer = &mut self.layers[self.prepare_layer];
-        layer.prepare(device, encoder, belt, quads, transformation, scale);
-
-        self.prepare_layer += 1;
+        self.constants
+            .get_or_insert_with(|| {
+                Constants::new(device, &pipeline.constant_layout)
+            })
+            .update(device, encoder, belt, transformation, scale);
+        self.solids.upload(device, encoder, belt);
+        self.gradients.upload(device, encoder, belt);
     }
 
     pub fn render<'a>(
@@ -102,48 +124,54 @@ impl State {
         quads: &Batch,
         render_pass: &mut wgpu::RenderPass<'a>,
     ) {
-        if let Some(layer) = self.layers.get(layer) {
-            render_pass.set_scissor_rect(
-                bounds.x,
-                bounds.y,
-                bounds.width,
-                bounds.height,
-            );
+        let (Some(constants), Some(&(solids, gradients))) =
+            (&self.constants, self.layers.get(layer))
+        else {
+            return;
+        };
 
-            let mut solid_offset = 0;
-            let mut gradient_offset = 0;
+        render_pass.set_scissor_rect(
+            bounds.x,
+            bounds.y,
+            bounds.width,
+            bounds.height,
+        );
 
-            for (kind, count) in &quads.order {
-                match kind {
-                    Kind::Solid => {
+        let mut solid_offset = solids;
+        let mut gradient_offset = gradients;
+
+        for (kind, count) in &quads.order {
+            match kind {
+                Kind::Solid => {
+                    if let Some(instances) = self.solids.slice() {
                         pipeline.solid.render(
                             render_pass,
-                            &layer.constants,
-                            &layer.solid,
+                            &constants.bind_group,
+                            instances,
                             solid_offset..(solid_offset + count),
                         );
-
-                        solid_offset += count;
                     }
-                    Kind::Gradient => {
-                        if let Some(gradient) = &layer.gradient {
-                            pipeline.gradient.render(
-                                render_pass,
-                                &layer.constants,
-                                gradient,
-                                gradient_offset..(gradient_offset + count),
-                            );
-                        }
 
-                        gradient_offset += count;
+                    solid_offset += count;
+                }
+                Kind::Gradient => {
+                    if let Some(instances) = self.gradients.slice() {
+                        pipeline.gradient.render(
+                            render_pass,
+                            &constants.bind_group,
+                            instances,
+                            gradient_offset..(gradient_offset + count),
+                        );
                     }
+
+                    gradient_offset += count;
                 }
             }
         }
     }
 
     pub fn trim(&mut self) {
-        self.prepare_layer = 0;
+        self.layers.clear();
     }
 }
 
@@ -174,70 +202,44 @@ impl Pipeline {
     }
 }
 
+/// BACKCORD port: what every quad of the window is placed by.
 #[derive(Debug)]
-pub struct Layer {
-    constants: wgpu::BindGroup,
-    constants_buffer: wgpu::Buffer,
-    /// BACKCORD port: what `constants_buffer` holds.
+struct Constants {
+    bind_group: wgpu::BindGroup,
+    buffer: wgpu::Buffer,
+    /// What `buffer` holds.
     kept: Kept,
-    solid: solid::Layer,
-    /// BACKCORD port: made with the layer's first gradient; most have none.
-    gradient: Option<gradient::Layer>,
 }
 
-impl Layer {
-    pub fn new(
+impl Constants {
+    fn new(
         device: &wgpu::Device,
         constant_layout: &wgpu::BindGroupLayout,
     ) -> Self {
-        let constants_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("iced_wgpu::quad uniforms buffer"),
             size: mem::size_of::<Uniforms>() as wgpu::BufferAddress,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
-        let constants = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("iced_wgpu::quad uniforms bind group"),
             layout: constant_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
-                resource: constants_buffer.as_entire_binding(),
+                resource: buffer.as_entire_binding(),
             }],
         });
 
         Self {
-            constants,
-            constants_buffer,
+            bind_group,
+            buffer,
             kept: Kept::default(),
-            solid: solid::Layer::new(device),
-            gradient: None,
         }
     }
 
-    pub fn prepare(
-        &mut self,
-        device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        belt: &mut crate::belt::StagingBelt,
-        quads: &Batch,
-        transformation: Transformation,
-        scale: f32,
-    ) {
-        self.update(device, encoder, belt, transformation, scale);
-
-        if !quads.solids.is_empty() {
-            self.solid.prepare(device, encoder, belt, &quads.solids);
-        }
-
-        if !quads.gradients.is_empty() {
-            self.gradient
-                .get_or_insert_with(|| gradient::Layer::new(device))
-                .prepare(device, encoder, belt, &quads.gradients);
-        }
-    }
-
-    pub fn update(
+    fn update(
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
@@ -255,7 +257,7 @@ impl Layer {
 
         belt.write_buffer(
             encoder,
-            &self.constants_buffer,
+            &self.buffer,
             0,
             (bytes.len() as u64).try_into().expect("Sized uniforms"),
             device,
@@ -267,17 +269,17 @@ impl Layer {
 /// A group of [`Quad`]s rendered together.
 #[derive(Default, Debug)]
 pub struct Batch {
-    /// The solid quads of the [`Layer`].
+    /// The solid quads of the layer.
     solids: Vec<Solid>,
 
-    /// The gradient quads of the [`Layer`].
+    /// The gradient quads of the layer.
     gradients: Vec<Gradient>,
 
-    /// The quad order of the [`Layer`].
+    /// The quad order of the layer.
     order: Order,
 }
 
-/// The quad order of a [`Layer`]; stored as a tuple of the quad type & its count.
+/// The quad order of a layer; stored as a tuple of the quad type & its count.
 type Order = Vec<(Kind, usize)>;
 
 impl Batch {
@@ -286,7 +288,7 @@ impl Batch {
         self.solids.is_empty() && self.gradients.is_empty()
     }
 
-    /// Adds a [`Quad`] with the provided `Background` type to the quad [`Layer`].
+    /// Adds a [`Quad`] with the provided `Background` type to the batch.
     pub fn add(&mut self, quad: Quad, background: &Background) {
         let kind = match background {
             Background::Color(color) => {

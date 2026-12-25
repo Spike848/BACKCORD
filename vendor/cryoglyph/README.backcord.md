@@ -6,7 +6,7 @@ benchmarks, examples and samples. `vendor/iced_wgpu` draws the iced client's
 text with it; the root `Cargo.toml` patches it in through
 `[patch.crates-io]`.
 
-Three changes, marked `BACKCORD port` in the source:
+Four changes, marked `BACKCORD port` in the source:
 
 1. `src/lib.rs`, `src/text_render.rs`, `src/cache.rs`, `src/shader.wgsl`:
    `TextArea::stretch` draws a text's glyphs larger or smaller than they were
@@ -23,3 +23,8 @@ Three changes, marked `BACKCORD port` in the source:
 3. `src/text_atlas.rs` `grow`: a texture out of room is copied into a larger
    one by the GPU. Stock made every glyph in it again and sent them all: 14
    to 18 ms on a name list's first showing.
+4. `src/text_render.rs` `prepare`, `src/text_atlas.rs` `vertices`: glyphs go
+   to a renderer's buffer through what the caller gives it, the frame's own
+   staging belt, and are written in room all of an atlas's renderers share.
+   Stock, each renderer had a belt and room of its own: a list with its edges
+   apart, and each group of text in the window, held several.

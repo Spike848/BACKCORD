@@ -8649,6 +8649,103 @@ impl Snapshot {
         self.now_playing.clone_from(&old.now_playing);
         self.spotify_linked = old.spotify_linked;
     }
+
+    /// Whether `other` shows the same. What snapshots share while it stays
+    /// is told by its address, so this looks at a pointer a server and a DM;
+    /// two made apart with the same in them may read as different. The names
+    /// are one for all snapshots, and are left out: see [`Names::state`].
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        // Every field is named, so a new one has to be compared too.
+        let Self {
+            status,
+            session,
+            user_id,
+            account,
+            servers,
+            folders,
+            favorites,
+            conversations,
+            friends,
+            friend_list,
+            blocked,
+            blocked_list,
+            ignored,
+            presence,
+            custom_status,
+            show_game,
+            status_settings,
+            status_until,
+            privacy,
+            playing,
+            game_running,
+            now_playing,
+            spotify_linked,
+            own_activities,
+            soundboard_volume,
+            stream_previews_hidden,
+            clips_voice_allowed,
+            join_sounds,
+            friend_requests,
+            voice,
+            voice_unknown,
+            voice_started,
+            voice_status,
+            voice_activities,
+            listed,
+            viewing,
+            names: _,
+        } = self;
+        fn shared<T: ?Sized>(one: &Option<Arc<T>>, other: &Option<Arc<T>>) -> bool {
+            match (one, other) {
+                (Some(one), Some(other)) => Arc::ptr_eq(one, other),
+                (None, None) => true,
+                _ => false,
+            }
+        }
+        servers.len() == other.servers.len()
+            && servers.iter().zip(&other.servers).all(|(one, other)| {
+                Arc::ptr_eq(&one.server, &other.server) && Arc::ptr_eq(&one.marks, &other.marks)
+            })
+            && conversations.len() == other.conversations.len()
+            && conversations
+                .iter()
+                .zip(&other.conversations)
+                .all(|(one, other)| Arc::ptr_eq(one, other))
+            && voice.same(&other.voice)
+            && Arc::ptr_eq(voice_started, &other.voice_started)
+            && Arc::ptr_eq(voice_status, &other.voice_status)
+            && Arc::ptr_eq(voice_activities, &other.voice_activities)
+            && Arc::ptr_eq(folders, &other.folders)
+            && Arc::ptr_eq(favorites, &other.favorites)
+            && Arc::ptr_eq(friends, &other.friends)
+            && Arc::ptr_eq(friend_list, &other.friend_list)
+            && Arc::ptr_eq(blocked, &other.blocked)
+            && Arc::ptr_eq(blocked_list, &other.blocked_list)
+            && Arc::ptr_eq(ignored, &other.ignored)
+            && Arc::ptr_eq(friend_requests, &other.friend_requests)
+            && Arc::ptr_eq(privacy, &other.privacy)
+            && Arc::ptr_eq(own_activities, &other.own_activities)
+            && Arc::ptr_eq(join_sounds, &other.join_sounds)
+            && shared(playing, &other.playing)
+            && shared(now_playing, &other.now_playing)
+            && shared(status_settings, &other.status_settings)
+            && *status == other.status
+            && *session == other.session
+            && *user_id == other.user_id
+            && *account == other.account
+            && *presence == other.presence
+            && *custom_status == other.custom_status
+            && *show_game == other.show_game
+            && *status_until == other.status_until
+            && *game_running == other.game_running
+            && *spotify_linked == other.spotify_linked
+            && *soundboard_volume == other.soundboard_volume
+            && *stream_previews_hidden == other.stream_previews_hidden
+            && *clips_voice_allowed == other.clips_voice_allowed
+            && *voice_unknown == other.voice_unknown
+            && *listed == other.listed
+            && *viewing == other.viewing
+    }
 }
 
 /// Keeps the snapshot's Spotify current: what plays, and whether one is

@@ -100,6 +100,16 @@ impl Hearing {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = output;
     }
 
+    /// A 20 ms frame that nobody hears, deafened or with no speakers open:
+    /// what each voice's effects hold goes once it's gone unheard for long,
+    /// as for those who stopped speaking.
+    fn unheard(&self) {
+        self.effects
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .end_frame();
+    }
+
     /// Deafening stops the sounds playing, as in Discord.
     pub fn set_deafened(&self, deafened: bool) {
         self.deafened.store(deafened, Ordering::Relaxed);
@@ -226,6 +236,7 @@ impl Listener for Hearing {
             }
         }
         if self.deafened.load(Ordering::Relaxed) {
+            self.unheard();
             return;
         }
         let output = self
@@ -233,6 +244,7 @@ impl Listener for Hearing {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(output) = output.as_ref() else {
+            self.unheard();
             return;
         };
         // Stereo Guard: who sent stereo lately stays silent for 3 s.
@@ -3326,6 +3338,32 @@ mod tests {
         let hiss = vec![10i16; FRAME * 2];
         hearing.tick(&[(1, &speech), (2, &hiss)]);
         assert_eq!(hearing.speaking(), vec![1]);
+    }
+
+    /// Deafened, nobody's voice goes through its effects, so what they hold,
+    /// tens of MiB for each voice's noise reduction, goes in a while too.
+    #[test]
+    fn deafened_the_voices_effects_are_let_go_of() {
+        let (ended, _) = tokio::sync::mpsc::unbounded_channel();
+        let hearing = Hearing::new(ended);
+        let held = || {
+            let effects = hearing.effects.lock().unwrap();
+            (effects.voices.len(), effects.levelers.len())
+        };
+        {
+            let mut effects = hearing.effects.lock().unwrap();
+            effects.voices.entry(7).or_default();
+            effects.levelers.entry(7).or_default();
+        }
+        hearing.deafened.store(true, Ordering::Relaxed);
+        let speech = vec![8_000i16; FRAME * 2];
+        hearing.tick(&[(7, &speech)]);
+        assert_eq!(held(), (1, 1), "kept for a moment");
+        for _ in 0..=DENOISER_FORGET_AFTER {
+            hearing.tick(&[(7, &speech)]);
+        }
+        assert_eq!(held(), (0, 0));
+        assert_eq!(hearing.speaking(), vec![7], "their ring still lights");
     }
 
     #[test]

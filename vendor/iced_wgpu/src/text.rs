@@ -156,6 +156,7 @@ impl Storage {
         queue: &wgpu::Queue,
         viewport: &cryoglyph::Viewport,
         encoder: &mut wgpu::CommandEncoder,
+        belt: &mut crate::belt::StagingBelt,
         format: wgpu::TextureFormat,
         state: &cryoglyph::Cache,
         swash: &mut cryoglyph::SwashCache,
@@ -196,6 +197,7 @@ impl Storage {
                             queue,
                             viewport,
                             encoder,
+                            belt,
                             &mut upload.renderer,
                             &mut group.atlas,
                             &mut upload.buffer_cache,
@@ -234,6 +236,7 @@ impl Storage {
                         queue,
                         viewport,
                         encoder,
+                        belt,
                         &mut renderer,
                         &mut group.atlas,
                         &mut buffer_cache,
@@ -1181,6 +1184,7 @@ impl State {
         queue: &wgpu::Queue,
         viewport: &Viewport,
         encoder: &mut wgpu::CommandEncoder,
+        belt: &mut crate::belt::StagingBelt,
         batch: &Batch,
         layer_bounds: Rectangle,
         layer_transformation: Transformation,
@@ -1303,6 +1307,7 @@ impl State {
                                 queue,
                                 window,
                                 encoder,
+                                belt,
                                 renderer,
                                 atlas,
                                 &mut self.cache,
@@ -1368,6 +1373,7 @@ impl State {
                         queue,
                         &viewport.0,
                         encoder,
+                        belt,
                         pipeline.format,
                         &pipeline.cache,
                         &mut self.swash,
@@ -1492,6 +1498,13 @@ impl State {
         layer_count
     }
 
+    /// BACKCORD port: gives back what the groups were prepared in. The words
+    /// shaped stay, for the next frame not to shape them again.
+    pub fn release(&mut self) {
+        self.slots = Vec::new();
+        self.roomy = None;
+    }
+
     pub fn trim(&mut self) {
         // BACKCORD port: words shaped for a kept text weren't asked for this
         // frame, and are wanted when it's prepared again. A frame that kept
@@ -1545,6 +1558,7 @@ fn prepare(
     queue: &wgpu::Queue,
     viewport: &cryoglyph::Viewport,
     encoder: &mut wgpu::CommandEncoder,
+    belt: &mut crate::belt::StagingBelt,
     renderer: &mut cryoglyph::TextRenderer,
     atlas: &mut cryoglyph::TextAtlas,
     buffer_cache: &mut BufferCache,
@@ -1769,6 +1783,13 @@ fn prepare(
         viewport,
         text_areas,
         swash,
+        // BACKCORD port: through the frame's own staging belt.
+        |encoder, buffer, glyphs| {
+            if let Some(size) = wgpu::BufferSize::new(glyphs.len() as u64) {
+                belt.write_buffer(encoder, buffer, 0, size, device)
+                    .copy_from_slice(glyphs);
+            }
+        },
     )
 }
 

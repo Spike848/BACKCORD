@@ -159,6 +159,119 @@ impl Kept {
     }
 }
 
+/// BACKCORD port: two changes with no more than so many unchanged between them
+/// are written as one: a few kilobytes more cost less than another copy.
+const NEAR: usize = 32;
+
+/// BACKCORD port: one GPU buffer for what every layer of a frame draws of a
+/// kind, one layer after another. Stock had one for each layer, and Direct3D
+/// 12 gives none less than 64 KiB: a hundred layers of a few boxes each took
+/// megabytes. Only what differs from the last frame is written.
+#[derive(Debug)]
+pub struct Gathered<T> {
+    label: &'static str,
+    /// How many it has room for at first.
+    least: usize,
+    /// Made with the first there is to draw.
+    buffer: Option<Buffer<T>>,
+    /// What the buffer holds.
+    held: Vec<T>,
+    /// What the frame being prepared draws.
+    next: Vec<T>,
+    /// The device's errors by the last write: one since may have spoiled it.
+    errors: u32,
+}
+
+impl<T: bytemuck::Pod> Gathered<T> {
+    pub fn new(label: &'static str, least: usize) -> Self {
+        Self {
+            label,
+            least,
+            buffer: None,
+            held: Vec::new(),
+            next: Vec::new(),
+            errors: 0,
+        }
+    }
+
+    /// Adds what the next layer draws; the place of its first.
+    pub fn push(&mut self, items: &[T]) -> usize {
+        let start = self.next.len();
+        self.next.extend_from_slice(items);
+        start
+    }
+
+    /// Writes the layers added since the last time, once all are.
+    pub fn upload(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        belt: &mut crate::belt::StagingBelt,
+    ) {
+        if self.next.is_empty() {
+            return;
+        }
+        // By doubling, for a few more not to take another each frame.
+        let room = self.next.len().next_power_of_two().max(self.least);
+        let buffer = self.buffer.get_or_insert_with(|| {
+            Buffer::new(
+                device,
+                self.label,
+                room,
+                wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            )
+        });
+        // A larger one holds nothing yet.
+        if buffer.resize(device, room) {
+            self.held.clear();
+        }
+
+        for changed in self.settle(crate::errors::count()) {
+            if let Some(buffer) = &mut self.buffer {
+                let _ = buffer.write(
+                    device,
+                    encoder,
+                    belt,
+                    changed.start * std::mem::size_of::<T>(),
+                    &self.held[changed],
+                );
+            }
+        }
+    }
+
+    /// Takes what was added for what the buffer holds, and tells which parts
+    /// of it have to be written for that to be so. `errors` are the device's
+    /// so far (`errors.rs` `count`).
+    fn settle(&mut self, errors: u32) -> Vec<std::ops::Range<usize>> {
+        if std::mem::replace(&mut self.errors, errors) != errors {
+            self.held.clear();
+        }
+
+        let mut parts: Vec<std::ops::Range<usize>> = Vec::new();
+        for (at, new) in self.next.iter().enumerate() {
+            let same = self.held.get(at).is_some_and(|old| {
+                bytemuck::bytes_of(old) == bytemuck::bytes_of(new)
+            });
+            if same {
+                continue;
+            }
+            match parts.last_mut() {
+                Some(part) if at - part.end <= NEAR => part.end = at + 1,
+                _ => parts.push(at..at + 1),
+            }
+        }
+
+        std::mem::swap(&mut self.held, &mut self.next);
+        self.next.clear();
+        parts
+    }
+
+    /// The buffer, once something was written.
+    pub fn slice(&self) -> Option<wgpu::BufferSlice<'_>> {
+        self.buffer.as_ref().map(|buffer| buffer.slice(..))
+    }
+}
+
 fn next_copy_size<T>(amount: usize) -> u64 {
     let align_mask = wgpu::COPY_BUFFER_ALIGNMENT - 1;
 
@@ -170,24 +283,58 @@ fn next_copy_size<T>(amount: usize) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::Kept;
+    use super::{Gathered, Kept};
+    use std::ops::Range;
 
-    /// A hundred layers, one of them with something moving: the others are
-    /// written once, not once a frame.
+    /// Where each part starts and ends.
+    fn places(parts: &[Range<usize>]) -> Vec<(usize, usize)> {
+        parts.iter().map(|part| (part.start, part.end)).collect()
+    }
+
+    /// A hundred layers in one buffer, one of them with something moving:
+    /// only that is written again, and nothing when nothing moves.
     #[test]
-    fn only_the_layer_that_moved_is_written_again() {
-        let mut layers: Vec<Kept> =
-            (0..100).map(|_| Kept::default()).collect();
-        let mut writes = 0;
-        for frame in 0..60u8 {
-            for (at, layer) in layers.iter_mut().enumerate() {
-                let moved = if at == 7 { frame } else { 0 };
-                if layer.changed(&[&[1, 2], &[moved]], 0) {
-                    writes += 1;
-                }
+    fn only_what_moved_is_written_again() {
+        let mut layers = Gathered::<[u32; 2]>::new("test", 500);
+        let mut frame = |moved: u32, count: u32, errors: u32| {
+            for at in 0..count {
+                let start = layers.push(&[
+                    [at, 0],
+                    [at, if at == 7 { moved } else { 0 }],
+                ]);
+                assert_eq!(start, at as usize * 2);
             }
+            places(&layers.settle(errors))
+        };
+        assert_eq!(frame(0, 100, 0), vec![(0, 200)]);
+        for moved in 1..60 {
+            assert_eq!(frame(moved, 100, 0), vec![(15, 16)]);
+            assert_eq!(frame(moved, 100, 0), vec![]);
         }
-        assert_eq!(writes, 100 + 59);
+        // Layers that go leave the others where they were; those that come
+        // are written, even as they were before.
+        assert_eq!(frame(59, 60, 0), vec![]);
+        assert_eq!(frame(59, 100, 0), vec![(120, 200)]);
+        // After an error of the device's, all of it.
+        assert_eq!(frame(59, 100, 1), vec![(0, 200)]);
+        assert_eq!(frame(59, 100, 1), vec![]);
+    }
+
+    /// Two things that move far apart don't have all between them written.
+    #[test]
+    fn what_lies_between_two_changes_is_not_written() {
+        let mut boxes = Gathered::<u32>::new("test", 500);
+        let mut frame = |moved: &[usize]| {
+            let mut all = [0; 1000];
+            for &at in moved {
+                all[at] = 1;
+            }
+            let _ = boxes.push(&all);
+            places(&boxes.settle(0))
+        };
+        assert_eq!(frame(&[]), vec![(0, 1000)]);
+        assert_eq!(frame(&[3, 6, 990]), vec![(3, 7), (990, 991)]);
+        assert_eq!(frame(&[3, 6, 990]), vec![]);
     }
 
     #[test]

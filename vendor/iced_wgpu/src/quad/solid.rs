@@ -1,5 +1,3 @@
-use crate::Buffer;
-use crate::buffer::Kept;
 use crate::graphics::color;
 use crate::quad::{self, Quad};
 
@@ -15,52 +13,6 @@ pub struct Solid {
 
     /// The [`Quad`] data of the [`Solid`].
     pub quad: Quad,
-}
-
-#[derive(Debug)]
-pub struct Layer {
-    instances: Buffer<Solid>,
-    instance_count: usize,
-    /// BACKCORD port: what `instances` holds.
-    kept: Kept,
-}
-
-impl Layer {
-    pub fn new(device: &wgpu::Device) -> Self {
-        let instances = Buffer::new(
-            device,
-            "iced_wgpu.quad.solid.buffer",
-            quad::INITIAL_INSTANCES,
-            wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        );
-
-        Self {
-            instances,
-            instance_count: 0,
-            kept: Kept::default(),
-        }
-    }
-
-    pub fn prepare(
-        &mut self,
-        device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        belt: &mut crate::belt::StagingBelt,
-        instances: &[Solid],
-    ) {
-        // BACKCORD port: nothing of this layer moved.
-        if !self
-            .kept
-            .changed(&[bytemuck::cast_slice(instances)], crate::errors::count())
-        {
-            return;
-        }
-
-        let _ = self.instances.resize(device, instances.len());
-        let _ = self.instances.write(device, encoder, belt, 0, instances);
-
-        self.instance_count = instances.len();
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -162,12 +114,12 @@ impl Pipeline {
         &'a self,
         render_pass: &mut wgpu::RenderPass<'a>,
         constants: &'a wgpu::BindGroup,
-        layer: &'a Layer,
+        instances: wgpu::BufferSlice<'a>,
         range: Range<usize>,
     ) {
         render_pass.set_pipeline(&self.pipeline);
         render_pass.set_bind_group(0, constants, &[]);
-        render_pass.set_vertex_buffer(0, layer.instances.slice(..));
+        render_pass.set_vertex_buffer(0, instances);
 
         render_pass.draw(0..6, range.start as u32..range.end as u32);
     }

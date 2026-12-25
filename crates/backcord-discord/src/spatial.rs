@@ -117,6 +117,8 @@ fn crush(pcm: &mut [f32], bits: u32) {
     }
 }
 const RATE: f32 = 48_000.0;
+/// What a filter still holds under this is silence: -300 dB.
+const GONE: f32 = 1e-15;
 /// Where the voice's bands part, in Hz. Every band is widened, the bass
 /// too; above, each band leans
 /// the ears' phases the other way from the one before, so the voice
@@ -312,8 +314,37 @@ impl Spatial {
         (whole, side)
     }
 
+    /// Whether the filters still ring with what went through them. What's
+    /// left is let go of 300 dB under full scale: in silence it would halve
+    /// for ever into numbers so small that a processor takes a hundred times
+    /// as long over each.
+    fn settle(&mut self) -> bool {
+        let halves = self.lows.iter_mut().chain(&mut self.highs);
+        let biquads = halves
+            .flat_map(|riley| &mut riley.0)
+            .chain(self.owed.iter_mut().flatten())
+            .flat_map(|biquad| &mut biquad.state);
+        let pairs = [&mut self.real, &mut self.quadrature]
+            .into_iter()
+            .flat_map(|chain| chain.inputs.iter_mut().chain(&mut chain.outputs).flatten());
+        let mut ringing = false;
+        for state in biquads.chain(pairs).chain([&mut self.late]) {
+            if state.abs() < GONE {
+                *state = 0.0;
+            } else {
+                ringing = true;
+            }
+        }
+        ringing
+    }
+
     fn apply(&mut self, pcm: &mut [f32], wide: bool, width: f32, pan: f32) {
         if !wide && pan == 0.0 {
+            return;
+        }
+        // Nothing in, and nothing left ringing: nothing comes out.
+        let ringing = wide && self.settle();
+        if !ringing && pcm.iter().all(|&sample| sample == 0.0) {
             return;
         }
         // Balance: the far side fades out, the near one stays as it is.
@@ -483,6 +514,29 @@ mod tests {
             .filter(|frame| (i32::from(frame[0]) - i32::from(frame[1])).abs() > 300)
             .count();
         assert!(apart > 50_000, "the ears apart in {apart} frames");
+    }
+
+    /// Silence after a voice: the filters ring out and then rest, holding no
+    /// number too small for the processor to be quick with, and the voice
+    /// after it sounds as it would have.
+    #[test]
+    fn the_filters_rest_in_silence() {
+        let frame = 960 * 2;
+        let (mut spatial, voice) = (Spatial::new(), voice());
+        spatial.apply(&mut voice[..frame * 20].to_vec(), true, DEFAULT_WIDTH, 0.0);
+        assert!(spatial.settle(), "still ringing with the voice");
+        for _ in 0..100 {
+            let mut silence = vec![0.0; frame];
+            spatial.apply(&mut silence, true, DEFAULT_WIDTH, 0.0);
+        }
+        assert!(!spatial.settle(), "rung out within two seconds");
+        let mut silence = vec![0.0; frame];
+        spatial.apply(&mut silence, true, DEFAULT_WIDTH, 0.0);
+        assert!(silence.iter().all(|&sample| sample == 0.0));
+        let (mut after, mut anew) = (voice[..frame].to_vec(), voice[..frame].to_vec());
+        spatial.apply(&mut after, true, DEFAULT_WIDTH, 0.0);
+        Spatial::new().apply(&mut anew, true, DEFAULT_WIDTH, 0.0);
+        assert_eq!(after, anew);
     }
 
     #[test]

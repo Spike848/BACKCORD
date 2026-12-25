@@ -6,6 +6,8 @@
 //! is known by its switch's preference without what it sets
 //! (`sysplus_safe::key`), the same in every language.
 
+use std::{collections::HashMap, sync::LazyLock};
+
 use super::Pref;
 use crate::settings::Section;
 
@@ -456,19 +458,22 @@ pub const PAGES: [Section; 8] = [
 ];
 
 /// The page the card whose switch is `flip` shows on, if not Plugins.
+/// Asked for every card, each time a page with cards is built.
 pub fn home(flip: &Pref) -> Option<Section> {
-    let key = crate::sysplus_safe::key(flip);
-    [
-        (Section::Appearance, APPEARANCE),
-        (Section::Voice, VOICE),
-        (Section::Messages, MESSAGES),
-        (Section::Notifications, NOTIFICATIONS),
-        (Section::Privacy, PRIVACY),
-        (Section::Security, SECURITY),
-        (Section::Advanced, ADVANCED),
-        (Section::Tools, TOOLS),
-    ]
-    .into_iter()
-    .find(|(_, keys)| keys.contains(&key.as_str()))
-    .map(|(section, _)| section)
+    static HOMES: LazyLock<HashMap<&str, Section>> = LazyLock::new(|| {
+        [
+            (Section::Appearance, APPEARANCE),
+            (Section::Voice, VOICE),
+            (Section::Messages, MESSAGES),
+            (Section::Notifications, NOTIFICATIONS),
+            (Section::Privacy, PRIVACY),
+            (Section::Security, SECURITY),
+            (Section::Advanced, ADVANCED),
+            (Section::Tools, TOOLS),
+        ]
+        .into_iter()
+        .flat_map(|(section, keys)| keys.iter().map(move |key| (*key, section)))
+        .collect()
+    });
+    HOMES.get(crate::sysplus_safe::key(flip).as_str()).copied()
 }

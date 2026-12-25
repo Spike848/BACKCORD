@@ -2946,6 +2946,12 @@ impl Names {
             .wrapping_add(crate::local_names::generation())
     }
 
+    /// [`Self::version`] and how many people are known: someone new changes
+    /// no version, but may show by name where they showed without.
+    pub(crate) fn state(&self) -> (u64, usize) {
+        (self.version(), self.seen.len())
+    }
+
     /// As [`Self::version`], for what one server shows (or a DM, for no
     /// server): its members' changes and users' own, not other servers'.
     pub fn version_in(&self, guild: &str) -> u64 {

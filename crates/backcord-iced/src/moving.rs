@@ -104,9 +104,20 @@ impl Moving {
         })))
     }
 
+    /// Whether one of its pictures was made, which shows from then on, held
+    /// still or not: what stood in for it shows no more.
+    pub fn begun(&self) -> bool {
+        self.0.made.lock().expect("the picture").is_some()
+    }
+
+    /// Its first picture.
+    pub fn first(&self) -> &Handle {
+        &self.0.first
+    }
+
     /// Asks for the picture due at `now`, if it isn't the one made, and
     /// says how long until another may be due, looked at each `every`.
-    fn ask(&self, now: Instant, every: Duration) -> Duration {
+    pub(crate) fn ask(&self, now: Instant, every: Duration) -> Duration {
         let gone = {
             let mut clock = self.0.clock.lock().expect("the clock");
             if let Some(last) = clock.0.replace(now) {
@@ -261,6 +272,7 @@ mod tests {
         let read = Boomerang::read(std::path::Path::new(gif), 90, 90, |_, _, _| {});
         let moving = Moving::play(read.expect("it moves")).expect("it plays");
         let start = Instant::now();
+        assert!(!moving.begun());
         assert_eq!(moving.ask(start, EVERY), EVERY);
         let until = Instant::now() + Duration::from_secs(5);
         while moving.0.made.lock().expect("the picture").is_none() {
@@ -270,6 +282,7 @@ mod tests {
         let made = moving.0.made.lock().expect("the picture");
         assert_eq!(made.as_ref().map(|(index, _)| *index), Some(0));
         drop(made);
+        assert!(moving.begun());
         // Held still a long while, it goes on from where it was.
         moving.ask(start + Duration::from_secs(60), EVERY);
         assert_eq!(moving.0.clock.lock().expect("the clock").1, LONGEST);

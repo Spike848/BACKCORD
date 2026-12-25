@@ -335,6 +335,7 @@ pub fn summary_height(state: &AppState) -> f32 {
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Scrolled(viewport) => {
+            let was = app.roster.scroll.height;
             app.roster.scroll = Scroll::of(viewport);
             // A big server's rows come as they're scrolled to.
             let first = ((app.roster.scroll.offset - TOP) / pitch()).max(0.0) as usize;
@@ -343,7 +344,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 app.roster.asked = window;
                 app.client.dispatch(Action::ScrollMembers(first));
             }
-            app.ask()
+            // Another size may show more elsewhere too.
+            if (app.roster.scroll.height - was).abs() > 1.0 {
+                return app.ask();
+            }
+            app.ask_scrolled(crate::sync::Scrolled::Members)
         }
         Event::Point(id, entered) => {
             point(&mut app.pointed.member, id, entered);

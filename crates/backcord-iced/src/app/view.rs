@@ -44,6 +44,12 @@ fn settles_in(left: Duration) -> Task<Message> {
 
 impl App {
     pub fn view(&self) -> Element<'_, Message> {
+        // On a desktop that isn't shown, or with the display off, what moves
+        // redraws for nobody.
+        backcord_iced_kit::widgets::unseen::unseen(self.whole(), self.shell.unseen)
+    }
+
+    fn whole(&self) -> Element<'_, Message> {
         // Whatever this returns, what it no longer shows goes at its end.
         let _viewing = self.win.pictures.view();
         // The window's own parts in the theme as shown, see-through over a
@@ -228,6 +234,14 @@ impl App {
         let screen_glass = glass && (covered || crate::call::stage::theatre_shown(self));
         self.win.pictures.players.cover(false);
         let under = backcord_iced_kit::widgets::hide::Hide::new(under, screen_glass);
+        // Hidden so, or under a call that covers all of it in a solid ground,
+        // its flames, snow and moving background ask for no frames. Settings
+        // is a card over the window dimmed, and the call's chat may be
+        // see-through: what's under those still shows.
+        let unseen = screen_glass
+            || crate::call::stage::full_shown(self)
+            || crate::call::stage::theatre_shown(self) && !crate::call::stage::theatre_chat(self);
+        let under = backcord_iced_kit::widgets::unseen::unseen(under, unseen);
         self.solid_look.set(true);
         // What opens over the window, in a stack of its own, as large as
         // the window, so the window can be taken without it for the menus'

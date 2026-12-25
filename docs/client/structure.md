@@ -30,7 +30,9 @@ what costs is kept out of the view:
   (`app::batches`); nothing polls. The first after a quiet while comes at
   once; what follows goes together every 32 ms, as each message builds the
   whole window again, and so do the pictures the fitter made
-  (`Message::Fitted`). While something in the window moves
+  (`Message::Fitted`). Snapshots that say no more than what friends are up
+  to, or who came and went in voice channels this account isn't in, gather
+  for 150 ms, or until anything else comes (`app/unhurried.rs`). While something in the window moves
   (`perf::moving`), a batch is taken in for about 2 ms at a time and the
   rest after a frame (`App::take_left`), in order. Each batch says which backend it's from
   (`backend_generation`), and `App::take_in` drops one from a backend since
@@ -100,8 +102,11 @@ what costs is kept out of the view:
   each still it names (`looks::moving_face`), so a new place that shows an
   avatar (`Ctx::avatar`, `Ctx::face`) needs nothing more to play it. What's
   out of view, or under a screen over the whole window (`Players::cover`),
-  asks for no frame. Past three pictures playing, frames due within 8 ms of
-  each other (16 past twelve) share a redraw. A budget covers them all
+  asks for no frame. Each picture began when it happened to, so left alone a
+  few of them fall due at every frame of the screen, and each redraws the
+  whole window: they're brought onto one beat instead (`animated::beat`),
+  each frame moved by a sixteenth of its time at the most, so those as fast
+  as each other share their redraws. A budget covers them all
   (`pictures/budget.rs`), looked at once a second: 16 MiB of kept frames and
   half a second of decoding a second. Past it the small ones (up to 96
   pixels a side) all show one frame in two, three or four at the same speed,

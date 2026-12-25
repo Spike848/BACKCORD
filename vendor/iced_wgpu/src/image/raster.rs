@@ -5,8 +5,13 @@ use crate::image::atlas;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
 
 pub type Image = graphics::image::Buffer;
+
+/// BACKCORD port: how long after the last one the cache is looked through
+/// again though no new picture came.
+const SWEEP: Duration = Duration::from_secs(2);
 
 /// Entry in cache corresponding to an image handle
 #[derive(Debug)]
@@ -58,6 +63,8 @@ pub struct Cache {
     map: FxHashMap<image::Id, Memory>,
     hits: FxHashSet<image::Id>,
     should_trim: bool,
+    /// BACKCORD port: when it was last looked through.
+    trimmed: Option<Instant>,
 }
 
 impl Cache {
@@ -80,8 +87,14 @@ impl Cache {
 
     /// Drops the pictures drawn no more: `on_drop` hears of each its
     /// shared page, if it's on one, its place and its bind group.
+    ///
+    /// BACKCORD port: at once when a new one came, as stock, and every
+    /// [`SWEEP`] besides. Stock then dropped none, so what the picture viewer
+    /// or the channel before had shown kept its textures until two more
+    /// pictures came, however long that took.
     pub fn trim(
         &mut self,
+        now: Instant,
         mut on_drop: impl FnMut(
             image::Id,
             Option<usize>,
@@ -89,10 +102,13 @@ impl Cache {
             &Arc<wgpu::BindGroup>,
         ),
     ) {
-        // Only trim if new entries have landed in the `Cache`
-        if !self.should_trim {
+        let waited = self.trimmed.is_none_or(|trimmed| {
+            now.saturating_duration_since(trimmed) >= SWEEP
+        });
+        if !self.should_trim && !waited {
             return;
         }
+        self.trimmed = Some(now);
 
         let hits = &self.hits;
 
@@ -127,5 +143,36 @@ impl Cache {
 
         self.hits.clear();
         self.should_trim = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A picture closed over a still window goes, though no other comes;
+    /// those still drawn stay.
+    #[test]
+    fn a_picture_drawn_no_more_goes_though_none_comes_after_it() {
+        let picture = || image::Handle::from_rgba(1, 1, vec![0; 4]);
+        let (shown, closed) = (picture(), picture());
+        let mut cache = Cache::default();
+        let start = Instant::now();
+        for handle in [&shown, &closed] {
+            cache.insert(handle, Memory::Error(image::Error::OutOfMemory));
+        }
+        cache.trim(start, |_, _, _, _| {});
+
+        // Both are drawn for a while, then one alone.
+        assert!(cache.get_mut(&closed).is_some());
+        for frame in 1..=50 {
+            assert!(cache.get_mut(&shown).is_some());
+            cache.trim(start + SWEEP * frame / 10, |_, _, _, _| {});
+            if frame < 10 {
+                assert!(cache.contains(&closed), "too early");
+            }
+        }
+        assert!(!cache.contains(&closed));
+        assert!(cache.contains(&shown));
     }
 }

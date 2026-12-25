@@ -909,7 +909,10 @@ videos in messages, Relationship Notifier and LarpCord. The rest start off:
   entries. Its settings (`message_log_*`, `ghost_ping_alert`):
   - Keep the log after restarting (on): kept encrypted for the login, as
     the message cache is (`discord-message-log.json`); off, it lives in
-    memory and the file goes.
+    memory and the files go. Two seconds after a change only the newest
+    entries are written, up to 250, to `discord-message-log-latest.json`;
+    the whole log is written again past that, or once an older entry
+    changed.
   - Save deleted files (on), in 100 MB to 2 GB (250 MB): a deleted
     message's own files, up to 50 MB each, are downloaded from Discord's
     CDN as it's deleted (while the CDN still serves them) and kept

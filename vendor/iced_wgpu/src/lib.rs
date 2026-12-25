@@ -141,7 +141,8 @@ pub struct Renderer {
     layers: layer::Stack,
 
     quad: quad::State,
-    triangle: triangle::State,
+    /// BACKCORD port: made with the first mesh drawn.
+    triangle: Option<triangle::State>,
     text: text::State,
     text_viewport: text::Viewport,
 
@@ -169,10 +170,7 @@ impl Renderer {
             layers: layer::Stack::new(),
 
             quad: quad::State::new(),
-            triangle: triangle::State::new(
-                &engine.device,
-                &engine.triangle_pipeline,
-            ),
+            triangle: None,
             text: text::State::new(),
             text_viewport: engine.text_pipeline.create_viewport(&engine.device),
             presented: None,
@@ -225,7 +223,9 @@ impl Renderer {
         }
 
         self.quad.trim();
-        self.triangle.trim();
+        if let Some(triangle) = &mut self.triangle {
+            triangle.trim();
+        }
         self.text.trim();
 
         // TODO: Provide window id (?)
@@ -291,15 +291,23 @@ impl Renderer {
     }
 
     /// BACKCORD port: gives back what only a window that shows needs: its
-    /// pictures' textures and the buffers they were uploaded through. The
-    /// next frame uploads again what it draws.
+    /// pictures' textures, the buffers they were uploaded through, those its
+    /// layers are drawn from, and the last frame's layers, which hold the
+    /// pictures' own pixels. The next frame, which iced draws anew, uploads
+    /// again what it draws.
     pub(crate) fn release(&mut self) {
+        self.layers = layer::Stack::new();
+        self.quad = quad::State::new();
+        self.triangle = None;
+        self.text.release();
         #[cfg(any(feature = "svg", feature = "image"))]
         {
+            self.image = image::State::new();
             *self.image_cache.get_mut() = self.engine.create_image_cache();
         }
         self.staging_belt =
             crate::belt::StagingBelt::new(buffer::MAX_WRITE_SIZE as u64);
+        give_back(self.engine.device.clone(), self.engine.queue.clone());
     }
 
     /// Renders the current surface to an offscreen buffer.
@@ -449,15 +457,7 @@ impl Renderer {
                 let started = std::time::Instant::now();
                 let prepare_span = debug::prepare(debug::Primitive::Quad);
 
-                self.quad.prepare(
-                    &self.engine.quad_pipeline,
-                    &self.engine.device,
-                    &mut self.staging_belt,
-                    encoder,
-                    &layer.quads,
-                    viewport.projection(),
-                    scale_factor,
-                );
+                self.quad.prepare(&layer.quads);
 
                 prepare_span.finish();
                 timing::add("boxes", started);
@@ -467,8 +467,12 @@ impl Renderer {
                 let started = std::time::Instant::now();
                 let prepare_span = debug::prepare(debug::Primitive::Triangle);
 
-                self.triangle.prepare(
-                    &self.engine.triangle_pipeline,
+                let pipeline = self.engine.triangles();
+                let triangle = self.triangle.get_or_insert_with(|| {
+                    triangle::State::new(&self.engine.device, pipeline)
+                });
+                triangle.prepare(
+                    pipeline,
                     &self.engine.device,
                     &mut self.staging_belt,
                     encoder,
@@ -512,13 +516,10 @@ impl Renderer {
                 let prepare_span = debug::prepare(debug::Primitive::Image);
 
                 self.image.prepare(
-                    &self.engine.image_pipeline,
                     &self.engine.device,
-                    &mut self.staging_belt,
                     encoder,
                     &mut self.image_cache.borrow_mut(),
                     &layer.images,
-                    viewport.projection(),
                     scale_factor,
                 );
 
@@ -536,6 +537,7 @@ impl Renderer {
                     &self.engine.queue,
                     &self.text_viewport,
                     encoder,
+                    &mut self.staging_belt,
                     &layer.text,
                     layer.bounds,
                     Transformation::scale(scale_factor),
@@ -544,6 +546,32 @@ impl Renderer {
                 prepare_span.finish();
                 timing::add("letters", started);
             }
+        }
+
+        // BACKCORD port: every layer's boxes and pictures at once.
+        let started = std::time::Instant::now();
+        self.quad.upload(
+            &self.engine.quad_pipeline,
+            &self.engine.device,
+            &mut self.staging_belt,
+            encoder,
+            viewport.projection(),
+            scale_factor,
+        );
+        timing::add("boxes", started);
+
+        #[cfg(any(feature = "svg", feature = "image"))]
+        {
+            let started = std::time::Instant::now();
+            self.image.upload(
+                &self.engine.image_pipeline,
+                &self.engine.device,
+                &mut self.staging_belt,
+                encoder,
+                viewport.projection(),
+                scale_factor,
+            );
+            timing::add("pictures", started);
         }
     }
 
@@ -636,15 +664,17 @@ impl Renderer {
                 let _ = ManuallyDrop::into_inner(render_pass);
 
                 let render_span = debug::render(debug::Primitive::Triangle);
-                mesh_layer += self.triangle.render(
-                    &self.engine.triangle_pipeline,
-                    encoder,
-                    frame,
-                    mesh_layer,
-                    &layer.triangles,
-                    physical_bounds,
-                    scale,
-                );
+                if let Some(triangle) = &mut self.triangle {
+                    mesh_layer += triangle.render(
+                        self.engine.triangles(),
+                        encoder,
+                        frame,
+                        mesh_layer,
+                        &layer.triangles,
+                        physical_bounds,
+                        scale,
+                    );
+                }
                 render_span.finish();
 
                 render_pass = ManuallyDrop::new(encoder.begin_render_pass(
@@ -805,6 +835,42 @@ impl Renderer {
                 })
                 .count()
         });
+    }
+}
+
+/// BACKCORD port: has the driver give back what was just let go of. NVIDIA's
+/// keeps the memory, the process's as much as the card's, until commands come
+/// a second or two later, and a minimized window sends none. A thread sends
+/// some that do nothing, and ends.
+fn give_back(device: wgpu::Device, queue: wgpu::Queue) {
+    const TIMES: u32 = 4;
+    const APART: std::time::Duration = std::time::Duration::from_secs(1);
+
+    let sending = std::thread::Builder::new()
+        .name("backcord-gpu-rest".to_owned())
+        .spawn(move || {
+            for _ in 0..TIMES {
+                if errors::device_lost() {
+                    return;
+                }
+                let sent = errors::beside(|| {
+                    let mut encoder = device.create_command_encoder(
+                        &wgpu::CommandEncoderDescriptor {
+                            label: Some("iced_wgpu nothing"),
+                        },
+                    );
+                    encoder.insert_debug_marker("nothing");
+                    let _ = queue.submit([encoder.finish()]);
+                    let _ = device.poll(wgpu::PollType::Poll);
+                });
+                if sent.is_none() {
+                    return;
+                }
+                std::thread::sleep(APART);
+            }
+        });
+    if let Err(error) = sending {
+        log::warn!("no thread to give GPU memory back on: {error}");
     }
 }
 

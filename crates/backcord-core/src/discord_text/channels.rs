@@ -36,7 +36,7 @@ impl PreviewCache {
         let kept = self.pictures.remove(index).unwrap();
         // One whose file was cleared would show its first frame alone.
         if kept.1.stuck() {
-            self.bytes -= kept.1.rgba.len();
+            self.bytes -= kept.1.bytes();
             return None;
         }
         let picture = kept.1.clone();
@@ -46,15 +46,19 @@ impl PreviewCache {
 
     pub(super) fn insert(&mut self, url: String, picture: Arc<Picture>) {
         if let Some(index) = self.pictures.iter().position(|(key, _)| key == &url) {
-            self.bytes -= self.pictures.remove(index).unwrap().1.rgba.len();
+            self.bytes -= self.pictures.remove(index).unwrap().1.bytes();
         }
-        let bytes = picture.rgba.len();
+        let bytes = picture.bytes();
         let most = preview_cache_bytes(backcord_discord::message::picture_scale());
-        if bytes > most {
+        if picture.rgba.len() > most {
             return;
         }
-        while self.bytes + bytes > most {
-            self.bytes -= self.pictures.pop_front().unwrap().1.rgba.len();
+        // One whose file alone takes more, as it isn't on the disk, is kept
+        // by itself: it would download again.
+        while self.bytes + bytes > most
+            && let Some((_, oldest)) = self.pictures.pop_front()
+        {
+            self.bytes -= oldest.bytes();
         }
         self.bytes += bytes;
         self.pictures.push_back((url, picture));
@@ -76,6 +80,8 @@ pub struct Channels {
     /// Who types, by room: each one's name, until when, and custom typing
     /// indicator.
     pub(super) typing: HashMap<String, HashMap<String, Typist>>,
+    /// Who was last said to type in each room, and the one's indicator.
+    pub(super) typing_told: HashMap<String, (Vec<String>, Option<crate::chat::TypingStyle>)>,
     /// Where this account last told Discord it's typing, and when.
     pub(super) typed: Option<(String, Instant)>,
     /// Counts member searches, so one typed over before it went is dropped.
@@ -93,7 +99,9 @@ const CLOSED_SETTLES: Duration = Duration::from_secs(30);
 pub(super) const SEARCH_PAUSE: Duration = Duration::from_millis(300);
 
 impl Channels {
-    /// Forgets who stopped typing in `room`, and says who still is.
+    /// Forgets who stopped typing in `room`, and says who still is, when
+    /// that's not what was said last: Discord says every few seconds that
+    /// someone goes on typing, and each word of it has the window made again.
     pub(super) fn typing_changed(&mut self, room: &str, events: &UnboundedSender<Event>) {
         let now = Instant::now();
         let mut names = Vec::new();
@@ -111,6 +119,20 @@ impl Channels {
                 self.typing.remove(room);
             }
         }
+        let now = (names, style);
+        let same = match self.typing_told.get(room) {
+            Some(told) => *told == now,
+            None => now.0.is_empty(),
+        };
+        if same {
+            return;
+        }
+        if now.0.is_empty() {
+            self.typing_told.remove(room);
+        } else {
+            self.typing_told.insert(room.to_owned(), now.clone());
+        }
+        let (names, style) = now;
         let _ = events.send(Event::Typing {
             room: room.to_owned(),
             names,
@@ -292,6 +314,43 @@ mod tests {
         })
     }
 
+    /// Someone who goes on typing was said to again and again, and each
+    /// time the window was made again.
+    #[test]
+    fn who_types_is_said_once_until_it_changes() {
+        let (events, mut said) = tokio::sync::mpsc::unbounded_channel();
+        let mut channels = Channels::default();
+        let mut typing = |typist: Option<(&str, Duration)>| {
+            if let Some((name, left)) = typist {
+                let typist = Typist {
+                    name: name.into(),
+                    until: Instant::now() + left,
+                    style: None,
+                };
+                let room = channels.typing.entry("room".into()).or_default();
+                room.insert(name.into(), typist);
+            }
+            channels.typing_changed("room", &events);
+            match said.try_recv() {
+                Ok(Event::Typing { names, .. }) => Some(names),
+                _ => None,
+            }
+        };
+        let long = Duration::from_secs(60);
+        assert_eq!(typing(None), None, "nobody did");
+        assert_eq!(typing(Some(("Ann", long))), Some(vec!["Ann".into()]));
+        assert_eq!(typing(Some(("Ann", long))), None, "she goes on");
+        let both = Some(vec!["Ann".into(), "Bob".into()]);
+        assert_eq!(typing(Some(("Bob", long))), both);
+        assert_eq!(typing(None), None, "both still do");
+        let bob = Some(vec!["Bob".into()]);
+        assert_eq!(typing(Some(("Ann", Duration::ZERO))), bob);
+        assert_eq!(typing(Some(("Bob", Duration::ZERO))), Some(Vec::new()));
+        assert_eq!(typing(None), None);
+        // Typing again after that is said again.
+        assert_eq!(typing(Some(("Ann", long))), Some(vec!["Ann".into()]));
+    }
+
     #[test]
     fn the_preview_cache_grows_with_the_previews_up_to_its_most() {
         assert_eq!(preview_cache_bytes(1.0), PREVIEW_CACHE_BYTES);
@@ -329,5 +388,23 @@ mod tests {
         cache.insert("oversized".into(), picture(PREVIEW_CACHE_BYTES + 1));
         assert!(cache.get("oversized").is_none());
         assert_eq!(cache.bytes, PREVIEW_CACHE_BYTES / 2 + 64);
+    }
+
+    /// A GIF whose file is in memory, not on the disk, counts with it.
+    #[test]
+    fn a_previews_file_in_memory_counts_too() {
+        // Bytes past a GIF's end are no part of its picture.
+        let mut gif = include_bytes!("../../../../testing/fixtures/gifs/hello.gif").to_vec();
+        gif.resize(PREVIEW_CACHE_BYTES, 0);
+        let moving = Arc::new(crate::chat::decode_picture(&gif, 60, 45).unwrap());
+        assert!(moving.animation.is_some() && moving.bytes() > PREVIEW_CACHE_BYTES);
+        let mut cache = PreviewCache::default();
+        cache.insert("still".into(), picture(64));
+        cache.insert("moving".into(), moving.clone());
+        assert!(cache.get("still").is_none(), "no room beside it");
+        assert!(cache.get("moving").is_some());
+        assert_eq!(cache.bytes, moving.bytes());
+        cache.insert("still".into(), picture(64));
+        assert_eq!(cache.bytes, 64);
     }
 }

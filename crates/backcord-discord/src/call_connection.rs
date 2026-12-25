@@ -1213,6 +1213,7 @@ impl Media {
                 self.stereo = stereo;
                 self.encoder.force_stereo(stereo);
             }
+            let started = std::time::Instant::now();
             self.spatial.process(&mut self.pcm);
             // The speech is clean: the widener, the bit crusher and the
             // lower rate are the microphone's, so it goes in after them.
@@ -1232,6 +1233,7 @@ impl Media {
                 }
             }
             let length = self.encoder.encode_float(&self.pcm, &mut self.packet)?;
+            crate::timing::record("encode microphone", started.elapsed());
             let opus = &self.packet[..length];
             // The packet's first byte says whether it's stereo.
             let sent_stereo = opus.first().is_some_and(|toc| toc & 0x04 != 0);
@@ -1448,7 +1450,11 @@ impl Media {
             .values_mut()
             .filter_map(|speaker| Some((speaker.user, speaker.next()?)))
             .collect();
+        let decoded = std::time::Instant::now();
+        crate::timing::record("decode voices", decoded - now);
         listener.tick(&voices);
+        // Their effects, the noise reduction above all, and the mix.
+        crate::timing::record("mix voices", decoded.elapsed());
     }
 }
 

@@ -55,6 +55,13 @@ names a deleted file once a rebuild or update replaces it. Frames reach the UI t
 file in the runtime directory. The file is unlinked once the worker opens it.
 Windows won't delete a mapped file, so there it's a temporary file that
 Windows deletes once both processes close it.
+The UI takes the next frame only once it has drawn the last, so a second
+without one taken means nobody sees them: the window is minimised or in the
+tray, or something covers the stream (`Writer::unseen`). The worker then goes
+on decoding, as each frame builds on the last, but scales and colours one
+frame a second instead of all, and draws the shared screen's own view once a
+second; Discord gets every frame as before. As soon as the UI takes a frame,
+the last one decoded is made at once, a still stream's too.
 The worker's standard error goes to BACKCORD's log file. If its output ends
 without an `ended` report, as when it crashes, the popup says "Screen sharing
 stopped unexpectedly." and BACKCORD logs a warning, "the stream worker ended

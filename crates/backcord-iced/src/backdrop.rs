@@ -454,6 +454,9 @@ fn profile_reblur(app: &App) -> Task<Message> {
 /// blurred, for the glass menus show under their see-through grounds.
 pub fn follow_layers(app: &mut App) -> Task<Message> {
     let picture = follow_built_in(app);
+    if let Some(shown) = &mut app.backdrop.shown {
+        shown.let_go_of_still();
+    }
     // The format panel opens over the window too, though it's no layer.
     let covered = app.layers().any(crate::app::layers::Layer::floats) || app.format.is_some();
     let opened = covered && !app.backdrop.covered;
@@ -747,6 +750,19 @@ impl Backdrop {
                 .height(side)
                 .into(),
         )
+    }
+}
+
+impl Shown {
+    /// Once it moves, the sharp still it began with, up to 2560×1440,
+    /// shows no more: its first picture, held anyway, takes its place.
+    fn let_go_of_still(&mut self) {
+        if let Some(moving) = &self.moving
+            && self.handle.id() != moving.first().id()
+            && moving.begun()
+        {
+            self.handle = moving.first().clone();
+        }
     }
 }
 
@@ -2166,6 +2182,42 @@ mod tests {
         assert!(blurred(0, 500, &[], 100).is_empty());
         let cut = crop(0, 0, Size::new(100.0, 50.0), (0.5, 0.5));
         assert_eq!((cut.width, cut.height), (1, 1));
+    }
+
+    /// The large still of a background that moves goes once it plays, not
+    /// before.
+    #[test]
+    fn a_moving_backgrounds_large_still_goes_once_it_plays() {
+        let gif = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testing/fixtures/gifs/hello.gif"
+        );
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime");
+        let moving = runtime
+            .block_on(Moving::read(gif.into(), (90, 90), |_, _, _| {}))
+            .expect("it moves");
+        let still = Handle::from_rgba(2, 2, vec![255; 16]);
+        let mut shown = Shown {
+            file: gif.into(),
+            blur: 0,
+            width: 2,
+            height: 2,
+            handle: still.clone(),
+            moving: Some(moving.clone()),
+        };
+        shown.let_go_of_still();
+        assert_eq!(shown.handle.id(), still.id(), "it shows until then");
+        let every = std::time::Duration::from_millis(33);
+        moving.ask(std::time::Instant::now(), every);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !moving.begun() {
+            assert!(std::time::Instant::now() < until, "none came");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        shown.let_go_of_still();
+        assert_eq!(shown.handle.id(), moving.first().id());
     }
 
     /// Another picture chosen takes the place of the one before, even when

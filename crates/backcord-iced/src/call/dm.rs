@@ -565,13 +565,15 @@ impl Hooks<Message> for Pulse {
         &mut self,
         state: &mut PulseState,
         event: &iced::Event,
-        _: At,
+        at: At,
         shell: &mut Shell<'_, Message>,
         child: &mut Inner<'_, '_, Message>,
     ) {
         if !self.plays {
             *state = PulseState::default();
-        } else if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
+        } else if let iced::Event::Window(window::Event::RedrawRequested(now)) = event
+            && at.bounds.intersects(&at.viewport)
+        {
             state.now = Some(*now);
             shell.request_redraw_at(crate::video::next_frame(*now));
         }

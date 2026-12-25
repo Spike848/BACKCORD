@@ -50,6 +50,27 @@ pub struct Dave {
     decrypt_failures: [u64; 2],
 }
 
+/// The most threads the group's keys are worked out on.
+const KEY_THREADS: usize = 4;
+
+/// Has openmls work out keys on a few threads. Left alone, it starts one for
+/// each of the processor's, 32 on a large one, at the first encrypted call;
+/// they stay until BACKCORD closes, and each change of who is in the call wakes
+/// them for a few milliseconds' work.
+fn few_threads() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+        let made = rayon::ThreadPoolBuilder::new()
+            .num_threads(cores.min(KEY_THREADS))
+            .thread_name(|_| "backcord-keys".to_owned())
+            .build_global();
+        if let Err(error) = made {
+            tracing::debug!(%error, "the calls' keys use the threads there are");
+        }
+    });
+}
+
 impl Dave {
     pub fn new(user_id: u64, channel_id: u64) -> Self {
         Self {
@@ -518,6 +539,7 @@ impl Dave {
             }
             return vec![];
         };
+        few_threads();
         let key_package = match self.session.as_mut() {
             Some(session) => session
                 .reinit(version, self.user_id, self.channel_id, self.key.as_ref())
@@ -661,6 +683,13 @@ mod tests {
     }
 
     #[test]
+    fn an_encrypted_call_takes_a_few_threads_not_one_for_each_core() {
+        let (dave, _other) = encrypted_call(true);
+        assert!(dave.encrypting());
+        assert!(rayon::current_num_threads() <= KEY_THREADS);
+    }
+
+    #[test]
     fn reads_the_group_proposals_belong_to() {
         let group = 1_400_000_000_000_000_777u64;
         // version 1, a public message, the group id, then the rest.
@@ -755,6 +784,7 @@ mod tests {
             external_sender: server.external_sender(),
         };
 
+        few_threads();
         let mut host = DaveSession::new(1.try_into().unwrap(), streamer, group, None).unwrap();
         host.set_external_sender(&sender.external_sender).unwrap();
         host.create_key_package().unwrap();
@@ -861,6 +891,7 @@ mod tests {
     #[test]
     fn waits_for_its_welcome_past_a_commit() {
         use davey::DaveSession;
+        few_threads();
         let (friend, me, channel) = (10, 20, 77);
         let server = Server::new();
         let sender = serenity_voice_model::payload::DaveMlsExternalSender {
@@ -935,6 +966,7 @@ mod tests {
     /// BACKCORD in an end-to-end encrypted call with user 10, whom the voice
     /// server names first when `announced`.
     fn encrypted_call(announced: bool) -> (Dave, davey::DaveSession) {
+        few_threads();
         let (friend, me, channel) = (10, 20, 77);
         let server = Server::new();
         let sender = serenity_voice_model::payload::DaveMlsExternalSender {

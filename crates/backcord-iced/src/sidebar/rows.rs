@@ -255,7 +255,7 @@ impl Room {
     }
 
     /// The top of the first of its people, from its row's.
-    pub(super) fn people_offset(&self) -> f32 {
+    pub(crate) fn people_offset(&self) -> f32 {
         self.row_height() + self.lines_height() + GAP
     }
 

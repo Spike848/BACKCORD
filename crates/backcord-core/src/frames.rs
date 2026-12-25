@@ -17,6 +17,7 @@ use std::{
         Mutex, OnceLock,
         atomic::{AtomicU32, AtomicU64, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -82,6 +83,45 @@ fn shown_word(size: Option<(u32, u32)>, grow: bool) -> u32 {
     };
     let small = if grow { 0 } else { KEPT_SMALL };
     small | width << 16 | height
+}
+
+/// Frames the UI took none of for this long aren't seen: it takes the next
+/// only once it drew the last, so the window is minimised or in the tray, or
+/// something covers where they show.
+const UNSEEN_AFTER: Duration = Duration::from_secs(1);
+/// How often a frame is still made while none is seen, so what shows first
+/// is recent.
+const UNSEEN_EVERY: Duration = Duration::from_secs(1);
+
+/// The frames made since the UI last took one, which tell whether anyone
+/// sees them.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Unread {
+    /// When the first was made that the UI hasn't taken since, and the last.
+    since: Option<Instant>,
+    last: Option<Instant>,
+}
+
+impl Unread {
+    /// The UI took a frame.
+    pub(crate) fn taken(&mut self) {
+        *self = Self::default();
+    }
+
+    /// A frame was made.
+    pub(crate) fn made(&mut self, now: Instant) {
+        self.since.get_or_insert(now);
+        self.last = Some(now);
+    }
+
+    /// Whether a frame needn't be made: none is seen, and one was made a
+    /// moment ago.
+    pub(crate) fn rests(&self, now: Instant) -> bool {
+        let within = |at: Option<Instant>, time: Duration| {
+            at.is_some_and(|at| now.saturating_duration_since(at) < time)
+        };
+        self.since.is_some() && !within(self.since, UNSEEN_AFTER) && within(self.last, UNSEEN_EVERY)
+    }
 }
 
 /// The largest frame `width` by `height` RGBA pixels fit in.
@@ -335,6 +375,7 @@ pub fn when_filmed(time: u64) -> Option<(u64, bool)> {
 pub struct Writer {
     mapping: Mapping,
     back: u32,
+    unread: Unread,
 }
 
 impl Writer {
@@ -347,6 +388,7 @@ impl Writer {
         Ok(Self {
             mapping: Mapping::open(&file)?,
             back: 0,
+            unread: Unread::default(),
         })
     }
 
@@ -358,6 +400,27 @@ impl Writer {
             ((word >> 16) & 0x7fff, word & 0xffff),
             word & KEPT_SMALL == 0,
         ))
+    }
+
+    /// Whether the next frame needn't be made: the UI has taken none for a
+    /// while, so nobody sees them, and the last is recent. False again as
+    /// soon as the UI takes one.
+    pub fn unseen(&self) -> bool {
+        self.unseen_at(Instant::now())
+    }
+
+    fn unseen_at(&self, now: Instant) -> bool {
+        self.mapping.header().middle.load(Ordering::Acquire) & FRESH != 0 && self.unread.rests(now)
+    }
+
+    /// As if the UI had taken none for a while, the last made just now.
+    #[cfg(test)]
+    pub(crate) fn unread_for(&mut self, time: Duration) {
+        let now = Instant::now();
+        self.unread = Unread {
+            since: now.checked_sub(time),
+            last: Some(now),
+        };
     }
 
     /// The largest frame, in pixels, that fits.
@@ -401,7 +464,12 @@ impl Writer {
         w.store(width, Ordering::Relaxed);
         h.store(height, Ordering::Relaxed);
         header.times[self.back as usize].store(time_ms, Ordering::Relaxed);
-        self.back = header.middle.swap(self.back | FRESH, Ordering::AcqRel) & !FRESH;
+        let before = header.middle.swap(self.back | FRESH, Ordering::AcqRel);
+        self.back = before & !FRESH;
+        if before & FRESH == 0 {
+            self.unread.taken();
+        }
+        self.unread.made(Instant::now());
         if let Some(tell) = TELL.get() {
             tell();
         }
@@ -463,6 +531,43 @@ mod tests {
 
         drop((writer, frames));
         assert!(!path.exists(), "gone once both let go");
+    }
+
+    /// A minimised window takes no frames: they're made once a second, and
+    /// each again from the moment it takes one.
+    #[test]
+    fn frames_nobody_takes_are_made_once_a_second() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut unread = Unread::default();
+        assert!(!unread.rests(at(0)), "the first is always made");
+        let mut made = vec![];
+        for frame in 0..300u64 {
+            let now = frame * 1000 / 60;
+            if !unread.rests(at(now)) {
+                unread.made(at(now));
+                made.push(now);
+            }
+        }
+        let (seen, unseen): (Vec<u64>, Vec<u64>) = made.into_iter().partition(|now| *now < 1000);
+        assert_eq!(seen.len(), 60, "a second goes by before it rests");
+        assert_eq!(unseen.len(), 4, "{unseen:?}");
+        unread.taken();
+        assert!(!unread.rests(at(5001)));
+
+        // The same through the file: the window's taking one says it's back.
+        let frames = Frames::create(1, 1).unwrap();
+        let mut writer = Writer::open(&frames.path().unwrap()).unwrap();
+        writer.write(1, 1, |pixels| pixels.fill(1));
+        assert!(!writer.unseen());
+        let first = writer.unread.since.unwrap();
+        writer.unread.last = Some(first + UNSEEN_AFTER);
+        let later = first + UNSEEN_AFTER + Duration::from_millis(10);
+        assert!(writer.unseen_at(later));
+        assert_eq!(frames.take(|_, _, pixels| pixels[0]), Some(1));
+        assert!(!writer.unseen_at(later), "taken: the next is made");
+        writer.write(1, 1, |pixels| pixels.fill(2));
+        assert!(writer.unread.since.unwrap() > first, "counted anew");
     }
 
     /// Nor does a slot there isn't stop the window.

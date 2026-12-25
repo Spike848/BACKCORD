@@ -543,6 +543,33 @@ fn what_the_window_says_it_shows_stays() {
     assert!(!app.state.pictures.contains_key("gone.png"));
 }
 
+/// The window gone to the tray, only what it showed waits for it.
+#[test]
+fn pictures_off_screen_go_as_the_window_does() {
+    let mut app = connected();
+    let emoji = "https://cdn.discordapp.com/emojis/5.png?size=64";
+    for url in ["shown.png", "scrolled-past.png", emoji] {
+        app.requested_pictures.insert(url.into());
+        app.apply(Event::Picture {
+            url: url.into(),
+            picture: heavy(64),
+        });
+    }
+    assert_eq!(app.state.pictures.len(), 3, "few enough to stay");
+    let changes = app.state.picture_changes;
+    app.window_went(vec!["shown.png".into()]);
+    assert!(app.state.pictures.contains_key("shown.png"));
+    assert!(app.state.pictures.contains_key(emoji));
+    assert!(!app.state.pictures.contains_key("scrolled-past.png"));
+    assert!(
+        !app.picture_requested("scrolled-past.png"),
+        "asked for again"
+    );
+    assert_eq!(app.state.picture_changes, changes + 1);
+    app.window_went(vec!["shown.png".into()]);
+    assert_eq!(app.state.picture_changes, changes + 1, "nothing went");
+}
+
 #[test]
 fn the_selected_dms_nameplate_stays_and_the_others_go() {
     let mut app = connected();

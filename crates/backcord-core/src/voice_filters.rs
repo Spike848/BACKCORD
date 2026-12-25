@@ -6,7 +6,7 @@
 //! high-pass is a second-order IIR filter, the gate follows the voice as it
 //! comes.
 
-use crate::voice_compressor::coefficient;
+use crate::voice_compressor::{coefficient, rung_out};
 
 /// The high-pass's cutoff, in Hz.
 pub const HIGH_PASS: f32 = 100.0;
@@ -146,6 +146,8 @@ impl Gate {
                 *sample = (f32::from(*sample) * self.gain).round() as i16;
             }
         }
+        self.level = rung_out(self.level);
+        self.gain = rung_out(self.gain);
     }
 }
 
@@ -234,6 +236,11 @@ mod tests {
         for (out, sample) in out[960..].iter().zip(&speech[960..]) {
             assert!((out - sample).abs() <= 2);
         }
+        // Shut on silence, it comes to rest at nothing.
+        let mut resting = gate.clone();
+        resting.process(&mut vec![0; 48_000 * 4], -40.0);
+        resting.process(&mut [0; 1920], -40.0);
+        assert_eq!((resting.level, resting.gain), (0.0, 0.0));
         // Back to hiss: it stays open for the hold, then closes smoothly.
         let input = tone(32768.0 * 10f32.powf(-50.0 / 20.0), 3_000.0, 24_000);
         let mut hiss = input.clone();
@@ -344,6 +351,7 @@ impl Expander {
                 *sample = (f32::from(*sample) * self.gain).round() as i16;
             }
         }
+        self.level = rung_out(self.level);
         if !self.gain.is_finite() || !self.level.is_finite() {
             *self = Self::default();
         }

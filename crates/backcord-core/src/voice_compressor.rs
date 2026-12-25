@@ -86,6 +86,13 @@ pub(crate) fn coefficient(seconds: f32) -> f32 {
     1.0 - (-1.0 / (seconds * SAMPLE_RATE)).exp()
 }
 
+/// A level or gain that falls towards nothing, or nothing once it's far
+/// under what's heard: in silence it would fall on into numbers so small
+/// that a processor takes a hundred times as long over each.
+pub(crate) fn rung_out(value: f32) -> f32 {
+    if value.abs() < 1e-15 { 0.0 } else { value }
+}
+
 impl Compressor {
     /// Compresses `samples`, 48 kHz interleaved stereo, in place, both
     /// channels by the same gain.
@@ -119,6 +126,7 @@ impl Compressor {
                     as i16;
             }
         }
+        self.power = rung_out(self.power);
     }
 }
 

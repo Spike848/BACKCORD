@@ -413,6 +413,9 @@ pub struct Shared {
     /// A frame was told of while the last one waited for the window, so
     /// the window taking that one in looks again.
     skipped: AtomicBool,
+    /// Since when the window has drawn none of a camera's frames, by key:
+    /// minimised, or something covers its tile.
+    undrawn: Mutex<HashMap<String, std::time::Instant>>,
     /// Each stream's clock against the window's, by key: when its frames
     /// were filmed, which AI Smoothness paces them by.
     clocks: Mutex<HashMap<String, Clock>>,
@@ -424,6 +427,8 @@ pub struct Shared {
     /// frames only redraw, and how far it got since a view was last asked.
     bar_hidden: AtomicBool,
     unsaid: Mutex<Option<u64>>,
+    /// Whether no window of BACKCORD's can be seen, so frames redraw none.
+    unseen: AtomicBool,
 }
 
 /// A stream's clock against the window's: a frame's time on the stream's
@@ -437,6 +442,11 @@ struct Clock {
     least: Duration,
     since: std::time::Instant,
 }
+
+/// A camera whose frames the window hasn't drawn for this long gives it no
+/// more until it draws one: each would redraw a window that shows nothing of
+/// it, and the core then makes them seldom ([`Feed::unseen`]).
+const UNDRAWN: Duration = Duration::from_secs(1);
 
 /// How often a stream's clock comes forward by half the least any frame
 /// came after it, so a source whose clock runs slower than the window's
@@ -524,6 +534,10 @@ impl Shared {
             .lock()
             .expect("video clocks")
             .retain(|key, _| sources.mapped.iter().any(|(id, _)| id == key));
+        self.undrawn
+            .lock()
+            .expect("video undrawn")
+            .retain(|key, _| sources.feeds.iter().any(|(id, _)| id == key));
         if !sources.mapped.iter().any(|(id, _)| id.starts_with("clip:")) {
             self.unsaid();
         }
@@ -691,14 +705,21 @@ impl Shared {
         self.bar_hidden.store(!shown, Ordering::Relaxed);
     }
 
+    /// Whether no window can be seen: frames are still taken in, the newest
+    /// drawn as one shows again, and redraw nothing meanwhile.
+    pub fn set_unseen(&self, unseen: bool) {
+        self.unseen.store(unseen, Ordering::Relaxed);
+    }
+
     /// How far a message's video got in the frames that asked for no view,
     /// once.
     pub fn unsaid(&self) -> Option<u64> {
         self.unsaid.lock().expect("video time").take()
     }
 
-    /// The window took a worker's frame in, by its key.
+    /// The window drew the source `key`'s newest frame, taking it in.
     pub fn taken(&self, key: &str) {
+        self.undrawn.lock().expect("video undrawn").remove(key);
         self.waiting
             .lock()
             .expect("video waiting")
@@ -711,12 +732,23 @@ impl Shared {
     fn take(&self) -> Vec<Fresh> {
         let sources = self.sources.lock().expect("video sources");
         let mut found = Vec::new();
+        let now = std::time::Instant::now();
+        let mut undrawn = self.undrawn.lock().expect("video undrawn");
         for (key, feed) in &sources.feeds {
+            // Only one that has a frame to draw is drawn, and says so.
+            let unseen = undrawn
+                .get(key)
+                .is_some_and(|since| now.saturating_duration_since(*since) >= UNDRAWN);
+            if unseen && self.has(key) {
+                self.skipped.store(true, Ordering::Relaxed);
+                continue;
+            }
             let taken = feed.take_stamped(|buffer, stamp| {
                 let frame = (buffer as &dyn Any).downcast_ref::<Frame>()?;
                 Some((frame.handle(), frame.size, stamp))
             });
             if let Some(Some((handle, size, stamp))) = taken {
+                undrawn.entry(key.clone()).or_insert(now);
                 found.push(Fresh {
                     key: key.clone(),
                     handle,
@@ -726,6 +758,7 @@ impl Shared {
                 });
             }
         }
+        drop(undrawn);
         let mut waiting = self.waiting.lock().expect("video waiting");
         for (key, frames) in &sources.mapped {
             if waiting.contains(key) {
@@ -804,7 +837,9 @@ pub fn frames(shared: Arc<Shared>) -> impl Stream<Item = Found> + Send + 'static
 /// message, made by `view`, only where the view must change
 /// ([`Found::View`]).
 pub fn follow<M: Send + 'static>(shared: Arc<Shared>, view: fn(Option<u64>) -> M) -> iced::Task<M> {
+    let windows = Arc::clone(&shared);
     iced::Task::run(frames(shared), |found| found).then(move |found| match found {
+        Found::Redraw if windows.unseen.load(Ordering::Relaxed) => iced::Task::none(),
         Found::Redraw => iced_runtime::task::effect(iced_runtime::Action::Window(
             iced_runtime::window::Action::RedrawAll,
         )),
@@ -1791,6 +1826,44 @@ mod frame_tests {
         assert!(!upscaled_on_cpu(true, false, true), "BGRA on the GPU");
         assert!(!upscaled_on_cpu(true, true, false), "a cut one is as it is");
         assert!(!upscaled_on_cpu(false, false, false));
+    }
+
+    /// The window minimised, or its call covered, a camera's frames neither
+    /// redraw it nor are taken, until it draws the camera again.
+    #[test]
+    fn a_camera_not_drawn_redraws_nothing() {
+        let feed = Feed::new();
+        let shared = Shared::default();
+        shared.set(Sources {
+            feeds: vec![("bob".into(), feed.clone())],
+            ..Sources::default()
+        });
+        let _ = shared.found(vec![fresh("bob", None)]);
+        let long_ago = std::time::Instant::now().checked_sub(UNDRAWN).unwrap();
+        let undrawn = || shared.undrawn.lock().unwrap().contains_key("bob");
+        shared
+            .undrawn
+            .lock()
+            .unwrap()
+            .insert("bob".into(), long_ago);
+        feed.write(1, 1, |pixels| pixels.fill(1));
+        assert!(shared.take().is_empty());
+        assert!(shared.skipped.load(Ordering::Relaxed));
+        assert!(feed.take(|_| ()).is_some(), "it waits in its feed");
+        // Drawn again: the task is told to look, and takes the next.
+        shared.taken("bob");
+        assert!(!undrawn() && !shared.skipped.load(Ordering::Relaxed));
+        // Its picture gone, as with its tile, nothing is drawn to say so:
+        // the next is taken all the same.
+        shared
+            .undrawn
+            .lock()
+            .unwrap()
+            .insert("bob".into(), long_ago);
+        shared.newest.lock().unwrap().clear();
+        assert!(!shared.has("bob"));
+        let _ = shared.take();
+        assert!(!shared.skipped.load(Ordering::Relaxed));
     }
 
     #[test]

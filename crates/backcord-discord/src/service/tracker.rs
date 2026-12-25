@@ -70,13 +70,28 @@ struct VoiceKept {
     generation: u64,
     names: u64,
     edits: u64,
-    /// The servers as they were, compared by address: a role's colour
-    /// changes a server.
+    /// The servers someone was in voice in, as they were and in the order of
+    /// [`Tracker::servers`], compared by address: a role's colour changes a
+    /// server. Not the others, which would keep the server as it was before
+    /// each change beside the one it is now.
     servers: Vec<Arc<Server>>,
+    /// How many servers there were: one may have come since.
+    of: usize,
     /// Each person's name's and decoration's fingerprints, in the order of
     /// [`Tracker::voice`].
     shown: Vec<usize>,
     map: VoiceMap,
+}
+
+/// Whether each of `kept` is still among `servers`, unchanged and in the
+/// same order.
+fn still_there(kept: &[Arc<Server>], servers: &[Arc<Server>]) -> bool {
+    let mut servers = servers.iter();
+    kept.iter().all(|kept| {
+        servers
+            .find(|server| server.id == kept.id)
+            .is_some_and(|server| Arc::ptr_eq(kept, server))
+    })
 }
 
 /// A looked-up name's fingerprint, its text hashed, or 0 for none: a name
@@ -1947,26 +1962,25 @@ impl Tracker {
             && kept.generation == self.voice_generation
             && kept.names == version
             && kept.edits == edits
-            && kept.servers.len() == self.servers.len()
-            && kept
-                .servers
-                .iter()
-                .zip(&self.servers)
-                .all(|(kept, server)| Arc::ptr_eq(kept, server))
+            && kept.of == self.servers.len()
+            && still_there(&kept.servers, &self.servers)
             && self.voice_names(names).eq(kept.shown.iter().copied())
         {
             return None;
         }
         let mut voice: HashMap<String, Vec<VoiceMember>> = HashMap::new();
+        let busy: HashSet<&str> = self.voice.keys().map(|(guild, _)| guild.as_str()).collect();
+        let servers: Vec<Arc<Server>> = self
+            .servers
+            .iter()
+            .filter(|server| busy.contains(server.id.as_str()))
+            .cloned()
+            .collect();
         // Each server found once, not searched for each member in voice.
-        let by_id: HashMap<&str, &Arc<Server>> = if self.voice.is_empty() {
-            HashMap::new()
-        } else {
-            self.servers
-                .iter()
-                .map(|server| (server.id.as_str(), server))
-                .collect()
-        };
+        let by_id: HashMap<&str, &Arc<Server>> = servers
+            .iter()
+            .map(|server| (server.id.as_str(), server))
+            .collect();
         let mut usernames = Vec::new();
         for ((guild, user), entry) in &self.voice {
             voice
@@ -2004,13 +2018,20 @@ impl Tracker {
             members
                 .sort_by_cached_key(|member| (member.name.to_lowercase(), member.user_id.clone()));
         }
+        // Made again the same, as for a voice state sent twice, it stays the
+        // last one, which every snapshot after tells by its address.
+        let map = match &self.voice_kept {
+            Some(kept) if *kept.map == voice => kept.map.clone(),
+            _ => voice.into(),
+        };
         Some(VoiceKept {
             generation: self.voice_generation,
             names: version,
             edits,
-            servers: self.servers.clone(),
+            servers,
+            of: self.servers.len(),
             shown: self.voice_names(names).collect(),
-            map: voice.into(),
+            map,
         })
     }
 
@@ -6377,6 +6398,44 @@ mod tests {
             );
         }
         assert!(tracker.snapshot().voice.is_empty());
+    }
+
+    /// A change to a server nobody is in voice in made everyone in voice
+    /// again, in a new map the core then looked through every server for.
+    #[test]
+    fn who_is_in_voice_stays_shared_while_other_servers_change() {
+        let lounge = |id: &str, channel: &str| {
+            json!({"id": id, "properties": {"name": id}, "channels": [
+                {"id": channel, "name": "Lounge", "type": 2, "position": 0},
+            ]})
+        };
+        let ready = json!({
+            "user": {"id": "1", "username": "me"},
+            "users": [{"id": "2", "username": "ann", "global_name": "Ann"}],
+            "guilds": [lounge("10", "11"), lounge("20", "21")],
+        });
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        let state = json!({"guild_id": "10", "user_id": "2", "channel_id": "11"});
+        tracker.apply(&Event::VoiceStateUpdate, &state);
+        let first = tracker.snapshot();
+        let rename = |tracker: &mut Tracker, id: &str| {
+            tracker.apply(&Event::GuildUpdate, &json!({"id": id, "name": "Renamed"}));
+        };
+        rename(&mut tracker, "20");
+        let kept = tracker.voice_kept.as_ref().unwrap();
+        assert_eq!(kept.servers.len(), 1, "the other isn't held as it was");
+        assert!(still_there(&kept.servers, &tracker.servers));
+        assert!(tracker.snapshot().voice.same(&first.voice));
+        // The same voice state again changes nothing either.
+        tracker.apply(&Event::VoiceStateUpdate, &state);
+        assert!(tracker.snapshot().voice.same(&first.voice));
+        // A role's colour there would show: that server is looked at again.
+        rename(&mut tracker, "10");
+        let kept = tracker.voice_kept.as_ref().unwrap();
+        assert!(!still_there(&kept.servers, &tracker.servers));
+        tracker.snapshot();
+        let kept = tracker.voice_kept.as_ref().unwrap();
+        assert!(still_there(&kept.servers, &tracker.servers));
     }
 
     #[test]

@@ -173,6 +173,10 @@ pub enum Heard {
     System,
     /// Windows was locked, or the computer goes to sleep.
     Left,
+    /// Whether the open window can't be seen, though it isn't minimized: on
+    /// a virtual desktop that isn't shown, behind the lock screen, or with
+    /// the display off.
+    Unseen(bool),
     /// The graphics card's driver reset or was updated: nothing is drawn
     /// until the windows are made again (`App::gpu_lost`).
     GpuLost,

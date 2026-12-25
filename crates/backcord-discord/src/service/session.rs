@@ -1443,6 +1443,8 @@ impl Session<'_> {
         if applied.unwrap_or_else(|| self.tracker.apply(event, data)) {
             if only_counts {
                 self.publisher.counted();
+            } else if matches!(event, Event::PassiveUpdateV1 | Event::PassiveUpdateV2) {
+                self.publisher.perhaps();
             } else {
                 self.publisher.changed();
             }

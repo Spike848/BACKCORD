@@ -24,6 +24,14 @@ pub const Y: u16 = 0x8000;
 
 /// How often the controller is read.
 const EVERY: Duration = Duration::from_millis(30);
+/// How often one is looked for while there's none.
+const LOOKS: Duration = Duration::from_secs(3);
+
+/// How long until the next read: with no controller, once it has `looked`,
+/// nothing is read until it's time to look for one again.
+fn rest(looked: bool, there: bool) -> Duration {
+    if looked && !there { LOOKS } else { EVERY }
+}
 
 /// What a button does in the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,7 +84,7 @@ pub fn presses() -> impl Stream<Item = u16> + Send + 'static {
         (Reader::default(), 0u16),
         |(mut reader, mut held)| async move {
             loop {
-                tokio::time::sleep(EVERY).await;
+                tokio::time::sleep(reader.rest()).await;
                 let now = reader.held();
                 let pressed = newly(held, now);
                 held = now;
@@ -134,9 +142,14 @@ mod xinput {
 
 #[cfg(windows)]
 impl Reader {
+    fn rest(&self) -> Duration {
+        rest(self.reads > 0, self.connected.contains(&true))
+    }
+
     fn held(&mut self) -> u16 {
-        // Empty slots are asked again about every 3 seconds.
-        let rescan = self.reads.is_multiple_of(100);
+        // Empty slots are asked again about every 3 seconds: at each read
+        // while they all are.
+        let rescan = self.reads.is_multiple_of(100) || !self.connected.contains(&true);
         self.reads = self.reads.wrapping_add(1);
         let mut held = 0;
         for (index, connected) in self.connected.iter_mut().enumerate() {
@@ -161,20 +174,19 @@ impl Reader {
 struct Reader {
     device: Option<std::fs::File>,
     held: u16,
-    reads: u32,
+    looked: bool,
 }
 
 #[cfg(not(windows))]
 impl Reader {
+    fn rest(&self) -> Duration {
+        rest(self.looked, self.device.is_some())
+    }
+
     fn held(&mut self) -> u16 {
         use std::io::Read as _;
         if self.device.is_none() {
-            // Looked for about every 3 seconds.
-            let look = self.reads.is_multiple_of(100);
-            self.reads = self.reads.wrapping_add(1);
-            if !look {
-                return 0;
-            }
+            self.looked = true;
             self.device = open();
             self.held = 0;
         }
@@ -250,6 +262,13 @@ pub fn joystick(mut held: u16, event: &[u8; 8]) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_a_controller_it_only_looks_for_one_now_and_then() {
+        assert_eq!(rest(false, false), EVERY, "the first look comes at once");
+        assert_eq!(rest(true, false), LOOKS);
+        assert_eq!(rest(true, true), EVERY);
+    }
 
     #[test]
     fn only_a_button_just_pressed_acts() {
