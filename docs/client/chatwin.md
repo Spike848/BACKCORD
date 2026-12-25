@@ -82,6 +82,13 @@ its standard output:
   window. A chat window starts locked as any BACKCORD does, and hears `unlock`
   at once when the main window is unlocked as it opens it. While locked its
   title is only BACKCORD;
+- `lockset`, as the window opens and as one changes, carries App Lock's
+  settings as JSON (`chatwin::LockSet`): whether it's on, its time and the
+  password's salted hash, which goes on this pipe only, never in an argument,
+  the environment or a log. It's sent only while the main window is unlocked
+  (`chatwin::tell_lock_set`). A locked chat window stays locked and opens with
+  the new password; App Lock turned off opens it. A line it can't read changes
+  nothing;
 - `secret`, with a chat, its password for Encrypted Messages and whether
   it sends encrypted as JSON, says the main window just set or removed one:
   the chat window uses it at once, in memory alone (`secret::told`), and what

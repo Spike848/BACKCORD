@@ -265,6 +265,8 @@ impl App {
             self.note_pressed();
             tasks.push(super::focus::settled(true));
         }
+        // App Lock's settings changed: the chat windows lock by them too.
+        crate::chatwin::tell_lock_set(self);
         // An update that waited for the call to end finishes now.
         if self.update_waits && !crate::updates::in_call(self.client.state()) {
             self.update_waits = false;

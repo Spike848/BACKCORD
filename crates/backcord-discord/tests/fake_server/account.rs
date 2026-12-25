@@ -992,11 +992,7 @@ async fn changes_the_username_email_and_password() {
         .unwrap();
     // The new login asks from now on, and is the one kept.
     assert!(!discord.devices().await.unwrap().is_empty());
-    assert_eq!(
-        token::load().unwrap(),
-        format!("{}.new1", client::TEST_TOKEN)
-    );
-    // Told a moment later, to what signed in by itself.
+    // Kept a moment later, and told to what signed in by itself.
     for _ in 0..100 {
         if token::login_changes() > changes {
             break;
@@ -1004,6 +1000,10 @@ async fn changes_the_username_email_and_password() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     assert!(token::login_changes() > changes);
+    assert_eq!(
+        token::load().unwrap(),
+        format!("{}.new1", client::TEST_TOKEN)
+    );
     let changes: serde_json::Value =
         serde_json::from_str(&control(server, "GET", "/_control/account-changes", "")).unwrap();
     assert_eq!(

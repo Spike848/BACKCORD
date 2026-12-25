@@ -559,7 +559,8 @@ out of its history (`copy_secret`).
     the inbox, notices, DevTools, tabs and panels aren't drawn, the call's
     popped out videos, the overlay and picture in picture are empty, a video
     from the web stops, and the title names nothing. The chat windows lock
-    with it, or once they've been idle as long themselves, and open with it.
+    with it, or once they've been idle as long themselves, and open with it;
+    a new password or time, or App Lock turned off, reaches them at once.
     What asks for something from outside waits for the password
     (`app_lock::refuses`, `heard` and `keybind`): shortcuts, dropped files,
     a notification's click and buttons, links and commands of a later start,

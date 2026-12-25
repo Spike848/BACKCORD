@@ -163,6 +163,92 @@ fn app_lock_locks_and_opens_the_chat_windows_with_the_main_one() {
     chatwin::set_child(None);
 }
 
+/// A chat window kept App Lock as it was when it opened: it refused the new
+/// password, and went on locking once App Lock was turned off.
+#[test]
+fn app_locks_settings_changed_later_reach_the_chat_windows() {
+    use crate::{
+        app_lock::{Event as Lock, armed},
+        settings::{Event as Settings, Pref, Section},
+    };
+    let (mut app, _folder) = preview();
+    app.layout.prefs.chatwin = Some(true);
+    app.layout.prefs.app_lock = Some(true);
+    let first = backcord_core::security::lock_hash("open sesame");
+    app.layout.prefs.app_lock_password_hash.clone_from(&first);
+    let told = || -> Vec<String> {
+        chatwin::TOLD
+            .take()
+            .into_iter()
+            .filter(|line| line.starts_with("lockset "))
+            .collect()
+    };
+    let [(room, _), _] = channels(&app);
+    let _ = app.update(Message::ChatWin(Event::Open(room.clone())));
+    assert!(!told().is_empty(), "as it opens");
+    let _ = app.update(Message::Nothing);
+    assert!(told().is_empty(), "nothing changed");
+    // Nothing that could open them goes while the main window is locked.
+    app.lock.locked = true;
+    app.layout.prefs.app_lock = Some(false);
+    let _ = app.update(Message::Nothing);
+    assert!(told().is_empty(), "locked");
+    app.layout.prefs.app_lock = Some(true);
+    app.lock.locked = false;
+
+    let _ = app.update(Message::Settings(Settings::Open(Section::Security)));
+    let write = |app: &mut App, password: &str| {
+        let _ = app.update(Message::AppLock(Lock::CurrentPassword(password.into())));
+    };
+    write(&mut app, "open sesame");
+    let _ = app.update(Message::AppLock(Lock::NewPassword("another one".into())));
+    let _ = app.update(Message::AppLock(Lock::SetPassword));
+    let second = app.layout.prefs.app_lock_password_hash.clone();
+    assert_ne!(second, first);
+    let lines = told();
+    assert_eq!(lines.len(), 1, "the new password");
+    assert!(lines[0].contains(second.as_deref().expect("a hash")));
+    let _ = app.update(Message::Settings(Settings::Pref(Pref::AppLockAfter(0))));
+    let lines = told();
+    assert_eq!(lines.len(), 1, "the new time");
+    assert!(lines[0].contains("\"after\":0"));
+    write(&mut app, "another one");
+    let _ = app.update(Message::AppLock(Lock::TurnOff));
+    let lines = told();
+    assert_eq!(lines.len(), 1, "turned off");
+    assert!(lines[0].contains("\"on\":false"));
+
+    // The chat window's side: locked with the first password.
+    chatwin::set_child(Some(&room));
+    app.layout.prefs.app_lock = Some(true);
+    app.layout.prefs.app_lock_password_hash = first;
+    let _ = app.update(Message::AppLock(Lock::LockNow));
+    let set = |on, hash| {
+        let after = None;
+        Message::ChatWin(Event::LockSet(chatwin::LockSet { on, after, hash }))
+    };
+    let open_with = |app: &mut App, password: &str| {
+        let _ = app.update(Message::AppLock(Lock::Typed(password.into())));
+        let _ = app.update(Message::AppLock(Lock::Unlock));
+    };
+    let _ = app.update(set(true, second));
+    assert!(app.lock.locked, "a new password opens nothing");
+    // One that comes without a password takes none away.
+    let _ = app.update(set(true, None));
+    assert!(app.lock.locked && armed(&app.layout.prefs));
+    open_with(&mut app, "open sesame");
+    assert!(app.lock.locked, "the one before");
+    open_with(&mut app, "another one");
+    assert!(!app.lock.locked);
+    let _ = app.update(Message::AppLock(Lock::LockNow));
+    assert!(app.lock.locked);
+    let _ = app.update(set(false, None));
+    assert!(!app.lock.locked && !armed(&app.layout.prefs));
+    let _ = app.update(Message::AppLock(Lock::LockNow));
+    assert!(!app.lock.locked, "it locks no more");
+    chatwin::set_child(None);
+}
+
 /// With App Lock on, each chat window asked for the password again though
 /// the main window was open. One opened as BACKCORD starts locked still
 /// waits for it, and a lock right after the word shuts it.

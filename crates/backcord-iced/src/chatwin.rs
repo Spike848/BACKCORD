@@ -106,6 +106,8 @@ pub enum Event {
     },
     /// A chat window: the main window's lock was opened with its password.
     Unlock,
+    /// A chat window: App Lock's settings changed in the main window.
+    LockSet(LockSet),
     /// A chat window: a chat's password for Encrypted Messages changed in
     /// the main window.
     Secret(Secret),
@@ -188,6 +190,47 @@ impl std::fmt::Debug for Secret {
             .field("room", &self.room)
             .field("send", &self.send)
             .finish_non_exhaustive()
+    }
+}
+
+/// App Lock's settings as they are in the main window: a chat window kept
+/// those it opened with, and went on locking with the password before, or
+/// with App Lock turned off.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LockSet {
+    pub on: bool,
+    pub after: Option<usize>,
+    pub hash: Option<String>,
+}
+
+/// Without the password's hash, which mustn't reach a log.
+impl std::fmt::Debug for LockSet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LockSet")
+            .field("on", &self.on)
+            .field("after", &self.after)
+            .finish_non_exhaustive()
+    }
+}
+
+impl LockSet {
+    fn of(prefs: &Prefs) -> Self {
+        Self {
+            on: prefs.app_lock.unwrap_or(false),
+            after: prefs.app_lock_after,
+            hash: prefs.app_lock_password_hash.clone(),
+        }
+    }
+
+    /// Whether `prefs` say the same, looked at after every message.
+    fn is(&self, prefs: &Prefs) -> bool {
+        self.on == prefs.app_lock.unwrap_or(false)
+            && self.after == prefs.app_lock_after
+            && self.hash == prefs.app_lock_password_hash
+    }
+
+    fn line(&self) -> String {
+        json_line("lockset", self)
     }
 }
 
@@ -329,6 +372,25 @@ pub fn tell_locked(prefs: &Prefs, idle: bool) {
         .unwrap_or(crate::app_lock::AFTER_DEFAULT);
     let word = if idle { "idle" } else { "lock" };
     tell_all(&format!("{word} {after} {hash}"));
+    // That line has them all.
+    LOCK_SET.set(Some(LockSet::of(prefs)));
+}
+
+/// Tells the chat windows App Lock's settings when they changed. Not while
+/// it's locked here: turned off, they open the chat windows, which only who
+/// wrote the password may do.
+pub fn tell_lock_set(app: &App) {
+    let prefs = &app.layout.prefs;
+    if is_child()
+        || app.lock.locked
+        || WINDOWS.with_borrow(HashMap::is_empty)
+        || LOCK_SET.with_borrow(|told| told.as_ref().is_some_and(|told| told.is(prefs)))
+    {
+        return;
+    }
+    let now = LockSet::of(prefs);
+    tell_all(&now.line());
+    LOCK_SET.set(Some(now));
 }
 
 /// The lock was opened here with its password: the chat windows' too.
@@ -455,12 +517,14 @@ fn close_all(root: &Path, why: &str) {
 
 /// What a line from the main window asks of a chat window. One of a
 /// password or of Security's switches that can't be read closes it: it
-/// could send in the clear to a chat that goes encrypted now.
+/// could send in the clear to a chat that goes encrypted now. One of App
+/// Lock's settings that can't be read changes nothing: locked, it stays so.
 fn told_line(line: &str) -> Option<Event> {
     let (word, json) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
     match word {
         "secret" => return Some(serde_json::from_str(json).map_or(Event::Close, Event::Secret)),
         "guards" => return Some(serde_json::from_str(json).map_or(Event::Close, Event::Guards)),
+        "lockset" => return serde_json::from_str(json).ok().map(Event::LockSet),
         "commands" => return serde_json::from_str(json).ok().map(Event::Commands),
         _ => {}
     }
@@ -510,6 +574,8 @@ thread_local! {
     static RESTORED_ONCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Security's switches as the chat windows were last told them.
     static GUARDS: std::cell::Cell<Option<Guards>> = const { std::cell::Cell::new(None) };
+    /// App Lock's settings as they were last told them.
+    static LOCK_SET: RefCell<Option<LockSet>> = const { RefCell::new(None) };
     /// The custom plug-ins' commands as they were last told them.
     static COMMANDS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     /// Discord was told, since it last connected, of the servers of the chat
@@ -537,6 +603,7 @@ pub fn forget_start() {
     RESTORED_ONCE.set(false);
     ACCOUNT.set(None);
     WINDOWS.with_borrow_mut(HashMap::clear);
+    LOCK_SET.set(None);
     HEARD.set(true);
 }
 
@@ -785,7 +852,7 @@ pub fn open(app: &mut App, room: &str) -> Task<Message> {
     }
     let preview = state.preview;
     let root = app.client.root().to_owned();
-    if let Err(error) = open_window(&root, room, preview, app.lock.locked) {
+    if let Err(error) = open_window(&root, room, preview, app.lock.locked, &app.layout.prefs) {
         tracing::warn!(%error, "could not open a chat window");
         app.client.app.state.notice = Some(backcord_iced_kit::i18n::t(format!(
             "Could not open the chat in a new window: {error}"
@@ -794,8 +861,15 @@ pub fn open(app: &mut App, room: &str) -> Task<Message> {
     Task::none()
 }
 
-/// `locked` is whether App Lock shuts the main window now.
-fn open_window(root: &Path, room: &str, preview: bool, locked: bool) -> std::io::Result<()> {
+/// `locked` is whether App Lock, set as in `prefs`, shuts the main window
+/// now.
+fn open_window(
+    root: &Path,
+    room: &str,
+    preview: bool,
+    locked: bool,
+    prefs: &Prefs,
+) -> std::io::Result<()> {
     WINDOWS.with_borrow_mut(|windows| {
         windows.retain(|_, open| open.alive());
         if let Some(open) = windows.get_mut(room) {
@@ -812,6 +886,7 @@ fn open_window(root: &Path, room: &str, preview: bool, locked: bool) -> std::io:
         // With App Lock it starts locked, as any BACKCORD does, and stays so
         // until it hears this: the password was already written here.
         if !locked {
+            open.tell(&LockSet::of(prefs).line());
             open.tell("unlock");
         }
         let commands = backcord_core::plugins::commands();
@@ -1103,7 +1178,7 @@ pub fn sync(app: &App) -> Task<Message> {
     }
     let preview = state.preview;
     for room in kept.iter().take(RESTORED) {
-        if let Err(error) = open_window(&root, room, preview, app.lock.locked) {
+        if let Err(error) = open_window(&root, room, preview, app.lock.locked, &app.layout.prefs) {
             tracing::warn!(%error, "could not open a chat window again");
         }
     }
@@ -1163,6 +1238,23 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             crate::app_lock::update(app, event)
         }
         Event::Unlock if is_child() => crate::app_lock::open(app),
+        Event::LockSet(set) if is_child() => {
+            let prefs = &mut app.layout.prefs;
+            prefs.app_lock = Some(set.on);
+            prefs.app_lock_after = set.after;
+            // One told of no password keeps its own: it could be locked, and
+            // nothing would open it.
+            if set.hash.is_some() {
+                prefs.app_lock_password_hash = set.hash;
+            }
+            if set.on {
+                // Locked, it stays so, and opens with the password as it is now.
+                Task::none()
+            } else {
+                // Turned off with its password, in a main window that's open.
+                crate::app_lock::open(app)
+            }
+        }
         Event::Secret(secret) if is_child() => {
             // At once: what's sent from here on goes as it says.
             backcord_core::security::told_secret_chat(&secret.room, secret.password, secret.send);
@@ -1184,6 +1276,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         | Event::Ended
         | Event::Lock { .. }
         | Event::Unlock
+        | Event::LockSet(_)
         | Event::Secret(_)
         | Event::Guards(_)
         | Event::Commands(_) => Task::none(),
@@ -1574,6 +1667,23 @@ mod tests {
         // One it can't read may be a password: it doesn't go on without it.
         for broken in ["secret", "secret {", "guards", "guards {}"] {
             assert!(matches!(told_line(broken), Some(Event::Close)), "{broken}");
+        }
+    }
+
+    /// App Lock's settings come whole, or change nothing, and their hash
+    /// stays out of a log.
+    #[test]
+    fn app_locks_settings_reach_a_chat_window_whole_or_not_at_all() {
+        let set = LockSet {
+            on: true,
+            after: Some(0),
+            hash: Some("pbkdf2-sha256$600000$salt$digest".into()),
+        };
+        let line = set.line();
+        assert!(matches!(told_line(&line), Some(Event::LockSet(told)) if told == set));
+        assert!(!format!("{:?}", Event::LockSet(set)).contains("digest"));
+        for broken in ["lockset", "lockset {", "lockset {}", "lockset {\"on\":0}"] {
+            assert!(told_line(broken).is_none(), "{broken}");
         }
     }
 
